@@ -3357,6 +3357,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       return board.write(text, what);
     },
 
+    readsClipboard: board.reads,
+
     /** What the clipboard holds for a paste, or null when it cannot be read, which is the log's. */
     readClipboard(what: string): Promise<ClipboardContent | null> {
       return board.read(what);

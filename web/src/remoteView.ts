@@ -199,6 +199,7 @@ export class BridgeSocket extends EventTarget {
 /** The clipboard of another machine's view: writes go through the bridge; nothing reads the guest's clipboard. */
 export function remoteClipboard(bridge: RemoteBridge, diagnostic: (message: string) => void): Clipboard {
   return {
+    reads: false,
     async write(text, what) {
       const written = await bridge.clipboardWrite(text).catch(() => false);
       if (!written) diagnostic(`copy ${what}: the desktop app refused the clipboard`);

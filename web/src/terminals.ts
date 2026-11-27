@@ -57,6 +57,7 @@ import type { ClipboardContent } from "./clipboard";
 /** What a terminal asks of the shell's actions: where a clicked link goes, and the clipboard its copy and paste use. */
 export type TerminalActions = TerminalLinkActions & {
   copyText(text: string, what: string): Promise<boolean>;
+  readsClipboard: boolean;
   readClipboard(what: string): Promise<ClipboardContent | null>;
 };
 
@@ -1323,7 +1324,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
-    const action = terminalKey(event, system, hasCopyText(instance));
+    const action = terminalKey(event, system, hasCopyText(instance), { readsClipboard: instance.actions.readsClipboard });
     // A key that is not a modifier ends the text kept off screen, as it ends
     // a drawn selection; the chord that copies it keeps it for its own read.
     // On macOS ⌘C is the browser's own copy, which `terminalKey` leaves alone.
