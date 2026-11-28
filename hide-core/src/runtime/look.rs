@@ -65,19 +65,15 @@ pub enum LookScreen {
 
 /// What this machine's windows show, as hided sums every window's report
 /// (`window_screen`, `hided/src/demand.rs`): this machine's own screen, in
-/// one window at least, another computer's screen (a paired machine's own
+/// one window at least, or another computer's screen (a paired machine's own
 /// Hide drawn in the rail's tile, `web/src/RemoteStage.tsx`) in every window
-/// that reports, or nothing, while no window of this machine reports, as on
-/// a machine with no window of its own that another computer opens. A window
-/// shows a screen whether or not it holds the keyboard, so a window behind
-/// other apps shows what it showed.
+/// that reports. A window shows a screen whether or not it holds the
+/// keyboard, so a window behind other apps shows what it showed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum WindowScreen {
     Own,
     Computer,
-    #[serde(rename = "none")]
-    NoWindow,
 }
 
 impl WindowScreen {
@@ -85,7 +81,6 @@ impl WindowScreen {
         match self {
             Self::Own => "own",
             Self::Computer => "computer",
-            Self::NoWindow => "none",
         }
     }
 }
@@ -117,10 +112,13 @@ impl FocusScreen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OwnWindows {
     /// What the windows of this machine show (`window_screen`). They show
-    /// this machine's screen only while one shows its own: not while every
+    /// this machine's screen while one shows its own, and not while every
     /// window that reports shows another computer's screen, so a look chosen
-    /// here waits, and not while no window of this machine reports at all,
-    /// since nobody looks at a screen no window draws.
+    /// here waits. While no window reports, the screen last told stays, and
+    /// a launch starts at this machine's own: a machine with no window of
+    /// its own counts its own screen as shown, as it did before windows
+    /// reported (a known follow-up, ADR 0063: pages that never report and
+    /// the e2e fixtures rely on it).
     screen: WindowScreen,
     /// What the window of this machine that took the keyboard last draws, as
     /// hided sums every window's report (`window_focus`); none while no
@@ -131,9 +129,9 @@ struct OwnWindows {
 }
 
 impl OwnWindows {
-    /// A launch: no window yet.
-    const NONE: Self = Self {
-        screen: WindowScreen::NoWindow,
+    /// A launch: this machine's own screen, no keyboard.
+    const LAUNCH: Self = Self {
+        screen: WindowScreen::Own,
         keyboard: None,
     };
 
@@ -173,7 +171,7 @@ pub(super) struct LookInputs {
     /// left a view never makes the view's choice count again. Memory only.
     chosen: LookScreen,
     /// This machine's own windows (`OwnWindows`). Memory only; a launch
-    /// starts with no window, so nothing shows and nothing holds the
+    /// starts on this machine's own screen with nothing holding the
     /// keyboard until a window says so.
     own: OwnWindows,
     /// The machines whose view of this one shows now, by key, each with what
@@ -213,7 +211,7 @@ impl LookInputs {
             focus: None,
             front,
             chosen: LookScreen::Own,
-            own: OwnWindows::NONE,
+            own: OwnWindows::LAUNCH,
             views: BTreeMap::new(),
             phones: BTreeSet::new(),
             shown_there: BTreeSet::new(),
@@ -249,9 +247,10 @@ impl LookInputs {
             || self.views.values().any(|keyboard| *keyboard == Some(drawn))
     }
 
-    /// Whether any screen of this machine shows now: a window of it showing
-    /// its own screen, or a paired machine's view of it. This machine's tabs
-    /// in front are on screen only then (agent sleep's `on_screen`).
+    /// Whether any screen of this machine shows now: its own windows while
+    /// they show its own screen (also while none reports, `OwnWindows`), or
+    /// a paired machine's view of it. This machine's tabs in front are on
+    /// screen only then (agent sleep's `on_screen`).
     pub(super) fn any_shows(&self) -> bool {
         self.own.shows() || !self.views.is_empty()
     }

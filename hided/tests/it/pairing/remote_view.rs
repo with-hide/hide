@@ -1074,8 +1074,7 @@ async fn the_host_s_core_hears_which_machines_show_their_view() {
 }
 
 /// What this machine's core was told its windows show, in order
-/// (`look.window_screen`: `own`, `computer`, or `none` while no window
-/// reports).
+/// (`look.window_screen`: `own` or `computer`).
 fn screens_told(state: &std::path::Path) -> Vec<String> {
     logged(state, "look.window_screen")
         .iter()
@@ -1089,8 +1088,7 @@ fn screens_told(state: &std::path::Path) -> Vec<String> {
 /// computer's screen while every window that reports shows one, this
 /// machine's own again the moment one window does, and a window that goes
 /// lets go of its report with its socket; the last one going leaves the core
-/// with no window showing anything (ADR 0063), and the app opened again
-/// opens on this machine's own screen.
+/// where it was, and the app opened again opens on this machine's own screen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
     let root = crate::fixtures::fixture_root("ws");
@@ -1113,10 +1111,9 @@ async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
 
     drop(tab);
     ends_with(&state, screens_told, &"computer".to_owned()).await;
-    // The last window goes while it shows another computer's screen: no
-    // window shows anything once the daemon has let go of its report.
+    // The last window goes while it shows another computer's screen: its
+    // report is let go once the daemon has counted it gone.
     drop(desktop);
-    ends_with(&state, screens_told, &"none".to_owned()).await;
     let deadline = Instant::now() + WITHIN;
     while host_clients(&running).await != before {
         assert!(
@@ -1132,7 +1129,7 @@ async fn this_machine_s_core_hears_whether_a_window_shows_its_own_screen() {
         .send("window_screen", json!({"screen": "own"}))
         .await;
     let told = ends_with(&state, screens_told, &"own".to_owned()).await;
-    assert_eq!(told, ["computer", "own", "computer", "none", "own"]);
+    assert_eq!(told, ["computer", "own", "computer", "own"]);
 }
 
 /// What the host's core was told of each view's keyboard with the views, in
@@ -1272,7 +1269,8 @@ async fn a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_i
     assert_eq!(mark(&mut stored, &[&notes, &plan]), 2, "{stored}");
     std::fs::write(&store, stored.to_string()).unwrap();
 
-    // The host runs with no window of its own, as the Mac mini does.
+    // The host runs with no window of its own, as the Mac mini does: no
+    // window holds its keyboard.
     let deadline = Instant::now() + WITHIN;
     let running = loop {
         match hided::start_daemon(host_env(root.path())).await {

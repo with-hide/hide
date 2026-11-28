@@ -8,13 +8,14 @@
 //! The two levels hold on every screen (PRD unseen-agent-views D-07): a row
 //! is read while its screen shows, a View and Desk's tab are seen only while
 //! a screen that shows holds the keyboard. A paired machine's view of this
-//! one is a screen like this machine's own windows (ADR 0063), and a screen
-//! no window draws shows nothing. The cells the inventory marked to change
-//! were B and C (and so the desktop notice, D) on a view holding the
-//! keyboard (R5), A (and D) and H with no window (R9), and H while the
-//! window shows another computer (R3) or shows this machine's work there
-//! (R7); the mission plan's first reveal (G x R3) is the page's own, in
-//! `web/src/PaneMissionChip.test.tsx`.
+//! one is a screen like this machine's own windows (ADR 0063). The cells
+//! this change moved are B and C (and so the desktop notice, D) on a view
+//! holding the keyboard (R5), and H while the window shows another computer
+//! (R3) or shows this machine's work there (R7); the mission plan's first
+//! reveal (G x R3) is the page's own, in `web/src/PaneMissionChip.test.tsx`.
+//! A machine no window of its own reports for (R9) still counts its own
+//! screen as shown, so its cells assert today's answer as a known follow-up
+//! (`Cell::FollowUp`).
 
 use super::desk_own_desk::{agent_open, desk_runtime_with_other};
 use super::read_on_look::{
@@ -47,7 +48,7 @@ enum Way {
     /// R7: a window of this machine shows a paired screen that shows this
     /// machine's work there.
     ShownThere,
-    /// R8: a phone has the agent open; no window of this machine.
+    /// R8: a phone has the agent open; no window of this machine reports.
     Phone,
     /// R9: no window of this machine and no view: a pane chosen on its own
     /// screen before the last window went.
@@ -65,10 +66,22 @@ enum Cell {
     Not,
     /// No such case, for the reason given.
     None(&'static str),
+    /// Today's answer, `true` when the feature counts it, kept though the
+    /// one model would answer otherwise: a known follow-up, for the reason
+    /// given.
+    FollowUp(bool, &'static str),
 }
 
-use Cell::{Counts, Not};
+use Cell::{Counts, FollowUp, Not};
 use Way::*;
+
+/// R9: while no window of this machine reports, hided keeps the screen it
+/// last told and a launch starts at this machine's own (`hided/src/demand.rs`,
+/// `OwnWindows`), so its own screen counts as shown with nobody looking.
+const NO_WINDOW_COUNTS_AS_SHOWN: &str = "while no window reports, this machine's own screen counts as shown \
+     (`ScreenDemand` keeps the last report, a launch starts at own): pages that never report and \
+     the e2e fixtures, which drive a daemon with no window, rely on it, so changing it needs its own \
+     decision (ADR 0063)";
 
 const NO_KEYBOARD_FROM_A_TOOL: &str =
     "a tool sends no window_focus: hided refuses it (`what_the_daemon_sends_no_client_may`)";
@@ -96,9 +109,24 @@ const TABLE: [(Way, [Cell; 4]); 10] = [
     // its look, and its look wakes no sleeping agent.
     (
         Phone,
-        [Counts, Not, Cell::None("a phone draws no Desk's desk"), Not],
+        [
+            Counts,
+            Not,
+            Cell::None("a phone draws no Desk's desk"),
+            // The tab in front is on screen because no window reports, not
+            // because of the phone.
+            FollowUp(true, NO_WINDOW_COUNTS_AS_SHOWN),
+        ],
     ),
-    (NoWindow, [Not, Not, Not, Not]),
+    (
+        NoWindow,
+        [
+            FollowUp(true, NO_WINDOW_COUNTS_AS_SHOWN),
+            Not,
+            Not,
+            FollowUp(true, NO_WINDOW_COUNTS_AS_SHOWN),
+        ],
+    ),
     (
         Tool,
         [
@@ -180,26 +208,24 @@ fn look(runtime: &mut Runtime, way: Way, drawn: &str, pane: Option<&str>) {
         }
         ViewKeyboard | ViewBehind => {
             own_keyboard(runtime, None);
-            windows(runtime, "none");
             view(runtime, matches!(way, ViewKeyboard).then_some(drawn));
             pick(runtime, LookScreen::View(guest()));
         }
         Phone => {
             own_keyboard(runtime, None);
-            windows(runtime, "none");
             if let Some(pane) = pane {
                 send(runtime, "phone_viewing", json!({"pane_ids": [pane]}));
             }
         }
+        // The last window goes: hided lets go of its keyboard and keeps
+        // the screen it showed.
         NoWindow => {
             windows(runtime, "own");
             pick(runtime, LookScreen::Own);
             own_keyboard(runtime, None);
-            windows(runtime, "none");
         }
         Tool => {
             own_keyboard(runtime, None);
-            windows(runtime, "none");
             view(runtime, None);
             if let Some(pane) = pane {
                 choose(runtime, pane, LookScreen::View(guest()));
@@ -416,6 +442,10 @@ fn every_way_of_looking_counts_the_same_for_every_feature_that_reads_the_look() 
                 Cell::None(reason) => {
                     assert!(!reason.is_empty(), "{way:?} x {feature}: say why");
                     continue;
+                }
+                FollowUp(today, reason) => {
+                    assert!(!reason.is_empty(), "{way:?} x {feature}: say why");
+                    today
                 }
             };
             let got = decide(way);

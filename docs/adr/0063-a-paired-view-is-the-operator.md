@@ -10,7 +10,7 @@ The operator's MacBook rail shows the Mac mini's own Hide screen ([0042](0042-an
 An agent of the Mac mini's core opened a View, the operator looked at it in that tile with the keyboard there, and its `볼 것` never cleared.
 A View is seen only in front of a screen that holds the keyboard (PRD unseen-agent-views D-07), and the core heard the keyboard only from this machine's own windows (`window_focus`): the page in another machine's view said nothing of its focus (0042), hided refused it from a `remote` connection ([0041](0041-peer-connection.md#which-connection-may-send-what)), and the core kept it outside the operator's look, in `Runtime::window_focus`.
 The Mac mini has no window of its own, so nothing on it was ever seen, while the rows of the same pane were read through that very view (`remote_views`).
-About twenty fixes since 2026-11-07 each wired one way of looking into one feature, and the features disagreed: with no window connected a look chosen on this machine kept being read, agent sleep counted the tabs in front as on screen while nothing showed them, and a mission's first plan opened under another computer's screen.
+About twenty fixes since 2026-11-07 each wired one way of looking into one feature, and the features disagreed: agent sleep counted the tabs in front as on screen while every window showed another computer's screen, and missed this machine's panes a paired screen showed in a window here, and a mission's first plan opened under another computer's screen.
 
 ## Decision
 
@@ -30,10 +30,13 @@ hided keeps it on the view's seat (`remote_screen::Seat::hold_keyboard`), never 
 The keyboard ends with its seat: a newer view of the same guest starts with none, the view it replaced can no longer move it, and the seat's end, whether its tile was hidden, its socket closed or its window went, takes it along in the same message.
 The core refuses a keyboard named for a machine that shows no view.
 
-**No window.**
-A screen no window draws shows nothing: while no window of this machine reports what it shows, hided tells the core `none` (`demand::ScreenDemand`), and a launch starts there.
-A look chosen on this machine's own windows then waits until a window shows its own screen, as it waits while every window shows another computer's; the Mac mini is looked at only through the views that show it.
-Agent sleep's "on screen" holds no tab while no screen shows this machine, and holds this machine's panes a paired machine's screen shows in a window of this one, as the read axis reads them (`agent_sleep_on_screen`).
+**Agent sleep.**
+Agent sleep's "on screen" holds no tab while no screen shows this machine, every window of it showing another computer's screen and no view seated, and holds this machine's panes a paired machine's screen shows in a window of this one, as the read axis reads them (`agent_sleep_on_screen`).
+
+**A machine with no window of its own is left as it is.**
+While no window of this machine reports, hided keeps the screen it last told the core and a launch starts at this machine's own (`demand::ScreenDemand`, `OwnWindows`), so the Mac mini still counts its own screen as shown: a look chosen there is read, and its tabs in front are on screen, with nobody looking.
+Changing that needs its own decision (operator decision 2026-11-29): pages that never say what they show rely on it, and so do the e2e fixtures, which drive a daemon with no window and whose agents' turns are months old, so a daemon showing nothing put them to sleep as idle at once.
+The table test asserts today's answer for those cells as a known follow-up (`Cell::FollowUp`).
 
 **What the page decides by itself.**
 A page reads the same rule for what it decides without the core: a mission's first plan opens pinned only on the pane of the Workspace this window's keyboard draws (`missionReveal.ts` reads `keyboardScreen`), so never under another computer's screen.
@@ -41,6 +44,6 @@ A page reads the same rule for what it decides without the core: a mission's fir
 ## Consequences
 
 In the reported setting the View the operator looks at in the Mac mini's tile with the keyboard there is seen, and its `볼 것`, its badge and its notice go with it; leaving the tile, or the keyboard leaving the tile, leaves the next one unseen.
-A window that reconnects shows nothing for that moment, so a turn that ends then is news until the window says it is back, which reads it at once; an older page that never says what it shows counts as no window, which costs a notification and never misses one, the trade the operator chose on 2026-11-27.
+On the Mac mini a pane chosen on its own screen is still read with nobody looking; a View there is seen only through a view holding the keyboard, since no window of its own holds one.
 A paired machine's page draws this machine's work there as a terminal (`web/src/GuestPaneScreen.tsx`), never this machine's Views, so a View an agent in that work opened is seen only on a screen that draws this machine's Views.
-The table of every way of looking against each feature is one test, `hide-core/src/runtime/tests/look_table.rs`; the wire is held by `a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_it_lets_go` in `hided/tests/it/pairing/remote_view.rs`, `a_remote_screen_works_but_lets_nothing_in` in `hided/src/server/event_class.rs`, `the_machines_showing_this_one_are_the_guests_seated_now_each_with_its_own_keyboard` in `hided/src/remote_screen.rs` and `the_core_hears_another_computer_until_a_window_shows_its_own_and_none_when_the_last_goes` in `hided/src/demand.rs`.
+The table of every way of looking against each feature is one test, `hide-core/src/runtime/tests/look_table.rs`; the wire is held by `a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_it_lets_go` in `hided/tests/it/pairing/remote_view.rs`, `a_remote_screen_works_but_lets_nothing_in` in `hided/src/server/event_class.rs`, `the_machines_showing_this_one_are_the_guests_seated_now_each_with_its_own_keyboard` in `hided/src/remote_screen.rs` and `the_core_hears_another_computer_until_a_window_shows_its_own_and_keeps_it_when_the_last_goes` in `hided/src/demand.rs`.

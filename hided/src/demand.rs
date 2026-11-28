@@ -182,20 +182,11 @@ pub struct ScreenReport {
 }
 
 /// What the core hears of this machine's windows together: the screen they
-/// show, none while no window of this machine reports, and every pane of
-/// this machine's their paired screens show.
+/// show and every pane of this machine's their paired screens show.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScreenSum {
-    pub screen: Option<WindowScreen>,
+    pub screen: WindowScreen,
     pub shown_there: BTreeSet<String>,
-}
-
-impl ScreenSum {
-    /// What the core is told the windows show: `own`, `computer`, or `none`
-    /// while no window reports.
-    pub fn screen_str(&self) -> &'static str {
-        self.screen.map_or("none", WindowScreen::as_str)
-    }
 }
 
 /// What this machine's windows show (`window_screen`): each connection
@@ -203,13 +194,13 @@ impl ScreenSum {
 /// another computer's screen while every window that reports shows one, so
 /// a look chosen on this machine waits until a window shows its own screen
 /// again (`docs/status-model.md`, Hide owns the read axis). A connection
-/// that closes lets go of its report, and while no window reports the core
-/// hears that none shows anything: a window that closed, or is reconnecting,
-/// shows nothing, so a turn it never showed is not read for it, and a
-/// machine with no window of its own, which another computer opens, is
-/// looked at only through that computer's view (`docs/adr/0063-a-paired-view-is-the-operator.md`).
-/// A launch starts with no window, as the core does; a window says what it
-/// shows on each new connection. The panes of this machine's that a
+/// that closes lets go of its report, and when the last report goes the core
+/// keeps the screen it was last told: a window that closed, or is
+/// reconnecting, shows nothing, so a turn it never showed is not read for it.
+/// A launch starts at this machine's own screen, as the core does, and a
+/// window that never reports (an older app) keeps it there; quitting the app
+/// on another computer's screen and opening it again opens on this machine's
+/// own, which that window then says. The panes of this machine's that a
 /// window's paired screen shows count only while that window reports them,
 /// so a window that goes takes its pane with it.
 pub struct ScreenDemand {
@@ -218,8 +209,8 @@ pub struct ScreenDemand {
 
 struct ScreenReports {
     windows: HashMap<u64, ScreenReport>,
-    /// What the core was last told; a launch's is no window, with no pane
-    /// shown elsewhere.
+    /// What the core was last told; a launch's is this machine's own, with
+    /// no pane shown elsewhere.
     told: ScreenSum,
 }
 
@@ -229,7 +220,7 @@ impl Default for ScreenDemand {
             reports: Mutex::new(ScreenReports {
                 windows: HashMap::new(),
                 told: ScreenSum {
-                    screen: None,
+                    screen: WindowScreen::Own,
                     shown_there: BTreeSet::new(),
                 },
             }),
@@ -238,18 +229,18 @@ impl Default for ScreenDemand {
 }
 
 impl ScreenDemand {
-    /// What the reporting windows show together; none while no window
-    /// reports.
-    fn summed(windows: &HashMap<u64, ScreenReport>) -> ScreenSum {
+    /// What the reporting windows show together; while no window reports,
+    /// the screen last told and no pane.
+    fn summed(windows: &HashMap<u64, ScreenReport>, told: WindowScreen) -> ScreenSum {
         let screen = if windows
             .values()
             .any(|report| report.screen == WindowScreen::Own)
         {
-            Some(WindowScreen::Own)
+            WindowScreen::Own
         } else if windows.is_empty() {
-            None
+            told
         } else {
-            Some(WindowScreen::Computer)
+            WindowScreen::Computer
         };
         let mut shown_there = windows
             .values()
@@ -284,7 +275,7 @@ impl ScreenDemand {
             Some(report) => reports.windows.insert(connection, report),
             None => reports.windows.remove(&connection),
         };
-        let now = Self::summed(&reports.windows);
+        let now = Self::summed(&reports.windows, reports.told.screen);
         if now == reports.told {
             return None;
         }
@@ -494,25 +485,22 @@ mod tests {
 
     /// Another computer's screen reaches the core while every window that
     /// reports shows one; one window on this machine's own screen brings it
-    /// back. While no window reports, the core hears that none shows
-    /// anything, from a launch on and whichever screen the last one showed:
-    /// a window that closed or is reconnecting reads nothing it never showed,
-    /// and a machine no window of its own draws is looked at only through a
-    /// paired machine's view (`docs/adr/0063-a-paired-view-is-the-operator.md`).
-    /// A relaunched app opens on this machine's own screen and says so.
+    /// back. The last report going tells nothing, so a window that closed or
+    /// is reconnecting on another computer's screen reads nothing it never
+    /// showed; a relaunched app opens on this machine's own screen and says
+    /// so.
     #[test]
-    fn the_core_hears_another_computer_until_a_window_shows_its_own_and_none_when_the_last_goes() {
+    fn the_core_hears_another_computer_until_a_window_shows_its_own_and_keeps_it_when_the_last_goes()
+     {
         let demand = ScreenDemand::default();
         let heard = std::cell::RefCell::new(Vec::new());
-        let say = |now: &ScreenSum| heard.borrow_mut().push(now.screen_str());
+        let say = |now: &ScreenSum| heard.borrow_mut().push(now.screen);
         let shows = |screen| {
             Some(ScreenReport {
                 screen,
                 shown_there: None,
             })
         };
-        // A launch has no window: nothing to tell until one reports.
-        demand.release(9, say);
         demand.set(1, shows(WindowScreen::Own), say);
         demand.set(1, shows(WindowScreen::Computer), say);
         demand.set(1, shows(WindowScreen::Computer), say);
@@ -520,18 +508,21 @@ mod tests {
         demand.set(2, shows(WindowScreen::Computer), say);
         demand.release(2, say);
         // The last window goes on another computer's screen, then the same
-        // page reconnects there.
+        // page reconnects there: the core keeps what it held.
         demand.release(1, say);
         demand.set(3, shows(WindowScreen::Computer), say);
         demand.release(3, say);
         // The app opened again opens on this machine's own screen.
         demand.set(4, shows(WindowScreen::Own), say);
-        // The last window going on this machine's own screen leaves none.
+        // The last window going on this machine's own screen keeps that too.
         demand.release(4, say);
         assert_eq!(
             heard.into_inner(),
             [
-                "own", "computer", "own", "computer", "none", "computer", "none", "own", "none",
+                WindowScreen::Computer,
+                WindowScreen::Own,
+                WindowScreen::Computer,
+                WindowScreen::Own,
             ]
         );
     }
@@ -580,17 +571,13 @@ mod tests {
         assert_eq!(
             heard.into_inner(),
             [
-                (Some(Computer), p(&["remote:mini:pane:p1"])),
-                (
-                    Some(Computer),
-                    p(&["remote:mini:pane:p1", "remote:mini:pane:p2"])
-                ),
-                (Some(Own), p(&["remote:mini:pane:p1"])),
-                (Some(Own), p(&[])),
-                (Some(Computer), p(&["remote:mini:pane:p3"])),
-                // The last window goes: no window shows anything, its pane
-                // goes with it.
-                (None, p(&[])),
+                (Computer, p(&["remote:mini:pane:p1"])),
+                (Computer, p(&["remote:mini:pane:p1", "remote:mini:pane:p2"])),
+                (Own, p(&["remote:mini:pane:p1"])),
+                (Own, p(&[])),
+                (Computer, p(&["remote:mini:pane:p3"])),
+                // The last window goes: the screen stays as told, its pane goes.
+                (Computer, p(&[])),
             ]
         );
     }

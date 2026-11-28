@@ -1153,9 +1153,9 @@ impl Runtime {
 
     /// The panes of the tabs on one machine's screen; empty while another
     /// device is in front, because none of this machine's tabs is then, and
-    /// while no screen shows this machine: no window of it shows its own
-    /// screen and no paired machine's view of it is seated (`look.rs`,
-    /// `any_shows`). Its panes a paired machine's screen shows in a window
+    /// while no screen shows this machine: every window of it that reports
+    /// shows another computer's screen and no paired machine's view of it is
+    /// seated (`look.rs`, `any_shows`). Its panes a paired machine's screen shows in a window
     /// of this one are on screen there (`shown_there`), as the read axis
     /// reads them. A project no list shows (an automation's own folder) is
     /// drawn by no Workspace, though the keys typed into a run's terminal

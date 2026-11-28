@@ -3945,13 +3945,13 @@ fn dispatch_window_screen(core: &CoreHandle, connection: u64, now: &crate::deman
         "component": "hided",
         "kind": "window_screen.observation",
         "connection": connection,
-        "screen": now.screen_str(),
+        "screen": now.screen.as_str(),
         "shown_there": now.shown_there.len(),
     }));
     let event = json!({
         "schema_version": SCHEMA_VERSION,
         "kind": "window_screen",
-        "payload": {"screen": now.screen_str(), "shown_there": now.shown_there},
+        "payload": {"screen": now.screen.as_str(), "shown_there": now.shown_there},
     });
     if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
         hide_core::diagnostic!(json!({
