@@ -94,12 +94,19 @@ pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
 /// One thought's words; a longer thought is cut with `…`.
 pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
-/// A call's title and each input it keeps; longer ones are cut with `…`.
+/// One line at most, whatever its kind, so the turn's byte cap always has a
+/// line it can drop and never keeps one larger than itself: a kept call is
+/// built to fit (its parts below add up under it), a thought is cut shorter,
+/// and a line read from a saved record past it is dropped and counted.
+pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+/// A call's title, its inputs together and its place; longer ones are cut
+/// with `…`.
 const MAX_CALL_TEXT_BYTES: usize = 2 * 1024;
-/// What came out of a call: a line shows its first four lines.
-const MAX_CALL_OUTPUT_BYTES: usize = 1024;
-/// A file change a call keeps whole, its old and new text together; a
-/// larger one keeps only its path, in the call's places.
+/// A call's id, kind and status: short words an agent never makes long.
+const MAX_CALL_WORD_BYTES: usize = 256;
+/// The file changes a call keeps whole, their old and new text together, for
+/// the `+n −m` its line counts; a change past what is left keeps only its
+/// path, in the call's places.
 const MAX_CALL_DIFF_BYTES: usize = 8 * 1024;
 
 /// The inputs a call keeps, the ones a line names it by (`subjectOf` and
@@ -136,8 +143,9 @@ pub(crate) fn cut_text(text: &str, max: usize) -> String {
 /// A tool call as a turn's line keeps it (`DeskTurnLine::Tool`): the ACP
 /// `tool_call` a session's thread holds, its updates merged, with only what
 /// its line shows (its id, title, kind and status, the inputs that name it,
-/// its first place, what came out and the files it changed) and each cut,
-/// so one line costs a few KiB at most. `at_ms` is when the turn first saw
+/// its first place and the files it changed) and each cut, so one line costs
+/// a few KiB at most. What came out of it is not kept: an opened run shows
+/// one head line per call, and the output stays in the agent's own record. `at_ms` is when the turn first saw
 /// it, which a running command's clock counts from.
 pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Value {
     use serde_json::{Map, Value, json};
@@ -146,7 +154,10 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     kept.insert("sessionUpdate".into(), json!("tool_call"));
     kept.insert(
         "toolCallId".into(),
-        json!(text("toolCallId").unwrap_or_default()),
+        json!(cut_text(
+            text("toolCallId").unwrap_or_default(),
+            MAX_CALL_WORD_BYTES
+        )),
     );
     kept.insert(
         "title".into(),
@@ -157,7 +168,7 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     );
     for key in ["kind", "status"] {
         if let Some(value) = text(key) {
-            kept.insert(key.into(), json!(value));
+            kept.insert(key.into(), json!(cut_text(value, MAX_CALL_WORD_BYTES)));
         }
     }
     match call.get("rawInput") {
@@ -168,26 +179,30 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
             );
         }
         Some(Value::Object(input)) => {
-            let inputs: Map<String, Value> = input
-                .iter()
-                .filter(|(key, _)| CALL_INPUTS.contains(&key.to_lowercase().as_str()))
-                .filter_map(|(key, value)| {
-                    let value = match value {
-                        Value::String(value) => cut_text(value, MAX_CALL_TEXT_BYTES),
-                        // Codex's `command` is the words of the line, as an array.
-                        Value::Array(words) => cut_text(
-                            &words
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .collect::<Vec<_>>()
-                                .join(" "),
-                            MAX_CALL_TEXT_BYTES,
-                        ),
-                        _ => return None,
-                    };
-                    Some((key.clone(), Value::String(value)))
-                })
-                .collect();
+            // The inputs share one budget, in the order the call holds them.
+            let mut left = MAX_CALL_TEXT_BYTES;
+            let mut inputs = Map::new();
+            for (key, value) in input {
+                if left == 0 {
+                    break;
+                }
+                if !CALL_INPUTS.contains(&key.to_lowercase().as_str()) {
+                    continue;
+                }
+                let value = match value {
+                    Value::String(value) => value.clone(),
+                    // Codex's `command` is the words of the line, as an array.
+                    Value::Array(words) => words
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => continue,
+                };
+                let value = cut_text(&value, left);
+                left = left.saturating_sub(key.len() + value.len());
+                inputs.insert(key.clone(), Value::String(value));
+            }
             if !inputs.is_empty() {
                 kept.insert("rawInput".into(), Value::Object(inputs));
             }
@@ -206,49 +221,25 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
             json!([{ "path": cut_text(first, MAX_CALL_TEXT_BYTES) }]),
         );
     }
-    let mut content = Vec::new();
-    let mut words = String::new();
-    for item in call
+    // The changes share one budget: each that still fits is kept whole.
+    let mut left = MAX_CALL_DIFF_BYTES;
+    let content: Vec<Value> = call
         .get("content")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-    {
-        match item.get("type").and_then(Value::as_str) {
-            Some("content") => {
-                if let Some(said) = item.pointer("/content/text").and_then(Value::as_str) {
-                    if !words.is_empty() {
-                        words.push('\n');
-                    }
-                    words.push_str(said);
-                }
-            }
-            Some("diff") => {
-                let path = item.get("path").and_then(Value::as_str).unwrap_or_default();
-                let old = item
-                    .get("oldText")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let new = item
-                    .get("newText")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if old.len() + new.len() <= MAX_CALL_DIFF_BYTES && path.len() <= MAX_CALL_TEXT_BYTES
-                {
-                    content.push(
-                        json!({"type": "diff", "path": path, "oldText": old, "newText": new}),
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-    if !words.is_empty() {
-        content.insert(
-            0,
-            json!({"type": "content", "content": {"type": "text", "text": cut_text(&words, MAX_CALL_OUTPUT_BYTES)}}),
-        );
-    }
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("diff"))
+        .filter_map(|item| {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let (path, old, new) = (text("path"), text("oldText"), text("newText"));
+            // Its own fields count too, so empty changes cannot pile up.
+            let size = 32 + path.len() + old.len() + new.len();
+            (size <= left).then(|| {
+                left -= size;
+                json!({"type": "diff", "path": path, "oldText": old, "newText": new})
+            })
+        })
+        .collect();
     if !content.is_empty() {
         kept.insert("content".into(), Value::Array(content));
     }
@@ -406,6 +397,11 @@ impl Conversation {
                 lines, lines_cut, ..
             } = item
             {
+                // A line past the one-line cap (a record from before it) is
+                // dropped wherever it stands.
+                let before = lines.len();
+                lines.retain(|line| line.bytes() <= MAX_LINE_BYTES);
+                *lines_cut = lines_cut.saturating_add((before - lines.len()) as u32);
                 let mut turn_bytes: usize = lines.iter().map(DeskTurnLine::bytes).sum();
                 let mut drop = 0;
                 while lines.len() - drop > MAX_TURN_LINES
@@ -1431,6 +1427,7 @@ mod tests {
             thought_ms: None,
             lines,
             lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
             compaction: None,
@@ -1594,13 +1591,103 @@ mod tests {
         );
         assert_eq!(kept["locations"], serde_json::json!([{"path": "/p/a.md"}]));
         let content = kept["content"].as_array().unwrap();
-        assert_eq!(content.len(), 2, "the large diff keeps only its place");
-        assert_eq!(
-            content[0]["content"]["text"].as_str().unwrap().len(),
-            MAX_CALL_OUTPUT_BYTES + "…".len()
-        );
-        assert_eq!(content[1]["path"], "/p/a.md");
+        // What came out is not kept, and the large diff keeps only its place.
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["path"], "/p/a.md");
         assert_eq!(kept["_meta"]["hide"]["at_ms"], 42);
+    }
+
+    #[test]
+    fn a_kept_call_stays_within_one_line_however_large_the_call_is() {
+        let long = "x".repeat(100_000);
+        let inputs: serde_json::Map<String, serde_json::Value> = CALL_INPUTS
+            .iter()
+            .map(|key| (key.to_string(), serde_json::json!(long)))
+            .collect();
+        let diffs: Vec<serde_json::Value> = (0..2000)
+            .map(|at| {
+                if at % 2 == 0 {
+                    serde_json::json!({"type": "diff", "path": "", "newText": ""})
+                } else {
+                    serde_json::json!({"type": "diff", "path": format!("/p/{at}"), "oldText": "a".repeat(2000), "newText": "b".repeat(2000)})
+                }
+            })
+            .collect();
+        let call = serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": long, "title": long,
+            "kind": long, "status": long, "rawInput": inputs, "locations": [{"path": long}], "content": diffs});
+        let line = DeskTurnLine::Tool {
+            at: 0,
+            call: kept_call(&call, 7),
+        };
+        assert!(line.bytes() <= MAX_LINE_BYTES, "{} bytes", line.bytes());
+        // So one turn of such calls keeps as many as its byte cap holds, and
+        // never one larger than the cap.
+        let mut turn = TurnLines::default();
+        for at in 0..20 {
+            let mut call = call.clone();
+            call["toolCallId"] = serde_json::json!(format!("t{at}"));
+            turn.call(0, kept_call(&call, 7));
+        }
+        assert!(turn.lines.iter().map(DeskTurnLine::bytes).sum::<usize>() <= MAX_TURN_LINE_BYTES);
+        assert!(turn.cut > 0);
+    }
+
+    /// A screen loaded before `lines` reads `steps[kind]` on every reply and
+    /// is not reloaded when the core is replaced (review round 1 of pull
+    /// request 3190, R4): the reply still carries the counts, as zeros.
+    #[test]
+    fn a_reply_still_carries_zero_step_counts_for_a_screen_from_before_its_lines() {
+        let mut conversation = Conversation::default();
+        conversation.push(DeskItem::Reply {
+            id: 1,
+            agent: AdapterId::CLAUDE,
+            text: "done".into(),
+            at_ms: 0,
+            state: DeskReplyState::Done,
+            thought_ms: Some(8_000),
+            lines: vec![DeskTurnLine::Thought { at: 0, text: "look".into() }],
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            compaction: None,
+        });
+        let sent = serde_json::to_value(&conversation.items[0]).unwrap();
+        assert_eq!(
+            sent["steps"],
+            serde_json::json!({"sessions": 0, "files": 0, "letters": 0, "starts": 0, "other": 0})
+        );
+        // Read back, it is the same reply.
+        let read: DeskItem = serde_json::from_value(sent).unwrap();
+        assert_eq!(read, conversation.items[0]);
+    }
+
+    #[test]
+    fn a_saved_line_past_the_one_line_cap_is_dropped_and_counted() {
+        let mut conversation = Conversation::default();
+        conversation.items.push(DeskItem::Reply {
+            id: 1,
+            agent: AdapterId::CLAUDE,
+            text: "done".into(),
+            at_ms: 0,
+            state: DeskReplyState::Done,
+            thought_ms: None,
+            lines: vec![
+                DeskTurnLine::Thought { at: 0, text: "x".repeat(MAX_LINE_BYTES + 1) },
+                DeskTurnLine::Thought { at: 0, text: "kept".into() },
+            ],
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            compaction: None,
+        });
+        conversation.trim();
+        let DeskItem::Reply { lines, lines_cut, .. } = &conversation.items[0] else {
+            panic!("a reply");
+        };
+        assert_eq!(lines, &vec![DeskTurnLine::Thought { at: 0, text: "kept".into() }]);
+        assert_eq!(*lines_cut, 1);
     }
 
     #[test]
@@ -1617,6 +1704,7 @@ mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
             compaction: None,

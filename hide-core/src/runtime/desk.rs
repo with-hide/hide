@@ -1465,6 +1465,7 @@ impl Runtime {
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
+                steps: crate::model::OldSteps,
                 mentions,
                 missions,
                 compaction: turn.compaction,
@@ -1681,7 +1682,7 @@ impl Runtime {
                 let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
                     return false;
                 };
-                if !turn.lines.call(turn.answer.text().len(), call) {
+                if !turn.lines.call(turn.answer.settled(), call) {
                     return false;
                 }
                 self.compose_desk_live();
@@ -1691,7 +1692,7 @@ impl Runtime {
                 let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
                     return false;
                 };
-                if !turn.lines.thought(turn.answer.text().len(), &text) {
+                if !turn.lines.thought(turn.answer.settled(), &text) {
                     return false;
                 }
                 self.compose_desk_live();
@@ -2160,7 +2161,7 @@ impl Runtime {
     /// turn's words and calls rather than above them.
     pub(in crate::runtime) fn desk_mark_item(&mut self, id: u64) {
         if let Some(turn) = self.desk.turn.as_mut() {
-            turn.lines.item(turn.answer.text().len(), id);
+            turn.lines.item(turn.answer.settled(), id);
             self.compose_desk_live();
         }
     }

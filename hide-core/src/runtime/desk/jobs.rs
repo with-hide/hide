@@ -2559,6 +2559,7 @@ mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
                 name: "fixer".into(),
@@ -2637,6 +2638,7 @@ mod tests {
             thought_ms: None,
             lines: Vec::new(),
             lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
             compaction: None,

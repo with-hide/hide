@@ -846,6 +846,9 @@ pub enum DeskItem {
         /// (`crate::desk::MAX_TURN_LINES`, `crate::desk::MAX_RECORD_LINES`).
         #[serde(default, skip_serializing_if = "is_zero")]
         lines_cut: u32,
+        /// Written for a screen from before `lines`, read by nothing now.
+        #[serde(default, skip_deserializing)]
+        steps: OldSteps,
         /// The sessions the reply names as `@session(<id> <name>)`, each a
         /// chip.
         #[serde(default)]
@@ -1335,6 +1338,26 @@ pub(crate) fn desk_value_bytes(value: &serde_json::Value) -> usize {
             .map(|(key, value)| key.len() + desk_value_bytes(value))
             .sum(),
         Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+    }
+}
+
+/// The step counts a reply carried before its `lines`, written as zeros
+/// (`{"sessions":0,…}`) on the wire and in the record, and never read back.
+/// A screen loaded before `lines` came is not reloaded when the core is
+/// replaced, and it reads `steps[kind]` on every reply (`DeskReplySteps`,
+/// removed in mission-115), so without it that screen throws on Desk's first
+/// reply. Remove it once no such screen can still be open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OldSteps;
+
+impl Serialize for OldSteps {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(5))?;
+        for kind in ["sessions", "files", "letters", "starts", "other"] {
+            map.serialize_entry(kind, &0)?;
+        }
+        map.end()
     }
 }
 
