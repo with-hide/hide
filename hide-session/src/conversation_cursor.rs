@@ -805,6 +805,17 @@ impl LargeRecord {
                 } else if byte == b'"' {
                     let token = self.token.take().unwrap();
                     if token.key {
+                        // A repeated top-level kind or step index replaces
+                        // the one before, as a parsed record keeps the last
+                        // value of a field: a later value the scan does not
+                        // keep (a `null`, a string index) leaves none.
+                        if self.frames.len() == 1 {
+                            match token.value.as_str() {
+                                "type" => self.root_kind.clear(),
+                                "step_index" => self.step_index.clear(),
+                                _ => (),
+                            }
+                        }
                         if let Some(frame) = self.frames.last_mut() {
                             frame.key = token.value;
                             frame.expecting_key = false;

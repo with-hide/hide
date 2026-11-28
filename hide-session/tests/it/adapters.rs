@@ -5516,12 +5516,32 @@ pub(crate) mod antigravity {
     /// Appends agy 1.5.19's records, as its transcript writes them, to the
     /// fixture's conversation.
     fn append(native: &Native, records: &[serde_json::Value]) {
+        append_lines(native, records.iter().map(ToString::to_string));
+    }
+
+    fn append_lines(native: &Native, lines: impl IntoIterator<Item = String>) {
         use std::io::Write;
         let path = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
         let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
-        for record in records {
-            writeln!(file, "{record}").unwrap();
+        for line in lines {
+            writeln!(file, "{line}").unwrap();
         }
+    }
+
+    /// Records that repeat a field, whose last value makes them no step:
+    /// `content` long enough to pass the line cap when `oversized`.
+    fn repeated_fields(oversized: bool) -> [String; 2] {
+        let content = "x".repeat(if oversized {
+            hide_session::SESSION_LINE_LIMIT_BYTES
+        } else {
+            8
+        });
+        [
+            format!(
+                r#"{{"type":"GENERIC","step_index":7,"step_index":"bad","content":"{content}"}}"#
+            ),
+            format!(r#"{{"step_index":7,"type":"GENERIC","type":null,"content":"{content}"}}"#),
+        ]
     }
 
     /// agy 1.5.19's `ask_question` call, as a model step writes it.
@@ -5645,6 +5665,10 @@ pub(crate) mod antigravity {
             assert_eq!(waiting.waiting(), Some(Waiting::Question), "{record}");
             assert!(waiting.user_turn().unwrap().content.is_some(), "{record}");
         }
+        for line in repeated_fields(false) {
+            append_lines(&native, [line.clone()]);
+            assert_eq!(turns(&native).waiting(), Some(Waiting::Question), "{line}");
+        }
         append(
             &native,
             &[
@@ -5665,6 +5689,12 @@ pub(crate) mod antigravity {
         ] {
             append(&native, &[record]);
             assert_eq!(turns(&native).waiting(), Some(Waiting::Question));
+        }
+        for line in repeated_fields(true) {
+            append_lines(&native, [line]);
+            let waiting = turns(&native);
+            assert_eq!(waiting.waiting(), Some(Waiting::Question));
+            assert!(waiting.user_turn().unwrap().content.is_some());
         }
         append(&native, &[oversized(Some(7), "GENERIC")]);
         let answered = turns(&native);
