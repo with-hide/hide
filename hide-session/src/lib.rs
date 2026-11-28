@@ -607,6 +607,9 @@ impl ConversationEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
 pub enum SkipReason {
     MalformedJson,
+    /// JSON that is not a record of the session's format (an agy line with
+    /// no step index or kind).
+    MalformedRecord,
     MissingTimestamp,
     InvalidTimestamp,
     NonConversationCapacity,
@@ -623,6 +626,7 @@ impl SkipReason {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MalformedJson => "malformed_json",
+            Self::MalformedRecord => "malformed_record",
             Self::MissingTimestamp => "missing_timestamp",
             Self::InvalidTimestamp => "invalid_timestamp",
             Self::NonConversationCapacity => "non_conversation_capacity",
@@ -1429,10 +1433,10 @@ impl Format {
                 extract: |item, _| antigravity::parse_line(item),
                 link: links::antigravity_line,
                 turns: Turns {
-                    parser: None,
+                    parser: Some(antigravity::turn),
                     wake: None,
                     tools: None,
-                    human_starts_turn: false,
+                    human_starts_turn: true,
                     replies: false,
                 },
             },

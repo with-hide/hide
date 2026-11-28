@@ -67,7 +67,7 @@
     "docs/adr/0052-home-boundary.md": {"max": 1, "reason": "to-rewrite"},
     "docs/adr/0057-install-kit.md": {"max": 5, "reason": "to-rewrite"},
     "docs/adr/0058-herdr-left-behind.md": {"max": 17, "reason": "to-rewrite"},
-    "docs/agent-hooks.md": {"max": 42, "reason": "to-rewrite"},
+    "docs/agent-hooks.md": {"max": 41, "reason": "to-rewrite"},
 
     "docs/delivery.md": {"max": 12, "reason": "measured"},
 

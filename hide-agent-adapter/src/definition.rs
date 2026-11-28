@@ -192,6 +192,15 @@ pub fn builtin_account(id: &str) -> Option<&'static AccountRule> {
         .as_ref()
 }
 
+/// Which of Hide's hook readers reads the built-in agent with this id, from
+/// its file's constants alone, without reading the file.
+pub fn builtin_hooks(id: &str) -> Option<Hooks> {
+    builtin::ALL
+        .iter()
+        .find(|builtin| builtin.id == id)
+        .map(|builtin| builtin.hooks)
+}
+
 /// The built-in definition with this id.
 pub fn builtin(id: &str) -> Option<&'static Definition> {
     builtins().iter().find(|definition| definition.id == id)

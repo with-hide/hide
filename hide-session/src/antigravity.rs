@@ -13,7 +13,11 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::source::facts::Header;
-use crate::{ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError};
+use crate::turns::{ToolTurnMark, TurnMark};
+use crate::{
+    ConversationEvent, DiscoveryBudget, EventKind, LineResult, ReadRefusal, SessionError,
+    SkipReason,
+};
 
 /// A conversation's transcript, below its folder.
 const TRANSCRIPT: [&str; 3] = [".system_generated", "logs", "transcript_full.jsonl"];
@@ -521,13 +525,12 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
     match item["type"].as_str() {
         Some("USER_INPUT") if hook => event("user", EventKind::Injected, request_text(content)),
         Some("USER_INPUT") => {
-            let text = request_text(content);
-            let kind = if crate::has_injected_prefix(text) {
-                EventKind::Injected
-            } else {
+            let kind = if typed_by_operator(item) {
                 EventKind::Human
+            } else {
+                EventKind::Injected
             };
-            event("user", kind, text)
+            event("user", kind, request_text(content))
         }
         Some("PLANNER_RESPONSE") => event("assistant", EventKind::Assistant, content.trim()),
         // A subagent's first step carries its parent's message; neither is
@@ -541,6 +544,83 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
         }
         _ => LineResult::Ignore,
     }
+}
+
+/// A prompt the operator typed: a `USER_INPUT` step a hook did not inject
+/// whose request carries no prefix Hide or the agent puts on a message of
+/// its own. Its event starts the turn ([`EventKind::Human`]).
+fn typed_by_operator(item: &Value) -> bool {
+    let text = request_text(item["content"].as_str().unwrap_or_default());
+    item["type"] == "USER_INPUT"
+        && item["source"] != "SYSTEM_SDK"
+        && !text.is_empty()
+        && !crate::has_injected_prefix(text)
+}
+
+/// agy's own question tool: a model step's `ask_question` call holds agy
+/// until the operator answers or skips it in its terminal (agy 1.5.19).
+const QUESTION_TOOL: &str = "ask_question";
+
+/// agy's waits: a model step's `ask_question` call holds a question, worded
+/// by its `questions` (`question`, plain-string `options`,
+/// `is_multi_select`). agy writes no result naming the call, and the call
+/// holds agy until it is answered, so any later step answers it: the call's
+/// own result, a message, an error ([`ToolTurnMark::WentOn`]). A prompt the
+/// operator typed answers it as the turn it starts, through its event.
+///
+/// Only a step counts: every record agy writes is an object with its
+/// `step_index` and its `type` ([`step_index`]). A value that is not one says
+/// nothing about agy going on, so it answers no question and is skipped as
+/// a record that is not the format's.
+pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipReason> {
+    let Some(step) = step_index(item) else {
+        return Err(SkipReason::MalformedRecord);
+    };
+    if typed_by_operator(item) {
+        return Ok(None);
+    }
+    let mut marks = vec![ToolTurnMark::WentOn];
+    let calls = item
+        .get("tool_calls")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, call)| call.get("name").and_then(Value::as_str) == Some(QUESTION_TOOL));
+    for (at, call) in calls {
+        let content = call
+            .pointer("/args/questions")
+            .and_then(Value::as_array)
+            .filter(|questions| {
+                !questions.is_empty() && questions.len() <= crate::turns::QUESTION_CALL_LIMIT
+            })
+            .and_then(|questions| {
+                crate::turns::native::plain_options_content(
+                    questions,
+                    "question",
+                    Some("is_multi_select"),
+                )
+            });
+        marks.push(ToolTurnMark::Asked {
+            call: format!("{step}:{at}"),
+            content,
+        });
+    }
+    Ok(Some(TurnMark::Tools(marks)))
+}
+
+/// The index of `item` when it is one of agy's steps: an object carrying
+/// its unsigned `step_index` and a named `type`, as every record of agy
+/// 1.3.6 to 1.5.19 is. The bounded scan of a record too large to keep asks
+/// the same of the record's top level (`conversation_cursor`).
+pub(crate) fn step_index(item: &Value) -> Option<u64> {
+    let named = item
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| !kind.is_empty());
+    item.get("step_index")
+        .and_then(Value::as_u64)
+        .filter(|_| named)
 }
 
 #[cfg(test)]

@@ -1563,17 +1563,31 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 }
 
 /// A permission prompt or dialog holds the pane: the hook's `waiting` turn,
-/// or, for a session whose hook has reported no turn, the engine's blocked
-/// prompt. A hook that reported the turn has said whether it waits on a
-/// permission, so the engine's blocked prompt is no longer the answer for it.
+/// or the engine's blocked prompt. A hook whose dialect reports waits and
+/// that reported the turn has said whether it waits, so the engine's blocked
+/// prompt is no longer the answer for it; any other hook's turn says nothing
+/// of a wait (agy's working turn while its question or permission is on the
+/// screen), so the screen says it.
 fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     if reports_nothing(agent) {
         return false;
     }
     match hook_turn(agent) {
-        Some(turn) => turn == HookTurn::Waiting,
-        None => agent.agent_status.as_deref() == Some("blocked"),
+        Some(turn) if hook_reports_waits(agent) => turn == HookTurn::Waiting,
+        Some(HookTurn::Waiting) => true,
+        _ => agent.agent_status.as_deref() == Some("blocked"),
     }
+}
+
+/// Whether the agent's hook reports a turn that waits on the operator, as
+/// its built-in definition's hook dialect says.
+fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {
+    agent
+        .agent
+        .as_deref()
+        .and_then(hide_agent_adapter::adapter)
+        .and_then(|adapter| hide_agent_adapter::definition::builtin_hooks(adapter.id))
+        .is_some_and(hide_agent_adapter::definition::Hooks::reports_waits)
 }
 
 /// A native question or plan approval the session read holds for the engine's
