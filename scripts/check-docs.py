@@ -54,11 +54,9 @@ EXCEPTIONS = {
 
 
 
-    'docs/TESTING.md',
 
     'docs/UI_BEHAVIOR.md',
 
-    'docs/VERIFICATION.md',
 
     'docs/adr/0004-drawn-ahead-of-the-engine.md',
 

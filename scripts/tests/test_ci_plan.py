@@ -1283,7 +1283,7 @@ class Workflows(unittest.TestCase):
         # repeating it for up to 91 minutes (docs/TESTING.md, "The repeat lane").
         # The macOS desktop lane's two builds (see above) are two of the 81.
         self.assertLessEqual(most, 81, "a run starts more jobs than the suites and native SDK contracts need")
-        testing = (ROOT / "docs/TESTING.md").read_text()
+        testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
 
