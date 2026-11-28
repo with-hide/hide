@@ -5690,16 +5690,31 @@ pub(crate) mod antigravity {
             append(&native, &[record]);
             assert_eq!(turns(&native).waiting(), Some(Waiting::Question));
         }
-        for line in repeated_fields(true) {
-            append_lines(&native, [line]);
-            let waiting = turns(&native);
-            assert_eq!(waiting.waiting(), Some(Waiting::Question));
-            assert!(waiting.user_turn().unwrap().content.is_some());
-        }
         append(&native, &[oversized(Some(7), "GENERIC")]);
         let answered = turns(&native);
         assert_eq!(answered.waiting(), Some(Waiting::Nothing));
         assert!(answered.user_turn().is_none());
+    }
+
+    /// One read takes at most `SESSION_INCREMENT_READ_LIMIT_BYTES`, so the
+    /// records past the line cap fit one read here.
+    #[test]
+    fn an_agy_record_too_large_to_read_that_repeats_a_field_is_read_by_its_last_value() {
+        let native = Native::new();
+        append(&native, &[asks(6)]);
+        for line in repeated_fields(true) {
+            append_lines(&native, [line.clone()]);
+            let waiting = turns(&native);
+            assert_eq!(
+                waiting.waiting(),
+                Some(Waiting::Question),
+                "{}",
+                &line[..60]
+            );
+            assert!(waiting.user_turn().unwrap().content.is_some());
+        }
+        append(&native, &[oversized(Some(7), "GENERIC")]);
+        assert_eq!(turns(&native).waiting(), Some(Waiting::Nothing));
     }
 
     #[test]
