@@ -59,6 +59,16 @@ it("says how long the agent thought in the bare thought's place, and how many ea
   expect(timed.querySelector("[data-tool-cut]")?.getAttribute("data-tool-cut")).toBe("3");
 });
 
+it("draws a run that cannot open, as the phone draws it, as its mark and words alone with no button or chevron", async () => {
+  const run = runOf([command("c1", "completed"), command("c2", "failed")]);
+  const host = await render(<ToolRunLine run={run} open={false} />);
+  const line = host.querySelector<HTMLElement>("[data-conversation-run]")!;
+  expect(line.getAttribute("data-conversation-run")).toBe("still");
+  expect(line.textContent).toBe("Ran 2 commands · 1 failed");
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.querySelectorAll("svg")).toHaveLength(1);
+});
+
 const letter: Letter = { key: "l1", direction: "received", peer: { name: "m110-mini-journey", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "reply", first: "1) 지웠어요", text: "1) 지웠어요\n2) 다시 돌렸어요", command: null };
 
 it("draws a letter's band by its arrow, name, kind and first line, opens the whole letter on a press, and leaves the name to open its session", async () => {
@@ -82,6 +92,10 @@ it("draws a letter's band by its arrow, name, kind and first line, opens the who
   // A screen's own word stands at the band's end, before the chevron.
   const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
   expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
+  // A reply whose letter the record does not hold names no one.
+  const nameless = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={toggle} />);
+  expect(nameless.querySelector("[data-letter-peer]")).toBeNull();
+  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→Reply1) 지웠어요");
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {

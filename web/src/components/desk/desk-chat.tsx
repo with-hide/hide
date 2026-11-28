@@ -588,7 +588,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
                 <TurnRow row={one} segment={row.segment} context={context} />
               </div>
             ))
-            : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} onToggle={noOp} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+            : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
             : <DeskReply text={row.source.text} stopped={row.source.stopped} compaction={row.source.compaction} />}
         </li>
       ))}
@@ -598,7 +598,6 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
 
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_CHIPS: readonly DeskSessionChip[] = [];
-const noOp = () => undefined;
 
 /**
  * The empty Desk (D-68, B2, D-75): what Desk does in a line, three examples
