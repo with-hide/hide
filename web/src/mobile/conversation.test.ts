@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { conversationRows, conversationTurns, runCounts, type ConversationRow } from "../components/conversation/rows";
 import { phoneLines } from "./messages";
-import type { Conversation, PhoneAgent, PhoneThreadUpdate } from "./protocol";
+import { MESSAGE_CHARS, mergeConversation, type Conversation, type PhoneAgent, type PhoneThreadUpdate } from "./protocol";
 
 // What a Mac sends a phone that reads the thread (hided/src/mobile/conversation.rs): a call's kind, state and time, its title
 // empty, and a fixed-length token in place of each piece of its input, each place and each changed line.
@@ -86,6 +86,30 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
       at({ sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["새 폴더"] } } }),
     ]));
     expect(shape(rows)).toEqual(["text:하나만 정할게요.", "question:어느 폴더에 둘까요?=새 폴더"]);
+  });
+
+  it("joins one message's pieces from two frames and keeps 20,000 characters of it, cut and marked", () => {
+    const first = mergeConversation(null, { mode: "reset", updates: [say("agent_message_chunk", "가".repeat(15_000), "a1")], parts: {}, sessions: {}, before: null });
+    const both = mergeConversation(first, { mode: "append", updates: [say("agent_message_chunk", "나".repeat(15_000), "a1")] });
+    const rows = rowsOf(both);
+    expect(rows).toHaveLength(1);
+    const text = rows[0]!.kind === "text" ? rows[0]!.line.text : "";
+    expect(Array.from(text)).toHaveLength(MESSAGE_CHARS + 1);
+    expect(text.startsWith("가".repeat(15_000) + "나")).toBe(true);
+    expect(text.endsWith("나…")).toBe(true);
+  });
+
+  it("names a reply the session sent by the addressee its answer named, and places that session among the phone's agents", () => {
+    const codex: PhoneAgent = { device_id: "local", pane_id: "w1:p3", root_pane_id: "w1:p3", group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "codex", title: "m115-rows", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false };
+    // As the Mac sends a `hide letter reply` call: no input, its part naming the addressee the answer printed.
+    const value = conversation(
+      [say("agent_message_chunk", "답장할게요.", "a1"), at({ sessionUpdate: "tool_call", toolCallId: "r1", title: "", kind: "execute", status: "completed" })],
+      { parts: { r1: { kind: "letter", to: "m115-rows", body: "확인했어요", letter_kind: "reply", reply_to: "letter-7" } }, sessions: { "m115-rows": { pane_id: "w1:p3", machine: "local" } } },
+    );
+    const rows = rowsOf(value, [codex]);
+    const band = rows.find((row) => row.kind === "letter");
+    expect(band?.kind === "letter" && band.letter).toMatchObject({ direction: "sent", kind: "reply", first: "확인했어요", peer: { name: "m115-rows", pane_id: "w1:p3" } });
+    expect(phoneLines(value, [codex]).keys.get("m115-rows")).toEqual({ device_id: "local", pane_id: "w1:p3" });
   });
 
   it("draws a Mac before the thread as words alone: the operator's bubble, the agent's words, no gray line", () => {

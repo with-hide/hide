@@ -853,6 +853,9 @@ export function boxDrawingRow(text: string): boolean {
   return /^[\s\u2500-\u257f]*[\u2500-\u257f][\s\u2500-\u257f]*$/.test(text);
 }
 
+/** The characters one message keeps, on the Mac (hided's `MESSAGE_CHARS`) and on the phone alike; past it the rest is cut. */
+export const MESSAGE_CHARS = 20_000;
+
 /** The most messages a detail holds; at it, no older page is asked for. */
 export const MAX_MESSAGES = 300;
 /**

@@ -14,7 +14,7 @@ import type { ConversationRow, RowGap, UserLine } from "../components/conversati
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { renderMarkdown } from "./markdown";
-import { messageTime, messageUpdates, type AgentKey, type Conversation, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { MESSAGE_CHARS, messageTime, messageUpdates, type AgentKey, type Conversation, type ConversationMessage, type PhoneAgent } from "./protocol";
 import { SentFiles } from "./Attachments";
 import type { NamedFile } from "./sentReplies";
 import type { SentFile } from "./uploads";
@@ -95,7 +95,16 @@ export function phoneLines(conversation: Conversation, agents: readonly PhoneAge
   // A file the operator's message names by its path stays one of its pieces, by its name: the reader keeps images alone.
   const pieces = updates.map(({ update }) => (update.sessionUpdate === "user_message_chunk" && update.content.type === "resource_link" ? { ...update, content: { type: "image" as const, data: "", mimeType: "", uri: update.content.name } } : update));
   const at = new Map(updates.flatMap(({ id, update }) => ("_meta" in update && update._meta?.hide?.at_ms ? [[`u${id}`, update._meta.hide.at_ms] as const] : [])));
-  return { lines: threadLines(pieces, parts, session, updates.map(({ id }) => String(id))), at, keys };
+  // The pieces of one message, which may come in several frames, are joined above; the joined words keep what a message
+  // keeps on every computer (`MESSAGE_CHARS`), the rest cut and `…` saying so.
+  const lines = threadLines(pieces, parts, session, updates.map(({ id }) => String(id))).map((line) => ((line.kind === "agent" || line.kind === "user") && line.text.length > MESSAGE_CHARS ? { ...line, text: cutWords(line.text) } : line));
+  return { lines, at, keys };
+}
+
+/** Words within `MESSAGE_CHARS` characters, counted as hided counts them, with `…` once cut. */
+function cutWords(text: string): string {
+  const characters = Array.from(text);
+  return characters.length > MESSAGE_CHARS ? `${characters.slice(0, MESSAGE_CHARS).join("")}…` : text;
 }
 
 /** An operator's line as the message the phone's bubble draws: its words, its photos by count and its files by name. */
