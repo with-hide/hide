@@ -1,0 +1,108 @@
+{
+  "source": "docs/BROWSER_DISPLAYS.md",
+  "folder": "docs/browser-displays",
+  "pieces": [
+    {
+      "name": "ownership-and-opening",
+      "title": "Ownership, opening a page and Workspace servers",
+      "code": [
+        "hide-core/src/view_layout.rs",
+        "hide-core/src/runtime/view_areas.rs",
+        "hided/src/browser_control.rs",
+        "hided/src/cli.rs",
+        "desktop/src/main/browser.ts"
+      ],
+      "sections": [
+        "Who owns what",
+        "Opening a page",
+        "Running Workspace servers"
+      ]
+    },
+    {
+      "name": "agent-control",
+      "title": "Scoped browser control, agent page commands and comment mode",
+      "code": [
+        "hided/src/browser_control.rs",
+        "hided/src/browser_page/",
+        "hided/src/server.rs",
+        "hided/assets/browser/comment.js",
+        "hide-agent-hooks/src/workspace_context.rs",
+        "desktop/src/main/browserCdp.ts",
+        "web/src/ViewComments.tsx"
+      ],
+      "sections": [
+        "Scoped browser control",
+        "Agent page commands",
+        "Comment mode"
+      ]
+    },
+    {
+      "name": "file-boundary",
+      "title": "File pages and the file address boundary",
+      "code": [
+        "desktop/src/main/browser.ts",
+        "desktop/src/main/browserSync.ts",
+        "desktop/src/main/externalFiles.ts",
+        "desktop/scripts/fuses.mjs",
+        "hided/src/page_forward.rs",
+        "hided/src/node_pages.rs",
+        "hided/src/node_browser.rs"
+      ],
+      "sections": [
+        "The file boundary"
+      ]
+    },
+    {
+      "name": "other-computer",
+      "title": "Pages on a paired machine's screen",
+      "code": [
+        "desktop/src/channel.ts",
+        "desktop/src/main/browserSync.ts",
+        "desktop/src/main/remoteEgress.ts",
+        "web/src/host.ts",
+        "hided/src/browser_routes.rs",
+        "hided/src/browser_relay.rs"
+      ],
+      "sections": [
+        "A page in another computer's screen"
+      ]
+    },
+    {
+      "name": "page-behavior",
+      "title": "The page, its keyboard, popups, size, overlays and states",
+      "code": [
+        "desktop/src/main/browserSync.ts",
+        "web/src/browserViews.ts",
+        "web/src/browserDevice.ts",
+        "web/src/shellDrag.ts",
+        "web/src/tooltipSide.ts",
+        "web/src/loopbackHost.ts",
+        "desktop/src/main/externalLink.ts"
+      ],
+      "sections": [
+        "The page and its limits",
+        "Keyboard ownership and cycling",
+        "Popups",
+        "Zoom",
+        "Device size",
+        "Overlays",
+        "States"
+      ]
+    },
+    {
+      "name": "verification",
+      "title": "Browser display verification",
+      "code": [
+        "desktop/e2e/browser.spec.ts",
+        "desktop/e2e/remote-browser-agent.spec.ts",
+        "desktop/src/main/browser.test.ts",
+        "desktop/src/main/browserSync.test.ts",
+        "desktop/src/main/browserCdp.test.ts",
+        "web/src/browserViews.test.ts"
+      ],
+      "sections": [
+        "Verification"
+      ]
+    }
+  ]
+}

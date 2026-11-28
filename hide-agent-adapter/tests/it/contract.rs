@@ -474,7 +474,7 @@ fn every_usage_cell_has_an_independent_declaration_and_unshipped_absences() {
 
 #[test]
 fn usage_coverage_is_generated_from_the_complete_registry() {
-    let docs = std::fs::read_to_string(root().join("docs/AI_PROVIDERS.md")).unwrap();
+    let docs = std::fs::read_to_string(root().join("docs/ai-providers/usage.md")).unwrap();
     let table = docs
         .split("<!-- usage-coverage:start -->\n")
         .nth(1)

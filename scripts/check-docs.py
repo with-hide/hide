@@ -50,9 +50,7 @@ TEMPLATE = 'docs/README.md, Splitting a document'
 # scripts/split-doc.py removes the source's line and leaves the blank ones.
 EXCEPTIONS = {
 
-    'docs/AI_PROVIDERS.md',
 
-    'docs/BROWSER_DISPLAYS.md',
 
 
 
