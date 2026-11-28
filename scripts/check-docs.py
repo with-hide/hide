@@ -65,15 +65,10 @@ EXCEPTIONS = {
 
     'docs/VERIFICATION.md',
 
-    'docs/adr/0004-drawn-ahead-of-the-engine.md',
 
-    'docs/adr/0005-platform-layer.md',
 
-    'docs/adr/0013-core-own-engine.md',
 
-    'docs/adr/0050-web-workspaces.md',
 
-    'docs/adr/0059-mobile-companion.md',
 
     'docs/agent-hooks.md',
 
