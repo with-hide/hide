@@ -3442,7 +3442,7 @@ Within an existing SETTLE window the lead accepts one notice for a root that sti
 Off always permits pushes (`always`), subject to the phone’s own receiving choice and viewing suppression.
 A saved old `off` becomes `app_closed`; whether a phone receives notifications belongs to that phone’s Settings.
 
-### Usage
+### Usage settings
 
 Usage follows Notifications in the App group, with a gauge mark and the localized Usage title.
 The page walks the shared adapter declaration so all seven agents appear even before a read.
@@ -3457,7 +3457,7 @@ The five agents without supported limits appear in No limit reading with a reaso
 Grok's weekly reader is not built, OpenCode Go would need an API key Hide does not hold, Pi and omp count toward their signed-in account.
 The page reuses the settings group, row and switch parts; loading is an ellipsis and a missing reading is Unavailable, never an invented zero.
 
-### GitHub
+### GitHub settings
 
 GitHub is the GitHub row: its description, whether `gh` is signed in, and Check again, which asks the core to read GitHub again for the registered projects (PRD settings-left-nav B8).
 The core reads GitHub with its own machine's `gh`, so in a window on another machine a signed-out `gh` is named on the core's machine ("Not signed in to gh on Mac mini") with the command that fixes it there (Run on Mac mini, `gh auth login`, with Copy) in place of `gh`'s own reason; on the core's own machine the row says it plainly ("Not signed in to gh") with the same command under Run in a terminal (PRD core-host-node-move B15, B1).
