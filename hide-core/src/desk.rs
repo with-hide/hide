@@ -1645,7 +1645,10 @@ mod tests {
             at_ms: 0,
             state: DeskReplyState::Done,
             thought_ms: Some(8_000),
-            lines: vec![DeskTurnLine::Thought { at: 0, text: "look".into() }],
+            lines: vec![DeskTurnLine::Thought {
+                at: 0,
+                text: "look".into(),
+            }],
             lines_cut: 0,
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
@@ -1673,8 +1676,14 @@ mod tests {
             state: DeskReplyState::Done,
             thought_ms: None,
             lines: vec![
-                DeskTurnLine::Thought { at: 0, text: "x".repeat(MAX_LINE_BYTES + 1) },
-                DeskTurnLine::Thought { at: 0, text: "kept".into() },
+                DeskTurnLine::Thought {
+                    at: 0,
+                    text: "x".repeat(MAX_LINE_BYTES + 1),
+                },
+                DeskTurnLine::Thought {
+                    at: 0,
+                    text: "kept".into(),
+                },
             ],
             lines_cut: 0,
             steps: crate::model::OldSteps,
@@ -1683,10 +1692,19 @@ mod tests {
             compaction: None,
         });
         conversation.trim();
-        let DeskItem::Reply { lines, lines_cut, .. } = &conversation.items[0] else {
+        let DeskItem::Reply {
+            lines, lines_cut, ..
+        } = &conversation.items[0]
+        else {
             panic!("a reply");
         };
-        assert_eq!(lines, &vec![DeskTurnLine::Thought { at: 0, text: "kept".into() }]);
+        assert_eq!(
+            lines,
+            &vec![DeskTurnLine::Thought {
+                at: 0,
+                text: "kept".into()
+            }]
+        );
         assert_eq!(*lines_cut, 1);
     }
 
