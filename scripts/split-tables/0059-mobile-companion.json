@@ -1,0 +1,50 @@
+{
+  "source": "docs/adr/0059-mobile-companion.md",
+  "folder": "docs/adr/0059-mobile-companion",
+  "pieces": [
+    {
+      "name": "transport-and-app",
+      "title": "Transport, the phone app and pairing",
+      "code": [
+        "hided/src/mobile/relay.rs",
+        "hided/src/mobile/tailscale.rs",
+        "hided/src/mobile/phones.rs",
+        "hide-relay-protocol/",
+        "web/src/mobile/loader.tsx",
+        "web/src/mobile/hosts.ts"
+      ],
+      "sections": [
+        "Decision"
+      ]
+    },
+    {
+      "name": "files-and-input",
+      "title": "Files, questions and input from the phone",
+      "code": [
+        "hided/src/mobile/looks.rs",
+        "hided/src/mobile/html_look.rs",
+        "hided/src/mobile/ask.rs",
+        "hided/src/mobile/pane.rs",
+        "web/src/mobile/"
+      ],
+      "sections": [
+        "Files on the phone",
+        "Questions, terminal rows and input"
+      ]
+    },
+    {
+      "name": "frames-and-push",
+      "title": "Missions, pull requests, automations and push",
+      "code": [
+        "hided/src/mobile/prs.rs",
+        "hided/src/mobile/push.rs",
+        "hided/src/mobile/mod.rs",
+        "web/src/mobile/appPush.ts"
+      ],
+      "sections": [
+        "Missions, pull requests and automations",
+        "Push and desktop notices"
+      ]
+    }
+  ]
+}
