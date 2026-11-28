@@ -1,0 +1,50 @@
+{
+  "source": "docs/adr/0004-drawn-ahead-of-the-engine.md",
+  "folder": "docs/adr/0004-drawn-ahead-of-the-engine",
+  "pieces": [
+    {
+      "name": "drawn-ahead",
+      "title": "Layout, grid and input drawn ahead",
+      "code": [
+        "hide-core/src/runtime/drawn_ahead.rs",
+        "hide-core/src/runtime/pane_prediction.rs",
+        "hided/src/pane_sizes.rs",
+        "hide-node/src/terminal/input.rs",
+        "web/src/keyTarget.ts"
+      ],
+      "sections": [
+        "Decision"
+      ]
+    },
+    {
+      "name": "agent-state-and-starts",
+      "title": "Agent state and starting an agent",
+      "code": [
+        "hide-core/src/agent_state/",
+        "hide-core/src/agent_start.rs",
+        "hide-core/src/checkout_start.rs",
+        "hide-core/src/runtime/group_starts.rs",
+        "hide-core/src/runtime/session_state.rs"
+      ],
+      "sections": [
+        "Ownership and agent state",
+        "Starting an agent"
+      ]
+    },
+    {
+      "name": "shell-wait-and-worktree-removal",
+      "title": "Waiting for the shell and removing a worktree",
+      "code": [
+        "hide-core/src/engine/own/starts.rs",
+        "hide-core/src/engine/own/shell_line.rs",
+        "hide-node/src/terminal/engine_panes.rs",
+        "hide-core/src/worktrees.rs",
+        "hide-host/src/worktrees.rs"
+      ],
+      "sections": [
+        "Waiting for the shell before a start",
+        "Removing a worktree"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+{
+  "source": "docs/BUILD.md",
+  "folder": "docs/build",
+  "pieces": [
+    {
+      "name": "build-output",
+      "title": "Build output, debug size and toolchain",
+      "code": [
+        "scripts/toolchain-env.sh",
+        "scripts/verify-cargo.sh",
+        "scripts/verify-web.sh",
+        "scripts/install-hakari.sh",
+        ".config/hakari.toml",
+        "workspace-hack/"
+      ],
+      "sections": [
+        "One rule: build output lives in the worktree",
+        "A debug build is kept small",
+        "The release profile",
+        "A pull request's release build",
+        "The toolchain is never copied",
+        "One toolchain version"
+      ]
+    },
+    {
+      "name": "ci-caches",
+      "title": "CI Rust caches and the Mac mini runner",
+      "code": [
+        ".github/actions/rust-cache/",
+        ".github/workflows/package-cache.yml",
+        ".github/workflows/cache-generations.yml",
+        "scripts/cache-generations.py",
+        "scripts/candidate-runner/"
+      ],
+      "sections": [
+        "CI's Rust caches",
+        "The Mac mini CI runner"
+      ]
+    },
+    {
+      "name": "terminal-parser",
+      "title": "The terminal parser and the vendored PTY crate",
+      "code": [
+        "hide-vt/",
+        "vendor/portable-pty/",
+        "scripts/prepare-vt-inputs.py",
+        ".github/workflows/vt.yml"
+      ],
+      "sections": [
+        "The terminal parser and Zig",
+        "The vendored PTY crate"
+      ]
+    },
+    {
+      "name": "entrypoints",
+      "title": "Verify entrypoints and build inputs",
+      "code": [
+        "scripts/verify-cargo.sh",
+        "scripts/verify-web.sh",
+        "scripts/merge-hide-cli-contract.py",
+        "contracts/hide-cli.json",
+        "hided/build.rs"
+      ],
+      "sections": [
+        "Two entrypoints",
+        "Merging contracts/hide-cli.json",
+        "Product analytics build input"
+      ]
+    },
+    {
+      "name": "desktop-app",
+      "title": "The desktop app and device helper bundles",
+      "code": [
+        "desktop/scripts/package.mjs",
+        "desktop/scripts/device-helpers.mjs",
+        "desktop/src/main/",
+        "contracts/device-kits.json",
+        "hide-node/src/ssh/kit/"
+      ],
+      "sections": [
+        "The desktop app",
+        "Device helper release bundles"
+      ]
+    },
+    {
+      "name": "signing-and-candidates",
+      "title": "Signing, release candidates and the asset gate",
+      "code": [
+        "desktop/scripts/macos-signing.mjs",
+        "desktop/resources/entitlements/",
+        ".github/workflows/release-candidate.yml",
+        "scripts/release-candidate.mjs",
+        "scripts/check-release-assets.mjs"
+      ],
+      "sections": [
+        "Developer ID signing",
+        "Unsigned release candidates",
+        "Release asset gate"
+      ]
+    },
+    {
+      "name": "phone-and-relays",
+      "title": "Phone WebAssembly, hosted phone release and relay servers",
+      "code": [
+        "hide-relay-protocol/",
+        "scripts/build-relay-wasm.sh",
+        "scripts/phone-release.mjs",
+        "scripts/relay-deploy.py",
+        "scripts/build-iroh-relay.sh",
+        "deploy/relay/",
+        ".github/workflows/relay-artifact.yml",
+        ".github/workflows/relay-deploy-check.yml"
+      ],
+      "sections": [
+        "Mobile relay WebAssembly",
+        "The hosted phone release",
+        "Mobile relay server",
+        "Device relay server"
+      ]
+    },
+    {
+      "name": "ios-app",
+      "title": "iOS app build, store page and release",
+      "code": [
+        "mobile/scripts/build-ios.sh",
+        "mobile/scripts/mini-release.sh",
+        "mobile/scripts/check-release-app.sh",
+        "mobile/scripts/bundle-manifest.mjs",
+        "mobile/scripts/release-version.mjs",
+        "mobile/store/"
+      ],
+      "sections": [
+        "The iOS app"
+      ]
+    },
+    {
+      "name": "android-app",
+      "title": "Android app build, store page and release",
+      "code": [
+        "mobile/android/",
+        "mobile/scripts/build-android.sh",
+        "mobile/scripts/mini-android.sh",
+        "mobile/scripts/check-versions.mjs",
+        "mobile/store/android/"
+      ],
+      "sections": [
+        "The Android app"
+      ]
+    }
+  ]
+}
