@@ -3462,8 +3462,13 @@ export type DeskAttachment = { name: string; bytes: number; path: string };
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
   | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[] }
-  /** `thought_ms` and `steps` fold the turn into one line: `생각 8초 · 세션 4개 읽음`; `mentions` are the sessions its text names as `@session(<pane> <name>)`. */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; steps: DeskSteps; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; /** A compaction the agent told outside its reply (OpenCode's `/compact`), shown as one line; absent otherwise. */ compaction?: DeskCompaction }
+  /**
+   * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
+   * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
+   * `lines_cut` how many of its oldest lines a cap dropped; `mentions` are the sessions its text names as
+   * `@session(<pane> <name>)`.
+   */
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; /** A compaction the agent told outside its reply (OpenCode's `/compact`), shown as one line; absent otherwise. */ compaction?: DeskCompaction }
   | { kind: "switch"; id: number; from: DeskAgentId | null; to: DeskAgentId; carried: "all" | "trimmed" | "none" }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /**
@@ -3475,8 +3480,8 @@ export type DeskItem =
   | { kind: "approval"; id: number; card: "command" | "edit" | "read" | "other"; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null }
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
-  /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
-  | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
+  /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
+  | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
   /** Desk started or queued a job; its card is `jobs`' entry `job_id`. */
   | { kind: "job"; id: number; job_id: string };
 
@@ -3486,8 +3491,15 @@ export type DeskJobState = "queued" | "starting" | "open" | "failed" | "cancelle
 export type DeskJobActivity = "working" | "asking" | "done" | "sleeping";
 /** `desk_ask_kind`: the verb an asking job's line starts with. */
 export type DeskAskKind = "question" | "approval" | "decision" | "plan_review" | "blocked";
-/** What Desk's agent did in a turn, counted from its tool calls. */
-export type DeskSteps = { sessions: number; files: number; letters: number; starts: number; other: number };
+/**
+ * One thing Desk's agent did in a turn besides its words (mockup v3 section 8), at `at`, the UTF-8 bytes of the reply's
+ * text written before it: a tool call as a session's thread keeps it (an ACP `tool_call` update, its updates merged), a
+ * thought, or the conversation's item `id` that came while the turn ran (a session it started, a letter, a card).
+ */
+export type DeskTurnLine =
+  | { kind: "tool"; at: number; call: ThreadUpdate }
+  | { kind: "thought"; at: number; text: string }
+  | { kind: "item"; at: number; id: number };
 /** `desk_job_reason`. */
 export type DeskJobReason = "spawn_failed" | "exited" | "device_disconnected";
 /** `desk_job_failure`: why a start failed, grouped by what the operator can do (`desk.jobFailure.*`). */
@@ -3791,10 +3803,14 @@ export type DeskRecord = {
 };
 
 /** The `desk_live` section: the reply being written, `null` between turns. */
-/** One of `DeskSteps`' kinds, by its count's name there. */
-export type DeskStepKind = keyof DeskSteps;
-/** The turn under way: its reply so far, when it started, what its newest tool call does while the agent has written nothing since, and the sessions and missions its reply names so far, each read once its token closed. */
-export type DeskLive = { text: string | null; started_at_ms: number | null; step?: DeskStepKind | null; mentions?: DeskSessionChip[]; missions?: DeskMissionMention[] };
+/** What Desk's agent does with its newest tool call, in the working line's words. */
+export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other";
+/**
+ * The turn under way: its reply so far, when it started, what its newest tool call does while the agent has written
+ * nothing since, what it did so far besides its words (`lines`, as its reply will keep them, and `lines_cut`), and the
+ * sessions and missions its reply names so far, each read once its token closed.
+ */
+export type DeskLive = { text: string | null; started_at_ms: number | null; step?: DeskStepKind | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions?: DeskSessionChip[]; missions?: DeskMissionMention[] };
 
 /** The `suggestions` section: absent until the Hide AI tool opens a Project. */
 export type SuggestionsSection = { project: ProjectSuggestions | null };

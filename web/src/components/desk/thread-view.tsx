@@ -1,4 +1,4 @@
-import { CheckIcon, CircleAlertIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
 import { askPlace } from "../../desk";
@@ -25,9 +25,10 @@ import { ThreadAsks } from "./thread-asks";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
+import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
 import { conversationPhase, conversationRows, conversationTurns, rowEstimate, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
-import { LiveToolLine, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
+import { LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
 /** The agent's own todo list (ACP `plan`): each entry in its state, the current one in the working mark. */
@@ -81,8 +82,6 @@ function PartLine({ icon, kind, children, className, ...rest }: { icon: ReactNod
   );
 }
 
-const PART_ICON = "size-(--size-icon-sm) shrink-0";
-
 /**
  * A `hide` call drawn as the Hide part it made (D-72, D-75, B26), with no
  * box and no command; the command the session typed is the hover hint. A new
@@ -91,19 +90,13 @@ const PART_ICON = "size-(--size-icon-sm) shrink-0";
  * band (`LetterBand`). Pressing a chip goes to its place in Hide.
  */
 function HidePartLine({ part, command, actions }: { part: ThreadHidePart; command: string | null; actions: ThreadPartActions }) {
-  const { t } = useInterfaceTranslation();
   let body: ReactNode;
   switch (part.kind) {
     case "plan":
       body = <div data-desk-thread-line="hide" data-desk-hide-part="plan"><PlanChecklist plan={part.plan} /></div>;
       break;
     case "spawn":
-      body = (
-        <PartLine kind="spawn" icon={<PlusIcon aria-hidden="true" className={PART_ICON} />}>
-          <span className="shrink-0">{t("desk.part.spawned")}</span>
-          <SessionChip session={part.session} onPress={() => actions.onSession(part.session)} />
-        </PartLine>
-      );
+      body = <NewSessionLine name={<SessionChip session={part.session} onPress={() => actions.onSession(part.session)} />} />;
       break;
     case "view":
       body = <div data-desk-thread-line="hide" data-desk-hide-part="view"><DeskOutputs outputs={[actions.outputOf(part.output, part.view_id)]} onOpen={actions.onOutput} /></div>;
@@ -124,10 +117,9 @@ function HidePartLine({ part, command, actions }: { part: ThreadHidePart; comman
 
 /** A line of an opened run (B25): a thought, a call, the agent's todo list, or the session's own plan. */
 function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActions }) {
-  const { t } = useInterfaceTranslation();
   switch (line.kind) {
     case "thought":
-      return <p className="line-clamp-2 min-w-0 whitespace-pre-wrap text-caption text-muted-foreground" title={line.text} data-desk-thread-line="thought">{t("desk.thread.thought")} · {line.text}</p>;
+      return <ThoughtLineView text={line.text} />;
     case "tool":
       return <ToolLineView line={line} />;
     case "plan":

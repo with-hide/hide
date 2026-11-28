@@ -2,7 +2,7 @@
 // session-docs-and-assistant, Desk 1차): agents, conversations, jobs in every
 // state, threads as ACP updates and outputs. Names, counts and paths are
 // made up; nothing here is read from a machine.
-import type { AcpSessionUpdate, DeskAgent, DeskItem, DeskJob, DeskMention, DeskMission, DeskOption, DeskOutput, DeskSessionRef, DeskSteps, SessionFacts, SessionViewKind, ThreadHidePart } from "../desk";
+import type { AcpSessionUpdate, DeskAgent, DeskItem, DeskJob, DeskMention, DeskMission, DeskOption, DeskOutput, DeskSessionRef, DeskTurnLine, SessionFacts, SessionViewKind, ThreadHidePart } from "../desk";
 import { recordCard } from "../desk";
 import type { DeskRecord, DeskSessionChip, Mission, RowMark } from "../snapshot";
 import type { MentionProject, MentionSession } from "../components/desk/desk-mention-menu";
@@ -149,7 +149,6 @@ export const MENTIONS: DeskMention[] = [
 
 const at = (now: number, minutes: number) => now - minutes * MINUTE;
 
-const NO_STEPS: DeskSteps = { sessions: 0, files: 0, letters: 0, starts: 0, other: 0 };
 
 /** A letter Desk sent: handed work (`request`) or another letter, with its first line. */
 const letter = (id: number, session: DeskSessionRef, kind: string, line: string, read: boolean): DeskItem => ({ kind: "handed", id, agent_id: `agent-${id}`, pane_id: PANES[session.name]!, name: session.name, project: "herdr-ide", letter_kind: kind, line, letter_id: `letter-${id}`, read, agent_kind: session.agent_kind, mark: session.mark });
@@ -161,7 +160,7 @@ const chip = (session: DeskSessionRef): DeskSessionChip => ({ ...session, pane_i
 export function handoffItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 1, text: "@project(~/projects/herdr-ide herdr-ide) mention 버튼 정리하고 PR까지, 갤러리 캡처 라이트·다크 비교, release 노트 초안도 맡겨줘", at_ms: at(now, 15), mentions: [MENTIONS[2]!] },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "스레드 세 개를 띄울게요.\n\n띄웠어요. mention 버튼은 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(now, 15), state: "done", thought_ms: null, steps: NO_STEPS },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "스레드 세 개를 띄울게요.\n\n띄웠어요. mention 버튼은 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(now, 15), state: "done", thought_ms: null },
     { kind: "job", id: 3, job_id: "mention" },
     { kind: "job", id: 4, job_id: "gallery" },
     { kind: "job", id: 5, job_id: "release" },
@@ -171,19 +170,83 @@ export function handoffItems(now: number): DeskItem[] {
   ];
 }
 
+const utf8 = (text: string) => new TextEncoder().encode(text).length;
+
+/** A Desk call as its turn line keeps it: a command, its state, and what came out. */
+function deskCall(at: number, id: string, command: string, status: "completed" | "failed" | "in_progress", output: string | null = null, startedAt: number | null = null): DeskTurnLine {
+  return { kind: "tool", at, call: { sessionUpdate: "tool_call", toolCallId: id, title: "Bash", kind: "execute", status, rawInput: { command }, ...(output ? { content: [{ type: "content", content: { type: "text", text: output } }] } : {}), _meta: { hide: { at_ms: startedAt ?? 0 } } } };
+}
+
+/**
+ * Scene 8 (mockup v3 section 8): Desk's turns drawn as a session's are. A turn that thought, ran four commands and
+ * started a session; one whose words stand between its calls, one call failed and a letter went to a session; and a
+ * turn past its cap, whose gray line says how many earlier lines were left out.
+ */
+export function turnLineItems(now: number): DeskItem[] {
+  const first = "파리크라상 자료 구성 계획을 creator에 시작했어요. Opus 5.5, effort high이고, 끝나면 구성안을 Hide에서 열어 둘게요.";
+  const before = "갤러리 세션이 같은 파일을 고치고 있는지 먼저 볼게요.";
+  const after = "record-now에 다크 캡처 확인을 맡겼어요. 테스트 하나는 지금 고칠 수 없어 그대로 두었어요.";
+  return [
+    { kind: "user", id: 81, text: "파리크라상 자료 구성 계획 세션 하나 띄워 줘.", at_ms: at(now, 12), mentions: [] },
+    { kind: "job", id: 82, job_id: "gallery" },
+    {
+      kind: "reply", id: 83, agent: "claude", text: first, at_ms: at(now, 11), state: "done", thought_ms: 100_000, mentions: [], missions: [],
+      lines: [
+        { kind: "thought", at: 0, text: "creator 프로젝트와 지금 도는 세션을 먼저 확인하고, 같은 일을 하는 세션이 없으면 새로 띄운다." },
+        deskCall(0, "c1", "hide agent list --json", "completed", "9 sessions"),
+        deskCall(0, "c2", "hide project list", "completed", "creator\nhide\nherdr-ide"),
+        deskCall(0, "c3", "ls ~/creator/presentation", "completed", "decks\nREADME.md"),
+        deskCall(0, "c4", "hide agent spawn --project creator --intent parikrasang-plan --brief-file plan.md", "completed", "agent-77 started"),
+        { kind: "item", at: 0, id: 82 },
+      ],
+    },
+    { kind: "user", id: 84, text: "다크 캡처도 확인시켜 줘.", at_ms: at(now, 6), mentions: [] },
+    letter(85, SESSIONS.recordNow, "request", "갤러리 숫자 줄인 거 다크에서도 확인해줘", true),
+    {
+      kind: "reply", id: 86, agent: "claude", text: `${before}\n\n${after}`, at_ms: at(now, 5), state: "done", thought_ms: 4_000, mentions: [], missions: [],
+      lines: [
+        deskCall(utf8(before), "c5", "hide agent show record-now", "completed", "working · tests"),
+        deskCall(utf8(before), "c6", "pnpm --dir web test gallery", "failed", "1 failed: gallery numbers dark"),
+        { kind: "item", at: utf8(before), id: 85 },
+      ],
+    },
+    { kind: "user", id: 87, text: "오늘 끝난 세션들 정리해 줘.", at_ms: at(now, 3), mentions: [] },
+    {
+      kind: "reply", id: 88, agent: "codex", text: "오늘 끝난 세션은 열두 개예요. 결과물은 Desk의 데스크에 모았어요.", at_ms: at(now, 2), state: "done", thought_ms: 20_000, mentions: [], missions: [], lines_cut: 37,
+      lines: Array.from({ length: 6 }, (_, index) => deskCall(0, `k${index}`, `hide agent show agent-${index + 40}`, "completed")),
+    },
+  ];
+}
+
+/** Scene 8, working: the turn under way, its words so far, two calls folded, and the call that runs now under the owl. */
+export function turnLineLive(now: number): { text: string; lines: DeskTurnLine[]; cut: number; mentions: []; missions: [] } {
+  const text = "Drive에서 입문반 파일을 하나 찾았어요. 상위 폴더로 들어가 볼게요.";
+  return {
+    text,
+    cut: 0,
+    mentions: [],
+    missions: [],
+    lines: [
+      deskCall(0, "l1", "hide agent list --json", "completed"),
+      deskCall(0, "l2", "aside repl --account u2 \"await drive.search('입문반')\"", "completed"),
+      deskCall(utf8(text), "l3", "aside repl --account u2 \"await page.goto(parent)\"", "in_progress", null, now - 80_000),
+    ],
+  };
+}
+
 /** Scene 2-1: asking how things go. Desk answers in words; only its own thread waiting on the operator comes as a card. */
 export function statusItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 11, text: "지금 작업들 잘 되고 있어?", at_ms: at(now, 8), mentions: [] },
     {
-      kind: "reply", missions: [], mentions: [chip(SESSIONS.recordNow), chip(SESSIONS.gallery)], agent: "claude", id: 12, at_ms: at(now, 8), state: "done", thought_ms: 5_000, steps: { ...NO_STEPS, sessions: 9 },
+      kind: "reply", missions: [], mentions: [chip(SESSIONS.recordNow), chip(SESSIONS.gallery)], agent: "claude", id: 12, at_ms: at(now, 8), state: "done", thought_ms: 5_000,
       text: "9개 중 **2개가 답을 기다리고**, 하나는 꼬일 수 있어요.\n\n- **꼬일 수 있어요** · @session(w1:record-now record-now)와 @session(w1:gallery 갤러리 캡처 비교)가 둘 다 `scripts/capture-gallery.mjs`를 고쳐요. 맞춰 줄까요?\n- **미션 판단** · Desk 1차가 1b를 공용 부품 머지 전에 시작할지 물어요.\n- **잘 돌고 있어요** · mention 버튼 정리(6/14), reel 자막 수정(mini) 외 4개. PR 1905는 초록이라 머지만 남았어요.",
     },
     { kind: "job", id: 13, job_id: "gallery" },
     { kind: "user", id: 14, text: "응 맞춰줘", at_ms: at(now, 4), mentions: [] },
     letter(15, SESSIONS.recordNow, "fyi", "다크 출력은 dark/로 맞춰요", true),
     letter(16, SESSIONS.gallery, "fyi", "record-now가 같은 파일을 고쳐요, 먼저 받아서 하세요", false),
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 17, text: "양쪽에 알렸어요. 갤러리 캡처 비교는 아직 질문에 답을 기다리고 있어요.", at_ms: at(now, 4), state: "done", thought_ms: null, steps: NO_STEPS },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 17, text: "양쪽에 알렸어요. 갤러리 캡처 비교는 아직 질문에 답을 기다리고 있어요.", at_ms: at(now, 4), state: "done", thought_ms: null },
   ];
 }
 
@@ -191,10 +254,10 @@ export function statusItems(now: number): DeskItem[] {
 export function switchedItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 21, text: "오늘 끝난 거 정리해줘", at_ms: at(now, 30), mentions: [] },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 22, text: "세 개 끝났어요: release 노트, 갤러리 비교, reel 자막. 갤러리 비교는 다크 캡처가 남았어요.", at_ms: at(now, 29), state: "done", thought_ms: null, steps: NO_STEPS },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 22, text: "세 개 끝났어요: release 노트, 갤러리 비교, reel 자막. 갤러리 비교는 다크 캡처가 남았어요.", at_ms: at(now, 29), state: "done", thought_ms: null },
     { kind: "switch", id: 23, from: "claude", to: "codex", carried: "all" },
     { kind: "user", id: 24, text: "그럼 다크 캡처는 이어서 맡겨줘", at_ms: at(now, 20), mentions: [] },
-    { kind: "reply", mentions: [], missions: [], agent: "codex", id: 25, text: "갤러리 비교 스레드에 다크 모드 캡처를 이어서 하라고 전했어요.", at_ms: at(now, 19), state: "done", thought_ms: null, steps: NO_STEPS },
+    { kind: "reply", mentions: [], missions: [], agent: "codex", id: 25, text: "갤러리 비교 스레드에 다크 모드 캡처를 이어서 하라고 전했어요.", at_ms: at(now, 19), state: "done", thought_ms: null },
     { kind: "model", id: 26, model: "gpt-mini", effort: "medium" },
   ];
 }
@@ -211,7 +274,7 @@ export function mentionItems(now: number): DeskItem[] {
 export function missionItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 41, text: "Desk 1차를 미션으로 돌려줘", at_ms: at(now, 25), mentions: [] },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 42, text: "Conductor 스레드를 띄워 미션으로 돌려요. 노드 여섯 개, PR 모드예요.", at_ms: at(now, 25), state: "done", thought_ms: null, steps: NO_STEPS },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 42, text: "Conductor 스레드를 띄워 미션으로 돌려요. 노드 여섯 개, PR 모드예요.", at_ms: at(now, 25), state: "done", thought_ms: null },
     { kind: "job", id: 43, job_id: "conductor" },
   ];
 }
@@ -275,7 +338,7 @@ export function stateItems(now: number): DeskItem[] {
     { kind: "notice", id: 72, notice: "resume_failed", agent: "claude", detail: null },
     { kind: "notice", id: 74, notice: "turn_failed", agent: "claude", detail: null },
     { kind: "notice", id: 94, notice: "turn_failed", agent: "opencode", detail: "Rate limit reached for bai/deepseek-v4.1-flash" },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 75, text: "정리하고 테스트를 다시 돌렸어요. 실패 하나는", at_ms: at(now, 1), state: "stopped", thought_ms: null, steps: NO_STEPS },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 75, text: "정리하고 테스트를 다시 돌렸어요. 실패 하나는", at_ms: at(now, 1), state: "stopped", thought_ms: null },
     { kind: "user", id: 76, text: "지금 돌고 있는 일들 어디까지 왔어요?", at_ms: at(now, 0), mentions: [] },
   ];
 }
@@ -514,7 +577,7 @@ export function chipsScene(now: number): { items: DeskItem[]; facts: ReadonlyMap
   ].join("\n");
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "지금 돌고 있는 세션 프로젝트별로 정리해줘", at_ms: at(now, 1), mentions: [] },
-    { kind: "reply", missions: [], agent: "claude", id: 2, text, at_ms: at(now, 1), state: "done", thought_ms: 6_000, steps: { ...NO_STEPS, sessions: every.length }, mentions: every.map((named) => ({ pane_id: pane(named.name), name: named.name, agent_kind: named.mark === null ? null : named.kind, mark: named.mark })) },
+    { kind: "reply", missions: [], agent: "claude", id: 2, text, at_ms: at(now, 1), state: "done", thought_ms: 6_000, mentions: every.map((named) => ({ pane_id: pane(named.name), name: named.name, agent_kind: named.mark === null ? null : named.kind, mark: named.mark })) },
   ];
   return { items, facts, open: pane("agent-journey") };
 }
@@ -536,7 +599,7 @@ export function endedScene(now: number): { items: DeskItem[]; facts: ReadonlyMap
   ]);
   const items: DeskItem[] = [
     { kind: "user", id: 1, text: "어제 릴리스 노트 세션 어떻게 끝났어?", at_ms: at(now, 2), mentions: [] },
-    { kind: "reply", missions: [], agent: "claude", id: 2, text: `@session(${record.pane_id} ${record.title})은 초안을 올리고 끝났어요. 그 PR은 머지됐어요. 그 전에 돌던 @session(w1:old-probe old-probe)는 기록이 남아 있지 않아요.`, at_ms: at(now, 2), state: "done", thought_ms: 4_000, steps: NO_STEPS, mentions: [
+    { kind: "reply", missions: [], agent: "claude", id: 2, text: `@session(${record.pane_id} ${record.title})은 초안을 올리고 끝났어요. 그 PR은 머지됐어요. 그 전에 돌던 @session(w1:old-probe old-probe)는 기록이 남아 있지 않아요.`, at_ms: at(now, 2), state: "done", thought_ms: 4_000, mentions: [
       { pane_id: record.pane_id, name: record.title, agent_kind: null, mark: null },
       { pane_id: "w1:old-probe", name: "old-probe", agent_kind: null, mark: null },
     ] },
@@ -579,7 +642,7 @@ export function missionLayoutScene(base: Mission, now: number): { missions: Miss
     missions,
     items: [
       { kind: "user", id: 51, text: "현재 돌고 있는 애들 지금 뭐뭐 있는지 + 미션도 같이 정리해줘", at_ms: at(now, 2), mentions: [] },
-      { kind: "reply", mentions: [], missions: missions.map(({ id, title }) => ({ id, title })), agent: "claude", id: 52, text, at_ms: at(now, 1), state: "done", thought_ms: 20_000, steps: { ...NO_STEPS, sessions: 5 } },
+      { kind: "reply", mentions: [], missions: missions.map(({ id, title }) => ({ id, title })), agent: "claude", id: 52, text, at_ms: at(now, 1), state: "done", thought_ms: 20_000 },
     ],
   };
 }

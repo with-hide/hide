@@ -1,18 +1,15 @@
-import { ArrowLeftRightIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, MailIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Trans } from "react-i18next";
-import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskSteps } from "../../desk";
-import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
+import { ArrowLeftRightIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
+import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { DeskAttachment, DeskCompaction, DeskSessionChip } from "../../snapshot";
-import { requireInterfaceLanguage } from "../../i18n/locale";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownChip } from "../../MarkdownText";
 import type { CopyText } from "../human-turn-copy";
-import { formatElapsed } from "../elapsed";
 import { MentionChip } from "../mention-chip";
 import { MissionChipOf } from "../mission-chip";
 import { useShellStore } from "../../store";
@@ -25,10 +22,16 @@ import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { agentProductName } from "../../agentAdapters";
-import { DeskJobCard, type DeskJobCardActions } from "./desk-job-card";
+import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
 import { SessionChip, useSessionChipBridge } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
 import { WorkingLine } from "./working-line";
+import { AgentText } from "../conversation/agent-text";
+import { LetterBand } from "../conversation/letter-band";
+import { NewSessionLine } from "../conversation/new-session-line";
+import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
+import { LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
+import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -90,9 +93,6 @@ function DeskMissionMention({ mention }: { mention: DeskMissionMention }) {
 const NO_REPLY_MENTIONS: readonly DeskMention[] = [];
 const NO_REPLY_MISSIONS: readonly DeskMissionMention[] = [];
 
-/** The answer being written: its words and the sessions and missions they name so far (`desk_live`). */
-export type DeskLiveAnswer = { text: string; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[] };
-
 /**
  * `list` as the array it was while it names the same things, so a chunk that
  * closes no token keeps every chip as it is drawn; a list only grows while an
@@ -152,34 +152,6 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
       {stopped ? <span className="text-micro text-muted-foreground">{t("desk.reply.stopped")}</span> : null}
     </div>
   );
-}
-
-/** The answer being written, its chips drawn as each closes and kept as they are while its words stream. */
-function DeskLiveReply({ live, onMention, onMission, onFile }: { live: DeskLiveAnswer; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; onFile?: (file: FoundAnswerPath) => void }) {
-  const chips = useSameList(live.mentions, (chip) => `${chip.pane_id} ${chip.name}`);
-  const mentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
-  const missions = useSameList(live.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
-  return <DeskReply text={live.text} live mentions={mentions} missions={missions} onMention={onMention} onMission={onMission} onFile={onFile} />;
-}
-
-const STEP_WORDS = {
-  sessions: "desk.steps.sessions",
-  files: "desk.steps.files",
-  letters: "desk.steps.letters",
-  starts: "desk.steps.starts",
-  other: "desk.steps.other",
-} as const satisfies Record<keyof DeskSteps, string>;
-
-/** A Desk turn folded into one line above its answer (D-75): how long it thought and what it did, counted; a turn that did nothing has none. */
-export function DeskReplySteps({ thoughtMs, steps }: { thoughtMs: number | null; steps: DeskSteps }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const words = [
-    thoughtMs !== null ? t("desk.steps.thought", { time: formatElapsed(language, thoughtMs) }) : null,
-    ...(Object.keys(STEP_WORDS) as (keyof DeskSteps)[]).map((key) => (steps[key] > 0 ? t(STEP_WORDS[key], { count: steps[key] }) : null)),
-  ].filter(Boolean);
-  if (words.length === 0) return null;
-  return <p className="text-caption text-muted-foreground" data-desk-reply-steps="true">{words.join(" · ")}</p>;
 }
 
 /** A line between messages that changes no state: the agent or its model changed (B8, B9). */
@@ -431,28 +403,6 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
   );
 }
 
-/**
- * A letter Desk sent a running session (D-24, B16), one line with no box
- * since it changes no state (D-75): the session's chip, `편지로 맡김` for
- * handed work and `보냄` for any other letter, its first line, and whether
- * the session took it in. The chip keeps the session's own status; pressing
- * it opens that session's thread.
- */
-export function DeskHandedLine({ session, handed, line, read, onOpen }: { session: DeskSessionRef; handed: boolean; line: string; read: boolean; onOpen: () => void }) {
-  const { t, i18n } = useInterfaceTranslation();
-  return (
-    <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-desk-item="handed" data-desk-handed={handed ? "request" : "letter"} data-desk-handed-read={read ? "true" : "false"}>
-      <MailIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-      <span className="flex min-w-0 items-center whitespace-nowrap">
-        <Trans i18n={i18n} t={t} i18nKey={handed ? "desk.handed.line" : "desk.handed.sent"} components={{ who: <SessionChip session={session} className="mr-xxs" onPress={onOpen} /> }} />
-      </span>
-      {line ? <><span aria-hidden="true">·</span><span className="min-w-0 truncate" title={line}>{line}</span></> : null}
-      <span aria-hidden="true">·</span>
-      <span className="shrink-0">{t(read ? "desk.handed.read" : "desk.handed.unread")}</span>
-    </p>
-  );
-}
-
 export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   onApproval: (id: number, option: string | null, text?: string) => void;
@@ -467,25 +417,6 @@ export type DeskChatActions = DeskJobCardActions & {
 
 const noFile = () => undefined;
 
-const replyChips = new WeakMap<object, DeskMention[]>();
-
-/** A reply's sessions as mentions, one array per reply value, so its chips are drawn once. */
-function replyMentions(item: Extract<DeskItem, { kind: "reply" }>): DeskMention[] {
-  let mentions = replyChips.get(item);
-  if (!mentions) {
-    mentions = item.mentions.map(chipMention);
-    replyChips.set(item, mentions);
-  }
-  return mentions;
-}
-
-/** Whether the item after `index` is the notice that a failed turn did not finish, which says the reply stopped. */
-function failsAfter(items: readonly DeskItem[], index: number): boolean {
-  const next = items[index + 1];
-  return next?.kind === "notice" && next.notice === "turn_failed";
-}
-
-/** The reply a notice follows directly, which a failed turn's notice does not repeat. */
 function replyBefore(items: readonly DeskItem[], index: number): string | null {
   const before = items[index - 1];
   return before?.kind === "reply" ? before.text : null;
@@ -498,14 +429,102 @@ function jobOf(jobs: Readonly<Record<string, DeskJob>>, id: string): DeskJob {
   return job;
 }
 
+/** A letter Desk sent, as its band draws it wherever it stands: its first line, the whole letter open. */
+function sentLetter(item: Extract<DeskItem, { kind: "handed" }>): Letter {
+  return { key: `h${item.id}`, direction: "sent", peer: handedSession(item), kind: letterKindOf(item.letter_kind), first: item.line, text: item.body || item.line, command: null };
+}
+
 /**
- * Desk's conversation (D-17, D-39, D-75, B7-B16): the operator's words as
- * bubbles, Desk's answers as plain Markdown at the conversation's size, the
- * lines that change nothing, the approval card, the notices, and a card for
- * each job Desk started. `live` is the answer still arriving; `working`,
- * when given, is the working line at the foot until the turn ends.
+ * A letter Desk sent a running session (D-24, B16), as every conversation draws a letter (mockup v3 section 5): its
+ * band, → the session's chip (pressed, it opens that session beside Desk), the kind, its first line, and whether the
+ * session took it in (`읽음`, `안 읽음`) at its end; pressed, the band opens to the whole letter.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, selectedJob = null, ...actions }: {
+function DeskLetter({ item, letter, open, onToggle, onOpen }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen: (paneId: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  const peer = letter.peer ?? handedSession(item);
+  return (
+    <div data-desk-item="handed" data-desk-handed={item.letter_kind === "request" ? "request" : "letter"} data-desk-handed-read={item.read ? "true" : "false"}>
+      <LetterBand letter={letter} open={open} onToggle={onToggle} name={<SessionChip session={peer} look="band" onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} />
+    </div>
+  );
+}
+
+/**
+ * A session Desk started, where its turn started it (mockup v3 section 8): `＋ 새 세션` and its name, which opens it
+ * beside Desk once it runs, with the keyboard in its box while it asks (what the card's `답하기` did), and shows its card
+ * on hover; while it has no session yet, its state and the one thing to do at the line's end (`StartTrail`).
+ */
+function DeskStartLine({ job, actions }: { job: DeskJob; actions: DeskChatActions }) {
+  const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id };
+  return <NewSessionLine name={<SessionChip session={session} onPress={job.pane_id ? () => (job.activity === "asking" ? actions.onAnswer(job) : actions.onOpen(job)) : undefined} />} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
+}
+
+const NO_COUNTS: RunCounts = { commands: 0, failed: 0, read: 0, searched: 0, fetched: 0, edited: 0, added: 0, removed: 0, other: 0, thoughts: 0 };
+
+/** The room above a row of a turn, as a session's conversation keeps it. */
+const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
+
+/**
+ * The answer being written (`desk_live`): its words, what it did so far besides them, and the sessions and missions
+ * its words name so far.
+ */
+export type DeskLiveAnswer = { text: string; lines: readonly DeskTurnLine[]; cut: number; mentions: readonly DeskSessionChip[]; missions: readonly DeskMissionMention[] };
+
+type RowContext = { jobs: Readonly<Record<string, DeskJob>>; open: ReadonlySet<string>; onToggle: (key: string) => void; items: DeskRowItems; working: { phase: WorkingPhase; since: number | null } | null; actions: DeskChatActions };
+
+/** One row of a Desk turn, drawn with the parts a session's conversation is drawn with (mockup v3 section 8). */
+function TurnRow({ row, segment, context }: { row: ConversationRow; segment: DeskSegment; context: RowContext }) {
+  const { source } = segment;
+  const { actions } = context;
+  switch (row.kind) {
+    case "text": {
+      const last = row.key === segment.lastWords;
+      return (
+        <AgentText data-desk-turn-words={row.key}>
+          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} compaction={last ? source.compaction : null} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
+        </AgentText>
+      );
+    }
+    case "run": {
+      const first = row.key === segment.firstRun;
+      return <ToolRunLine run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
+    }
+    case "work":
+      return (
+        <div className={cn("ml-xxs min-w-0 border-l border-border pl-sm", row.gap === "member" && GAP.member)} data-desk-thread-work="true">
+          {row.line.kind === "tool" ? <ToolLineView line={row.line} /> : row.line.kind === "thought" ? <ThoughtLineView text={row.line.text} /> : null}
+        </div>
+      );
+    case "part": {
+      const item = context.items.get(row.line);
+      return item?.kind === "job" ? <DeskStartLine job={jobOf(context.jobs, item.job_id)} actions={actions} /> : null;
+    }
+    case "letter": {
+      const item = row.letter.peer ? context.items.get(row.letter.peer) : undefined;
+      return item?.kind === "handed" ? <DeskLetter item={item} letter={row.letter} open={row.open} onToggle={() => context.onToggle(row.letter.key)} onOpen={actions.onHanded} /> : null;
+    }
+    case "foot":
+      return context.working ? (
+        <div className="flex min-w-0 flex-col" data-desk-item="working">
+          <WorkingLine phase={context.working.phase} since={context.working.since} />
+          {row.live ? <LiveToolLine line={row.live} /> : null}
+        </div>
+      ) : null;
+    default:
+      // Desk's turns hold no operator's words, views or questions of their own (`deskRows`).
+      return null;
+  }
+}
+
+/**
+ * Desk's conversation (D-17, D-39, D-75, B7-B16, mockup v3 section 8): the operator's words as bubbles; each answer
+ * drawn as a session's conversation is, by the same rule and parts (`deskRows`): its words always shown, each piece
+ * led by ●, the calls between them folded into one gray line that opens in place, the first saying how long it
+ * thought, a letter it sent as its band and a session it started as its card where they came; the lines that change
+ * nothing, the approval cards and the notices where they came. `live` is the answer still arriving; `working`, when
+ * given, is the owl at the foot with the call running now under it, until the turn ends.
+ */
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, ...actions }: {
   items: readonly DeskItem[];
   jobs: Readonly<Record<string, DeskJob>>;
   /** The agents, whose choices name a model line's model and effort. */
@@ -514,34 +533,72 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   queued?: readonly DeskQueuedMessage[];
   /** The line is stopped on its first message until a send or a restart. */
   held?: boolean;
-  /** The answer streaming now, after the last item. */
+  /** The answer being written, after the last item. */
   live?: DeskLiveAnswer | null;
   /** The turn under way, which the working line says (feedback 1 c3): what it does now and when it started; none once it ends or while it waits on the operator. */
   working?: { phase: WorkingPhase; since: number | null } | null;
-  selectedJob?: string | null;
 } & DeskChatActions) {
   const { t } = useInterfaceTranslation();
+  // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives a redraw.
+  const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
+  const onToggle = useCallback((key: string) => setOpen((now) => {
+    const next = new Set(now);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }), []);
+  const chips = useSameList(live?.mentions ?? NO_CHIPS, (chip) => `${chip.pane_id} ${chip.name}`);
+  const liveMentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
+  const liveMissions = useSameList(live?.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
+  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false, compaction: null } : null), [live, liveMentions, liveMissions]);
+  const footed = working !== null;
+  const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
   const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
+  const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions };
+  const own = (item: DeskItem, index: number): ReactNode => {
+    switch (item.kind) {
+      case "user":
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} />;
+      case "switch":
+        return <MarkerLine icon={<ArrowLeftRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="switch">{item.from === null ? t("desk.switch.start", { to: agentProductName(item.to) }) : t(SWITCH_WORDS[item.carried], { from: agentProductName(item.from), to: agentProductName(item.to) })}</MarkerLine>;
+      case "model":
+        return <MarkerLine icon={<SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="model">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</MarkerLine>;
+      case "approval":
+        return <DeskApprovalCard item={item} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />;
+      case "notice":
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={(queued.length > 0 && item.notice === "turn_failed") || items.slice(index + 1).some((later) => later.kind === "user")} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
+      case "handed": {
+        const letter = sentLetter(item);
+        return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} />;
+      }
+      case "job":
+        return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} />;
+      case "reply":
+        // A reply is drawn as its turn (`deskRows`).
+        return null;
+    }
+  };
   return (
     <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg py-lg text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
-      {items.map((item, index) => (
-        <li key={item.id} className="flex min-w-0 flex-col" data-scroll-anchor={item.id}>
-          {item.kind === "user" ? <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} />
-            : item.kind === "reply" ? <div className="flex min-w-0 flex-col gap-xs"><DeskReplySteps thoughtMs={item.thought_ms} steps={item.steps} /><DeskReply text={item.text} stopped={item.state === "stopped" && !failsAfter(items, index)} mentions={replyMentions(item)} missions={item.missions} compaction={item.compaction ?? null} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={actions.onCopy} /></div>
-            : item.kind === "switch" ? <MarkerLine icon={<ArrowLeftRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="switch">{item.from === null ? t("desk.switch.start", { to: agentProductName(item.to) }) : t(SWITCH_WORDS[item.carried], { from: agentProductName(item.from), to: agentProductName(item.to) })}</MarkerLine>
-            : item.kind === "model" ? <MarkerLine icon={<SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="model">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</MarkerLine>
-            : item.kind === "approval" ? <DeskApprovalCard item={item} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />
-            : item.kind === "notice" ? <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={(queued.length > 0 && item.notice === "turn_failed") || items.slice(index + 1).some((later) => later.kind === "user")} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />
-            : item.kind === "handed" ? <DeskHandedLine session={handedSession(item)} handed={item.letter_kind === "request"} line={item.line} read={item.read} onOpen={() => actions.onHanded(item.pane_id)} />
-            : <DeskJobCard job={jobOf(jobs, item.job_id)} selected={selectedJob === item.job_id} {...actions} />}
+      {built.rows.map((row) => (
+        <li key={row.key} className="flex min-w-0 flex-col" data-scroll-anchor={row.key}>
+          {row.kind === "item" ? own(row.item, row.index)
+            : row.kind === "segment" ? row.segment.rows.map((one) => (
+              <div key={one.key} className={cn("flex min-w-0 flex-col", !(one.kind === "work" && one.gap === "member") && GAP[one.gap])} data-thread-row={one.key}>
+                <TurnRow row={one} segment={row.segment} context={context} />
+              </div>
+            ))
+            : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} onToggle={noOp} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+            : <DeskReply text={row.source.text} stopped={row.source.stopped} compaction={row.source.compaction} />}
         </li>
       ))}
-      {live !== null ? <li className="flex min-w-0 flex-col"><DeskLiveReply live={live} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} /></li> : null}
-      {working ? <li data-desk-item="working"><WorkingLine phase={working.phase} since={working.since} /></li> : null}
     </ol>
   );
 }
+
+const NO_OPEN: ReadonlySet<string> = new Set();
+const NO_CHIPS: readonly DeskSessionChip[] = [];
+const noOp = () => undefined;
 
 /**
  * The empty Desk (D-68, B2, D-75): what Desk does in a line, three examples
