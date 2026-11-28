@@ -110,10 +110,10 @@ function conductorPage(now: number, mission: string): ThreadPage {
  * A finished session read from its record: words between runs of tools, one run with a failed command and an edit,
  * a request sent and its reply received as bands, the session's own reply to a letter it was sent, and the agent's
  * question with the operator's answer under it. A delivered letter is its body alone, as the reader sends it with the
- * envelope's header taken off and its id kept in `_meta.hide.letter`.
+ * envelope's header taken off; the reply's addressee is the one its answer named, as the core hands it in `to`.
  */
 function rowsPage(): ThreadPage {
-  const letter = (text: string, from: string, kind: string, id: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind, letter: id } } });
+  const letter = (text: string, from: string, kind: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind } } });
   return {
     record: "r1", start: 0, updates: [
       asked("파리크라상 교육 자료를 어떻게 구성할지 계획을 세워 줘."),
@@ -124,7 +124,7 @@ function rowsPage(): ThreadPage {
       edit("e1", "parikrasang-plan.md", "", "# 파리크라상 교육 계획\n\n1. 입문반", "completed"),
       said("구성안 초안을 썼어요. 리뷰를 맡길게요."),
       shell("l1", "hide letter send agent-1a --kind request --intent plan:review --body '실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.'", "completed"),
-      letter("1) 이후로 지우기 코드가 든 테스트는 HOME=$(mktemp -d)로만 돌렸어요.\n2) 실행 부분 맨 앞에도 같은 확인을 넣었어요.", "1a-desk-room", "reply", "letter-41"),
+      letter("1) 이후로 지우기 코드가 든 테스트는 HOME=$(mktemp -d)로만 돌렸어요.\n2) 실행 부분 맨 앞에도 같은 확인을 넣었어요.", "1a-desk-room", "reply"),
       said("작업자의 기록을 받았고, 제가 코드를 직접 확인했어요."),
       shell("r1", "hide letter reply letter-41 --intent plan:thanks --body '확인했어요. 고마워요.'", "completed"),
       { sessionUpdate: "tool_call", toolCallId: "q1", kind: "other", title: "AskUserQuestion", status: "completed", _meta: { hide: { question: [{ text: "계획 문서를 어디에 둘까요?", choices: ["presentation/", "프로젝트 맨 위"] }] } } },
@@ -133,7 +133,7 @@ function rowsPage(): ThreadPage {
     ],
     parts: {
       l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
-      r1: { kind: "letter", to: null, body: "확인했어요. 고마워요.", letter_kind: "reply", reply_to: "letter-41" },
+      r1: { kind: "letter", to: "agent-1a", body: "확인했어요. 고마워요.", letter_kind: "reply", reply_to: "letter-41" },
     },
     sessions: { "agent-1a": { pane_id: "w1:1a", machine: "mac" }, "1a-desk-room": { pane_id: "w1:1a", machine: "mac" } },
   };

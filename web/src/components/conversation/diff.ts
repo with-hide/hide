@@ -1,12 +1,11 @@
-// A file change as the conversation draws it: the changed lines with one line of context, and how many lines it adds
-// and takes away, which a tool line and its run's gray line count.
+// How many lines a file change adds and takes away, which a tool line and its run's gray line count (`+n −m`).
 
 import type { ThreadLine } from "../../desk";
 
-export type DiffLine = { sign: "+" | "-" | " "; text: string };
+type DiffLine = { sign: "+" | "-" | " "; text: string };
 
 /** A file's change as lines: the unchanged ends trimmed to one line of context each. */
-export function diffLines(oldText: string | null | undefined, newText: string): DiffLine[] {
+function diffLines(oldText: string | null | undefined, newText: string): DiffLine[] {
   const before = oldText ? oldText.split("\n") : [];
   const after = newText.split("\n");
   let head = 0;

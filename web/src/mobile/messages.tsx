@@ -4,7 +4,7 @@
 // chapter draws the same rows as the phone's detail.
 import { memo, useMemo } from "react";
 import { threadLines, type DeskSessionRef, type ThreadHidePart, type ThreadLine } from "../desk";
-import { hidePart, repliedLetters } from "../threadView";
+import { hidePart } from "../threadView";
 import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
 import { QuestionLineView } from "../components/conversation/question-line";
@@ -87,10 +87,9 @@ export function phoneLines(conversation: Conversation, agents: readonly PhoneAge
     if (agent) return { name: agent.title, mark: agent.mark, agent_kind: agent.agent_kind, pane_id: agent.pane_id };
     return { name, mark: null, agent_kind: null, pane_id: place?.pane_id ?? null };
   };
-  const replied = repliedLetters(updates.map(({ update }) => update));
   const parts: Record<string, ThreadHidePart> = {};
   for (const [id, part] of Object.entries(conversation.parts)) {
-    const drawn = hidePart(part, { session, replied, plan: null, missions: undefined });
+    const drawn = hidePart(part, { session, plan: null, missions: undefined });
     if (drawn) parts[id] = drawn;
   }
   // A file the operator's message names by its path stays one of its pieces, by its name: the reader keeps images alone.

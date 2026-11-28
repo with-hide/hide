@@ -3743,6 +3743,9 @@ export type DeskSection = {
  */
 export type DeskViewSnapshot = { device_id: string; path: string; layout: ViewLayoutSnapshot; opened: number };
 
+/** The `session_cards` section: the sessions the open session conversation names, newest first and at most 32, as Desk's cards read from their sidebar rows, Desk on or off. */
+export type SessionCardsSection = { cards: DeskJob[] };
+
 /** The `desk_jobs` section: Desk's sessions as cards, newest first and at most 64, apart so a card's change never resends the conversation. */
 export type DeskJobsSection = {
   jobs: DeskJob[];
@@ -3956,7 +3959,7 @@ export type ThreadPart =
   | { kind: "plan" }
   | { kind: "spawn"; name: string | null; intent: string | null; agent_id: string | null }
   /** `letter_kind` is `--kind` as typed and `reply_to` the letter it answers; absent from an older reader. */
-  /** `to` is null for a reply (`hide letter reply <id>`), which names the letter it answers (`reply_to`) and not its addressee. */
+  /** `to` is null for a reply (`hide letter reply <id>`) until the answer the call printed names its addressee, and stays null for a refused one. */
   | { kind: "letter"; to: string | null; body: string | null; letter_kind?: string | null; reply_to?: string | null }
   /** `view_id`: the View the call's answer named, by which the session's View is found; null when it printed none (a refused open, an older reader). */
   | { kind: "view"; view: "browser" | "file" | "diff"; target: string; view_id?: string | null }
