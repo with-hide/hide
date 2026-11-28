@@ -1630,7 +1630,11 @@ impl ReadPage {
 /// spawn's new agent and a received letter's sender, each as written, found
 /// among the live registrations by id or name the way a letter's target is
 /// (`coordination::resolve_registered`), its pane named as its agent row is
-/// (`AgentRecord::pane_on`).
+/// (`AgentRecord::pane_on`). A sender read from the doorbell's line is named
+/// as the line showed it (its title, cut to `BELL_NAME_CHARS`), which no
+/// registration may answer to; it is found through the letter that line rang
+/// for (`Letter::bell_line`, its sender `Letter::from`) while the ledger
+/// keeps that letter.
 fn page_sessions(
     updates: &[Value],
     parts: &BTreeMap<String, HideCall>,
@@ -1642,21 +1646,58 @@ fn page_sessions(
         HideCall::Spawn { name, agent_id, .. } => agent_id.as_deref().or(name.as_deref()),
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
-    let senders = updates
-        .iter()
-        .filter_map(|update| update["_meta"]["hide"]["from"].as_str());
-    called
-        .chain(senders)
+    let place = |record: &crate::coordination::AgentRecord| ThreadSession {
+        pane_id: record.pane_on(node),
+        machine: record.machine.clone(),
+    };
+    let mut sessions: BTreeMap<String, ThreadSession> = called
         .filter_map(|name| {
             let record = crate::coordination::registered_record(ledger, name)?;
-            Some((
-                name.to_owned(),
-                ThreadSession {
-                    pane_id: record.pane_on(node),
-                    machine: record.machine.clone(),
-                },
-            ))
+            Some((name.to_owned(), place(record)))
         })
+        .collect();
+    let mut rung: Option<BTreeMap<(&str, Option<&str>), &str>> = None;
+    for hide in updates.iter().map(|update| &update["_meta"]["hide"]) {
+        let Some(name) = hide["from"].as_str() else {
+            continue;
+        };
+        if sessions.contains_key(name) {
+            continue;
+        }
+        let record = crate::coordination::registered_record(ledger, name).or_else(|| {
+            let rung = rung.get_or_insert_with(|| rung_senders(ledger));
+            let from = rung.get(&(name, hide["summary"].as_str()))?;
+            crate::coordination::registered_record(ledger, from)
+        });
+        if let Some(record) = record {
+            sessions.insert(name.to_owned(), place(record));
+        }
+    }
+    sessions
+}
+
+/// Each bell line the ledger's letters were last rung with, by the sender
+/// and first line it showed, to the registration that sent the letter; a
+/// line shown for two senders names neither.
+fn rung_senders(ledger: &Ledger) -> BTreeMap<(&str, Option<&str>), &str> {
+    let mut rung: BTreeMap<(&str, Option<&str>), Option<&str>> = BTreeMap::new();
+    for letter in &ledger.letters {
+        let (Some(line), Some(from)) = (letter.bell_line.as_deref(), letter.from.as_deref()) else {
+            continue;
+        };
+        let Some(bell) = hide_session::bell_line(line) else {
+            continue;
+        };
+        rung.entry((bell.sender, bell.summary))
+            .and_modify(|known| {
+                if *known != Some(from) {
+                    *known = None;
+                }
+            })
+            .or_insert(Some(from));
+    }
+    rung.into_iter()
+        .filter_map(|(shown, from)| Some((shown, from?)))
         .collect()
 }
 
@@ -3451,6 +3492,77 @@ mod tests {
                 ),
                 ("desk-conductor".to_owned(), place("w1:p3", "mac")),
             ])
+        );
+    }
+
+    /// A doorbell's line names its sender by the title it showed, cut to the
+    /// line's length, which no registration answers to: the sender is the
+    /// one the letter that line rang for was sent by, and a line two
+    /// senders' letters were rung with names neither.
+    #[test]
+    fn a_received_letter_whose_bell_cut_the_senders_title_is_placed_by_the_letter_it_rang_for() {
+        let record = |id: &str, name: &str, pane: &str| -> crate::coordination::AgentRecord {
+            serde_json::from_value(json!({
+                "id": id, "name": name, "machine": "mac", "host_scope": "scope",
+                "native_machine": "mac", "session": format!("{id}-session"), "instance": pane,
+                "terminal_id": null, "pane": pane, "parent": null, "project": null,
+                "actor": {"pane_id": pane, "name": name, "kind": "codex", "device_id": "mac",
+                    "session": format!("{id}-session")},
+                "ended": false
+            }))
+            .unwrap()
+        };
+        let letter = |id: u64, from: &str, line: &str| -> crate::delivery::ledger::Letter {
+            let actor = json!({"pane_id": "w1:p1", "name": "lead", "kind": "claude",
+                "device_id": "mac", "session": "s"});
+            let mut letter: crate::delivery::ledger::Letter = serde_json::from_value(json!({
+                "id": format!("letter-{id}"), "intent": format!("intent-{id}"),
+                "sender": actor, "recipient": actor, "kind": "reply", "body": "b",
+                "state": "delivered", "waiting_answer": false, "reply_to": null,
+                "created_at_unix_ms": id, "finished_at_unix_ms": null,
+                "bell_errors": 0, "bell_sent": true
+            }))
+            .unwrap();
+            letter.from = Some(from.into());
+            letter.bell_line = Some(line.into());
+            letter
+        };
+        let cut = "Reply to letters via hide lette…";
+        let ledger = Ledger {
+            agents: vec![
+                record("agent-5", "m115-rows-review", "w1:p5"),
+                record("agent-6", "other", "w1:p6"),
+            ],
+            letters: vec![
+                letter(1, "agent-5", &format!("🦉 {cut} 답장: 고쳤어요")),
+                letter(
+                    2,
+                    "agent-5",
+                    &format!("🦉 {cut} 답장: 고쳤어요 · hide inbox"),
+                ),
+                letter(3, "agent-5", &format!("🦉 {cut} 보고: 같은 줄")),
+                letter(4, "agent-6", &format!("🦉 {cut} 보고: 같은 줄")),
+            ],
+            ..Default::default()
+        };
+        let received = |summary: &str| {
+            json!({"sessionUpdate": "user_message_chunk",
+                "content": {"type": "text", "text": "🦉"},
+                "_meta": {"hide": {"origin": "letter", "from": cut, "kind": "reply", "summary": summary}}})
+        };
+        let place = ThreadSession {
+            pane_id: "w1:p5".into(),
+            machine: "mac".into(),
+        };
+        let updates = [received("고쳤어요")];
+        assert_eq!(
+            page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
+            BTreeMap::from([(cut.to_owned(), place)])
+        );
+        let updates = [received("같은 줄")];
+        assert_eq!(
+            page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
+            BTreeMap::new()
         );
     }
 
