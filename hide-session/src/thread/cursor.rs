@@ -31,11 +31,16 @@ pub(super) fn read(
             .map(|checkpoint| position(&checkpoint))
             .map_err(refusal)
     };
-    let held = |given: &ThreadCursor| -> Result<(), String> {
-        if at(given.position)? == *given {
-            Ok(())
-        } else {
-            Err("thread_cursor_stale".to_owned())
+    // A cursor's position the chat no longer has, or one it reached by
+    // another past, is stale.
+    let held = |given: &ThreadCursor| -> Result<Checkpoint, String> {
+        match cursor::checkpoint_at(home, path, &scope.id, &scope.cwd, given.position) {
+            Ok(checkpoint) if position(&checkpoint) == *given => Ok(checkpoint),
+            Ok(_) => Err("thread_cursor_stale".to_owned()),
+            Err(SessionError::Checkpoint(reason)) if reason == "cursor_page_cursor_invalid" => {
+                Err("thread_cursor_stale".to_owned())
+            }
+            Err(error) => Err(refusal(error)),
         }
     };
     let (parsed, start, end, more) = match read {
@@ -63,11 +68,7 @@ pub(super) fn read(
             (page.parsed, at(page.before.unwrap_or(0))?, end, false)
         }
         ThreadRead::From(cursor) => {
-            let checkpoint = cursor::checkpoint_at(home, path, &scope.id, &scope.cwd, cursor.position)
-                .map_err(refusal)?;
-            if position(&checkpoint) != *cursor {
-                return Err("thread_cursor_stale".to_owned());
-            }
+            let checkpoint = held(cursor)?;
             let read = cursor::read(
                 home,
                 path,

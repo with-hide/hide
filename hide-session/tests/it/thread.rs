@@ -1559,7 +1559,7 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
     );
     let messages = json_of(&first)
         .iter()
-        .map(|update| update["messageId"].clone())
+        .map(|update| update["messageId"].to_string())
         .collect::<BTreeSet<_>>();
     assert_eq!(messages.len(), 3, "each unit is its own message");
     assert!(first.before.is_none());
@@ -1594,4 +1594,34 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
     for refused in [placed.read_from(&first.end), placed.read(Some(&appended.start))] {
         assert_eq!(refused.unwrap_err().reason(), "thread_cursor_stale");
     }
+}
+
+/// An OpenCode revert drops the newest messages and writes new ones at the
+/// same places: a cursor taken before it stands after a past the session no
+/// longer has, so it is refused stale, as the phone refused its old pager,
+/// and a read anew from the newest page answers the session as it is.
+#[test]
+fn an_opencode_cursor_past_a_reverted_message_is_refused() {
+    let sample = SAMPLES
+        .iter()
+        .find(|sample| sample.format == SessionFormat::OpenCode)
+        .unwrap();
+    let placed = Placed::new(sample);
+    let page = placed.read(None).unwrap();
+    assert!(json_of(&placed.read_from(&page.end).unwrap()).is_empty());
+    let store = rusqlite::Connection::open(&placed.path).unwrap();
+    store
+        .execute(
+            "UPDATE session_message SET id = id || 'x' WHERE session_id = ?1 \
+             AND seq = (SELECT max(seq) FROM session_message WHERE session_id = ?1)",
+            [&placed.scope.id],
+        )
+        .unwrap();
+    assert_eq!(
+        placed.read_from(&page.end).unwrap_err().reason(),
+        "thread_cursor_stale"
+    );
+    let anew = placed.read(None).unwrap();
+    assert_ne!(anew.end, page.end);
+    assert!(json_of(&placed.read_from(&anew.end).unwrap()).is_empty());
 }

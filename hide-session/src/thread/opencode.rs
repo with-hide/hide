@@ -44,16 +44,8 @@ pub(super) fn read(
     scope: &SessionReadScope,
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
-    let incarnation = format!("opencode:{}", scope.id);
-    let stale = match read {
-        ThreadRead::Newest => false,
-        ThreadRead::Before(cursor) | ThreadRead::From(cursor) => cursor.incarnation != incarnation,
-    };
-    if stale {
-        return Err(ReadRefusal::from("thread_cursor_stale"));
-    }
     with_read(accounts, |connection, schema| {
-        prove(
+        let proven = prove(
             connection,
             schema,
             &scope.id,
@@ -61,6 +53,17 @@ pub(super) fn read(
                 cwd: Some(&scope.cwd),
             },
         )?;
+        let cursor = |position| -> Result<ThreadCursor, ReadRefusal> {
+            Ok(ThreadCursor {
+                position,
+                incarnation: incarnation(connection, schema, &scope.id, proven.created, position)?,
+            })
+        };
+        if let ThreadRead::Before(given) | ThreadRead::From(given) = read
+            && cursor(given.position)? != *given
+        {
+            return Err(ReadRefusal::from("thread_cursor_stale"));
+        }
         let (start, messages, more) = match read {
             ThreadRead::Newest => {
                 let (start, messages) = page(connection, schema, &scope.id, None)?;
@@ -87,11 +90,7 @@ pub(super) fn read(
         if thread.nothing_readable() {
             return Err(ReadRefusal::from("thread_records_unreadable"));
         }
-        let cursor = |position| ThreadCursor {
-            position,
-            incarnation: incarnation.clone(),
-        };
-        Ok(super::page_of(thread, cursor(start), cursor(end), more))
+        Ok(super::page_of(thread, cursor(start)?, cursor(end)?, more))
     })?
 }
 
@@ -154,6 +153,28 @@ fn page(
         message.parts = parts(connection, schema, &message.id)?;
     }
     Ok((start, messages))
+}
+
+/// Which session and which past a position belongs to: the session, when it
+/// was created, and the message just before the position. A session replaced
+/// under the same id, or rewound past the position (an OpenCode revert drops
+/// the newest messages and writes new ones in their place), gives another, so
+/// a cursor taken before is refused rather than read from a stranger's index.
+fn incarnation(
+    connection: &Connection,
+    schema: Schema,
+    session: &str,
+    created: u64,
+    position: u64,
+) -> Result<String, ReadRefusal> {
+    let before = match position.checked_sub(1) {
+        None => String::new(),
+        Some(index) => rows(connection, schema, session, index, position)?
+            .pop()
+            .map(|message| message.id)
+            .ok_or(ReadRefusal::from("thread_cursor_stale"))?,
+    };
+    Ok(format!("opencode:{session}:{created}:{before}"))
 }
 
 /// How many messages the session holds.
