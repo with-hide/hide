@@ -1,0 +1,91 @@
+{
+  "source": "docs/VERIFICATION.md",
+  "folder": "docs/verifying",
+  "pieces": [
+    {
+      "name": "pick-the-check",
+      "title": "Picking the check, probing a real agent and a device check",
+      "code": [
+        "scripts/verify-cargo.sh",
+        "desktop/e2e/status-page.spec.ts",
+        "desktop/e2e/packaged-window.spec.ts",
+        "desktop/e2e/device-home.ts",
+        "desktop/e2e/remote-workspace.spec.ts",
+        "desktop/e2e/device-kit.spec.ts"
+      ],
+      "sections": [
+        "Pick the check by the claim",
+        "Probing a real agent",
+        "A device check"
+      ]
+    },
+    {
+      "name": "native-qa",
+      "title": "Before an e2e run, manual native QA and run isolation",
+      "code": [
+        "desktop/e2e/fixture.ts",
+        "desktop/e2e/electron-window.ts",
+        "web/e2e/ime.ts",
+        "web/e2e/pane-holders.mjs",
+        "web/src/areaCycle.test.ts",
+        "scripts/agent_live_check/"
+      ],
+      "sections": [
+        "Before an e2e run",
+        "Manual native QA",
+        "Run isolation"
+      ]
+    },
+    {
+      "name": "journey",
+      "title": "The agent journey: what it proves, scenes and cells",
+      "code": [
+        "contracts/agent-journey.json",
+        "contracts/agent-clis.json",
+        "scripts/agent_journey/",
+        "scripts/agent-journey-lane.py",
+        "hide-agent-adapter/src/scene.rs"
+      ],
+      "sections": [
+        "Agent journey",
+        "What it proves",
+        "Agent scenes",
+        "Cells, reasons and exit codes"
+      ]
+    },
+    {
+      "name": "journey-modes",
+      "title": "The agent journey: local mode, daily real login, CI lanes and canary",
+      "code": [
+        "scripts/agent_live_check/",
+        "scripts/agent_journey/account.py",
+        "scripts/agent_journey/daily.py",
+        ".github/workflows/agent-journey.yml",
+        ".github/workflows/nightly.yml",
+        "scripts/agent-cli-latest.py",
+        "scripts/agent-canary-record.py",
+        "scripts/install-agent-clis.py"
+      ],
+      "sections": [
+        "Local mode (macOS)",
+        "The daily real-login journey",
+        "The CI lanes",
+        "The agent canary"
+      ]
+    },
+    {
+      "name": "fake-model",
+      "title": "The agent journey's fake model",
+      "code": [
+        "scripts/agent_journey/fake_model.py",
+        "scripts/agent_journey/fake_lane.py",
+        "scripts/agent_journey/local.py",
+        "contracts/agent-clis.json",
+        "web/e2e/shims/"
+      ],
+      "sections": [
+        "The fake model (`--fake-model`)"
+      ]
+    }
+  ]
+}

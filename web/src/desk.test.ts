@@ -59,7 +59,7 @@ describe("a thread's lines (B25, B26)", () => {
       [{ sessionUpdate: "tool_call", toolCallId: "h", title: "Bash", kind: "execute", rawInput: { command: "hide request send worker --intent retry" } }, { sessionUpdate: "tool_call_update", toolCallId: "h", status: "completed" }],
       { h: { kind: "letter", peer, body: "다시 올려줘", letterKind: null, target: "letter:worker" } },
     );
-    expect(lines).toEqual([{ kind: "hide", id: "h", part: { kind: "letter", peer, body: "다시 올려줘", letterKind: null, target: "letter:worker" }, command: "hide request send worker --intent retry" }]);
+    expect(lines).toEqual([{ kind: "hide", id: "h", at: "u0", part: { kind: "letter", peer, body: "다시 올려줘", letterKind: null, target: "letter:worker" }, command: "hide request send worker --intent retry" }]);
   });
 
   it("starts a new line where one speaker's message ends and the next begins", () => {

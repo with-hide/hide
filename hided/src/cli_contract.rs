@@ -3748,14 +3748,28 @@ mod tests {
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut documents = vec![("usage".to_owned(), crate::mission_cli::USAGE.to_owned())];
-        for path in [
-            "assets/mission/help.md",
-            "assets/guide.md",
-            "../docs/delivery.md",
-            "../docs/agent-hooks.md",
-        ] {
+        let mut paths: Vec<String> = ["assets/mission/help.md", "assets/guide.md"]
+            .map(str::to_owned)
+            .to_vec();
+        // A split document is its table of contents and the pieces in its folder.
+        for document in ["delivery", "agent-hooks"] {
+            paths.push(format!("../docs/{document}.md"));
+            let mut pieces: Vec<String> =
+                std::fs::read_dir(root.join(format!("../docs/{document}")))
+                    .unwrap()
+                    .map(|piece| {
+                        format!(
+                            "../docs/{document}/{}",
+                            piece.unwrap().file_name().to_string_lossy()
+                        )
+                    })
+                    .collect();
+            pieces.sort();
+            paths.extend(pieces);
+        }
+        for path in &paths {
             documents.push((
-                path.to_owned(),
+                path.clone(),
                 std::fs::read_to_string(root.join(path)).unwrap(),
             ));
         }
@@ -4381,6 +4395,20 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// Every topic a command of the table is under is a topic of
+    /// `cli::TOPICS`: the one list the first screen, its `--help` and
+    /// `hide help <topic>` read.
+    #[test]
+    fn every_topic_of_the_table_is_a_help_topic() {
+        for spec in COMMANDS {
+            let topic = spec.words[0];
+            assert!(
+                crate::cli::TOPICS.iter().any(|known| known.word == topic),
+                "hide {topic} is in the contract table and not in cli::TOPICS"
+            );
+        }
     }
 
     /// Every command and option of the table is in its topic's `--help`,

@@ -1,0 +1,159 @@
+{
+  "source": "docs/status-model.md",
+  "folder": "docs/status-model",
+  "pieces": [
+    {
+      "name": "ownership",
+      "title": "Ownership: work Hide AI, a tool or a mission keeps",
+      "code": [
+        "hide-core/src/agent_state/axes.rs",
+        "hide-core/src/runtime/tests/tool_work.rs",
+        "hide-core/src/runtime/memory_promotion.rs",
+        "hide-core/src/coordination/started.rs",
+        "hide-core/src/agent_state/tally/scope.rs"
+      ],
+      "sections": [
+        "Work Hide AI does for a home",
+        "Work an external tool keeps",
+        "A held Memory card is no status",
+        "A mission adds no status",
+        "A handed plan step adds no status"
+      ]
+    },
+    {
+      "name": "questions",
+      "title": "Questions and a person's turn",
+      "code": [
+        "hide-core/src/links/agent_asks.rs",
+        "hide-core/src/labels/context_label.rs",
+        "hide-core/src/runtime/tests/open_asks.rs",
+        "hide-core/src/runtime/tests/agent_asks.rs",
+        "hide-core/src/runtime/tests/human_turn.rs",
+        "web/src/components/folded-asks.tsx",
+        "web/src/missions.ts"
+      ],
+      "sections": [
+        "A plan waiting for review is a question",
+        "A question laid on a row stays read",
+        "A question still waiting",
+        "A person's turn an agent declares",
+        "agent_status provenance and background waits"
+      ]
+    },
+    {
+      "name": "read-axis",
+      "title": "The read axis, completion and a View to look at",
+      "code": [
+        "hide-core/src/runtime/look.rs",
+        "hide-core/src/sidebar.rs",
+        "hided/src/demand.rs",
+        "web/src/windowScreen.ts",
+        "web/src/agentRow.ts",
+        "hide-core/src/runtime/tests/read_on_look.rs"
+      ],
+      "sections": [
+        "Hide owns the read axis, at pane level",
+        "Across an engine restart",
+        "Completion is separate from stopped",
+        "A descendant's change turns its ancestors unread",
+        "A View to look at"
+      ]
+    },
+    {
+      "name": "quiet-row-and-sources",
+      "title": "A quiet row, where each axis comes from and the four groups",
+      "code": [
+        "hide-core/src/agent_state/turn.rs",
+        "hide-core/src/agent_state/sessions.rs",
+        "hide-core/src/runtime/checks_wait.rs",
+        "hide-session/src/turns.rs",
+        "hide-session/src/turns/wake.rs",
+        "hide-core/src/agent_state/tally/lineage.rs"
+      ],
+      "sections": [
+        "A quiet row that waits",
+        "A row waiting on its checks",
+        "Where each axis comes from",
+        "The four groups"
+      ]
+    },
+    {
+      "name": "marks-and-lineage",
+      "title": "The mark, close protection and where a parent comes from",
+      "code": [
+        "web/src/agentRow.ts",
+        "hide-core/src/coordination/lineage.rs",
+        "hide-core/src/agent_state/turn.rs",
+        "web/src/sidebarTree.ts",
+        "web/src/components/agent-tree-popover.tsx",
+        "hide-core/src/runtime/tests/tree_close.rs"
+      ],
+      "sections": [
+        "The mark",
+        "Close protection is separate from read state",
+        "Where a parent comes from",
+        "The descendant mark and the tree popover"
+      ]
+    },
+    {
+      "name": "shared-contract",
+      "title": "The shared status contract and uninstrumented agents",
+      "code": [
+        "web/src/components/status-mark.tsx",
+        "hide-core/src/agent_sleep.rs",
+        "hide-core/src/agent_sleep/dormant.rs",
+        "hide-core/src/pane_reopen.rs",
+        "web/src/paneConnectionRules.ts",
+        "web/src/errorNotice.ts"
+      ],
+      "sections": [
+        "Shared agent and Workspace status contract",
+        "One meaning across surfaces",
+        "Workspace aggregation",
+        "Disclosure and selection",
+        "Verification ownership",
+        "Uninstrumented is not an unknown activity",
+        "Not connected, and what fixes it"
+      ]
+    },
+    {
+      "name": "github-status",
+      "title": "GitHub and GitLab status in a Workspace row",
+      "code": [
+        "hide-core/src/github.rs",
+        "hide-host/src/gh.rs",
+        "hide-core/src/gitlab.rs",
+        "hide-node-link/src/glab.rs",
+        "hide-core/src/runtime/github_poll.rs",
+        "web/src/githubLook.ts",
+        "web/src/prMark.ts",
+        "hide-core/src/agent_state/work/board.rs"
+      ],
+      "sections": [
+        "GitHub status in the Workspace row",
+        "Checks of a head commit",
+        "A gitlab.com merge request",
+        "Pull request visual states",
+        "Pull request groups",
+        "A task's stage",
+        "Task identity"
+      ]
+    },
+    {
+      "name": "row-presentation",
+      "title": "How rows are drawn and what reaches the phone",
+      "code": [
+        "hided/src/desktop_notices.rs",
+        "hided/src/mobile/push.rs",
+        "hided/src/mobile/mod.rs",
+        "hide-core/src/agent_state/turn.rs"
+      ],
+      "sections": [
+        "Row presentation and phone notifications",
+        "Phone notices",
+        "With and without Hide AI",
+        "Scope projections"
+      ]
+    }
+  ]
+}

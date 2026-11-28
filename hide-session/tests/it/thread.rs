@@ -1138,6 +1138,46 @@ fn grok_prompts_it_marks_as_its_own_are_left_out_whatever_their_text() {
     assert_eq!(page.skipped.get("injected"), Some(&2));
 }
 
+/// Grok answers its own question with the picked words as the result's text
+/// (the reply its native fixture records): the question line takes them as
+/// its answer, rather than reading as unanswered.
+#[test]
+fn a_grok_question_takes_the_words_its_result_records_as_its_answer() {
+    let sample = SAMPLES
+        .iter()
+        .find(|sample| sample.format == SessionFormat::Grok)
+        .unwrap();
+    let placed = Placed::new(sample);
+    let input = json!({"questions": [{"question": "배포 대상을 골라주세요",
+        "options": [{"label": "미리보기", "description": "preview"}, {"label": "운영"}], "multi_select": false}]});
+    let update = |update: Value| json!({"timestamp": 1793362760, "method": "session/update", "params": {"sessionId": "s", "update": update}});
+    let mut session = std::fs::read_to_string(&placed.path).unwrap();
+    for record in [
+        update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": "call-ask", "title": "ask_user_question",
+            "rawInput": input, "_meta": {"x.ai/tool": {"version": 1, "name": "ask_user_question", "kind": "ask_user"}}}),
+        ),
+        update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-ask", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "미리보기"}}]}),
+        ),
+    ] {
+        session.push_str(&format!("{record}\n"));
+    }
+    std::fs::write(&placed.path, session).unwrap();
+    let page = placed.read(None).unwrap();
+    let updates = serde_json::to_value(&page.updates).unwrap();
+    let answers = updates
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|update| {
+            update["toolCallId"] == "call-ask" && update["sessionUpdate"] == "tool_call_update"
+        })
+        .map(|update| update["_meta"]["hide"]["answers"].clone());
+    assert_eq!(answers, Some(json!(["미리보기"])));
+}
+
 /// A step Hide's hook injects reaches agy as a user input whose source is
 /// the SDK, and is left out whatever it says.
 #[test]
