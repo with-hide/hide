@@ -257,7 +257,7 @@ READERS = (
     ("docs/ui-behavior/navigation.md", {"checks"}, set()),
     # hide-agent-adapter's contract test checks the usage coverage table in
     # the guide and the logo manifest the shell bundles.
-    ("docs/AI_PROVIDERS.md", {"rust"}, {"hide-agent-adapter"}),
+    ("docs/ai-providers/usage.md", {"rust"}, {"hide-agent-adapter"}),
     # hide-agent-hooks' folder_trust_contract test reads the support table's
     # folder trust gap row in INSTALL.md's piece (a split with no rust run broke main).
     ("docs/install/systems.md", {"rust"}, {"hide-agent-hooks"}),

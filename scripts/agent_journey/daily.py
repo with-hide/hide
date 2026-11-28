@@ -488,6 +488,9 @@ def run(settings):
         signal.signal(signal.SIGTERM, stop)
         request = root / "request.json"
         run_dir = runs_folder() / f"daily-{stamp}"
+        # The journey refuses a report folder that already exists, and a request makes the run folder
+        # below (to keep the request in it), so the journey gets a folder of its own inside it.
+        journey_dir = run_dir / "journey"
         asked = {}
         if request.exists() or request.is_symlink():
             require_removable(request)
@@ -521,10 +524,10 @@ def run(settings):
                     # The journey's output is its screens' words: its report folder
                     # keeps what it found, the log only its exit.
                     record["exit"], _ = step(owner, "journey", [
-                        sys.executable, "-X", "utf8", "scripts/agent-journey-check.py", "--run-dir", str(run_dir),
+                        sys.executable, "-X", "utf8", "scripts/agent-journey-check.py", "--run-dir", str(journey_dir),
                         "--controller-provider", str(controller_provider()), "--agents", ",".join(answering)],
                         stream, env, JOURNEY_SECONDS)
-                    report = run_dir / "report.json"
+                    report = journey_dir / "report.json"
                     if not report.is_file():
                         raise Stage("journey left no report")
                     measured = {entry["id"]: entry for entry in summarize(json.loads(report.read_text()))}
