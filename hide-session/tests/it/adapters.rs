@@ -5640,7 +5640,7 @@ pub(crate) mod antigravity {
             serde_json::json!({"step_index": "7", "type": "GENERIC", "content": "A1: a.txt"}),
             serde_json::json!({"step_index": 7, "content": "A1: a.txt"}),
         ] {
-            append(&native, &[record.clone()]);
+            append(&native, std::slice::from_ref(&record));
             let waiting = turns(&native);
             assert_eq!(waiting.waiting(), Some(Waiting::Question), "{record}");
             assert!(waiting.user_turn().unwrap().content.is_some(), "{record}");
