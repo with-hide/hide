@@ -587,6 +587,20 @@ it("folds the calls between a running turn's words into gray lines and draws the
   expect(live()).toBeNull();
 });
 
+// The owl's time: before, it counted from the operator's last prompt, so a command started a moment ago read as six
+// minutes; now it counts from the running call's start, as its record names it.
+it("counts the owl's time from the running call's start, and from the last prompt only when no call runs", async () => {
+  const { container } = await mount();
+  const now = Date.now();
+  useShellStore.setState({ agents: [{ ...workingRow(), last_prompt_at_unix_ms: now - 6 * 60_000 }] });
+  const owl = () => container.querySelector("[data-working-line]")?.textContent ?? "";
+  const running = { ...shell("r1", "pnpm test", "in_progress"), _meta: { hide: { at_ms: now - 5_000 } } };
+  await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘"), running], parts: {}, sessions: {} } as ThreadPage);
+  expect(owl()).toMatch(/·[5-9]s$/u);
+  await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘"), { ...running, status: "completed" }], parts: {}, sessions: {} } as ThreadPage);
+  expect(owl()).toMatch(/·6m$/u);
+});
+
 it("tells parts apart by what they lead to, not by how they are drawn or typed", async () => {
   const { container } = await mount({ ...job, activity: "done" });
   await shown({
