@@ -33,7 +33,7 @@ use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
     HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, opened_view,
-    recorded_syntax, spawned_agent,
+    recorded_syntax, replied_to, spawned_agent,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -1669,8 +1669,9 @@ fn merged_parts(pages: &[Arc<ThreadPageSnapshot>]) -> BTreeMap<String, HideCall>
 }
 
 /// The Hide parts a page's shell calls made, by tool call id (B26): a
-/// `hide` command's call, and a spawn's call again once its output names
-/// the agent it made, which may be on a later page than the call.
+/// `hide` command's call, and a spawn's or a reply's call again once its
+/// output names the agent it made or answered, which may be on a later page
+/// than the call.
 fn page_parts(
     updates: &[Value],
     earlier: &BTreeMap<String, HideCall>,
@@ -1721,6 +1722,18 @@ fn page_parts(
                         view,
                         target,
                         view_id: Some(view_id),
+                    }),
+                    // A reply names no addressee; its answer says whom it went to.
+                    HideCall::Letter {
+                        to: None,
+                        body,
+                        letter_kind,
+                        reply_to,
+                    } => texts().find_map(replied_to).map(|to| HideCall::Letter {
+                        to: Some(to),
+                        body,
+                        letter_kind,
+                        reply_to,
                     }),
                     _ => None,
                 };
@@ -3511,6 +3524,39 @@ mod tests {
                 agent_id: Some("agent-42".to_owned()),
             })
         );
+    }
+
+    /// A `hide letter reply` names only the letter it answers; its part takes
+    /// the addressee from the answer the call printed (a real one, from a
+    /// Codex CLI session's record), and a refused reply stays nameless.
+    #[test]
+    fn a_replys_part_takes_its_addressee_from_the_answer_it_printed() {
+        let call = |id: &str| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute",
+                "title": "hide letter reply letter-7 --intent m:a --body 'notes.md 첫 줄은 정확해요.'"})
+        };
+        let answer = |id: &str, text: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+        };
+        let reply = |to: Option<&str>| HideCall::Letter {
+            to: to.map(str::to_owned),
+            body: Some("notes.md 첫 줄은 정확해요.".to_owned()),
+            letter_kind: Some("reply".to_owned()),
+            reply_to: Some("letter-7".to_owned()),
+        };
+        let printed = include_str!("../../tests/fixtures/letter-reply-answer.txt");
+        let parts = page_parts(
+            &[
+                call("a"),
+                answer("a", printed),
+                call("b"),
+                answer("b", "{\"ok\":false,\"reason\":\"letter_not_found\"}"),
+            ],
+            &BTreeMap::new(),
+        );
+        assert_eq!(parts.get("a"), Some(&reply(Some("agent-1"))));
+        assert_eq!(parts.get("b"), Some(&reply(None)));
     }
 
     /// A View part is found by the id its call's answer named, which may come

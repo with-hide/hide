@@ -25,8 +25,8 @@ pub enum HideCall {
     /// `progress`, `block`; `letter_kind`, since `kind` names the part) and
     /// the letter it answers (`--reply-to`). `hide letter reply <id>` is a
     /// letter of kind `reply` to the letter `<id>`: the command names no
-    /// addressee (`to` is none), so a screen finds it as that letter's
-    /// sender in the same record (`_meta.hide.letter`).
+    /// addressee (`to` is none) until the answer the call printed names it
+    /// (`replied_to`).
     Letter {
         to: Option<String>,
         body: Option<String>,
@@ -88,6 +88,22 @@ pub fn spawned_agent(output: &str) -> Option<String> {
             .into_iter()
             .find_map(Value::as_str)
             .filter(|id| id.starts_with("agent-"))
+            .map(str::to_owned)
+    })
+}
+
+/// The addressee a `hide letter reply` call's output names: the `to` of
+/// the letter its `workspace_result` printed, the agent the reply went to; a
+/// refused reply names none.
+pub fn replied_to(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let answer = serde_json::from_str::<Value>(line.trim()).ok()?;
+        if answer["ok"] != true {
+            return None;
+        }
+        answer["result"]["to"]
+            .as_str()
+            .filter(|to| !to.is_empty())
             .map(str::to_owned)
     })
 }
