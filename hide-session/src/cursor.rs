@@ -501,6 +501,25 @@ impl Checkpoint {
         self.offset
     }
 
+    /// What the chat held before this position, as one hash: its store, its
+    /// closed turns, the open turn's request and the steps read of it. Two
+    /// positions with the same ordinal and witness stand after the same past;
+    /// a store replaced or a past rewritten gives another witness.
+    pub(crate) fn witness(&self) -> String {
+        let mut hasher = Sha256::new();
+        for part in [
+            self.owner.as_bytes(),
+            self.incarnation.as_deref().unwrap_or_default().as_bytes(),
+            self.closed.as_bytes(),
+            &self.user,
+            self.step_prefix.as_bytes(),
+        ] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
+        hex(&hasher.finalize())
+    }
+
     fn validate(&self) -> Result<()> {
         let hash = |value: &str| {
             value.len() == 64
@@ -961,6 +980,69 @@ pub fn page_before(
         tail,
         read_bytes: db.read_bytes as u64,
     })
+}
+
+/// Where [`read`] stands once it has read every unit before `ordinal` in the
+/// chat as it is now: what a thread cursor at that ordinal is checked
+/// against and read forward from. `ordinal` is a [`page_before`] position,
+/// `(turn << 32) | unit`, a unit past the turn's last naming the whole turn.
+pub(crate) fn checkpoint_at(
+    home: &Path,
+    path: &Path,
+    native_id: &str,
+    cwd: &str,
+    ordinal: u64,
+) -> Result<Checkpoint> {
+    let budget = usize::try_from(PAGE_READ_BYTES)
+        .map_err(|_| capacity("cursor_read_bytes", PAGE_READ_BYTES as usize))?;
+    let mut db = Database::open(home, path, Some((native_id, cwd)), budget)?;
+    let root_id = db.root.clone();
+    let root = if root_id.is_empty() {
+        Conversation::default()
+    } else {
+        db.required::<Conversation>(&root_id)?
+    };
+    if root.turns.len() > TURN_LIMIT {
+        return Err(capacity("cursor_turns", TURN_LIMIT));
+    }
+    let mut checkpoint = Checkpoint {
+        owner: hex(&Sha256::digest(native_id.as_bytes())),
+        incarnation: db.before[0].as_ref().map(|mark| mark.id.clone()),
+        ..Checkpoint::default()
+    };
+    let turn = (ordinal >> 32) as usize;
+    let unit = (ordinal & u32::MAX as u64) as usize;
+    if root.turns.is_empty() {
+        if ordinal != 0 {
+            return Err(invalid("cursor_page_cursor_invalid"));
+        }
+    } else {
+        if turn >= root.turns.len() {
+            return Err(invalid("cursor_page_cursor_invalid"));
+        }
+        let agent = agent_turn(db.required::<Turn>(&root.turns[turn])?)?;
+        let units = if agent.user_message.is_empty() {
+            0
+        } else {
+            agent.steps.len() + 1
+        };
+        let unit = if unit == STEP_LIMIT + 1 { units } else { unit };
+        if unit > units {
+            return Err(invalid("cursor_page_cursor_invalid"));
+        }
+        checkpoint.turn = turn;
+        checkpoint.closed = prefix(&root.turns[..turn])?;
+        checkpoint.offset = ((turn as u64) << 32) | unit as u64;
+        if unit > 0 {
+            checkpoint.steps = unit - 1;
+            checkpoint.step_prefix = prefix(&agent.steps[..checkpoint.steps])?;
+            checkpoint.user = agent.user_message;
+            checkpoint.user_read = true;
+        }
+    }
+    checkpoint.validate()?;
+    db.finish()?;
+    Ok(checkpoint)
 }
 
 pub fn header(home: &Path, path: &Path) -> Result<Header> {

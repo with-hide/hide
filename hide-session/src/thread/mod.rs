@@ -39,6 +39,7 @@ mod antigravity;
 mod build;
 mod claude;
 mod codex;
+mod cursor;
 mod grok;
 mod hide_call;
 mod opencode;
@@ -158,7 +159,11 @@ enum Reader {
     Lines(Lines),
     /// OpenCode's database, both of its schemas.
     OpenCode,
-    /// Declared unreadable; the adapter row says why.
+    /// Cursor's content-addressed chat store.
+    Cursor,
+    /// Declared unreadable; the adapter row says why. Every format has a
+    /// converter now; a new format is declared here until it has one.
+    #[allow(dead_code)]
     Unsupported,
 }
 
@@ -198,7 +203,7 @@ const fn reader(format: SessionFormat) -> Reader {
         SessionFormat::Pi | SessionFormat::Omp => Reader::Lines(pi::LINES),
         SessionFormat::OpenCode => Reader::OpenCode,
         SessionFormat::Antigravity => Reader::Lines(antigravity::LINES),
-        SessionFormat::Cursor => Reader::Unsupported,
+        SessionFormat::Cursor => Reader::Cursor,
     }
 }
 
@@ -306,6 +311,15 @@ fn read_page(
     match reader(agent.format()) {
         Reader::Unsupported => Err(ReadRefusal::from("thread_unsupported")),
         Reader::OpenCode => opencode::read(accounts, scope, read),
+        Reader::Cursor => {
+            let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
+            crate::inside_session_root(accounts, &[agent], path)
+                .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
+            crate::read_session_file(accounts, agent, path, Some(scope), || {
+                cursor::read(accounts, path, scope, read)
+            })
+            .map_err(ReadRefusal::from)
+        }
         Reader::Lines(lines) => {
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
             crate::inside_session_root(accounts, &[agent], path)

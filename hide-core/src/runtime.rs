@@ -36,8 +36,9 @@ mod closed_registrations;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
 pub(crate) use input_queue::ThreadInterruptPayload;
+pub use session_thread::page_parts as thread_page_parts;
 pub(crate) use session_thread::{
-    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload,
+    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, page_sessions,
 };
 mod control_lane;
 mod core_calls;
