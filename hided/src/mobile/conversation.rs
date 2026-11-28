@@ -106,6 +106,10 @@ const _: () = assert!(
         <= ITEM_BYTES
 );
 const _: () = assert!(CALL_FIELDS_BYTES + PART_BYTES + 2 * WRAP_BYTES <= ITEM_BYTES);
+/// The most bytes an item's cut mark takes: its kind, state and kind of
+/// update as names, its ids, its time and the words that say it was cut.
+const MARK_BYTES: usize = 3 * 6 * (NAME_CHARS + 1) + 2 * 6 * (ID_CHARS + 1) + 256;
+const _: () = assert!(MARK_BYTES + WRAP_BYTES <= ITEM_BYTES);
 /// The thread pages one page or one catch-up reads at most; a longer
 /// catch-up starts over from the newest page.
 const READS_PER_PAGE: usize = 8;
@@ -380,26 +384,87 @@ fn page_start(updates: &[Value], parts: &BTreeMap<String, HideCall>) -> Option<u
     None
 }
 
+/// One update as the phone is sent it, with the part its call made, keyed
+/// as the phone joins it.
+struct Sent {
+    update: Value,
+    part: Option<(String, Value)>,
+}
+
+impl Sent {
+    /// `update` as the phone is sent it: the one place an item is measured,
+    /// so a page, a catch-up and a frame count the same bytes. Past
+    /// [`ITEM_BYTES`] it leaves as its cut mark.
+    fn of(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Self> {
+        let part = (update["sessionUpdate"] == "tool_call")
+            .then(|| update["toolCallId"].as_str())
+            .flatten()
+            .and_then(|id| parts.get(id).map(|part| (wire_id(id), redact_part(part))));
+        Some(
+            Self {
+                update: redact(update, parts)?,
+                part,
+            }
+            .fit(),
+        )
+    }
+
+    /// The bytes it takes in a frame of the thread, as `fields` lays it:
+    /// `{"id":…,"update":…},`, and its part as `"<call id>":…,`.
+    fn len(&self) -> usize {
+        json!({"id": u64::MAX, "update": self.update})
+            .to_string()
+            .len()
+            + 1
+            + self
+                .part
+                .as_ref()
+                .map_or(0, |(id, part)| json!({id: part}).to_string().len())
+    }
+
+    /// Itself within [`ITEM_BYTES`], or past them its cut mark: its kind,
+    /// ids, state and time, words that say it was cut and no part, which
+    /// [`MARK_BYTES`] bounds. Every field is capped before it gets here, so
+    /// this holds the bound whatever a record carries next.
+    fn fit(self) -> Self {
+        if self.len() <= ITEM_BYTES {
+            return self;
+        }
+        let update = &self.update;
+        let mut out = Map::new();
+        for key in ["sessionUpdate", "kind", "status"] {
+            if let Some(word) = update[key].as_str() {
+                out.insert(key.to_owned(), json!(cut(word, NAME_CHARS)));
+            }
+        }
+        for key in ["messageId", "toolCallId"] {
+            if let Some(id) = update[key].as_str() {
+                out.insert(key.to_owned(), json!(wire_id(id)));
+            }
+        }
+        if update["content"].is_object() {
+            out.insert("content".to_owned(), json!({"type": "text", "text": "…"}));
+        }
+        if update["entries"].is_array() {
+            out.insert("entries".to_owned(), json!([]));
+        }
+        let mut hide = json!({"truncated": true});
+        if let Some(at) = update["_meta"]["hide"]["at_ms"].as_u64() {
+            hide["at_ms"] = json!(at);
+        }
+        out.insert("_meta".to_owned(), json!({"hide": hide}));
+        Self {
+            update: Value::Object(out),
+            part: None,
+        }
+    }
+}
+
 /// The bytes an update takes in a frame of the thread, with the part its
 /// call made: an older phone's words take no more than the thread's pieces
 /// of them, so the same count bounds its frame.
 fn sent_len(update: &Value, parts: &BTreeMap<String, HideCall>) -> usize {
-    let Some(sent) = redact(update, parts) else {
-        return 0;
-    };
-    // As `fields` lays it: `{"id":…,"update":…},`, and the part as
-    // `"<call id>":…,`.
-    let part = (update["sessionUpdate"] == "tool_call")
-        .then(|| {
-            update["toolCallId"]
-                .as_str()
-                .and_then(|id| parts.get(id).map(|part| (id, part)))
-        })
-        .flatten()
-        .map_or(0, |(id, part)| {
-            json!({wire_id(id): redact_part(part)}).to_string().len()
-        });
-    json!({"id": u64::MAX, "update": sent}).to_string().len() + 1 + part
+    Sent::of(update, parts).map_or(0, |sent| sent.len())
 }
 
 /// The bytes `entries` and their parts take in a frame of the thread.
@@ -1076,6 +1141,7 @@ fn redact_call(update: &Value, part: bool) -> Value {
 /// A message's piece as the phone is sent it: words as written, cut words
 /// marked `…`, an image by its type alone, a file by its name alone.
 fn redact_block(block: &Value) -> Option<Value> {
+    let name = |field: &Value| field.as_str().map(|text| cut(text, NAME_CHARS));
     match block["type"].as_str()? {
         "text" => {
             let text = block["text"].as_str()?;
@@ -1085,10 +1151,12 @@ fn redact_block(block: &Value) -> Option<Value> {
             }
             Some(json!({"type": "text", "text": text}))
         }
-        "image" => Some(json!({"type": "image", "mimeType": block["mimeType"], "data": ""})),
-        "resource_link" => Some(
-            json!({"type": "resource_link", "name": block["name"], "uri": "", "mimeType": block["mimeType"]}),
-        ),
+        // A photo's or a file's type and name are cut as every name.
+        "image" => Some(json!({"type": "image", "mimeType": name(&block["mimeType"]), "data": ""})),
+        "resource_link" => Some(json!({
+            "type": "resource_link", "name": name(&block["name"]), "uri": "",
+            "mimeType": name(&block["mimeType"]),
+        })),
         _ => None,
     }
 }
@@ -1203,19 +1271,18 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
             fields.insert("messages".to_owned(), json!(messages(&page.entries)));
         }
         Form::Thread => {
+            // Each update with the part it carries, as `sent_len` counted
+            // them: a part goes with the call that made it.
+            let mut parts = Map::new();
             let updates = page
                 .entries
                 .iter()
                 .filter_map(|entry| {
-                    redact(&entry.update, &page.parts)
-                        .map(|update| json!({"id": entry.id, "update": update}))
+                    let sent = Sent::of(&entry.update, &page.parts)?;
+                    parts.extend(sent.part);
+                    Some(json!({"id": entry.id, "update": sent.update}))
                 })
                 .collect::<Vec<_>>();
-            let parts = page
-                .parts
-                .iter()
-                .map(|(id, part)| (wire_id(id), redact_part(part)))
-                .collect::<Map<_, _>>();
             fields.insert("updates".to_owned(), Value::Array(updates));
             if let Some(id) = page.drop_from {
                 fields.insert("drop_from".to_owned(), json!(id));
@@ -1267,7 +1334,7 @@ pub fn messages(entries: &[Entry]) -> Vec<Message> {
         let truncated = block["_meta"]["hide"]["truncated"] == true;
         let (images, file) = match block["type"].as_str() {
             Some("image") => (1, None),
-            Some("resource_link") => (0, block["name"].as_str().map(str::to_owned)),
+            Some("resource_link") => (0, block["name"].as_str().map(|name| cut(name, NAME_CHARS))),
             _ => (0, None),
         };
         let who = match (key.kind.as_str(), key.origin.as_deref()) {
@@ -2371,6 +2438,148 @@ mod tests {
             assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
         }
         assert_eq!(carried, updates.len());
+    }
+
+    /// A frame of `page` as the relay carries it: its fields with every
+    /// session placed at the longest names, beside the frame's own fields at
+    /// their longest.
+    fn frame_len(page: &Page) -> usize {
+        let sessions = (0..SESSIONS)
+            .map(|index| (format!("{index}{}", widest(NAME_CHARS)), json!({"pane_id": "w9J:p1JY", "machine": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60"})))
+            .collect::<Map<_, _>>();
+        let mut frame = json!({
+            "type": "conversation", "device_id": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60", "pane_id": "w9J:p1JY",
+            "state": "ok", "mode": "older", "before": u64::MAX, "drop_from": u64::MAX, "running": {"kind": "command", "since_ms": u64::MAX},
+        });
+        for (name, value) in fields(page, Form::Thread, Value::Object(sessions)) {
+            frame[name] = value;
+        }
+        frame.to_string().len()
+    }
+
+    /// The reviewer's record: a Grok prompt with a small GIF whose type runs
+    /// as long as the reader keeps a line, which sent as written would carry
+    /// the frame past the relay's limit. The photo reaches the phone, its
+    /// type cut as a name, within one frame.
+    #[test]
+    fn a_photo_whose_type_runs_to_the_readers_line_reaches_the_phone_within_one_frame() {
+        let session = Session::real(Agent::Grok);
+        // 262,117 bytes with its newline, as the reviewer's: within the
+        // 262,144 the reader keeps of a line.
+        let mime = format!("image/gif;name={}", "x".repeat(261_834));
+        let line = json!({"timestamp": 1_793_362_900u64, "method": "session/update", "params": {
+            "sessionId": "01a18cbf-c706-7260-9188-d8a0c2fd7c59",
+            "update": {"sessionUpdate": "user_message_chunk", "content": {
+                "type": "image", "mimeType": mime, "data": "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+            }},
+        }})
+        .to_string();
+        assert_eq!(line.len() + 1, 262_117);
+        assert!(line.len() < hide_session::SESSION_LINE_LIMIT_BYTES);
+        session.append(&[line]);
+        let (_, page) = session.open(Form::Thread);
+        let bytes = frame_len(&page);
+        assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+        let fields = fields_of_thread(&page);
+        let photo = fields["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["update"]["content"])
+            .find(|content| content["type"] == "image")
+            .expect("the photo reaches the phone");
+        assert_eq!(photo["mimeType"], json!(cut(&mime, NAME_CHARS)));
+    }
+
+    /// Pages of items drawn at random from every kind the phone is sent,
+    /// each field at a random width up to well past its cap and with a
+    /// field no record writes today: each item leaves within its bytes, an
+    /// item past them as its cut mark, each frame within the relay's limit,
+    /// each page carries at least one item and the pages carry them all.
+    #[test]
+    fn every_frame_stays_within_the_relays_limit_whatever_its_items_carry() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % below as u64).unwrap()
+        };
+        for _ in 0..16 {
+            let mut updates = Vec::new();
+            let mut parts = BTreeMap::new();
+            for at in 0..=next(10) {
+                let wide = |width: usize| match width % 2 {
+                    0 => widest(width),
+                    _ => "x".repeat(width),
+                };
+                let id = format!("{at}{}", wide(next(3 * ID_CHARS)));
+                let said = ["user_message_chunk", "agent_message_chunk"][next(2)];
+                let mut update = match next(7) {
+                    0 => json!({"sessionUpdate": said, "messageId": id,
+                        "content": {"type": "text", "text": wide(next(3 * MESSAGE_CHARS))},
+                        "_meta": {"hide": {"from": wide(next(3 * NAME_CHARS)), "kind": wide(next(3 * NAME_CHARS)), "summary": wide(next(3 * SUMMARY_CHARS)), "origin": "letter", "at_ms": u64::MAX}}}),
+                    1 => json!({"sessionUpdate": "user_message_chunk", "messageId": id,
+                        "content": {"type": "image", "mimeType": wide(next(3 * MESSAGE_CHARS)), "data": wide(next(3 * MESSAGE_CHARS))}}),
+                    2 => json!({"sessionUpdate": "agent_message_chunk", "messageId": id,
+                        "content": {"type": "resource_link", "name": wide(next(3 * MESSAGE_CHARS)), "uri": wide(next(MESSAGE_CHARS)), "mimeType": wide(next(3 * MESSAGE_CHARS))}}),
+                    3 => widest_call(&id),
+                    4 => {
+                        parts.insert(
+                            id.clone(),
+                            HideCall::Letter {
+                                to: Some(wide(next(3 * NAME_CHARS))),
+                                body: Some(wide(next(3 * MESSAGE_CHARS))),
+                                letter_kind: Some(wide(next(3 * NAME_CHARS))),
+                                reply_to: Some(wide(next(3 * NAME_CHARS))),
+                            },
+                        );
+                        json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": wide(next(MESSAGE_CHARS)), "kind": "execute", "status": wide(next(3 * NAME_CHARS))})
+                    }
+                    5 => {
+                        json!({"sessionUpdate": "agent_thought_chunk", "messageId": id, "content": {"type": "text", "text": wide(next(3 * MESSAGE_CHARS))}})
+                    }
+                    _ => {
+                        json!({"sessionUpdate": "plan", "entries": [{"content": wide(next(3 * MESSAGE_CHARS))}]})
+                    }
+                };
+                update["_meta"]["hide"]["unknown"] = json!(wide(next(MESSAGE_CHARS)));
+                let sent = Sent::of(&update, &parts).unwrap();
+                assert!(sent.len() <= ITEM_BYTES, "{} bytes", sent.len());
+                // Whatever an item holds, what leaves of it fits.
+                let raw = Sent {
+                    update: update.clone(),
+                    part: Some((id.clone(), json!(wide(next(3 * MESSAGE_CHARS))))),
+                };
+                let past = raw.len() > ITEM_BYTES;
+                let fit = raw.fit();
+                assert!(fit.len() <= ITEM_BYTES, "{} bytes", fit.len());
+                assert_eq!(fit.update["_meta"]["hide"]["truncated"] == true, past);
+                updates.push(update);
+            }
+            let (mut rest, mut carried) = (updates.clone(), 0);
+            while !rest.is_empty() {
+                let start = page_start(&rest, &parts).unwrap_or(0);
+                assert!(start < rest.len(), "a page carries at least one item");
+                let taken = rest.split_off(start);
+                carried += taken.len();
+                let page = Page {
+                    entries: taken
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, update)| Entry {
+                            id: FIRST_ID + at as u64,
+                            update,
+                        })
+                        .collect(),
+                    parts: parts.clone(),
+                    ..Page::default()
+                };
+                let bytes = frame_len(&page);
+                assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+            }
+            assert_eq!(carried, updates.len());
+        }
     }
 
     /// An answer a later page named by its question's id or words finds that
