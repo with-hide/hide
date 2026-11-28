@@ -112,7 +112,7 @@ Nothing is handed to the nightly.
   The repeat is cut only where dealing the tests alone needs more shards, and with no plan under 600 s the shards are the ones whose heaviest is lightest.
   `web_plan` in `scripts/ci-repeat.py` makes the plan and `shard_share` gives each shard its group and repeat; over the 2026-11 table, 133 of the 146 specs plan one shard that builds in place, and none plans a shard over 600 s.
   The job summary says the tests, their seconds, the shards and the repeat chosen.
-- **The unit test files and Rust modules share a budget of 200 test runs.**
+- **The Rust modules and the unit test files repeated on Linux share a budget of 200 test runs; a Windows units leg has 200 of its own.**
   N is the number of tests that will run, not the number of files: each package's `vitest list` counts its unit tests, and `cargo nextest list` counts the Rust tests the final plan matches.
   A unit file that lists no test on Linux is not in N: its tests declare Windows, the one other system whose `windows check` runs the packages' Vitest suites in a pull request, so the units job gets a Windows leg that lists it there and repeats it by that count, `clamp(floor(200 / N), 3, 10)` again; a file that lists none there either fails the lane, as a file that lists none anywhere did (`units_plan` and `choose` in `scripts/ci-repeat.py`).
   Before, a pull request that changed `desktop/e2e/windows-processes.unit.ts` repeated it on Linux, where every test skipped, and the lane failed with zero completed runs (#3150, run 46157698314).

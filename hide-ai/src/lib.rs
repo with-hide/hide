@@ -31,7 +31,7 @@ pub use antigravity::{
     read_only_workspace, trusts as antigravity_trusts,
 };
 pub use claude::{ClaudeCliBackend, ClaudeConfig, USAGE_ENVIRONMENT, UsageError};
-pub use codex::{CodexAppServerBackend, CodexConfig};
+pub use codex::{CODEX_START_TIMEOUT, CodexAppServerBackend, CodexConfig};
 pub use grok::GrokCliBackend;
 pub use item::Item;
 pub use log::{AiLogEvent, AiLogSink, NoopLogSink};
