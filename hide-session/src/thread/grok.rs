@@ -12,7 +12,7 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::Lines;
-use super::build::{Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -133,6 +133,18 @@ fn record(record: &Value, thread: &mut Thread) {
                 })
                 .collect();
             let status = fields.status;
+            // Grok answers its `ask_user_question` with the picked words as the
+            // result's text; a call that asked one question takes them as its
+            // answer. How it writes the answers to several questions is not
+            // known, so those stay in the output alone.
+            let answers = if status == Some(ToolCallStatus::Completed)
+                && thread.questions_asked(&update.tool_call_id.0) == Some(1)
+                && !texts.is_empty()
+            {
+                vec![(AnswerKey::Index(0), texts.join("\n"))]
+            } else {
+                Vec::new()
+            };
             thread.result(
                 &update.tool_call_id.0,
                 Outcome {
@@ -144,7 +156,7 @@ fn record(record: &Value, thread: &mut Thread) {
                     output: (!texts.is_empty()).then(|| texts.join("\n")),
                     images,
                     diffs: diffs(content),
-                    answers: Vec::new(),
+                    answers,
                 },
             );
         }

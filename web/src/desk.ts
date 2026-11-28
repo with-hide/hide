@@ -309,7 +309,9 @@ export type AcpContentBlock =
  * Hide's own marks under `_meta.hide`: a message's origin, a letter's sender as written, its kind (one of
  * `LETTER_KINDS`, from its envelope or the doorbell's line) and, for a doorbell's line, the letter's first line it
  * names; a cut text or image; when a call or its result was written (Unix milliseconds); what an agent's own question
- * call asks (`question`) and, on its result, the operator's answer to each question in order (`answers`).
+ * call asks (`question`, each question with the id its record gave it, if any) and, on its result, the operator's
+ * answer to each question in order (`answers`), or, for a call an earlier page asked, each answer keyed as its record
+ * named it (`answered`: by the question's id, its words or its place).
  */
 export type AcpMeta = {
   hide?: {
@@ -319,8 +321,9 @@ export type AcpMeta = {
     summary?: string;
     truncated?: boolean;
     at_ms?: number;
-    question?: { text: string; choices: string[] }[];
+    question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
+    answered?: { id?: string; text?: string; index?: number; answer: string }[];
   };
 } | null;
 
@@ -486,10 +489,21 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
   const lines: ThreadLine[] = [];
   const calls = new Map<string, Extract<ThreadLine, { kind: "tool" }>>();
   const questions = new Map<string, Extract<ThreadLine, { kind: "question" }>>();
+  // Each question call's questions' ids as its record gave them, to find the one an answer names by id.
+  const askedIds = new Map<string, (string | null)[]>();
   const answer = (line: Extract<ThreadLine, { kind: "question" }>, fields: AcpToolCallFields) => {
     if (fields.status !== undefined) line.status = fields.status;
     const answers = fields._meta?.hide?.answers;
     if (answers) line.questions = line.questions.map((question, at) => ({ ...question, answer: answers[at] ?? question.answer }));
+    // Answers a later page read for this call come keyed; one that names no question leaves every answer as it was.
+    const answered = fields._meta?.hide?.answered;
+    const ids = askedIds.get(line.id) ?? [];
+    if (answered) {
+      line.questions = line.questions.map((question, at) => {
+        const hit = answered.find((one) => (one.id !== undefined ? one.id === ids[at] : one.text !== undefined ? one.text === question.text : one.index === at));
+        return hit ? { ...question, answer: hit.answer } : question;
+      });
+    }
   };
   // A letter's sender as the record wrote it, so its chunks join by who wrote them, not by how the chip names them.
   const senders = new Map<ThreadLine, string | null>();
@@ -548,6 +562,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         const asked = update._meta?.hide?.question;
         if (asked?.length) {
           const line: Extract<ThreadLine, { kind: "question" }> = { kind: "question", id: update.toolCallId, questions: asked.map((question) => ({ text: question.text, choices: question.choices, answer: null })), status: "pending" };
+          askedIds.set(update.toolCallId, asked.map((question) => question.id ?? null));
           answer(line, update);
           questions.set(update.toolCallId, line);
           lines.push(line);

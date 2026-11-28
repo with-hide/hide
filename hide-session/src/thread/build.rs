@@ -246,6 +246,11 @@ impl Thread {
         self.at_ms
     }
 
+    /// How many questions call `id` asked, when this page saw it ask.
+    pub fn questions_asked(&self, id: &str) -> Option<usize> {
+        self.asked.get(id).map(Vec::len)
+    }
+
     /// A call's marks: when it started, the shell a command ran in, and what
     /// a question call asks.
     fn call_meta(&self, shell: Option<Syntax>, question: &[Question]) -> Option<Meta> {
@@ -534,7 +539,8 @@ impl Thread {
 
     /// What the operator answered a question call that came back before its
     /// answers did (Codex's `request_user_input_async`), from the later
-    /// record that holds them; nothing for a call this page did not see ask.
+    /// record that holds them; keyed as the record named them for a call an
+    /// earlier page asked (`answer_mark`).
     pub fn answers(&mut self, id: &str, answers: &[(AnswerKey, String)]) {
         if let Some(mark) = self.answer_mark(id, answers) {
             self.updates.push(SessionUpdate::ToolCallUpdate(
@@ -546,13 +552,22 @@ impl Thread {
 
     /// `_meta.hide.answers` for call `id`: one answer per question it asked,
     /// in their order, `null` where none came; `None` when the call asked
-    /// nothing or no answer names one of its questions.
+    /// nothing or no answer names one of its questions. A call this page did
+    /// not see ask, which an earlier page holds, gets its answers as the
+    /// record named them instead (`_meta.hide.answered`: each `{id}`,
+    /// `{text}` or `{index}` with its `answer`), for the screen to lay on the
+    /// questions that page asked once the pages are joined.
     fn answer_mark(
         &self,
         id: &str,
         answers: &[(AnswerKey, String)],
     ) -> Option<(&'static str, Value)> {
-        let questions = self.asked.get(id)?;
+        let Some(questions) = self.asked.get(id) else {
+            // A call this page saw that asked nothing keeps no answer.
+            return (!self.called.contains(id))
+                .then(|| answered_mark(answers))
+                .flatten();
+        };
         let laid = questions
             .iter()
             .enumerate()
@@ -706,9 +721,29 @@ fn diff_content(diff: FileDiff) -> ToolCallContent {
     })
 }
 
+/// Answers keyed as their record named them, for a question call an earlier
+/// page asked (`Thread::answer_mark`), within the caps a question card keeps.
+fn answered_mark(answers: &[(AnswerKey, String)]) -> Option<(&'static str, Value)> {
+    let keyed = answers
+        .iter()
+        .take(crate::turns::CHOICE_LIMIT)
+        .map(|(key, answer)| {
+            let (name, key) = match key {
+                AnswerKey::Text(text) => ("text", json!(capped(text).0)),
+                AnswerKey::Id(id) => ("id", json!(id)),
+                AnswerKey::Index(at) => ("index", json!(at)),
+            };
+            json!({ name: key, "answer": capped(answer).0 })
+        })
+        .collect::<Vec<_>>();
+    (!keyed.is_empty()).then(|| ("answered", Value::Array(keyed)))
+}
+
 /// What a question call asks, as `_meta.hide.question` carries it: each
-/// question's words and its choices' labels, within the caps a question
-/// card keeps (`turns::CHOICE_LIMIT` questions and choices each).
+/// question's words, its choices' labels and the id its record gave it, if
+/// any, so an answer a later page names by that id still finds it; within
+/// the caps a question card keeps (`turns::CHOICE_LIMIT` questions and
+/// choices each).
 fn question_mark(questions: &[Question]) -> Value {
     let limit = crate::turns::CHOICE_LIMIT;
     Value::Array(
@@ -716,7 +751,7 @@ fn question_mark(questions: &[Question]) -> Value {
             .iter()
             .take(limit)
             .map(|question| {
-                json!({
+                let mut mark = json!({
                     "text": capped(&question.text).0,
                     "choices": question
                         .choices
@@ -724,7 +759,11 @@ fn question_mark(questions: &[Question]) -> Value {
                         .take(limit)
                         .map(|choice| capped(choice).0)
                         .collect::<Vec<_>>(),
-                })
+                });
+                if let Some(id) = &question.id {
+                    mark["id"] = json!(id);
+                }
+                mark
             })
             .collect(),
     )
@@ -888,6 +927,52 @@ mod tests {
             },
         );
         assert!(values(thread)[1]["_meta"].is_null());
+    }
+
+    /// A question call ends one page and its answers come on the next, which
+    /// is read with a thread of its own: the call's questions carry the ids
+    /// their record gave them, and the answers come keyed as the record named
+    /// them (id, words or place), each async answer on its own update, so
+    /// the screen can lay them on the questions once the pages are joined.
+    #[test]
+    fn answers_on_a_later_page_than_their_question_call_come_keyed_as_their_record_named_them() {
+        let question = |text: &str, id: Option<&str>| Question {
+            text: text.to_owned(),
+            choices: vec!["a".to_owned()],
+            id: id.map(str::to_owned),
+        };
+        let mut asking = Thread::default();
+        asking.call(Call::new("c", "ask", ToolKind::Other).question(vec![
+            question("같은 말", Some("q1")),
+            question("같은 말", Some("q2")),
+        ]));
+        assert_eq!(
+            values(asking)[0]["_meta"]["hide"]["question"],
+            json!([{"text": "같은 말", "choices": ["a"], "id": "q1"}, {"text": "같은 말", "choices": ["a"], "id": "q2"}])
+        );
+        let mut answering = Thread::default();
+        answering.result(
+            "c",
+            Outcome {
+                answers: vec![
+                    (AnswerKey::Id("q2".to_owned()), "둘째".to_owned()),
+                    (AnswerKey::Text("같은 말".to_owned()), "말".to_owned()),
+                    (AnswerKey::Index(0), "첫째".to_owned()),
+                ],
+                ..Outcome::default()
+            },
+        );
+        answering.answers("c", &[(AnswerKey::Index(1), "나중".to_owned())]);
+        let updates = values(answering);
+        assert_eq!(
+            updates[0]["_meta"]["hide"]["answered"],
+            json!([{"id": "q2", "answer": "둘째"}, {"text": "같은 말", "answer": "말"}, {"index": 0, "answer": "첫째"}])
+        );
+        assert!(updates[0]["_meta"]["hide"]["answers"].is_null());
+        assert_eq!(
+            updates[1]["_meta"]["hide"]["answered"],
+            json!([{"index": 1, "answer": "나중"}])
+        );
     }
 
     fn result_ids(thread: Thread) -> (Vec<String>, BTreeMap<&'static str, usize>) {

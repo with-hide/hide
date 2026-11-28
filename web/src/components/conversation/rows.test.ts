@@ -154,3 +154,23 @@ describe("rows that keep their place", () => {
     expect(shape(wordsAfter)).toEqual(["user:테스트 돌려 줘", "text:도는 동안 문서를 볼게요.", "foot:a"]);
   });
 });
+
+describe("answers on a later page", () => {
+  // Before, a question call that ended one page lost the answers its next page held, and read as unanswered once the
+  // pages were joined; now the later page's answers come keyed and are laid on the questions the call asked.
+  it("lays answers a later page keyed by id, words or place on the questions, and keeps each earlier answer", () => {
+    const asked: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "q1", title: "ask", kind: "other", status: "pending", _meta: { hide: { question: [
+      { text: "같은 말", choices: ["a"], id: "k1" },
+      { text: "같은 말", choices: ["a"], id: "k2" },
+      { text: "어느 폴더?", choices: ["새", "기존"] },
+      { text: "몇 개?", choices: ["1", "2"] },
+    ] } } };
+    const later: AcpSessionUpdate[] = [
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answered: [{ id: "k2", answer: "둘째" }, { text: "어느 폴더?", answer: "새" }] } } },
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ index: 3, answer: "2" }] } } },
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ id: "nobody", answer: "x" }] } } },
+    ];
+    const rows = rowsOf([say("user_message_chunk", "물어봐"), asked, ...later]);
+    expect(shape(rows)).toEqual(["user:물어봐", "question:같은 말=?|같은 말=둘째|어느 폴더?=새|몇 개?=2"]);
+  });
+});
