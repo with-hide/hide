@@ -1,4 +1,4 @@
-//! Native Claude/Codex question and plan records. Text is never inferred
+//! Native question and plan records of Claude Code, Codex and OpenCode. Text is never inferred
 //! from a label, title, or an ordinary assistant sentence.
 
 use serde_json::Value;
@@ -83,9 +83,16 @@ const ASYNC_QUESTION_TOOL: &str = "request_user_input_async";
 pub(crate) const ASYNC_REPLY_OPEN: &str = "<send_user_message_question_reply>";
 const ASYNC_REPLY_CLOSE: &str = "</send_user_message_question_reply>";
 
-/// An async call's questions carry a `title` and optional plain-string
-/// `options`, not the `question` and `{label}` options of the older tool.
-fn async_question_content(questions: &[Value]) -> Option<UserTurnContent> {
+/// Questions whose text is under `text` and whose `options` are plain
+/// strings, with `several` naming the flag of a question of several picks
+/// where the tool has one: Codex's async call (`title`, no flag) and agy's
+/// `ask_question` (`question`, `is_multi_select`), not the `question` and
+/// `{label}` options of the older tools.
+pub(crate) fn plain_options_content(
+    questions: &[Value],
+    text: &str,
+    several: Option<&str>,
+) -> Option<UserTurnContent> {
     let mut asked = Vec::with_capacity(questions.len());
     for question in questions {
         let options = match question.get("options") {
@@ -96,12 +103,13 @@ fn async_question_content(questions: &[Value]) -> Option<UserTurnContent> {
             return None;
         }
         asked.push(Asked {
-            text: question.get("title")?.as_str()?,
+            text: question.get(text)?.as_str()?,
             choices: options
                 .iter()
                 .filter_map(Value::as_str)
                 .map(|label| (label, None)),
-            several: false,
+            several: several
+                .is_some_and(|key| question.get(key).and_then(Value::as_bool) == Some(true)),
         });
     }
     Some(UserTurnContent::questions(asked))
@@ -128,7 +136,7 @@ fn async_question(payload: &Value) -> Mark {
     Ok(Some(TurnMark::Tools(vec![ToolTurnMark::AskedAsync {
         call,
         questions: questions.len() as u32,
-        content: async_question_content(questions),
+        content: plain_options_content(questions, "title", None),
     }])))
 }
 

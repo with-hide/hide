@@ -1050,16 +1050,27 @@ impl LargeRecord {
         }
         let turn = match agent {
             // Grok's oversized records are read by its own scan.
-            Agent::OpenCode
-            | Agent::Grok
-            | Agent::Pi
-            | Agent::Omp
-            | Agent::Cursor
-            | Agent::Antigravity => None,
+            Agent::OpenCode | Agent::Grok | Agent::Pi | Agent::Omp | Agent::Cursor => None,
+            Agent::Antigravity => self.antigravity(),
             Agent::Codex => self.codex(),
             Agent::Claude => self.claude(),
         };
         turn.unwrap_or_else(Self::unreadable)
+    }
+
+    /// An agy step too large to keep. A model step may hold a question call
+    /// the scan does not read, so it is unreadable; any other step comes
+    /// after every question agy asked before it, which its question tool
+    /// holds it on until answered, so it answers them
+    /// ([`ToolTurnMark::WentOn`], `antigravity::turn`).
+    fn antigravity(self) -> Option<(SkipReason, Discard)> {
+        match self.root_kind.as_str() {
+            "" | "PLANNER_RESPONSE" => None,
+            _ => Some((
+                SkipReason::ConversationCapacity,
+                Ok(Some(TurnMark::Tools(vec![ToolTurnMark::WentOn]))),
+            )),
+        }
     }
 
     fn claude(self) -> Option<(SkipReason, Discard)> {

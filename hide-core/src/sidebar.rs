@@ -1743,7 +1743,8 @@ mod tests {
             axes("working", Some(HookTurn::Idle)),
             (stopped, false, false)
         );
-        // A hook that reported the turn answers the engine's blocked prompt too.
+        // A hook that reports waits and reported the turn answers the
+        // engine's blocked prompt too.
         assert_eq!(
             axes("blocked", Some(HookTurn::Working)),
             (working, false, false)
@@ -1751,6 +1752,89 @@ mod tests {
         assert_eq!(axes("done", None), (stopped, true, false));
         assert_eq!(axes("working", None), (working, false, false));
         assert!(axes("blocked", None).2);
+    }
+
+    /// A hook whose dialect reports no wait (agy, Grok, Pi, omp) keeps its
+    /// working turn while its agent's question or permission is on the
+    /// screen: the screen's blocked prompt holds the row, and the agent's own
+    /// question its session read holds is a question. A hook that reports
+    /// waits (Claude Code, Codex, OpenCode) still answers the screen.
+    #[test]
+    fn a_hook_that_reports_no_waits_leaves_the_wait_to_the_screen_and_the_session() {
+        use hide_node_link::panes::HookTurn;
+        let agent = |kind: &str, engine_status: &str| {
+            let mut agent = payload(json!([{
+                "pane_id":"p", "agent":kind, "agent_status":engine_status, "state_change_seq":3
+            }]))
+            .agents
+            .remove(0);
+            agent.hook = Some(HookTurn::Working);
+            agent
+        };
+        for kind in ["agy", "grok", "pi", "omp"] {
+            let waiting = agent(kind, "blocked");
+            assert_eq!(agent_demand(&waiting), AgentDemand::Approval, "{kind}");
+            assert_eq!(agent_activity(&waiting), AgentActivity::Working, "{kind}");
+            // Choice-like output while the agent works is no wait unless
+            // its screen rules read the screen blocked.
+            assert_eq!(
+                agent_demand(&agent(kind, "working")),
+                AgentDemand::None,
+                "{kind}"
+            );
+        }
+        for kind in ["claude", "codex", "opencode"] {
+            assert_eq!(
+                agent_demand(&agent(kind, "blocked")),
+                AgentDemand::None,
+                "{kind}"
+            );
+        }
+        let mut asking = agent("agy", "blocked");
+        asking.facts = Some(crate::request_view::RowFacts {
+            user_turn: Some(hide_session::turns::UserTurnFact {
+                kind: hide_session::turns::UserTurnKind::Question,
+                content: None,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(agent_demand(&asking), AgentDemand::Question);
+    }
+
+    /// A Codex turn that ends in a plain-text question rests once its `Stop`
+    /// reports it done, whatever its screen still reads, and asks only what
+    /// Hide AI read from its answer.
+    #[test]
+    fn a_codex_turn_that_ends_asking_in_plain_text_rests_whatever_the_screen_reads() {
+        use hide_node_link::panes::HookTurn;
+        for engine_status in ["working", "idle", "done"] {
+            let mut agent = payload(json!([{
+                "pane_id":"p", "agent":"codex", "agent_status":engine_status, "state_change_seq":3
+            }]))
+            .agents
+            .remove(0);
+            agent.hook = Some(HookTurn::Done);
+            assert_eq!(
+                agent_activity(&agent),
+                AgentActivity::Stopped,
+                "{engine_status}"
+            );
+            assert_eq!(agent_demand(&agent), AgentDemand::None, "{engine_status}");
+            agent.label = Some(AgentLabel {
+                question: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                agent_activity(&agent),
+                AgentActivity::Stopped,
+                "{engine_status}"
+            );
+            assert_eq!(
+                agent_demand(&agent),
+                AgentDemand::Question,
+                "{engine_status}"
+            );
+        }
     }
 
     /// AC10. Closing a pane needs confirmation for running work or unresolved

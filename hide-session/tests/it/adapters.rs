@@ -5513,6 +5513,86 @@ pub(crate) mod antigravity {
         );
     }
 
+    /// Appends agy 1.5.19's records, as its transcript writes them, to the
+    /// fixture's conversation.
+    fn append(native: &Native, records: &[serde_json::Value]) {
+        use std::io::Write;
+        let path = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        for record in records {
+            writeln!(file, "{record}").unwrap();
+        }
+    }
+
+    /// agy 1.5.19's `ask_question` call, as a model step writes it.
+    fn asks(step: u64) -> serde_json::Value {
+        serde_json::json!({"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE",
+            "status": "DONE", "created_at": "2026-10-03T01:03:00Z", "model": "gemini-4-hydrogen-high",
+            "tool_calls": [{"name": "ask_question", "args": {"questions": [{
+                "is_multi_select": false, "options": ["a.txt", "b.txt"],
+                "question": "Which name should the new file get?"}]}}]})
+    }
+
+    fn turns(native: &Native) -> hide_session::turns::TurnTracker {
+        read(
+            &hide_session::Accounts::new(native.home.path()),
+            &native.request,
+        )
+        .unwrap()
+        .turns
+        .unwrap()
+    }
+
+    #[test]
+    fn an_agy_question_waits_with_its_words_and_choices_until_agy_writes_its_next_step() {
+        use hide_session::turns::UserTurnKind;
+        let native = Native::new();
+        assert_eq!(turns(&native).waiting(), Some(Waiting::Nothing));
+
+        append(&native, &[asks(6)]);
+        let asking = turns(&native);
+        assert_eq!(asking.waiting(), Some(Waiting::Question));
+        let fact = asking.user_turn().unwrap();
+        assert_eq!(fact.kind, UserTurnKind::Question);
+        let content = fact.content.unwrap();
+        assert_eq!(content.text(), "Which name should the new file get?");
+        assert_eq!(content.choices(), ["a.txt", "b.txt"]);
+        assert!(content.pick_one());
+
+        // agy writes no result naming the call: its next step, the answer
+        // agy 1.5.19 records (`A1: <choice>`), is the answer.
+        append(
+            &native,
+            &[
+                serde_json::json!({"step_index": 7, "source": "MODEL", "type": "GENERIC",
+                    "status": "DONE", "created_at": "2026-10-03T01:03:40Z",
+                    "content": "Created At: 2026-10-03T10:03:00+09:00\nCompleted At: 2026-10-03T10:03:40+09:00\nA1: a.txt"}),
+                serde_json::json!({"step_index": 8, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                    "status": "DONE", "created_at": "2026-10-03T01:03:41Z",
+                    "content": "a.txt로 하겠습니다."}),
+            ],
+        );
+        let answered = turns(&native);
+        assert_eq!(answered.waiting(), Some(Waiting::Nothing));
+        assert!(answered.user_turn().is_none());
+    }
+
+    #[test]
+    fn a_prompt_the_operator_types_over_an_agy_question_answers_it() {
+        let native = Native::new();
+        append(&native, &[asks(6)]);
+        assert_eq!(turns(&native).waiting(), Some(Waiting::Question));
+        append(
+            &native,
+            &[
+                serde_json::json!({"step_index": 7, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+                "status": "DONE", "created_at": "2026-10-03T01:04:00Z",
+                "content": "<USER_REQUEST>\nb.txt로 해줘\n</USER_REQUEST>"}),
+            ],
+        );
+        assert_eq!(turns(&native).waiting(), Some(Waiting::Nothing));
+    }
+
     #[test]
     fn a_conversation_routes_only_from_its_own_checkout_while_agy_keeps_it() {
         let native = Native::new();

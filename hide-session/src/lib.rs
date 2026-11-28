@@ -1428,10 +1428,10 @@ impl Format {
                 extract: |item, _| antigravity::parse_line(item),
                 link: links::antigravity_line,
                 turns: Turns {
-                    parser: None,
+                    parser: Some(antigravity::turn),
                     wake: None,
                     tools: None,
-                    human_starts_turn: false,
+                    human_starts_turn: true,
                     replies: false,
                 },
             },

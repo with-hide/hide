@@ -208,6 +208,11 @@ pub enum ToolTurnMark {
     Answered {
         call: String,
     },
+    /// The agent wrote a later step of its session, in a format whose
+    /// question call holds the agent until it is answered or skipped and
+    /// whose results name no call (agy's `ask_question`): every question
+    /// still open was answered.
+    WentOn,
     /// The operator's reply to question number `question` of an async call.
     Replied {
         call: String,
@@ -784,6 +789,16 @@ impl TurnTracker {
                                 .questions
                                 .iter_mut()
                                 .find(|known| known.call == *call && known.unreplied.is_none())
+                            {
+                                question.answered = true;
+                                question.content = None;
+                            }
+                        }
+                        ToolTurnMark::WentOn => {
+                            for question in self
+                                .questions
+                                .iter_mut()
+                                .filter(|known| known.unreplied.is_none())
                             {
                                 question.answered = true;
                                 question.content = None;
