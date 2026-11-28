@@ -589,7 +589,10 @@ fn every_call_finished_result_and_answer_carries_when_it_was_written() {
     const RECORDED_TO: u64 = RECORDED_FROM + 24 * 60 * 60 * 1000;
     // Cursor's record keeps a tool step's kind and no call, time or answer
     // of it (`hide-session/src/thread/cursor.rs`), so its sample runs none.
-    for sample in SAMPLES.iter().filter(|sample| sample.format != SessionFormat::Cursor) {
+    for sample in SAMPLES
+        .iter()
+        .filter(|sample| sample.format != SessionFormat::Cursor)
+    {
         let name = format!("{:?}", sample.format);
         let updates = Placed::new(sample).read_all();
         let mut started = std::collections::BTreeMap::new();
@@ -1390,10 +1393,12 @@ fn a_record_past_the_tail_size_is_a_forward_page_and_a_replaced_file_refuses_its
 #[test]
 fn a_pane_thread_is_read_by_the_session_reference_the_engine_reports() {
     // OpenCode and Cursor name a session by its id alone, read below.
-    for sample in SAMPLES
-        .iter()
-        .filter(|sample| !matches!(sample.format, SessionFormat::OpenCode | SessionFormat::Cursor))
-    {
+    for sample in SAMPLES.iter().filter(|sample| {
+        !matches!(
+            sample.format,
+            SessionFormat::OpenCode | SessionFormat::Cursor
+        )
+    }) {
         let placed = Placed::new(sample);
         let request = |read| ThreadRequest {
             account: Default::default(),
@@ -1463,7 +1468,10 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
         |cursor: &ThreadCursor| serde_json::to_value(cursor).unwrap()["position"].clone();
     for sample in SAMPLES {
         // A database, not a file of lines.
-        if matches!(sample.format, SessionFormat::OpenCode | SessionFormat::Cursor) {
+        if matches!(
+            sample.format,
+            SessionFormat::OpenCode | SessionFormat::Cursor
+        ) {
             continue;
         }
         let placed = Placed::new(sample);
@@ -1554,7 +1562,8 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
         [
             format!("user_message_chunk: {TASK}. 이대로 login.html을 만들어 줘."),
             "agent_message_chunk: 로그인 카드를 login.html로 만들게요.".to_owned(),
-            "agent_message_chunk: login.html에 로그인 카드를 만들고 app.js 인사말을 고쳤어요.".to_owned(),
+            "agent_message_chunk: login.html에 로그인 카드를 만들고 app.js 인사말을 고쳤어요."
+                .to_owned(),
         ]
     );
     let messages = json_of(&first)
@@ -1576,7 +1585,10 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
         json_of(&read_pane_thread(&accounts, &pane(ThreadRead::Newest)).unwrap()),
         json_of(&first)
     );
-    assert!(texts(&placed.read_from(&first.end).unwrap()).is_empty(), "an idle chat reads nothing new");
+    assert!(
+        texts(&placed.read_from(&first.end).unwrap()).is_empty(),
+        "an idle chat reads nothing new"
+    );
 
     cursor_store(&placed.home, &placed.cwd, "append");
     let appended = placed.read_from(&first.end).unwrap();
@@ -1588,10 +1600,17 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
         ]
     );
     let older = placed.read(Some(&appended.start)).unwrap();
-    assert_eq!(texts(&older), texts(&first), "the page before the appended turn");
+    assert_eq!(
+        texts(&older),
+        texts(&first),
+        "the page before the appended turn"
+    );
 
     cursor_store(&placed.home, &placed.cwd, "rewrite");
-    for refused in [placed.read_from(&first.end), placed.read(Some(&appended.start))] {
+    for refused in [
+        placed.read_from(&first.end),
+        placed.read(Some(&appended.start)),
+    ] {
         assert_eq!(refused.unwrap_err().reason(), "thread_cursor_stale");
     }
 }

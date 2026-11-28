@@ -503,7 +503,10 @@ fn tool(piece: &Value, thread: &mut Thread) {
                 .flatten()
                 .enumerate()
                 .filter_map(|(at, answer)| {
-                    Some((AnswerKey::Index(at), crate::turns::native::answer_text(answer)?))
+                    Some((
+                        AnswerKey::Index(at),
+                        crate::turns::native::answer_text(answer)?,
+                    ))
                 })
                 .collect(),
         },

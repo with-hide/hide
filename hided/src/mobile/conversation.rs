@@ -262,7 +262,9 @@ fn message_key(update: &Value) -> Option<MessageKey> {
     matches!(kind, "user_message_chunk" | "agent_message_chunk").then(|| MessageKey {
         kind: kind.to_owned(),
         message: update["messageId"].as_str().map(str::to_owned),
-        origin: update["_meta"]["hide"]["origin"].as_str().map(str::to_owned),
+        origin: update["_meta"]["hide"]["origin"]
+            .as_str()
+            .map(str::to_owned),
     })
 }
 
@@ -306,9 +308,7 @@ impl Transcript {
         source: Source,
         form: Form,
     ) -> Result<(Self, Page), ReadError> {
-        let accounts = accounts
-            .reading(source.agent, account)
-            .map_err(refused)?;
+        let accounts = accounts.reading(source.agent, account).map_err(refused)?;
         let reader = Reader {
             accounts,
             request: source.thread_request(account.clone()),
@@ -338,7 +338,11 @@ impl Transcript {
             older,
         };
         let page = open.pager().page(None)?;
-        open.newest = page.entries.iter().rev().find_map(|entry| message_key(&entry.update));
+        open.newest = page
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| message_key(&entry.update));
         // The live page is the newest thread page; a short one's first page
         // also took updates of the pages before it, which are not live.
         let sent = page.entries.len().min(newest_len);
@@ -479,10 +483,8 @@ impl Transcript {
         // An older phone holds a message whole: a record that continues the
         // one it holds changes that message, so it is read anew.
         if self.form == Form::Messages
-            && let (Some(newest), Some(first)) = (
-                &self.newest,
-                updates.iter().find_map(message_key),
-            )
+            && let (Some(newest), Some(first)) =
+                (&self.newest, updates.iter().find_map(message_key))
             && newest.message.is_some()
             && *newest == first
         {
@@ -497,7 +499,11 @@ impl Transcript {
                 Entry { id, update }
             })
             .collect::<Vec<_>>();
-        if let Some(key) = entries.iter().rev().find_map(|entry| message_key(&entry.update)) {
+        if let Some(key) = entries
+            .iter()
+            .rev()
+            .find_map(|entry| message_key(&entry.update))
+        {
             self.newest = Some(key);
         }
         Ok(Tail::Entries(Page {
@@ -632,9 +638,13 @@ fn tokened_input(value: &Value, depth: usize, budget: &mut Budget) -> Option<Val
 /// A side of a change as tokens, one per line, or `None` past the budget.
 fn tokened_lines(text: &str, budget: &mut Budget) -> Option<String> {
     let lines = text.split('\n').collect::<Vec<_>>();
-    budget
-        .take(lines.len())
-        .then(|| lines.iter().map(|line| token(line)).collect::<Vec<_>>().join("\n"))
+    budget.take(lines.len()).then(|| {
+        lines
+            .iter()
+            .map(|line| token(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// The marks of a call the phone draws by: when it ran, its question and
@@ -706,20 +716,20 @@ fn redact_call(update: &Value, part: bool) -> Value {
                 },
                 None => Value::Null,
             };
-            let Some(new) = tokened_lines(diff["newText"].as_str().unwrap_or_default(), &mut budget)
+            let Some(new) =
+                tokened_lines(diff["newText"].as_str().unwrap_or_default(), &mut budget)
             else {
                 cut = true;
                 break;
             };
-            diffs.push(json!({"type": "diff", "path": token(path), "oldText": old, "newText": new}));
+            diffs
+                .push(json!({"type": "diff", "path": token(path), "oldText": old, "newText": new}));
         }
         // Past the budget the call says it changed its files and not by how
         // much: no change of it is sent rather than some.
         if cut {
             diffs.clear();
-            let meta = out
-                .entry("_meta")
-                .or_insert_with(|| json!({"hide": {}}));
+            let meta = out.entry("_meta").or_insert_with(|| json!({"hide": {}}));
             meta["hide"]["truncated"] = json!(true);
         }
         out.insert("content".to_owned(), Value::Array(diffs));
@@ -739,7 +749,9 @@ fn redact_block(block: &Value) -> Option<Value> {
             Some(json!({"type": "text", "text": text}))
         }
         "image" => Some(json!({"type": "image", "mimeType": block["mimeType"], "data": ""})),
-        "resource_link" => Some(json!({"type": "resource_link", "name": block["name"], "uri": "", "mimeType": block["mimeType"]})),
+        "resource_link" => Some(
+            json!({"type": "resource_link", "name": block["name"], "uri": "", "mimeType": block["mimeType"]}),
+        ),
         _ => None,
     }
 }
@@ -749,7 +761,8 @@ fn redact_block(block: &Value) -> Option<Value> {
 fn redact(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Value> {
     match update["sessionUpdate"].as_str()? {
         kind @ ("user_message_chunk" | "agent_message_chunk") => {
-            let mut out = json!({"sessionUpdate": kind, "content": redact_block(&update["content"])?});
+            let mut out =
+                json!({"sessionUpdate": kind, "content": redact_block(&update["content"])?});
             if let Some(message) = update["messageId"].as_str() {
                 out["messageId"] = json!(message);
             }
@@ -825,7 +838,8 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
                 .entries
                 .iter()
                 .filter_map(|entry| {
-                    redact(&entry.update, &page.parts).map(|update| json!({"id": entry.id, "update": update}))
+                    redact(&entry.update, &page.parts)
+                        .map(|update| json!({"id": entry.id, "update": update}))
                 })
                 .collect::<Vec<_>>();
             let parts = page
@@ -929,7 +943,9 @@ pub fn messages(entries: &[Entry]) -> Vec<Message> {
             }
             message
         })
-        .filter(|message| !message.text.is_empty() || message.images > 0 || !message.files.is_empty())
+        .filter(|message| {
+            !message.text.is_empty() || message.images > 0 || !message.files.is_empty()
+        })
         .collect()
 }
 
@@ -976,8 +992,11 @@ mod tests {
                 "../../../hide-session/tests/fixtures/thread/claude-2.1.314/projects/-work-app/b92ea92e-9a98-4f83-b0cd-566cf1cdc37a.jsonl"
             );
             let native = serde_json::to_string(session.cwd.to_str().unwrap()).unwrap();
-            std::fs::write(&session.path, text.replace(CHECKOUT, &native[1..native.len() - 1]))
-                .unwrap();
+            std::fs::write(
+                &session.path,
+                text.replace(CHECKOUT, &native[1..native.len() - 1]),
+            )
+            .unwrap();
             session
         }
 
@@ -1101,14 +1120,21 @@ mod tests {
         );
         session.append(&[session.human("물어봐 줘", 1), ask]);
         let (mut open, page) = session.open(Form::Thread);
-        assert!(page.entries.iter().any(|entry| entry.update["toolCallId"] == "q1"));
+        assert!(
+            page.entries
+                .iter()
+                .any(|entry| entry.update["toolCallId"] == "q1")
+        );
         let answered = json!({
             "type": "user", "isSidechain": false, "uuid": "u-answer", "timestamp": "2026-10-30T12:00:03Z",
             "cwd": session.cwd, "sessionId": ID,
             "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content": "answered"}]},
             "toolUseResult": {"questions": [], "answers": {"다음엔 무엇을 할까요?": "테스트 추가"}},
         });
-        session.append(&[answered.to_string(), session.assistant("테스트를 더할게요", 4)]);
+        session.append(&[
+            answered.to_string(),
+            session.assistant("테스트를 더할게요", 4),
+        ]);
         let Tail::Entries(appended) = open.poll().unwrap() else {
             panic!("the live page reads on");
         };
@@ -1117,10 +1143,16 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find_map(|entry| (entry["update"]["toolCallId"] == "q1").then(|| entry["update"]["_meta"]["hide"]["answers"].clone()))
+            .find_map(|entry| {
+                (entry["update"]["toolCallId"] == "q1")
+                    .then(|| entry["update"]["_meta"]["hide"]["answers"].clone())
+            })
             .filter(|answers| !answers.is_null());
         assert_eq!(answers, Some(json!(["테스트 추가"])));
-        assert_eq!(words(&appended).last().map(String::as_str), Some("테스트를 더할게요"));
+        assert_eq!(
+            words(&appended).last().map(String::as_str),
+            Some("테스트를 더할게요")
+        );
         // What the phone already held stays as it was sent.
         let held = page.entries.last().unwrap().id;
         assert!(appended.drop_from.is_none_or(|id| id > held));
@@ -1134,11 +1166,18 @@ mod tests {
         session.append(&[
             session.human("고쳐 줘", 1),
             session.assistant(&long, 2),
-            session.record("user", json!([{"type": "text", "text": "[Request interrupted by user]"}]), 3),
+            session.record(
+                "user",
+                json!([{"type": "text", "text": "[Request interrupted by user]"}]),
+                3,
+            ),
         ]);
         let (_, page) = session.open(Form::Messages);
         let fields = fields(&page, Form::Messages, Value::Null);
-        assert!(fields.get("updates").is_none(), "an older phone reads no thread");
+        assert!(
+            fields.get("updates").is_none(),
+            "an older phone reads no thread"
+        );
         let sent: Vec<Message> = serde_json::from_value::<Vec<Value>>(fields["messages"].clone())
             .unwrap()
             .into_iter()
@@ -1164,14 +1203,22 @@ mod tests {
         assert!(sent[1].truncated);
         assert!(sent[0].at_ms > 0);
         let thread = fields_of_thread(&page);
-        assert!(thread.get("messages").is_none(), "a phone that reads the thread reads no messages");
+        assert!(
+            thread.get("messages").is_none(),
+            "a phone that reads the thread reads no messages"
+        );
         let cut = thread["updates"]
             .as_array()
             .unwrap()
             .iter()
             .find(|item| item["update"]["sessionUpdate"] == "agent_message_chunk")
             .unwrap();
-        assert!(cut["update"]["content"]["text"].as_str().unwrap().ends_with('…'));
+        assert!(
+            cut["update"]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with('…')
+        );
     }
 
     fn fields_of_thread(page: &Page) -> Map<String, Value> {
@@ -1215,10 +1262,16 @@ mod tests {
             }
         }
         secret.push(session.cwd.to_str().unwrap().to_owned());
-        secret.retain(|word| word.trim().chars().count() >= 4 && !matches!(word.as_str(), "text" | "diff" | "content"));
+        secret.retain(|word| {
+            word.trim().chars().count() >= 4
+                && !matches!(word.as_str(), "text" | "diff" | "content")
+        });
         secret.sort();
         secret.dedup();
-        assert!(secret.iter().any(|word| word.contains("login.html")), "the sample changed files");
+        assert!(
+            secret.iter().any(|word| word.contains("login.html")),
+            "the sample changed files"
+        );
         let fields = fields_of_thread(&page);
         let updates = fields["updates"].as_array().unwrap();
         let calls = updates
@@ -1243,7 +1296,12 @@ mod tests {
         let raw = page
             .entries
             .iter()
-            .flat_map(|entry| entry.update["content"].as_array().cloned().unwrap_or_default())
+            .flat_map(|entry| {
+                entry.update["content"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+            })
             .filter(|item| item["type"] == "diff")
             .collect::<Vec<_>>();
         let tokened = calls
@@ -1260,7 +1318,10 @@ mod tests {
 
     #[test]
     fn a_call_past_its_tokens_says_it_changed_files_and_not_by_how_much() {
-        let lines = (0..CALL_TOKENS + 1).map(|line| format!("line {line}")).collect::<Vec<_>>().join("\n");
+        let lines = (0..CALL_TOKENS + 1)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let call = json!({
             "sessionUpdate": "tool_call", "toolCallId": "e", "title": "Write a.txt", "kind": "edit", "status": "completed",
             "locations": [{"path": "/secret/a.txt"}],
@@ -1270,7 +1331,11 @@ mod tests {
         assert_eq!(sent["content"], json!([]));
         assert_eq!(sent["_meta"]["hide"]["truncated"], true);
         assert_eq!(sent["locations"][0]["path"], json!(token("/secret/a.txt")));
-        assert_eq!(token("/secret/a.txt").len(), 24, "a token's length says nothing of its word");
+        assert_eq!(
+            token("/secret/a.txt").len(),
+            24,
+            "a token's length says nothing of its word"
+        );
     }
 
     #[test]

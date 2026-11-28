@@ -81,7 +81,12 @@ pub(super) fn read(
             if read.parsed.rescan_reason.is_some() {
                 return Err("thread_cursor_stale".to_owned());
             }
-            (read.parsed, cursor.clone(), position(&read.checkpoint), read.has_more)
+            (
+                read.parsed,
+                cursor.clone(),
+                position(&read.checkpoint),
+                read.has_more,
+            )
         }
     };
     let mut thread = Thread::default();

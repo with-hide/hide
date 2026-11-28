@@ -469,15 +469,9 @@ fn spawn_detail(
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
             if ask.view == View::Conversation {
                 let follow = follows_calls(&mobile, &key);
-                let (next, next_calls, frame) = conversation_step(
-                    &mobile,
-                    &key,
-                    form,
-                    transcript.take(),
-                    calls.take(),
-                    follow,
-                )
-                .await;
+                let (next, next_calls, frame) =
+                    conversation_step(&mobile, &key, form, transcript.take(), calls.take(), follow)
+                        .await;
                 transcript = next;
                 calls = next_calls;
                 let running = running(&mobile, &key, calls.as_ref());
@@ -771,7 +765,9 @@ async fn conversation_step(
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
         if let Some(mut open) = held {
             match open.poll() {
-                Ok(Tail::Entries(page)) if page.entries.is_empty() && page.drop_from.is_none() => return (Some(open), calls, None),
+                Ok(Tail::Entries(page)) if page.entries.is_empty() && page.drop_from.is_none() => {
+                    return (Some(open), calls, None);
+                }
                 Ok(Tail::Entries(page)) => {
                     let sessions = sessions_of(&reader, &page, form);
                     return (Some(open), calls, Some((page, sessions, "append")));
@@ -833,7 +829,11 @@ fn conversation_frame(
         "type": "conversation", "device_id": key.device_id, "pane_id": key.pane_id,
         "state": "ok", "mode": mode,
     });
-    let sessions = if sessions.is_null() { json!({}) } else { sessions };
+    let sessions = if sessions.is_null() {
+        json!({})
+    } else {
+        sessions
+    };
     for (name, value) in conversation::fields(page, form, sessions) {
         frame[name] = value;
     }
