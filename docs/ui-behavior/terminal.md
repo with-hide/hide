@@ -1,0 +1,99 @@
+# Terminal lines, links and image attachments
+
+- Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
+
+### The doorbell's lines in a terminal
+
+Hide types `🦉 <writer> <kind>: …` into a Claude Code, Codex or Grok pane to wake it for a letter, and the agent echoes it as a prompt row (`❯ 🦉 …`, `› 🦉 …`).
+It is a letter between agents, not something the operator owes an answer to, so the pane draws that row, and the rows the agent wraps it onto, as blue-grey words (`--terminal-letter-text`) on a pale band (`--terminal-letter-band`), an opaque mix of the theme's background so the words keep 4.5:1 (`scripts/check-token-contrast.mjs`) and the band stays distinct from the Needs You amber; Needs You stays the place for what the operator has to do.
+The shell reads only the shape of a row: it begins with the agent's prompt glyph, an owl and a space, and the rows indented under it begin with text rather than the agent's own output marks.
+It does not know who typed the row, so these limits stand: a line a person types in the same shape (`❯ 🦉 hello`, also while it is still a draft in the composer) is marked too, and a Grok row that its keyboard focus frames (`│ ❯ 🦉 … │`) is not marked until focus moves.
+The selection limit below is the third.
+A line that does not match the shape, such as `❯ 🦉가 뭐야?` or one with no prompt glyph, is drawn as the agent drew it.
+Telling a typed line from a letter needs the core to mark the line it typed, which is not built.
+The text and the copy are unchanged: the shell lays two decorations over the agent's own cells and rewrites nothing; where the agent paints its own background on a row, the band replaces it for that row.
+The band is a bottom-layer decoration, so a drag selection (`term.select`) is painted over it and stays visible on a letter row, and the words are a top-layer foreground-only decoration, which the selection does not hide; `web/src/terminalBellLines.selection.test.ts` holds this against the WebGL addon's own cell color resolver.
+Third limit: that holds for the WebGL renderer only. When the terminal falls back to xterm's DOM renderer (WebGL failed to start or its context was lost), the band is drawn over the selection, so selecting a letter row does not show the selection background on it; the copied text is unchanged. It is an emergency path, and showing the selection in both renderers needs an overlay designed apart from decorations, which is out of this feature's scope; no test holds this behavior, since it follows the renderer.
+The prompt glyphs and the output marks that end a wrapped line are the agents' declarations (`BellEcho`, [delivery.md](../delivery.md#the-bell-line)), not a list in the web shell.
+Web owner: `web/src/terminalBellLines.ts`, read after a frame by `web/src/terminals.ts`; cost contract: [PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#the-doorbells-lines-in-a-terminal).
+
+### Terminal links
+
+A terminal pane links what its program prints, whichever program it is: an http(s) URL, a path, and a link the program marked itself (OSC 8).
+A plain-text path is a link only where it names something on this Mac, so a word that merely looks like a path draws nothing; the check runs when the pointer reaches a row, never per frame.
+A relative path is looked for under the pane's folder and then under its checkout's root, `~/` names the home folder, and a location written after it (`:12`, `:12:5`, `#L12`, `(12,5)`) is where the file opens.
+A link may be written against prose with no space: brackets and quotes of any script, sentence punctuation, and Korean, Japanese or Chinese words before or after it.
+So `열어뒀어요(http://127.0.0.1:8391).`, `캡처는("/tmp/a.png")입니다`, `「docs/a.md」를`, `“https://example.com”`, `[label](src/a.ts)`, `{"path":"/tmp/a.png"}` and `--file=/tmp/a.png` each link only the address in them.
+These places are found by the kind of character, a Unicode class, not from a list of marks: a link starts after an opening bracket or quote or an `=`, ends before a closing one, stops at sentence punctuation such as `,`, `。` or `、`, and a run of Hangul, kana or Han letters is cut once, where its script meets the link.
+A run that touches `/`, `.`, `-` or `_` belongs to the name, so `docs/회의록에`, `회의록/a.md` and `한글.md` are checked only as written.
+The original spelling is checked before treating punctuation, attached prose or a location as context: if `docs/a.md)에`, `docs/a.md)`, `(src/a.ts:12:5)` or `src/a.ts:12:5` is itself a file name, that complete name wins.
+A drive path a Windows shell prints with backslashes, such as `C:\Users\example\AppData\Local\Temp\shot.png`, is a link like its `C:/` spelling.
+Among the bounded spellings, the longest existing path wins, and of two the same length the one that keeps the token's start; a failed or budget-skipped longer check never establishes a shorter link.
+A path ends at a closing bracket whatever follows it, so `docs/a.md)foo` links `docs/a.md` when only that exists, but never at an opening one, so `app/(auth)/page.tsx` never links `app/`.
+In Korean prose such as `보드 보기 (docs/README.md)에 C안을 추가했습니다.`, only `docs/README.md` is underlined and clickable when that is the actual path.
+A URL cannot be checked, so it is the longest spelling from its scheme whose brackets balance, which holds no quote and which does not end on sentence punctuation: in `PR #682 (https://github.com/o/r/pull/682)이 끝났습니다`, only `https://github.com/o/r/pull/682` is the link, `https://en.wikipedia.org/wiki/Mercury_(planet)` keeps its brackets, and `https://ko.wikipedia.org/wiki/서울이` links all of it.
+Ranges follow the terminal's actual cells, including wide glyphs, combining sequences and wrapped rows.
+A path or URL the terminal wrapped at its last column, or a TUI broke at its own margin and indented, is one link across its rows; a URL spans rows only where the terminal wrapped it, because it cannot be checked.
+In a pane with no agent, a URL spans rows only where the program's text ran past the last column: one that fills its row exactly and ends with a line break stays one link, apart from a word starting the next row (hide-private issue 312); on Windows the pane cannot tell, and such a URL still joins ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
+In an agent's pane a URL the agent marked as a link (OSC 8, as Claude Code and Codex mark theirs) ends where its mark ends: one that fills its row exactly stays one link, apart from a word starting the next row, and one the agent broke across rows is one link across them (hide-private issue 591); this holds on Windows too.
+A URL the agent did not mark (OpenCode's, or one inside a code block) still joins the next row's first token at the last column, because an agent's screen breaks its own long lines with line breaks and a URL cut there would open only its first row.
+A drag copy reads the same ends: a row the link or the pane says ended keeps its line break, and a URL the agent broke is copied whole.
+Under the pointer a link is underlined and the pointer becomes a hand; a click on it is the link's and never reaches the program, and a drag across it selects its text and opens nothing.
+A click opens it in the front Workspace: a URL or an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) as a browser display, another file in View at its line (an ordinary tab, not a preview), a folder revealed in the Explorer.
+A file in another registered checkout opens the same way in the front Workspace and moves no checkout: the pane that printed it stays on screen, the Explorer keeps its tree and selection, and the file stays that checkout's document, so its own Workspace shows the same text and closing one view leaves the other.
+A folder in another registered checkout brings that checkout forward to show it in its Explorer, as does any path while the Overview is on screen, on any machine: a checkout on a node or device comes forward once that machine's engine has moved there, and the file opens then; with no Workspace in front a URL goes to the default browser.
+Right-clicking a URL offers Open in Hide, Open in default browser and Copy link above the terminal's ordinary editing and pane actions.
+Right-clicking an existing path offers Open, Open in default application, the host's Reveal in Finder/File Explorer/file manager and Copy path; an HTML file in a registered checkout, or outside every checkout where the window opens outside files, offers Open in browser and Open source instead of Open.
+Open source opens that HTML file in View at the line its link names.
+These choices use the exact target under the pointer, including an OSC 8 label, and keep that target after the pointer leaves it; Copy path copies its physical path without the line suffix.
+Opening or dismissing the menu moves no checkout, opens nothing and sends no click to the terminal program; a late path check cannot reopen a dismissed menu or replace a newer one.
+A right-click opens only the menu, never the link, also on Windows, where the menu comes after the button is released.
+⌘-click (Ctrl off macOS) hands the link to the operating system: a URL to the default browser, a path to its default application or, for a folder, a Finder window, within the limits below.
+In a connected device's pane, a URL on that device's `localhost` opens as a browser display in the front Workspace instead, which reaches the device, since this machine's default browser would read it as its own; in Desk's room and with no Workspace in front it opens nothing, and one on the device's LAN or a local name still goes to the default browser.
+A file outside every registered checkout, such as `/tmp/shot.png`, opens on a plain click in the desktop app's own window on the core's machine as a read-only tab of the front Workspace, with an External (외부) badge beside its name (PRD outside-path-in-hide).
+An image, a PDF and a video open in the viewers a checkout file uses, an HTML file as a browser display, and any other text, a script such as `.sh` or `.py` included, as read-only text at the link's line that saves nothing.
+Holding the pointer on the badge shows the file's full path; there is no warning and no confirmation.
+The tab splits, moves and closes like any View tab, the front checkout and the Explorer's selection stay as they were, and the file never appears in the Explorer.
+A second click on the same file brings its one tab forward, reads the file again from disk and goes to the new link's line; an HTML page and its Open source are two tabs.
+A text file of 16 MiB to 256 MiB shows the too-large notice a checkout text file of that size shows; a file that cannot be read opens the tab's ordinary unavailable state with a Close button.
+While the Overview is on screen the pane that printed the path brings its Workspace forward and the tab opens there.
+The tab lasts as long as the operator keeps it: it survives a reload of the window, and it is gone after the app quits or hided restarts, when a click opens it again.
+Another window, a browser tab of the web shell, the phone, or a window on another machine, opens no outside file: a click there goes to the operating system as before, and the tab another window opened shows dimmed with its name and the hint that only the window that opened it shows it, never its contents or its path.
+A program, an application bundle and an installer are only revealed; audio, a folder, a file over 256 MiB and any other binary go to the operating system on a plain click, as does a click past the 32 outside files the app holds at once.
+An agent on the core's machine opens the same tab with `hide file open <path>` (an HTML file as its text) or `hide browser open <path>` (an HTML file as a page): it lands in the active View area of the agent's own checkout as that agent's open, waits in Needs You as 볼 것 until the operator looks at it, and `hide view list` and `hide view show` show it as `external` with who opened it and nothing of the file.
+What a click hands the operating system the agent is refused instead, with a reason and its next step (`file_missing`, `file_unavailable`, `unsupported_kind`, `not_html`, `outside_files_full`, `outside_file_no_window` without a desktop window); an agent on a connected device is refused `outside_file_on_device` and copies the file into its checkout.
+The operating system opens only a plain document (text, source, a PDF, an image, audio or video) or a folder whose name has no extension; anything else, such as a script, a program, a spreadsheet, an application bundle or an installer, is revealed in Finder, never opened.
+A program's OSC 8 link takes the same routes with no confirmation dialog: `file://` and `vscode://file/` addresses are paths, any other scheme is not opened, and a refused link goes to the diagnostic log.
+A pane on an SSH device, and a page outside the desktop app, links URLs only, because its paths name files this Mac cannot check.
+A path with a space in it is a link only where the program marks it (OSC 8), since plain text gives no way to tell where it ends.
+Web owner: `web/src/terminalLinks.ts` (detection), `web/src/terminalLinkProvider.ts` (the check and the routes), `web/src/terminals.ts` (pointer-to-cell lookup), `web/src/PaneRelations.tsx` (target-specific menu), `web/src/actions.ts` (`openLink`, `openTerminalPath`), `web/src/editor/lineRequest.ts` (the line), `web/src/externalFiles.ts` and `web/src/ExternalDisplay.tsx` (an outside file's tab); desktop owner: `desktop/src/main/localPath.ts`, `desktop/src/main/externalFiles.ts`; daemon owner for an agent's open: `hided/src/outside_open.rs`; core owner: `hide-core/src/runtime/view_areas.rs` (`external_open`, `external_grants`) and `hide-core/src/runtime/workspace_control.rs` (`open_external`).
+
+## Terminal image attachment boundary
+
+Web owner: `web/src/attachments.ts`, `web/src/PaneView.tsx`, `web/src/explorerDrag.ts`, `web/src/terminals.ts`. Core owner: `hide-core/src/runtime/attachments.rs`; device staging `hide-host/src/attachments.rs`.
+
+Dragging an Explorer file onto a terminal focuses that pane and inserts the original absolute path as quoted text, without submitting it.
+Image files instead read through the checkout's existing bounded file-bytes stream and enter the same binary attachment flow as an external image drop, retaining their original format and filename.
+One Explorer image read is admitted at a time, capped at 20 MiB, and a page reconnection, receiving pane closure, or terminal transport generation change during that read discards the result.
+Folders and files from another device show the forbidden drop cursor and insert nothing; moving files inside Explorer keeps its existing behavior.
+Image acceptance and display remain the receiving program's responsibility, as for other terminal attachments.
+
+Dropping local file URLs into a visible terminal focuses that receiving pane and starts one attachment intent through the existing ordered writer.
+Paste captures PNG or TIFF clipboard images at the same ingress; pasted text goes to the pane as one paste, which reaches the program in bracketed paste exactly when the program turned that mode on, so a multi-line paste into an agent's prompt is never sent a line at a time, and keys keep their existing terminal behavior.
+The core reserves the original pane and connection generation before asynchronous image preparation, file validation, or transfer, so later focus changes cannot redirect the attachment.
+Clipboard images are normalized into private PNG files off the input thread, while the core owns transfer state, held input, retry, and cancellation.
+Local files keep their original paths after validation; a device's attachments are staged through that device's link and insert only the resulting device paths.
+Each path is a paste of its own, shell-quoted and followed by a space, and the complete drop is enqueued once in file order; a program that turned bracketed paste on gets each path in its own paste frame, any other gets the quoted text as typed.
+Spaces and apostrophes survive; shell expansion characters are escaped, and paths containing control characters, symlinks, directories, and special files are refused with an actionable notice.
+Nothing performs automatic Enter or replaces existing prompt text.
+One transfer is admitted at a time, capped in file count and size; clipboard decoding is also capped by megapixels.
+The original terminal's later input is held up to a fixed size, then explicitly refused rather than growing the queue or silently submitting an incomplete prompt.
+Only a successful transfer to the original live generation releases the attachment followed by that held input.
+A compact notice above the affected terminal shows preparation, upload, or failure and offers Retry where safe, or explicit cancellation that discards held input.
+An original pane that closes or reconnects invalidates the intent; neither files nor old input are forwarded into a replacement session.
+Files older than 24 hours are pruned on the next attachment attempt, not by a resident background cleaner, so successful local clipboard references remain readable after the paste.
+Failed or cancelled transfers clean up only their own created files where the destination remains reachable, with deferred cleanup recorded diagnostically.
+It inserts paths even when a provider cannot decode the referenced file; provider validation remains visible in its own composer.
+Hide provides no thumbnail shelf, attachment membership, or synchronized removal; subsequent editing and submission remain native provider operations, and pasting a path is not proof of image acceptance.
+Reintroducing a shared attachment shelf requires a supported provider contract for stable attachment identity, idempotent add/remove, native draft changes, and accepted submission events; both surfaces would have to reflect the same attachment membership, and the shelf would have to clear only after confirmed submission, preserving items on failure.

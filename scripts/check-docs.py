@@ -61,7 +61,6 @@ EXCEPTIONS = {
 
     'docs/TESTING.md',
 
-    'docs/UI_BEHAVIOR.md',
 
     'docs/VERIFICATION.md',
 
