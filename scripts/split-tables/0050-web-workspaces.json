@@ -1,0 +1,52 @@
+{
+  "source": "docs/adr/0050-web-workspaces.md",
+  "folder": "docs/adr/0050-web-workspaces",
+  "pieces": [
+    {
+      "name": "overview-and-projects",
+      "title": "The Overview, project issues and pull requests",
+      "code": [
+        "web/src/Overview.tsx",
+        "hide-core/src/tasks.rs",
+        "hide-core/src/issues.rs",
+        "hide-core/src/local_issues.rs",
+        "hide-core/src/github.rs",
+        "web/src/PrCard.tsx"
+      ],
+      "sections": [
+        "Decision"
+      ]
+    },
+    {
+      "name": "lane-and-agent-groups",
+      "title": "The right lane, Agent groups and Workspace control",
+      "code": [
+        "web/src/WorkspaceScreen.tsx",
+        "hide-core/src/workspace_views.rs",
+        "hide-core/src/agent_groups.rs",
+        "hide-core/src/runtime/agent_groups.rs",
+        "hide-core/src/runtime/workspace_control.rs"
+      ],
+      "sections": [
+        "The right lane",
+        "Agent groups",
+        "Workspace control"
+      ]
+    },
+    {
+      "name": "view-areas",
+      "title": "Displays in View areas",
+      "code": [
+        "web/src/workspace.ts",
+        "hide-core/src/split_tree.rs",
+        "hide-core/src/view_layout.rs",
+        "hide-core/src/runtime/view_areas.rs",
+        "web/src/ViewAreas.tsx",
+        "web/src/AreaTree.tsx"
+      ],
+      "sections": [
+        "View areas and displays"
+      ]
+    }
+  ]
+}

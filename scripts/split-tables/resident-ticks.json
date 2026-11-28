@@ -1,0 +1,52 @@
+{
+  "source": "docs/performance/resident-ticks.md",
+  "folder": "docs/performance/resident-ticks",
+  "pieces": [
+    {
+      "name": "core-sessions",
+      "title": "Ticks of sessions, agents and the coordinator",
+      "code": [
+        "hide-core/src/session_sync.rs",
+        "hide-core/src/session_sync/",
+        "hide-core/src/labels/",
+        "hided/src/hook_request.rs"
+      ],
+      "sections": [
+        "Resident ticks, timers and watchers"
+      ]
+    },
+    {
+      "name": "git-terminals-memory",
+      "title": "Git, terminals, Project Memory and links",
+      "code": [
+        "hide-core/src/fetch.rs",
+        "hide-host/src/git_watch.rs",
+        "hide-platform/src/watch.rs",
+        "hide-node/src/terminal/",
+        "hide-core/src/links/"
+      ],
+      "sections": [
+        "Git and fetch",
+        "Terminals",
+        "Project Memory, missions and links"
+      ]
+    },
+    {
+      "name": "daemon-phone-desktop",
+      "title": "Daemon, phone, desktop and GitHub",
+      "code": [
+        "hided/src/watch.rs",
+        "hided/src/login_item.rs",
+        "hided/src/mobile/mod.rs",
+        "desktop/src/main/host.ts",
+        "hide-core/src/github_poll.rs"
+      ],
+      "sections": [
+        "Daemon watches, node links and login",
+        "Phone and desktop",
+        "GitHub and the web clock",
+        "Notes beside the ledger"
+      ]
+    }
+  ]
+}

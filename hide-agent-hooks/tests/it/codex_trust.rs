@@ -402,6 +402,29 @@ fn a_codex_that_does_not_answer_in_time_is_timed_out_and_what_it_started_is_gone
     }
 }
 
+/// The handshake's answer waits for Codex to start, which a busy machine
+/// slows by seconds: on the Mac mini's signed-in journey (2026-11-28) a new
+/// app-server was still starting 7 s after it was run, past the 5 s the
+/// handshake had, and the kit recorded a Codex that never refused as one that
+/// had not trusted Hide's hooks (issue 3128). So the handshake gets the whole
+/// check's bound and each request after it only its own: given no time at all
+/// for a request, the stand-in's handshake is still answered, and
+/// `hooks/list`, the request after it, times out.
+#[test]
+fn the_handshake_gets_the_whole_checks_bound_and_a_later_request_only_its_own() {
+    let fixture = Fixture::new();
+    fixture.install();
+    let outcome = fixture.trust_within(Limits {
+        overall: Duration::from_secs(10),
+        request: Duration::ZERO,
+    });
+    let TrustOutcome::Failed(failure) = outcome else {
+        panic!("expected a failure, got {outcome:?}");
+    };
+    assert_eq!(failure.kind, TrustFailureKind::TimedOut);
+    assert!(failure.detail.contains("hooks/list"), "{}", failure.detail);
+}
+
 #[test]
 fn a_finished_check_leaves_no_app_server() {
     let fixture = Fixture::new();

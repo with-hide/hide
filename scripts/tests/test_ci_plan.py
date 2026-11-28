@@ -134,7 +134,7 @@ class Selection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("web-e2e", plan(path)["lanes"])
         # A guide a test reads is more than documentation.
-        self.assertEqual(plan("docs/UI_BEHAVIOR.md")["lanes"], ["policy", "checks"])
+        self.assertEqual(plan("docs/ui-behavior/navigation.md")["lanes"], ["policy", "checks"])
         guide = plan("docs/AI_PROVIDERS.md")
         self.assertEqual(guide["lanes"], ["policy", "rust"])
         self.assertEqual(guide["rust_packages"], ["hide-agent-adapter"])
@@ -801,7 +801,7 @@ class NamedPaths(unittest.TestCase):
                 self.assertNotIn("docs", self.lanes(path))
 
     def test_a_change_to_each_file_that_owns_help_text_plans_the_docs_lane(self):
-        # `hide --help` is what the CLI reference reads, so a command added in any of its owners
+        # The topics' help is what the CLI reference reads, so a command added in any of its owners
         # needs its note in the same pull request, not first on main.
         for path in ci.HELP_SOURCES:
             with self.subTest(path=path):
@@ -813,11 +813,14 @@ class NamedPaths(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotIn("docs", self.lanes(path))
 
-    def test_help_text_owners_are_the_modules_cli_rs_joins(self):
+    def test_help_text_owners_are_the_files_the_topics_name(self):
         source = (ROOT / "hided/src/cli.rs").read_text()
-        body = source[source.index("fn help_text()"):]
-        body = body[:body.index("\n}\n")]
-        joined = {f"hided/src/{name}.rs" for name in re.findall(r"crate::(\w+)::(?:USAGE\b|usage_here\(\))", body)}
+        table = source[source.index("pub(crate) const TOPICS"):]
+        table = table[:table.index("\n];\n")]
+        # The topics the first screen names (a row, or its first or last lines), each with the modules whose text
+        # its `--help` prints.
+        listed = [block for block in table.split("    Topic {")[1:] if "Shown::Off" not in block]
+        joined = {f"hided/src/{name}.rs" for block in listed for name in re.findall(r"crate::(\w+)::\w*USAGE\b", block)}
         self.assertEqual(joined | {"hided/src/cli.rs"}, set(ci.HELP_SOURCES))
 
     def test_web_e2e_helpers_reach_the_desktop_and_windows_lanes_but_not_rust(self):
@@ -1280,7 +1283,7 @@ class Workflows(unittest.TestCase):
         # repeating it for up to 91 minutes (docs/TESTING.md, "The repeat lane").
         # The macOS desktop lane's two builds (see above) are two of the 81.
         self.assertLessEqual(most, 81, "a run starts more jobs than the suites and native SDK contracts need")
-        testing = (ROOT / "docs/TESTING.md").read_text()
+        testing = (ROOT / "docs/testing/lanes.md").read_text()
         self.assertIn(f"starts at most {most} jobs", testing)
 
 
@@ -1862,7 +1865,8 @@ class WindowsOnPullRequests(unittest.TestCase):
             if "windows-latest" in text:
                 with self.subTest(workflow=name):
                     self.assertTrue(ci.windows_path("M", f".github/workflows/{name}", CRATES))
-        # `repeat.yml` and `remote-mailbox.yml` run on Linux in a pull request.
+        # `repeat.yml` and `remote-mailbox.yml` name no Windows runner: the
+        # repeat's Windows unit leg takes its runner from `ci-repeat.py`.
         for name in ("repeat.yml", "remote-mailbox.yml"):
             self.assertIsNone(ci.windows_path("M", f".github/workflows/{name}", CRATES))
             self.assertTrue(pr_plan(f".github/workflows/{name}")["full"])
@@ -2450,9 +2454,9 @@ class ReuseGreenRun(unittest.TestCase):
         self.assertRuns(self.pr.plan(lambda: self.green), "the pull request changed web/src/x.ts")
 
     def test_a_guide_a_test_reads_is_not_skipped_as_documentation(self):
-        self.pr.commit("topic", "guide", {"docs/UI_BEHAVIOR.md": "chords\n"})
+        self.pr.commit("topic", "guide", {"docs/ui-behavior/navigation.md": "chords\n"})
         self.pr.check_out_merge()
-        self.assertRuns(self.pr.plan(lambda: self.green), "the pull request changed docs/UI_BEHAVIOR.md")
+        self.assertRuns(self.pr.plan(lambda: self.green), "the pull request changed docs/ui-behavior/navigation.md")
 
     def test_no_run_a_failed_lookup_or_an_unreadable_record_keeps_the_plan(self):
         self.pr.commit("topic", "guide", {"docs/b.md": "new\n"})
@@ -2633,7 +2637,7 @@ class LastGreenRun(unittest.TestCase):
         for name in ("docs/ARCHITECTURE.md", "CONTRIBUTING.md", "design/hide-ui.lib.pen",
                      "scripts/tests/test_ci_plan.py", "AGENTS.md", "CLAUDE.md"):
             self.assertTrue(ci.reads_no_lane("M", name, CRATES, ROOT), name)
-        for name in ("docs/UI_BEHAVIOR.md", "hided/README.md", "web/src/App.tsx", "Cargo.lock",
+        for name in ("docs/ui-behavior/navigation.md", "hided/README.md", "web/src/App.tsx", "Cargo.lock",
                      "contracts/conpty.json", "web/e2e/cmdk.spec.ts", "unknown/file", "site/public/index.html"):
             self.assertFalse(ci.reads_no_lane("M", name, CRATES, ROOT), name)
         self.assertFalse(ci.reads_no_lane("T", "docs/ARCHITECTURE.md", CRATES, ROOT))

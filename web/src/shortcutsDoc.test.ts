@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import type { HostKind } from "./host";
 import { REGISTRY, displayCommand, systemRegistry, type KeySystem } from "./shortcuts";
 
-// docs/UI_BEHAVIOR.md prints every command's chord in both hosts on both
+// docs/ui-behavior/navigation.md (docs/UI_BEHAVIOR.md's piece) prints every command's chord in both hosts on both
 // systems; a row the registry no longer answers to tells the operator a key
 // the window does not take.
-const GUIDE = fs.readFileSync(path.resolve(__dirname, "../../docs/UI_BEHAVIOR.md"), "utf8");
+const GUIDE = fs.readFileSync(path.resolve(__dirname, "../../docs/ui-behavior/navigation.md"), "utf8");
 const SECTION = GUIDE.split(/^### Every command$/m)[1]!.split(/^## /m)[0]!;
 const COLUMNS: { host: HostKind; system: KeySystem }[] = [
   { host: "electron", system: "mac" },
@@ -39,7 +39,7 @@ function registryRows(): Map<string, string[]> {
   return rows;
 }
 
-describe("docs/UI_BEHAVIOR.md, Every command", () => {
+describe("docs/ui-behavior/navigation.md, Every command", () => {
   it("prints each command's chord as the registry shows it, in both hosts on both systems", () => {
     const table = (rows: Map<string, string[]>) => [...rows].map(([name, chords]) => `${name} | ${chords.join(" | ")}`).sort();
     expect(table(docRows)).toEqual(table(registryRows()));
