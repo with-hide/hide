@@ -157,7 +157,69 @@ const SAMPLES: &[Sample] = &[
             (transcript, scope(id, cwd))
         },
     },
+    Sample {
+        format: SessionFormat::Cursor,
+        place: |home, cwd| {
+            let path = cursor_store(home, cwd, "first");
+            (path, scope(CURSOR_ID, cwd))
+        },
+    },
 ];
+
+/// The Cursor sample's chat id.
+const CURSOR_ID: &str = "a1b2c3d4-0000-4000-8000-0000000000c1";
+
+/// Cursor's chat store for `cwd` in `home`, built from the login sample's
+/// blobs with its chat standing at `root` (`first`, `append` or `rewrite`).
+fn cursor_store(home: &Path, cwd: &Path, root: &str) -> PathBuf {
+    let sample: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("cursor-2026.10.01/login.json")).unwrap(),
+    )
+    .unwrap();
+    let bucket = format!("{:x}", md5::compute(cwd.to_str().unwrap().as_bytes()));
+    let path = home
+        .join(hide_session::cursor::SESSIONS)
+        .join(bucket)
+        .join(CURSOR_ID)
+        .join("store.db");
+    let created = sample["created_at_ms"].as_u64().unwrap();
+    if !path.exists() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let store = rusqlite::Connection::open(&path).unwrap();
+        store.execute_batch("PRAGMA user_version=1; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); CREATE TABLE blobs(id TEXT PRIMARY KEY, data BLOB);").unwrap();
+        for (id, data) in sample["blobs"].as_object().unwrap() {
+            store
+                .execute(
+                    "INSERT INTO blobs VALUES (?1,?2)",
+                    rusqlite::params![id, unhex(data.as_str().unwrap())],
+                )
+                .unwrap();
+        }
+        std::fs::write(
+            path.with_file_name("meta.json"),
+            json!({"schemaVersion": 1, "createdAtMs": created, "hasConversation": true, "cwd": cwd}).to_string(),
+        )
+        .unwrap();
+    }
+    let metadata = json!({"agentId": CURSOR_ID, "latestRootBlobId": sample["roots"][root], "createdAt": created});
+    let encoded = metadata
+        .to_string()
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("INSERT OR REPLACE INTO meta VALUES ('0',?1)", [encoded])
+        .unwrap();
+    path
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+        .collect()
+}
 
 /// OpenCode's database in `home`, built from a fixture's SQL for `cwd`.
 fn opencode_database(home: &Path, sql: &Path, cwd: &Path) -> PathBuf {
@@ -525,7 +587,9 @@ fn an_opencode_session_whose_items_are_part_rows_reads_as_the_same_thread() {
 fn every_call_finished_result_and_answer_carries_when_it_was_written() {
     const RECORDED_FROM: u64 = 1_793_318_400_000; // 2026-10-30T00:00:00Z
     const RECORDED_TO: u64 = RECORDED_FROM + 24 * 60 * 60 * 1000;
-    for sample in SAMPLES {
+    // Cursor's record keeps a tool step's kind and no call, time or answer
+    // of it (`hide-session/src/thread/cursor.rs`), so its sample runs none.
+    for sample in SAMPLES.iter().filter(|sample| sample.format != SessionFormat::Cursor) {
         let name = format!("{:?}", sample.format);
         let updates = Placed::new(sample).read_all();
         let mut started = std::collections::BTreeMap::new();
@@ -641,11 +705,6 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
             }
         }
     }
-    let cursor = hide_agent_adapter::SessionFormat::Cursor;
-    assert!(
-        matches!(cursor.adapter().thread, Support::Unsupported(_)),
-        "Cursor's records are declared unreadable (B15)"
-    );
 }
 
 #[test]
@@ -770,20 +829,8 @@ fn a_cursor_of_a_replaced_file_is_refused() {
 }
 
 #[test]
-fn a_format_without_a_converter_and_a_path_outside_the_sessions_are_refused() {
+fn a_path_outside_the_sessions_is_refused() {
     let placed = Placed::new(&SAMPLES[0]);
-    assert_eq!(
-        read_thread(
-            &hide_session::Accounts::new(&placed.home),
-            Agent::Cursor,
-            Some(&placed.path),
-            &placed.scope,
-            None
-        )
-        .unwrap_err()
-        .reason(),
-        "thread_unsupported"
-    );
     let outside = placed.cwd.join("session.jsonl");
     std::fs::copy(&placed.path, &outside).unwrap();
     assert_eq!(
@@ -1342,9 +1389,10 @@ fn a_record_past_the_tail_size_is_a_forward_page_and_a_replaced_file_refuses_its
 /// the way the label read does and answers the same page.
 #[test]
 fn a_pane_thread_is_read_by_the_session_reference_the_engine_reports() {
+    // OpenCode and Cursor name a session by its id alone, read below.
     for sample in SAMPLES
         .iter()
-        .filter(|sample| sample.format != SessionFormat::OpenCode)
+        .filter(|sample| !matches!(sample.format, SessionFormat::OpenCode | SessionFormat::Cursor))
     {
         let placed = Placed::new(sample);
         let request = |read| ThreadRequest {
@@ -1398,15 +1446,6 @@ fn a_pane_thread_refuses_an_unsafe_id_and_an_agent_without_a_converter() {
     assert_eq!(
         read_pane_thread(
             &hide_session::Accounts::new(&placed.home),
-            &request(Agent::Cursor, &placed.scope.id)
-        )
-        .unwrap_err()
-        .reason(),
-        "thread_unsupported"
-    );
-    assert_eq!(
-        read_pane_thread(
-            &hide_session::Accounts::new(&placed.home),
             &request(placed.agent, "00000000-0000-4000-8000-000000000000")
         )
         .unwrap_err()
@@ -1423,7 +1462,8 @@ fn a_forward_page_leaves_an_unfinished_last_record_to_the_next_read() {
     let position =
         |cursor: &ThreadCursor| serde_json::to_value(cursor).unwrap()["position"].clone();
     for sample in SAMPLES {
-        if sample.format == SessionFormat::OpenCode {
+        // A database, not a file of lines.
+        if matches!(sample.format, SessionFormat::OpenCode | SessionFormat::Cursor) {
             continue;
         }
         let placed = Placed::new(sample);
@@ -1482,5 +1522,76 @@ fn a_large_first_record_hides_only_a_header_its_format_fixes_in_place() {
                 hide_session::ReadRefusal::from("label_session_metadata_line_capacity")
             );
         }
+    }
+}
+
+/// A Cursor chat is paged by its units' ordinals: read forward from a page's
+/// end it gives what the chat appended, each unit its own message, and a
+/// cursor whose past the chat rewrote is refused rather than read from a
+/// stranger's ordinal. The pane's session is named by its id.
+#[test]
+fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
+    let sample = SAMPLES
+        .iter()
+        .find(|sample| sample.format == SessionFormat::Cursor)
+        .unwrap();
+    let placed = Placed::new(sample);
+    let texts = |page: &ThreadPage| {
+        json_of(page)
+            .iter()
+            .map(|update| {
+                format!(
+                    "{}: {}",
+                    update["sessionUpdate"].as_str().unwrap(),
+                    update["content"]["text"].as_str().unwrap_or_default()
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = placed.read(None).unwrap();
+    assert_eq!(
+        texts(&first),
+        [
+            format!("user_message_chunk: {TASK}. 이대로 login.html을 만들어 줘."),
+            "agent_message_chunk: 로그인 카드를 login.html로 만들게요.".to_owned(),
+            "agent_message_chunk: login.html에 로그인 카드를 만들고 app.js 인사말을 고쳤어요.".to_owned(),
+        ]
+    );
+    let messages = json_of(&first)
+        .iter()
+        .map(|update| update["messageId"].clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(messages.len(), 3, "each unit is its own message");
+    assert!(first.before.is_none());
+    let pane = |read| ThreadRequest {
+        account: Default::default(),
+        agent: Agent::Cursor,
+        reference_kind: "id".to_owned(),
+        reference_value: CURSOR_ID.to_owned(),
+        cwd: Some(placed.scope.cwd.clone()),
+        read,
+    };
+    let accounts = hide_session::Accounts::new(&placed.home);
+    assert_eq!(
+        json_of(&read_pane_thread(&accounts, &pane(ThreadRead::Newest)).unwrap()),
+        json_of(&first)
+    );
+    assert!(texts(&placed.read_from(&first.end).unwrap()).is_empty(), "an idle chat reads nothing new");
+
+    cursor_store(&placed.home, &placed.cwd, "append");
+    let appended = placed.read_from(&first.end).unwrap();
+    assert_eq!(
+        texts(&appended),
+        [
+            "user_message_chunk: 고마워. 버튼 색만 알려 줘.",
+            "agent_message_chunk: 버튼은 #2563eb예요.",
+        ]
+    );
+    let older = placed.read(Some(&appended.start)).unwrap();
+    assert_eq!(texts(&older), texts(&first), "the page before the appended turn");
+
+    cursor_store(&placed.home, &placed.cwd, "rewrite");
+    for refused in [placed.read_from(&first.end), placed.read(Some(&appended.start))] {
+        assert_eq!(refused.unwrap_err().reason(), "thread_cursor_stale");
     }
 }
