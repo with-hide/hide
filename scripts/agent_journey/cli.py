@@ -98,6 +98,12 @@ def refuse(reason):
     raise ProtectionError(reason)
 
 
+def require_new_report_folder(run, runs):
+    """The report folder is this run's own: one that exists is another run's or a caller's, never reused."""
+    if run.exists() or run.is_symlink() or not beneath(run, runs):
+        refuse("report_directory_must_be_new_and_local_only")
+
+
 def leftover_copies(checkout, run):
     """Login copies an uncatchable kill left in earlier runs: named, never reused."""
     found = []
@@ -597,8 +603,7 @@ def main(argv=None):
     slug = ("agent-journey-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
             + "-" + os.urandom(3).hex())
     run = (args.run_dir or checkout / "agents/runs" / slug).absolute()
-    if run.exists() or run.is_symlink() or not beneath(run, checkout / "agents/runs"):
-        refuse("report_directory_must_be_new_and_local_only")
+    require_new_report_folder(run, checkout / "agents/runs")
     commit = measured_source(checkout)
     run_id = slug.removeprefix("agent-journey-") if not args.run_dir else run.name
     excluded = cells.excluded_agents(fake)

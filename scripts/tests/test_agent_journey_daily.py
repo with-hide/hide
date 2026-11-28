@@ -21,6 +21,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent_journey import account, daily  # noqa: E402
+from agent_journey.cli import require_new_report_folder  # noqa: E402
+from agent_live_check.protection import ProtectionError  # noqa: E402
 from agent_live_check.runtime import kept_login  # noqa: E402
 
 # HOME and USERPROFILE belong to this module before any runner test starts.
@@ -307,6 +309,34 @@ class Runner(unittest.TestCase):
         for key in set(daily.EXCLUDED_AGENTS) & set(kinds):
             self.assertEqual(rows[key]["result"], "excluded")
         self.assertEqual(rows["claude-code"]["result"], "pass")
+
+    def test_a_requested_run_gives_the_journey_a_report_folder_that_does_not_exist_yet(self):
+        # The journey refuses a report folder that exists (exit 2, no report); a request makes the run
+        # folder to keep request.json in it.
+        (self.root / "request.json").write_text(json.dumps({"commit": "b" * 40, "id": "0123abcd"}))
+        kinds = [row["agent_cli"] for row in json.loads((daily.CHECKOUT / "contracts/agent-journey.json").read_text())]
+
+        def journey(owner, name, argv, stream, env, seconds, cwd=daily.CHECKOUT):
+            run_dir = Path(argv[argv.index("--run-dir") + 1])
+            try:
+                require_new_report_folder(run_dir, self.runs)  # the journey's own rule
+            except ProtectionError:
+                return 2, daily.Tail(daily.OUTPUT_TAIL)
+            run_dir.mkdir(parents=True)
+            agents = argv[argv.index("--agents") + 1].split(",")
+            (run_dir / "report.json").write_text(json.dumps({
+                "agents": [{"id": key, "version": "1.0.0"} for key in agents],
+                "table": {key: cells(start="pass") for key in agents}}))
+            return 0, daily.Tail(daily.OUTPUT_TAIL)
+
+        with mock.patch.object(daily, "checkout", return_value="c" * 40), mock.patch.object(daily, "install_clis"), \
+                mock.patch.object(daily, "build"), mock.patch.object(daily, "check_outside", return_value="answers"), \
+                mock.patch.object(daily, "step", side_effect=journey):
+            code = daily.run(self.SETTINGS)
+        record = json.loads((self.root / daily.RECORD).read_text())
+        self.assertEqual((code, record["run"], record["request"]), (0, "ok", "0123abcd"))
+        self.assertEqual(len(list(self.runs.glob("daily-*/request.json"))), 1)
+        self.assertEqual(len(list(self.runs.glob("daily-*/journey/report.json"))), 1)
 
     def test_a_step_logs_its_exit_and_nothing_it_printed(self):
         stream = io.StringIO()
