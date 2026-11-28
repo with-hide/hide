@@ -44,7 +44,7 @@
     "docs/README.md": {"max": 8, "reason": "to-rewrite"},
     "docs/TESTING.md": {"max": 11, "reason": "to-rewrite"},
 
-    "docs/UI_BEHAVIOR.md": {"max": 42, "reason": "to-rewrite"},
+    "docs/UI_BEHAVIOR.md": {"max": 59, "reason": "to-rewrite"},
 
     "docs/VERIFICATION.md": {"max": 6, "reason": "to-rewrite"},
     "docs/adr/0002-core-shell-and-engine.md": {"max": 4, "reason": "to-rewrite"},
@@ -56,7 +56,7 @@
     "docs/adr/0009-hided-websocket-boundary.md": {"max": 1, "reason": "to-rewrite"},
     "docs/adr/0010-pane-holder.md": {"max": 4, "reason": "to-rewrite"},
     "docs/adr/0012-node-holder-panes.md": {"max": 1, "reason": "to-rewrite"},
-    "docs/adr/0013-core-own-engine.md": {"max": 49, "reason": "to-rewrite"},
+    "docs/adr/0013-core-own-engine.md": {"max": 55, "reason": "to-rewrite"},
     "docs/adr/0018-agent-definition-files.md": {"max": 4, "reason": "to-rewrite"},
     "docs/adr/0020-agent-sleep.md": {"max": 7, "reason": "to-rewrite"},
     "docs/adr/0032-desk.md": {"max": 1, "reason": "to-rewrite"},

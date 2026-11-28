@@ -253,8 +253,8 @@ READERS = (
     ("mobile/store/android/play-forms.md", {"docs"}, set()),
     # web/src/settings.test.ts, theme.test.ts and web/e2e/theme.spec.ts read the tokens.
     ("design/tokens.json", {"checks", "web-e2e"}, set()),
-    # web/src/shortcutsDoc.test.ts checks the guide's chord table.
-    ("docs/UI_BEHAVIOR.md", {"checks"}, set()),
+    # web/src/shortcutsDoc.test.ts checks the chord table in UI_BEHAVIOR.md's piece.
+    ("docs/ui-behavior/navigation.md", {"checks"}, set()),
     # hide-agent-adapter's contract test checks the usage coverage table in
     # the guide and the logo manifest the shell bundles.
     ("docs/ai-providers/usage.md", {"rust"}, {"hide-agent-adapter"}),

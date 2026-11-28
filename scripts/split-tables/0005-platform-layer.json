@@ -1,0 +1,70 @@
+{
+  "source": "docs/adr/0005-platform-layer.md",
+  "folder": "docs/adr/0005-platform-layer",
+  "pieces": [
+    {
+      "name": "local-stream",
+      "title": "The platform layer and its local stream",
+      "code": [
+        "hide-platform/src/lib.rs",
+        "hide-platform/src/ipc.rs",
+        "hide-platform/src/sockets.rs",
+        "hide-platform/src/memory.rs"
+      ],
+      "sections": [
+        "Decision",
+        "The local stream (ipc)"
+      ]
+    },
+    {
+      "name": "processes",
+      "title": "Processes",
+      "code": [
+        "hide-platform/src/process.rs",
+        "hide-platform/src/process/",
+        "hide-platform/src/windows_process.rs"
+      ],
+      "sections": [
+        "Processes (process)"
+      ]
+    },
+    {
+      "name": "files-and-watching",
+      "title": "Files and watching folders",
+      "code": [
+        "hide-platform/src/fs/",
+        "hide-platform/src/watch.rs",
+        "hide-host/src/git_watch.rs"
+      ],
+      "sections": [
+        "Files (fs)",
+        "Watching folders (watch)"
+      ]
+    },
+    {
+      "name": "host-paths-and-services",
+      "title": "The account, paths and system services",
+      "code": [
+        "hide-platform/src/host.rs",
+        "hide-platform/src/programs.rs",
+        "hide-platform/src/listeners.rs",
+        "hide-platform/src/path.rs",
+        "hide-platform/src/user_agents/",
+        "hide-platform/src/firewall.rs",
+        "hide-platform/src/stdio.rs",
+        "hide-platform/src/wsl.rs",
+        "hide-platform/src/privacy.rs"
+      ],
+      "sections": [
+        "The account and its programs (host)",
+        "Paths between machines (path)",
+        "Login agents (user_agents)",
+        "Firewall rules (firewall)",
+        "Quiet exit on a closed output (stdio)",
+        "WSL distributions (wsl)",
+        "Consent on macOS (privacy)",
+        "Tests"
+      ]
+    }
+  ]
+}
