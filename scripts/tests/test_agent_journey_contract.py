@@ -54,12 +54,12 @@ class Guides:
     """The per-agent rows of docs/agent-hooks.md and docs/INSTALL.md."""
 
     def __init__(self):
-        support, features = tables(section("docs/agent-hooks.md", "### Support table"))[:2]
+        support, features = tables(section("docs/agent-hooks/agent-support.md", "## Support table"))[:2]
         self.support = {row[0] for row in support[1:]}
         self.features = {label.strip() for cell in features[0][2:] for label in cell.split(",")}
-        minimums = tables(section("docs/agent-hooks.md", "### The oldest version of each agent"))[0]
+        minimums = tables(section("docs/agent-hooks/agent-support.md", "## The oldest version of each agent"))[0]
         self.minimums = {row[0]: row[1] for row in minimums[1:]}
-        updates = tables(section("docs/agent-hooks.md", "### Updating an agent that is too old"))[0]
+        updates = tables(section("docs/agent-hooks/agent-support.md", "## Updating an agent that is too old"))[0]
         self.updates = {row[0] for row in updates[1:]}
         systems = [row[0] for table in tables(section("docs/install/systems.md", "## What each system supports"))
                    for row in table[1:]]
