@@ -250,10 +250,16 @@ impl ConversationCursor {
             .offset
             .saturating_sub(checkpoint.cursor.pending.len() as u64);
         let (discarded_bytes, classifier) = match checkpoint.classifier {
-            // Older scans lack native ids, wake metadata or context boundaries.
+            // Older scans lack native ids, wake metadata, context boundaries
+            // or the step index.
             // They cannot certify the discarded record. Reread that record
             // from its start rather than refuse it on every later read.
-            Some(scan) if !scan.native_ids || !scan.wake_aware || !scan.context_aware => {
+            Some(scan)
+                if !scan.native_ids
+                    || !scan.wake_aware
+                    || !scan.context_aware
+                    || !scan.step_aware =>
+            {
                 offset = offset.saturating_sub(checkpoint.discarded_bytes);
                 (0, None)
             }
@@ -661,6 +667,16 @@ pub(crate) struct LargeRecord {
     /// the bound.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wake_lost: bool,
+    /// Scanned by a build that keeps the top-level `step_index` below. A
+    /// checkpoint without it is reread from the record's start
+    /// (`ConversationCursor::restore`).
+    #[serde(default)]
+    step_aware: bool,
+    /// The bytes of the top-level `step_index` value when it is not a
+    /// string, cut one byte past the longest `u64`, so an agy record is
+    /// certified as one of its steps by its index (`antigravity::step_index`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    step_index: String,
 }
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -714,6 +730,8 @@ struct JsonString {
     escaped: bool,
 }
 type Discard = std::result::Result<Option<TurnMark>, SkipReason>;
+/// The digits of `u64::MAX`; a longer top-level `step_index` is no step.
+const U64_DIGITS: usize = 20;
 /// The string values a turn mark needs from a discarded record.
 fn native_id(scope: Scope, field: &str) -> bool {
     matches!(
@@ -741,6 +759,7 @@ impl LargeRecord {
             grok: (agent == Agent::Grok).then(Default::default),
             wake_aware: true,
             context_aware: true,
+            step_aware: true,
             ..Self::default()
         }
     }
@@ -940,9 +959,21 @@ impl LargeRecord {
                         frame.key.clear();
                     }
                 }
+                byte if byte != b':' && !byte.is_ascii_whitespace() && self.in_step_index() => {
+                    if self.step_index.len() <= U64_DIGITS {
+                        self.step_index.push(byte as char);
+                    }
+                }
                 _ => (),
             }
         }
+    }
+
+    /// Whether the scan is in the value of the top level's `step_index`.
+    fn in_step_index(&self) -> bool {
+        matches!(self.frames.as_slice(), [root] if root.object
+            && !root.expecting_key
+            && root.key == "step_index")
     }
 
     /// A native replacement boundary, without any replacement-context body.
@@ -1058,14 +1089,20 @@ impl LargeRecord {
         turn.unwrap_or_else(Self::unreadable)
     }
 
-    /// An agy step too large to keep. A model step may hold a question call
+    /// An agy record too large to keep. Only a step counts, a record whose
+    /// top level names its kind and an unsigned `step_index`, as the parsed
+    /// form asks (`antigravity::step_index`); any other record is not agy's
+    /// and says nothing of its turn. A model step may hold a question call
     /// the scan does not read, so it is unreadable; any other step comes
     /// after every question agy asked before it, which its question tool
     /// holds it on until answered, so it answers them
     /// ([`ToolTurnMark::WentOn`], `antigravity::turn`).
     fn antigravity(self) -> Option<(SkipReason, Discard)> {
+        if self.root_kind.is_empty() || self.step_index.parse::<u64>().is_err() {
+            return Some((SkipReason::MalformedRecord, Ok(None)));
+        }
         match self.root_kind.as_str() {
-            "" | "PLANNER_RESPONSE" => None,
+            "PLANNER_RESPONSE" => None,
             _ => Some((
                 SkipReason::ConversationCapacity,
                 Ok(Some(TurnMark::Tools(vec![ToolTurnMark::WentOn]))),

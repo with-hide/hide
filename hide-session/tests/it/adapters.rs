@@ -5593,6 +5593,85 @@ pub(crate) mod antigravity {
         assert_eq!(turns(&native).waiting(), Some(Waiting::Nothing));
     }
 
+    /// agy's step `step` of kind `kind` whose content is past the line cap.
+    fn oversized(step: Option<u64>, kind: &str) -> serde_json::Value {
+        let mut record = serde_json::json!({"source": "MODEL", "type": kind, "status": "DONE",
+            "created_at": "2026-10-03T01:02:50Z",
+            "content": "x".repeat(hide_session::SESSION_LINE_LIMIT_BYTES)});
+        if let Some(step) = step {
+            record["step_index"] = step.into();
+        }
+        record
+    }
+
+    #[test]
+    fn a_question_agy_asks_after_a_step_too_large_to_read_shows_and_its_answer_settles_it() {
+        let native = Native::new();
+        append(&native, &[oversized(Some(6), "PLANNER_RESPONSE")]);
+        assert_eq!(turns(&native).waiting(), None, "the step may have asked");
+
+        append(&native, &[asks(7)]);
+        let asking = turns(&native);
+        assert_eq!(asking.waiting(), Some(Waiting::Question));
+        let content = asking.user_turn().unwrap().content.unwrap();
+        assert_eq!(content.text(), "Which name should the new file get?");
+        assert_eq!(content.choices(), ["a.txt", "b.txt"]);
+
+        append(
+            &native,
+            &[
+                serde_json::json!({"step_index": 8, "source": "MODEL", "type": "GENERIC",
+                "status": "DONE", "created_at": "2026-10-03T01:03:40Z", "content": "A1: a.txt"}),
+            ],
+        );
+        let answered = turns(&native);
+        assert_eq!(answered.waiting(), Some(Waiting::Nothing));
+        assert!(answered.user_turn().is_none());
+    }
+
+    #[test]
+    fn a_record_that_is_no_agy_step_leaves_its_question_waiting() {
+        let native = Native::new();
+        append(&native, &[asks(6)]);
+        for record in [
+            serde_json::json!({}),
+            serde_json::Value::Null,
+            serde_json::json!({"type": "GENERIC", "content": "A1: a.txt"}),
+            serde_json::json!({"step_index": "7", "type": "GENERIC", "content": "A1: a.txt"}),
+            serde_json::json!({"step_index": 7, "content": "A1: a.txt"}),
+        ] {
+            append(&native, &[record.clone()]);
+            let waiting = turns(&native);
+            assert_eq!(waiting.waiting(), Some(Waiting::Question), "{record}");
+            assert!(waiting.user_turn().unwrap().content.is_some(), "{record}");
+        }
+        append(
+            &native,
+            &[
+                serde_json::json!({"step_index": 7, "source": "MODEL", "type": "GENERIC",
+                "status": "DONE", "created_at": "2026-10-03T01:03:40Z", "content": "A1: a.txt"}),
+            ],
+        );
+        assert_eq!(turns(&native).waiting(), Some(Waiting::Nothing));
+    }
+
+    #[test]
+    fn only_an_agy_step_too_large_to_read_answers_its_question() {
+        let native = Native::new();
+        append(&native, &[asks(6)]);
+        for record in [
+            oversized(None, "GENERIC"),
+            oversized(None, "PLANNER_RESPONSE"),
+        ] {
+            append(&native, &[record]);
+            assert_eq!(turns(&native).waiting(), Some(Waiting::Question));
+        }
+        append(&native, &[oversized(Some(7), "GENERIC")]);
+        let answered = turns(&native);
+        assert_eq!(answered.waiting(), Some(Waiting::Nothing));
+        assert!(answered.user_turn().is_none());
+    }
+
     #[test]
     fn a_conversation_routes_only_from_its_own_checkout_while_agy_keeps_it() {
         let native = Native::new();

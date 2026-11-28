@@ -567,7 +567,15 @@ const QUESTION_TOOL: &str = "ask_question";
 /// holds agy until it is answered, so any later step answers it: the call's
 /// own result, a message, an error ([`ToolTurnMark::WentOn`]). A prompt the
 /// operator typed answers it as the turn it starts, through its event.
+///
+/// Only a step counts: every record agy writes is an object with its
+/// `step_index` and its `type` ([`step_index`]). A value that is not one says
+/// nothing about agy going on, so it answers no question and is skipped as
+/// a record that is not the format's.
 pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipReason> {
+    let Some(step) = step_index(item) else {
+        return Err(SkipReason::MalformedRecord);
+    };
     if typed_by_operator(item) {
         return Ok(None);
     }
@@ -580,10 +588,6 @@ pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipRe
         .enumerate()
         .filter(|(_, call)| call.get("name").and_then(Value::as_str) == Some(QUESTION_TOOL));
     for (at, call) in calls {
-        let step = item
-            .get("step_index")
-            .and_then(Value::as_u64)
-            .ok_or(SkipReason::UserTurnInvalid)?;
         let content = call
             .pointer("/args/questions")
             .and_then(Value::as_array)
@@ -603,6 +607,20 @@ pub(crate) fn turn(item: &Value) -> std::result::Result<Option<TurnMark>, SkipRe
         });
     }
     Ok(Some(TurnMark::Tools(marks)))
+}
+
+/// The index of `item` when it is one of agy's steps: an object carrying
+/// its unsigned `step_index` and a named `type`, as every record of agy
+/// 1.3.6 to 1.5.19 is. The bounded scan of a record too large to keep asks
+/// the same of the record's top level (`conversation_cursor`).
+pub(crate) fn step_index(item: &Value) -> Option<u64> {
+    let named = item
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| !kind.is_empty());
+    item.get("step_index")
+        .and_then(Value::as_u64)
+        .filter(|_| named)
 }
 
 #[cfg(test)]
