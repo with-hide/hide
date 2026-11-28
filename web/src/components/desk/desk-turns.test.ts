@@ -43,6 +43,8 @@ describe("deskRows", () => {
     if (segment?.kind !== "segment") throw new Error("no segment");
     // The turn's first gray line is the one that says how long it thought.
     expect(segment.segment.firstRun).toBe(segment.segment.rows[0]!.key);
+    // Its first row is named by the reply's id, as a kept scroll place names it (pull request 3190 review, R5).
+    expect(rows.find((row) => row.kind === "segment")!.key).toBe("3");
   });
 
   it("draws a letter Desk sent as its band with the whole letter, and an approval card where it came, between the turn's calls", () => {

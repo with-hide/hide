@@ -173,10 +173,15 @@ export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null
     }
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
     if (lastWords === null && !source.live && (source.stopped || source.compaction || source.lines.length === 0)) rows.push({ key: `${source.key}~end`, kind: "end", source });
+    return start;
   };
   items.forEach((item, index) => {
     if (placed.has(item.id)) return;
-    if (item.kind === "reply") turn(sources.get(item.id)!, false);
+    if (item.kind === "reply") {
+      // A reply's first row keeps the reply's id as its key, which a kept scroll place names it by.
+      const start = turn(sources.get(item.id)!, false);
+      if (rows[start]) rows[start] = { ...rows[start], key: String(item.id) };
+    }
     else rows.push({ key: String(item.id), kind: "item", item, index });
   });
   if (live) turn(live, working);

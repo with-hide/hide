@@ -194,7 +194,7 @@ export function turnLineItems(now: number): DeskItem[] {
       lines: [
         { kind: "thought", at: 0, text: "creator 프로젝트와 지금 도는 세션을 먼저 확인하고, 같은 일을 하는 세션이 없으면 새로 띄운다." },
         deskCall(0, "c1", "hide agent list --json", "completed", "9 sessions"),
-        deskCall(0, "c2", "hide project list", "completed", "creator\nhide\nherdr-ide"),
+        deskCall(0, "c2", "hide project list", "completed", "creator\nhide\nnotes"),
         deskCall(0, "c3", "ls ~/creator/presentation", "completed", "decks\nREADME.md"),
         deskCall(0, "c4", "hide agent spawn --project creator --intent parikrasang-plan --brief-file plan.md", "completed", "agent-77 started"),
         { kind: "item", at: 0, id: 82 },
