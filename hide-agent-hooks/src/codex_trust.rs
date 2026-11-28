@@ -57,10 +57,10 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// Hide AI gives the same handshake to the same `codex app-server` 30 s
-    /// (`hide-ai/src/codex.rs`).
+    /// The whole check is one start's bound, the one Hide AI's handshake with
+    /// the same `codex app-server` reads.
     pub const DEFAULT: Self = Self {
-        overall: Duration::from_secs(30),
+        overall: hide_ai::CODEX_START_TIMEOUT,
         request: Duration::from_secs(5),
     };
 }
