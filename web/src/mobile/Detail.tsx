@@ -29,7 +29,7 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
 import { PhoneConversationRow, phoneLines } from "./messages";
-import { conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
@@ -435,7 +435,13 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const since = commandSince ?? (working && running?.kind !== "unknown" ? Math.max(lastAt, agent?.changed_at_unix_ms ?? 0) || null : null);
   const phase = commandSince !== null ? "other" : conversationPhase(turns.at(-1));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
-  const rows = useMemo(() => conversationRows(turns, { working, open, handed: false, foot: since !== null || ask !== null }), [turns, working, open, since, ask]);
+  // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), as the desktop's thread keeps
+  // it, so an older page that extends a run at its start does not draw that run anew; only the last drawing's keys are kept.
+  const drawnKeys = useRef<ReadonlySet<string>>(new Set());
+  const rows = useMemo(() => carryKeys(conversationRows(turns, { working, open, handed: false, foot: since !== null || ask !== null }), drawnKeys.current), [turns, working, open, since, ask]);
+  useLayoutEffect(() => {
+    drawnKeys.current = new Set(rows.map((row) => row.key));
+  }, [rows]);
   const key = usePhone((s) => s.detail?.key ?? null);
   const answered = usePhone((s) => (key && ask ? s.answers[askIdentity(key, ask)] : undefined)) ?? null;
   // The working line, the ask and its answer are content too: one that appears or grows with no new word, such as a refusal
