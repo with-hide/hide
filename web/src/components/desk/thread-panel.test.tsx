@@ -655,9 +655,12 @@ it("names the call still running whatever it was: a command under any input word
   // A search whose reader titles it by the tool alone keeps its term from the input (Pi, OpenCode).
   await running({ sessionUpdate: "tool_call", toolCallId: "g", kind: "search", title: "grep", rawInput: { pattern: "needle", path: "src" } });
   expect(live()).toBe("grep needle");
-  // A read that names its file only in its place shows the file.
+  // A read shows its file alone, whether its place names it or its title does too (Claude Code's "Read app.ts"):
+  // the kind's mark says it was read (mockup v3 section 4).
   await running({ sessionUpdate: "tool_call", toolCallId: "rd", kind: "read", title: "read", locations: [{ path: "src/app.ts" }] });
-  expect(live()).toBe("read src/app.ts");
+  expect(live()).toBe("src/app.ts");
+  await running({ sessionUpdate: "tool_call", toolCallId: "rc", kind: "read", title: "Read app.ts", rawInput: { file_path: "/w/src/app.ts" } });
+  expect(live()).toBe("/w/src/app.ts");
   // A title that already says it is not repeated.
   await running({ sessionUpdate: "tool_call", toolCallId: "cg", kind: "search", title: "Grep needle", rawInput: { pattern: "needle" } });
   expect(live()).toBe("Grep needle");
