@@ -58,9 +58,14 @@ function RunWords({ counts }: { counts: RunCounts }) {
   }
   if (counts.other) parts.push(<span key="other">{t("conversation.run.other", { count: counts.other })}</span>);
   if (parts.length === 0) parts.push(<span key="work">{t("conversation.run.work")}</span>);
+  // The counts are what the line says, so a narrow column wraps them, between two counts only, and never cuts one.
   return (
-    <span className="min-w-0 truncate">
-      {parts.flatMap((part, at) => (at === 0 ? [part] : [<span key={`dot${at}`} aria-hidden="true"> · </span>, part]))}
+    <span className="min-w-0 text-left">
+      {parts.flatMap((part, at) => {
+        const last = at === parts.length - 1;
+        const count = <span key={at} className="whitespace-nowrap">{part}{last ? null : <span aria-hidden="true"> ·</span>}</span>;
+        return last ? [count] : [count, " "];
+      })}
     </span>
   );
 }
@@ -82,7 +87,7 @@ export function ToolRunLine({ run, open, onToggle }: { run: ToolRun; open: boole
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className="max-w-full min-w-0 self-start gap-xs text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+    <Button variant="text" size="inline" className="max-w-full min-w-0 self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
       <ToolMarkIcon mark={run.mark} />
       <RunWords counts={run.counts} />
       <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
