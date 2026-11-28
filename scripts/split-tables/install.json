@@ -1,0 +1,118 @@
+{
+  "source": "docs/INSTALL.md",
+  "folder": "docs/install",
+  "pieces": [
+    {
+      "name": "install-release",
+      "title": "Install, build from source and verify",
+      "code": [
+        "desktop/scripts/package.mjs",
+        "desktop/scripts/smoke-package.mjs",
+        "desktop/resources/",
+        ".github/workflows/package.yml",
+        ".github/workflows/release-candidate.yml"
+      ],
+      "sections": [
+        "Requirements",
+        "Install a release",
+        "Install on macOS",
+        "Install on Windows",
+        "Install on Linux",
+        "Moving from a zip or tar.gz build",
+        "What differs from the macOS app",
+        "Make the command available in a new shell",
+        "Build and install from source",
+        "Try hide in a browser",
+        "Verify the installed app"
+      ]
+    },
+    {
+      "name": "systems",
+      "title": "Per-system support record",
+      "over_cap": true,
+      "code": [
+        "hide-platform/",
+        "desktop/src/main/",
+        "hide-agent-hooks/tests/it/windows_hook_command.rs",
+        "hide-agent-hooks/tests/it/windows_scripts.rs",
+        ".github/workflows/pr.yml",
+        ".github/workflows/os-contract.yml",
+        ".github/workflows/package.yml",
+        ".github/workflows/nightly.yml"
+      ],
+      "sections": [
+        "What each system supports"
+      ]
+    },
+    {
+      "name": "first-launch",
+      "title": "First launch and the install kit",
+      "code": [
+        "hide-kit/src/agent_kit.rs",
+        "hide-kit/src/coordination_retirement.rs",
+        "hide-kit/src/retirement_inspection.rs",
+        "hide-kit/src/legacy.rs",
+        "hide-kit/src/hooks.rs",
+        "hided/src/core_install/"
+      ],
+      "sections": [
+        "First launch",
+        "What the first launch installs",
+        "Coordination retirement",
+        "When a kit pass stops before changing anything",
+        "Desk's agents"
+      ]
+    },
+    {
+      "name": "state-folders",
+      "title": "Hide state folder layout",
+      "code": [
+        "hide-kit/src/layout.rs",
+        "hide-kit/src/holders.rs",
+        "hided/src/attachments.rs",
+        "hide-agent-hooks/"
+      ],
+      "sections": [
+        "Where Hide keeps its files"
+      ]
+    },
+    {
+      "name": "connect",
+      "title": "Connect a phone or another computer",
+      "code": [
+        "hided/src/mobile/",
+        "hided/src/moved_core.rs",
+        "hide-peer/",
+        "hide-node/src/ssh/",
+        "hide-relay-protocol/"
+      ],
+      "sections": [
+        "Connect your phone",
+        "Connect another computer that runs Hide",
+        "Connect another Mac over SSH",
+        "A core moved to another Mac before 1.2.0"
+      ]
+    },
+    {
+      "name": "update-uninstall",
+      "title": "Update, uninstall and troubleshooting",
+      "code": [
+        "hided/src/core_update.rs",
+        "hide-kit/src/agent_update.rs",
+        "hide-holder/",
+        "hided/src/cli.rs"
+      ],
+      "sections": [
+        "Update",
+        "When an update goes wrong",
+        "Uninstall",
+        "Earlier builds and the transition",
+        "Troubleshooting",
+        "The window shows a connection failure instead of the app",
+        "A pane does not open",
+        "An agent cannot start",
+        "Remote workspaces do not connect"
+      ]
+    }
+  ]
+}

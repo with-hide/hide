@@ -31,9 +31,10 @@ use hide_platform::programs::Program;
 /// The feature `codex features` names the shared daemon by.
 pub const DAEMON_FEATURE: &str = "daemon_auto_start";
 
-/// How long one `codex features` or `codex app-server daemon version` call
-/// may take; each answers in well under a second.
-const DEADLINE: Duration = Duration::from_secs(5);
+/// How long one `codex features` or `codex app-server daemon version` run
+/// may take: each run starts Codex anew and its answer waits for that start,
+/// so it gets a start's bound ([`hide_ai::CODEX_START_TIMEOUT`]).
+const DEADLINE: Duration = hide_ai::CODEX_START_TIMEOUT;
 
 /// How long `codex app-server daemon stop` may take: it returns once the
 /// daemon has let its clients go and exited.

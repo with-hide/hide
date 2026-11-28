@@ -79,6 +79,14 @@ const DISABLED_FEATURES: &[&str] = &[
 ];
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a new `codex` run gets for its first answer. A Codex CLI that runs
+/// answers in well under a second, but that answer waits for the program to
+/// start, which a busy machine slows by seconds (issue 3128: 7 s on the Mac
+/// mini). Hide AI's `initialize` and the install kit's Codex CLI runs
+/// (`hide-agent-hooks`: the trust check and the features read) wait this long,
+/// so the same start never passes in one and fails in the other.
+pub const CODEX_START_TIMEOUT: Duration = Duration::from_secs(30);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(100);
 
@@ -820,7 +828,7 @@ impl Session {
         session.request(
             "initialize",
             json!({"clientInfo": {"name": "hide-ai", "version": env!("CARGO_PKG_VERSION")}}),
-            CONTROL_TIMEOUT,
+            CODEX_START_TIMEOUT,
         )?;
         session.notify("initialized", json!({}))?;
         Ok(session)
