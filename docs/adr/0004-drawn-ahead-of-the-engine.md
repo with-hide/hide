@@ -107,6 +107,8 @@ Machine-qualified lineage is resolved before tab ownership is projected; local s
 A disconnected parent restores its unresolved local child to normal placement, and reconnecting removes it from the bar while preserving sidebar selection as a delegated canvas.
 If normal placement is full, the unresolved child waits and the core moves its keyboard and visible-tab identity to a shown tab in that same transition; a local catalog rebuild preserves known delegation until canonical lineage resolves it.
 
+#### Ownership and agent state
+
 Ownership is the fifth derived status axis and it is read off the lineage, never stored.
 Ordinary delegated rows can only be Working or Seen; their changes turn ancestors unread without changing the ancestors' own groups.
 The six core-owned escalation causes in `docs/status-model.md` are the explicit exception: the child's lineage root enters Needs You and Sessions carrying the child's ask, and the root's pane band opens the child.
@@ -143,6 +145,9 @@ Pane notices and bands travel in `terminal.headers` through the terminal metadat
 The stamp compares the core-owned header map, so an unchanged header publishes no rest delta; header changes are copied with the changed owned snapshot and serialized outside the runtime lock.
 `docs/status-model.md` owns both rules.
 The Agents `My Work` view filters only the core-final Delegated answer and leaves visible orphans in operator-owned groups; `All` changes only the shell's session-local visibility projection.
+
+#### Starting an agent
+
 `agent_start_in_checkout` starts through the task-operation slot that `create_worktree` already uses, creating a tab in the checkout's owner workspace or adding a pane to an explicitly named live tab (see Checkout owner workspace below).
 Global start navigation is superseded by an accepted visit, using the existing control serial and explicit visit invalidation; restoring a previously empty checkout's catalog is not a visit.
 A fresh external tab or pane focus in the engine that Hide follows is also a visit and invalidates the pending start.
@@ -214,6 +219,9 @@ The engine types the command into the pane's shell, so a first prompt that rides
 The provider catalog the model menus list is read while a start surface shows one, or a mission map is drawn, which names each worker's model by that list (`ai_settings.start_observing`, a second hided demand beside the Settings tab's `observing`), without the Settings-only hook diagnosis.
 The worker that created the pane then starts the chosen provider in that exact pane with `Engine::start_agent` (`worktree_control::start_task_agent`), after the creation is published, so every request shares one executor and no client starts an agent itself.
 The agent is named after its pane (`hide-<provider>-<pane>`), because the engine refuses a name another agent already holds and two tasks often run the same provider.
+
+#### Waiting for the shell before a start
+
 Every start Hide sends to the engine, a task's, a fork's, a restored tab's and a wake's, goes through `agent_start` (`start_at_shell_checked`, or `start_at_shell_reusing_name` for a Reopen and a wake): the engine types the command only while the pane's shell is available, refuses with `agent_pane_busy` otherwise, and does not wait.
 On macOS and Linux the shell is available while it alone holds the terminal (its foreground process group is the shell's own and has no other member, `available_pane_shell_from_job`); on Windows, which keeps no process group, the same rule reads the foreground the platform layer names for a console, from the shell down (`hide_platform::process::console_foreground`).
 A pane just made is still running its shell's startup files, so the worker reads the pane's process facts (`Engine::pane_processes`) until that holds and only then sends the start; a busy refusal after a good read (a prompt hook took the terminal in between) goes back to waiting, since the engine typed nothing.
@@ -252,6 +260,9 @@ A shell that held the terminal but never marked its first prompt stopped at a qu
 `agent_reason` is a code, never a sentence (`agent_start.not_installed`, `agent_start.shell_starting`, `agent_start.refused_by_engine`, `agent_start.unconfirmed`, a session check's own code such as `session_route_unconfirmed`, and the others `worktree_control::AgentFailure` is built with), which every start surface words in the window's language (`web/src/coreError.ts`), a code it does not know as the plain "the agent did not start"; the sentence with the engine's answer or a link error goes to the `task_operation` / `agent.failed` or `agent.unknown` diagnostic, and `agent_line` carries the screen's last line of a `shell_starting` failure, which the screen quotes and no log keeps.
 The answer lands on the task receipt's own axis (`agent_phase`: `starting`, `started`, `failed` or `unknown`, with `agent_reason` and `agent_line`): a failure keeps the worktree and the pane, a provider missing from the PATH of the node that would run it fails before the engine is asked (the `agent_installed` call; a device's own node answers for its PATH), a transport failure is `unknown` because the agent may be running, and only a definite failure is offered again (`task_agent_retry`, which reuses the recorded pane and refuses when it is gone).
 The receipt cannot be acknowledged while the agent is still `starting`.
+
+#### Removing a worktree
+
 The delete dialog's `remove_worktree` event and an agent's `hide checkout remove` start the one removal (`Runtime::start_git_worktree_removal`): the command answers the dialog's checkboxes from its `--force` and `--delete-branch`, refuses an agent still at work in the worktree and the caller's own checkout, and returns its refusal to the caller instead of the screen; the daemon then reads the removal's record until it ends (`hide_core::worktree_command`, [delivery.md](../delivery.md#removing-a-worktree-hide-checkout-remove)).
 Worktree deletion first asks the checkout's host for a non-mutating authoritative recheck (`Call::WorktreeRemovalCheck`, `hide_host::worktrees::check_removal`) on the action worker, before any chosen descendant or checkout pane closes.
 The check refuses a locked worktree with its name, Git lock reason and manual `git worktree unlock` action; no Discard choice unlocks it.

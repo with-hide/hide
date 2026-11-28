@@ -24,6 +24,8 @@ The three are not equivalent: Windows sets low at about 32 MB available per 4 GB
 `memory::return_freed` asks the allocator to give the pages of its free blocks back to the system (`malloc_zone_pressure_relief` on macOS, glibc's `malloc_trim` on Linux, `HeapCompact` on Windows, `Unsupported` for a C library without such a call); it walks the heap, so a caller makes it once its work has gone quiet, never per input ([The pane holder](0010-pane-holder.md#the-pane-holder)).
 Windows is a host for the app (hided, the pane holders, the desktop window), a core that dials devices, and a device of any core ([A device's ssh](0037-device-ssh.md#a-devices-ssh)); this crate serves all three the same way: every function takes a path or an open handle and keeps no state of its own, except the login shell's `PATH` and environment that `programs` remembers and the open-file limit this process started with, which `process` keeps for a resident child, and answers for the machine it runs on; what it reads from the process is the account it runs as, which `private` and `lock` compare against, and the variables `host` lists in `host::VARIABLES`, each of which a caller with its own registry can hand in through a `_from` form instead.
 
+#### The local stream (ipc)
+
 `ipc` is the first module: a Unix domain socket on macOS and Linux and a named pipe on Windows behind `LocalStream` and `LocalListener`, built on `interprocess`.
 Its read-only `is_endpoint` tests the entry itself without following a link, using the same platform-specific socket or marker predicate as stale-endpoint removal; callers need no operating-system branch to distinguish an absent endpoint from an unsafe entry.
 `remove_leftover` removes what a listener killed outright left at its path, the socket and its lock file on Unix and the marker on Windows, and refuses one whose listener still lives with `AddrInUse`; an entry that is no endpoint is kept (`what_a_killed_listener_left_behind_is_removed_and_a_live_one_is_refused`).
@@ -65,6 +67,8 @@ The bootstrap accepts on a thread of its own and hands each connection to the as
 An accept that fails is logged (`bootstrap.accept_failed`) and tried again after a wait that doubles from 100 ms to 5 s, which the listener's close cuts short, as axum's `serve` does, in the accept loop the node attach socket shares (`hided/src/accepting.rs`); only the listener's own close ends it.
 On 2026-11-20 the bootstrap ended at its first accept that ran out of descriptors (EMFILE), and every `hide` command from a pane and every hook was refused `invalid_bootstrap_socket_record` until Hide restarted, while `hide status` said it ran.
 `/health` names what each listener's thread does (`listeners`: `accepting`, `failing` while its last accept failed and none has worked since, `stopped` once the thread ended while the daemon runs), and `hide status` says Hide is not working, with what that refuses, unless both accept.
+
+#### Processes (process)
 
 `process` is the second module and the one place a child is started or a pid is asked about.
 `OwnedChild::spawn` starts a child that leads its own group (Unix) or lives in its own job object (Windows, started suspended so it cannot start a process before it is inside the job); `kill_tree` and the owner's `Drop` end the child and everything it started, and the Windows job also ends the tree when the owner dies without a destructor.
@@ -167,6 +171,9 @@ The starter's own job keeps the child, answered the same way, when it neither le
 `set_output_aside` is the one place a process redirects its own standard streams: a login agent's output is a file launchd opened once, at the job's start, so renaming it there leaves the process writing on under the new name, and a core that runs for weeks grew it without bound.
 Asked at the start of `hided core-login` and then every minute (`hided/src/login_item.rs`), it renames the file to `core.log.1` once it passes 1 MiB, replacing the one before, and moves standard error, and standard output when it went to the same file, onto a new private file at the old name with `dup2`; output that is not that file is left alone, and Windows, which starts no login agent with a file for its output, answers `Unsupported` (`output_appended_to_a_file_is_set_aside_past_its_limit_and_goes_on_in_a_new_one`).
 A child started before a set-aside and given the core's standard error keeps writing to the file set aside.
+
+#### Files (fs)
+
 `fs` is the third module and the one place a file is made private, locked, replaced, linked or identified.
 It takes a path where a caller holds a name and `Handle` (`AsFd` on Unix, `AsHandle` on Windows) where it holds an open folder or file, so `hide-host` passes its `cap-std` handles straight through and nothing in the crate depends on `cap-std`.
 `private` makes a folder or file only the current account can use (0700 and 0600 on Unix; a protected access list naming the current account alone on Windows, set at creation so there is no wider moment) and answers `is_private`, `others_can_modify` and `owned_by_current_user` for the checks that decide whether a folder may hold code the account runs; `Access` names the three cases a writer needs (private, private and runnable, keep what the replaced file had).
@@ -209,6 +216,8 @@ It follows the sticky rule: a system folder others may add entries of their own 
 A drive's root also hands that group the right to change any folder made in it, so such a folder is refused, while Hide's private folders cut inheritance (a protected access list) and pass; retirement validates every component of an external state override and each alias target namespace before treating a missing ledger as empty.
 `space` answers what an entry takes on its volume (allocated bytes, links and identity, from one `lstat` on Unix and by opening the entry on Windows, which has no call that answers from a name) and how much the volume has left, for the disk usage walk and the cleanup's free-space line.
 
+#### Watching folders (watch)
+
 `watch` is the fourth module: a `Watcher` watches folders, each with everything under it, and puts what changed on one `Changes` queue, which the caller drains on its own schedule.
 A change is the path that was created, written, renamed or removed, once however many times the system said so while it waited, under the spelling the caller watched (FSEvents answers with the real path); reading a file is never a change (inotify's access events are dropped, and Windows is not asked for them).
 On Linux a folder made under a watched one is watched only once its creation is read, so what is made in it before then is reported as that folder alone; a caller that waits for one exact path makes it in a folder that existed when the watch began.
@@ -230,6 +239,8 @@ When the watched set changes it starts a new watch and keeps the old one, read a
 An overflow becomes a `git_watch.overflow` diagnostic and a re-read of every watched project, where an inotify overflow used to be dropped without a word.
 A watch that ended (`git_watch.ended`) or could not start is tried again after 30 s, and once it is watching every project is read again, because anything may have changed in the gap; a set change before then passes that re-read on to the watch that replaces it.
 No watch event wakes the core: the coordinator's tick reads the queue, as it read the callback's map before, so the notifier's fan-out is unchanged.
+
+#### The account and its programs (host)
 
 `host` is the fifth module and answers where the account's things live and what the machine is called: `home_dir` (`HOME`, `USERPROFILE` on Windows), `state_dir` (`~/Library/Application Support`, `$XDG_STATE_HOME` or `~/.local/state`, `%LOCALAPPDATA%`) and `state_dir_under` for a caller whose state follows a home it was handed, `herdr_config_dir_from` (the folder the read-only Herdr import reads Herdr's `session.json` and `herdr.sock` from, in the order Herdr uses: `$XDG_CONFIG_HOME/herdr` when set, then `%APPDATA%\herdr` on Windows, then `~/.config/herdr`; a relative variable is `InvalidInput`, no home is `NotFound`, and `hide-platform/tests/it/host.rs` checks each case), `login_path` (this process's `PATH`, which starts no shell) and `find_program` (an execute bit on Unix, `PATHEXT` on Windows), `login_shell` (the `PATH` and the environment the account's login shell sets up: `$SHELL -ilc` prints the `PATH` between two marks and then `command env -0` between two others, past whatever the startup files print, under a deadline and a stop flag; the shell gets the login variables only, so its environment is the account's and never the daemon's or a terminal's; the shell's own `PWD`, `OLDPWD`, `SHLVL` and `_` and any value that is not UTF-8 are left out, and an `env` that cannot list with NUL ends leaves the environment unread while the `PATH` still holds; `Unsupported` on Windows, whose processes already get the account's `Path`), `account_environment` (Windows only: the environment the system builds for the account's sign-in, `CreateEnvironmentBlock` without this process's own, which is what Explorer gives a terminal; `Unsupported` on macOS and Linux), `default_shell`, `trash` (`NSFileManager` on macOS, the Recycle Bin, the freedesktop trash), `terminal_locale_from` (the locale variable a pane's program gets when its environment names none, read above in The pane holder), `primary_language` (the first of `defaults read -g AppleLanguages` on macOS, the account's `LocaleName` on Windows, `LC_ALL`, `LC_MESSAGES` or `LANG` on Linux, as a BCP 47 tag; `NotFound` for the `C` locale), `tailscale_cli` (the app's CLI on macOS and Windows; `Unsupported` on Linux, which has no fixed place), `name` and `machine_id` (`IOPlatformUUID`, `/etc/machine-id`, the `MachineGuid` the Windows registry keeps).
 `programs` is the one search for an agent's CLI: the login shell's `PATH`, this process's own `PATH` and the usual install folders, as `search_path`, `account_path`, `find_cli` and `cli_path_with`.
@@ -265,6 +276,8 @@ What stays Unix by design until a later slice: the one-time move of a Mac's old 
 hided starts on Windows, and `hided/tests/it/handshake.rs` runs there except the tests that reach a checkout through a folder link, which on Windows is a junction judged by the boundary's final-path check, and the FIFO test.
 On Windows a pane bootstrap caller is bound to its pane when it descends from the pane's shell; the checkout binding needs the caller's working directory, which `cwd_of` cannot read there, so a caller outside a pane is refused `caller_unavailable`.
 
+#### Paths between machines (path)
+
 `path` is the sixth module and decides how a path is spelled between machines: UTF-8 with `/` between names, the spelling Git's index, LSP and VS Code's remote URIs use.
 A path below a root (a checkout, a History scope) is a `RelPath`: no leading `/` and no empty, `.` or `..` name, so it can only name something under the root it is joined to; the host protocol's paths, the file index's rows, Git's changed files and every relative path in a frame are this.
 An absolute path keeps its root as the owning system writes it and only its separators change: `/repo/src` on macOS and Linux, `C:/repo/src` and `//server/share/src` on Windows, with the `\\?\` prefix gone where the short spelling means the same path and the drive letter upper case, so one folder has one spelling.
@@ -282,6 +295,8 @@ Letter case is the owning node's to settle: it answers the spelling its filesyst
 A Project's id hashes its root's wire spelling (`hide_project::project_id`), so the device's own session reading and a core on another system derive one id; on macOS and Linux that is the text it always hashed, and a Windows Memory store keyed by an earlier build's spelling (`\\?\C:\...`) moves to the new id once, when it is opened for writing (`rekey_root_spellings` in `hide-memory/src/store.rs`).
 Not spelled yet: the daemon frame's state folders, which the shell only shows.
 
+#### Login agents (user_agents)
+
 `user_agents` answers what a paired machine's core needs to keep running ([A paired machine's core stays on](0008-updating-the-core.md#a-paired-machines-core-stays-on)), named for what the caller asks rather than for one system's service manager: whether the system keeps login agents (`supported`), what an agent needs of the account's login (`login`: not needed, logged in or logged out), and the install, start, last exit, loaded, installed, unload, remove and forget of one agent named by its label.
 Every agent follows one rule on all three systems: it starts at login, and again after any exit while its marker file exists (`install` takes the marker), so removing the marker is what lets a running agent end for good.
 launchd (`user_agents/launchd.rs`, with `/bin/launchctl`, the `gui/<uid>` domain, the property list under `~/Library/LaunchAgents` and `pmset`) keeps it with `KeepAlive.PathState` and `RunAtLoad`.
@@ -295,12 +310,18 @@ Task Scheduler (`user_agents/task_scheduler.rs`) keeps it as the task `\Hide\<la
 The last exit is read from launchd and systemd; any other system without a service manager answers `Unsupported` with the reason and holds no agent.
 `UserAgents::fixture` (or `fixture_of` a given system) runs the stand-ins of a folder in the programs' place, and a fixture HOME's kit gets `UserAgents::none`, so no test reaches the account's real login agents.
 
+#### Firewall rules (firewall)
+
 `firewall` keeps the Windows Defender Firewall rules that let machines on the same network reach this account's peer endpoint directly: one inbound UDP rule for the state folder's port (`Hide <port>`, every profile; the port is chosen once and kept in `peers/udp-port`, `hide_peer::port`, and the product endpoint binds it on every interface, and when another process holds it a new free port is chosen and saved as the folder's (`hide_peer::port::replace`, `peer_host.port_replaced` in the log), so the rule reads as missing, Settings > Devices offers to allow it again, and that allow takes out the replaced port's rule, which `peers/udp-port-replaced` names until then) and one for mDNS (`Hide mDNS`, UDP 5353, private and domain networks), both in the rule group `Hide` so the uninstaller removes them together.
 Reading them needs no rights; adding or removing them needs an administrator, which `run_elevated` asks Windows for through its permission prompt (`Start-Process -Verb RunAs`, exit 1223 when the operator declines); every other system answers `Unsupported`, since macOS asks its own Local Network permission and Linux's firewalls stay the operator's.
+
+#### Quiet exit on a closed output (stdio)
 
 `stdio` ends a command-line program quietly when the reader of its standard output leaves, as `hide agent list | head` does.
 Rust turns a failed `print!` into a panic whose message ends in the operating system's error code, so `hide` installs one panic hook first thing in `main` (`exit_quietly_when_stdout_closes`) instead of every print site handling the failure: when the code is `BrokenPipe` by the standard library's own classification (`EPIPE` on Unix, a closed pipe on Windows, so no table of codes is kept) the process exits with status 141, 128 plus `SIGPIPE`, which is what a shell reports for a command a closed pipe killed, and prints nothing; any other panic, including a print that fails on a full disk, goes to the hook that was installed before.
 `hide-platform/tests/it/stdio.rs` writes to a pipe whose reader is already gone on every system, and `hided/tests/it/closed_stdout.rs` shows `hide version` doing the same.
+
+#### WSL distributions (wsl)
 
 `wsl` answers which WSL distributions this Windows account has, and which of them run, without starting one (PRD wsl-device D-01, D-13).
 `distributions` reads the account's own `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss` registry entries: each distribution's name, id, WSL version (the VM-mode bit of `Flags`), whether it is installed (`State`), whether its first-run setup is still pending (`RunOOBE`) and which one is the default; an account with more than 64 entries is a failure rather than a shorter list.
@@ -308,6 +329,8 @@ Reading the registry starts no WSL process at all, so opening Add device never w
 `running_from` asks `wsl.exe --list --running --quiet` under a deadline, which answers from the WSL service without starting a distribution, and `decode` reads its UTF-16 or UTF-8 answer.
 With `--quiet` WSL answers a list with nothing running by exiting 0 with no output (only the form without `--quiet` prints a sentence and exits -1, in WSL's `WslClient.cpp`), so a listing that times out or exits nonzero, whatever it wrote, is a failure that says nothing about which distributions run: the attempt fails and is tried again as Hide's own, which may not start the distribution, and a failing service never reads as a stopped one.
 Off Windows `distributions` and `program` answer `Unsupported`, while `running_from` asks whatever program it is given, so the connector's tests run on every Unix runner with a stand-in `wsl.exe`.
+
+#### Consent on macOS (privacy)
 
 `privacy` answers whose name macOS asks the user's consent under (the Documents, Desktop and Downloads folders, iCloud Drive, the microphone and the like), and is the only place that knows macOS does.
 macOS keeps an answer for the program that is responsible for the one that asked, the program that started the chain, and names it by its bundle identifier when a bundle holds it and by its path otherwise.
@@ -317,6 +340,8 @@ A core the account's login item runs has no app above it, and Hide puts each bui
 That function is exported by the system library and declared in no header (Chromium, LLDB, Deno and .NET call it the same way); it is looked up by name, and a macOS without it leaves the program as it was, which is how things were before.
 Windows and Linux keep no consent per program, and `keeps_consent_per_program` is the one place that says so: where it is false the daemon names no app (`login_item::pane_identity`, `login_item::name_core`), so a pane's holder folder keeps the name it always had and nothing of a pane's start differs; `give` and `answer_for_itself` asked there all the same answer `not_macos` and do nothing.
 None of this is documented by Apple, so it was measured, with a probe that asks the consent service whether an access would be allowed without ever raising a window: a program a launchd job runs is named by its path, and by the identifier of an `Info.plist` beside it when one is there, also one written after the program was signed (macOS 15.1, 15.8.2, 26.4 and 26.7.2; no macOS 14 was at hand, so `VERIFIED_FROM_MACOS` leaves 14 as it was); a file written while the program runs changes nothing for that run; a program signed with the Developer ID certificate under the app's identifier has the app's designated requirement character for character, and is given the consent the app already has without a window (15.1 only: a Mac holds such a record only once a window was answered there).
+
+#### Tests
 
 `hide-platform/tests/it/ipc.rs` (both ends, a duplicate that reads while the original writes, an endpoint's kind) and `hide-holder/tests/it` (a node's connection to a pane's holder, its release and takeover) are where a change to the local stream is proved; a pane's output is the high-frequency path, and on Unix it is the same blocking `read` as before.
 The daemon's start is proved by `hided/tests/it/connect_stop.rs` (`hide connect` starts hided beside the CLI in a private home and state folder, `hide status` names it and `hide stop` ends it) and `handshake.rs` (its state file and the WebSocket handshake); with `engine::contract` in `hide-core`, where the core's own engine over holders started from the built `hide-holder` opens a workspace, runs a line typed into its pane and reads it back, the Windows check runs all three on Windows, in Windows PowerShell on the pinned ConPTY runtime, and they are the proof that hided and its panes start there.

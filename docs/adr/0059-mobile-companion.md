@@ -72,6 +72,8 @@ The projection itself stays whole, so notices and lookups never read the cut cop
 The phone keeps only choices in its store (`childrenOpen` and `foldsOpen`, pruned to rows that still exist on each frame); it sends no event and moves no sidebar state.
 The wire types are the `phone` module of `hide-core/src/agent_state/tally.rs`, `hided/src/mobile/phone.rs` puts them in the frame, `tally/phone/tree.rs` and `phone.rs` carry the tests that pin the shape, and the phone's `protocol.ts` mirrors it.
 
+#### The phone app
+
 The phone app is a static shell and a data channel, kept apart.
 
 `web/src/mobile/loader.tsx` is the small start page for `app.withhide.dev`; `web/src/mobile/main.tsx` is the same phone UI served directly at `/m/` and as a versioned relay bundle.
@@ -129,6 +131,8 @@ Pairing, the agent list, an agent's conversation, a pane's rows, replies, keys, 
 The first frame decides the client: `{client_kind: "phone", token}` for a paired phone or `{client_kind: "phone", pair, name}` to pair; a phone counts toward `MAX_CLIENTS`, and a refusal sends `{type: "refused", reason}` (`code_expired`, `phone_limit`, `revoked`, `mobile_off`) and closes with 4001.
 Every application frame to a phone goes through `mobile::phone::encode`; on a relay connection this calls the shared Noise session's `send_message`, including refusals and pairing credentials, and only ciphertext reaches the routing queue.
 
+#### Pairing and the phone's vocabulary
+
 A pairing code is sixteen random bytes, is accepted only while Mobile is on and exposed, lives only in memory for five minutes, is spent by the first phone that uses it, and is replaced only when `mobile_show_code` is sent again; opening Settings › Devices issues none and voids none (B58).
 The relay QR is `https://app.withhide.dev/#pair=<base64url QR v2>`, carrying the device name, signing public key, Noise public key, derived room and code as specified in `RELAY_PROTOCOL.md`.
 The advanced direct QR remains `https://<DNSName>/m/#pair=<base64url {v:1, endpoint, code}>`; neither code reaches a request line or a log.
@@ -165,6 +169,8 @@ It leaves as `look_head` of mode `page` carrying `url`, `taken_at` (ms) and `tak
 Every refusal (`not_loaded`, `not_drawn`, `window_elsewhere`, `no_window`, `browser_control_busy`, `timeout`, a closed display or an unavailable window) is one `look.page_unavailable` diagnostic with its reason and answers the phone `look_result` `page` with the address, and with `reason` for the three the operator can act on (`looks.rs::page_reason`): `no_window` when no desktop window is registered here or on a node, `window_elsewhere` when the window is a node's, and `not_drawn` for a page the host let go or never drew; a phone bundle from before `reason` ignores the field and shows the plain sentence.
 A refresh is a new `look_open` for the same View id; the new one replaces the transfer in flight, so a repeated tap never runs two screenshots at once.
 The wire of this is phone protocol 3.
+
+#### Files on the phone
 
 An HTML file of a checkout is drawn by the phone itself, opened as a file or as a page (kind `html`, `mobile/html_look.rs`, with-hide/hide-private#689): a file View whose name the desktop's rule reads as HTML, or a page View whose `file:` address is such a file inside its checkout.
 hided reads the page through the same readers, up to the image cap, then each file of the checkout it names by a relative address (`src`, `href`, `poster`, `srcset`, CSS `url(...)` and `@import`, found by a scan rather than a parser) and what its stylesheets name, while they fit under that cap and 64 files, and writes each back into the text as a `data:` address; an address on the internet stays as written, a file outside the checkout is never read, and what is missing or past a limit stays as its address and is counted once as `look.html_files_left`.
@@ -220,6 +226,8 @@ hided follows the agent's open calls in its session's thread (`mobile/calls.rs`,
 A `conversation` frame of `reset` or `append` then carries `running`, `{kind: "command", since_ms}` while the agent works with a command open (from the later of the call's record and the agent's last change of state, so a command allowed after waiting counts from the allowing) `{kind: "unknown", since_ms: null}` while the list is full and none of the calls it kept runs a command, since one it did not keep may, and `null` otherwise, and a change of it with no new message is an `append` of no message; the phone counts the clock (`명령 실행 중 · 0:42`), and for `unknown` shows neither that line nor the thinking one.
 The waiting command reaches the phone in the `ask` frame below, its first two lines and at most 200 characters, marked when cut; the rest of it, which may name a secret, stays on the Mac.
 A device's pane has no conversation here, so it has neither: [INSTALL.md](../INSTALL.md#what-each-system-supports).
+
+#### Questions, terminal rows and input
 
 While a detail is open hided also sends `{type: "ask", device_id, pane_id, ask}` when what the agent asks changes, `null` once it asks nothing (`mobile/ask.rs`); the list frame never carries it.
 `ask` is the agent's own question, from its session's record (`user_turn`, with what the agent wrote under each choice, `UserTurnContent::note`), its plan waiting for approval, or, while the agent waits on approval its record does not name, what its session's open calls say it waits on (`Calls::pending`): with one call open, Claude Code's `ExitPlanMode` (`ToolKind::SwitchMode`) makes it the plan's approval and any other call a permission tied to that call, with the command it waits on where the call runs one; with none or several open, or the list full, a permission tied to no call. An agent whose table says `by_hook` (Codex) takes the command of its permission request hook instead (`asked`, `hide_agent_hooks::report::HookAsked`: `tool_input.command` cut to 1024 bytes, `apply_patch: <files>` for a patch), never the session's open calls, which are other commands that run; it ends with the session's next hook report of any kind.
@@ -287,6 +295,8 @@ The open detail gets the pane's line in a `queue` frame whenever it changes (nul
 These are additions an older bundle ignores, offered by a computer whose `hello` carries `queue: true`, so `PHONE_PROTOCOL` stays 5; an older bundle's reply to a working agent waits in the line too, and it shows no group until the app carries this bundle.
 Neither path goes through the attach set or a core key event, so a phone never moves the desktop's visible tab, focus, terminal size or attach window; a device pane uses the core's existing API connection to that device, and a device that is not connected reads as `device_unreachable`.
 
+#### Missions, pull requests and automations
+
 The phone's missions are a second frame beside `agents`, `{type: "missions", items, failed, omitted}`, built from the same `rest` the agent list is built from, on its own `watch` channel in `Mobile`, so a mission change never rebuilds or resends the list and the list never carries missions.
 `agent_state/tally/phone/missions.rs` reads each mission item through a private `Deserialize`-only copy (`MissionIn`, `NodeIn`), which is the whitelist: the frame holds ids, titles, statuses, the decision, its question and answer state, each step's pull request, stage and attention, and the Conductor's name and kind, and never a path, a branch, a session, a review, a report or a criterion.
 A step and the Conductor carry an `agent` key only for a row the phone's list holds, so a step opens its worker's detail (`openDetail`, the same navigation the list uses) and never a pane the phone could not open, and a step's `escalation` is the cause and blocked line the core already put on that worker's agent row.
@@ -320,6 +330,8 @@ Of the scope the follower keeps only the lists a phone frame reads, in one place
 `automation {request_id, action, id}`, `action` one of `run`, `pause` and `resume`, becomes the desktop button's own `automation_run`, `automation_pause` or `automation_resume` event, and `look_seen` with the `run` a once automation's line names becomes `automation_look_seen {id, run}`, which takes that line away on every surface (`automation_request`, `mobile/phone.rs`), only for an automation the frame lists (`gone` otherwise), refused as `running` for a run while one goes, and claimed by its request id like a merge, so a repeat of the same press reaches the core once; `automation_result {request_id, action, id, ok, reason}` says only whether hided sent it, and what the core did comes back on the automation.
 The tab is drawn only once the frame arrived, so a phone against a Hide before automations shows four places; `web/src/mobile/AutomationsScreen.tsx` draws the list and `AutomationDetail.tsx` the page, worded by `web/src/automationWords.ts`, the desktop's own.
 A project the core marks `unlisted` (an automation's own folder) is in neither the start sheet's targets nor the PR tab's projects (`phone::listed_project`).
+
+#### Push and desktop notices
 
 Push is Web Push that hided signs and encrypts itself with `ring`: a VAPID ES256 key made once and kept in `mobile.json`, RFC 8291 `aes128gcm` bodies, and a POST through `ureq` over rustls on a blocking thread, never under the core lock.
 Only the push services' own hosts are accepted as endpoints (Apple, FCM, Mozilla, Windows), parsed as an `https` URL with no userinfo and no port but 443 and posted without following redirects, plus a loopback endpoint in a debug build for the e2e.

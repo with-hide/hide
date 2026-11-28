@@ -35,6 +35,9 @@ Original operator requests are the default search input, including unjudged requ
 Search reuses the existing RPC admission, worker queue, retained-request and 64 MiB ledger bounds; request ids and connection generations reject late answers.
 The web keeps one fifty-result page and at most two hundred cursor entries, preserving its query, filters, page, scroll and selected row beneath a wide inert record detail.
 Opening a matched request carries its exact retained offset and literal query to Requests; a missing retained offset is unavailable rather than another request's text.
+
+#### Project issues and search
+
 A project's issues and memos ride on its catalog row as `tasks` and a checkout names its item as `task_key` (PRD task-agents-views D-14, `hide-core/src/tasks.rs`): each source has an adapter there that projects its own answer into one source-neutral shape, GitHub issues and Local issues today, so the web never reads a GitHub shape and a later source (Linear) is one more adapter.
 `ui_state.project_issue_sources` retains the operator's source default by project path for older entry points, with `tasks::source_kind` choosing GitHub for an eligible repository and Local otherwise when no preference exists.
 The Overview projection includes Local issues and eligible GitHub issues together, preserving source-qualified keys, independent failures and the failed source's last known rows.
@@ -68,6 +71,9 @@ The GitHub adapter also reads each open issue's `blockedBy` in one `gh api graph
 Each issue's labels (name and colour) come in the same `gh issue list` answer and, for an issue read by number, in the same query (`labels(first: 100)`), so a card's labels add no request; they ride the task as `labels` in GitHub's order, a colour that is not six hex digits is no colour, a Local issue has none, and the wire leaves the field off when it is empty.
 The same query reads each issue's `subIssuesSummary { total completed }` and `subIssues(first: 100)` (GitHub's limit per issue), so sub-issue progress adds no request and no polling; `total` and `completed` ride the task as GitHub counts them, and the web finds a sub-issue's pull request among the project's `pull_requests` by their `closing_issues`.
 A dependency query that fails or answers with `errors` is a failure, never an empty answer: the pass keeps the issues it read, restores the blockers and sub-issues read before, records `issue_dependencies.unavailable` in the diagnostic log, and states the failure on the task source.
+
+#### Pull requests and checkout placement
+
 A local Git project's catalog row also carries `pull_requests`, the ones the PR list, the Project tool and the card show (PRD overview-lenses-prs D-32, D-52, work-tab-pr-lens, sidebar-task-lens): the open ones and the merged ones whose worktree record is still here or that merged in the last 14 days, taken from the `gh pr list` answer `github.rs` already holds, so the view adds no read and the row stays bounded by that list's cap; the field is left off the wire when empty.
 The list is two `gh pr list` calls at the same time, every pull request without its checks and the open ones with only their checks, and a merged or closed pull request keeps the checks read while it was open or reads `Unknown`, except that one settled in the last 15 minutes with checks last read pending or failed has its head commit's checks read again (`github.rs::list_pull_requests`, `recheck_settled`; [status-model.md](../status-model.md#github-status-in-the-workspace-row)).
 A pull request is tied to a checkout in one place, `github::pull_request_for_checkout`, which every surface asks (the sidebar row, the worktree catalog, an agent row's request block, `pr_link_issue` and `pr_delegate`): an open one by head branch unless it comes from a fork, a merged or closed one only at the checkout's exact HEAD (`CheckoutSnapshot::head_sha`), because a branch name reused for new work must not show the old merge; `refresh_worktree_projection` decides it again when a catalog read moves a HEAD.
@@ -102,6 +108,8 @@ Hide writes to GitHub with exactly four commands, all behind the exact-shape all
 Each answers in the snapshot's `pr_work` slot (`link`: the step, `create`, `link` or `body`, its phase and the issue made; `feedback`), or, for the start, the task-operation slot every start reports through; a later request replaces the slot, and a failure is also a `pull_requests` diagnostic.
 The fields are additive and none is a string enum, so the shell decodes the snapshot as before.
 
+#### The PR card
+
 The PR card (PRD work-tab-pr-lens, sidebar-task-lens D-43, D-50) is four events and one slot.
 `pr_open {workspace_id, pr_number, checkout_id?, open_workspace?, at?}` is the one event that opens a card: it opens the card as a tab in front of the desk (an Agent tab's tray, below) that `at` names and starts the card's read, `owner` (what the web sends from a place with no agent) bringing the pull request's own agent forward when it has a pane on this machine, `{pane}` (an agent's row) that pane, and `here` (the default, a card pressed inside a card) leaving the Workspace, its Agent tab and the keyboard where they are; with no owner on this machine the desk in front takes it; with `open_workspace`, sent from Home, the core also chooses the Workspace (the checkout of the pull request's agent, else of its branch, else the project's primary) and brings the pull request's live agent forward unless a pane was pressed, so the web sends one event and the screen is never half moved.
 There is no `PR #N` display in File Views any more; a card a file saved as a View is dropped as `workspace-views.json` loads (`workspace_views::drop_retired_cards`).
@@ -115,6 +123,8 @@ The answer is a code, never the host's text: `head_moved` (and the core re-reads
 A card's AI summary rides the same slot (`docs/AI_PROVIDERS.md`).
 A project on a connected node reads and writes through that node's `gh` (`github::Where::Repository`), and a project a core does not read opens GitHub in the shell instead.
 The reads the list gains for the PR list are in `docs/status-model.md`, GitHub status in the Workspace row, and the groups the core decides from them in Pull request groups.
+
+#### The right lane
 
 A Workspace's right lane (PRD lane-two-columns B1, B17, D-09: whether it is `open`; its tool column's one `tool`, `project`, `memory`, `explorer` or `changes` (History), null while there is no tool column; and the three widths, `document_width` for the desk, `explorer_width` for the Explorer and `panel_width` for the Project tool, Memory and Changes), each Agent tab's desk with its View areas (PRD lane-desk-pair-view D-06, below) and whether the lane shows it belong to the core (S6 D-10, S7 D-11), keyed by device and checkout path in `hide-core/src/workspace_views.rs` and kept in `workspace-views.json` beside `core-state.json`, a versioned file of its own so neither the old settings nor the single-surface editor state is rewritten.
 Only `hided` names that file (`CoreOptions.workspace_views_path`), and it always does; without it the core keeps the earlier single-surface editor, and none of the View area keys below reaches the snapshot.
@@ -154,6 +164,8 @@ A new Workspace starts with its lane closed, so it shows Agent Views alone.
 A standing desk narrows Agent Views (lane-desk-pair-view D-50, replacing B35's floating lane): the shell keeps its width free at their right (`LaneFrame.agents`), so each terminal's grid follows its drawn width with one resize as the desk stands, goes or its divider lands; a tool, or a desk floating with it, opening or closing, a drag in progress, an open inside the lane, expanding and an agent choice resize no terminal, and pair view draws a pane of the tab beside the desk without touching the engine's layout (below).
 A schema 4 or 5 file (one lane and one View list per checkout) moves once (lane-desk-pair-view D-18): its documents become the desk of the Agent tab the checkout showed last, the lane keeps whether it was open, its tool and its widths, a pinned lane opens unpinned, and a tool that is gone reads as no tool column; a schema 3 file (`StoredOneToolLane`, the one-tool lane), a schema 2 file (`StoredColumns`) and the schema 1 shapes before them read once with the lane's fields at their defaults, closed at the default widths, and the documents, splits, groups and comments as they were (lane-two-columns B23, D-10).
 Such a load records `workspace_views.migrated`, which says which of the two it was, the next save writes schema 6, and a file of a schema this build does not know is kept aside with a diagnostic and the defaults.
+
+#### Agent groups
 
 The same schema-3 entry keeps its original `agent_layout` as the ungrouped tree and adds defaulted `agent_groups` and `agent_starts` fields.
 `agent_groups.rs` owns at most 32 named collections, their independent area trees, the selected collection and explicit Hide draft identities; an older entry loads with every existing tab and its original split tree ungrouped, without converting tab names into groups.
@@ -206,6 +218,8 @@ The shell retains one bounded pending follow and rejects it after newer input, d
 Desktop window activation is reported separately from native page focus, so a page taking input never makes the app appear inactive.
 The lane's tool, tree and widths stay checkout-wide.
 
+#### Workspace control
+
 Workspace control records the caller's actual tab and native session before an asynchronous read, validates them again at commit, and refuses stale identity without another-tab fallback.
 `control_place` decides where a command's open or select lands and `watched_caller` whether it comes forward (`runtime/view_callers.rs`).
 The watched pane is the pane the operator is in on the Workspace on screen (the selected pane, `snapshot.terminal.pane_id`, or a device's focused pane); its open lands on its tab's tray, in front when that tray is drawn (B2).
@@ -231,6 +245,8 @@ Reopen and replacement claims have the same explicit owner, independent of opera
 A close retry that reuses a confirmed replacement carries reuse-only permission to its worker, so a concurrent deletion cannot turn that retry into a new creation.
 An authoritative excess tab remains in checkout topology and contributes to the snapshot waiting count; reconciliation admits it when a slot opens without selecting an unplaced tab.
 Hide refuses a new external effect at capacity, including a protected replacement close, and uses the existing capacity notice surface.
+
+#### View areas and displays
 
 `split_tree.rs::SplitTree<I: AreaItem>` owns structural repair, ordered membership, focus, move, split, collapse, resize and limits; `view_layout.rs` wraps it with document/preview/browser rules, and `agent_layout.rs` wraps it with Agent tab references and delegated canvas selection.
 `agent_groups.rs` composes those Agent layouts without duplicating their tree rules; draft identities are explicit Hide state and never the engine's topology identifiers.
