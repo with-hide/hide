@@ -403,15 +403,15 @@ it("says a command runs by the clock from its start, never by what it runs", asy
   const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 60_000 }));
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: 1 }], before: null, running: { kind: "command", since_ms: Date.now() - 42_000 } });
-    const line = container.querySelector<HTMLElement>('[data-phone-activity="Running a command"]')!;
-    expect(line.textContent).toMatch(/Running a command·0:42/);
-    // A command ended with no new word: the line goes back to thinking.
+    const line = container.querySelector<HTMLElement>('[data-working-line="other"]')!;
+    expect(line.textContent).toMatch(/Running a command·42s/);
+    // A command ended with no new word: the line goes back to what the turn does after the agent's last word.
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: null });
-    expect(container.querySelector('[data-phone-activity="Running a command"]')).toBeNull();
-    expect(container.querySelector('[data-phone-activity="Thinking"]')).not.toBeNull();
+    expect(container.querySelector('[data-working-line="other"]')).toBeNull();
+    expect(container.querySelector('[data-working-line="answering"]')).not.toBeNull();
     // Past the calls the computer kept, it cannot say what runs, and the foot claims neither.
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "unknown", since_ms: null } });
-    expect(container.querySelector("[data-phone-activity]")).toBeNull();
+    expect(container.querySelector("[data-working-line]")).toBeNull();
   } finally {
     await unmount();
   }
