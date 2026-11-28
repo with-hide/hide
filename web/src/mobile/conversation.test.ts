@@ -112,6 +112,16 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     expect(phoneLines(value, [codex]).keys.get("m115-rows")).toEqual({ device_id: "local", pane_id: "w1:p3" });
   });
 
+  it("matches an answer a later page named to its question by the Mac's key, never to one that reads alike", () => {
+    // As the Mac sends them: two questions whose words read alike once cut, each with its own key.
+    const alike = `${"어느 쪽".repeat(125)}…`;
+    const value = conversation([
+      at({ sessionUpdate: "tool_call", toolCallId: "q1", title: "", kind: "other", status: "pending", _meta: { hide: { question: [{ text: alike, choices: ["A"], id: token("k1") }, { text: alike, choices: ["B"], id: token("k2") }] } } }),
+      at({ sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answered: [{ id: token("k2"), answer: "B" }] } } }),
+    ]);
+    expect(shape(rowsOf(value))).toEqual([`question:${alike}=?|${alike}=B`]);
+  });
+
   it("draws a Mac before the thread as words alone: the operator's bubble, the agent's words, no gray line", () => {
     const rows = rowsOf(conversation([], { messages: [{ id: 1, who: "you", text: "재 줘", truncated: false, at_ms: 0 }, { id: 2, who: "agent", text: "248 MB예요.", truncated: false, at_ms: 0 }] }));
     expect(shape(rows)).toEqual(["user:재 줘", "text:248 MB예요."]);
