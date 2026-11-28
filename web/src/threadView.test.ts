@@ -103,7 +103,8 @@ describe("a thread's screen", () => {
     const drawn = Object.fromEntries(screen.lines.map((line) => [line.id, line.kind === "hide" ? line.part : line.kind]));
     expect(screen.lines[0]).toMatchObject({ kind: "user", origin: "letter", peer: { name: "리드", mark: "turn", agent_kind: "codex", pane_id: "w1:p1" } });
     expect(drawn).toMatchObject({
-      a: { kind: "letter", direction: "sent", peer: { name: "리뷰어", mark: "going", pane_id: "w1:p2" }, body: "봐줘" },
+      // A letter keeps its whole body, which its band opens to, and the kind it was sent as.
+      a: { kind: "letter", peer: { name: "리뷰어", mark: "going", pane_id: "w1:p2" }, body: "봐줘\n자세한 건 아래", letterKind: null },
       // agent-42 has no live session: its chip is the name it was given.
       b: { kind: "spawn", session: { name: "review", mark: null, pane_id: null } },
       // Only the last plan call draws the plan as it is now.
@@ -115,6 +116,18 @@ describe("a thread's screen", () => {
       // The View its answer named travels with the line, which is how the session's View is found (`outputNamed`).
       f: { kind: "view", output: { id: "shots/dark.png", kind: "image", label: "dark.png", thumb: null, seen: true, pr_state: null }, view_id: "v3" },
     });
+  });
+
+  it("draws a reply to the session its answer named, and to no one when the core found no answer", () => {
+    const replies: ThreadPage = {
+      record: "r1", start: 0,
+      updates: [call("r1", "hide letter reply letter-9 --intent m:a --body 고쳤어요"), call("r2", "hide letter reply letter-4 --intent m:b --body 봤어요")],
+      parts: { r1: { kind: "letter", to: "lead", body: "고쳤어요", letter_kind: "reply", reply_to: "letter-9" }, r2: { kind: "letter", to: null, body: "봤어요", letter_kind: "reply", reply_to: "letter-4" } },
+      sessions: { lead: { pane_id: "w1:p1", machine: "mac" } },
+    };
+    const drawn = Object.fromEntries(threadScreen(thread({ tail: replies }), null, {}, [row("w1:p1", "리드", "turn")]).lines.map((line) => [line.id, line.kind === "hide" ? line.part : line.kind]));
+    expect(drawn.r1).toMatchObject({ kind: "letter", letterKind: "reply", peer: { name: "리드", pane_id: "w1:p1" }, body: "고쳤어요" });
+    expect(drawn.r2).toMatchObject({ kind: "letter", letterKind: "reply", peer: null, body: "봤어요" });
   });
 
   it("is being read until the record answers, and says why when it cannot be read", () => {

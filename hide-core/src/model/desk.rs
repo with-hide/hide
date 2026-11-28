@@ -194,6 +194,15 @@ where
 /// `desk_lane_width_invalid`, as is zero.
 pub const DESK_LANE_WIDTH_MAX: u32 = 8192;
 
+/// The `session_cards` section: the sessions the open session conversation
+/// names, newest first and at most 32, as Desk's cards read from their
+/// sidebar rows, so a name in a tab's conversation opens the same card on a
+/// rest as one in Desk's, Desk on or off.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionCardsSnapshot {
+    pub cards: Vec<DeskJobSnapshot>,
+}
+
 /// The `desk_jobs` section: the sessions Desk started and the ones waiting
 /// in its queue, newest first (B20-B24, B36-B39).
 #[derive(Clone, Debug, PartialEq, Serialize)]

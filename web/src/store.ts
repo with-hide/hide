@@ -137,6 +137,7 @@ export type Frame = {
     desk?: import("./snapshot").DeskSection;
     desk_live?: import("./snapshot").DeskLive;
     desk_jobs?: import("./snapshot").DeskJobsSection;
+    session_cards?: import("./snapshot").SessionCardsSection;
     desk_mentions?: import("./snapshot").DeskMentions;
     desk_commands?: import("./snapshot").DeskCommands;
     access?: import("./snapshot").AccessSection;
@@ -231,6 +232,8 @@ type Store = {
   deskLive: import("./snapshot").DeskLive | null;
   /** Desk's cards (`desk_jobs`), `@` menu (`desk_mentions`) and `/` menu (`desk_commands`), each its own section. */
   deskJobs: import("./snapshot").DeskJobsSection | null;
+  /** The cards of the sessions the open session conversation names (`session_cards`), Desk on or off. */
+  sessionCards: import("./snapshot").SessionCardsSection | null;
   deskMentions: import("./snapshot").DeskMentions | null;
   deskCommands: import("./snapshot").DeskCommands | null;
   /** Settings › External tools (`access`): its own section, absent until the core sends it. */
@@ -441,6 +444,7 @@ export const useShellStore = create<Store>((set, get) => ({
   desk: null,
   deskLive: null,
   deskJobs: null,
+  sessionCards: null,
   deskMentions: null,
   deskCommands: null,
   access: null,
@@ -558,6 +562,7 @@ export const useShellStore = create<Store>((set, get) => ({
         desk: payload.desk ?? null,
         deskLive: payload.desk_live ?? null,
         deskJobs: payload.desk_jobs ?? null,
+        sessionCards: payload.session_cards ?? null,
         deskMentions: payload.desk_mentions ?? null,
         deskCommands: payload.desk_commands ?? null,
         access: payload.access ?? null,
@@ -576,7 +581,7 @@ export const useShellStore = create<Store>((set, get) => ({
       payload.memory !== undefined ||
       payload.suggestions !== undefined ||
       payload.desk !== undefined || payload.desk_live !== undefined ||
-      payload.desk_jobs !== undefined || payload.desk_mentions !== undefined || payload.desk_commands !== undefined || payload.access !== undefined || payload.automations !== undefined ||
+      payload.desk_jobs !== undefined || payload.session_cards !== undefined || payload.desk_mentions !== undefined || payload.desk_commands !== undefined || payload.access !== undefined || payload.automations !== undefined ||
       payload.link_panel !== undefined || payload.link_summaries !== undefined ||
       payload.session_record !== undefined || payload.session_work_search !== undefined ||
       payload.session_thread !== undefined || payload.session_thread_history !== undefined
@@ -590,6 +595,7 @@ export const useShellStore = create<Store>((set, get) => ({
         desk: payload.desk ? share(get().desk, payload.desk) : get().desk,
         deskLive: payload.desk_live ?? get().deskLive,
         deskJobs: payload.desk_jobs ? share(get().deskJobs, payload.desk_jobs) : get().deskJobs,
+        sessionCards: payload.session_cards ? share(get().sessionCards, payload.session_cards) : get().sessionCards,
         deskMentions: payload.desk_mentions ? share(get().deskMentions, payload.desk_mentions) : get().deskMentions,
         deskCommands: payload.desk_commands ? share(get().deskCommands, payload.desk_commands) : get().deskCommands,
         access: payload.access ? share(get().access, payload.access) : get().access,

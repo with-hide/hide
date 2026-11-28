@@ -19,6 +19,7 @@ pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+pub(super) mod thread_cards;
 pub(super) mod views;
 mod worker;
 

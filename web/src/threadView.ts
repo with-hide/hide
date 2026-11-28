@@ -3,7 +3,7 @@
 // `session_thread_history` and the page the session is still writing in
 // `session_thread`, each on its own revision; the screen draws them as one.
 
-import { threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
+import { letterKindOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
@@ -104,8 +104,9 @@ function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSess
       return { kind: "spawn", session: placed.mark === null && part.name ? { ...placed, name: part.name } : placed, target: `spawn:${placed.pane_id ?? named}` };
     }
     case "letter": {
-      const peer = found.session(part.to);
-      return { kind: "letter", direction: "sent", peer, body: (part.body ?? "").trim().split("\n", 1)[0] ?? "", target: `letter:${peer.pane_id ?? part.to}` };
+      // A reply's addressee is the one its answer named; one whose answer the record does not hold names no one.
+      const peer = part.to === null ? null : found.session(part.to);
+      return { kind: "letter", peer, body: (part.body ?? "").trim(), letterKind: letterKindOf(part.letter_kind), target: `letter:${peer?.pane_id ?? part.to ?? part.reply_to ?? ""}` };
     }
     case "view": {
       const output = viewOutput(part.view, part.target);

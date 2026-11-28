@@ -1766,6 +1766,9 @@ pub struct Runtime {
     turn_answer_work: turn_answer::TurnAnswerWork,
     /// The one session thread a screen has open (`runtime/session_thread.rs`).
     session_thread: session_thread::ThreadWork,
+    /// The pages the open conversation's session cards were read for
+    /// (`runtime/desk/thread_cards.rs`).
+    thread_cards: desk::thread_cards::ThreadCards,
     /// The operator's words held for each pane's agent until it rests, and
     /// their file (`runtime/input_queue.rs`, PRD desk-queue).
     input_queue: input_queue::InputQueueWork,
@@ -2714,6 +2717,7 @@ impl Runtime {
             links_work: links::LinksWork::default(),
             turn_answer_work: Default::default(),
             session_thread: session_thread::ThreadWork::default(),
+            thread_cards: desk::thread_cards::ThreadCards::default(),
             input_queue: input_queue::InputQueueWork::default(),
             backlog_work: backlog::BacklogWork::default(),
             issue_detail_work: issues::IssueDetailWork::default(),

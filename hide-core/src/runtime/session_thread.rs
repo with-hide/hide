@@ -32,8 +32,8 @@ use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
-    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, opened_view,
-    recorded_syntax, spawned_agent,
+    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, letter_addressee,
+    opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -1630,7 +1630,11 @@ impl ReadPage {
 /// spawn's new agent and a received letter's sender, each as written, found
 /// among the live registrations by id or name the way a letter's target is
 /// (`coordination::resolve_registered`), its pane named as its agent row is
-/// (`AgentRecord::pane_on`).
+/// (`AgentRecord::pane_on`). A sender read from the doorbell's line is named
+/// as the line showed it (its title, cut to `BELL_NAME_CHARS`), which no
+/// registration may answer to; it is found through the letter that line rang
+/// for (`Letter::bell_line`, its sender `Letter::from`) while the ledger
+/// keeps that letter.
 fn page_sessions(
     updates: &[Value],
     parts: &BTreeMap<String, HideCall>,
@@ -1638,25 +1642,62 @@ fn page_sessions(
     node: &str,
 ) -> BTreeMap<String, ThreadSession> {
     let called = parts.values().filter_map(|part| match part {
-        HideCall::Letter { to, .. } => Some(to.as_str()),
+        HideCall::Letter { to, .. } => to.as_deref(),
         HideCall::Spawn { name, agent_id, .. } => agent_id.as_deref().or(name.as_deref()),
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
-    let senders = updates
-        .iter()
-        .filter_map(|update| update["_meta"]["hide"]["from"].as_str());
-    called
-        .chain(senders)
+    let place = |record: &crate::coordination::AgentRecord| ThreadSession {
+        pane_id: record.pane_on(node),
+        machine: record.machine.clone(),
+    };
+    let mut sessions: BTreeMap<String, ThreadSession> = called
         .filter_map(|name| {
             let record = crate::coordination::registered_record(ledger, name)?;
-            Some((
-                name.to_owned(),
-                ThreadSession {
-                    pane_id: record.pane_on(node),
-                    machine: record.machine.clone(),
-                },
-            ))
+            Some((name.to_owned(), place(record)))
         })
+        .collect();
+    let mut rung: Option<BTreeMap<(&str, Option<&str>), &str>> = None;
+    for hide in updates.iter().map(|update| &update["_meta"]["hide"]) {
+        let Some(name) = hide["from"].as_str() else {
+            continue;
+        };
+        if sessions.contains_key(name) {
+            continue;
+        }
+        let record = crate::coordination::registered_record(ledger, name).or_else(|| {
+            let rung = rung.get_or_insert_with(|| rung_senders(ledger));
+            let from = rung.get(&(name, hide["summary"].as_str()))?;
+            crate::coordination::registered_record(ledger, from)
+        });
+        if let Some(record) = record {
+            sessions.insert(name.to_owned(), place(record));
+        }
+    }
+    sessions
+}
+
+/// Each bell line the ledger's letters were last rung with, by the sender
+/// and first line it showed, to the registration that sent the letter; a
+/// line shown for two senders names neither.
+fn rung_senders(ledger: &Ledger) -> BTreeMap<(&str, Option<&str>), &str> {
+    let mut rung: BTreeMap<(&str, Option<&str>), Option<&str>> = BTreeMap::new();
+    for letter in &ledger.letters {
+        let (Some(line), Some(from)) = (letter.bell_line.as_deref(), letter.from.as_deref()) else {
+            continue;
+        };
+        let Some(bell) = hide_session::bell_line(line) else {
+            continue;
+        };
+        rung.entry((bell.sender, bell.summary))
+            .and_modify(|known| {
+                if *known != Some(from) {
+                    *known = None;
+                }
+            })
+            .or_insert(Some(from));
+    }
+    rung.into_iter()
+        .filter_map(|(shown, from)| Some((shown, from?)))
         .collect()
 }
 
@@ -1669,8 +1710,9 @@ fn merged_parts(pages: &[Arc<ThreadPageSnapshot>]) -> BTreeMap<String, HideCall>
 }
 
 /// The Hide parts a page's shell calls made, by tool call id (B26): a
-/// `hide` command's call, and a spawn's call again once its output names
-/// the agent it made, which may be on a later page than the call.
+/// `hide` command's call, and a spawn's or a reply's call again once its
+/// output names the agent it made or answered, which may be on a later page
+/// than the call.
 fn page_parts(
     updates: &[Value],
     earlier: &BTreeMap<String, HideCall>,
@@ -1722,6 +1764,23 @@ fn page_parts(
                         target,
                         view_id: Some(view_id),
                     }),
+                    // A letter's answer says whom it went to: a reply names no
+                    // addressee, and a send may name a pane id or a name the
+                    // session list does not read.
+                    HideCall::Letter {
+                        to,
+                        body,
+                        letter_kind,
+                        reply_to,
+                    } => texts()
+                        .find_map(letter_addressee)
+                        .filter(|addressee| to.as_deref() != Some(addressee))
+                        .map(|addressee| HideCall::Letter {
+                            to: Some(addressee),
+                            body,
+                            letter_kind,
+                            reply_to,
+                        }),
                     _ => None,
                 };
                 if let Some(answered) = answered {
@@ -2061,8 +2120,10 @@ mod tests {
         assert_eq!(
             kept.pages[0].parts.get("call-1"),
             Some(&HideCall::Letter {
-                to: "agent-7".to_owned(),
+                to: Some("agent-7".to_owned()),
                 body: Some("hi".to_owned()),
+                letter_kind: None,
+                reply_to: None,
             })
         );
 
@@ -3434,6 +3495,77 @@ mod tests {
         );
     }
 
+    /// A doorbell's line names its sender by the title it showed, cut to the
+    /// line's length, which no registration answers to: the sender is the
+    /// one the letter that line rang for was sent by, and a line two
+    /// senders' letters were rung with names neither.
+    #[test]
+    fn a_received_letter_whose_bell_cut_the_senders_title_is_placed_by_the_letter_it_rang_for() {
+        let record = |id: &str, name: &str, pane: &str| -> crate::coordination::AgentRecord {
+            serde_json::from_value(json!({
+                "id": id, "name": name, "machine": "mac", "host_scope": "scope",
+                "native_machine": "mac", "session": format!("{id}-session"), "instance": pane,
+                "terminal_id": null, "pane": pane, "parent": null, "project": null,
+                "actor": {"pane_id": pane, "name": name, "kind": "codex", "device_id": "mac",
+                    "session": format!("{id}-session")},
+                "ended": false
+            }))
+            .unwrap()
+        };
+        let letter = |id: u64, from: &str, line: &str| -> crate::delivery::ledger::Letter {
+            let actor = json!({"pane_id": "w1:p1", "name": "lead", "kind": "claude",
+                "device_id": "mac", "session": "s"});
+            let mut letter: crate::delivery::ledger::Letter = serde_json::from_value(json!({
+                "id": format!("letter-{id}"), "intent": format!("intent-{id}"),
+                "sender": actor, "recipient": actor, "kind": "reply", "body": "b",
+                "state": "delivered", "waiting_answer": false, "reply_to": null,
+                "created_at_unix_ms": id, "finished_at_unix_ms": null,
+                "bell_errors": 0, "bell_sent": true
+            }))
+            .unwrap();
+            letter.from = Some(from.into());
+            letter.bell_line = Some(line.into());
+            letter
+        };
+        let cut = "Reply to letters via hide lette…";
+        let ledger = Ledger {
+            agents: vec![
+                record("agent-5", "m115-rows-review", "w1:p5"),
+                record("agent-6", "other", "w1:p6"),
+            ],
+            letters: vec![
+                letter(1, "agent-5", &format!("🦉 {cut} 답장: 고쳤어요")),
+                letter(
+                    2,
+                    "agent-5",
+                    &format!("🦉 {cut} 답장: 고쳤어요 · hide inbox"),
+                ),
+                letter(3, "agent-5", &format!("🦉 {cut} 보고: 같은 줄")),
+                letter(4, "agent-6", &format!("🦉 {cut} 보고: 같은 줄")),
+            ],
+            ..Default::default()
+        };
+        let received = |summary: &str| {
+            json!({"sessionUpdate": "user_message_chunk",
+                "content": {"type": "text", "text": "🦉"},
+                "_meta": {"hide": {"origin": "letter", "from": cut, "kind": "reply", "summary": summary}}})
+        };
+        let place = ThreadSession {
+            pane_id: "w1:p5".into(),
+            machine: "mac".into(),
+        };
+        let updates = [received("고쳤어요")];
+        assert_eq!(
+            page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
+            BTreeMap::from([(cut.to_owned(), place)])
+        );
+        let updates = [received("같은 줄")];
+        assert_eq!(
+            page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
+            BTreeMap::new()
+        );
+    }
+
     /// A command is read in the shell the session's machine marked on it:
     /// PowerShell's `&` calls the bundled `hide` and `\` separates names,
     /// where a POSIX shell's `&` backgrounds and `\` escapes; an unmarked
@@ -3508,6 +3640,59 @@ mod tests {
                 intent: Some("m:review".to_owned()),
                 agent_id: Some("agent-42".to_owned()),
             })
+        );
+    }
+
+    /// A letter's part takes its addressee from the answer its call printed
+    /// (a real one, from a Codex CLI session's record; a send prints the same
+    /// letter): a reply, which names only the letter it answers, and a send
+    /// to a pane id, which the session list does not read. A refused letter
+    /// keeps what its command named.
+    #[test]
+    fn a_letters_part_takes_its_addressee_from_the_answer_it_printed() {
+        let call = |id: &str, title: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title});
+        let answer = |id: &str, text: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+        };
+        let letter = |to: Option<&str>, kind: &str, reply_to: Option<&str>| HideCall::Letter {
+            to: to.map(str::to_owned),
+            body: Some("notes.md 첫 줄은 정확해요.".to_owned()),
+            letter_kind: Some(kind.to_owned()),
+            reply_to: reply_to.map(str::to_owned),
+        };
+        let printed = include_str!("../../tests/fixtures/letter-reply-answer.txt");
+        let refused = "{\"ok\":false,\"reason\":\"letter_not_found\"}";
+        let reply = "hide letter reply letter-7 --intent m:a --body 'notes.md 첫 줄은 정확해요.'";
+        let send = "hide letter send h2:p3 --kind request --intent m:b --body 'notes.md 첫 줄은 정확해요.'";
+        let parts = page_parts(
+            &[
+                call("a", reply),
+                answer("a", printed),
+                call("b", reply),
+                answer("b", refused),
+                call("c", send),
+                answer("c", printed),
+                call("d", send),
+                answer("d", refused),
+            ],
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            parts.get("a"),
+            Some(&letter(Some("agent-1"), "reply", Some("letter-7")))
+        );
+        assert_eq!(
+            parts.get("b"),
+            Some(&letter(None, "reply", Some("letter-7")))
+        );
+        assert_eq!(
+            parts.get("c"),
+            Some(&letter(Some("agent-1"), "request", None))
+        );
+        assert_eq!(
+            parts.get("d"),
+            Some(&letter(Some("h2:p3"), "request", None))
         );
     }
 

@@ -1,0 +1,196 @@
+import { describe, expect, it } from "vitest";
+import { threadLines, type AcpSessionUpdate, type DeskSessionRef, type ThreadHidePart } from "../../desk";
+import { conversationPhase, conversationRows, conversationTurns, runCounts, type ConversationRow } from "./rows";
+
+const say = (kind: "user_message_chunk" | "agent_message_chunk", words: string, id = words): AcpSessionUpdate => ({ sessionUpdate: kind, messageId: id, content: { type: "text", text: words } });
+const run = (id: string, command: string, status: "completed" | "failed" | "in_progress" = "completed"): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status, rawInput: { command } });
+const read = (id: string, path: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: `Read ${path}`, kind: "read", status: "completed", locations: [{ path }] });
+const edit = (id: string, path: string, newText: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: `Write ${path}`, kind: "edit", status: "completed", content: [{ type: "diff", path, newText }] });
+const peer: DeskSessionRef = { name: "m110-mini-journey", mark: "going", agent_kind: "claude", pane_id: "w1:p2" };
+
+/** What the rows draw, as a reader names them: the words, the gray lines' counts, the bands and the foot. */
+function shape(rows: readonly ConversationRow[]): string[] {
+  return rows.map((row) => {
+    switch (row.kind) {
+      case "user":
+        return `user:${row.line.text}`;
+      case "text":
+        return `text:${row.line.text}`;
+      case "run":
+        return `run:${row.run.lines.map((line) => line.id).join(",")}${row.open ? ":open" : ""}`;
+      case "work":
+        return `  ${row.line.id}`;
+      case "letter":
+        return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "question":
+        return `question:${row.line.questions.map((question) => `${question.text}=${question.answer ?? "?"}`).join("|")}`;
+      case "foot":
+        return `foot:${row.live?.id ?? "-"}`;
+      default:
+        return row.kind;
+    }
+  });
+}
+
+const rowsOf = (updates: AcpSessionUpdate[], parts: Record<string, ThreadHidePart> = {}, options: Partial<Parameters<typeof conversationRows>[1]> = {}) =>
+  conversationRows(conversationTurns(threadLines(updates, parts)), { working: false, open: new Set(), handed: false, foot: false, ...options });
+
+describe("a conversation's rows (mockup v3 section 2)", () => {
+  it("shows every piece of the agent's words and folds only the tools between them, one gray line per run", () => {
+    const rows = rowsOf([
+      say("user_message_chunk", "교육 자료 계획 세워 줘"),
+      say("agent_message_chunk", "repl로 Drive를 읽을게요."),
+      run("c1", "aside repl a", "failed"),
+      read("r1", "presentation/AGENTS.md"),
+      say("agent_message_chunk", "입문반 파일을 찾았어요."),
+      run("c2", "aside repl b"),
+      run("c3", "aside repl c"),
+      say("agent_message_chunk", "구성안 초안을 썼어요."),
+    ]);
+    expect(shape(rows)).toEqual(["user:교육 자료 계획 세워 줘", "text:repl로 Drive를 읽을게요.", "run:c1,r1", "text:입문반 파일을 찾았어요.", "run:c2,c3", "text:구성안 초안을 썼어요."]);
+  });
+
+  it("keeps a turn's summary in view when the turn ended by asking its own question, and the question with its answer", () => {
+    const rows = rowsOf([
+      say("user_message_chunk", "계획 세워 줘"),
+      run("c1", "ls"),
+      say("agent_message_chunk", "구성안 초안을 쓰고 열었어요. 먼저 정할 게 하나 있어요."),
+      { sessionUpdate: "tool_call", toolCallId: "q1", title: "AskUserQuestion", kind: "other", status: "pending", _meta: { hide: { question: [{ text: "어느 폴더에 둘까요?", choices: ["새 폴더", "기존 폴더"] }] } } },
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["새 폴더"] } } },
+    ]);
+    expect(shape(rows)).toEqual(["user:계획 세워 줘", "run:c1", "text:구성안 초안을 쓰고 열었어요. 먼저 정할 게 하나 있어요.", "question:어느 폴더에 둘까요?=새 폴더"]);
+  });
+
+  it("opens a run's lines in place under its gray line, never above it", () => {
+    const updates = [say("agent_message_chunk", "볼게요"), run("c1", "ls"), run("c2", "pwd"), say("agent_message_chunk", "끝")];
+    const folded = rowsOf(updates);
+    const key = folded.find((row) => row.kind === "run")!.key;
+    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))).toEqual(["text:볼게요", "run:c1,c2:open", "  c1", "  c2", "text:끝"]);
+  });
+});
+
+describe("a running turn (mockup v3 section 1)", () => {
+  const updates = [say("user_message_chunk", "찾아 줘"), say("agent_message_chunk", "상위 폴더로 들어가 볼게요."), run("c1", "ls"), run("c2", "cat a"), run("c3", "aside repl x", "in_progress")];
+
+  it("keeps the finished calls in the gray line and moves the call still running under the owl, once", () => {
+    expect(shape(rowsOf(updates, {}, { working: true, foot: true }))).toEqual(["user:찾아 줘", "text:상위 폴더로 들어가 볼게요.", "run:c1,c2", "foot:c3"]);
+  });
+
+  it("draws no gray line while the only call of the run still runs, and no live line once the session rests", () => {
+    expect(shape(rowsOf([say("agent_message_chunk", "볼게요"), run("c1", "ls", "in_progress")], {}, { working: true, foot: true }))).toEqual(["text:볼게요", "foot:c1"]);
+    expect(shape(rowsOf(updates, {}, { working: false, foot: true }))).toEqual(["user:찾아 줘", "text:상위 폴더로 들어가 볼게요.", "run:c1,c2,c3", "foot:-"]);
+  });
+
+  it("says what the session does now from its newest line", () => {
+    const phase = (more: AcpSessionUpdate[]) => conversationPhase(conversationTurns(threadLines([say("user_message_chunk", "해 줘"), ...more])).at(-1));
+    expect(phase([])).toBe("thinking");
+    expect(phase([read("r", "a.ts")])).toBe("files");
+    expect(phase([edit("e", "a.ts", "x")])).toBe("editing");
+    expect(phase([run("c", "ls", "in_progress")])).toBe("other");
+    expect(phase([run("c", "ls"), say("agent_message_chunk", "다 했어요")])).toBe("answering");
+  });
+});
+
+describe("letters (mockup v3 section 5)", () => {
+  it("draws every letter as its own band, sent and received alike, with its kind and first line", () => {
+    const sent = (body: string): ThreadHidePart => ({ kind: "letter", peer, body, letterKind: "request", target: `letter:${peer.pane_id}` });
+    const rows = rowsOf(
+      [
+        say("agent_message_chunk", "한 곳만 더 막으라고 할게요."),
+        run("l1", "hide letter send m110 --kind request"),
+        run("l2", "hide letter send m110 --kind request"),
+        run("c1", "ls"),
+        { sessionUpdate: "user_message_chunk", messageId: "b", content: { type: "text", text: "🦉 m110-mini-journey 답장: 1) 지웠어요 · hide inbox" }, _meta: { hide: { origin: "letter", from: "m110-mini-journey", kind: "reply", summary: "1) 지웠어요" } } },
+        say("agent_message_chunk", "확인했어요."),
+      ],
+      { l1: sent("실행 부분 맨 앞에서도 확인해 주세요.\n둘째 줄"), l2: sent("하나 더요") },
+    );
+    expect(shape(rows)).toEqual(["text:한 곳만 더 막으라고 할게요.", "letter:sent:request:실행 부분 맨 앞에서도 확인해 주세요.", "letter:sent:request:하나 더요", "run:c1", "letter:received:reply:1) 지웠어요", "text:확인했어요."]);
+    const band = rows.find((row) => row.kind === "letter" && row.letter.direction === "sent")!;
+    expect(band.kind === "letter" && band.letter.text).toBe("실행 부분 맨 앞에서도 확인해 주세요.\n둘째 줄");
+  });
+
+  it("opens a letter in place by its key", () => {
+    const updates: AcpSessionUpdate[] = [{ sessionUpdate: "user_message_chunk", messageId: "b", content: { type: "text", text: "끝났어요\n자세히는" }, _meta: { hide: { origin: "letter", from: "lead", kind: "report" } } }];
+    const key = rowsOf(updates)[0]!.key;
+    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))).toEqual(["letter:received:report:끝났어요:open"]);
+  });
+});
+
+describe("a run's counts by kind (mockup v3 section 4)", () => {
+  it("counts commands, failures, files read and changed each once, with the lines changed", () => {
+    const lines = threadLines([run("c1", "ls"), run("c2", "x", "failed"), read("r1", "a.md"), read("r2", "a.md"), edit("e1", "plan.md", "a\nb\nc"), edit("e2", "plan.md", "a\nb\nc\nd"), { sessionUpdate: "tool_call", toolCallId: "s", title: "grep x", kind: "search", status: "completed" }]);
+    expect(runCounts(lines)).toEqual({ commands: 2, failed: 1, read: 1, searched: 1, fetched: 0, edited: 1, added: 7, removed: 0, other: 0, thoughts: 0 });
+  });
+});
+
+describe("rows that keep their place", () => {
+  // Before, a run's and a sent letter's key began with the turn's, which moved to the user message when the page before
+  // was read, so an opened gray line or letter folded again and lost its scroll anchor; now each is keyed by its own
+  // first line's place in its record.
+  it("keeps an opened run and an opened sent letter open when the page holding their turn's message is read", () => {
+    const letter: ThreadHidePart = { kind: "letter", peer, body: "노트 봐 줘", letterKind: "request", target: `letter:${peer.pane_id}` };
+    const older: AcpSessionUpdate[] = [say("user_message_chunk", "노트 정리해 줘")];
+    const tail: AcpSessionUpdate[] = [say("agent_message_chunk", "읽을게요."), run("c1", "ls"), { sessionUpdate: "tool_call", toolCallId: "l1", title: "hide letter send", kind: "execute", status: "completed", rawInput: { command: "hide letter send w1:p2" } }];
+    const parts = { l1: letter };
+    const rows = (updates: AcpSessionUpdate[], ids: string[], open: Set<string>) =>
+      conversationRows(conversationTurns(threadLines(updates, parts, undefined, ids)), { working: false, open, handed: false, foot: false });
+    const tailIds = tail.map((_, at) => `r1@100:${at}`);
+    const first = rows(tail, tailIds, new Set());
+    const keys = first.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key);
+    expect(keys).toHaveLength(2);
+    const joined = rows([...older, ...tail], [...older.map((_, at) => `r1@0:${at}`), ...tailIds], new Set(keys));
+    expect(shape(joined)).toEqual(["user:노트 정리해 줘", "text:읽을게요.", "run:c1:open", "  c1", "letter:sent:request:노트 봐 줘:open"]);
+    expect(joined.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key)).toEqual(keys);
+  });
+
+  // A run the visible page starts with grows at its start when the page before ends with a call: its key moves to that
+  // call's, but it stays open by the key it was opened with, and answers to it so a reading place held there follows.
+  it("keeps a run open, and known by its old key, when the page before adds calls at its start", () => {
+    const rows = (updates: AcpSessionUpdate[], ids: string[], open: Set<string>) =>
+      conversationRows(conversationTurns(threadLines(updates, {}, undefined, ids)), { working: false, open, handed: false, foot: false });
+    const older: AcpSessionUpdate[] = [say("user_message_chunk", "고쳐 줘"), run("a", "rg old")];
+    const tail: AcpSessionUpdate[] = [run("b", "pnpm test"), say("agent_message_chunk", "고쳤어요.")];
+    const tailIds = tail.map((_, at) => `r1@100:${at}`);
+    const before = rows(tail, tailIds, new Set()).find((row) => row.kind === "run")!;
+    const joined = rows([...older, ...tail], [...older.map((_, at) => `r1@0:${at}`), ...tailIds], new Set([before.key]));
+    expect(shape(joined)).toEqual(["user:고쳐 줘", "run:a,b:open", "  a", "  b", "text:고쳤어요."]);
+    const run_ = joined.find((row) => row.kind === "run")!;
+    expect(run_.key).not.toBe(before.key);
+    expect(run_.aliases).toContain(before.key);
+  });
+
+  // Before, the live call was looked for only as the last call of the turn's last item, so a call still running after
+  // a later call ended, or under the words written since, hid in its folded run with the owl over nothing.
+  it("lifts the newest running call out of its run wherever it stands in the running turn", () => {
+    const working = { working: true, foot: true };
+    const parallel = rowsOf([say("user_message_chunk", "둘 다 돌려 줘"), run("a", "pnpm test", "in_progress"), run("b", "pnpm lint")], {}, working);
+    expect(shape(parallel)).toEqual(["user:둘 다 돌려 줘", "run:b", "foot:a"]);
+    const wordsAfter = rowsOf([say("user_message_chunk", "테스트 돌려 줘"), run("a", "pnpm test", "in_progress"), say("agent_message_chunk", "도는 동안 문서를 볼게요.")], {}, working);
+    expect(shape(wordsAfter)).toEqual(["user:테스트 돌려 줘", "text:도는 동안 문서를 볼게요.", "foot:a"]);
+  });
+});
+
+describe("answers on a later page", () => {
+  // Before, a question call that ended one page lost the answers its next page held, and read as unanswered once the
+  // pages were joined; now the later page's answers come keyed and are laid on the questions the call asked.
+  it("lays answers a later page keyed by id, words or place on the questions, and keeps each earlier answer", () => {
+    const asked: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "q1", title: "ask", kind: "other", status: "pending", _meta: { hide: { question: [
+      { text: "같은 말", choices: ["a"], id: "k1" },
+      { text: "같은 말", choices: ["a"], id: "k2" },
+      { text: "어느 폴더?", choices: ["새", "기존"] },
+      { text: "몇 개?", choices: ["1", "2"] },
+    ] } } };
+    const later: AcpSessionUpdate[] = [
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answered: [{ id: "k2", answer: "둘째" }, { text: "어느 폴더?", answer: "새" }] } } },
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ index: 3, answer: "2" }] } } },
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ id: "nobody", answer: "x" }] } } },
+    ];
+    const rows = rowsOf([say("user_message_chunk", "물어봐"), asked, ...later, { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ only: true, answer: "전부" }] } } }]);
+    // "The one answer" (Grok's) names no question, so a call that asked several takes nothing from it.
+    expect(shape(rows)).toEqual(["user:물어봐", "question:같은 말=?|같은 말=둘째|어느 폴더?=새|몇 개?=2"]);
+    const one: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "g1", title: "ask_user_question", kind: "other", status: "pending", _meta: { hide: { question: [{ text: "배포 대상을 골라주세요", choices: ["미리보기", "운영"] }] } } };
+    const grok = rowsOf([say("user_message_chunk", "배포해 줘"), one, { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed", _meta: { hide: { answered: [{ only: true, answer: "미리보기" }] } } }]);
+    expect(shape(grok)).toEqual(["user:배포해 줘", "question:배포 대상을 골라주세요=미리보기"]);
+  });
+});
