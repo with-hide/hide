@@ -123,3 +123,34 @@ describe("a run's counts by kind (mockup v3 section 4)", () => {
     expect(runCounts(lines)).toEqual({ commands: 2, failed: 1, read: 1, searched: 1, fetched: 0, edited: 1, added: 7, removed: 0, other: 0, thoughts: 0 });
   });
 });
+
+describe("rows that keep their place", () => {
+  // Before, a run's and a sent letter's key began with the turn's, which moved to the user message when the page before
+  // was read, so an opened gray line or letter folded again and lost its scroll anchor; now each is keyed by its own
+  // first line's place in its record.
+  it("keeps an opened run and an opened sent letter open when the page holding their turn's message is read", () => {
+    const letter: ThreadHidePart = { kind: "letter", peer, body: "노트 봐 줘", letterKind: "request", target: `letter:${peer.pane_id}` };
+    const older: AcpSessionUpdate[] = [say("user_message_chunk", "노트 정리해 줘")];
+    const tail: AcpSessionUpdate[] = [say("agent_message_chunk", "읽을게요."), run("c1", "ls"), { sessionUpdate: "tool_call", toolCallId: "l1", title: "hide letter send", kind: "execute", status: "completed", rawInput: { command: "hide letter send w1:p2" } }];
+    const parts = { l1: letter };
+    const rows = (updates: AcpSessionUpdate[], ids: string[], open: Set<string>) =>
+      conversationRows(conversationTurns(threadLines(updates, parts, undefined, ids)), { working: false, open, handed: false, foot: false });
+    const tailIds = tail.map((_, at) => `r1@100:${at}`);
+    const first = rows(tail, tailIds, new Set());
+    const keys = first.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key);
+    expect(keys).toHaveLength(2);
+    const joined = rows([...older, ...tail], [...older.map((_, at) => `r1@0:${at}`), ...tailIds], new Set(keys));
+    expect(shape(joined)).toEqual(["user:노트 정리해 줘", "text:읽을게요.", "run:c1:open", "  c1", "letter:sent:request:노트 봐 줘:open"]);
+    expect(joined.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key)).toEqual(keys);
+  });
+
+  // Before, the live call was looked for only as the last call of the turn's last item, so a call still running after
+  // a later call ended, or under the words written since, hid in its folded run with the owl over nothing.
+  it("lifts the newest running call out of its run wherever it stands in the running turn", () => {
+    const working = { working: true, foot: true };
+    const parallel = rowsOf([say("user_message_chunk", "둘 다 돌려 줘"), run("a", "pnpm test", "in_progress"), run("b", "pnpm lint")], {}, working);
+    expect(shape(parallel)).toEqual(["user:둘 다 돌려 줘", "run:b", "foot:a"]);
+    const wordsAfter = rowsOf([say("user_message_chunk", "테스트 돌려 줘"), run("a", "pnpm test", "in_progress"), say("agent_message_chunk", "도는 동안 문서를 볼게요.")], {}, working);
+    expect(shape(wordsAfter)).toEqual(["user:테스트 돌려 줘", "text:도는 동안 문서를 볼게요.", "foot:a"]);
+  });
+});

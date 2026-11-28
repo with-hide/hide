@@ -383,7 +383,6 @@ export type ThreadHidePart = (
   | { kind: "letter"; peer: DeskSessionRef | null; body: string; letterKind: LetterKind | null }
   | { kind: "view"; output: DeskOutput; view_id: string | null }
   | { kind: "mission"; mission: DeskMission }
-  | { kind: "pr"; number: number; state: PrState }
 ) & {
   /**
    * Where the part leads, by what names it in Hide rather than how it is
@@ -406,11 +405,12 @@ export type ThreadLine =
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
   | { kind: "thought"; id: string; message: string | null; text: string }
   /**
-   * `startedAtMs` is when the session made the call, when its record says;
+   * `at` is the call's lasting place in its record, as a message line's `id` is (a call id alone repeats in a record
+   * replaced at the same path); `startedAtMs` is when the session made the call, when its record says;
    * `subject` is what it worked on, read from its input or its first place
    * (a search's term, a file's path), whatever the agent's title says.
    */
-  | { kind: "tool"; id: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`, OpenCode's
@@ -418,8 +418,8 @@ export type ThreadLine =
    * choices and, once the operator answered, the answer; `status` is the call's.
    */
   | { kind: "question"; id: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }
-  /** `command` is what the session typed, when the call carries it. */
-  | { kind: "hide"; id: string; part: ThreadHidePart; command: string | null };
+  /** `command` is what the session typed, when the call carries it; `at` is the call's lasting place, as a tool line's. */
+  | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -542,7 +542,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         const part = parts[update.toolCallId];
         if (part) {
           // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).
-          lines.push({ kind: "hide", id: update.toolCallId, part, command: commandOf(update.rawInput) ?? (update.title || null) });
+          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) ?? (update.title || null) });
           return;
         }
         const asked = update._meta?.hide?.question;
@@ -553,7 +553,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           lines.push(line);
           return;
         }
-        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null };
+        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null };
         fold(line, update);
         calls.set(update.toolCallId, line);
         lines.push(line);
