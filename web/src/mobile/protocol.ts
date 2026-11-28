@@ -446,6 +446,8 @@ export type ServerFrame =
       messages?: ConversationMessage[];
       /** The thread's updates, from a computer that sends the thread to a phone that asked for it; absent from one before it, which sends `messages`. */
       updates?: PhoneThreadUpdate[];
+      /** On an append, the first id of the updates the computer read again otherwise: those from it on are replaced by `updates`. */
+      drop_from?: number | null;
       /** The Hide parts of those updates' calls, by tool call id, and where the sessions they name run, as the desktop's thread page carries them. */
       parts?: Record<string, ThreadPart>;
       sessions?: Record<string, ThreadSession>;
@@ -870,7 +872,7 @@ export function messageCount(conversation: Pick<Conversation, "messages" | "upda
 /** What a detail holds after one conversation frame: a fresh page, appended messages, or an older page. */
 export function mergeConversation(
   current: Conversation | null,
-  frame: { mode?: "reset" | "append" | "older"; messages?: ConversationMessage[]; updates?: PhoneThreadUpdate[]; parts?: Record<string, ThreadPart>; sessions?: Record<string, ThreadSession>; before?: number | null },
+  frame: { mode?: "reset" | "append" | "older"; messages?: ConversationMessage[]; updates?: PhoneThreadUpdate[]; drop_from?: number | null; parts?: Record<string, ThreadPart>; sessions?: Record<string, ThreadSession>; before?: number | null },
 ): Conversation {
   const messages = frame.messages ?? [];
   const updates = frame.updates ?? [];
@@ -887,9 +889,12 @@ export function mergeConversation(
       before: frame.before ?? null,
     };
   }
+  // The computer read its live page again and part of it came out otherwise: what it sent from there on goes first.
+  const dropFrom = frame.drop_from;
+  const held = typeof dropFrom === "number" ? current.updates.filter((item) => item.id < dropFrom) : current.updates;
   const next: Conversation = {
     messages: [...current.messages, ...messages.filter((item) => item.id > (current.messages.at(-1)?.id ?? -1))],
-    updates: [...current.updates, ...updates.filter((item) => item.id > (current.updates.at(-1)?.id ?? -1))],
+    updates: [...held, ...updates.filter((item) => item.id > (held.at(-1)?.id ?? -1))],
     parts: { ...current.parts, ...parts },
     sessions: { ...current.sessions, ...sessions },
     before: current.before,

@@ -771,7 +771,7 @@ async fn conversation_step(
         let held = transcript.filter(|open| open.source() == &source && open.form() == form);
         if let Some(mut open) = held {
             match open.poll() {
-                Ok(Tail::Entries(page)) if page.entries.is_empty() => return (Some(open), calls, None),
+                Ok(Tail::Entries(page)) if page.entries.is_empty() && page.drop_from.is_none() => return (Some(open), calls, None),
                 Ok(Tail::Entries(page)) => {
                     let sessions = sessions_of(&reader, &page, form);
                     return (Some(open), calls, Some((page, sessions, "append")));

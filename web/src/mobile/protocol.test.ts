@@ -174,6 +174,13 @@ describe("mergeConversation", () => {
     expect(messageCount(appended)).toBe(3);
   });
 
+  it("replaces the part of the live page the computer read otherwise, from the id it names", () => {
+    const held = mergeConversation(null, { mode: "reset", updates: [words(10), call(11), words(12)], parts: {}, sessions: {}, before: null });
+    const next = mergeConversation(held, { mode: "append", drop_from: 11, updates: [call(13), words(14)] });
+    expect(ids(next.updates)).toEqual([10, 13, 14]);
+    expect(ids(mergeConversation(next, { mode: "append", updates: [words(15)] }).updates)).toEqual([10, 13, 14, 15]);
+  });
+
   it("drops the oldest past the cap and keeps the page before them readable", () => {
     const full = { messages: Array.from({ length: MAX_MESSAGES }, (_, index) => message(index + 1)), ...empty, before: null };
     const next = mergeConversation(full, { mode: "append", messages: [message(MAX_MESSAGES + 1)] });

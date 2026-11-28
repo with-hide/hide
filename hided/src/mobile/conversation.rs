@@ -87,6 +87,10 @@ pub struct Page {
     pub before: Option<u64>,
     /// The Hide parts of the entries' calls, by tool call id.
     pub parts: BTreeMap<String, HideCall>,
+    /// On an append, the id of the first entry the phone holds that the live
+    /// page read otherwise this time: the phone drops it and every later one
+    /// before taking `entries` (`Form::Thread` only).
+    pub drop_from: Option<u64>,
 }
 
 /// Which session a pane's agent writes, as the engine reports it.
@@ -218,14 +222,31 @@ pub struct Transcript {
     source: Source,
     reader: Reader,
     form: Form,
-    /// Where what the phone holds ends.
+    /// Where what the phone holds ends (`Form::Messages`, which reads on
+    /// from there).
     end: ThreadCursor,
+    /// The live page (`Form::Thread`), read again from its start on every
+    /// poll as the desktop's live page is, so a record that changes how an
+    /// earlier one of the page reads (an answer to the page's question, a
+    /// result paired at its turn's end) reaches the phone.
+    live: Live,
     /// The id the next appended entry takes.
     next_id: u64,
     /// The newest message the phone was sent as words (`Form::Messages`),
     /// which an appended record may continue.
     newest: Option<MessageKey>,
     older: Arc<Mutex<Older>>,
+}
+
+/// Where the live page starts and what the phone was sent of it.
+#[derive(Debug)]
+struct Live {
+    start: ThreadCursor,
+    /// The updates at the page's start that wait for the phone's pull
+    /// rather than being sent with it.
+    held: usize,
+    /// What the phone holds of the rest, in order.
+    sent: Vec<Entry>,
 }
 
 /// Which message an update belongs to, as `threadLines` joins chunks.
@@ -294,8 +315,10 @@ impl Transcript {
         };
         let newest = reader.read(ThreadRead::Newest)?;
         let end = newest.end.clone();
+        let read = updates_of(&newest);
+        let (live_start, newest_len) = (newest.start.clone(), read.len());
         let older = Arc::new(Mutex::new(Older {
-            held: updates_of(&newest),
+            held: read,
             before: newest.before.clone(),
             next_id: FIRST_ID - 1,
             oldest: None,
@@ -305,12 +328,22 @@ impl Transcript {
             reader,
             form,
             end,
+            live: Live {
+                start: live_start,
+                held: 0,
+                sent: Vec::new(),
+            },
             next_id: FIRST_ID,
             newest: None,
             older,
         };
         let page = open.pager().page(None)?;
         open.newest = page.entries.iter().rev().find_map(|entry| message_key(&entry.update));
+        // The live page is the newest thread page; a short one's first page
+        // also took updates of the pages before it, which are not live.
+        let sent = page.entries.len().min(newest_len);
+        open.live.held = newest_len - sent;
+        open.live.sent = page.entries[page.entries.len() - sent..].to_vec();
         Ok((open, page))
     }
 
@@ -331,8 +364,78 @@ impl Transcript {
         }
     }
 
-    /// The updates appended since the last read.
+    /// What changed since the last read.
     pub fn poll(&mut self) -> Result<Tail, ReadError> {
+        match self.form {
+            Form::Messages => self.poll_on(),
+            Form::Thread => self.poll_live(),
+        }
+    }
+
+    /// The live page read again from its start: what it reads as the phone
+    /// was sent is kept, the rest is sent again under new ids with the id
+    /// it starts at (`Page::drop_from`), and a page that filled rolls on to
+    /// the next, at most [`READS_PER_PAGE`] reads before the newest page is
+    /// read anew.
+    fn poll_live(&mut self) -> Result<Tail, ReadError> {
+        let mut entries = Vec::new();
+        let mut parts = BTreeMap::new();
+        let mut drop_from = None;
+        for _ in 0..READS_PER_PAGE {
+            let page = match self.reader.read(ThreadRead::From(self.live.start.clone())) {
+                Ok(page) => page,
+                Err(ReadError::Refused(reason)) if reason == "thread_cursor_stale" => {
+                    return Ok(Tail::Reset);
+                }
+                Err(error) => return Err(error),
+            };
+            let read = updates_of(&page);
+            // The page's start is fixed: fewer updates than it held for the
+            // phone's pull means it is not the page the phone was sent.
+            let Some(rest) = read.get(self.live.held..) else {
+                return Ok(Tail::Reset);
+            };
+            let kept = rest
+                .iter()
+                .zip(&self.live.sent)
+                .take_while(|(update, entry)| **update == entry.update)
+                .count();
+            if let Some(changed) = self.live.sent.get(kept) {
+                drop_from.get_or_insert(changed.id);
+                self.live.sent.truncate(kept);
+            }
+            let fresh = rest[kept..].to_vec();
+            parts.extend(hide_core::thread_page_parts(&fresh, &parts));
+            for update in fresh {
+                let entry = Entry {
+                    id: self.next_id,
+                    update,
+                };
+                self.next_id += 1;
+                self.live.sent.push(entry.clone());
+                entries.push(entry);
+            }
+            if !page.more {
+                return Ok(Tail::Entries(Page {
+                    entries,
+                    before: None,
+                    parts,
+                    drop_from,
+                }));
+            }
+            // The live page filled: the phone holds it whole, and the next
+            // one starts where it ended.
+            self.live = Live {
+                start: page.end,
+                held: 0,
+                sent: Vec::new(),
+            };
+        }
+        Ok(Tail::Reset)
+    }
+
+    /// What an older phone holds read on from where it ends.
+    fn poll_on(&mut self) -> Result<Tail, ReadError> {
         let mut updates = Vec::new();
         let mut parts = BTreeMap::new();
         let mut end = self.end.clone();
@@ -387,6 +490,7 @@ impl Transcript {
             entries,
             before: None,
             parts,
+            drop_from: None,
         }))
     }
 }
@@ -446,6 +550,7 @@ impl Pager {
             before: older.oldest,
             entries,
             parts,
+            drop_from: None,
         })
     }
 }
@@ -715,6 +820,9 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
                 .map(|(id, part)| (id.clone(), redact_part(part)))
                 .collect::<Map<_, _>>();
             fields.insert("updates".to_owned(), Value::Array(updates));
+            if let Some(id) = page.drop_from {
+                fields.insert("drop_from".to_owned(), json!(id));
+            }
             fields.insert("parts".to_owned(), Value::Object(parts));
             fields.insert("sessions".to_owned(), sessions);
         }
@@ -961,6 +1069,47 @@ mod tests {
         };
         assert_eq!(words(&appended), ["다 통과했어요"]);
         assert!(appended.entries[0].id > page.entries.last().unwrap().id);
+        assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
+    }
+
+    /// The agent's question already on the phone, answered after it opened:
+    /// the answer is read where the question was, so the phone's question
+    /// line says it, as the desktop's does.
+    #[test]
+    fn an_answer_to_a_question_the_phone_already_holds_reaches_it() {
+        let session = Session::new(&[]);
+        let ask = session.record(
+            "assistant",
+            json!([{"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {"questions": [
+                {"question": "다음엔 무엇을 할까요?", "header": "다음", "multiSelect": false,
+                 "options": [{"label": "테스트 추가", "description": ""}, {"label": "문서 정리", "description": ""}]}]}}]),
+            2,
+        );
+        session.append(&[session.human("물어봐 줘", 1), ask]);
+        let (mut open, page) = session.open(Form::Thread);
+        assert!(page.entries.iter().any(|entry| entry.update["toolCallId"] == "q1"));
+        let answered = json!({
+            "type": "user", "isSidechain": false, "uuid": "u-answer", "timestamp": "2026-10-30T12:00:03Z",
+            "cwd": session.cwd, "sessionId": ID,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content": "answered"}]},
+            "toolUseResult": {"questions": [], "answers": {"다음엔 무엇을 할까요?": "테스트 추가"}},
+        });
+        session.append(&[answered.to_string(), session.assistant("테스트를 더할게요", 4)]);
+        let Tail::Entries(appended) = open.poll().unwrap() else {
+            panic!("the live page reads on");
+        };
+        let sent = fields_of_thread(&appended);
+        let answers = sent["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|entry| (entry["update"]["toolCallId"] == "q1").then(|| entry["update"]["_meta"]["hide"]["answers"].clone()))
+            .filter(|answers| !answers.is_null());
+        assert_eq!(answers, Some(json!(["테스트 추가"])));
+        assert_eq!(words(&appended).last().map(String::as_str), Some("테스트를 더할게요"));
+        // What the phone already held stays as it was sent.
+        let held = page.entries.last().unwrap().id;
+        assert!(appended.drop_from.is_none_or(|id| id > held));
         assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
     }
 
