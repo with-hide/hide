@@ -50,12 +50,16 @@ Two budgets, because a web test costs seconds and a unit or Rust test does not:
   dealt by `e2e-shard.py split`; when even `MIN_REPEAT` passes exceed the
   budget they run `MIN_REPEAT` times anyway, on at most
   `WEB_OVER_BUDGET_MAX_SHARDS` shards (`web_plan`).
-* Unit test files and Rust modules: `BUDGET` test runs. Each test runs
-  `repeats(N)` times, N being the unit and Rust tests that will run, counted by
-  the tools that run them (`vitest list`, `cargo nextest list`):
-  `clamp(floor(BUDGET / N), MIN_REPEAT, MAX_REPEAT)`. A pull request that
-  changes more than `BUDGET / MIN_REPEAT` of them runs over the budget,
-  because a repeat below three shows too little.
+* Rust modules and the unit test files repeated on Linux: `BUDGET` test runs
+  together. Each test runs `repeats(N)` times, N being those Rust and unit
+  tests that will run, counted by the tools that run them (`vitest list`,
+  `cargo nextest list`): `clamp(floor(BUDGET / N), MIN_REPEAT, MAX_REPEAT)`.
+  A pull request that changes more than `BUDGET / MIN_REPEAT` of them runs
+  over the budget, because a repeat below three shows too little. The unit
+  test files of the `UNITS_ELSEWHERE` leg, which Linux cannot count, have a
+  `BUDGET` of their own, counted on that leg's runner the same way, so a pull
+  request with both legs aims at twice `BUDGET`, and either leg goes over its
+  own as the shared one does when the floor of `MIN_REPEAT` wins.
 
 The count job's listing builds the changed crates' tests once; it packs each
 target it listed into a nextest archive with the same cargo arguments

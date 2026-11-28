@@ -7,8 +7,9 @@
 # what counts as a changed test and the two budgets: 2400 recorded test-seconds
 # for the web specs, read from `web/e2e/shard-durations.json`, run on as many
 # of `web-e2e.yml`'s shards as keep each at 600 s or less (at most 4, or 6 when
-# even 3 repeats exceed the budget); and 200 test runs for the unit test files
-# and Rust modules together. A hand run names the specs, unit test files or
+# even 3 repeats exceed the budget); and 200 test runs for the Rust modules and
+# the Linux unit test files together, with another 200 for the unit test files
+# a Windows leg lists. A hand run names the specs, unit test files or
 # Rust modules, how many times, and the system, so a fix is shown on the system
 # that failed without a temporary commit:
 #
