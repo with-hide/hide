@@ -135,7 +135,7 @@ class Selection(unittest.TestCase):
                 self.assertIn("web-e2e", plan(path)["lanes"])
         # A guide a test reads is more than documentation.
         self.assertEqual(plan("docs/UI_BEHAVIOR.md")["lanes"], ["policy", "checks"])
-        guide = plan("docs/AI_PROVIDERS.md")
+        guide = plan("docs/ai-providers/usage.md")
         self.assertEqual(guide["lanes"], ["policy", "rust"])
         self.assertEqual(guide["rust_packages"], ["hide-agent-adapter"])
         self.assertEqual(plan("web/src/assets/agents/manifest.json")["rust_packages"], ["hide-agent-adapter"])

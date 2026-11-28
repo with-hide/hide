@@ -257,7 +257,7 @@ READERS = (
     ("docs/UI_BEHAVIOR.md", {"checks"}, set()),
     # hide-agent-adapter's contract test checks the usage coverage table in
     # the guide and the logo manifest the shell bundles.
-    ("docs/AI_PROVIDERS.md", {"rust"}, {"hide-agent-adapter"}),
+    ("docs/ai-providers/usage.md", {"rust"}, {"hide-agent-adapter"}),
     ("web/src/assets/agents/manifest.json", {"rust"}, {"hide-agent-adapter"}),
     # The contracts a test holds the code to; the code does not read them.
     # hide-core's memory_hook test reads the WebSocket schema, and hided's
