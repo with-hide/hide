@@ -61,7 +61,7 @@ class Guides:
         self.minimums = {row[0]: row[1] for row in minimums[1:]}
         updates = tables(section("docs/agent-hooks.md", "### Updating an agent that is too old"))[0]
         self.updates = {row[0] for row in updates[1:]}
-        systems = [row[0] for table in tables(section("docs/INSTALL.md", "### What each system supports"))
+        systems = [row[0] for table in tables(section("docs/install/systems.md", "## What each system supports"))
                    for row in table[1:]]
         listed = [cell for cell in systems if "each with its hook, plugin or extension and skill" in cell]
         self.agents_row = listed[0] if len(listed) == 1 else ""
