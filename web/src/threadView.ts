@@ -92,7 +92,7 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
   };
 }
 
-function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined }): ThreadHidePart | null {
+export function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined }): ThreadHidePart | null {
   switch (part.kind) {
     case "plan":
       return found.plan ? { kind: "plan", plan: found.plan, target: "plan" } : null;

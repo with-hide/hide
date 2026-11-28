@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { MAX_MESSAGES, boxDrawingRow, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { MAX_MESSAGES, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const CREDENTIAL = "a".repeat(64);
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -148,25 +148,70 @@ describe("boxDrawingRow", () => {
 
 describe("mergeConversation", () => {
   const message = (id: number): ConversationMessage => ({ id, who: "agent", text: `m${id}`, truncated: false, at_ms: 0 });
-  const ids = (list: ConversationMessage[]) => list.map((item) => item.id);
+  const ids = (list: { id: number }[]) => list.map((item) => item.id);
+  const empty = { updates: [], parts: {}, sessions: {} };
+  const words = (id: number): PhoneThreadUpdate => ({ id, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `w${id}` } } });
+  const call = (id: number): PhoneThreadUpdate => ({ id, update: { sessionUpdate: "tool_call", toolCallId: `c${id}`, title: "", kind: "execute", status: "completed" } });
 
   it("replaces on a fresh page, prepends an older one, and appends once each", () => {
     const fresh = mergeConversation(null, { mode: "reset", messages: [message(30), message(40)], before: 30 });
-    expect(fresh).toEqual({ messages: [message(30), message(40)], before: 30 });
+    expect(fresh).toEqual({ messages: [message(30), message(40)], ...empty, before: 30 });
     const older = mergeConversation(fresh, { mode: "older", messages: [message(10), message(20), message(30)], before: null });
     expect(ids(older.messages)).toEqual([10, 20, 30, 40]);
     expect(older.before).toBeNull();
     const appended = mergeConversation(older, { mode: "append", messages: [message(40), message(50)] });
     expect(ids(appended.messages)).toEqual([10, 20, 30, 40, 50]);
-    expect(mergeConversation(appended, { mode: "reset", messages: [message(60)], before: 60 })).toEqual({ messages: [message(60)], before: 60 });
+    expect(mergeConversation(appended, { mode: "reset", messages: [message(60)], before: 60 })).toEqual({ messages: [message(60)], ...empty, before: 60 });
+  });
+
+  it("merges a thread's updates the same way, a later page's parts and places winning", () => {
+    const fresh = mergeConversation(null, { mode: "reset", updates: [words(30), call(31)], parts: { c31: { kind: "plan" } }, sessions: {}, before: 30 });
+    const older = mergeConversation(fresh, { mode: "older", updates: [words(10), call(20), words(30)], parts: { c20: { kind: "plan" } }, sessions: { a: { pane_id: "p", machine: "m" } }, before: null });
+    expect(ids(older.updates)).toEqual([10, 20, 30, 31]);
+    expect(Object.keys(older.parts).sort()).toEqual(["c20", "c31"]);
+    const appended = mergeConversation(older, { mode: "append", updates: [call(31), words(32)] });
+    expect(ids(appended.updates)).toEqual([10, 20, 30, 31, 32]);
+    expect(messageCount(appended)).toBe(3);
   });
 
   it("drops the oldest past the cap and keeps the page before them readable", () => {
-    const full = { messages: Array.from({ length: MAX_MESSAGES }, (_, index) => message(index + 1)), before: null };
+    const full = { messages: Array.from({ length: MAX_MESSAGES }, (_, index) => message(index + 1)), ...empty, before: null };
     const next = mergeConversation(full, { mode: "append", messages: [message(MAX_MESSAGES + 1)] });
     expect(next.messages).toHaveLength(MAX_MESSAGES);
     expect(next.messages[0]?.id).toBe(2);
     expect(next.before).toBe(2);
+  });
+
+  it("counts a thread's words against the cap and drops the work before the oldest kept", () => {
+    const updates = Array.from({ length: MAX_MESSAGES }, (_, index) => [call(index * 2 + 1), words(index * 2 + 2)]).flat();
+    const next = mergeConversation({ messages: [], ...empty, updates, before: null }, { mode: "append", updates: [words(10_000)] });
+    expect(messageCount(next)).toBe(MAX_MESSAGES);
+    expect(next.updates[0]?.id).toBe(3);
+    expect(next.before).toBe(3);
+  });
+});
+
+describe("messageUpdates", () => {
+  it("draws a computer before the thread through the thread's updates: words, an interruption, photos and files", () => {
+    const updates = messageUpdates([
+      { id: 10, who: "you", text: "보여 줘", truncated: false, at_ms: 5, images: 1, files: ["a.png"] },
+      { id: 20, who: "agent", text: "네", truncated: true, at_ms: 6 },
+      { id: 30, who: "stopped", text: "", truncated: false, at_ms: 7 },
+    ]);
+    expect(updates.map(({ update }) => [update.sessionUpdate, "content" in update ? update.content.type : null])).toEqual([
+      ["user_message_chunk", "text"], ["user_message_chunk", "image"], ["user_message_chunk", "resource_link"], ["agent_message_chunk", "text"], ["user_message_chunk", "text"],
+    ]);
+    expect(updates[3]!.update).toMatchObject({ content: { text: "네…" }, _meta: { hide: { at_ms: 6 } } });
+    expect(updates[4]!.update).toMatchObject({ _meta: { hide: { origin: "interrupted" } } });
+    expect(new Set(updates.map(({ id }) => id)).size).toBe(updates.length);
+  });
+});
+
+describe("agentWorking", () => {
+  it("reads the row's working value, and an older Mac's status without it", () => {
+    expect(agentWorking({ working: false, status_code: "working" })).toBe(false);
+    expect(agentWorking({ working: true, status_code: "idle" })).toBe(true);
+    expect(agentWorking({ status_code: "working" })).toBe(true);
   });
 });
 
