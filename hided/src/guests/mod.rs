@@ -215,6 +215,13 @@ pub struct Guests {
     /// One guest's node is started at a time, so counting the guests at
     /// work and the start that adds one are a single step.
     starting: Mutex<()>,
+    /// Held while a guest's builds change: a build placed, room made for
+    /// one, and the build its node is started from, taken as one step, so
+    /// no build is removed while it is being placed or about to run. One
+    /// lock per guest that placed a build in this daemon, gone with the
+    /// guest: an upload holds it for as long as the build takes to arrive,
+    /// and no other guest waits for that.
+    placing: Mutex<HashMap<PeerKey, Arc<Mutex<()>>>>,
     /// None in a test of the node's launch alone, where no screen draws a
     /// guest's panes.
     screens: Option<Screens>,
@@ -392,6 +399,7 @@ impl Guests {
             told: Mutex::default(),
             leaving: Mutex::default(),
             starting: Mutex::default(),
+            placing: Mutex::default(),
             screens,
             runtime: Handle::current(),
         })
@@ -522,7 +530,6 @@ impl Guests {
         }
         let mut phase = node.phase();
         let record = layout::guest_node_record(&self.state_dir, guest);
-        let builds = self.place(guest).install;
         let following = Arc::clone(&tap);
         let guests = Arc::downgrade(self);
         let followed = *guest;
@@ -541,17 +548,13 @@ impl Guests {
                             device: following.device().to_owned(),
                         };
                         let record = record.clone();
-                        let builds = builds.clone();
-                        tokio::task::spawn_blocking(move || {
-                            // The build that runs and the one before it
-                            // stay; older ones go (D-77 (2)).
-                            let before = std::fs::read(&record)
-                                .ok()
-                                .and_then(|bytes| serde_json::from_slice::<NodeRecord>(&bytes).ok())
-                                .map(|earlier| earlier.build_id)
-                                .unwrap_or_default();
-                            let kept: [&str; launch::BUILDS_KEPT] = [&remembered.build_id, &before];
-                            guest_build::prune(&builds, &kept);
+                        // Written before the next phase is read, so the
+                        // record never names a build older than the one
+                        // that ran last. No build goes here: room is made
+                        // for a build only as it is placed (`make_room`),
+                        // where the builds this node may still run are
+                        // known.
+                        let _ = tokio::task::spawn_blocking(move || {
                             let written = serde_json::to_vec(&remembered)
                                 .map_err(io::Error::other)
                                 .and_then(|bytes| {
@@ -564,7 +567,8 @@ impl Guests {
                                     "reason": error.to_string(),
                                 }));
                             }
-                        });
+                        })
+                        .await;
                     }
                     Phase::Starting => following.detach(),
                     Phase::Stopped { .. } => {
@@ -659,21 +663,53 @@ impl Guests {
     }
 
     /// Makes room under the guest's install root `root` for the build `id`
-    /// before it is placed: every build goes but `id` itself, whose folder
-    /// an earlier try may have left to finish, and the build the guest's
-    /// node last ran from, [`launch::BUILDS_KEPT`] in all. A build that
-    /// never brings a node up so takes the place of the one before it, and
-    /// the folder cannot grow by builds that are only ever sent. Blocking.
+    /// before it is placed, the one place a guest's builds go: every build
+    /// goes but `id` itself, whose folder an earlier try may have left to
+    /// finish, and the builds the guest's installation may still run
+    /// ([`Guests::in_use`]), [`launch::BUILDS_KEPT`] once the node runs the
+    /// build its `current` leads to. A build that never brings a node up so
+    /// takes the place of the one before it, and the folder cannot grow by
+    /// builds that are only ever sent. Called with the guest's builds held
+    /// ([`Guests::placing`]). Blocking.
     fn make_room(&self, guest: &PeerKey, root: &Path, id: &str) {
-        let last = self
-            .remembered(guest)
-            .map(|remembered| remembered.build_id)
-            .unwrap_or_default();
-        let kept: [&str; launch::BUILDS_KEPT] = [id, &last];
+        let mut kept = self.in_use(guest, root);
+        kept.push(id.to_owned());
+        let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
         let removed = guest_build::prune(root, &kept);
         if !removed.is_empty() {
             record("guests.builds_pruned", guest, json!({"removed": removed}));
         }
+    }
+
+    /// The builds under the guest's install root `root` that something may
+    /// still run: the one its node runs, is about to start or starts again
+    /// on a retry, the one this daemon's next start runs it from, and the
+    /// one the installation's `current` leads to, whose `hide` and hooks its
+    /// panes and the account's hook entries run. A build that goes while
+    /// `current` still leads to it leaves the installation's command and
+    /// hooks pointing at nothing, and the account's own Hide then takes
+    /// both over as another installation's that is gone. Blocking.
+    fn in_use(&self, guest: &PeerKey, root: &Path) -> Vec<String> {
+        let mut builds: Vec<String> = self
+            .remembered(guest)
+            .map(|remembered| remembered.build_id)
+            .into_iter()
+            .chain(hide_kit::current::build(root))
+            .collect();
+        if let Some(hosted) = self.known(guest) {
+            builds.extend(hosted.node.programs().iter().filter_map(|program| {
+                let folder = program.parent()?;
+                (folder.parent() == Some(root))
+                    .then(|| folder.file_name()?.to_str().map(str::to_owned))
+                    .flatten()
+            }));
+        }
+        builds
+    }
+
+    /// The lock a change of `guest`'s builds holds ([`Guests::placing`]).
+    fn placing(&self, guest: &PeerKey) -> Arc<Mutex<()>> {
+        Arc::clone(lock(&self.placing).entry(*guest).or_default())
     }
 
     /// Starts the guest's node from the build it last ran, when that build
@@ -848,6 +884,7 @@ impl Guests {
         let dropped = {
             let mut hosted = lock(&self.hosted);
             let dropped = hosted.remove(guest);
+            lock(&self.placing).remove(guest);
             if let Some(dropped) = &dropped {
                 dropped.node.stop();
             }
@@ -925,6 +962,7 @@ impl Guests {
                 return;
             }
             let dropped = hosted.remove(guest);
+            lock(&self.placing).remove(guest);
             // Under the lock: a guest that is paired again makes its
             // folder, and its node its hook entries, only after these are
             // gone.
@@ -1228,16 +1266,23 @@ impl Guests {
         id: String,
     ) -> Result<Arc<GuestNode>, Refusal> {
         let guests = Arc::clone(self);
-        let program = tokio::task::spawn_blocking(move || guests.program(&guest, &id))
-            .await
-            .map_err(|error| (NodeStop::Other, error.to_string()))??;
-        let node = self.node_for(&guest, device)?;
-        // Only a guest that holds a grant asks: one that was taken off
-        // this machine before is back.
-        let guests = Arc::clone(self);
-        let _ = tokio::task::spawn_blocking(move || guests.back(&guest)).await;
-        self.within_the_cap(&guest, || node.start(program))?;
-        Ok(node)
+        let device = device.to_owned();
+        tokio::task::spawn_blocking(move || {
+            // The build is found or placed and its node told to run it in
+            // one step, so no room made for another build removes it in
+            // between.
+            let placing = guests.placing(&guest);
+            let _held = lock(&placing);
+            let program = guests.program(&guest, &id)?;
+            let node = guests.node_for(&guest, &device)?;
+            // Only a guest that holds a grant asks: one that was taken off
+            // this machine before is back.
+            guests.back(&guest);
+            guests.within_the_cap(&guest, || node.start(program))?;
+            Ok(node)
+        })
+        .await
+        .map_err(|error| (NodeStop::Other, error.to_string()))?
     }
 
     /// Runs `start`, which starts the node of `guest`, unless as many other
@@ -1510,6 +1555,8 @@ impl Guests {
         let placed = tokio::task::spawn_blocking(move || {
             guests.folder(&guest).map_err(|refusal| refusal.1)?;
             let root = guests.place(&guest).install;
+            let placing = guests.placing(&guest);
+            let _held = lock(&placing);
             guests.make_room(&guest, &root, &named);
             guest_build::place(&root, &named, &files, &mut upload)
         })
@@ -2283,6 +2330,141 @@ mod tests {
         // The same build sent again keeps what its earlier try left.
         guests.make_room(&guest, &root, "0000000000000004");
         assert_eq!(builds(), [ran, "0000000000000004"]);
+    }
+
+    /// The build the installation's `current` leads to is never the room
+    /// made for another, whatever the record of the node's last build says:
+    /// the installation's `hide` and hook entries run from it, and the
+    /// account's own Hide takes over both from an installation whose
+    /// `current` leads nowhere (the helper's root on 2026-11-29, whose
+    /// `current` build went when the next one was sent).
+    #[tokio::test]
+    async fn room_is_never_made_by_taking_the_build_the_installations_current_leads_to() {
+        let state = short_root();
+        let home = tempfile::tempdir().unwrap();
+        let guests = Guests::new(
+            state.path().to_path_buf(),
+            home.path().to_path_buf(),
+            HelperPackages::new(None, crate::cli::RELEASE),
+            None,
+        );
+        let guest = key(8);
+        guests.folder(&guest).unwrap();
+        let root = layout::guest_install_root(state.path(), &guest);
+        let (recorded, current, older, sent) = (
+            "0000000000000001",
+            "0000000000000002",
+            "0000000000000003",
+            "0000000000000004",
+        );
+        atomic::write_file(
+            &layout::guest_node_record(state.path(), &guest),
+            &serde_json::to_vec(&NodeRecord {
+                build_id: recorded.to_owned(),
+                device: "macbook".to_owned(),
+            })
+            .unwrap(),
+            Access::Private,
+        )
+        .unwrap();
+        for id in [recorded, current, older] {
+            let folder = root.join(id);
+            private::create_dir_all(&folder).unwrap();
+            for program in ["hide", "hide-agent-hooks"] {
+                std::fs::write(
+                    folder.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)),
+                    id,
+                )
+                .unwrap();
+            }
+        }
+        hide_kit::current::point(&root, current).unwrap();
+        let builds = || -> Vec<String> {
+            let mut builds: Vec<String> = std::fs::read_dir(&root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| build::is_id(name))
+                .collect();
+            builds.sort();
+            builds
+        };
+
+        guests.make_room(&guest, &root, sent);
+        assert_eq!(builds(), [recorded, current]);
+        assert_eq!(hide_kit::current::build(&root).as_deref(), Some(current));
+    }
+
+    /// The build the guest's node runs is never the room made for another,
+    /// even while the record of the node's last build names an earlier one:
+    /// on 2026-11-29 the build the node ran went from under it when the
+    /// next one was sent, and the installation's `current` with it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn room_is_never_made_by_taking_the_build_the_guests_node_runs() {
+        let pair = Pair::new().await;
+        let guest = pair.guest_key();
+        let state = pair.host.dir.path();
+        let built = |hide: &[u8]| {
+            let programs = tempfile::tempdir().unwrap();
+            stand_in::programs(programs.path());
+            std::fs::write(programs.path().join("hide"), hide).unwrap();
+            let build =
+                HelperPackages::new(Some(programs.path().to_path_buf()), crate::cli::RELEASE)
+                    .guest_build(std::env::consts::OS, std::env::consts::ARCH)
+                    .unwrap_or_else(|error| panic!("the stand-in build is whole: {error}"));
+            (programs, build)
+        };
+        let sent = async |build: &guest_build::GuestBuild| {
+            let bytes: Vec<&[u8]> = (0..build.files().len())
+                .map(|index| build.bytes(index).unwrap())
+                .collect();
+            assert_eq!(
+                upload(&pair.link, build.id(), build.files(), &bytes).await,
+                FileMessage::BuildPlaced {
+                    id: build.id().to_owned()
+                }
+            );
+        };
+        let (_first_programs, first) = built(b"hide");
+        sent(&first).await;
+        let mut management = pair.link.open(StreamKind::Management).await.unwrap();
+        ask(&mut management, &start(Some(first.id()))).await;
+        loop {
+            match answer(&mut management).await {
+                Manage::NodePreparing { .. } => {}
+                Manage::NodeReady { .. } => break,
+                other => panic!("the node starts: {other:?}"),
+            }
+        }
+        let record = layout::guest_node_record(state, &guest);
+        until("the node's build to be remembered", || {
+            std::fs::read(&record)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<NodeRecord>(&bytes).ok())
+                .is_some_and(|remembered| remembered.build_id == first.id())
+        })
+        .await;
+        // The record is behind the node, as it was on that machine.
+        atomic::write_file(
+            &record,
+            &serde_json::to_vec(&NodeRecord {
+                build_id: "0000000000000001".to_owned(),
+                device: "macbook".to_owned(),
+            })
+            .unwrap(),
+            Access::Private,
+        )
+        .unwrap();
+
+        let (_second_programs, second) = built(b"the next hide");
+        assert_ne!(second.id(), first.id());
+        sent(&second).await;
+        let root = layout::guest_install_root(state, &guest);
+        assert!(
+            guest_build::placed(&root, first.id(), std::env::consts::OS).is_some(),
+            "the build the node runs is still placed"
+        );
+        ask(&mut management, &Manage::NodeEnd { mode: EndMode::Now }).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

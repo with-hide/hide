@@ -145,11 +145,11 @@ fn byte_copy(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// Puts the shipped build in `programs` under the install root `root`, as a
-/// host does once every file of a build matched, and answers the build's
-/// name. A journey between two Hides places it itself: a development
-/// build's programs are larger than a build may be
-/// (`hide_peer_protocol::build::MAX_BYTES`, a release kit's size), so a host
-/// refuses to place or take them.
+/// host does once every file of a build matched (its marker listing every
+/// file, `guest_build::mark`), and answers the build's name. A journey
+/// between two Hides places it itself: a development build's programs are
+/// larger than a build may be (`hide_peer_protocol::build::MAX_BYTES`, a
+/// release kit's size), so a host refuses to place or take them.
 pub fn place_guest_build(programs: &Path, root: &Path) -> String {
     use hide_node::ssh::host::{HelperPackages, guest_build};
     use hide_platform::fs::{Access, atomic, private};
@@ -170,11 +170,6 @@ pub fn place_guest_build(programs: &Path, root: &Path) -> String {
         )
         .unwrap();
     }
-    atomic::write_file(
-        &folder.join(guest_build::MARKER),
-        build.id().as_bytes(),
-        Access::Private,
-    )
-    .unwrap();
+    guest_build::mark(&folder, build.id(), build.files()).unwrap();
     build.id().to_owned()
 }

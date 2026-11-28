@@ -43,6 +43,15 @@ fn leads_to(root: &Path, version: &str) -> bool {
     sys::leads_to(root, version)
 }
 
+/// The build `<root>/current` leads to now, by its folder's name: the build
+/// whose `hide` and `hide-agent-hooks` the installation's command, hooks
+/// and panes run, which whoever removes builds under `root` keeps (on
+/// Windows the build whose copies the `current` folder holds). `None` when
+/// it leads nowhere Hide put it.
+pub fn build(root: &Path) -> Option<String> {
+    sys::build(root).filter(|name| crate::is_build_name(name))
+}
+
 /// The folder a pane of this helper root's installation finds its `hide`
 /// in first, ahead of the account's command folder, which another
 /// installation's command may hold: the Windows `current` folder, which
@@ -73,6 +82,16 @@ mod sys {
     #[cfg(test)]
     pub(super) fn leads_to(root: &Path, version: &str) -> bool {
         link::is_link_to(&root.join(CURRENT), Path::new(version))
+    }
+
+    pub(super) fn build(root: &Path) -> Option<String> {
+        let target = std::fs::read_link(root.join(CURRENT)).ok()?;
+        // `point` links the build's folder by its name alone.
+        let mut parts = target.components();
+        match (parts.next(), parts.next()) {
+            (Some(std::path::Component::Normal(name)), None) => name.to_str().map(str::to_owned),
+            _ => None,
+        }
     }
 
     pub(super) fn remove(root: &Path) -> io::Result<()> {
@@ -211,6 +230,22 @@ mod sys {
         holds(&current, version) || link::is_link_to(&current, Path::new(version))
     }
 
+    pub(super) fn build(root: &Path) -> Option<String> {
+        let current = root.join(CURRENT);
+        match fs::read_to_string(current.join(MARKER)) {
+            Ok(version) => Some(version),
+            // The junction an earlier build made, which leads to the folder
+            // it names.
+            Err(_) => {
+                let target = fs::read_link(&current).ok()?;
+                target
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+            }
+        }
+    }
+
     /// Whether `current` already holds `version`'s programs.
     fn holds(current: &Path, version: &str) -> bool {
         fs::read_to_string(current.join(MARKER)).is_ok_and(|named| named == version)
@@ -326,9 +361,12 @@ mod tests {
             .unwrap();
         assert!(leads_to(root, "aaaaaaaaaaaaaaaa"));
 
+        assert_eq!(super::build(root).as_deref(), Some("aaaaaaaaaaaaaaaa"));
+
         point(root, "bbbbbbbbbbbbbbbb").unwrap();
         assert!(leads_to(root, "bbbbbbbbbbbbbbbb"));
         assert!(!leads_to(root, "aaaaaaaaaaaaaaaa"));
+        assert_eq!(super::build(root).as_deref(), Some("bbbbbbbbbbbbbbbb"));
         assert_eq!(hide_in(&root.join(CURRENT)), b"second");
         assert_eq!(hide_in(&root.join("aaaaaaaaaaaaaaaa")), b"first");
         // On Windows `current` is a folder, and no link is left under the root.
@@ -349,6 +387,7 @@ mod tests {
 
         remove(root).unwrap();
         assert!(std::fs::symlink_metadata(root.join(CURRENT)).is_err());
+        assert_eq!(super::build(root), None);
         assert_eq!(hide_in(&root.join("bbbbbbbbbbbbbbbb")), b"second");
         remove(root).unwrap();
     }

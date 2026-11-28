@@ -1054,8 +1054,10 @@ mod away_tests {
 #[cfg(all(test, unix))]
 mod tests {
     use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
 
     use hide_kit::layout;
+    use hide_node::ssh::host::guest_build;
     use hide_platform::ipc::LocalListener;
 
     use super::*;
@@ -1165,6 +1167,119 @@ mod tests {
             .unwrap()
             .unwrap();
         (again.close)();
+    }
+
+    /// A build a host placed once that lost its `hide` since, under the
+    /// marker its build then wrote (a helper's root seen on 2026-11-28), is
+    /// no build on the next connection. The host asks the guest for it, the
+    /// guest sends it, and the node starts from a folder that holds the
+    /// build's `hide` again, which its panes' `HIDE_INSTALL_CLI` runs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_build_that_lost_its_hide_is_placed_again_on_the_next_connection() {
+        let host = Machine::at("mac-mini", short_root());
+        let guest = Machine::new("macbook");
+        let home = tempfile::tempdir().unwrap();
+        Guests::new(
+            host.dir.path().to_path_buf(),
+            home.path().to_path_buf(),
+            HelperPackages::new(None, crate::cli::RELEASE),
+            None,
+        )
+        .serve(&host.host, host.shutdown.clone());
+        let _link = paired(&host, &guest).await;
+        let host_key = host.host.peers().unwrap().key();
+        let guest_key = guest.host.peers().unwrap().key();
+
+        let programs = tempfile::tempdir().unwrap();
+        stand_in::programs(programs.path());
+        let packages =
+            HelperPackages::new(Some(programs.path().to_path_buf()), crate::cli::RELEASE);
+        let build = packages
+            .guest_build(std::env::consts::OS, std::env::consts::ARCH)
+            .unwrap_or_else(|error| panic!("the stand-in build is whole: {error}"));
+        // The folder as that host left it: every file of the build but its
+        // `hide`, each as it was placed, under the marker that named the
+        // build alone.
+        let root = layout::guest_install_root(host.dir.path(), &guest_key);
+        let folder = root.join(build.id());
+        hide_platform::fs::private::create_dir_all(&folder).unwrap();
+        for (index, file) in build.files().iter().enumerate() {
+            if file.path != "hide" {
+                let path = folder.join(&file.path);
+                std::fs::write(&path, build.bytes(index).unwrap()).unwrap();
+                let mode = if file.executable { 0o700 } else { 0o600 };
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        std::fs::write(folder.join(guest_build::MARKER), build.id()).unwrap();
+        assert_eq!(
+            guest_build::placed(&root, build.id(), std::env::consts::OS),
+            None,
+            "a folder without its hide is no build"
+        );
+
+        let node_dir = layout::guest_node_side(host.dir.path(), &guest_key);
+        std::fs::create_dir_all(&node_dir).unwrap();
+        let listener = LocalListener::bind(&node_dir.join(launch::LINK_ENDPOINT)).unwrap();
+        let node = tokio::task::spawn_blocking(move || {
+            let mut stream = listener.accept().unwrap();
+            let mut heard = [0u8; 5];
+            stream.read_exact(&mut heard).unwrap();
+            stream.write_all(b"world").unwrap();
+            heard
+        });
+        let dialer = Dialer::new(
+            Handle::current(),
+            "9.9.9".to_owned(),
+            None,
+            guest.dir.path().to_path_buf(),
+        );
+        dialer.attach(Arc::clone(&guest.host));
+        let opened = within(
+            "the node's link",
+            tokio::task::spawn_blocking(move || {
+                dialer.open(
+                    &host_key.to_hex(),
+                    "mac-mini",
+                    &packages,
+                    Wake::NotAllowed,
+                    &Cancel::default(),
+                )
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|error| panic!("the host runs the node: {error}"));
+        assert!(
+            opened.placed,
+            "the host asked for the build and was sent it"
+        );
+        assert_eq!(std::fs::read(folder.join("hide")).unwrap(), b"hide");
+        assert_eq!(
+            guest_build::placed(&root, build.id(), std::env::consts::OS),
+            Some(folder.join("hided"))
+        );
+
+        // The node runs from it and carries the guest's link.
+        let Opened {
+            mut reading,
+            mut writing,
+            close,
+            ..
+        } = opened;
+        let carried = tokio::task::spawn_blocking(move || {
+            writing.write_all(b"hello").unwrap();
+            writing.flush().unwrap();
+            let mut back = [0u8; 5];
+            reading.read_exact(&mut back).unwrap();
+            back
+        });
+        assert_eq!(
+            &within("the node's bytes", carried).await.unwrap(),
+            b"world"
+        );
+        assert_eq!(&within("the node's read", node).await.unwrap(), b"hello");
+        close();
     }
 
     /// What the core takes, for a test: the first event's pane is not

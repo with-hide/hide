@@ -311,7 +311,19 @@ pub fn run(dir: &str) -> ! {
                 None => KitPlace::Standalone,
             }
         }
-        (Some(helper), _, _) if helper.placed => KitPlace::Installed,
+        // The helper's installation, kept as the helper kept it, but its
+        // builds are the host's now: the host places them for this guest
+        // and removes them (`Guests::make_room`). So this node's pass
+        // points `current` at its own build and removes no build, where a
+        // device helper's removes every other one, a build the host is
+        // placing for the guest's next node among them.
+        (Some(helper), _, Some(version)) if helper.placed => match &helper.root {
+            Some(root) => KitPlace::Build {
+                root: root.clone(),
+                version: version.to_string_lossy().into_owned(),
+            },
+            None => KitPlace::Standalone,
+        },
         (None, Some(root), Some(version)) => KitPlace::Guest {
             root: root.clone(),
             version: version.to_string_lossy().into_owned(),

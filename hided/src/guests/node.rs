@@ -326,6 +326,17 @@ impl GuestNode {
         }
     }
 
+    /// Every program this node runs, is about to start, or starts again on
+    /// a retry: the builds a host keeps while they may still run.
+    pub fn programs(&self) -> Vec<PathBuf> {
+        let control = lock(&self.control);
+        [&control.current, &control.next, &control.last]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
     fn record(&self, kind: &str, extra: serde_json::Value) {
         let mut record = json!({
             "component": "guest_node_host",
