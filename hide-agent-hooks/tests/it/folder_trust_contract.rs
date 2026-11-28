@@ -9,7 +9,7 @@ use hide_agent_adapter::definition::{self, Definition, PathRule};
 use hide_agent_adapter::{AccountPath, NodeEnv, Profile};
 use hide_agent_hooks::folder_trust::Agent;
 
-const INSTALL: &str = include_str!("../../../docs/INSTALL.md");
+const INSTALL: &str = include_str!("../../../docs/install/systems.md");
 
 /// The section every agent Hide cannot record the folder trust of is
 /// explained in; the support table's row for those agents links it from its
@@ -61,12 +61,12 @@ fn every_agent_whose_screen_asks_for_folder_trust_records_it_or_names_its_suppor
         assert!(
             records || gap,
             "{} draws a folder trust question but its definition declares no \
-             folder_trust file, and docs/INSTALL.md names it in no row linking {GAP_SECTION}",
+             folder_trust file, and docs/install/systems.md names it in no row linking {GAP_SECTION}",
             definition.name
         );
         assert!(
             !(records && gap),
-            "{} records its folder trust, yet docs/INSTALL.md still names it as a gap",
+            "{} records its folder trust, yet docs/install/systems.md still names it as a gap",
             definition.name
         );
     }
