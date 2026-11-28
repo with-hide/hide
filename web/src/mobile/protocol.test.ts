@@ -199,10 +199,16 @@ describe("mergeConversation", () => {
 
   it("holds a session of calls alone to the update cap, and keeps only the parts and places the kept updates name", () => {
     const place = { pane_id: "p", machine: "m" };
-    let held = mergeConversation(null, { mode: "reset", updates: [], parts: {}, sessions: {}, before: null });
-    for (let id = 1; id <= MAX_UPDATES + 500; id += 1) {
-      held = mergeConversation(held, { mode: "append", updates: [call(id)], parts: { [`c${id}`]: { kind: "letter", to: `agent-${id}`, body: null } }, sessions: { [`agent-${id}`]: place } });
-    }
+    const frame = (from: number, to: number) => {
+      const ids = Array.from({ length: to - from + 1 }, (_, index) => from + index);
+      return {
+        updates: ids.map(call),
+        parts: Object.fromEntries(ids.map((id) => [`c${id}`, { kind: "letter" as const, to: `agent-${id}`, body: null }])),
+        sessions: Object.fromEntries(ids.map((id) => [`agent-${id}`, place])),
+      };
+    };
+    const full = mergeConversation(null, { mode: "reset", ...frame(1, MAX_UPDATES), before: null });
+    const held = mergeConversation(full, { mode: "append", ...frame(MAX_UPDATES + 1, MAX_UPDATES + 500) });
     expect(held.updates).toHaveLength(MAX_UPDATES);
     expect(held.updates[0]?.id).toBe(501);
     expect(held.before).toBe(501);
