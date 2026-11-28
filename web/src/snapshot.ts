@@ -3743,6 +3743,9 @@ export type DeskSection = {
  */
 export type DeskViewSnapshot = { device_id: string; path: string; layout: ViewLayoutSnapshot; opened: number };
 
+/** The `session_cards` section: the sessions the open session conversation names, newest first and at most 32, as Desk's cards read from their sidebar rows, Desk on or off. */
+export type SessionCardsSection = { cards: DeskJob[] };
+
 /** The `desk_jobs` section: Desk's sessions as cards, newest first and at most 64, apart so a card's change never resends the conversation. */
 export type DeskJobsSection = {
   jobs: DeskJob[];

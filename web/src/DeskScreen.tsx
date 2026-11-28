@@ -14,14 +14,15 @@ import type { Actions } from "./actions";
 import { answerPlace, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
 import { hostBridge } from "./host";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
-import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, sessionFacts, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { deskOpener, deskShown, followFrom, followMoved, newSessionBeside, openSession, outputNamed, rightSide, showDesk, takeAnswer, type NewSessionFollow } from "./deskRoom";
 import { deskViewOf, DESK_SCREEN } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
 import { ThreadPanel } from "./components/desk/thread-panel";
-import { SessionChipProvider, type SessionChipSource } from "./components/desk/session-chip";
+import { SessionChipProvider } from "./components/desk/session-chip";
+import { useSessionChipSource } from "./sessionChipSource";
 import { SessionHead, SessionRecordFoot } from "./components/desk/desk-session";
 import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
@@ -327,7 +328,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     }
   }, [actions]);
   const room = useRoomActions(actions);
-  const chipSource = useSessionChipSource(room);
+  const openSessionPane = useUiStore((s) => s.deskRoom.session);
+  const chipSource = useSessionChipSource(room.session, openSessionPane);
   const chatActions = useMemo<DeskChatActions>(() => ({
     onOpen: (job) => room.job(job),
     onAnswer: (job) => room.job(job, true),
@@ -431,17 +433,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
  * pointer; a press opens the session beside Desk, and the chip of the session
  * open there is ringed (frame J).
  */
-function useSessionChipSource(room: RoomActions): SessionChipSource {
-  const rows = useShellStore((s) => allAgents(s.agents, s.rest?.status?.remote));
-  const section = useShellStore((s) => s.deskJobs);
-  const open = useUiStore((s) => s.deskRoom.session);
-  return useMemo(() => {
-    const byPane = new Map(rows.map((row) => [row.pane_id, row]));
-    const cards = laneCards(section);
-    return { facts: (session) => sessionFacts(byPane, cards, session, section), onOpen: room.session, open };
-  }, [rows, section, room, open]);
-}
-
 /** Every card Desk has: its jobs, their missions' workers, and the other sessions its conversation names. */
 function everyCard(): DeskJob[] {
   return laneCards(useShellStore.getState().deskJobs);
