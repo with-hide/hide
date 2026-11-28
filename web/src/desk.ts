@@ -459,13 +459,16 @@ function subjectOf(raw: unknown, locations: AcpToolCallFields["locations"]): str
   return locations?.[0]?.path ?? null;
 }
 
+const FILE_KINDS: ReadonlySet<AcpToolKind> = new Set(["read", "edit", "delete"]);
+
 /**
- * A call in one line: a shell call as its command, any other as its title,
- * followed by what it worked on when the title does not already say it
- * (`grep needle` where the reader titled it `grep`).
+ * A call in one line: a shell call as its command, a call on a file as the file (mockup v3 section 4: the kind's mark
+ * already says read or edit), any other as its title followed by what it worked on when the title does not already
+ * say it (`grep needle` where the reader titled it `grep`).
  */
 export function callName(line: Extract<ThreadLine, { kind: "tool" }>): string {
   if (line.toolKind === "execute" && line.input) return line.input;
+  if (FILE_KINDS.has(line.toolKind) && line.subject) return line.subject;
   return line.subject && !line.title.includes(line.subject) ? `${line.title} ${line.subject}`.trim() : line.title;
 }
 
