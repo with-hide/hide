@@ -1074,10 +1074,10 @@ The repeat lane, which retries nothing, leaves out a known flaky test that a pul
 Every issue CI files lives in with-hide/hide beside the user bug reports, so a contributor can open each one a test or a comment names: the flaky `quarantine` issues, the `nightly-failure` issues, and the `agent-canary` record and its failures.
 The labels tell them apart from user reports, and an issue a person files about the code itself takes the Development issue form and its `development` label.
 `ISSUE_REPOSITORY` in `scripts/ci-flaky-report.py` and `scripts/agent-canary-record.py` names that repository.
-Each job that files or reads these issues mints a token from the development issues GitHub App (its Client ID in `vars.HIDE_ISSUES_APP_CLIENT_ID`, and `secrets.HIDE_ISSUES_APP_KEY` in both the Actions and the Dependabot secret stores) with `actions/create-github-app-token`, and that token reads the run and writes the issue; the issues it files come from `with-hide-dev-issues[bot]`, which the contribution gate does not check.
+Each job that files these issues mints a token from the development issues GitHub App (its Client ID in `vars.HIDE_ISSUES_APP_CLIENT_ID`, and `secrets.HIDE_ISSUES_APP_KEY` in both the Actions and the Dependabot secret stores) with `actions/create-github-app-token`, and that token reads the run and writes the issue; the issues it files come from `with-hide-dev-issues[bot]`, which the contribution gate does not check.
 A reusable workflow receives the key from each caller by name.
 A lane whose run has no key, such as a fork's, files nothing and still passes.
-The repeat lane only reads the open `quarantine` issues, of the repository its run belongs to, so it reads them with the run's own token and `issues: read` (`pr.yml`'s `repeat` job and the nightly's call of `pr.yml` grant it): a fork's pull request reads them too.
+A job that only reads them, such as the repeat lane's count of the open `quarantine` issues, uses the run's own token with `issues: read` (`pr.yml`'s `repeat` job and the nightly's call of `pr.yml` grant it), which needs no key and works in a fork's pull request too.
 
 - Playwright runs with `retries: 1` when `CI` is set (`web/playwright.config.ts`, `desktop/playwright.config.ts`), and the Rust workspace runs under `cargo nextest` with the `ci` profile's `retries = 1` (`.config/nextest.toml`, `scripts/verify-cargo.sh nextest`).
   Neither retries locally: a flaky test fails where it is written.
