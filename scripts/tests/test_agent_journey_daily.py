@@ -338,6 +338,24 @@ class Runner(unittest.TestCase):
         self.assertEqual(len(list(self.runs.glob("daily-*/request.json"))), 1)
         self.assertEqual(len(list(self.runs.glob("daily-*/journey/report.json"))), 1)
 
+    def test_a_journey_that_fails_keeps_what_it_printed_in_the_runs_private_folder_and_not_in_the_log(self):
+        # Exit 2 before the report folder exists leaves no report, so the output is the only cause there is.
+        refusal = daily.Tail(daily.OUTPUT_TAIL)
+        refusal.data += b"invalid_agent_selection\n"
+
+        with mock.patch.object(daily, "checkout", return_value="c" * 40), mock.patch.object(daily, "install_clis"), \
+                mock.patch.object(daily, "build"), mock.patch.object(daily, "check_outside", return_value="answers"), \
+                mock.patch.object(daily, "step", return_value=(2, refusal)):
+            code = daily.run(self.SETTINGS)
+        record = json.loads((self.root / daily.RECORD).read_text())
+        self.assertEqual((code, record["run"], record["exit"]), (1, "journey left no report", 2))
+        kept = list(self.runs.glob("daily-*/journey-output.txt"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_bytes(), b"invalid_agent_selection\n")
+        self.assertEqual(kept[0].stat().st_mode & 0o077, 0)
+        self.assertEqual(kept[0].parent.stat().st_mode & 0o077, 0)
+        self.assertNotIn("invalid_agent_selection", "".join(p.read_text() for p in self.root.rglob("*.log")))
+
     def test_a_step_logs_its_exit_and_nothing_it_printed(self):
         stream = io.StringIO()
         with daily.OwnedProcesses(run_seconds=60) as owner:
