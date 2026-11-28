@@ -1152,17 +1152,28 @@ impl Runtime {
     }
 
     /// The panes of the tabs on one machine's screen; empty while another
-    /// device is in front, because none of this machine's tabs is then.
-    /// A project no list shows (an automation's own folder) is drawn by no
-    /// Workspace, though the keys typed into a run's terminal leave the
-    /// focus there: only the automation screen draws its panes, and says
-    /// which (`viewed_panes`, B17).
+    /// device is in front, because none of this machine's tabs is then, and
+    /// while no screen shows this machine: no window of it shows its own
+    /// screen and no paired machine's view of it is seated (`look.rs`,
+    /// `any_shows`). Its panes a paired machine's screen shows in a window
+    /// of this one are on screen there (`shown_there`), as the read axis
+    /// reads them. A project no list shows (an automation's own folder) is
+    /// drawn by no Workspace, though the keys typed into a run's terminal
+    /// leave the focus there: only the automation screen draws its panes,
+    /// and says which (`viewed_panes`, B17).
     pub(super) fn agent_sleep_on_screen(&self, device: Option<&str>) -> HashSet<String> {
         let tabs = match device {
+            _ if !self.look.any_shows() => Vec::new(),
             None if self.device_in_front(self.node.as_str()) => self.shown_agent_tabs(),
             None => Vec::new(),
             Some(device) => self.shown_node_tabs(device),
         };
+        let shown_there = self
+            .look
+            .shown_there()
+            .iter()
+            .filter(|pane| crate::address::pane_device(pane) == device)
+            .cloned();
         let unlisted: HashSet<&str> = self
             .snapshot
             .navigator
@@ -1182,6 +1193,7 @@ impl Runtime {
             .filter(|tab_id| !unlisted.contains(tab_id.as_str()))
             .flat_map(|tab_id| self.agent_sleep_tab_panes(tab_id))
             .chain(viewed)
+            .chain(shown_there)
             .collect()
     }
 

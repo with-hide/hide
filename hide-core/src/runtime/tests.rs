@@ -122,6 +122,8 @@ mod launched_brief;
 mod lineage;
 #[path = "tests/links.rs"]
 mod links;
+#[path = "tests/look_table.rs"]
+mod look_table;
 #[path = "tests/memory.rs"]
 mod memory;
 #[path = "tests/mission_letters.rs"]
@@ -606,6 +608,10 @@ impl RecordedStatistics {
     }
 }
 
+/// A core as a launch makes it, with one window of this machine connected
+/// and showing its own screen, as every window says on connecting
+/// (`window_screen`). A launch alone has no window (`look.rs`); a test of a
+/// machine no window of its own draws says so (`window_screen` `none`).
 pub(crate) fn runtime() -> Runtime {
     let state = scratch_dir("hide-core-runtime-");
     let options = CoreOptions {
@@ -637,6 +643,7 @@ pub(crate) fn runtime() -> Runtime {
         crate::node::test_devices(),
     );
     runtime.test_dirs.push(state);
+    runtime.set_window_screen(super::look::WindowScreen::Own, Vec::new());
     runtime
 }
 

@@ -3324,6 +3324,9 @@ pub(crate) mod tests {
             std::sync::Arc::new(hide_node::Local::new(Some(root.to_owned()))),
             crate::node::test_devices(),
         );
+        // A window of this machine shows its own screen, as every window
+        // says on connecting; a launch alone has none (`look.rs`).
+        runtime.set_window_screen(crate::runtime::look::WindowScreen::Own, Vec::new());
         let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
             {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
             {"id":"recipient","pane_id":"recipient","agent":kind,"agent_status":"working","state_change_seq":1,"lineage_session":"recipient-session"},
