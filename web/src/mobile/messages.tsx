@@ -9,6 +9,7 @@ import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
 import { QuestionLineView } from "../components/conversation/question-line";
 import { ToolRunLine } from "../components/conversation/tool-lines";
+import { Button } from "../components/ui/button";
 import type { ConversationRow, RowGap, UserLine } from "../components/conversation/rows";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -150,7 +151,7 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       case "letter": {
         const name = row.letter.peer?.name ?? null;
         const press = name ? onSession(name) : null;
-        return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <button type="button" className="pointer-events-auto truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</button> : undefined} />;
+        return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={press && name ? <Button variant="text" size="inline" className="pointer-events-auto min-w-0 truncate font-semibold underline-offset-2 hover:underline" data-phone-letter-session onClick={press}>{name}</Button> : undefined} />;
       }
       case "text":
         return <PhoneAgentText text={row.line.text} at={timed ? row.line.atMs : null} />;
