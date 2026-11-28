@@ -116,13 +116,16 @@ impl Question {
 }
 
 /// How a question call's result names the question an answer is for:
-/// by its words (Claude Code), by the id the agent gave it (Codex), or by
-/// its place among the call's questions, from 0 (OpenCode, Antigravity).
+/// by its words (Claude Code), by the id the agent gave it (Codex), by its
+/// place among the call's questions, from 0 (OpenCode, Antigravity), or as
+/// the one answer of a call that asked one question (Grok, whose result is
+/// the picked words alone and which a page may read without the call).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AnswerKey {
     Text(String),
     Id(String),
     Index(usize),
+    Only,
 }
 
 impl Call {
@@ -577,6 +580,7 @@ impl Thread {
                         AnswerKey::Text(text) => *text == question.text,
                         AnswerKey::Id(id) => question.id.as_ref() == Some(id),
                         AnswerKey::Index(at) => *at == index,
+                        AnswerKey::Only => questions.len() == 1,
                     };
                     names.then(|| capped(answer).0)
                 })
@@ -732,6 +736,7 @@ fn answered_mark(answers: &[(AnswerKey, String)]) -> Option<(&'static str, Value
                 AnswerKey::Text(text) => ("text", json!(capped(text).0)),
                 AnswerKey::Id(id) => ("id", json!(id)),
                 AnswerKey::Index(at) => ("index", json!(at)),
+                AnswerKey::Only => ("only", json!(true)),
             };
             json!({ name: key, "answer": capped(answer).0 })
         })

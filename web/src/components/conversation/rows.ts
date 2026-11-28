@@ -34,6 +34,13 @@ export type RunCounts = { commands: number; failed: number; read: number; search
 export type ToolRun = { key: string; lines: ThreadLine[]; counts: RunCounts; mark: ToolMark };
 
 /**
+ * Every key a run is known by: the key its each line would give it as its first. A run grows at its end while the
+ * session works and at its start when the page before is read, so its key moves; its open state and a reading place
+ * held on it follow it by any of these.
+ */
+export const runKeys = (run: Pick<ToolRun, "lines">): string[] => run.lines.map((line) => `${placeOf(line)}~run`);
+
+/**
  * A letter as its band draws it (`LetterBand`): sent by this session (a `hide letter send`) or received (a letter
  * delivered as a prompt), the other session when the record names it, its kind, its first line and its whole text.
  * `command` is what the session typed to send it.
@@ -127,7 +134,7 @@ function runMark(counts: RunCounts): ToolMark {
  * A line's lasting place in its record: a call's `at`, a message line's `id`. It never names the turn the line stands
  * in, whose start moves when the page before it is read, so a run or a letter keeps its key, and its open state, then.
  */
-const placeOf = (line: ThreadLine) => (line.kind === "tool" || line.kind === "hide" ? line.at : line.id);
+const placeOf = (line: ThreadLine) => (line.kind === "tool" || line.kind === "hide" || line.kind === "question" ? line.at : line.id);
 
 /** A run by its first line's lasting place. */
 function runOf(lines: ThreadLine[]): ToolRun {
@@ -281,7 +288,27 @@ type RowOf =
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
   | { kind: "foot"; live: ToolLine | null };
 
-export type ConversationRow = { key: string; turn: string; gap: RowGap } & RowOf;
+/**
+ * `aliases` are the other keys the row answers to: a run's and a row of Views' members', as they grow at either end
+ * (`runKeys`), and a question's call id.
+ */
+export type ConversationRow = { key: string; turn: string; gap: RowGap; aliases?: readonly string[] } & RowOf;
+
+/**
+ * The rows with each that grew keeping the key it was drawn with: a row whose own key `drawn` does not hold but one of
+ * whose `aliases` it does (a run the page before extended at its start) takes that key back and keeps its own among
+ * its aliases, so a list keyed by row keeps its measured height and the place being read. A key goes to one row only.
+ */
+export function carryKeys(rows: readonly ConversationRow[], drawn: ReadonlySet<string>): ConversationRow[] {
+  const taken = new Set(rows.map((row) => row.key));
+  return rows.map((row) => {
+    if (drawn.has(row.key) || !row.aliases) return row;
+    const kept = row.aliases.find((alias) => drawn.has(alias) && !taken.has(alias));
+    if (kept === undefined) return row;
+    taken.add(kept);
+    return { ...row, key: kept, aliases: [row.key, ...row.aliases] };
+  });
+}
 
 const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && (line.status === "pending" || line.status === "in_progress");
 
@@ -301,7 +328,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
   let live: ToolLine | null = null;
   turns.forEach((turn, index) => {
     let first = true;
-    const push = (row: { key: string } & RowOf, member = false) => {
+    const push = (row: { key: string; aliases?: readonly string[] } & RowOf, member = false) => {
       const gap: RowGap = first ? (rows.length === 0 ? "none" : "turn") : member ? "member" : "part";
       first = false;
       rows.push({ ...row, turn: turn.key, gap });
@@ -329,8 +356,9 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
             if (rest.length === 0) return;
             run = { ...runOf(rest), key: run.key };
           }
-          const unfolded = open.has(run.key);
-          push({ key: run.key, kind: "run", run, open: unfolded });
+          const aliases = runKeys(item.run);
+          const unfolded = aliases.some((key) => open.has(key));
+          push({ key: run.key, kind: "run", run, open: unfolded, aliases });
           if (unfolded) run.lines.forEach((line) => push({ key: placeOf(line), kind: "work", line }, true));
           return;
         }
@@ -341,10 +369,11 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           push({ key: placeOf(item.line), kind: "part", line: item.line });
           return;
         case "views":
-          push({ key: `${placeOf(item.lines[0]!)}~views`, kind: "views", lines: item.lines });
+          push({ key: `${placeOf(item.lines[0]!)}~views`, kind: "views", lines: item.lines, aliases: item.lines.map((line) => `${placeOf(line)}~views`) });
           return;
         case "question":
-          push({ key: item.line.id, kind: "question", line: item.line });
+          // Keyed by its place, as a call is; its call id stays one of its keys for what finds a question by it.
+          push({ key: placeOf(item.line), kind: "question", line: item.line, aliases: [item.line.id] });
           return;
       }
     });
