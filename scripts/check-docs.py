@@ -75,11 +75,8 @@ EXCEPTIONS = {
 
     'docs/adr/0059-mobile-companion.md',
 
-    'docs/agent-hooks.md',
 
-    'docs/delivery.md',
 
-    'docs/status-model.md',
 
     'hided/assets/mission/help.md',
 }
