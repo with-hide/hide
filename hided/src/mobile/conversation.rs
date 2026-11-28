@@ -46,10 +46,35 @@ const PAGE_UPDATES: usize = 600;
 /// One update with its part never reaches it ([`ITEM_BYTES`]), so every page
 /// carries at least one and nothing is passed over.
 const FRAME_BYTES: usize = 160 * 1024;
-/// The most bytes one update and its part take, from the caps below: a
-/// message's words at six bytes a character escaped (`\u0001`), its marks,
-/// or a call's tokens with its question and answers, or a letter's body.
+/// The most bytes one update and its part take as sent, with its id and the
+/// part's key: a message's words at six bytes a character escaped
+/// (`\u0001`) and its marks, a call within [`CALL_BYTES`], or a Hide call's
+/// few fields with its part, whose body is cut as a message is.
 const ITEM_BYTES: usize = 6 * MESSAGE_CHARS + 24 * 1024;
+/// The most bytes one call takes as sent: past it the call leaves out its
+/// changes, then its input and places, and says it was cut
+/// (`_meta.hide.truncated`), keeping its kind, state, time, question and
+/// answers, which [`META_BYTES`] bounds.
+const CALL_BYTES: usize = 96 * 1024;
+/// The characters an id the phone is sent as written keeps at most (a
+/// call's, a message's); a longer one is sent as its token, the same for the
+/// same id, so the phone still joins what shares it.
+const ID_CHARS: usize = 128;
+/// The most bytes a call's marks take: its questions' words, choices' names
+/// and ids, its answers and the answers a later page keyed, each escaped.
+const META_BYTES: usize = QUESTIONS
+    * (6 * (QUESTION_CHARS + 1) + QUESTIONS * (6 * (CHOICE_CHARS + 1) + 3) + 64)
+    + QUESTIONS * (6 * (ANSWER_CHARS + 1) + 3)
+    + QUESTIONS * (6 * (ANSWER_CHARS + 1) + 64)
+    + 256;
+/// The most bytes a call's fields beside its marks take once its changes,
+/// input and places are left out: its kind, state, title and id.
+const CALL_FIELDS_BYTES: usize = 6 * (ID_CHARS + 1) + 4 * 6 * (NAME_CHARS + 1) + 256;
+/// The most bytes a part takes: a body or an intent cut as a message is, and
+/// every other field a name.
+const PART_BYTES: usize = 6 * (MESSAGE_CHARS + 1) + 8 * 6 * (NAME_CHARS + 1) + 512;
+/// An update's id and the part's key with their punctuation.
+const WRAP_BYTES: usize = 64 + 6 * (ID_CHARS + 1);
 /// The characters a name the phone is sent keeps (a letter's sender or
 /// addressee, a session's), a question's words, one of its choices, one
 /// answer, and a letter's summary line; past each the rest is cut and `…`
@@ -69,13 +94,18 @@ const FRAME_REST_BYTES: usize = 4 * 1024;
 const SESSION_BYTES: usize = 6 * (NAME_CHARS + 1) + 512;
 const _: () = assert!(ITEM_BYTES < FRAME_BYTES);
 const _: () = assert!(FRAME_BYTES + SESSIONS * SESSION_BYTES + FRAME_REST_BYTES <= FRAME_LIMIT);
-// A call's tokens with its question and answers stay within one item.
+// A call cut to its marks fits its bound, and every kind of item fits one:
+// a call, a message with its marks, a Hide call with its part.
+const _: () = assert!(META_BYTES + CALL_FIELDS_BYTES <= CALL_BYTES);
+const _: () = assert!(CALL_BYTES + WRAP_BYTES <= ITEM_BYTES);
 const _: () = assert!(
-    CALL_TOKENS * 32
-        + QUESTIONS * 6 * (QUESTION_CHARS + 1 + QUESTIONS * (CHOICE_CHARS + 1))
-        + QUESTIONS * 6 * (ANSWER_CHARS + 1)
-        < ITEM_BYTES
+    6 * (MESSAGE_CHARS + 1)
+        + 6 * (2 * NAME_CHARS + SUMMARY_CHARS + ID_CHARS + 4)
+        + 512
+        + WRAP_BYTES
+        <= ITEM_BYTES
 );
+const _: () = assert!(CALL_FIELDS_BYTES + PART_BYTES + 2 * WRAP_BYTES <= ITEM_BYTES);
 /// The thread pages one page or one catch-up reads at most; a longer
 /// catch-up starts over from the newest page.
 const READS_PER_PAGE: usize = 8;
@@ -357,11 +387,19 @@ fn sent_len(update: &Value, parts: &BTreeMap<String, HideCall>) -> usize {
     let Some(sent) = redact(update, parts) else {
         return 0;
     };
+    // As `fields` lays it: `{"id":…,"update":…},`, and the part as
+    // `"<call id>":…,`.
     let part = (update["sessionUpdate"] == "tool_call")
-        .then(|| update["toolCallId"].as_str().and_then(|id| parts.get(id)))
+        .then(|| {
+            update["toolCallId"]
+                .as_str()
+                .and_then(|id| parts.get(id).map(|part| (id, part)))
+        })
         .flatten()
-        .map_or(0, |part| redact_part(part).to_string().len());
-    sent.to_string().len() + part
+        .map_or(0, |(id, part)| {
+            json!({wire_id(id): redact_part(part)}).to_string().len()
+        });
+    json!({"id": u64::MAX, "update": sent}).to_string().len() + 1 + part
 }
 
 /// The bytes `entries` and their parts take in a frame of the thread.
@@ -838,6 +876,26 @@ fn tokened_lines(text: &str, budget: &mut Budget) -> Option<String> {
     })
 }
 
+/// An id as the phone is sent it: as written within [`ID_CHARS`], else its
+/// token, so one id always reads the same.
+fn wire_id(id: &str) -> String {
+    if id.chars().count() <= ID_CHARS {
+        id.to_owned()
+    } else {
+        token(id)
+    }
+}
+
+/// What a question's answer is matched to it by, as the phone is sent it:
+/// a token of the id its record gave it, or of its whole words, so two
+/// questions whose shown words or ids read alike once cut stay apart.
+fn question_key(id: Option<&str>, text: &str) -> String {
+    match id {
+        Some(id) => token(&format!("id\u{0}{id}")),
+        None => token(&format!("text\u{0}{text}")),
+    }
+}
+
 /// `text` within `limit` characters, `…` saying it was cut.
 fn cut(text: &str, limit: usize) -> String {
     match text.char_indices().nth(limit) {
@@ -848,15 +906,20 @@ fn cut(text: &str, limit: usize) -> String {
 
 /// The marks of a call the phone draws by, made anew from the fields it
 /// reads alone: when it ran, the agent's own question (each question's
-/// words and its choices' names) and the operator's answers. The phone is
-/// sent what the agent says to the operator and what the operator answers,
-/// never what a tool did (the Conductor's decision, `docs/UI_BEHAVIOR.md`,
-/// The phone app).
-fn call_meta(update: &Value) -> Option<Value> {
+/// words, its choices' names and the key its answer is matched by), the
+/// operator's answers, and the answers a later page named by the question's
+/// id, words or place, each named by the same key. The phone is sent what
+/// the agent says to the operator and what the operator answers, never what
+/// a tool did (the Conductor's decision, `docs/ui-behavior/phone-app.md`).
+/// A call that made a Hide part keeps its time alone.
+fn call_meta(update: &Value, part: bool) -> Option<Value> {
     let hide = &update["_meta"]["hide"];
     let mut kept = Map::new();
     if let Some(at) = hide["at_ms"].as_u64() {
         kept.insert("at_ms".to_owned(), json!(at));
+    }
+    if part {
+        return (!kept.is_empty()).then(|| json!({"hide": kept}));
     }
     if let Some(questions) = hide["question"].as_array() {
         let questions = questions
@@ -870,7 +933,11 @@ fn call_meta(update: &Value) -> Option<Value> {
                     .take(QUESTIONS)
                     .map(|choice| json!(cut(choice.as_str().unwrap_or_default(), CHOICE_CHARS)))
                     .collect::<Vec<_>>();
-                json!({"text": cut(question["text"].as_str().unwrap_or_default(), QUESTION_CHARS), "choices": choices})
+                let text = question["text"].as_str().unwrap_or_default();
+                json!({
+                    "text": cut(text, QUESTION_CHARS), "choices": choices,
+                    "id": question_key(question["id"].as_str(), text),
+                })
             })
             .collect::<Vec<_>>();
         kept.insert("question".to_owned(), Value::Array(questions));
@@ -887,6 +954,25 @@ fn call_meta(update: &Value) -> Option<Value> {
             .collect::<Vec<_>>();
         kept.insert("answers".to_owned(), Value::Array(answers));
     }
+    if let Some(answered) = hide["answered"].as_array() {
+        let answered = answered
+            .iter()
+            .take(QUESTIONS)
+            .filter_map(|one| {
+                let answer = json!(cut(one["answer"].as_str()?, ANSWER_CHARS));
+                if let Some(at) = one["index"].as_u64() {
+                    return Some(json!({"index": at, "answer": answer}));
+                }
+                let key = match (one["id"].as_str(), one["text"].as_str()) {
+                    (Some(id), _) => question_key(Some(id), ""),
+                    (None, Some(text)) => question_key(None, text),
+                    (None, None) => return None,
+                };
+                Some(json!({"id": key, "answer": answer}))
+            })
+            .collect::<Vec<_>>();
+        kept.insert("answered".to_owned(), Value::Array(answered));
+    }
     (!kept.is_empty()).then(|| json!({"hide": kept}))
 }
 
@@ -896,15 +982,18 @@ fn call_meta(update: &Value) -> Option<Value> {
 /// since its part says what it did.
 fn redact_call(update: &Value, part: bool) -> Value {
     let mut out = Map::new();
-    for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
-        if !update[key].is_null() {
-            out.insert(key.to_owned(), update[key].clone());
+    for key in ["sessionUpdate", "kind", "status"] {
+        if let Some(word) = update[key].as_str() {
+            out.insert(key.to_owned(), json!(cut(word, NAME_CHARS)));
         }
+    }
+    if let Some(id) = update["toolCallId"].as_str() {
+        out.insert("toolCallId".to_owned(), json!(wire_id(id)));
     }
     if update["sessionUpdate"] == "tool_call" {
         out.insert("title".to_owned(), json!(""));
     }
-    if let Some(meta) = call_meta(update) {
+    if let Some(meta) = call_meta(update, part) {
         out.insert("_meta".to_owned(), meta);
     }
     if part {
@@ -960,10 +1049,26 @@ fn redact_call(update: &Value, part: bool) -> Value {
         // much: no change of it is sent rather than some.
         if cut {
             diffs.clear();
-            let meta = out.entry("_meta").or_insert_with(|| json!({"hide": {}}));
-            meta["hide"]["truncated"] = json!(true);
         }
         out.insert("content".to_owned(), Value::Array(diffs));
+    }
+    // Past its bytes as sent, the call leaves out its changes, then its
+    // input and places, until its kind, state, time and question are left.
+    let len =
+        |out: &Map<String, Value>| serde_json::to_string(out).map_or(usize::MAX, |text| text.len());
+    if len(&out) > CALL_BYTES {
+        cut = true;
+        if let Some(content) = out.get_mut("content") {
+            *content = json!([]);
+        }
+    }
+    if len(&out) > CALL_BYTES {
+        out.remove("rawInput");
+        out.remove("locations");
+    }
+    if cut {
+        let meta = out.entry("_meta").or_insert_with(|| json!({"hide": {}}));
+        meta["hide"]["truncated"] = json!(true);
     }
     Value::Object(out)
 }
@@ -996,7 +1101,7 @@ fn redact(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Value> {
             let mut out =
                 json!({"sessionUpdate": kind, "content": redact_block(&update["content"])?});
             if let Some(message) = update["messageId"].as_str() {
-                out["messageId"] = json!(message);
+                out["messageId"] = json!(wire_id(message));
             }
             // Its marks, made anew from the fields the phone reads, each
             // word within its cap.
@@ -1022,7 +1127,8 @@ fn redact(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Value> {
         }
         // A thought is counted in its run, never read on the phone.
         "agent_thought_chunk" => Some(json!({
-            "sessionUpdate": "agent_thought_chunk", "messageId": update["messageId"],
+            "sessionUpdate": "agent_thought_chunk",
+            "messageId": update["messageId"].as_str().map(wire_id),
             "content": {"type": "text", "text": ""},
         })),
         "tool_call" | "tool_call_update" => {
@@ -1108,7 +1214,7 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
             let parts = page
                 .parts
                 .iter()
-                .map(|(id, part)| (id.clone(), redact_part(part)))
+                .map(|(id, part)| (wire_id(id), redact_part(part)))
                 .collect::<Map<_, _>>();
             fields.insert("updates".to_owned(), Value::Array(updates));
             if let Some(id) = page.drop_from {
@@ -1226,6 +1332,9 @@ mod tests {
     struct Session {
         _home: tempfile::TempDir,
         agent: Agent,
+        /// The id the engine names the session by, for an agent whose
+        /// session is a row of a database rather than a file.
+        id: Option<String>,
         home: PathBuf,
         cwd: PathBuf,
         path: PathBuf,
@@ -1250,6 +1359,7 @@ mod tests {
             let session = Self {
                 _home: home,
                 agent: Agent::Claude,
+                id: None,
                 home: root,
                 cwd,
                 path,
@@ -1342,6 +1452,69 @@ mod tests {
                         folder.join("updates.jsonl"),
                     )
                 }
+                Agent::OpenCode => {
+                    let script = session.home.join("opencode.sql");
+                    install(
+                        &fixtures.join("opencode-2.0.29/opencode.sql"),
+                        &script,
+                        &session.cwd,
+                    );
+                    let folder = session.home.join(".local/share/opencode");
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let database = folder.join("opencode.db");
+                    rusqlite::Connection::open(&database)
+                        .unwrap()
+                        .execute_batch(&std::fs::read_to_string(&script).unwrap())
+                        .unwrap();
+                    return Self {
+                        agent,
+                        id: Some("ses_e734b9580ffek8rvRhfLo6NEsw".to_owned()),
+                        path: database,
+                        ..session
+                    };
+                }
+                Agent::Antigravity => {
+                    let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
+                    let transcript = hide_session::antigravity::transcript(&session.home, id);
+                    install(
+                        &fixtures.join("antigravity-1.4.11/transcript_full.jsonl"),
+                        &transcript,
+                        &session.cwd,
+                    );
+                    // agy's index row is what proves the conversation's checkout.
+                    let folder = session.home.join(".gemini/antigravity-cli");
+                    std::fs::create_dir_all(folder.join("conversations")).unwrap();
+                    std::fs::write(folder.join("conversations").join(format!("{id}.db")), b"")
+                        .unwrap();
+                    let index =
+                        rusqlite::Connection::open(folder.join("conversation_summaries.db"))
+                            .unwrap();
+                    index
+                        .execute_batch(
+                            &std::fs::read_to_string(
+                                fixtures.join("../adapters/antigravity-1.3.6/summaries.sql"),
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap();
+                    let wire = hide_platform::path::to_wire(&session.cwd).unwrap();
+                    let slash = if wire.starts_with('/') { "" } else { "/" };
+                    let uri = format!("file://{slash}{}", wire.replace(' ', "%20"));
+                    index
+                        .execute(
+                            "INSERT INTO conversation_summaries (conversation_id, title, last_modified_time, \
+                             workspace_uris, parent_conversation_id, last_user_input_time, app_data_dir) \
+                             VALUES (?1, 'login card', ?3, ?2, '', ?3, 'antigravity-cli')",
+                            rusqlite::params![id, json!([uri]).to_string(), "2026-10-30 12:22:45+00:00"],
+                        )
+                        .unwrap();
+                    return Self {
+                        agent,
+                        id: Some(id.to_owned()),
+                        path: transcript,
+                        ..session
+                    };
+                }
                 other => panic!("no real session of {other:?} here"),
             };
             install(&fixture, &path, &session.cwd);
@@ -1366,7 +1539,10 @@ mod tests {
         fn source(&self) -> Source {
             Source {
                 agent: self.agent,
-                identity: SessionIdentity::path(self.path.clone()),
+                identity: match &self.id {
+                    Some(id) => SessionIdentity::id(id.clone()),
+                    None => SessionIdentity::path(self.path.clone()),
+                },
                 cwd: Some(self.cwd.to_str().unwrap().to_owned()),
             }
         }
@@ -1642,12 +1818,77 @@ mod tests {
         fields
     }
 
+    /// The keys a frame of the thread is made of: its fields, an update's,
+    /// a message's piece and marks, a call's and its marks, a place, a
+    /// change, a question and an answer, a part's, and a session's place.
+    const PROTOCOL_KEYS: &[&str] = &[
+        "updates",
+        "parts",
+        "sessions",
+        "drop_from",
+        "id",
+        "update",
+        "sessionUpdate",
+        "messageId",
+        "content",
+        "type",
+        "text",
+        "mimeType",
+        "data",
+        "name",
+        "uri",
+        "_meta",
+        "hide",
+        "origin",
+        "from",
+        "kind",
+        "summary",
+        "at_ms",
+        "toolCallId",
+        "title",
+        "status",
+        "rawInput",
+        "locations",
+        "path",
+        "oldText",
+        "newText",
+        "truncated",
+        "question",
+        "choices",
+        "answers",
+        "answered",
+        "index",
+        "answer",
+        "entries",
+        "to",
+        "body",
+        "letter_kind",
+        "reply_to",
+        "intent",
+        "agent_id",
+        "view",
+        "target",
+        "view_id",
+        "mission",
+        "pane_id",
+        "machine",
+    ];
+
+    /// Every key of `value` but those of the parts' and the sessions' maps,
+    /// whose keys are a call's id and a session's name.
     fn keys(value: &Value, found: &mut Vec<String>) {
         match value {
             Value::Array(items) => items.iter().for_each(|item| keys(item, found)),
             Value::Object(fields) => fields.iter().for_each(|(key, item)| {
                 found.push(key.clone());
-                keys(item, found);
+                if matches!(key.as_str(), "parts" | "sessions") {
+                    item.as_object()
+                        .into_iter()
+                        .flatten()
+                        .for_each(|(_, inner)| keys(inner, found));
+                } else {
+                    keys(item, found);
+                }
             }),
             _ => {}
         }
@@ -1719,6 +1960,8 @@ mod tests {
             Agent::Pi,
             Agent::Omp,
             Agent::Grok,
+            Agent::OpenCode,
+            Agent::Antigravity,
         ] {
             let session = Session::real(agent);
             let (_, page) = session.open(Form::Thread);
@@ -1733,6 +1976,7 @@ mod tests {
                 let word = word.trim();
                 !word.is_empty()
                     && !structure.contains(&word)
+                    && !PROTOCOL_KEYS.contains(&word)
                     && !INPUT_KEYS.iter().any(|key| word.eq_ignore_ascii_case(key))
             });
             secret.sort();
@@ -1749,10 +1993,18 @@ mod tests {
             let sent = reachable.to_string();
             let mut sent_words = Vec::new();
             values(&reachable, &mut sent_words);
-            // The frame's own keys are its shape, not a call's words.
+            // Every key of the frame is one of the protocol's own, so a word
+            // of a call never leaves as a key; the keys of the parts (call
+            // ids) and of the sessions (names) are values, looked at as such.
             let mut shape = Vec::new();
             keys(&reachable, &mut shape);
-            secret.retain(|word| !shape.contains(word));
+            for key in &shape {
+                assert!(
+                    PROTOCOL_KEYS.contains(&key.as_str())
+                        || INPUT_KEYS.iter().any(|kept| key.eq_ignore_ascii_case(kept)),
+                    "{agent:?}: the key {key:?} is not the protocol's"
+                );
+            }
             for word in &secret {
                 // A word too short to look for inside others, or one of
                 // digits and hex alone (an id or a number, which a token or
@@ -1985,43 +2237,181 @@ mod tests {
         assert_eq!(words(&next), ["다음"]);
     }
 
-    /// The frame of a page of the largest items with every session placed at
-    /// the longest names stays within what the relay carries.
-    #[test]
-    fn a_frame_of_the_largest_items_and_sessions_stays_within_the_relays() {
-        let widest = "\u{1}".repeat(MESSAGE_CHARS);
-        let updates = (0..5)
-            .map(|index| json!({
-                "sessionUpdate": "agent_message_chunk", "messageId": format!("m{index}"),
-                "content": {"type": "text", "text": widest},
-                "_meta": {"hide": {"from": "\u{1}".repeat(NAME_CHARS * 2), "summary": "\u{1}".repeat(SUMMARY_CHARS * 2), "origin": "letter"}},
+    /// Words that escape at six bytes a character.
+    fn widest(chars: usize) -> String {
+        "\u{1}".repeat(chars)
+    }
+
+    /// A question call at every cap at once: 2,000 new files of one line
+    /// each, input at its widest, eight questions of the longest words,
+    /// choices and ids, and the longest answers, keyed and not.
+    fn widest_call(id: &str) -> Value {
+        let questions = (0..QUESTIONS * 2)
+            .map(|at| json!({
+                "text": widest(QUESTION_CHARS * 3), "id": format!("{}{at}", widest(ID_CHARS * 2)),
+                "choices": (0..QUESTIONS * 2).map(|_| widest(CHOICE_CHARS * 3)).collect::<Vec<_>>(),
             }))
             .collect::<Vec<_>>();
-        let start = page_start(&updates, &BTreeMap::new()).unwrap();
-        assert!(start < updates.len(), "one item always fits");
-        let page = Page {
-            entries: updates[start..]
-                .iter()
-                .enumerate()
-                .map(|(at, update)| Entry {
-                    id: FIRST_ID + at as u64,
-                    update: update.clone(),
-                })
-                .collect(),
-            ..Page::default()
-        };
-        let sessions = (0..SESSIONS)
-            .map(|index| (format!("{index}{}", "\u{1}".repeat(NAME_CHARS)), json!({"pane_id": "w9J:p1JY", "machine": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60"})))
-            .collect::<Map<_, _>>();
-        let mut frame = json!({
-            "type": "conversation", "device_id": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60", "pane_id": "w9J:p1JY",
-            "state": "ok", "mode": "reset", "before": u64::MAX, "running": {"kind": "command", "since_ms": u64::MAX},
-        });
-        for (name, value) in fields(&page, Form::Thread, Value::Object(sessions)) {
-            frame[name] = value;
+        json!({
+            "sessionUpdate": "tool_call", "toolCallId": format!("{id}{}", widest(ID_CHARS * 2)),
+            "title": widest(1_000), "kind": "edit", "status": "completed",
+            "rawInput": {"command": widest(5_000), "path": (0..INPUT_ITEMS).map(|at| vec![widest(50 + at); INPUT_ITEMS]).collect::<Vec<_>>()},
+            "locations": (0..INPUT_ITEMS * 2).map(|at| json!({"path": format!("/{at}")})).collect::<Vec<_>>(),
+            "content": (0..CALL_TOKENS).map(|at| json!({"type": "diff", "path": format!("/new/{at}"), "oldText": null, "newText": "x"})).collect::<Vec<_>>(),
+            "_meta": {"hide": {
+                "at_ms": u64::MAX, "question": questions,
+                "answers": (0..QUESTIONS * 2).map(|_| widest(ANSWER_CHARS * 3)).collect::<Vec<_>>(),
+                "answered": (0..QUESTIONS * 2).map(|at| json!({"text": widest(QUESTION_CHARS * 3 + at), "answer": widest(ANSWER_CHARS * 3)})).collect::<Vec<_>>(),
+            }},
+        })
+    }
+
+    /// The reviewer's call at every cap, sent through the real redaction:
+    /// within its bytes, marked cut, and still the agent's whole question.
+    #[test]
+    fn a_call_at_every_cap_stays_within_its_bytes_and_keeps_its_question() {
+        let sent = redact_call(&widest_call("q"), false);
+        let bytes = sent.to_string().len();
+        assert!(bytes <= CALL_BYTES, "{bytes} bytes");
+        assert_eq!(sent["_meta"]["hide"]["truncated"], true);
+        assert_eq!(sent["content"], json!([]));
+        assert_eq!(
+            sent["_meta"]["hide"]["question"].as_array().unwrap().len(),
+            QUESTIONS
+        );
+        assert_eq!(
+            sent["_meta"]["hide"]["answered"].as_array().unwrap().len(),
+            QUESTIONS
+        );
+        assert_eq!(
+            sent["toolCallId"].as_str().unwrap().len(),
+            24,
+            "a long id leaves as its token"
+        );
+    }
+
+    /// A page of the largest item of every kind (a call at every cap, a
+    /// message at its longest with the longest marks, a Hide call whose part
+    /// has the longest body and names), with every session placed at the
+    /// longest names: each frame stays within what the relay carries, each
+    /// page carries at least one item, and the pages together carry them all.
+    #[test]
+    fn frames_of_the_largest_items_stay_within_the_relays_and_carry_every_item() {
+        let mut updates = Vec::new();
+        let mut parts = BTreeMap::new();
+        for at in 0..4 {
+            updates.push(widest_call(&format!("c{at}")));
+            updates.push(json!({
+                "sessionUpdate": "agent_message_chunk", "messageId": format!("m{at}{}", widest(ID_CHARS * 2)),
+                "content": {"type": "text", "text": widest(MESSAGE_CHARS * 2)},
+                "_meta": {"hide": {"from": widest(NAME_CHARS * 2), "kind": widest(NAME_CHARS * 2), "summary": widest(SUMMARY_CHARS * 2), "origin": "letter", "at_ms": u64::MAX}},
+            }));
+            let letter = format!("l{at}{}", widest(ID_CHARS * 2));
+            updates.push(json!({"sessionUpdate": "tool_call", "toolCallId": letter, "title": "", "kind": "execute", "status": "completed", "_meta": {"hide": {"at_ms": u64::MAX}}}));
+            parts.insert(
+                letter,
+                HideCall::Letter {
+                    to: Some(widest(NAME_CHARS * 2)),
+                    body: Some(widest(MESSAGE_CHARS * 2)),
+                    letter_kind: Some(widest(NAME_CHARS * 2)),
+                    reply_to: Some(widest(NAME_CHARS * 2)),
+                },
+            );
         }
-        let bytes = frame.to_string().len();
-        assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+        for update in &updates {
+            assert!(
+                sent_len(update, &parts) <= ITEM_BYTES,
+                "{} bytes",
+                sent_len(update, &parts)
+            );
+        }
+        let sessions = (0..SESSIONS)
+            .map(|index| (format!("{index}{}", widest(NAME_CHARS)), json!({"pane_id": "w9J:p1JY", "machine": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60"})))
+            .collect::<Map<_, _>>();
+        let (mut rest, mut carried) = (updates.clone(), 0);
+        while !rest.is_empty() {
+            let start = page_start(&rest, &parts).unwrap_or(0);
+            assert!(start < rest.len(), "a page carries at least one item");
+            let taken = rest.split_off(start);
+            carried += taken.len();
+            let page = Page {
+                entries: taken
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, update)| Entry {
+                        id: FIRST_ID + at as u64,
+                        update,
+                    })
+                    .collect(),
+                parts: parts.clone(),
+                ..Page::default()
+            };
+            let mut frame = json!({
+                "type": "conversation", "device_id": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60", "pane_id": "w9J:p1JY",
+                "state": "ok", "mode": "older", "before": u64::MAX, "drop_from": u64::MAX, "running": {"kind": "command", "since_ms": u64::MAX},
+            });
+            // Only the parts of the page's own calls go with it.
+            let own = page
+                .entries
+                .iter()
+                .filter_map(|entry| entry.update["toolCallId"].as_str())
+                .collect::<Vec<_>>();
+            let page = Page {
+                parts: parts
+                    .iter()
+                    .filter(|(id, _)| own.contains(&id.as_str()))
+                    .map(|(id, part)| (id.clone(), part.clone()))
+                    .collect(),
+                ..page
+            };
+            for (name, value) in fields(&page, Form::Thread, Value::Object(sessions.clone())) {
+                frame[name] = value;
+            }
+            let bytes = frame.to_string().len();
+            assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+        }
+        assert_eq!(carried, updates.len());
+    }
+
+    /// An answer a later page named by its question's id or words finds that
+    /// question and no other, though two ids, or two questions' words, read
+    /// alike once cut for the phone.
+    #[test]
+    fn an_answer_a_later_page_names_finds_its_question_and_no_other() {
+        let id = |end: &str| format!("{}{end}", "k".repeat(ID_CHARS * 2));
+        let words = |end: &str| format!("{}{end}", "어느 쪽".repeat(QUESTION_CHARS));
+        let asked = redact_call(
+            &json!({"sessionUpdate": "tool_call", "toolCallId": "q", "kind": "other", "status": "pending", "_meta": {"hide": {"question": [
+                {"text": "첫째", "id": id("1"), "choices": ["A"]}, {"text": "둘째", "id": id("2"), "choices": ["B"]},
+                {"text": words("1"), "choices": ["C"]}, {"text": words("2"), "choices": ["D"]},
+            ]}}}),
+            false,
+        );
+        let answered = redact_call(
+            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "q", "_meta": {"hide": {"answered": [
+                {"id": id("2"), "answer": "B"}, {"text": words("2"), "answer": "D"}, {"index": 0, "answer": "A"},
+            ]}}}),
+            false,
+        );
+        let keys = asked["_meta"]["hide"]["question"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|question| question["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let shown = asked["_meta"]["hide"]["question"].as_array().unwrap();
+        assert_eq!(
+            shown[2]["text"], shown[3]["text"],
+            "the words read alike once cut"
+        );
+        assert_eq!(
+            keys.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            4
+        );
+        let named = answered["_meta"]["hide"]["answered"].as_array().unwrap();
+        assert_eq!(named[0], json!({"id": keys[1], "answer": "B"}));
+        assert_eq!(named[1], json!({"id": keys[3], "answer": "D"}));
+        assert_eq!(named[2], json!({"index": 0, "answer": "A"}));
     }
 
     /// A session long enough that what a pull serves of the page read
