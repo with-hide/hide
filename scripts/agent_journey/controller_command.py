@@ -6,9 +6,10 @@ the command's, and its answer is in the response file.
 The C provider owns this process and every descendant, including on timeout.
 Drain both pipes together with a retained-byte cap; inherited pipes cannot
 keep a finished command's driver alive indefinitely. A capture that misses a
-stream's end names each stream's state: `ended`, `open` (no end within
-PIPE_END_SECONDS of the command's exit, as when a descendant still holds it),
-or the reader's error type; and `child_ms` says how long the command ran.
+stream's end names each stream's state: `ended`, `open` (its reader still
+waiting after its own wait of up to PIPE_END_SECONDS, the readers waited on in
+turn once the command exits, as when a descendant still holds the stream), or
+the reader's error type; and `child_ms` says how long the command ran.
 """
 
 import json
