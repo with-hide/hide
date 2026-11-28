@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { conversationRows, conversationTurns, runCounts, type ConversationRow } from "../components/conversation/rows";
+import { phoneLines } from "./messages";
+import type { Conversation, PhoneAgent, PhoneThreadUpdate } from "./protocol";
+
+// What a Mac sends a phone that reads the thread (hided/src/mobile/conversation.rs): a call's kind, state and time, its title
+// empty, and a fixed-length token in place of each piece of its input, each place and each changed line.
+const token = (seed: string) => seed.padEnd(24, "0").slice(0, 24);
+let next = 1;
+const at = (update: PhoneThreadUpdate["update"]): PhoneThreadUpdate => ({ id: next++, update });
+const say = (kind: "user_message_chunk" | "agent_message_chunk", text: string, id: string) => at({ sessionUpdate: kind, messageId: id, content: { type: "text", text } });
+const run = (id: string, status: "completed" | "failed") => at({ sessionUpdate: "tool_call", toolCallId: id, title: "", kind: "execute", status, rawInput: { command: token(`c${id}`) } });
+const read = (id: string, place: string) => at({ sessionUpdate: "tool_call", toolCallId: id, title: "", kind: "read", status: "completed", locations: [{ path: token(place) }] });
+const edit = (id: string, place: string, lines: string[] | null) =>
+  at({ sessionUpdate: "tool_call", toolCallId: id, title: "", kind: "edit", status: "completed", locations: [{ path: token(place) }], ...(lines ? { content: [{ type: "diff" as const, path: token(place), newText: lines.map(token).join("\n") }] } : { _meta: { hide: { truncated: true } } }) });
+
+const conversation = (updates: PhoneThreadUpdate[], rest: Partial<Conversation> = {}): Conversation => ({ messages: [], updates, parts: {}, sessions: {}, before: null, ...rest });
+const rowsOf = (value: Conversation, agents: PhoneAgent[] = [], open: ReadonlySet<string> = new Set()) =>
+  conversationRows(conversationTurns(phoneLines(value, agents).lines), { working: false, open, handed: false, foot: false });
+
+function shape(rows: readonly ConversationRow[]): string[] {
+  return rows.map((row) => {
+    switch (row.kind) {
+      case "user":
+        return `user:${row.line.text}`;
+      case "text":
+        return `text:${row.line.text}`;
+      case "run":
+        return `run:${JSON.stringify(runCounts(row.run.lines))}`;
+      case "letter":
+        return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "question":
+        return `question:${row.line.questions.map((question) => `${question.text}=${question.answer ?? "?"}`).join("|")}`;
+      default:
+        return row.kind;
+    }
+  });
+}
+
+describe("the phone's conversation, drawn with the desktop's rows from what the Mac sends", () => {
+  it("folds the calls between two pieces of words into one gray line counted from tokens alone", () => {
+    const rows = rowsOf(conversation([
+      say("user_message_chunk", "메모리 재 줘", "u1"),
+      say("agent_message_chunk", "재 볼게요.", "a1"),
+      run("c1", "completed"),
+      run("c2", "failed"),
+      read("r1", "plan"),
+      read("r2", "plan"),
+      edit("e1", "plan", ["a", "b"]),
+      say("agent_message_chunk", "248 MB예요.", "a2"),
+    ]));
+    // A file read twice counts once, as the desktop counts it, because the same path is the same token.
+    expect(shape(rows)).toEqual([
+      "user:메모리 재 줘",
+      "text:재 볼게요.",
+      `run:${JSON.stringify({ commands: 2, failed: 1, read: 1, searched: 0, fetched: 0, edited: 1, added: 2, removed: 0, other: 0, thoughts: 0 })}`,
+      "text:248 MB예요.",
+    ]);
+  });
+
+  it("says a call past the Mac's tokens changed its file, with no lines to count", () => {
+    const rows = rowsOf(conversation([say("agent_message_chunk", "고쳤어요.", "a1"), edit("e1", "big", null), say("agent_message_chunk", "끝.", "a2")]));
+    const counts = rows.find((row) => row.kind === "run");
+    expect(counts?.kind === "run" && runCounts(counts.run.lines)).toMatchObject({ edited: 1, added: 0, removed: 0 });
+  });
+
+  it("draws a letter the session received as a band, never the operator's bubble, and names its sender among the phone's agents", () => {
+    const peer: PhoneAgent = { device_id: "local", pane_id: "w1:p2", root_pane_id: "w1:p2", group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "codex", title: "m110-mini-journey", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false };
+    const value = conversation(
+      [
+        at({ sessionUpdate: "user_message_chunk", messageId: "b", content: { type: "text", text: "🦉 m110-mini-journey 답장: 확인을 넣었어요 · hide inbox" }, _meta: { hide: { origin: "letter", from: "m110-mini-journey", kind: "reply", summary: "확인을 넣었어요" } } }),
+        say("agent_message_chunk", "확인했어요.", "a1"),
+      ],
+      { sessions: { "m110-mini-journey": { pane_id: "w1:p2", machine: "local" } } },
+    );
+    const rows = rowsOf(value, [peer]);
+    expect(shape(rows)).toEqual(["letter:received:reply:확인을 넣었어요", "text:확인했어요."]);
+    expect(phoneLines(value, [peer]).keys.get("m110-mini-journey")).toEqual({ device_id: "local", pane_id: "w1:p2" });
+    expect(shape(rowsOf(value, [peer], new Set([rows[0]!.key])))[0]).toBe("letter:received:reply:확인을 넣었어요:open");
+  });
+
+  it("draws the agent's own question with the answer it got", () => {
+    const rows = rowsOf(conversation([
+      say("agent_message_chunk", "하나만 정할게요.", "a1"),
+      at({ sessionUpdate: "tool_call", toolCallId: "q1", title: "", kind: "other", status: "pending", rawInput: { questions: [token("q")] }, _meta: { hide: { question: [{ text: "어느 폴더에 둘까요?", choices: ["새 폴더", "기존 폴더"] }] } } }),
+      at({ sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["새 폴더"] } } }),
+    ]));
+    expect(shape(rows)).toEqual(["text:하나만 정할게요.", "question:어느 폴더에 둘까요?=새 폴더"]);
+  });
+
+  it("draws a Mac before the thread as words alone: the operator's bubble, the agent's words, no gray line", () => {
+    const rows = rowsOf(conversation([], { messages: [{ id: 1, who: "you", text: "재 줘", truncated: false, at_ms: 0 }, { id: 2, who: "agent", text: "248 MB예요.", truncated: false, at_ms: 0 }] }));
+    expect(shape(rows)).toEqual(["user:재 줘", "text:248 MB예요."]);
+  });
+});
