@@ -49,6 +49,16 @@ it("says a run's counts in one gray line, a failure alone in red, and opens or f
   expect(toggle).toHaveBeenCalledTimes(1);
 });
 
+it("says how long the agent thought in the bare thought's place, and how many earlier lines a cap left out, when the screen knows them", async () => {
+  const run = runOf([{ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "plan" } }, command("c1", "completed")]);
+  const plain = await render(<ToolRunLine run={run} open={false} onToggle={vi.fn()} />);
+  expect(plain.querySelector("[data-conversation-run]")?.textContent).toBe("Thought · Ran 1 command");
+  const timed = await render(<ToolRunLine run={run} open={false} onToggle={vi.fn()} thoughtMs={100_000} cut={3} />);
+  const line = timed.querySelector("[data-conversation-run]")!;
+  expect(line.textContent).toMatch(/^Thought 1\s?m\S* · Ran 1 command · 3 earlier left out$/);
+  expect(timed.querySelector("[data-tool-cut]")?.getAttribute("data-tool-cut")).toBe("3");
+});
+
 it("draws a run that cannot open, as the phone draws it, as its mark and words alone with no button or chevron", async () => {
   const run = runOf([command("c1", "completed"), command("c2", "failed")]);
   const host = await render(<ToolRunLine run={run} open={false} />);
@@ -79,6 +89,9 @@ it("draws a letter's band by its arrow, name, kind and first line, opens the who
   const open = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: null }} open onToggle={toggle} />);
   expect(open.querySelector("[data-letter-text]")?.textContent).toBe("1) 지웠어요\n2) 다시 돌렸어요");
   expect(open.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→m110-mini-journeyLetter");
+  // A screen's own word stands at the band's end, before the chevron.
+  const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
+  expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
   // A reply whose letter the record does not hold names no one.
   const nameless = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={toggle} />);
   expect(nameless.querySelector("[data-letter-peer]")).toBeNull();

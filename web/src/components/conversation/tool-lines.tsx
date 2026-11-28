@@ -6,8 +6,9 @@ import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, FilePenIcon, FileSea
 import type { ReactNode } from "react";
 import { callName, type AcpContentBlock } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
+import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
-import { useRunningClock } from "../elapsed";
+import { formatElapsed, useRunningClock } from "../elapsed";
 import { Button } from "../ui/button";
 import { diffCounts } from "./diff";
 import { toolMark, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
@@ -38,11 +39,16 @@ export function ChangeCounts({ added, removed, both = false }: { added: number; 
   );
 }
 
-/** A run's counts in words, in the order the gray line says them: commands, failures, reads, searches, web, changes, other tools. */
-function RunWords({ counts, tail = null }: { counts: RunCounts; tail?: ReactNode }) {
-  const { t } = useInterfaceTranslation();
+/**
+ * A run's counts in words, in the order the gray line says them: thought (with how long, when the screen knows it),
+ * commands, failures, reads, searches, web, changes, other tools, and the earlier lines a cap left out; `tail` follows
+ * the last one.
+ */
+function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; tail?: ReactNode }) {
+  const { t, i18n } = useInterfaceTranslation();
   const parts: ReactNode[] = [];
-  if (counts.thoughts) parts.push(<span key="thoughts">{t("conversation.run.thoughts")}</span>);
+  if (thoughtMs !== null) parts.push(<span key="thoughts" data-tool-thought-ms={thoughtMs}>{t("conversation.run.thoughtFor", { time: formatElapsed(requireInterfaceLanguage(i18n.language), thoughtMs) })}</span>);
+  else if (counts.thoughts) parts.push(<span key="thoughts">{t("conversation.run.thoughts")}</span>);
   if (counts.commands) parts.push(<span key="commands">{t("conversation.run.commands", { count: counts.commands })}</span>);
   if (counts.failed) parts.push(<span key="failed" className="text-destructive" data-tool-failed={counts.failed}>{t("conversation.run.failed", { count: counts.failed })}</span>);
   if (counts.read) parts.push(<span key="read">{t("conversation.run.read", { count: counts.read })}</span>);
@@ -58,6 +64,7 @@ function RunWords({ counts, tail = null }: { counts: RunCounts; tail?: ReactNode
   }
   if (counts.other) parts.push(<span key="other">{t("conversation.run.other", { count: counts.other })}</span>);
   if (parts.length === 0) parts.push(<span key="work">{t("conversation.run.work")}</span>);
+  if (cut > 0) parts.push(<span key="cut" data-tool-cut={cut}>{t("conversation.run.cut", { count: cut })}</span>);
   // The counts are what the line says, so a narrow column wraps them, between two counts only, and never cuts one.
   return (
     <span className="min-w-0 text-left">
@@ -74,19 +81,21 @@ function RunWords({ counts, tail = null }: { counts: RunCounts; tail?: ReactNode
  * A run of tools between two pieces of the agent's words, as one gray line (mockup v3 section 2): its mark, its counts
  * by kind (`명령 10개 실행 · 1개 실패 · 파일 2개 읽음 · 파일 1개 고침 +182 −0`) and a chevron, right while folded and down
  * while its lines stand open under it. Pressing it opens or folds them in place. Without `onToggle` (the phone, whose
- * runs never open) it is the same mark and words alone, with no button and no chevron.
+ * runs never open) it is the same mark and words alone, with no button and no chevron. `thoughtMs`, when the screen
+ * knows how long the agent thought before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare
+ * 생각's place; `cut` is how many earlier lines a cap left out of the record, said last (`앞 3개 빠짐`).
  */
 /** A gray line's mark, held to its first line when the counts wrap. */
 function RunMark({ mark }: { mark: ToolMark }) {
   return <span className="flex h-lh shrink-0 items-center"><ToolMarkIcon mark={mark} /></span>;
 }
 
-export function ToolRunLine({ run, open, onToggle }: { run: ToolRun; open: boolean; onToggle?: () => void }) {
+export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number }) {
   if (!onToggle) {
     return (
       <p className="flex max-w-full min-w-0 items-start gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
         <RunMark mark={run.mark} />
-        <RunWords counts={run.counts} />
+        <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
       </p>
     );
   }
@@ -94,7 +103,7 @@ export function ToolRunLine({ run, open, onToggle }: { run: ToolRun; open: boole
   return (
     <Button variant="text" size="inline" className="max-w-full min-w-0 items-start self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
       <RunMark mark={run.mark} />
-      <RunWords counts={run.counts} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
+      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
   );
 }
@@ -139,6 +148,12 @@ export function ToolLineView({ line }: { line: ToolLine }) {
       <ToolHead line={line} />
     </div>
   );
+}
+
+/** A thought of an opened run: the word 생각 and its first two lines, the whole on hover. */
+export function ThoughtLineView({ text }: { text: string }) {
+  const { t } = useInterfaceTranslation();
+  return <p className="line-clamp-2 min-w-0 whitespace-pre-wrap text-caption text-muted-foreground" title={text} data-desk-thread-line="thought">{t("desk.thread.thought")} · {text}</p>;
 }
 
 /**

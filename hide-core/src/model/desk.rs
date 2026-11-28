@@ -9,6 +9,7 @@
 
 use hide_desk::AdapterId;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The section: absent until Desk is installed in the daemon.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -835,9 +836,19 @@ pub enum DeskItem {
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
-        /// What the agent did in the turn, folded into one line.
-        #[serde(default)]
-        steps: DeskSteps,
+        /// What the agent did in the turn besides its words, in the order it
+        /// came: its tool calls, its thoughts and the conversation's own items
+        /// that came while it ran (mockup v3 section 8). A reply kept before
+        /// they were has none, and an older build reads past them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<DeskTurnLine>,
+        /// How many of the turn's oldest lines a cap dropped
+        /// (`crate::desk::MAX_TURN_LINES`, `crate::desk::MAX_RECORD_LINES`).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        lines_cut: u32,
+        /// Written for a screen from before `lines`, read by nothing now.
+        #[serde(default, skip_deserializing)]
+        steps: OldSteps,
         /// The sessions the reply names as `@session(<id> <name>)`, each a
         /// chip.
         #[serde(default)]
@@ -876,6 +887,10 @@ pub enum DeskItem {
         /// The letter's first line.
         #[serde(default)]
         line: String,
+        /// The whole letter, cut at `crate::desk::MAX_LETTER_BYTES`, which
+        /// its band opens to; empty on one kept before it was.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body: String,
         #[serde(default)]
         letter_id: Option<String>,
         /// The recipient's runtime took the letter in (`읽음`).
@@ -1014,8 +1029,15 @@ impl DeskItem {
                 agent_id,
                 project,
                 line,
+                body,
                 ..
-            } => name.len() + agent_id.len() + project.as_ref().map_or(0, String::len) + line.len(),
+            } => {
+                name.len()
+                    + agent_id.len()
+                    + project.as_ref().map_or(0, String::len)
+                    + line.len()
+                    + body.len()
+            }
             Self::Job { job_id, .. } => job_id.len(),
             Self::Switch { .. } => 0,
         }
@@ -1226,9 +1248,14 @@ pub struct DeskLiveSnapshot {
     /// When the turn being answered started, for `생각 중 · 3초`.
     pub started_at_ms: Option<u64>,
     /// What the turn's newest tool call does while the agent has written
-    /// nothing since it, named as `DeskSteps` counts it: the line under the
-    /// reply says it until the turn ends.
+    /// nothing since it: the working line says it until the turn ends.
     pub step: Option<DeskStepKind>,
+    /// What the turn did so far besides its words, as its reply will keep
+    /// them (`DeskItem::Reply::lines`): the running call is the one the
+    /// working line shows under the owl.
+    pub lines: Arc<Vec<DeskTurnLine>>,
+    /// How many of the turn's oldest lines its cap dropped so far.
+    pub lines_cut: u32,
     /// The sessions the text names so far, each read once its token
     /// closes, so its chip shows while the rest is still written.
     pub mentions: Vec<DeskSessionChip>,
@@ -1236,7 +1263,8 @@ pub struct DeskLiveSnapshot {
     pub missions: Vec<DeskMissionMention>,
 }
 
-/// One of `DeskSteps`' kinds, by the name its count has there.
+/// What Desk's agent does with its newest tool call, in the working line's
+/// words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskStepKind {
@@ -1260,27 +1288,79 @@ impl From<hide_desk::permission::Step> for DeskStepKind {
     }
 }
 
-/// What Desk's agent did in a turn, counted from its tool calls.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskSteps {
-    /// `hide` commands that read sessions, letters and plans.
-    pub sessions: u32,
-    pub files: u32,
-    pub letters: u32,
-    pub starts: u32,
-    pub other: u32,
+/// One thing Desk's agent did in a turn besides its words, in the order it
+/// came (mockup v3 section 8), with where in the reply's words it came
+/// (`at`, the bytes of `text` written before it): the screen cuts the words
+/// there and folds the calls between them as a session's thread folds its
+/// own (`conversationTurns` in `web/src/components/conversation/rows.ts`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeskTurnLine {
+    /// A tool call in the shape a session's thread keeps it: an ACP
+    /// `tool_call` update with every update of it merged in, cut to what a
+    /// line shows (`crate::desk::kept_call`).
+    Tool { at: usize, call: serde_json::Value },
+    /// A thought the agent showed, its pieces joined and cut at
+    /// `crate::desk::MAX_THOUGHT_BYTES`.
+    Thought { at: usize, text: String },
+    /// The conversation's item `id` came here, while the turn ran: a
+    /// session Desk started, a letter it sent, a card it asked.
+    Item { at: usize, id: u64 },
 }
 
-impl DeskSteps {
-    pub(crate) fn count(&mut self, step: hide_desk::permission::Step) {
-        use hide_desk::permission::Step;
-        let slot = match step {
-            Step::Sessions => &mut self.sessions,
-            Step::Files => &mut self.files,
-            Step::Letter => &mut self.letters,
-            Step::Start => &mut self.starts,
-            Step::Other => &mut self.other,
-        };
-        *slot = slot.saturating_add(1);
+impl DeskTurnLine {
+    pub fn at(&self) -> usize {
+        match self {
+            Self::Tool { at, .. } | Self::Thought { at, .. } | Self::Item { at, .. } => *at,
+        }
     }
+
+    /// The bytes it holds, counted against the turn's and the record's line
+    /// caps.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::Tool { call, .. } => desk_value_bytes(call),
+            Self::Thought { text, .. } => text.len(),
+            Self::Item { .. } => 0,
+        }
+    }
+}
+
+/// The text a JSON value holds: its keys and strings, each number and
+/// literal counted as eight bytes.
+pub(crate) fn desk_value_bytes(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(desk_value_bytes).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| key.len() + desk_value_bytes(value))
+            .sum(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+    }
+}
+
+/// The step counts a reply carried before its `lines`, written as zeros
+/// (`{"sessions":0,…}`) on the wire and in the record, and never read back.
+/// A screen loaded before `lines` came is not reloaded when the core is
+/// replaced, and it reads `steps[kind]` on every reply (`DeskReplySteps`,
+/// removed in mission-115), so without it that screen throws on Desk's first
+/// reply. Remove it once no such screen can still be open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OldSteps;
+
+impl Serialize for OldSteps {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(5))?;
+        for kind in ["sessions", "files", "letters", "starts", "other"] {
+            map.serialize_entry(kind, &0)?;
+        }
+        map.end()
+    }
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }

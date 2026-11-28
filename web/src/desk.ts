@@ -11,7 +11,7 @@
 import { sentenceIn } from "./markdownPlain";
 import type { AgentRow, DeskAgent, DeskAgentState, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
 
-export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskSteps } from "./snapshot";
+export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine } from "./snapshot";
 
 export type DeskSelection = DeskSection["selection"];
 
@@ -649,7 +649,7 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
 
 /**
  * What the working line says an agent does now (feedback 1 c3): a short word
- * from a closed set, Desk's steps by the names `DeskSteps` counts them, and a
+ * from a closed set, Desk's by what its newest call does (`DeskStepKind`), and a
  * session's by its newest line.
  */
 export type WorkingPhase = "thinking" | "answering" | "editing" | DeskStepKind;
