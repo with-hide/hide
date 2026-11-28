@@ -21,7 +21,7 @@ import { wakeFailureReason, wakingLine } from "../sleep";
 import type { AgentSleep } from "../snapshot";
 import { AgentLead, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
 import { DetailChildrenChip } from "./ListRows";
-import { ActivityLine, Composer, PageHead, StatusStrip } from "./layout";
+import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
 import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendReply, setTab, wakeAgent } from "./connection";
@@ -33,8 +33,8 @@ import { conversationPhase, conversationRows, conversationTurns } from "../compo
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
-import { shownFiles, type NamedFile } from "./sentReplies";
-import { removeFile, retryFile, type SentFile } from "./uploads";
+import { shownFiles } from "./sentReplies";
+import { removeFile, retryFile } from "./uploads";
 import {
   MAX_MESSAGES,
   agentWorking,

@@ -198,7 +198,7 @@ describe("messageUpdates", () => {
       { id: 20, who: "agent", text: "네", truncated: true, at_ms: 6 },
       { id: 30, who: "stopped", text: "", truncated: false, at_ms: 7 },
     ]);
-    expect(updates.map(({ update }) => [update.sessionUpdate, "content" in update ? update.content.type : null])).toEqual([
+    expect(updates.map(({ update }) => [update.sessionUpdate, update.sessionUpdate === "user_message_chunk" || update.sessionUpdate === "agent_message_chunk" ? update.content.type : null])).toEqual([
       ["user_message_chunk", "text"], ["user_message_chunk", "image"], ["user_message_chunk", "resource_link"], ["agent_message_chunk", "text"], ["user_message_chunk", "text"],
     ]);
     expect(updates[3]!.update).toMatchObject({ content: { text: "네…" }, _meta: { hide: { at_ms: 6 } } });
