@@ -188,8 +188,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
           <div
-            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", focused || menuOpen || over ? "border-ring ring-1 ring-ring" : "border-input")}
-            data-desk-composer-frame={over ? "drop" : focused ? "focused" : "rest"}
+            // One quiet border at rest, in focus and with a menu open; only files dragged over it change its color, with no ring.
+            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : "border-input")}
+            data-desk-composer-frame={over ? "drop" : "rest"}
             onPasteCapture={paste}
           >
             {files.length > 0 ? (
