@@ -157,10 +157,16 @@ pub(super) enum Report {
         tag: u64,
         step: Option<hide_desk::permission::Step>,
     },
-    /// What the turn's tool calls did, sent just before it ends.
-    Steps {
+    /// A tool call the running turn made, announced or moved, as its line
+    /// keeps it (`crate::desk::kept_call`, cut here off the lock).
+    Call {
         tag: u64,
-        steps: Vec<hide_desk::permission::Step>,
+        call: Value,
+    },
+    /// A piece of a thought the running turn showed.
+    Thought {
+        tag: u64,
+        text: String,
     },
     TurnEnded {
         tag: u64,
@@ -884,11 +890,29 @@ impl Worker {
                 let adapter = running.adapter;
                 match update {
                     Update::Tool { id, call } => {
-                        if let Some((tag, step)) = running.note_step(&id, call) {
+                        let step = running.note_step(&id, call);
+                        // Stamped now: the turn's line keeps the first stamp it got.
+                        let line = running
+                            .turn
+                            .running()
+                            .filter(|_| running.turn.made(&id))
+                            .and_then(|tag| {
+                                let call = running.announced.get(&id)?;
+                                Some((tag, crate::desk::kept_call(call, crate::links::now_ms())))
+                            });
+                        if let Some((tag, call)) = line {
+                            self.report(Report::Call { tag, call });
+                        }
+                        if let Some((tag, step)) = step {
                             self.report(Report::Step {
                                 tag,
                                 step: Some(step),
                             });
+                        }
+                    }
+                    Update::Thought { text } => {
+                        if let Some(tag) = running.turn.owner(number) {
+                            self.report(Report::Thought { tag, text });
                         }
                     }
                     Update::Choices(choices) => self.report(Report::Choices { adapter, choices }),
@@ -926,18 +950,11 @@ impl Worker {
                     .as_ref()
                     .and_then(|answered| answered.failed.clone());
                 if let Some(answered) = answered {
-                    let steps = answered
-                        .calls
-                        .iter()
-                        .filter_map(|id| running.announced.get(id))
-                        .map(hide_desk::permission::step)
-                        .collect();
                     // The reply's last words, an escape string that never
                     // ended, come before the turn closes.
                     if let Some(text) = answered.rest {
                         self.report(Report::Text { tag, text });
                     }
-                    self.report(Report::Steps { tag, steps });
                     if let Some(compaction) = answered.compaction {
                         self.report(Report::Compacted { tag, compaction });
                     }
@@ -1710,6 +1727,69 @@ mod tests {
             note(running, 201, "b"),
             Some((tag + 1, permission::Step::Files))
         );
+        worker.end_process(false);
+    }
+
+    /// Mockup v3 section 8: each call the running turn makes, and each
+    /// thought it shows, reaches the turn being written as a line, a call's
+    /// updates moving its one line.
+    #[test]
+    fn a_turn_s_calls_and_thoughts_reach_the_answer_being_written() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CODEX);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CODEX, tag);
+        let update = |worker: &mut Worker, number: u64, update: Value| {
+            worker.incoming(
+                number,
+                Incoming::Notification {
+                    method: "session/update".into(),
+                    params: json!({"sessionId": "s1", "update": update}),
+                },
+            );
+        };
+        update(
+            &mut worker,
+            100,
+            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "look "}}),
+        );
+        update(
+            &mut worker,
+            101,
+            json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "first"}}),
+        );
+        update(
+            &mut worker,
+            102,
+            json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Bash",
+            "kind": "execute", "status": "in_progress", "rawInput": {"command": "hide agent list"}}),
+        );
+        update(
+            &mut worker,
+            103,
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "failed"}),
+        );
+        let lines = runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .desk_live
+            .as_ref()
+            .unwrap()
+            .lines
+            .clone();
+        let [
+            crate::model::DeskTurnLine::Thought { at: 0, text },
+            crate::model::DeskTurnLine::Tool { at: 0, call },
+        ] = lines.as_slice()
+        else {
+            panic!("a thought then a call: {lines:?}");
+        };
+        assert_eq!(text, "look first");
+        assert_eq!(
+            (call["toolCallId"].as_str(), call["status"].as_str()),
+            (Some("t1"), Some("failed"))
+        );
+        assert_eq!(call["rawInput"]["command"], "hide agent list");
         worker.end_process(false);
     }
 

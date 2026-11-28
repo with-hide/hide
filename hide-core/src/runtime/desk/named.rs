@@ -436,7 +436,8 @@ mod tests {
             at_ms: 0,
             state: DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
             mentions: panes
                 .iter()
                 .map(|pane| DeskSessionChip {
