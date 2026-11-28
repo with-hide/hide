@@ -35,9 +35,14 @@ pub const NODE_SIDE: &str = "n";
 /// holders' version folders below the root as it keeps the account's below
 /// a home, apart from the account's own (D-77 (2)).
 pub const INSTALL_SIDE: &str = "i";
-/// How many builds of one guest a host keeps: the one that runs and the one
-/// before it.
-pub const BUILDS_KEPT: usize = 2;
+/// The most builds of one guest a host keeps beside the one it is placing:
+/// those the guest's installation may still run, which are the build its
+/// node runs, the one it is starting, the one it was last asked for, the
+/// one the host's record of the node names and the one `current` leads
+/// to, and the one the guest is sending, of which a host takes one at a
+/// time. While nothing changes they are one build, and two across an
+/// update.
+pub const BUILDS_KEPT: usize = 6;
 
 /// The name a host gives a guest's installation where it names one without
 /// a path (D-55): `guest:` and the guest's short key.

@@ -215,13 +215,17 @@ pub struct Guests {
     /// One guest's node is started at a time, so counting the guests at
     /// work and the start that adds one are a single step.
     starting: Mutex<()>,
-    /// Held while a guest's builds change: a build placed, room made for
-    /// one, and the build its node is started from, taken as one step, so
-    /// no build is removed while it is being placed or about to run. One
-    /// lock per guest that placed a build in this daemon, gone with the
-    /// guest: an upload holds it for as long as the build takes to arrive,
-    /// and no other guest waits for that.
-    placing: Mutex<HashMap<PeerKey, Arc<Mutex<()>>>>,
+    /// Held while a guest's builds are removed, and while a start finds
+    /// its build and tells its node to run it, so no build goes between a
+    /// start finding it and its node naming it ([`Guests::make_room`]).
+    /// Never held across a read from a link: a wait on it is a wait on this
+    /// machine's own disk, a build's removal or its copy from this
+    /// machine's own programs.
+    builds: Mutex<()>,
+    /// The build each guest is sending now, one per guest at most: room
+    /// made for another build keeps it, and another upload of the same
+    /// guest is refused while it runs ([`Arriving`]).
+    arriving: Mutex<HashMap<PeerKey, String>>,
     /// None in a test of the node's launch alone, where no screen draws a
     /// guest's panes.
     screens: Option<Screens>,
@@ -399,7 +403,8 @@ impl Guests {
             told: Mutex::default(),
             leaving: Mutex::default(),
             starting: Mutex::default(),
-            placing: Mutex::default(),
+            builds: Mutex::default(),
+            arriving: Mutex::default(),
             screens,
             runtime: Handle::current(),
         })
@@ -665,16 +670,24 @@ impl Guests {
     /// Makes room under the guest's install root `root` for the build `id`
     /// before it is placed, the one place a guest's builds go: every build
     /// goes but `id` itself, whose folder an earlier try may have left to
-    /// finish, and the builds the guest's installation may still run
-    /// ([`Guests::in_use`]), [`launch::BUILDS_KEPT`] once the node runs the
+    /// finish, the builds the guest's installation may still run
+    /// ([`Guests::in_use`]) and the one the guest is sending, at most
+    /// [`launch::BUILDS_KEPT`] beside `id` and one once the node runs the
     /// build its `current` leads to. A build that never brings a node up so
     /// takes the place of the one before it, and the folder cannot grow by
-    /// builds that are only ever sent. Called with the guest's builds held
-    /// ([`Guests::placing`]). Blocking.
-    fn make_room(&self, guest: &PeerKey, root: &Path, id: &str) {
-        let mut kept = self.in_use(guest, root);
-        kept.push(id.to_owned());
-        let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    /// builds that are only ever sent. Called under [`Guests::builds`],
+    /// which `_held` proves. Blocking.
+    fn make_room(&self, _held: &MutexGuard<'_, ()>, guest: &PeerKey, root: &Path, id: &str) {
+        let [running, starting, asked, recorded, current] = self.in_use(guest, root);
+        let arriving = lock(&self.arriving).get(guest).cloned();
+        let kept: [Option<String>; launch::BUILDS_KEPT] =
+            [running, starting, asked, recorded, current, arriving];
+        let kept: Vec<&str> = kept
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .chain([id])
+            .collect();
         let removed = guest_build::prune(root, &kept);
         if !removed.is_empty() {
             record("guests.builds_pruned", guest, json!({"removed": removed}));
@@ -682,34 +695,32 @@ impl Guests {
     }
 
     /// The builds under the guest's install root `root` that something may
-    /// still run: the one its node runs, is about to start or starts again
-    /// on a retry, the one this daemon's next start runs it from, and the
-    /// one the installation's `current` leads to, whose `hide` and hooks its
-    /// panes and the account's hook entries run. A build that goes while
+    /// still run: the one its node runs, the one it is starting and the one
+    /// it was last asked for, which a retry starts ([`GuestNode::programs`]),
+    /// the one this daemon's next start runs it from, and the one the
+    /// installation's `current` leads to, whose `hide` and hooks its panes
+    /// and the account's hook entries run. A build that goes while
     /// `current` still leads to it leaves the installation's command and
     /// hooks pointing at nothing, and the account's own Hide then takes
     /// both over as another installation's that is gone. Blocking.
-    fn in_use(&self, guest: &PeerKey, root: &Path) -> Vec<String> {
-        let mut builds: Vec<String> = self
-            .remembered(guest)
-            .map(|remembered| remembered.build_id)
-            .into_iter()
-            .chain(hide_kit::current::build(root))
-            .collect();
-        if let Some(hosted) = self.known(guest) {
-            builds.extend(hosted.node.programs().iter().filter_map(|program| {
-                let folder = program.parent()?;
+    fn in_use(&self, guest: &PeerKey, root: &Path) -> [Option<String>; 5] {
+        let [running, starting, asked] = self
+            .known(guest)
+            .map(|hosted| hosted.node.programs())
+            .unwrap_or_default()
+            .map(|program| {
+                let folder = program?.parent()?.to_path_buf();
                 (folder.parent() == Some(root))
                     .then(|| folder.file_name()?.to_str().map(str::to_owned))
                     .flatten()
-            }));
-        }
-        builds
-    }
-
-    /// The lock a change of `guest`'s builds holds ([`Guests::placing`]).
-    fn placing(&self, guest: &PeerKey) -> Arc<Mutex<()>> {
-        Arc::clone(lock(&self.placing).entry(*guest).or_default())
+            });
+        [
+            running,
+            starting,
+            asked,
+            self.remembered(guest).map(|remembered| remembered.build_id),
+            hide_kit::current::build(root),
+        ]
     }
 
     /// Starts the guest's node from the build it last ran, when that build
@@ -884,7 +895,6 @@ impl Guests {
         let dropped = {
             let mut hosted = lock(&self.hosted);
             let dropped = hosted.remove(guest);
-            lock(&self.placing).remove(guest);
             if let Some(dropped) = &dropped {
                 dropped.node.stop();
             }
@@ -962,7 +972,6 @@ impl Guests {
                 return;
             }
             let dropped = hosted.remove(guest);
-            lock(&self.placing).remove(guest);
             // Under the lock: a guest that is paired again makes its
             // folder, and its node its hook entries, only after these are
             // gone.
@@ -1163,8 +1172,14 @@ impl Guests {
 
     /// The node program of the guest's build `id`: already placed, or
     /// placed now from this daemon's own programs when they are that
-    /// build. Blocking: it reads and writes whole programs.
-    fn program(&self, guest: &PeerKey, id: &str) -> Result<PathBuf, Refusal> {
+    /// build. Called under [`Guests::builds`], which `held` proves.
+    /// Blocking: it reads and writes whole programs.
+    fn program(
+        &self,
+        held: &MutexGuard<'_, ()>,
+        guest: &PeerKey,
+        id: &str,
+    ) -> Result<PathBuf, Refusal> {
         if !build::is_id(id) {
             return Err((NodeStop::Other, format!("{id:?} names no build")));
         }
@@ -1179,7 +1194,7 @@ impl Guests {
                 format!("build {id} is not on this machine"),
             ));
         }
-        self.make_room(guest, &root, id);
+        self.make_room(held, guest, &root, id);
         self.packages
             .guest_build(std::env::consts::OS, std::env::consts::ARCH)
             .map_err(|error| error.to_string())
@@ -1271,9 +1286,8 @@ impl Guests {
             // The build is found or placed and its node told to run it in
             // one step, so no room made for another build removes it in
             // between.
-            let placing = guests.placing(&guest);
-            let _held = lock(&placing);
-            let program = guests.program(&guest, &id)?;
+            let held = lock(&guests.builds);
+            let program = guests.program(&held, &guest, &id)?;
             let node = guests.node_for(&guest, &device)?;
             // Only a guest that holds a grant asks: one that was taken off
             // this machine before is back.
@@ -1555,9 +1569,8 @@ impl Guests {
         let placed = tokio::task::spawn_blocking(move || {
             guests.folder(&guest).map_err(|refusal| refusal.1)?;
             let root = guests.place(&guest).install;
-            let placing = guests.placing(&guest);
-            let _held = lock(&placing);
-            guests.make_room(&guest, &root, &named);
+            let _arriving = Arriving::of(&guests, guest, &named)?;
+            guests.make_room(&lock(&guests.builds), &guest, &root, &named);
             guest_build::place(&root, &named, &files, &mut upload)
         })
         .await
@@ -1578,6 +1591,36 @@ impl Guests {
         };
         let _ = wire::write_message(&mut send, &answer).await;
         let _ = send.shutdown().await;
+    }
+}
+
+/// A guest's build in [`Guests::arriving`] while its upload runs, taken out
+/// on every way the upload ends.
+struct Arriving<'a> {
+    guests: &'a Guests,
+    guest: PeerKey,
+}
+
+impl<'a> Arriving<'a> {
+    /// `build` as the one `guest` is sending, refused while another upload
+    /// of that guest runs: one at a time keeps what a guest has on this
+    /// machine to [`launch::BUILDS_KEPT`] beside the build being placed.
+    fn of(guests: &'a Guests, guest: PeerKey, build: &str) -> Result<Self, String> {
+        match lock(&guests.arriving).entry(guest) {
+            std::collections::hash_map::Entry::Occupied(_) => {
+                Err("another build from this machine is still arriving".to_owned())
+            }
+            std::collections::hash_map::Entry::Vacant(place) => {
+                place.insert(build.to_owned());
+                Ok(Self { guests, guest })
+            }
+        }
+    }
+}
+
+impl Drop for Arriving<'_> {
+    fn drop(&mut self) {
+        lock(&self.guests.arriving).remove(&self.guest);
     }
 }
 
@@ -2282,10 +2325,11 @@ mod tests {
         assert_eq!(upload_read(&mut recv, &mut buffer).await.ok(), Some(0));
     }
 
-    /// A guest keeps [`launch::BUILDS_KEPT`] builds on this machine however
-    /// many it sends: room is made before a build is placed, so one that
-    /// never brought a node up goes when the next arrives, and the build
-    /// the guest's node last ran from stays for the node to start from.
+    /// A guest keeps no more than [`launch::BUILDS_KEPT`] builds on this
+    /// machine beside the one being placed, however many it sends: room is
+    /// made before a build is placed, so one that never brought a node up
+    /// goes when the next arrives, and the build the guest's node last ran
+    /// from stays for the node to start from.
     #[tokio::test]
     async fn room_is_made_for_a_build_before_it_is_placed() {
         let state = short_root();
@@ -2321,15 +2365,52 @@ mod tests {
         let place = |id: &str| std::fs::create_dir_all(root.join(id).join("x")).unwrap();
         place(ran);
         for sent in ["0000000000000002", "0000000000000003", "0000000000000004"] {
-            guests.make_room(&guest, &root, sent);
+            guests.make_room(&lock(&guests.builds), &guest, &root, sent);
             assert_eq!(builds(), [ran], "before {sent} is placed");
             place(sent);
             assert_eq!(builds(), [ran, sent]);
             assert!(builds().len() <= launch::BUILDS_KEPT);
         }
         // The same build sent again keeps what its earlier try left.
-        guests.make_room(&guest, &root, "0000000000000004");
+        guests.make_room(&lock(&guests.builds), &guest, &root, "0000000000000004");
         assert_eq!(builds(), [ran, "0000000000000004"]);
+    }
+
+    /// The build a guest is sending is never the room made for another, and
+    /// a second upload of the same guest is refused while the first runs:
+    /// one at a time keeps what a guest has on this machine to
+    /// [`launch::BUILDS_KEPT`] beside the build being placed, and the next
+    /// upload is taken once the first ends, however it ended.
+    #[tokio::test]
+    async fn room_is_never_made_by_taking_the_build_a_guest_is_sending() {
+        let state = short_root();
+        let home = tempfile::tempdir().unwrap();
+        let guests = Guests::new(
+            state.path().to_path_buf(),
+            home.path().to_path_buf(),
+            HelperPackages::new(None, crate::cli::RELEASE),
+            None,
+        );
+        let guest = key(9);
+        guests.folder(&guest).unwrap();
+        let root = layout::guest_install_root(state.path(), &guest);
+        let (arriving, older) = ("0000000000000001", "0000000000000002");
+        for id in [arriving, older] {
+            private::create_dir_all(&root.join(id)).unwrap();
+        }
+
+        let sending = Arriving::of(&guests, guest, arriving).unwrap();
+        assert!(
+            Arriving::of(&guests, guest, older).is_err(),
+            "one upload of a guest at a time"
+        );
+        guests.make_room(&lock(&guests.builds), &guest, &root, "0000000000000003");
+        assert!(root.join(arriving).is_dir(), "the build being sent stays");
+        assert!(!root.join(older).exists());
+
+        drop(sending);
+        assert!(Arriving::of(&guests, guest, older).is_ok());
+        assert!(lock(&guests.arriving).is_empty());
     }
 
     /// The build the installation's `current` leads to is never the room
@@ -2389,7 +2470,7 @@ mod tests {
             builds
         };
 
-        guests.make_room(&guest, &root, sent);
+        guests.make_room(&lock(&guests.builds), &guest, &root, sent);
         assert_eq!(builds(), [recorded, current]);
         assert_eq!(hide_kit::current::build(&root).as_deref(), Some(current));
     }
@@ -2573,8 +2654,12 @@ mod tests {
     }
 
     /// What an earlier run of this daemon left of `guest`: its folder, its
-    /// build (a stand-in node), the build its node ran from and the one
-    /// pane it had.
+    /// build (a stand-in node) under the marker a host build before
+    /// 2026-11-29 wrote, the build's name alone, the build its node ran
+    /// from and the one pane it had. A host updated from that build runs
+    /// the guest's node from it, the guest away or being ended, with no
+    /// build sent again (`guest_build::placed`, which reads such a marker
+    /// into the one that lists the files).
     #[cfg(unix)]
     fn left_by_an_earlier_run(state: &Path, home: &Path, guest: &PeerKey) {
         left_by_an_earlier_run_from(
@@ -2604,6 +2689,7 @@ mod tests {
         );
         earlier.folder(guest).unwrap();
         build.place(root).unwrap();
+        std::fs::write(root.join(build.id()).join(guest_build::MARKER), build.id()).unwrap();
         let write = |path: PathBuf, bytes: Vec<u8>| {
             private::create_dir_all(path.parent().unwrap()).unwrap();
             atomic::write_file(&path, &bytes, Access::Private).unwrap();
