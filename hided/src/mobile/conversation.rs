@@ -372,12 +372,24 @@ impl Transcript {
         }
     }
 
-    /// The live page read again from its start: what it reads as the phone
-    /// was sent is kept, the rest is sent again under new ids with the id
-    /// it starts at (`Page::drop_from`), and a page that filled rolls on to
-    /// the next, at most [`READS_PER_PAGE`] reads before the newest page is
-    /// read anew.
+    /// The live page read again from its start once the record grew: what
+    /// it reads as the phone was sent is kept, the rest is sent again under
+    /// new ids with the id it starts at (`Page::drop_from`), and a page that
+    /// filled rolls on to the next, at most [`READS_PER_PAGE`] reads before
+    /// the newest page is read anew. An idle poll reads only past the end,
+    /// as an older phone's does.
     fn poll_live(&mut self) -> Result<Tail, ReadError> {
+        let probe = match self.reader.read(ThreadRead::From(self.end.clone())) {
+            Ok(page) => page,
+            Err(ReadError::Refused(reason)) if reason == "thread_cursor_stale" => {
+                return Ok(Tail::Reset);
+            }
+            Err(error) => return Err(error),
+        };
+        if probe.updates.is_empty() && !probe.more {
+            self.end = probe.end;
+            return Ok(Tail::Entries(Page::default()));
+        }
         let mut entries = Vec::new();
         let mut parts = BTreeMap::new();
         let mut drop_from = None;
@@ -405,7 +417,8 @@ impl Transcript {
                 self.live.sent.truncate(kept);
             }
             let fresh = rest[kept..].to_vec();
-            parts.extend(hide_core::thread_page_parts(&fresh, &parts));
+            let found = hide_core::thread_page_parts(&fresh, &parts);
+            parts.extend(found);
             for update in fresh {
                 let entry = Entry {
                     id: self.next_id,
@@ -416,6 +429,7 @@ impl Transcript {
                 entries.push(entry);
             }
             if !page.more {
+                self.end = page.end;
                 return Ok(Tail::Entries(Page {
                     entries,
                     before: None,
