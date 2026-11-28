@@ -1,0 +1,89 @@
+# The Hide AI boundary and the output language
+
+- Code: `hide-ai/src/lib.rs`, `hide-ai/src/schema.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/output_language.rs`, `hide-memory/src/engine.rs`, `scripts/check-ai-prompt-language.py`
+- Index: [AI_PROVIDERS.md](../AI_PROVIDERS.md)
+
+## Ownership split
+
+Product usage statistics do not count Hide AI calls; [product usage statistics](../ARCHITECTURE.md#product-usage-statistics) owns what they send.
+
+A feature owns its prompt, its output schema, and the parsing of the answer into its own type.
+It submits an `AiRequest` (feature id, caller-made request id, subject id, system prompt, input, schema, deadline, schema version, output language) and receives an `AiResult`: a `serde_json::Value` already validated against that schema, and the provider that produced it.
+There is no output token ceiling in the request, because no provider contract honours one; the prompt and the schema are what keep an answer short.
+
+### The output language
+
+What Hide AI writes for a person is in the operator's language (PRD ai-output-language).
+`AiRequest.output_language` is `en`, `ko`, `zh-CN`, `ja` or none, and has no default: a request that does not name it, a peer of an older protocol included, is refused when it is read.
+`AiRequest::system_prompt()` is the prompt every provider is given: the feature's own, then one sentence asking for every text a person reads in that language whatever the input's language, keeping code, commands, paths, identifiers, names and quoted text as they are; none adds nothing.
+No feature's prompt names a language of its own, and `scripts/check-ai-prompt-language.py` fails on one that holds Korean, Chinese or Japanese text or a fixed language instruction.
+The language is part of the duplicate key, so a request made after the language changed never joins one from before it and is never handed an answer in the old language.
+The core decides it in one place, `Runtime::output_language` (`hide-core/src/runtime/output_language.rs`): the explicit interface language (`ui_state.interface_language`, English for a stored value that is invalid), else this machine's primary language as a shell resolves it ([LOCALIZATION.md](../LOCALIZATION.md)), else English, with `language.system_fallback` in the diagnostic log.
+The machine's language is read once per daemon before the runtime exists, because macOS answers it through a child process; a request that runs on a connected device carries the core's language, never the device's.
+Labels with their missed work, pull request summaries, Memory's extraction, re-verification and promotion check, the Memory promotion agent's reasons ask in that language; the Start dialog's worktree name asks in none, because a Git name is lowercase ASCII whatever the operator reads.
+A text already written stays in the language it was written in, and only what is asked after a change follows the new language.
+The answer is checked against its schema only: an answer in another language is shown as it is, never refused or asked again.
+
+`hide-ai` owns everything about providers: which are installed and logged in, the child process and its protocol, timeouts and cancellation, the retry policy, fallback between providers, duplicate suppression, and the structured error a caller branches on.
+No feature type lives in the crate, and no provider detail leaks out of it.
+
+The session label requests use `context_label.v31`, retaining nullable goals at both boundaries, with the goal and line lengths of the request's language (8 to 30 and 40 characters in Korean, Simplified Chinese and Japanese, 8 to 60 and 80 in English).
+Both boundaries also return `goal_update` (`keep`, `refine` or `replace`; a replace opens a new goal flow when what is being made changes, PRD session-record-goal-flow D-09) and `requests`, a one-line summary for each request the input lists as unsummarized, each with the request it `answers` when it replies to the agent, at most eight per call, the turn's own request always among them, and `closed_result`, with a `replace` one line saying how the flow it closes ended and otherwise empty (PRD session-record-fact-status D-02); they add output tokens to calls already made and no call.
+The END request adds a work judgment: at most three short missed items (a problem found outside the assigned work, a proposed follow-up nobody has taken, or a question or decision that waits on the operator), and resolved item ids.
+It also says `only_asks_again`, optional and false unless set, true only when the answer does nothing but ask open questions again (since `context_label.v31`); the core keeps a turn quiet only on true, and a question asked again never decides the end: without that word a turn whose every question repeats an open one ends with work left ([status-model.md](../status-model.md#a-question-still-waiting)).
+It names no outputs: since `context_label.v29` a session record's `결과물` are the Views the session opened and the GitHub issues it made, facts Hide reads itself, because a name Hide AI wrote opened nothing.
+The END input opens with `<session-role>`, `root` for the operator's own session and `delegated` for one a parent agent started, whose `you` is that parent.
+Each missed item carries `quote`, `ask_type` and `addressed_to`: a new question quotes the sentence of the turn's answer that asks it, `ask_type` is `human_only` for a step that needs a person's authority, account or hands (an OK of a merge, release, send or deletion, a sign-in, a permission, a form in an external site, a check only the operator can reach) and `decision` otherwise, and `addressed_to` is `operator`, or `parent` when the parent agent, the Conductor or a reviewer can answer it.
+The prompt's definition of a question is strict (the agent's own notes, next steps, offers and decisions are not one) and comes with two real turns as examples; measured over 92 real turns it cut wrong questions from about 28% to 6% while keeping as many real ones.
+The core then checks each new question (`JudgedWork::checked` in `hide-core/src/labels/context_label.rs`): one whose quote, read without Markdown marks, quotation marks or line breaks, is not in the turn's own assistant messages is dropped, one whose quote is there keeps it, as the judgment wrote it, with the question (a question asked again with a `same_as` and a quote found there gives its line the new sentence), one for the parent that is not `human_only` is kept folded ([status-model.md: A question still waiting](../status-model.md#a-question-still-waiting)), and past three new lines the rest are dropped, the operator's first, rather than the judgment refused; each turn end that listed a new question logs the counts (`analysis.asks_checked`: listed, unquoted, to_parent, over_limit), never the words.
+Each resolved id carries a `reason`: empty for an item handled or answered in the turn, and for a question the turn's events settled with no answer in it, one line naming what settled it, which folds the question rather than closing it ([status-model.md: A question still waiting](../status-model.md#a-question-still-waiting)); the core, not the model, decides which questions may fold: every one but a question the operator opened again, the operator's own step included, which the prompt asks the model to list only when the turn shows it taken or no longer needed.
+It also returns `improvements` for Hide AI 제안 (PRD hide-ai-suggestions D-54, D-55): at most three points where the turn lost time though nothing stayed failed, each a kind (`no_doc`, `searched_again`, `wrong_guess` or `tool_friction`) and at most 200 characters in the operator's language, only what a document, rule or setting change would have prevented, and an empty list when nothing slowed the agent.
+The schema names the field but neither requires nor checks it, so the router accepts an answer without it: a provider that leaves it out, or an item that is not one, loses only that item and never the label; the core masks each text (secrets, email addresses, home accounts, then Memory's credential patterns), cuts, de-duplicates and caps the list itself and logs how many it dropped (`improvements_kept` in `hide-core/src/labels/context_label.rs`).
+For it the END input adds `<tool-use>`, Hide's own count of the turn's tool calls read from the session's tool events without a model (calls, distinct files read, saying `128+` past the 128 it remembers, how many times each search run more than once ran, failed calls; `hide_session::tools::ToolSummary`; a path and a search pattern are kept only as hashes, so no pattern leaves the reader, and every command a batched script runs is counted), absent for an agent whose session files record no tool calls (Antigravity), and a turn longer than the context keeps its first 1,000 characters from its request on, with a line saying how many characters were cut, beside the tail it always kept (D-56).
+The START request and the END's tail are unchanged, so a label reads the same turn it read before.
+The fixed instructions consolidate repeated goal, line, stop-state and work-judgment rules; the model effort and request boundaries are unchanged, and the context limit is too but for that head of a long turn at END.
+There is no additional call per turn, and requests from periods with summaries Off or failed judgments are never backfilled by the provider.
+END waits for a known ledger context instead of treating missing parent authority or open work as empty.
+
+The Start dialog of the Overview uses feature id `worktree_name` (`hide-core/src/ai.rs::suggest_worktree_name`): it sends the issue's title and at most 2,000 characters of its body, asks for `{slug}` against a schema, and the core keeps only lowercase ASCII words joined by hyphens, at most 48 characters, behind the issue-number prefix the dialog passed; the deadline is 30 seconds, a failure leaves the dialog's own name in place, and Settings › Issues turns the feature off.
+
+A pull request's card asks Hide AI nothing: the `pr_summary` feature was retired (PRD pr-card-and-session-record-redesign D-19), and a `pr_summary` field an older Hide left in the settings file is read past and not written back.
+
+Project Memory uses feature id `project_memory` with Hide's own extraction prompt (`hide-memory/src/engine.rs`, under 8 KiB) and strict schema: each card's text, a one-line title, aliases, kind, extraction confidence and salience, source offsets, cited repository paths, and a `new`, `same`, `supersedes`, `conflicts` or `discard` relation to one of the cards it was shown, plus titles and aliases for shown cards that have none.
+No third-party memory engine or prompt asset is part of it.
+The write service validates those proposals against source events, Project identity, privacy, provenance, lifecycle, and resource caps; only an operator's own words can supersede a card.
+It sends locally redacted, normalized human and assistant events after the durable session cursor, or an agent's note from `hide memory add`, plus the existing cards the model-free matcher finds most like them, so a same-meaning card is found across the operator's language and English: a card is written in the output language and its aliases add the English word for each one that is not English.
+The comparison set is bounded by cards and serialized bytes so it and one event group fit the 64 KiB request-input cap, and both pass through the current local redactor again at the final provider egress boundary.
+Background analysis counts against a machine-wide 1,000 calls a UTC day, is admitted at most 72 requests for one session a UTC day and 80 requests an hour across sessions, failed ones included ([ARCHITECTURE.md: Project sessions and Memory](../ARCHITECTURE.md#project-sessions-and-memory)), and is asked only of an agent under the operator's usage limit (see [The usage limit](selection-and-gaps.md#the-usage-limit)); `hide memory add` counts against the daily cap only, and its provider tries end within 50 s.
+The feature layer verifies the relation and provenance before the single-writer store changes anything; provider output never has direct write authority.
+The `preference` kind records personal choices without proposing repository changes.
+`project_memory_creation_docs` is one comparison batch call for lexically matched new or superseding candidates: one repository excerpt per candidate, at most 3 KiB each, with the complete input capped at 15% of the 64 KiB extraction-input ceiling in characters and bytes.
+Its same/differs/correction/exception/unrelated verdict distinguishes duplicate documentation, an unresolved disagreement, an enduring operator correction and a task-local exception.
+A confirmed enduring correction remains available as untrusted context with its pending document update, while unresolved disagreements are withheld and task exceptions do not revise standing rules.
+Reconciliation records each admitted attempt before asking and certifies a document fingerprint only after a usable answer.
+An intent-local failure rotates the correction and lets remaining card verification and suggestion checks continue within the same maintenance quantum; the runtime retains the failure for its normal Project backoff.
+Authentication, account usage and resource-cap refusals still stop provider work.
+Completed check changes and observed failures survive a later admission, local or cancellation stop.
+A Project with an observed maintenance failure leaves its discovered extraction pending for runtime backoff, so a same-pass success cannot clear the failure.
+
+Conflicting quotes must appear in the exact excerpt sent, and direct operator evidence is required to confirm correction authority.
+A `correction` or `differs` answer also returns `document_sentence` (one sentence of the excerpt sent) and `replacement` (the sentence that takes its place), each at most 400 characters; the pair is stored in the card's comparison only when the document sentence occurs in the sent excerpt word for word, whitespace aside, and otherwise neither is stored and the log records `comparison.sentence_rejected` with the Project and card ids only.
+The same answer at a recheck of a confirmed correction (`reconcile_corrections`) fills the pair of a correction that has none, at most once a day per card under the existing check budget; authority is never changed by it.
+The call uses the existing analysis admission and router usage limit; `analysis.session_cards` reports Project/session IDs, counts and both input sizes without content.
+Two more features use the same boundary and the same call cap and usage limit (PRD memory-card-quality D-07, D-08, D-11): `project_memory_verify` asks whether a card whose evidence moved still holds, and `project_memory_promote_check` asks whether a rule, lesson or durable decision about to be suggested for the repository's documents is already said there (`hide-memory/src/verify.rs`).
+Each sends the card, what the repository answers now for its evidence, and bounded excerpts (at most five cited files of 8 KiB for the first; at most five instruction documents of 8 KiB and three of the operator's own global instruction files of 5 KiB for the second), each a whole file when it fits and otherwise the sections (a heading and what follows) that share the most words with the card, a section longer than its share given as its heading and its lines that share the most words, read from at most the first 4 MiB of the file (one node read, so a long owning document is searched to its end), all passed through the local redactor, within the 64 KiB request input (the last excerpts are dropped before a request is refused); a file named for credentials (`.env*`, keys and certificates, names containing `secret` or `credential`) is never read into a request, whatever a card cites; an answer that arrives but cannot be used (not the schema, a correction with no text, a document never shown) spends the card's day and the pass goes on to the next card, while a provider failure spends nothing and holds the Project; the answer is a strict-schema verdict and a corrected card when it is outdated, and a document named by an `in_docs` verdict must be one the request carried.
+A card is asked about at most once a day.
+The logs carry card numbers and verdicts, never card text, file text or a path.
+Memory analysis reuses this boundary's selected provider, availability, bounded same-provider retry, duplicate suppression, process ownership, cancellation, and budgets.
+It may fall through to a provider the operator added under fallback (see [Selection and fallback](selection-and-gaps.md#selection-and-fallback)), and only to one, and the disclosure names both that possibility and the fact that the stored analysis batch records which provider answered.
+The disclosure also names active-Memory retransmission, and its stored version disables previously enabled Projects when this material data-egress description changes so that the operator must opt in again.
+Not-authenticated, unavailable, usage-limited, and exhausted outcomes pause new analysis without disabling existing local Memory search or Sessions browsing.
+Logs retain request, feature, provider, Project/session subject IDs, counts, duration, and outcome, but never transcript text, prompt text, Memory body, file path, credential, or provider thread ID.
+
+The existing verification and promotion-check answers include `docs_disagree` with a shown repository path and exact conflicting quote; no extra conflict call is made.
+Authority is decided from direct operator evidence and semantic scope; source and file times are provenance and never select the winner.
+An unresolved disagreement needs an operator answer.
+
+## The suggestion investigation
+
+Moved to a private document: `docs/suggestion-investigation.md` in with-hide/hide-private.

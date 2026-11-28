@@ -51,9 +51,7 @@ TEMPLATE = 'docs/README.md, Splitting a document'
 EXCEPTIONS = {
     'CONTRIBUTING.md',
 
-    'docs/AI_PROVIDERS.md',
 
-    'docs/BROWSER_DISPLAYS.md',
 
     'docs/BUILD.md',
 
