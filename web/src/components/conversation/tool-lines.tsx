@@ -39,7 +39,7 @@ export function ChangeCounts({ added, removed, both = false }: { added: number; 
 }
 
 /** A run's counts in words, in the order the gray line says them: commands, failures, reads, searches, web, changes, other tools. */
-function RunWords({ counts }: { counts: RunCounts }) {
+function RunWords({ counts, tail = null }: { counts: RunCounts; tail?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   const parts: ReactNode[] = [];
   if (counts.thoughts) parts.push(<span key="thoughts">{t("conversation.run.thoughts")}</span>);
@@ -63,7 +63,7 @@ function RunWords({ counts }: { counts: RunCounts }) {
     <span className="min-w-0 text-left">
       {parts.flatMap((part, at) => {
         const last = at === parts.length - 1;
-        const count = <span key={at} className="whitespace-nowrap">{part}{last ? null : <span aria-hidden="true"> ·</span>}</span>;
+        const count = <span key={at} className="whitespace-nowrap">{part}{last ? tail : <span aria-hidden="true"> ·</span>}</span>;
         return last ? [count] : [count, " "];
       })}
     </span>
@@ -76,21 +76,25 @@ function RunWords({ counts }: { counts: RunCounts }) {
  * while its lines stand open under it. Pressing it opens or folds them in place. Without `onToggle` (the phone, whose
  * runs never open) it is the same mark and words alone, with no button and no chevron.
  */
+/** A gray line's mark, held to its first line when the counts wrap. */
+function RunMark({ mark }: { mark: ToolMark }) {
+  return <span className="flex h-lh shrink-0 items-center"><ToolMarkIcon mark={mark} /></span>;
+}
+
 export function ToolRunLine({ run, open, onToggle }: { run: ToolRun; open: boolean; onToggle?: () => void }) {
   if (!onToggle) {
     return (
-      <p className="flex max-w-full min-w-0 items-center gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
-        <ToolMarkIcon mark={run.mark} />
+      <p className="flex max-w-full min-w-0 items-start gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
+        <RunMark mark={run.mark} />
         <RunWords counts={run.counts} />
       </p>
     );
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className="max-w-full min-w-0 self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
-      <ToolMarkIcon mark={run.mark} />
-      <RunWords counts={run.counts} />
-      <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+    <Button variant="text" size="inline" className="max-w-full min-w-0 items-start self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+      <RunMark mark={run.mark} />
+      <RunWords counts={run.counts} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
   );
 }
