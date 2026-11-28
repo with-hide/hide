@@ -434,8 +434,8 @@ impl Thread {
             } else {
                 fields.content(content)
             };
-            let meta = (!question.is_empty())
-                .then(|| hide_meta([("question", question_mark(&question))]));
+            let meta =
+                (!question.is_empty()).then(|| hide_meta([("question", question_mark(&question))]));
             self.updates.push(SessionUpdate::ToolCallUpdate(
                 ToolCallUpdate::new(call.id, fields).meta(meta),
             ));
@@ -605,7 +605,10 @@ impl Thread {
         let Some(letter) = letter else {
             return self.chunk(SessionUpdate::UserMessageChunk, message, origin, block);
         };
-        let marks = [("origin", json!("letter"))].into_iter().chain(letter).collect();
+        let marks = [("origin", json!("letter"))]
+            .into_iter()
+            .chain(letter)
+            .collect();
         let chunk = ContentChunk::new(block)
             .message_id(message.map(str::to_owned).map(Into::into))
             .meta(self.message_meta(marks));
@@ -832,12 +835,18 @@ mod tests {
             [Part::Text("🦉 m110 답장: 1) 지웠어요 · hide inbox")],
         );
         let updates = values(thread);
-        assert_eq!(updates[0]["content"]["text"], json!("CI 다시 봐줘\n둘째 줄"));
+        assert_eq!(
+            updates[0]["content"]["text"],
+            json!("CI 다시 봐줘\n둘째 줄")
+        );
         assert_eq!(updates[0]["_meta"]["hide"]["from"], json!("ci-lead"));
         assert_eq!(updates[0]["_meta"]["hide"]["kind"], json!("request"));
         // Its id, which a reply in the same record names.
         assert_eq!(updates[0]["_meta"]["hide"]["letter"], json!("letter-1"));
-        assert_eq!(updates[1]["content"]["text"], json!("🦉 m110 답장: 1) 지웠어요 · hide inbox"));
+        assert_eq!(
+            updates[1]["content"]["text"],
+            json!("🦉 m110 답장: 1) 지웠어요 · hide inbox")
+        );
         assert_eq!(updates[1]["_meta"]["hide"]["origin"], json!("letter"));
         assert_eq!(updates[1]["_meta"]["hide"]["kind"], json!("reply"));
         // A doorbell's line names no letter id.
@@ -871,7 +880,11 @@ mod tests {
                     ..Outcome::default()
                 },
             );
-            assert_eq!(values(thread)[1]["_meta"]["hide"]["answers"], laid, "{key:?}");
+            assert_eq!(
+                values(thread)[1]["_meta"]["hide"]["answers"],
+                laid,
+                "{key:?}"
+            );
         }
         // A call that asked nothing keeps no answer, whatever its result says.
         let mut thread = Thread::default();

@@ -207,12 +207,18 @@ mod tests {
             .iter()
             .map(|update: &SessionUpdate| serde_json::to_value(update).unwrap())
             .collect::<Vec<_>>();
-        let call = updates.iter().find(|update| update["sessionUpdate"] == "tool_call").unwrap();
+        let call = updates
+            .iter()
+            .find(|update| update["sessionUpdate"] == "tool_call")
+            .unwrap();
         assert_eq!(
             call["_meta"]["hide"]["question"],
             json!([{"text":"Which color?","choices":["(Recommended) Red","Green"]}])
         );
-        let result = updates.iter().find(|update| update["sessionUpdate"] == "tool_call_update").unwrap();
+        let result = updates
+            .iter()
+            .find(|update| update["sessionUpdate"] == "tool_call_update")
+            .unwrap();
         assert_eq!(result["_meta"]["hide"]["answers"], json!(["Green"]));
     }
 }
