@@ -49,15 +49,12 @@ TEMPLATE = 'docs/README.md, Splitting a document'
 # their own entry never change neighbouring lines and merge without a conflict;
 # scripts/split-doc.py removes the source's line and leaves the blank ones.
 EXCEPTIONS = {
-    'CONTRIBUTING.md',
 
     'docs/AI_PROVIDERS.md',
 
     'docs/BROWSER_DISPLAYS.md',
 
-    'docs/BUILD.md',
 
-    'docs/INSTALL.md',
 
     'docs/TESTING.md',
 
