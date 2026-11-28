@@ -26,7 +26,7 @@ import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace
 import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
 import { QuestionLineView } from "../conversation/question-line";
-import { conversationPhase, conversationRows, conversationTurns, rowEstimate, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
 import { LiveToolLine, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
@@ -184,7 +184,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
  * run's gray line or one of its lines along the rail under it, a new session or a mission, the views a turn opened, a
  * question line, or the foot.
  */
-function RowBody({ row, words, lit, actions, open, onToggle, foot }: { row: ConversationRow; words: Words; lit: Lit | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string) => void; foot: (live: ToolLine | null) => ReactNode }) {
+function RowBody({ row, words, lit, actions, open, onToggle, foot }: { row: ConversationRow; words: Words; lit: Lit | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode }) {
   switch (row.kind) {
     case "user":
       return <UserLine line={row.line} handed={row.handed} />;
@@ -195,7 +195,7 @@ function RowBody({ row, words, lit, actions, open, onToggle, foot }: { row: Conv
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : null} live={row.live} />;
     case "run":
-      return <ToolRunLine run={row.run} open={row.open} onToggle={() => onToggle(row.run.key)} />;
+      return <ToolRunLine run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} />;
     case "work":
       return (
         <div className={cn("ml-xxs min-w-0 border-l border-border pl-sm", row.gap === "member" && GAP.member)} data-desk-thread-work="true">
@@ -324,7 +324,11 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   const anchor = useRef<ScrollPlace | null>(kept);
   const atEnd = useRef(kept === null);
   const lastTop = useRef(0);
+  // Each row by its key and by its other keys (a run or a row of Views that grew at its start, a question by its call),
+  // so a reading place or a selection held on a key the row had follows it; built from the rows drawn now, no more.
   const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.key, index])), [rows]);
+  const aliasOf = useMemo(() => new Map(rows.flatMap((row) => (row.aliases ?? []).map((alias) => [alias, row.key] as const))), [rows]);
+  const rowIndex = useCallback((key: string) => indexOf.get(key) ?? indexOf.get(aliasOf.get(key) ?? ""), [indexOf, aliasOf]);
   const held = anchor.current?.anchor ?? null;
   const foot = rows.at(-1)?.kind === "foot" ? rows.length - 1 : null;
   // Every row a span covers, as indexes; recomputed when the rows or the spans move, not on every scroll.
@@ -332,13 +336,13 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     const spans = held === null ? keep : [...keep, [held, held] as const];
     const indexes: number[] = foot === null ? [] : [foot];
     for (const [from, to] of spans) {
-      const first = from === null ? 0 : indexOf.get(from);
-      const last = to === null ? rows.length - 1 : indexOf.get(to);
+      const first = from === null ? 0 : rowIndex(from);
+      const last = to === null ? rows.length - 1 : rowIndex(to);
       if (first === undefined || last === undefined) continue;
       for (let index = Math.min(first, last); index <= Math.max(first, last); index += 1) indexes.push(index);
     }
     return indexes;
-  }, [keep, held, foot, indexOf, rows.length]);
+  }, [keep, held, foot, rowIndex, rows.length]);
   const rangeExtractor = useCallback((range: Range) => {
     if (drawn.length === 0) return defaultRangeExtractor(range);
     return [...new Set([...defaultRangeExtractor(range), ...drawn])].sort((a, b) => a - b);
@@ -394,6 +398,8 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box || rows.length === 0) return;
+    const moved = anchor.current && !indexOf.has(anchor.current.anchor) ? aliasOf.get(anchor.current.anchor) : undefined;
+    if (moved !== undefined && anchor.current) anchor.current = { ...anchor.current, anchor: moved };
     const place = anchor.current;
     if (place && !indexOf.has(place.anchor)) {
       anchor.current = null;
@@ -497,9 +503,12 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile);
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
-  const toggle = useCallback((key: string) => setOpen((now) => {
+  // A run is open by any key it was known by (`runKeys`), so a fold takes them all away and an unfold adds its own.
+  const toggle = useCallback((key: string, aliases: readonly string[] = [key]) => setOpen((now) => {
     const next = new Set(now);
-    if (!next.delete(key)) next.add(key);
+    const wasOpen = aliases.some((one) => next.has(one));
+    for (const one of aliases) next.delete(one);
+    if (!wasOpen) next.add(key);
     return next;
   }), []);
   // Where each question was asked, decided once for the line (`askPlace`): found, not known until the pages before are read, or gone.
@@ -512,7 +521,13 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   // The working line Desk's conversation draws too (feedback 1 c3), until the turn ends or waits on the operator, and the agent's own question.
   const working = running && !reading && !failure;
   const listed = settled && lines.length > 0;
-  const rows = useMemo(() => (listed ? conversationRows(turns, { working, open, handed: startedByDesk, foot: working || ask !== null }) : NO_ROWS), [listed, turns, working, open, startedByDesk, ask !== null]);
+  // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), so the list keeps its
+  // measured height and the place being read when a run grows at its start; only the last drawing's keys are kept.
+  const drawnKeys = useRef<ReadonlySet<string>>(new Set());
+  const rows = useMemo(() => (listed ? carryKeys(conversationRows(turns, { working, open, handed: startedByDesk, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS), [listed, turns, working, open, startedByDesk, ask !== null]);
+  useLayoutEffect(() => {
+    drawnKeys.current = new Set(rows.map((row) => row.key));
+  }, [rows]);
   // A selection's rows stay drawn while it stands, and so does the message a question lights while it is lit.
   const litId = lit?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : [])], [selected, litId]);
@@ -520,7 +535,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   // A fold of a run or a letter the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.map((item) => (item.kind === "run" ? item.run.key : item.kind === "letter" ? item.letter.key : ""))]));
+    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = (ask: AskLine) => {

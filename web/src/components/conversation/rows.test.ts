@@ -144,6 +144,22 @@ describe("rows that keep their place", () => {
     expect(joined.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key)).toEqual(keys);
   });
 
+  // A run the visible page starts with grows at its start when the page before ends with a call: its key moves to that
+  // call's, but it stays open by the key it was opened with, and answers to it so a reading place held there follows.
+  it("keeps a run open, and known by its old key, when the page before adds calls at its start", () => {
+    const rows = (updates: AcpSessionUpdate[], ids: string[], open: Set<string>) =>
+      conversationRows(conversationTurns(threadLines(updates, {}, undefined, ids)), { working: false, open, handed: false, foot: false });
+    const older: AcpSessionUpdate[] = [say("user_message_chunk", "고쳐 줘"), run("a", "rg old")];
+    const tail: AcpSessionUpdate[] = [run("b", "pnpm test"), say("agent_message_chunk", "고쳤어요.")];
+    const tailIds = tail.map((_, at) => `r1@100:${at}`);
+    const before = rows(tail, tailIds, new Set()).find((row) => row.kind === "run")!;
+    const joined = rows([...older, ...tail], [...older.map((_, at) => `r1@0:${at}`), ...tailIds], new Set([before.key]));
+    expect(shape(joined)).toEqual(["user:고쳐 줘", "run:a,b:open", "  a", "  b", "text:고쳤어요."]);
+    const run_ = joined.find((row) => row.kind === "run")!;
+    expect(run_.key).not.toBe(before.key);
+    expect(run_.aliases).toContain(before.key);
+  });
+
   // Before, the live call was looked for only as the last call of the turn's last item, so a call still running after
   // a later call ended, or under the words written since, hid in its folded run with the owl over nothing.
   it("lifts the newest running call out of its run wherever it stands in the running turn", () => {
@@ -170,7 +186,11 @@ describe("answers on a later page", () => {
       { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ index: 3, answer: "2" }] } } },
       { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ id: "nobody", answer: "x" }] } } },
     ];
-    const rows = rowsOf([say("user_message_chunk", "물어봐"), asked, ...later]);
+    const rows = rowsOf([say("user_message_chunk", "물어봐"), asked, ...later, { sessionUpdate: "tool_call_update", toolCallId: "q1", _meta: { hide: { answered: [{ only: true, answer: "전부" }] } } }]);
+    // "The one answer" (Grok's) names no question, so a call that asked several takes nothing from it.
     expect(shape(rows)).toEqual(["user:물어봐", "question:같은 말=?|같은 말=둘째|어느 폴더?=새|몇 개?=2"]);
+    const one: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "g1", title: "ask_user_question", kind: "other", status: "pending", _meta: { hide: { question: [{ text: "배포 대상을 골라주세요", choices: ["미리보기", "운영"] }] } } };
+    const grok = rowsOf([say("user_message_chunk", "배포해 줘"), one, { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed", _meta: { hide: { answered: [{ only: true, answer: "미리보기" }] } } }]);
+    expect(shape(grok)).toEqual(["user:배포해 줘", "question:배포 대상을 골라주세요=미리보기"]);
   });
 });

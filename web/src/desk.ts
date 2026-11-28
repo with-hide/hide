@@ -311,7 +311,7 @@ export type AcpContentBlock =
  * names; a cut text or image; when a call or its result was written (Unix milliseconds); what an agent's own question
  * call asks (`question`, each question with the id its record gave it, if any) and, on its result, the operator's
  * answer to each question in order (`answers`), or, for a call an earlier page asked, each answer keyed as its record
- * named it (`answered`: by the question's id, its words or its place).
+ * named it (`answered`: by the question's id, its words, its place, or as the one answer of a call that asked one).
  */
 export type AcpMeta = {
   hide?: {
@@ -323,7 +323,7 @@ export type AcpMeta = {
     at_ms?: number;
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
-    answered?: { id?: string; text?: string; index?: number; answer: string }[];
+    answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
   };
 } | null;
 
@@ -420,7 +420,7 @@ export type ThreadLine =
    * `question`, Antigravity's `ask_question`, any call its reader marked `_meta.hide.question`): each question with its
    * choices and, once the operator answered, the answer; `status` is the call's.
    */
-  | { kind: "question"; id: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }
+  | { kind: "question"; id: string; at: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }
   /** `command` is what the session typed, when the call carries it; `at` is the call's lasting place, as a tool line's. */
   | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null };
 
@@ -500,7 +500,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     const ids = askedIds.get(line.id) ?? [];
     if (answered) {
       line.questions = line.questions.map((question, at) => {
-        const hit = answered.find((one) => (one.id !== undefined ? one.id === ids[at] : one.text !== undefined ? one.text === question.text : one.index === at));
+        const hit = answered.find((one) => (one.id !== undefined ? one.id === ids[at] : one.text !== undefined ? one.text === question.text : one.only ? line.questions.length === 1 : one.index === at));
         return hit ? { ...question, answer: hit.answer } : question;
       });
     }
@@ -561,7 +561,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         }
         const asked = update._meta?.hide?.question;
         if (asked?.length) {
-          const line: Extract<ThreadLine, { kind: "question" }> = { kind: "question", id: update.toolCallId, questions: asked.map((question) => ({ text: question.text, choices: question.choices, answer: null })), status: "pending" };
+          const line: Extract<ThreadLine, { kind: "question" }> = { kind: "question", id: update.toolCallId, at: id, questions: asked.map((question) => ({ text: question.text, choices: question.choices, answer: null })), status: "pending" };
           askedIds.set(update.toolCallId, asked.map((question) => question.id ?? null));
           answer(line, update);
           questions.set(update.toolCallId, line);
