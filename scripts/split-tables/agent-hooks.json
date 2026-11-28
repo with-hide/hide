@@ -1,0 +1,200 @@
+{
+  "source": "docs/agent-hooks.md",
+  "folder": "docs/agent-hooks",
+  "pieces": [
+    {
+      "name": "installing",
+      "title": "What is written, how it is installed and judged",
+      "code": [
+        "hide-agent-hooks/src/install.rs",
+        "hide-agent-hooks/src/hook_request/install.rs",
+        "hide-agent-hooks/src/diagnosis.rs",
+        "hide-agent-hooks/src/account.rs",
+        "hide-kit/src/targets.rs",
+        "hide-kit/src/local.rs",
+        "hide-host/src/kit.rs"
+      ],
+      "sections": [
+        "What is written, and where",
+        "Judging what is installed",
+        "Installing",
+        "More than one Hide on an account",
+        "Profile accounts"
+      ]
+    },
+    {
+      "name": "hook-report",
+      "title": "The hook report: what it returns and which session it names",
+      "code": [
+        "hide-agent-hooks/src/hook_request.rs",
+        "hide-agent-hooks/src/runtime.rs",
+        "hide-agent-hooks/src/workspace_context.rs",
+        "hide-core/src/links/session_brief.rs",
+        "hided/src/hook_request.rs",
+        "hided/src/pane_auth.rs",
+        "hide-core/src/agent_hooks/facts.rs"
+      ],
+      "sections": [
+        "What the hook returns and reports back",
+        "Which session is the pane's"
+      ]
+    },
+    {
+      "name": "turn-and-subagents",
+      "title": "The turn and the subagents a hook reports",
+      "code": [
+        "hide-session/src/turns/native.rs",
+        "hide-session/src/calls.rs",
+        "hide-agent-hooks/src/report.rs",
+        "hide-agent-hooks/src/counters.rs",
+        "hide-agent-hooks/src/basic.rs"
+      ],
+      "sections": [
+        "The turn the hook reports",
+        "Which subagents run",
+        "What the hook keeps of each subagent"
+      ]
+    },
+    {
+      "name": "hook-records",
+      "title": "The global instruction and where a hook keeps its records",
+      "code": [
+        "hide-agent-hooks/src/delivery.rs",
+        "hide-agent-hooks/src/owed.rs",
+        "hide-agent-hooks/src/memory.rs",
+        "hided/src/hook_request.rs",
+        "scripts/agent_journey/hook_records.py"
+      ],
+      "sections": [
+        "The Hide global instruction",
+        "Where the hooks keep their records",
+        "What a hook records when it fails",
+        "What the report records when it fails"
+      ]
+    },
+    {
+      "name": "guards",
+      "title": "The opener guard, project guardrails and the plan record",
+      "code": [
+        "hide-agent-hooks/src/guardrails.rs",
+        "hide-agent-hooks/src/guardrails/",
+        "hide-agent-hooks/src/plan_record.rs",
+        "hide-session/src/call_shell.rs",
+        "hide-agent-hooks/tests/it/opener_guard.rs"
+      ],
+      "sections": [
+        "Native questions",
+        "The opener guard",
+        "Which shell reads a call",
+        "Project guardrails",
+        "The merge option's decisions",
+        "The pane's plan record"
+      ]
+    },
+    {
+      "name": "folder-trust-and-mcp",
+      "title": "Folder trust and MCP servers",
+      "code": [
+        "hide-agent-hooks/src/folder_trust.rs",
+        "hide-agent-hooks/src/folder_trust/",
+        "hide-core/src/agent_start.rs",
+        "hide-kit/src/store.rs",
+        "hide-kit/src/store/mcp.rs"
+      ],
+      "sections": [
+        "Folder trust for the folders Hide starts agents in",
+        "Agents whose folder trust Hide does not record",
+        "MCP servers",
+        "MCP keys",
+        "When the MCP keys' secret is lost"
+      ]
+    },
+    {
+      "name": "opencode-pi",
+      "title": "OpenCode and Pi: Hide's plugin and extension",
+      "code": [
+        "hide-agent-hooks/src/opencode.rs",
+        "hide-agent-hooks/src/plugin.rs",
+        "hide-agent-hooks/src/opencode/plugin.js",
+        "hide-agent-hooks/src/pi_extension.rs",
+        "hide-agent-hooks/src/pi_extension/extension.js"
+      ],
+      "sections": [
+        "OpenCode: Hide's plugin",
+        "OpenCode 2",
+        "Pi and omp: Hide's extension"
+      ]
+    },
+    {
+      "name": "other-agents",
+      "title": "Other agents: skill and guidance hook, adding an agent",
+      "code": [
+        "hide-agent-adapter/src/declarations.rs",
+        "hide-agent-adapter/tests/it/contract.rs",
+        "hide-kit/src/agents.rs",
+        "contracts/agent-adapters.json",
+        "scripts/install-agent-clis.py"
+      ],
+      "sections": [
+        "Other agents: skill and guidance hook",
+        "Which agents Hide supports",
+        "ACP servers",
+        "Adding an agent",
+        "What the kit puts down",
+        "The operator's skills from the store"
+      ]
+    },
+    {
+      "name": "native-agent-hooks",
+      "title": "Grok, Antigravity and Codex: their own hooks",
+      "code": [
+        "hide-agent-hooks/src/antigravity.rs",
+        "hide-agent-hooks/src/codex_trust.rs",
+        "hide-agent-hooks/tests/it/grok_cursor_hooks.rs",
+        "hide-agent-hooks/tests/it/agy_hooks.rs",
+        "hide-agent-hooks/tests/it/codex_trust.rs"
+      ],
+      "sections": [
+        "Grok's own hooks",
+        "Antigravity: Hide's hook block",
+        "Codex trusts Hide's own hooks"
+      ]
+    },
+    {
+      "name": "agent-support",
+      "title": "Which agents are supported, installed and updated",
+      "code": [
+        "hide-kit/src/agent_update.rs",
+        "hide-agent-adapter/src/declarations.rs",
+        "hide-platform/tests/it/programs.rs",
+        "hide-ai/src/program.rs",
+        "hide-core/src/runtime/tests/agent_features.rs",
+        "contracts/agent-journey.json"
+      ],
+      "sections": [
+        "Installed means the program is found",
+        "When the program is gone",
+        "Support table",
+        "The oldest version of each agent",
+        "Updating an agent that is too old",
+        "Herdr's integration an earlier Hide installed",
+        "Which agents ask for a review",
+        "Retired agents"
+      ]
+    },
+    {
+      "name": "testing",
+      "title": "Testing the hooks",
+      "code": [
+        "hide-agent-hooks/src/plugin/tests.rs",
+        "web/e2e/opencode-plugin.spec.ts",
+        "web/e2e/pi-omp-extension.spec.ts",
+        "scripts/agent_journey/routes.py",
+        "scripts/agent_journey/hook_records.py"
+      ],
+      "sections": [
+        "Testing"
+      ]
+    }
+  ]
+}
