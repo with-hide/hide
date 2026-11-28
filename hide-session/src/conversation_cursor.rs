@@ -959,10 +959,12 @@ impl LargeRecord {
                         frame.key.clear();
                     }
                 }
-                byte if byte != b':' && !byte.is_ascii_whitespace() && self.in_step_index() => {
-                    if self.step_index.len() <= U64_DIGITS {
-                        self.step_index.push(byte as char);
-                    }
+                byte if byte != b':'
+                    && !byte.is_ascii_whitespace()
+                    && self.step_index.len() <= U64_DIGITS
+                    && self.in_step_index() =>
+                {
+                    self.step_index.push(byte as char);
                 }
                 _ => (),
             }
