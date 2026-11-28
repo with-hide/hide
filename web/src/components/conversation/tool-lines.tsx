@@ -41,9 +41,10 @@ export function ChangeCounts({ added, removed, both = false }: { added: number; 
 
 /**
  * A run's counts in words, in the order the gray line says them: thought (with how long, when the screen knows it),
- * commands, failures, reads, searches, web, changes, other tools, and the earlier lines a cap left out.
+ * commands, failures, reads, searches, web, changes, other tools, and the earlier lines a cap left out; `tail` follows
+ * the last one.
  */
-function RunWords({ counts, thoughtMs, cut }: { counts: RunCounts; thoughtMs: number | null; cut: number }) {
+function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; thoughtMs: number | null; cut: number; tail?: ReactNode }) {
   const { t, i18n } = useInterfaceTranslation();
   const parts: ReactNode[] = [];
   if (thoughtMs !== null) parts.push(<span key="thoughts" data-tool-thought-ms={thoughtMs}>{t("conversation.run.thoughtFor", { time: formatElapsed(requireInterfaceLanguage(i18n.language), thoughtMs) })}</span>);
@@ -69,7 +70,7 @@ function RunWords({ counts, thoughtMs, cut }: { counts: RunCounts; thoughtMs: nu
     <span className="min-w-0 text-left">
       {parts.flatMap((part, at) => {
         const last = at === parts.length - 1;
-        const count = <span key={at} className="whitespace-nowrap">{part}{last ? null : <span aria-hidden="true"> ·</span>}</span>;
+        const count = <span key={at} className="whitespace-nowrap">{part}{last ? tail : <span aria-hidden="true"> ·</span>}</span>;
         return last ? [count] : [count, " "];
       })}
     </span>
@@ -84,21 +85,25 @@ function RunWords({ counts, thoughtMs, cut }: { counts: RunCounts; thoughtMs: nu
  * knows how long the agent thought before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare
  * 생각's place; `cut` is how many earlier lines a cap left out of the record, said last (`앞 3개 빠짐`).
  */
+/** A gray line's mark, held to its first line when the counts wrap. */
+function RunMark({ mark }: { mark: ToolMark }) {
+  return <span className="flex h-lh shrink-0 items-center"><ToolMarkIcon mark={mark} /></span>;
+}
+
 export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number }) {
   if (!onToggle) {
     return (
-      <p className="flex max-w-full min-w-0 items-center gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
-        <ToolMarkIcon mark={run.mark} />
+      <p className="flex max-w-full min-w-0 items-start gap-xs self-start text-body text-muted-foreground" data-conversation-run="still">
+        <RunMark mark={run.mark} />
         <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
       </p>
     );
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className="max-w-full min-w-0 self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
-      <ToolMarkIcon mark={run.mark} />
-      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
-      <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+    <Button variant="text" size="inline" className="max-w-full min-w-0 items-start self-start gap-xs whitespace-normal text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
+      <RunMark mark={run.mark} />
+      <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
   );
 }
