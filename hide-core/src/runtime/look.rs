@@ -476,15 +476,17 @@ impl Runtime {
             "screen": screen.as_str(),
             "shown_there": shown_there,
         }));
+        let shown_before = self.look.any_shows();
         let read = self
             .change_look(|runtime| {
                 runtime.look.own.screen = screen;
                 runtime.look.shown_there = shown_there;
             })
             .1;
+        let woke = self.agent_sleep_screen_back(shown_before);
         // A window holding the keyboard draws this machine's Views only
         // while one shows its own screen (`keyboard_draws`).
-        self.settle_seen_views() | read
+        self.settle_seen_views() | read | woke
     }
 
     /// What the window of this machine holding the keyboard draws, or none,
@@ -555,10 +557,12 @@ impl Runtime {
                 .filter_map(|(key, keyboard)| Some((named(key), keyboard.as_ref()?.as_str())))
                 .collect::<BTreeMap<_, _>>(),
         }));
+        let shown_before = self.look.any_shows();
         let read = self.change_look(|runtime| runtime.look.views = views).1;
+        let woke = self.agent_sleep_screen_back(shown_before);
         // A view holding the keyboard sees the View in front of it
         // (`keyboard_draws`).
-        self.settle_seen_views() | read
+        self.settle_seen_views() | read | woke
     }
 
     /// The phones have exactly `panes` open now. Outside a selection this is

@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 // The window holds the keyboard throughout; what it draws is what moves.
-vi.mock("./viewFocus", () => ({ windowIsActive: () => true, subscribeKeyboardOwner: () => () => {} }));
+vi.mock("./viewFocus", () => ({ pageLooked: () => true, subscribeKeyboardOwner: () => () => {} }));
 
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";

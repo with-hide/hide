@@ -15,7 +15,7 @@ import { deskViewOf } from "./deskDesk";
 import { deskShown } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { subscribeKeyboardOwner, windowIsActive } from "./viewFocus";
+import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
 
 /** The screen a window holding the keyboard draws, whose View in front is seen, or null. */
 export type FocusScreen = "workspace" | "desk" | null;
@@ -26,9 +26,8 @@ export type FocusScreen = "workspace" | "desk" | null;
  * draws nothing of this machine's (`windowScreen.ts`).
  */
 export function keyboardScreen(): FocusScreen {
-  const looking = windowIsActive() && document.visibilityState === "visible";
   const ui = useUiStore.getState();
-  if (!looking || ui.remoteScreen !== null) return null;
+  if (!pageLooked() || ui.remoteScreen !== null) return null;
   if (ui.screen?.kind === "workspace") return "workspace";
   return ui.screen?.kind === "desk" && deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest)?.layout.display_count ?? 0) ? "desk" : null;
 }

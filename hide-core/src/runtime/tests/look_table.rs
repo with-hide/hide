@@ -11,8 +11,12 @@
 //! one is a screen like this machine's own windows (ADR 0063). The cells
 //! this change moved are B and C (and so the desktop notice, D) on a view
 //! holding the keyboard (R5), and H while the window shows another computer
-//! (R3) or shows this machine's work there (R7); the mission plan's first
+//! (R3), unless a paired machine's view of this one is seated (R3 with R6),
+//! or shows this machine's work there (R7); the mission plan's first
 //! reveal (G x R3) is the page's own, in `web/src/PaneMissionChip.test.tsx`.
+//! What a view's keyboard is, its tile's own focus, is the desktop's
+//! (`desktop/src/main/browser.ts`, `tileHasKeyboard`); here it is what hided
+//! tells the core with the views.
 //! A machine no window of its own reports for (R9) still counts its own
 //! screen as shown, so its cells assert today's answer as a known follow-up
 //! (`Cell::FollowUp`).
@@ -45,6 +49,13 @@ enum Way {
     ViewKeyboard,
     /// R6: the same tile with the keyboard elsewhere.
     ViewBehind,
+    /// R3 with R6: every window of this machine shows another computer's
+    /// screen, its keyboard there, while a paired machine's view of this one
+    /// is seated with the keyboard elsewhere. Only the view shows this
+    /// machine, so this is the row that holds the view's half of "a screen
+    /// shows" (`any_shows`) for H; R5 and R6 leave this machine's own
+    /// windows on its own screen.
+    ViewBesideAnotherComputer,
     /// R7: a window of this machine shows a paired screen that shows this
     /// machine's work there.
     ShownThere,
@@ -87,13 +98,14 @@ const NO_KEYBOARD_FROM_A_TOOL: &str =
     "a tool sends no window_focus: hided refuses it (`what_the_daemon_sends_no_client_may`)";
 
 /// The table: each way of looking with what A, B, C and H decide.
-const TABLE: [(Way, [Cell; 4]); 10] = [
+const TABLE: [(Way, [Cell; 4]); 11] = [
     (OwnKeyboard, [Counts, Counts, Counts, Counts]),
     (OwnBehind, [Counts, Not, Not, Counts]),
     (OwnShowsAnotherComputer, [Not, Not, Not, Not]),
     (DeviceInFront, [Counts, Counts, Counts, Counts]),
     (ViewKeyboard, [Counts, Counts, Counts, Counts]),
     (ViewBehind, [Counts, Not, Not, Counts]),
+    (ViewBesideAnotherComputer, [Counts, Not, Not, Counts]),
     (
         ShownThere,
         [
@@ -106,7 +118,8 @@ const TABLE: [(Way, [Cell; 4]); 10] = [
         ],
     ),
     // A phone shows a View by its own event (`desk_output_seen`), not by
-    // its look, and its look wakes no sleeping agent.
+    // its look: B has the phone open the agent that opened the View, and
+    // the View stays unseen. Its look wakes no sleeping agent.
     (
         Phone,
         [
@@ -211,6 +224,12 @@ fn look(runtime: &mut Runtime, way: Way, drawn: &str, pane: Option<&str>) {
             view(runtime, matches!(way, ViewKeyboard).then_some(drawn));
             pick(runtime, LookScreen::View(guest()));
         }
+        ViewBesideAnotherComputer => {
+            windows(runtime, "computer");
+            own_keyboard(runtime, Some(drawn));
+            view(runtime, None);
+            pick(runtime, LookScreen::View(guest()));
+        }
         Phone => {
             own_keyboard(runtime, None);
             if let Some(pane) = pane {
@@ -299,7 +318,10 @@ fn view_seen(way: Way) -> bool {
         seen(&guard, &key(), &opened) == Some(false),
         "opened unseen"
     );
-    look(&mut guard, way, "workspace", None);
+    // A phone has the agent that opened the View open; no other way
+    // chooses a pane here.
+    let phone = matches!(way, Phone).then_some("recipient");
+    look(&mut guard, way, "workspace", phone);
     guard.sync_workspace_view();
     guard.settle_unseen_views();
     seen(&guard, &key(), &opened).expect("the View stays open")

@@ -482,6 +482,14 @@ impl Runtime {
         self.wake_visited(entered, looked)
     }
 
+    /// A screen of this machine shows it again after none did (`look.rs`,
+    /// `any_shows`): its tab in front comes back on screen, a visit of that
+    /// tab as a committed one that changes the tab is, so an agent that
+    /// slept there while nothing showed this machine wakes (ADR 0020).
+    pub(super) fn agent_sleep_screen_back(&mut self, shown_before: bool) -> bool {
+        !shown_before && self.look.any_shows() && self.agent_sleep_visit(None)
+    }
+
     fn wake_visited(&mut self, entered: Vec<String>, looked: Vec<String>) -> bool {
         let mut persist = self
             .snapshot

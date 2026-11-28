@@ -1142,6 +1142,81 @@ fn keyboards_told(state: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
+/// ADR 0063, the view's keyboard on the wire, on every system: the host's
+/// core hears a view's keyboard with the views, as that view's and never as
+/// a window of the host's; letting go of it, and the seat's end, take it
+/// along, and a view opened again holds none until it says so. What that
+/// keyboard sees is
+/// `a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_it_lets_go`,
+/// whose commands bind to a checkout by their working directory, which
+/// Windows does not let a process read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_s_core_hears_a_view_s_keyboard_with_the_views_and_never_past_its_seat() {
+    let root = crate::fixtures::fixture_root("kw");
+    let running = hided::start_daemon(host_env(root.path())).await.unwrap();
+    let host_state = root.path().join("host-state");
+    let host = Terminal::new(root.path().join("host-home"), host_state.clone(), None);
+    let guest = Terminal::new(
+        root.path().join("guest-home"),
+        root.path().join("guest-state"),
+        Some(GUEST),
+    );
+    let _stop = StopOnDrop(&guest);
+    let connected = guest.run(&["connect"]);
+    assert!(connected.ok, "the guest daemon: {}", connected.text());
+    let (window, host_id, _) = pair_by_link(&running, &host, &guest).await;
+    drop(window);
+    let (port, token) = daemon_of(&guest);
+    let key = host_key(&guest);
+    let guest_key = host_key(&host)[..16].to_owned();
+    let holds = |screen: &str| json!({guest_key.clone(): screen});
+    let snapshot = |frame: &Value| frame["type"] == "snapshot";
+
+    let mut view = open_view(port, &token, &host_id, &key).await;
+    until(&mut view, "the host's snapshot", snapshot).await;
+    ends_with(&host_state, views_told, &vec![guest_key.clone()]).await;
+    for (focus, told) in [
+        (
+            json!({"focused": true, "screen": "workspace"}),
+            holds("workspace"),
+        ),
+        (json!({"focused": true, "screen": "desk"}), holds("desk")),
+        (json!({"focused": false}), json!({})),
+        (
+            json!({"focused": true, "screen": "workspace"}),
+            holds("workspace"),
+        ),
+    ] {
+        send(&mut view, "window_focus", focus).await;
+        ends_with(&host_state, keyboards_told, &told).await;
+    }
+    drop(view);
+    ends_with(&host_state, views_told, &Vec::new()).await;
+
+    let mut again = open_view(port, &token, &host_id, &key).await;
+    until(&mut again, "the host's snapshot again", snapshot).await;
+    ends_with(&host_state, views_told, &vec![guest_key.clone()]).await;
+    assert_eq!(
+        keyboards_told(&host_state),
+        [
+            json!({}),
+            holds("workspace"),
+            holds("desk"),
+            json!({}),
+            holds("workspace"),
+            json!({}),
+            json!({}),
+        ],
+        "the seat's end takes the keyboard, and a view opened again holds none"
+    );
+    assert!(
+        logged(&host_state, "look.keyboard").is_empty(),
+        "never the host's windows' keyboard"
+    );
+    drop(again);
+    drop(running);
+}
+
 /// Whether `view` of the host's `project` is still to look at, as `hide
 /// view list` says.
 #[cfg(unix)]
