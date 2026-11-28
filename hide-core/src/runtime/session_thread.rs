@@ -1631,7 +1631,7 @@ impl ReadPage {
 /// among the live registrations by id or name the way a letter's target is
 /// (`coordination::resolve_registered`), its pane named as its agent row is
 /// (`AgentRecord::pane_on`).
-fn page_sessions(
+pub(crate) fn page_sessions(
     updates: &[Value],
     parts: &BTreeMap<String, HideCall>,
     ledger: &Ledger,
@@ -1660,6 +1660,15 @@ fn page_sessions(
         .collect()
 }
 
+impl Runtime {
+    /// What places the sessions a thread names (`page_sessions`): the
+    /// delivery ledger's handle and the core's node, so the caller finds the
+    /// names in it after the lock is let go.
+    pub(crate) fn thread_places(&self) -> (Option<Arc<Ledger>>, String) {
+        (self.delivery_state().ok(), self.node.as_str().to_owned())
+    }
+}
+
 fn merged_parts(pages: &[Arc<ThreadPageSnapshot>]) -> BTreeMap<String, HideCall> {
     pages
         .iter()
@@ -1671,7 +1680,7 @@ fn merged_parts(pages: &[Arc<ThreadPageSnapshot>]) -> BTreeMap<String, HideCall>
 /// The Hide parts a page's shell calls made, by tool call id (B26): a
 /// `hide` command's call, and a spawn's call again once its output names
 /// the agent it made, which may be on a later page than the call.
-fn page_parts(
+pub fn page_parts(
     updates: &[Value],
     earlier: &BTreeMap<String, HideCall>,
 ) -> BTreeMap<String, HideCall> {

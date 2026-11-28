@@ -298,6 +298,13 @@ enum Command {
         pane_id: String,
         reply: Sender<Option<hide_agent_adapter::AccountKey>>,
     },
+    /// Where the sessions a page of a thread names run, for a phone's
+    /// conversation.
+    ThreadSessions {
+        updates: Vec<serde_json::Value>,
+        parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        reply: Sender<std::collections::BTreeMap<String, hide_core::ThreadSession>>,
+    },
     /// A checkout's change-list read, prepared under the lock; the Git read
     /// runs where the caller runs it, never on the owner thread.
     CheckoutChanges {
@@ -1476,6 +1483,28 @@ impl CoreHandle {
         rx.recv().ok().flatten()
     }
 
+    /// Where the sessions a page of a thread names run; see
+    /// `Core::thread_sessions`. Empty when the owner thread is gone.
+    pub fn thread_sessions(
+        &self,
+        updates: Vec<serde_json::Value>,
+        parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    ) -> std::collections::BTreeMap<String, hide_core::ThreadSession> {
+        let (reply, rx) = mpsc::channel();
+        if self
+            .commands
+            .send(Command::ThreadSessions {
+                updates,
+                parts,
+                reply,
+            })
+            .is_err()
+        {
+            return std::collections::BTreeMap::new();
+        }
+        rx.recv().unwrap_or_default()
+    }
+
     /// The prepared change-list read of a checkout; see
     /// `Core::prepare_checkout_changes`.
     pub fn prepare_checkout_changes(
@@ -2352,6 +2381,13 @@ fn owner_loop(
             }
             Command::PaneAccount { pane_id, reply } => {
                 let _ = reply.send(core.pane_account(&pane_id));
+            }
+            Command::ThreadSessions {
+                updates,
+                parts,
+                reply,
+            } => {
+                let _ = reply.send(core.thread_sessions(&updates, &parts));
             }
             Command::CheckoutChanges {
                 device_id,

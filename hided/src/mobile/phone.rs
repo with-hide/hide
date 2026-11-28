@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 
 use super::ask;
 use super::calls::Calls;
-use super::conversation::{self, Tail, Transcript};
+use super::conversation::{self, Form, Tail, Transcript};
 use super::looks;
 use super::pane::{self, PaneError};
 use super::projection::{AgentKey, PhoneAutomations, PhoneMissions, PhonePrs, Projection};
@@ -443,6 +443,7 @@ impl Drop for Detail {
 fn spawn_detail(
     mobile: Arc<Mobile>,
     key: AgentKey,
+    form: Form,
     frames: mpsc::Sender<Value>,
     mut asks: tokio::sync::watch::Receiver<Ask>,
     mut older: mpsc::Receiver<u64>,
@@ -468,8 +469,15 @@ fn spawn_detail(
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
             if ask.view == View::Conversation {
                 let follow = follows_calls(&mobile, &key);
-                let (next, next_calls, frame) =
-                    conversation_step(&mobile, &key, transcript.take(), calls.take(), follow).await;
+                let (next, next_calls, frame) = conversation_step(
+                    &mobile,
+                    &key,
+                    form,
+                    transcript.take(),
+                    calls.take(),
+                    follow,
+                )
+                .await;
                 transcript = next;
                 calls = next_calls;
                 let running = running(&mobile, &key, calls.as_ref());
@@ -482,10 +490,15 @@ fn spawn_detail(
                     // A command started or ended with no message: the
                     // conversation is told its running line alone.
                     None if transcript.is_some() && running != told_running => {
-                        outgoing.push(json!({
-                            "type": "conversation", "device_id": key.device_id, "pane_id": key.pane_id,
-                            "state": "ok", "mode": "append", "messages": [], "running": running,
-                        }));
+                        let mut frame = conversation_frame(
+                            &key,
+                            "append",
+                            &conversation::Page::default(),
+                            form,
+                            Value::Null,
+                        );
+                        frame["running"] = running.clone();
+                        outgoing.push(frame);
                         told_running = running;
                     }
                     None => {}
@@ -523,12 +536,17 @@ fn spawn_detail(
                 changed = asks.changed() => if changed.is_err() { return },
                 Some(cursor) = older.recv() => {
                     let Some(pager) = transcript.as_ref().map(Transcript::pager) else { continue };
-                    match tokio::task::spawn_blocking(move || pager.before(cursor)).await {
-                        Ok(Ok(page)) => {
-                            let frame = json!({
-                                "type": "conversation", "device_id": key.device_id, "pane_id": key.pane_id,
-                                "state": "ok", "mode": "older", "messages": page.messages, "before": page.before,
-                            });
+                    let reader = Arc::clone(&mobile);
+                    let read = tokio::task::spawn_blocking(move || {
+                        pager.before(cursor).map(|page| {
+                            let sessions = sessions_of(&reader, &page, form);
+                            (page, sessions)
+                        })
+                    });
+                    match read.await {
+                        Ok(Ok((page, sessions))) => {
+                            let mut frame = conversation_frame(&key, "older", &page, form, sessions);
+                            frame["before"] = json!(page.before);
                             if frames.send(frame).await.is_err() { return; }
                         }
                         Ok(Err(error)) => conversation_failed(&error.to_string()),
@@ -666,19 +684,13 @@ fn conversation_failed(message: &str) {
     }));
 }
 
-/// One pass over the pane's conversation: open its transcript and send the
-/// newest page, or send what the agent appended. The transcript comes back
-/// `None` when the pane has no conversation to show. A failed pane read
-/// keeps an open transcript, so a slow answer does not flip the phone to
-/// the terminal.
 /// Whether the detail follows the agent's open calls: while it works, for
 /// its running line, and while a tool call waits for permission, for the
 /// command it waits on; an idle agent's session is not read for them.
 fn follows_calls(mobile: &Mobile, key: &AgentKey) -> bool {
     let projection = mobile.projection_now();
     projection.find(key).is_some_and(|agent| {
-        (agent.demand == "none" && agent.status_code == "working")
-            || ask::kind_of(agent) == Some(hide_core::operator_input::Ask::Permission)
+        agent.working || ask::kind_of(agent) == Some(hide_core::operator_input::Ask::Permission)
     })
 }
 
@@ -690,7 +702,7 @@ fn running(mobile: &Mobile, key: &AgentKey, calls: Option<&Calls>) -> Value {
     let Some(agent) = projection.find(key) else {
         return Value::Null;
     };
-    if agent.demand != "none" || agent.status_code != "working" {
+    if !agent.working {
         return Value::Null;
     }
     let Some(calls) = calls else {
@@ -717,14 +729,20 @@ fn asked(mobile: &Mobile, key: &AgentKey, calls: Option<&Calls>) -> Option<ask::
         .and_then(|agent| ask::of(agent, pending.as_ref()))
 }
 
+/// One pass over the pane's conversation: open its thread and send the
+/// newest page, or send what the agent appended. The transcript comes back
+/// `None` when the pane has no conversation to show. A failed pane read
+/// keeps an open transcript, so a slow answer does not flip the phone to
+/// the terminal.
 async fn conversation_step(
     mobile: &Arc<Mobile>,
     key: &AgentKey,
+    form: Form,
     transcript: Option<Transcript>,
     calls: Option<Calls>,
     follow: bool,
 ) -> (Option<Transcript>, Option<Calls>, Option<Value>) {
-    // An SSH device's transcript is on that device.
+    // An SSH device's records are on that device.
     if key.device_id != mobile.node().as_str() {
         return (None, None, None);
     }
@@ -750,24 +768,25 @@ async fn conversation_step(
             return (None, None, None);
         };
         let calls = follow_calls(&reader, &source, &account, calls, follow);
-        if let Some(mut open) = transcript.filter(|open| open.source() == &source) {
+        let held = transcript.filter(|open| open.source() == &source && open.form() == form);
+        if let Some(mut open) = held {
             match open.poll() {
-                Ok(Tail::Messages(messages)) => {
-                    let appended = (!messages.is_empty()).then_some((messages, None, "append"));
-                    return (Some(open), calls, appended);
+                Ok(Tail::Entries(page)) if page.entries.is_empty() => return (Some(open), calls, None),
+                Ok(Tail::Entries(page)) => {
+                    let sessions = sessions_of(&reader, &page, form);
+                    return (Some(open), calls, Some((page, sessions, "append")));
                 }
                 Ok(Tail::Reset) => {}
                 Err(error) => conversation_failed(&error.to_string()),
             }
         }
-        match Transcript::open(&reader.session_accounts(), &account, &pane_id, source) {
-            Ok((open, page)) => (
-                Some(open),
-                calls,
-                Some((page.messages, page.before, "reset")),
-            ),
+        match Transcript::open(&reader.session_accounts(), &account, source, form) {
+            Ok((open, page)) => {
+                let sessions = sessions_of(&reader, &page, form);
+                (Some(open), calls, Some((page, sessions, "reset")))
+            }
             // Reported, and nothing written yet.
-            Err(hide_session::SessionError::SessionFileMissing) => (None, calls, None),
+            Err(conversation::ReadError::Empty) => (None, calls, None),
             Err(error) => {
                 conversation_failed(&error.to_string());
                 (None, calls, None)
@@ -779,17 +798,46 @@ async fn conversation_step(
         conversation_failed(&error.to_string());
         (None, None, None)
     });
-    let frame = page.map(|(messages, before, mode)| {
-        let mut frame = json!({
-            "type": "conversation", "device_id": key.device_id, "pane_id": key.pane_id,
-            "state": "ok", "mode": mode, "messages": messages,
-        });
+    let frame = page.map(|(page, sessions, mode)| {
+        let mut frame = conversation_frame(key, mode, &page, form, sessions);
         if mode == "reset" {
-            frame["before"] = json!(before);
+            frame["before"] = json!(page.before);
         }
         frame
     });
     (transcript, calls, frame)
+}
+
+/// Where the sessions a page names run, for a phone that reads the thread:
+/// the core places them as it places the desktop's (`Core::thread_sessions`).
+fn sessions_of(mobile: &Mobile, page: &conversation::Page, form: Form) -> Value {
+    if form != Form::Thread {
+        return Value::Null;
+    }
+    let (letters, parts) = conversation::named_sessions(page);
+    if letters.is_empty() && parts.is_empty() {
+        return json!({});
+    }
+    json!(mobile.core().thread_sessions(letters, parts))
+}
+
+/// A `conversation` frame carrying `page` in the phone's `form`.
+fn conversation_frame(
+    key: &AgentKey,
+    mode: &str,
+    page: &conversation::Page,
+    form: Form,
+    sessions: Value,
+) -> Value {
+    let mut frame = json!({
+        "type": "conversation", "device_id": key.device_id, "pane_id": key.pane_id,
+        "state": "ok", "mode": mode,
+    });
+    let sessions = if sessions.is_null() { json!({}) } else { sessions };
+    for (name, value) in conversation::fields(page, form, sessions) {
+        frame[name] = value;
+    }
+    frame
 }
 
 /// The open calls of the session `source` names, read on if `follow`; kept
@@ -1218,9 +1266,17 @@ async fn handle(
             // would while it stays open, and wakes nothing.
             mobile.set_viewing(connection, Some(key.clone()));
             open.look = None;
+            // A bundle that draws the thread with the desktop's rows says so;
+            // an older one is sent the words alone.
+            let form = if message.get("thread").and_then(Value::as_bool) == Some(true) {
+                Form::Thread
+            } else {
+                Form::Messages
+            };
             let task = spawn_detail(
                 Arc::clone(mobile),
                 key.clone(),
+                form,
                 frames.clone(),
                 asks,
                 older_asks,
