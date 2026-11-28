@@ -137,8 +137,8 @@ def measured_clone(runtime, checkout, commit):
     worktrees never reach the operator's repository and go with the probe."""
     path = runtime.home / "projects/measured"
     private_directory(path.parent)
-    git(runtime, ["clone", "-q", "--shared", "--no-checkout", str(checkout), str(path)], runtime.home)
-    git(runtime, ["checkout", "-q", "-B", "main", commit], path)
+    git(runtime, ["clone", "-q", "--shared", "--no-checkout", str(checkout), str(path)], runtime.home, tree_write=True)
+    git(runtime, ["checkout", "-q", "-B", "main", commit], path, tree_write=True)
     return path.resolve()
 
 
@@ -206,9 +206,9 @@ def provider_keys(runtime, kind, names, environment=None):
     return {name: folder / name for name in variables}, None
 
 
-def git(runtime, args, cwd):
+def git(runtime, args, cwd, tree_write=False):
     env = {**runtime.env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
-    runtime.owner.run([git_program(), *args], env=env, cwd=cwd)
+    runtime.owner.run([git_program(), *args], env=env, cwd=cwd, tree_write=tree_write)
 
 
 def repository(runtime, name):
