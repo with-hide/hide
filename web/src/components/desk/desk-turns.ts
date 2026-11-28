@@ -92,7 +92,10 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
     switch (line.kind) {
       case "tool": {
         const [read] = threadLines([line.call as unknown as AcpSessionUpdate]);
-        if (read) segment.push({ ...read, id: `${source.key}~${read.id}` });
+        if (!read) return;
+        // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
+        const id = `${source.key}~${read.id}`;
+        segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" ? { ...read, id, at: id } : { ...read, id });
         return;
       }
       case "thought":
@@ -104,7 +107,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
         const id = `${source.key}~i${item.id}`;
         if (item.kind === "job") {
           const session: DeskSessionRef = { name: item.job_id, mark: null, agent_kind: null };
-          const part: ThreadLine = { kind: "hide", id, part: { kind: "spawn", session, target: item.job_id }, command: null };
+          const part: ThreadLine = { kind: "hide", id, at: id, part: { kind: "spawn", session, target: item.job_id }, command: null };
           items.set(part, item);
           segment.push(part);
           return;
@@ -112,7 +115,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
         if (item.kind === "handed") {
           const peer = handedSession(item);
           items.set(peer, item);
-          segment.push({ kind: "hide", id, part: { kind: "letter", peer, body: item.body || item.line, letterKind: letterKindOf(item.letter_kind), target: id }, command: null });
+          segment.push({ kind: "hide", id, at: id, part: { kind: "letter", peer, body: item.body || item.line, letterKind: letterKindOf(item.letter_kind), target: id }, command: null });
           return;
         }
         if (segment.length) pieces.push(segment);

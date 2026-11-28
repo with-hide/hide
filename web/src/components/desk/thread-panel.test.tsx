@@ -601,6 +601,23 @@ it("counts the owl's time from the running call's start, and from the last promp
   expect(owl()).toMatch(/·6m$/u);
 });
 
+// A gray line the operator opened, whose first calls come with the page before, stayed keyed by its old first call and
+// folded on its own; now it stays open, and one press folds it.
+it("keeps an opened gray line open when the page before adds calls at its start, and folds it with one press", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  const tail = { record: "r1", start: 100, updates: [shell("b", "pnpm test"), said("고쳤어요.")], parts: {}, sessions: {} } as ThreadPage;
+  const older = { record: "r1", start: 0, updates: [operator("고쳐 줘"), shell("a", "rg old")], parts: {}, sessions: {} } as ThreadPage;
+  await shown(tail);
+  const run = () => container.querySelector<HTMLElement>("[data-conversation-run]")!;
+  await act(async () => run().click());
+  expect(run().getAttribute("data-conversation-run")).toBe("open");
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [older] } }));
+  expect(run().getAttribute("data-conversation-run")).toBe("open");
+  expect(container.querySelectorAll('[data-desk-thread-line="tool"]')).toHaveLength(2);
+  await act(async () => run().click());
+  expect(run().getAttribute("data-conversation-run")).toBe("folded");
+});
+
 it("tells parts apart by what they lead to, not by how they are drawn or typed", async () => {
   const { container } = await mount({ ...job, activity: "done" });
   await shown({
@@ -784,6 +801,31 @@ it("reads a page in above without moving the row the operator reads", async () =
   await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [pageOf(0)] } }));
   expect(container.querySelector("[data-desk-thread-lines]")?.getAttribute("data-desk-thread-lines")).toBe("80");
   expect(reading()).toEqual(before);
+});
+
+// The row the operator reads is a gray line whose run the page before extends at its start, so its key moves to that
+// call's; before, the reading place held on the old key was dropped and the conversation ran to its end.
+it("keeps a gray line being read in place when the page read in above extends its run", async () => {
+  layOut({ viewport: 400, row: 40 });
+  const { container } = await mount({ ...job, activity: "done" });
+  const later = Array.from({ length: 20 }, (_, index) => [operator(`question ${index}`), said(`answer ${index}`)]).flat();
+  const tail = { record: "r1", start: 100, updates: [shell("b", "pnpm test"), said("고쳤어요."), ...later], parts: {}, sessions: {} } as ThreadPage;
+  const older = { record: "r1", start: 0, updates: [...Array.from({ length: 10 }, (_, index) => [operator(`old ${index}`), said(`old answer ${index}`)]).flat(), operator("고쳐 줘"), shell("a", "rg old")], parts: {}, sessions: {} } as ThreadPage;
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail, has_older: true }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const box = container.querySelector<HTMLElement>("[data-desk-thread-conversation]")!;
+  await scrollConversation(container, 20);
+  const reading = () => {
+    const row = drawnRows(container).find((one) => Number.parseFloat(one.style.top) + 40 > box.scrollTop)!;
+    return { words: row.textContent, offset: Number.parseFloat(row.style.top) - box.scrollTop };
+  };
+  const before = reading();
+  expect(before.words).toContain("1");
+  await act(async () => useShellStore.setState({ sessionThreadHistory: { generation: 4, pages: [older] } }));
+  const after = reading();
+  // The same gray line, now counting the call the page before added, stands where it stood.
+  expect(after.offset).toBe(before.offset);
+  expect(after.words).toContain("2");
+  expect(box.scrollTop + box.clientHeight).toBeLessThan(box.scrollHeight);
 });
 
 it("keeps the row being read in place when a row above it grows, while the reader scrolls up", async () => {

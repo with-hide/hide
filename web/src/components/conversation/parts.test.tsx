@@ -99,7 +99,7 @@ it("draws a letter's band by its arrow, name, kind and first line, opens the who
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {
-  const line = (status: QuestionLine["status"], answer: string | null): QuestionLine => ({ kind: "question", id: "q", status, questions: [{ text: "어느 폴더에 둘까요?", choices: ["새 폴더", "기존 폴더"], answer }] });
+  const line = (status: QuestionLine["status"], answer: string | null): QuestionLine => ({ kind: "question", id: "q", at: "uq", status, questions: [{ text: "어느 폴더에 둘까요?", choices: ["새 폴더", "기존 폴더"], answer }] });
   const answer = async (status: QuestionLine["status"], given: string | null) => (await render(<QuestionLineView line={line(status, given)} />)).querySelector("[data-question-answer]")?.textContent;
   expect(await answer("completed", "새 폴더")).toBe("새 폴더");
   expect(await answer("pending", null)).toBe("Waiting for an answer");

@@ -80,18 +80,51 @@ impl Runtime {
     }
 }
 
-/// The panes the pages name, in the order given, each once, at most
-/// [`MAX_THREAD_CARDS`].
+/// The panes the pages name, newest first, each once, at most
+/// [`MAX_THREAD_CARDS`]: the pages in the order given, and within a page the
+/// sessions in the order its updates named them (a letter's or a new
+/// session's call, a letter's sender), the newest first. The page's own
+/// session map is keyed by name, which says nothing of when one was named.
 fn named_panes<'a>(
     pages: impl Iterator<Item = &'a crate::model::ThreadPageSnapshot>,
 ) -> Vec<String> {
     let mut seen = HashSet::new();
     pages
-        .flat_map(|page| page.sessions.values())
-        .map(|session| session.pane_id.as_str())
+        .flat_map(|page| {
+            let mut names = page_names(page);
+            names.reverse();
+            names
+                .into_iter()
+                .filter_map(|name| page.sessions.get(name))
+                .map(|session| session.pane_id.as_str())
+                .collect::<Vec<_>>()
+        })
         .filter(|pane| !pane.is_empty() && seen.insert(*pane))
         .take(MAX_THREAD_CARDS)
         .map(str::to_owned)
+        .collect()
+}
+
+/// The sessions a page names, in the order its updates name them: the call
+/// of a letter or a new session (`parts`), and a letter's sender
+/// (`_meta.hide.from`), as `page_sessions` reads them.
+fn page_names(page: &crate::model::ThreadPageSnapshot) -> Vec<&str> {
+    page.updates
+        .iter()
+        .filter_map(|update| {
+            let called = update["toolCallId"]
+                .as_str()
+                .filter(|_| update["sessionUpdate"] == "tool_call")
+                .and_then(|id| page.parts.get(id))
+                .and_then(|part| match part {
+                    hide_session::thread::HideCall::Letter { to, .. } => to.as_deref(),
+                    hide_session::thread::HideCall::Spawn { name, agent_id, .. } => {
+                        agent_id.as_deref().or(name.as_deref())
+                    }
+                    _ => None,
+                });
+            called.or_else(|| update["_meta"]["hide"]["from"].as_str())
+        })
         .collect()
 }
 
@@ -101,18 +134,31 @@ mod tests {
     use crate::model::{ThreadPageSnapshot, ThreadSession};
     use std::collections::BTreeMap;
 
-    fn page(start: u64, panes: &[&str]) -> ThreadPageSnapshot {
+    /// A page whose letters came from the sessions in `panes`, in that
+    /// order, each session named `name(at)`.
+    fn named_page(
+        start: u64,
+        panes: &[&str],
+        name: impl Fn(usize) -> String,
+    ) -> ThreadPageSnapshot {
+        let names = (0..panes.len()).map(&name).collect::<Vec<_>>();
         ThreadPageSnapshot {
             record: "r1".to_owned(),
             start,
-            updates: Vec::new(),
-            parts: BTreeMap::new(),
-            sessions: panes
+            updates: names
                 .iter()
-                .enumerate()
-                .map(|(at, pane)| {
+                .map(|name| {
+                    serde_json::json!({"sessionUpdate": "user_message_chunk",
+                        "content": {"type": "text", "text": "편지"}, "_meta": {"hide": {"origin": "letter", "from": name}}})
+                })
+                .collect(),
+            parts: BTreeMap::new(),
+            sessions: names
+                .into_iter()
+                .zip(panes)
+                .map(|(name, pane)| {
                     (
-                        format!("agent-{start}-{at:02}"),
+                        name,
                         ThreadSession {
                             pane_id: (*pane).to_owned(),
                             machine: "mac".to_owned(),
@@ -121,6 +167,10 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    fn page(start: u64, panes: &[&str]) -> ThreadPageSnapshot {
+        named_page(start, panes, |at| format!("agent-{start}-{at:02}"))
     }
 
     /// A sidebar row for `pane`, an agent at work titled `notes-helper`.
@@ -182,17 +232,39 @@ mod tests {
         let again = page(400, &["w1:p2"]);
         let panes = named_panes([&live, &again, &kept].into_iter());
         assert_eq!(panes.len(), MAX_THREAD_CARDS);
-        assert_eq!(&panes[..2], ["w1:p1", "w1:p2"]);
+        // Within a page the session named last is the newest.
+        assert_eq!(&panes[..2], ["w1:p2", "w1:p1"]);
         // Two places went to the newest sessions, so the two named longest ago are gone.
-        assert!(
-            !panes
-                .iter()
-                .any(|pane| pane == &older[MAX_THREAD_CARDS - 1])
+        assert!(!panes.iter().any(|pane| pane == &older[0]));
+        assert!(!panes.iter().any(|pane| pane == &older[1]));
+    }
+
+    /// Within one page the session named last is the newest, whatever its
+    /// name: a page naming 33 sessions keeps the 32 named last, and lets go
+    /// of the one named first even when its name sorts first.
+    #[test]
+    fn within_a_page_the_cards_keep_the_sessions_named_last() {
+        let panes: Vec<String> = (0..=MAX_THREAD_CARDS)
+            .map(|at| format!("w1:p{at}"))
+            .collect();
+        let names = |at: usize| {
+            if at == MAX_THREAD_CARDS {
+                "z-newest".to_owned()
+            } else {
+                format!("a-{at:02}")
+            }
+        };
+        let one = named_page(
+            0,
+            &panes.iter().map(String::as_str).collect::<Vec<_>>(),
+            names,
         );
-        assert!(
-            !panes
-                .iter()
-                .any(|pane| pane == &older[MAX_THREAD_CARDS - 2])
+        let kept = named_panes([&one].into_iter());
+        assert_eq!(kept.len(), MAX_THREAD_CARDS);
+        assert_eq!(
+            kept[0], panes[MAX_THREAD_CARDS],
+            "the session named last comes first"
         );
+        assert!(!kept.contains(&panes[0]), "the one named first is let go");
     }
 }

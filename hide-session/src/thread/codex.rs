@@ -580,7 +580,7 @@ mod tests {
         ]);
         assert_eq!(
             updates[0]["_meta"]["hide"]["question"],
-            json!([{"text":"버튼 색은?","choices":["Red","Green"]}])
+            json!([{"text":"버튼 색은?","choices":["Red","Green"],"id":"color"}])
         );
         assert_eq!(updates[1]["_meta"]["hide"]["answers"], json!(["Green"]));
         assert_eq!(

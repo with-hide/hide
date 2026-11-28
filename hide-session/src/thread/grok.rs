@@ -12,7 +12,7 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::Lines;
-use super::build::{Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -133,6 +133,23 @@ fn record(record: &Value, thread: &mut Thread) {
                 })
                 .collect();
             let status = fields.status;
+            // Grok answers its `ask_user_question` with the picked words as the
+            // result's text, and its result names no question: a call that asked
+            // one question takes them as its one answer, here or, for a call an
+            // earlier page asked, once the pages are joined. How it writes the
+            // answers to several questions is not known, so a call seen asking
+            // several, or none, takes nothing and they stay in the output.
+            let answers = if status == Some(ToolCallStatus::Completed)
+                && matches!(
+                    thread.questions_asked(&update.tool_call_id.0),
+                    None | Some(1)
+                )
+                && !texts.is_empty()
+            {
+                vec![(AnswerKey::Only, texts.join("\n"))]
+            } else {
+                Vec::new()
+            };
             thread.result(
                 &update.tool_call_id.0,
                 Outcome {
@@ -144,7 +161,7 @@ fn record(record: &Value, thread: &mut Thread) {
                     output: (!texts.is_empty()).then(|| texts.join("\n")),
                     images,
                     diffs: diffs(content),
-                    answers: Vec::new(),
+                    answers,
                 },
             );
         }
@@ -197,4 +214,63 @@ fn diffs(content: &[ToolCallContent]) -> Vec<FileDiff> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn update(update: Value) -> Value {
+        json!({"timestamp": 1793362760, "method": "session/update", "params": {"sessionId": "s", "update": update}})
+    }
+
+    fn ask(id: &str, questions: Value) -> Value {
+        update(
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "ask_user_question",
+            "rawInput": {"questions": questions}, "_meta": {"x.ai/tool": {"version": 1, "name": "ask_user_question", "kind": "ask_user"}}}),
+        )
+    }
+
+    /// The completed result Grok's native fixture records: the picked words alone.
+    fn picked(id: &str) -> Value {
+        update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "미리보기"}}]}),
+        )
+    }
+
+    fn hide_marks(thread: Thread) -> Vec<Value> {
+        let (updates, _) = thread.into_parts();
+        updates
+            .iter()
+            .map(|update| serde_json::to_value(update).unwrap()["_meta"]["hide"].clone())
+            .collect()
+    }
+
+    /// A one-question call answered on the next page, read with a thread of
+    /// its own, still carries its answer, as the call's one answer; a call
+    /// this page saw ask several questions takes nothing from the words.
+    #[test]
+    fn a_grok_answer_on_a_later_page_than_its_question_comes_as_the_calls_one_answer() {
+        let one = json!([{"question": "배포 대상을 골라주세요", "options": [{"label": "미리보기"}, {"label": "운영"}], "multi_select": false}]);
+        let mut asking = Thread::default();
+        record(&ask("call-ask", one), &mut asking);
+        assert!(hide_marks(asking)[0]["question"].is_array());
+        let mut answering = Thread::default();
+        record(&picked("call-ask"), &mut answering);
+        assert_eq!(
+            hide_marks(answering)[0]["answered"],
+            json!([{"only": true, "answer": "미리보기"}])
+        );
+
+        let two = json!([
+            {"question": "배포 대상?", "options": [{"label": "미리보기"}], "multi_select": false},
+            {"question": "언제?", "options": [{"label": "지금"}], "multi_select": false}]);
+        let mut both = Thread::default();
+        record(&ask("call-two", two), &mut both);
+        record(&picked("call-two"), &mut both);
+        let marks = hide_marks(both);
+        assert!(marks[1]["answers"].is_null() && marks[1]["answered"].is_null());
+    }
 }
