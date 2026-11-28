@@ -642,7 +642,7 @@ fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
 pub(super) struct CardIndex<'a> {
     /// Registration ids the session archive holds.
     archived: HashSet<&'a str>,
-    rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
+    pub(super) rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
     /// Devices whose link is connected.
     connected: HashSet<&'a str>,
     plans: HashMap<&'a str, &'a crate::plans::PlanView>,
@@ -656,7 +656,7 @@ pub(super) struct CardIndex<'a> {
 }
 
 impl Runtime {
-    fn desk_card_index(&self) -> CardIndex<'_> {
+    pub(super) fn desk_card_index(&self) -> CardIndex<'_> {
         let mut missions: HashMap<&str, Vec<_>> = HashMap::new();
         for mission in &self.snapshot.missions.items {
             missions
@@ -1163,7 +1163,7 @@ impl Runtime {
 
     /// A card of a session Desk did not start, from its sidebar row: its
     /// project and checkout are where its pane is, its id its pane's.
-    fn desk_row_card(
+    pub(super) fn desk_row_card(
         &self,
         row: &SidebarAgentSnapshot,
         index: &CardIndex<'_>,

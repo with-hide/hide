@@ -101,7 +101,9 @@ pub(crate) fn record_questions(input: &Value) -> Option<Vec<RecordQuestion<'_>>>
 /// such a reply or its body cannot be read.
 pub(crate) fn async_reply_answers(text: &str) -> Option<Vec<(String, usize, String)>> {
     let body = text.trim_start().strip_prefix(ASYNC_REPLY_OPEN)?;
-    let body = body.rsplit_once(ASYNC_REPLY_CLOSE).map_or(body, |(body, _)| body);
+    let body = body
+        .rsplit_once(ASYNC_REPLY_CLOSE)
+        .map_or(body, |(body, _)| body);
     let Value::Array(replies) = serde_json::from_str::<Value>(body.trim()).ok()? else {
         return None;
     };

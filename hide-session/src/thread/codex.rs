@@ -555,13 +555,28 @@ mod tests {
             json!([{"answer":"운영","question":"q","questionItemId":json!(["request_user_input_async","c2",0]).to_string()}])
         );
         let updates = read(&[
-            item("function_call", json!({"call_id":"c1","name":"request_user_input","arguments":json!({"questions":[
-                {"id":"color","header":"색","question":"버튼 색은?","options":[{"label":"Red","description":"r"},{"label":"Green","description":"g"}]}]}).to_string()})),
-            item("function_call_output", json!({"call_id":"c1","output":"{\"answers\":{\"color\":{\"answers\":[\"Green\"]}}}"})),
-            item("function_call", json!({"call_id":"c2","name":"request_user_input_async","arguments":json!({"questions":[
-                {"title":"배포 대상을 골라주세요","options":["미리보기","운영"]}]}).to_string()})),
-            item("function_call_output", json!({"call_id":"c2","output":"{\"accepted\":true}"})),
-            item("message", json!({"role":"user","content":[{"type":"input_text","text":reply}]})),
+            item(
+                "function_call",
+                json!({"call_id":"c1","name":"request_user_input","arguments":json!({"questions":[
+                {"id":"color","header":"색","question":"버튼 색은?","options":[{"label":"Red","description":"r"},{"label":"Green","description":"g"}]}]}).to_string()}),
+            ),
+            item(
+                "function_call_output",
+                json!({"call_id":"c1","output":"{\"answers\":{\"color\":{\"answers\":[\"Green\"]}}}"}),
+            ),
+            item(
+                "function_call",
+                json!({"call_id":"c2","name":"request_user_input_async","arguments":json!({"questions":[
+                {"title":"배포 대상을 골라주세요","options":["미리보기","운영"]}]}).to_string()}),
+            ),
+            item(
+                "function_call_output",
+                json!({"call_id":"c2","output":"{\"accepted\":true}"}),
+            ),
+            item(
+                "message",
+                json!({"role":"user","content":[{"type":"input_text","text":reply}]}),
+            ),
         ]);
         assert_eq!(
             updates[0]["_meta"]["hide"]["question"],

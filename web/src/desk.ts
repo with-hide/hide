@@ -315,8 +315,6 @@ export type AcpMeta = {
   hide?: {
     origin?: "letter" | "interrupted";
     from?: string;
-    /** The id of a letter delivered in its envelope, which a reply in the record names. */
-    letter?: string;
     kind?: string;
     summary?: string;
     truncated?: boolean;

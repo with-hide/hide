@@ -44,7 +44,9 @@ mod hide_call;
 mod opencode;
 mod pi;
 
-pub use hide_call::{HideCall, ViewKind, hide_call, opened_view, recorded_syntax, spawned_agent};
+pub use hide_call::{
+    HideCall, ViewKind, hide_call, letter_addressee, opened_view, recorded_syntax, spawned_agent,
+};
 
 use crate::source::frame::{Forward, Frame};
 use build::Thread;
