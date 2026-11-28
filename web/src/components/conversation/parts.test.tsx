@@ -49,6 +49,16 @@ it("says a run's counts in one gray line, a failure alone in red, and opens or f
   expect(toggle).toHaveBeenCalledTimes(1);
 });
 
+it("says how long the agent thought in the bare thought's place, and how many earlier lines a cap left out, when the screen knows them", async () => {
+  const run = runOf([{ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "plan" } }, command("c1", "completed")]);
+  const plain = await render(<ToolRunLine run={run} open={false} onToggle={vi.fn()} />);
+  expect(plain.querySelector("[data-conversation-run]")?.textContent).toBe("Thought · Ran 1 command");
+  const timed = await render(<ToolRunLine run={run} open={false} onToggle={vi.fn()} thoughtMs={100_000} cut={3} />);
+  const line = timed.querySelector("[data-conversation-run]")!;
+  expect(line.textContent).toMatch(/^Thought 1\s?m\S* · Ran 1 command · 3 earlier left out$/);
+  expect(timed.querySelector("[data-tool-cut]")?.getAttribute("data-tool-cut")).toBe("3");
+});
+
 const letter: Letter = { key: "l1", direction: "received", peer: { name: "m110-mini-journey", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "reply", first: "1) 지웠어요", text: "1) 지웠어요\n2) 다시 돌렸어요", command: null };
 
 it("draws a letter's band by its arrow, name, kind and first line, opens the whole letter on a press, and leaves the name to open its session", async () => {
@@ -69,6 +79,9 @@ it("draws a letter's band by its arrow, name, kind and first line, opens the who
   const open = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: null }} open onToggle={toggle} />);
   expect(open.querySelector("[data-letter-text]")?.textContent).toBe("1) 지웠어요\n2) 다시 돌렸어요");
   expect(open.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→m110-mini-journeyLetter");
+  // A screen's own word stands at the band's end, before the chevron.
+  const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
+  expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
 });
 
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {
