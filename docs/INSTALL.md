@@ -2,7 +2,7 @@
 
 hide runs on Apple Silicon Macs with macOS 14 or later, on Windows x64 and on Linux x64.
 You can install a published release when one is available or build the same app from source today.
-Each release carries a signed macOS app and unsigned Windows and Linux packages, built from the same source; [Windows and Linux](#windows-and-linux) says how to install those, and [What each system supports](#what-each-system-supports) records where each system stands.
+Each release carries a signed macOS app and unsigned Windows and Linux packages, built from the same source; [Install on Windows](#install-on-windows) and [Install on Linux](#install-on-linux) say how to install those, and [What each system supports](#what-each-system-supports) records where each system stands.
 
 ## Requirements
 
