@@ -9,6 +9,7 @@
 
 import {
   MAX_MESSAGES,
+  MAX_UPDATES,
   messageCount,
   automationFailure,
   credentialHash,
@@ -568,13 +569,13 @@ export function loadMore(): void {
   send({ type: "more" });
 }
 
-/** Asks for the page of messages before the oldest one held, once per page and up to MAX_MESSAGES. */
+/** Asks for the page of messages before the oldest one held, once per page and up to MAX_MESSAGES and MAX_UPDATES. */
 export function loadOlder(): void {
   const detail = usePhone.getState().detail;
   const conversation = detail?.conversation;
   if (!detail || !conversation || conversation === "none") return;
   const before = conversation.before;
-  if (before === null || messageCount(conversation) >= MAX_MESSAGES || detail.olderAskedAt === before) return;
+  if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
   send({ type: "older", before });
 }

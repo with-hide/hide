@@ -855,6 +855,12 @@ export function boxDrawingRow(text: string): boolean {
 
 /** The most messages a detail holds; at it, no older page is asked for. */
 export const MAX_MESSAGES = 300;
+/**
+ * The most updates of the thread a detail holds, the calls and thoughts between its messages included: ten of the Mac's pages
+ * of at most 600 (hided/src/mobile/conversation.rs `PAGE_UPDATES`) would overrun it, so a session of calls alone stops at it
+ * too. At it, no older page is asked for, and an append drops the oldest.
+ */
+export const MAX_UPDATES = 3_000;
 
 /**
  * What a detail holds of a conversation: the messages a computer before the thread sent, or the thread's updates with their
@@ -900,17 +906,37 @@ export function mergeConversation(
     before: current.before,
   };
   let over = messageCount(next) - MAX_MESSAGES;
-  if (over <= 0) return next;
-  // Past the cap the oldest go, and the page before the new oldest is still there to read.
-  const keptMessages = next.messages.slice(Math.min(over, next.messages.length));
+  if (over <= 0 && next.updates.length <= MAX_UPDATES) return next;
+  // Past either cap the oldest go, with the parts and sessions only they named, and the page before the new oldest is still
+  // there to read.
+  const keptMessages = next.messages.slice(Math.max(0, Math.min(over, next.messages.length)));
   over -= next.messages.length - keptMessages.length;
-  let cut = 0;
+  let cut = Math.max(0, next.updates.length - MAX_UPDATES);
+  for (let at = 0; at < cut; at += 1) if (isMessageUpdate(next.updates[at]!)) over -= 1;
   while (over > 0 && cut < next.updates.length) {
     if (isMessageUpdate(next.updates[cut]!)) over -= 1;
     cut += 1;
   }
   const keptUpdates = next.updates.slice(cut);
-  return { ...next, messages: keptMessages, updates: keptUpdates, before: keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null };
+  return { ...namedBy(keptUpdates, next), messages: keptMessages, updates: keptUpdates, before: keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null };
+}
+
+/** The parts the kept updates' calls made and the sessions those parts and the updates' letters name, and no others. */
+function namedBy(updates: readonly PhoneThreadUpdate[], held: Conversation): Pick<Conversation, "parts" | "sessions"> {
+  const parts: Record<string, ThreadPart> = {};
+  const names = new Set<string>();
+  for (const { update } of updates) {
+    const from = (update as { _meta?: { hide?: { from?: unknown } } })._meta?.hide?.from;
+    if (typeof from === "string") names.add(from);
+    const id = (update as { toolCallId?: unknown }).toolCallId;
+    const part = typeof id === "string" ? held.parts[id] : undefined;
+    if (!part || typeof id !== "string") continue;
+    parts[id] = part;
+    const name = part.kind === "letter" ? part.to : part.kind === "spawn" ? part.name : null;
+    if (name) names.add(name);
+  }
+  const sessions = Object.fromEntries(Object.entries(held.sessions).filter(([name]) => names.has(name)));
+  return { parts, sessions };
 }
 
 /**

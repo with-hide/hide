@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { MAX_MESSAGES, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { MAX_MESSAGES, MAX_UPDATES, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const CREDENTIAL = "a".repeat(64);
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -195,6 +195,23 @@ describe("mergeConversation", () => {
     expect(messageCount(next)).toBe(MAX_MESSAGES);
     expect(next.updates[0]?.id).toBe(3);
     expect(next.before).toBe(3);
+  });
+
+  it("holds a session of calls alone to the update cap, and keeps only the parts and places the kept updates name", () => {
+    const place = { pane_id: "p", machine: "m" };
+    let held = mergeConversation(null, { mode: "reset", updates: [], parts: {}, sessions: {}, before: null });
+    for (let id = 1; id <= MAX_UPDATES + 500; id += 1) {
+      held = mergeConversation(held, { mode: "append", updates: [call(id)], parts: { [`c${id}`]: { kind: "letter", to: `agent-${id}`, body: null } }, sessions: { [`agent-${id}`]: place } });
+    }
+    expect(held.updates).toHaveLength(MAX_UPDATES);
+    expect(held.updates[0]?.id).toBe(501);
+    expect(held.before).toBe(501);
+    expect(Object.keys(held.parts)).toHaveLength(MAX_UPDATES);
+    expect(held.parts.c500).toBeUndefined();
+    expect(held.parts.c501).toEqual({ kind: "letter", to: "agent-501", body: null });
+    expect(Object.keys(held.sessions)).toHaveLength(MAX_UPDATES);
+    expect(held.sessions["agent-500"]).toBeUndefined();
+    expect(held.sessions["agent-501"]).toEqual(place);
   });
 });
 
