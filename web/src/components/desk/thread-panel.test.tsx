@@ -576,11 +576,11 @@ it("folds the calls between a running turn's words into gray lines and draws the
   await shown(tail([{ sessionUpdate: "tool_call", toolCallId: "e3", kind: "edit", title: "Edit web/src/app.ts", status: "in_progress" }]));
   expect(live()?.textContent).toMatch(/^Edit web\/src\/app\.tsRunning/);
   expect(live()?.querySelector("[data-tool-change]")).toBeNull();
-  // Opened, every finished call stands under its gray line with what came out.
+  // Opened, every finished call stands under its gray line as its head alone, never what came out (mockup v3 section 4).
   for (const run of runs()) await act(async () => run.click());
   expect(runs().map((run) => run.getAttribute("data-conversation-run"))).toEqual(["open", "open"]);
   expect(container.querySelectorAll('[data-desk-thread-line="tool"]')).toHaveLength(2);
-  expect(container.textContent).toContain("threadView.ts:105");
+  expect(container.textContent).not.toContain("threadView.ts:105");
   // Once the session rests, nothing is live and the call joins its gray line.
   await act(async () => useShellStore.setState({ agents: [] }));
   await shown(tail([{ sessionUpdate: "tool_call", toolCallId: "e3", kind: "edit", title: "Edit web/src/app.ts", status: "completed" }]));

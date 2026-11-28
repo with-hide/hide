@@ -9,7 +9,7 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { useRunningClock } from "../elapsed";
 import { Button } from "../ui/button";
-import { diffCounts, diffLines, type DiffLine } from "./diff";
+import { diffCounts } from "./diff";
 import { toolMark, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
 
 const MARK_ICON: Record<ToolMark, LucideIcon> = {
@@ -120,29 +120,14 @@ export function ThreadImage({ block }: { block: AcpContentBlock }) {
   return <img src={`data:${block.mimeType};base64,${block.data}`} alt={t("desk.thread.image")} className="max-h-(--size-overview-graph-root-height) max-w-full rounded-sm border border-border object-contain" data-desk-thread-image="true" />;
 }
 
-/** A file's change under its tool line (B25): the changed lines on the diff grounds, with one line of context. */
-function DiffBlock({ path, lines }: { path: string; lines: readonly DiffLine[] }) {
-  return (
-    <pre className="min-w-0 overflow-x-auto rounded-sm py-xxs font-mono text-micro" data-desk-thread-diff={path}>
-      {lines.map((line, index) => (
-        <div key={index} className={cn("px-sm", line.sign === "+" ? "bg-diff-added/15 text-foreground" : line.sign === "-" ? "bg-diff-removed/15 text-foreground" : "text-muted-foreground")} data-diff-sign={line.sign}>
-          <span aria-hidden="true" className="mr-xs select-none text-muted-foreground">{line.sign}</span>{line.text}
-        </div>
-      ))}
-    </pre>
-  );
-}
-
-/** A call of an opened run (B25): its head, then its diff and what came out, cut at four lines. */
+/**
+ * A call of an opened run (B25, mockup v3 section 4): its head line alone, as a terminal lists what ran; what came
+ * out and the file's change stay in the session's terminal and its View.
+ */
 export function ToolLineView({ line }: { line: ToolLine }) {
-  const { t } = useInterfaceTranslation();
-  const diffs = line.diffs.map((diff) => ({ path: diff.path, lines: diffLines(diff.oldText, diff.newText) }));
   return (
-    <div className="flex min-w-0 flex-col gap-xxs" data-desk-thread-line="tool" data-tool-status={line.status}>
+    <div className="min-w-0" data-desk-thread-line="tool" data-tool-status={line.status}>
       <ToolHead line={line} />
-      {diffs.map((diff, index) => <span key={`${index}:${diff.path}`} className="min-w-0"><DiffBlock path={diff.path} lines={diff.lines} /></span>)}
-      {line.output ? <pre aria-label={t("desk.thread.tool.output")} className="ml-(--size-icon) line-clamp-4 min-w-0 whitespace-pre-wrap break-all px-xs font-mono text-micro text-muted-foreground">{line.output}</pre> : null}
-      {line.images.map((block, index) => <span key={index} className="ml-(--size-icon)"><ThreadImage block={block} /></span>)}
     </div>
   );
 }
