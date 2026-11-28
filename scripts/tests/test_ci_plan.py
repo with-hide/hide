@@ -134,7 +134,7 @@ class Selection(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("web-e2e", plan(path)["lanes"])
         # A guide a test reads is more than documentation.
-        self.assertEqual(plan("docs/UI_BEHAVIOR.md")["lanes"], ["policy", "checks"])
+        self.assertEqual(plan("docs/ui-behavior/navigation.md")["lanes"], ["policy", "checks"])
         guide = plan("docs/AI_PROVIDERS.md")
         self.assertEqual(guide["lanes"], ["policy", "rust"])
         self.assertEqual(guide["rust_packages"], ["hide-agent-adapter"])
@@ -2454,9 +2454,9 @@ class ReuseGreenRun(unittest.TestCase):
         self.assertRuns(self.pr.plan(lambda: self.green), "the pull request changed web/src/x.ts")
 
     def test_a_guide_a_test_reads_is_not_skipped_as_documentation(self):
-        self.pr.commit("topic", "guide", {"docs/UI_BEHAVIOR.md": "chords\n"})
+        self.pr.commit("topic", "guide", {"docs/ui-behavior/navigation.md": "chords\n"})
         self.pr.check_out_merge()
-        self.assertRuns(self.pr.plan(lambda: self.green), "the pull request changed docs/UI_BEHAVIOR.md")
+        self.assertRuns(self.pr.plan(lambda: self.green), "the pull request changed docs/ui-behavior/navigation.md")
 
     def test_no_run_a_failed_lookup_or_an_unreadable_record_keeps_the_plan(self):
         self.pr.commit("topic", "guide", {"docs/b.md": "new\n"})
@@ -2637,7 +2637,7 @@ class LastGreenRun(unittest.TestCase):
         for name in ("docs/ARCHITECTURE.md", "CONTRIBUTING.md", "design/hide-ui.lib.pen",
                      "scripts/tests/test_ci_plan.py", "AGENTS.md", "CLAUDE.md"):
             self.assertTrue(ci.reads_no_lane("M", name, CRATES, ROOT), name)
-        for name in ("docs/UI_BEHAVIOR.md", "hided/README.md", "web/src/App.tsx", "Cargo.lock",
+        for name in ("docs/ui-behavior/navigation.md", "hided/README.md", "web/src/App.tsx", "Cargo.lock",
                      "contracts/conpty.json", "web/e2e/cmdk.spec.ts", "unknown/file", "site/public/index.html"):
             self.assertFalse(ci.reads_no_lane("M", name, CRATES, ROOT), name)
         self.assertFalse(ci.reads_no_lane("T", "docs/ARCHITECTURE.md", CRATES, ROOT))
