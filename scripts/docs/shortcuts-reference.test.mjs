@@ -1,6 +1,6 @@
 // The Keyboard shortcuts page against the registry it is generated from (`web/src/shortcuts.ts`, imported as it stands):
 // every command is a row with its keys on every system, a page that lost a row or a key fails, and the page agrees with
-// the table docs/UI_BEHAVIOR.md prints from the same registry (that table is the expected answer from outside the
+// the table docs/ui-behavior/navigation.md (a piece of docs/UI_BEHAVIOR.md) prints from the same registry (that table is the expected answer from outside the
 // generator). Run by `check-all.mjs`: `node --test scripts/docs/*.test.mjs`.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -63,8 +63,8 @@ test("a page that holds a wrong key, or no key where the registry has one, fails
   assert.match(problems(reg, prefix).join("\n"), /command new_tab is missing Ctrl\+Shift\+T for Windows and Linux/);
 });
 
-test("the page's app columns and browser rows agree with docs/UI_BEHAVIOR.md, Every command", () => {
-  const doc = readFileSync(`${root}/docs/UI_BEHAVIOR.md`, "utf8").split("\n");
+test("the page's app columns and browser rows agree with docs/ui-behavior/navigation.md, Every command", () => {
+  const doc = readFileSync(`${root}/docs/ui-behavior/navigation.md`, "utf8").split("\n");
   const start = doc.indexOf("### Every command");
   assert.notEqual(start, -1);
   const rows = doc

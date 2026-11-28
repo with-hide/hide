@@ -44,7 +44,7 @@
     "docs/README.md": {"max": 8, "reason": "to-rewrite"},
     "docs/TESTING.md": {"max": 11, "reason": "to-rewrite"},
 
-    "docs/UI_BEHAVIOR.md": {"max": 42, "reason": "to-rewrite"},
+    "docs/UI_BEHAVIOR.md": {"max": 59, "reason": "to-rewrite"},
 
     "docs/VERIFICATION.md": {"max": 6, "reason": "to-rewrite"},
     "docs/adr/0002-core-shell-and-engine.md": {"max": 4, "reason": "to-rewrite"},

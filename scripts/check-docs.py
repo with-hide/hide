@@ -57,7 +57,6 @@ EXCEPTIONS = {
 
 
 
-    'docs/UI_BEHAVIOR.md',
 
 
 
