@@ -218,6 +218,19 @@ describe("mergeConversation", () => {
     expect(Object.keys(held.sessions)).toHaveLength(MAX_UPDATES);
     expect(held.sessions["agent-500"]).toBeUndefined();
     expect(held.sessions["agent-501"]).toEqual(place);
+    // An older page past the cap keeps its newest part and asks for none before it.
+    const almost = mergeConversation(null, { mode: "reset", ...frame(1_000, 1_000 + MAX_UPDATES - 2), before: 999 });
+    const older = mergeConversation(almost, { mode: "older", ...frame(400, 999), before: 399 });
+    expect(older.updates).toHaveLength(MAX_UPDATES);
+    expect(older.updates[0]?.id).toBe(999);
+    expect(older.before).toBeNull();
+    expect(older.parts.c998).toBeUndefined();
+    expect(older.sessions["agent-998"]).toBeUndefined();
+    // The live page read otherwise drops the parts and places only the updates it replaced named.
+    const replaced = mergeConversation(mergeConversation(null, { mode: "reset", ...frame(1, 5), before: null }), { mode: "append", drop_from: 2, ...frame(6, 6) });
+    expect(replaced.updates.map((item) => item.id)).toEqual([1, 6]);
+    expect(Object.keys(replaced.parts).sort()).toEqual(["c1", "c6"]);
+    expect(Object.keys(replaced.sessions).sort()).toEqual(["agent-1", "agent-6"]);
   });
 });
 

@@ -889,7 +889,7 @@ export function mergeConversation(
   const sessions = frame.sessions ?? {};
   if (!current || frame.mode === "reset" || !frame.mode) return { messages, updates, parts, sessions, before: frame.before ?? null };
   if (frame.mode === "older") {
-    return {
+    const merged: Conversation = {
       messages: [...messages.filter((item) => item.id < (current.messages[0]?.id ?? Number.POSITIVE_INFINITY)), ...current.messages],
       updates: [...updates.filter((item) => item.id < (current.updates[0]?.id ?? Number.POSITIVE_INFINITY)), ...current.updates],
       // A later page's reading of a call, and of where a session runs, wins.
@@ -897,6 +897,8 @@ export function mergeConversation(
       sessions: { ...sessions, ...current.sessions },
       before: frame.before ?? null,
     };
+    // An older page past either cap keeps its newest part, and no page before it is asked for.
+    return withinCaps(merged, true);
   }
   // The computer read its live page again and part of it came out otherwise: what it sent from there on goes first.
   const dropFrom = frame.drop_from;
@@ -908,10 +910,17 @@ export function mergeConversation(
     sessions: { ...current.sessions, ...sessions },
     before: current.before,
   };
+  // Updates the live page replaced take the parts and places only they named with them.
+  return withinCaps(held.length < current.updates.length ? { ...next, ...namedBy(next.updates, next) } : next, false);
+}
+
+/**
+ * A conversation within `MAX_MESSAGES` and `MAX_UPDATES`: past either the oldest go, with the parts and sessions only they
+ * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is.
+ */
+function withinCaps(next: Conversation, older: boolean): Conversation {
   let over = messageCount(next) - MAX_MESSAGES;
   if (over <= 0 && next.updates.length <= MAX_UPDATES) return next;
-  // Past either cap the oldest go, with the parts and sessions only they named, and the page before the new oldest is still
-  // there to read.
   const keptMessages = next.messages.slice(Math.max(0, Math.min(over, next.messages.length)));
   over -= next.messages.length - keptMessages.length;
   let cut = Math.max(0, next.updates.length - MAX_UPDATES);
@@ -921,7 +930,7 @@ export function mergeConversation(
     cut += 1;
   }
   const keptUpdates = next.updates.slice(cut);
-  return { ...namedBy(keptUpdates, next), messages: keptMessages, updates: keptUpdates, before: keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null };
+  return { ...namedBy(keptUpdates, next), messages: keptMessages, updates: keptUpdates, before: older ? null : (keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null) };
 }
 
 /** The parts the kept updates' calls made and the sessions those parts and the updates' letters name, and no others. */
