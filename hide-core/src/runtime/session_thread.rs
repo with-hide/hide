@@ -32,8 +32,8 @@ use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
-    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, opened_view,
-    recorded_syntax, replied_to, spawned_agent,
+    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, letter_addressee,
+    opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -1723,18 +1723,23 @@ fn page_parts(
                         target,
                         view_id: Some(view_id),
                     }),
-                    // A reply names no addressee; its answer says whom it went to.
+                    // A letter's answer says whom it went to: a reply names no
+                    // addressee, and a send may name a pane id or a name the
+                    // session list does not read.
                     HideCall::Letter {
-                        to: None,
+                        to,
                         body,
                         letter_kind,
                         reply_to,
-                    } => texts().find_map(replied_to).map(|to| HideCall::Letter {
-                        to: Some(to),
-                        body,
-                        letter_kind,
-                        reply_to,
-                    }),
+                    } => texts()
+                        .find_map(letter_addressee)
+                        .filter(|addressee| to.as_deref() != Some(addressee))
+                        .map(|addressee| HideCall::Letter {
+                            to: Some(addressee),
+                            body,
+                            letter_kind,
+                            reply_to,
+                        }),
                     _ => None,
                 };
                 if let Some(answered) = answered {
@@ -3526,37 +3531,57 @@ mod tests {
         );
     }
 
-    /// A `hide letter reply` names only the letter it answers; its part takes
-    /// the addressee from the answer the call printed (a real one, from a
-    /// Codex CLI session's record), and a refused reply stays nameless.
+    /// A letter's part takes its addressee from the answer its call printed
+    /// (a real one, from a Codex CLI session's record; a send prints the same
+    /// letter): a reply, which names only the letter it answers, and a send
+    /// to a pane id, which the session list does not read. A refused letter
+    /// keeps what its command named.
     #[test]
-    fn a_replys_part_takes_its_addressee_from_the_answer_it_printed() {
-        let call = |id: &str| {
-            json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute",
-                "title": "hide letter reply letter-7 --intent m:a --body 'notes.md 첫 줄은 정확해요.'"})
-        };
+    fn a_letters_part_takes_its_addressee_from_the_answer_it_printed() {
+        let call = |id: &str, title: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title});
         let answer = |id: &str, text: &str| {
             json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
                 "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
         };
-        let reply = |to: Option<&str>| HideCall::Letter {
+        let letter = |to: Option<&str>, kind: &str, reply_to: Option<&str>| HideCall::Letter {
             to: to.map(str::to_owned),
             body: Some("notes.md 첫 줄은 정확해요.".to_owned()),
-            letter_kind: Some("reply".to_owned()),
-            reply_to: Some("letter-7".to_owned()),
+            letter_kind: Some(kind.to_owned()),
+            reply_to: reply_to.map(str::to_owned),
         };
         let printed = include_str!("../../tests/fixtures/letter-reply-answer.txt");
+        let refused = "{\"ok\":false,\"reason\":\"letter_not_found\"}";
+        let reply = "hide letter reply letter-7 --intent m:a --body 'notes.md 첫 줄은 정확해요.'";
+        let send = "hide letter send h2:p3 --kind request --intent m:b --body 'notes.md 첫 줄은 정확해요.'";
         let parts = page_parts(
             &[
-                call("a"),
+                call("a", reply),
                 answer("a", printed),
-                call("b"),
-                answer("b", "{\"ok\":false,\"reason\":\"letter_not_found\"}"),
+                call("b", reply),
+                answer("b", refused),
+                call("c", send),
+                answer("c", printed),
+                call("d", send),
+                answer("d", refused),
             ],
             &BTreeMap::new(),
         );
-        assert_eq!(parts.get("a"), Some(&reply(Some("agent-1"))));
-        assert_eq!(parts.get("b"), Some(&reply(None)));
+        assert_eq!(
+            parts.get("a"),
+            Some(&letter(Some("agent-1"), "reply", Some("letter-7")))
+        );
+        assert_eq!(
+            parts.get("b"),
+            Some(&letter(None, "reply", Some("letter-7")))
+        );
+        assert_eq!(
+            parts.get("c"),
+            Some(&letter(Some("agent-1"), "request", None))
+        );
+        assert_eq!(
+            parts.get("d"),
+            Some(&letter(Some("h2:p3"), "request", None))
+        );
     }
 
     /// A View part is found by the id its call's answer named, which may come
