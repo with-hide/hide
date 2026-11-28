@@ -1,0 +1,64 @@
+{
+  "source": "CONTRIBUTING.md",
+  "folder": "docs/contributing",
+  "pieces": [
+    {
+      "name": "pull-requests",
+      "title": "Pull requests, contributors and commit messages",
+      "code": [
+        ".github/pull_request_template.md",
+        ".github/workflows/contribution-gate.yml",
+        ".github/APPROVED_CONTRIBUTORS",
+        ".github/ISSUE_TEMPLATE/",
+        "scripts/check-pr-screenshots.py",
+        "scripts/check-no-attribution.py"
+      ],
+      "sections": [
+        "Pull requests are open, and a maintainer reads every one",
+        "How to help",
+        "Instructions for coding agents",
+        "For maintainers and approved contributors",
+        "Before you open a pull request",
+        "Performance-sensitive changes",
+        "Local harness transition",
+        "Evidence",
+        "License of contributions",
+        "Commit messages and attribution"
+      ]
+    },
+    {
+      "name": "merging",
+      "title": "Starting work, merging into main and releases",
+      "code": [
+        "scripts/merge-order.py",
+        "scripts/pull_requests.py",
+        "scripts/ci-watch.py",
+        ".claude/skills/merge-green/SKILL.md",
+        ".github/workflows/pr.yml",
+        ".github/workflows/release.yml"
+      ],
+      "sections": [
+        "Starting work beside open pull requests",
+        "Merging into main",
+        "Releases"
+      ]
+    },
+    {
+      "name": "ci-gates",
+      "title": "CI gates and local gates",
+      "code": [
+        ".github/workflows/pr.yml",
+        ".github/workflows/design-contract.yml",
+        "scripts/ci-plan.py",
+        "scripts/check-docs.py",
+        "scripts/check-relay-protocol.sh",
+        "scripts/hooks/"
+      ],
+      "sections": [
+        "Relay protocol gate",
+        "CI gates",
+        "Local gates"
+      ]
+    }
+  ]
+}
