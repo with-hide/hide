@@ -276,10 +276,17 @@ impl Writer {
             pane_exists,
             &self.known_waits,
         );
+        // A wait whose start's run holds the start line is not known from
+        // this list, so once the run lets the line go it is judged from a
+        // list read after, never from one read before its agent started.
+        let running = super::executor::running();
         self.known_waits = ledger
             .identity_waits
             .iter()
-            .filter(|wait| wait.machine == self.device)
+            .filter(|wait| {
+                wait.machine == self.device
+                    && !super::identity_wait::held_by_run(wait, running.as_deref())
+            })
             .map(|wait| wait.id.clone())
             .collect();
         self.attempted_waits

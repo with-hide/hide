@@ -69,6 +69,14 @@ pub(crate) const PANE_CLOSED: &str = "pane_closed";
 pub(crate) const AGENT_ENDED: &str = "agent_ended";
 pub(crate) const PANE_TAKEN: &str = "pane_taken";
 
+/// Whether `wait` owes the registration of the start whose run holds the
+/// start line now (`running`, `executor::running`): that run wrote it before
+/// it started the agent and answers for it until it lets the line go, so no
+/// list read meanwhile judges it and no ending decided before it settles it.
+pub(crate) fn held_by_run(wait: &IdentityWait, running: Option<&str>) -> bool {
+    matches!(&wait.owed, Owed::Spawn { spawn } if running == Some(spawn.as_str()))
+}
+
 /// What the writer found for one wait in an agent list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
@@ -101,12 +109,13 @@ pub(crate) fn plan(
     let mut deferred = false;
     // A start's run writes its wait before it starts the agent and answers
     // for it while it holds the start line, so its wait is judged only once
-    // that run let the line go.
+    // that run let the line go ([`held_by_run`]).
     let running = super::executor::running();
-    for wait in ledger.identity_waits.iter().filter(|wait| {
-        wait.machine == device
-            && !matches!(&wait.owed, Owed::Spawn { spawn } if running.as_deref() == Some(spawn.as_str()))
-    }) {
+    for wait in ledger
+        .identity_waits
+        .iter()
+        .filter(|wait| wait.machine == device && !held_by_run(wait, running.as_deref()))
+    {
         let own = agents
             .iter()
             .find(|agent| agent.pane_id == wait.pane && agent.name.as_deref() == Some(&wait.name));
@@ -379,6 +388,16 @@ pub(crate) fn apply(
     let Some(index) = ledger.identity_waits.iter().position(|wait| wait.id == id) else {
         return Ok(json!({"settled": "absent"}));
     };
+    // An ending decided from a list read before a start's run took the
+    // start line never removes the wait that run now launches under.
+    if matches!(settle, Settle::End(_))
+        && held_by_run(
+            &ledger.identity_waits[index],
+            super::executor::running().as_deref(),
+        )
+    {
+        return Ok(json!({"settled": "held"}));
+    }
     let record = match settle {
         Settle::End(reason) => {
             let wait = ledger.identity_waits.remove(index);
@@ -715,6 +734,57 @@ mod tests {
             Err(FULL.into())
         );
         super::super::validate_records(&ledger).unwrap();
+    }
+
+    /// A start's wait is its run's while that run holds the start line: a
+    /// list read meanwhile judges nothing of it, an ending decided before the
+    /// run took the line leaves it in place, and once the line is let go a
+    /// list read after it is the first to judge it.
+    #[test]
+    fn a_start_wait_is_left_to_its_run_while_it_holds_the_start_line() {
+        let _turn = crate::coordination::SPAWN_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let start = crate::coordination::room::tests::spawn(7, 1, None);
+        let wait = IdentityWait {
+            id: "wait-7".into(),
+            machine: NODE.into(),
+            pane: "w2:p1".into(),
+            name: start.name.clone(),
+            kind: start.kind.clone(),
+            owed: Owed::Spawn {
+                spawn: start.id.clone(),
+            },
+        };
+        let mut ledger = Ledger {
+            spawns: vec![start.clone()],
+            identity_waits: vec![wait.clone()],
+            ..Default::default()
+        };
+        let known: HashSet<String> = [wait.id.clone()].into();
+        let ended = Settle::End(AGENT_ENDED.into());
+
+        let line = crate::coordination::executor::hold_start_line(&start.id);
+        assert_eq!(
+            plan(&ledger, NODE, &[], |_| true, &known),
+            (Vec::new(), false),
+            "a list read while its run holds the line judges nothing of it"
+        );
+        assert_eq!(
+            apply(&mut ledger, &wait.id, &ended, 1, &Held::default()).unwrap(),
+            json!({"settled": "held"}),
+            "an ending decided before the run took the line"
+        );
+        assert_eq!(ledger.identity_waits, [wait.clone()]);
+        drop(line);
+
+        assert_eq!(
+            plan(&ledger, NODE, &[], |_| true, &known).0,
+            [(wait.id.clone(), Step::End(AGENT_ENDED))],
+            "judged once the line is let go"
+        );
+        apply(&mut ledger, &wait.id, &ended, 2, &Held::default()).unwrap();
+        assert!(ledger.identity_waits.is_empty());
     }
 
     /// The fork registers as the operator's root whose origin is its source,
