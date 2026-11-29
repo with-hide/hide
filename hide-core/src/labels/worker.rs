@@ -43,7 +43,7 @@ use super::generator::{GeneratorLock, LockPlace};
 use super::input::{OperatorInput, Submit};
 use super::overlay::LabelOverlay;
 use super::record::{MetadataWrite, RecordBinding, RecordConnection};
-use super::store::{LabelStore, PaneRecord, TurnStart};
+use super::store::{LabelStore, PaneRecord};
 use crate::links::ledger::{
     FlowChange, LedgerAnswer, LedgerCall, LedgerContext, LedgerUpdate, RecordedRequest,
     RequestSummary, SUMMARY_BATCH, SessionIdentity, SessionMetadata, WorkAuthor,
@@ -653,25 +653,6 @@ impl LabelWorker {
                     self.dirty = true;
                 }
                 record.status_before_engine = None;
-            }
-            // The turn the row's time counts from starts in the same
-            // observation that turns its row working, so the time never waits
-            // for the session read (a second prompt read the first one's time
-            // until then); a pane restored mid-turn did not show its start.
-            match (status.as_str(), record.turn) {
-                ("working", None) => {
-                    record.turn = Some(if restoring {
-                        TurnStart::Unseen
-                    } else {
-                        TurnStart::Seen(now_unix_ms)
-                    });
-                    changed = true;
-                }
-                ("idle" | "done", Some(_)) => {
-                    record.turn = None;
-                    changed = true;
-                }
-                _ => {}
             }
             let status_moved = record.agent_status.as_deref() != Some(status.as_str());
             if status_moved {

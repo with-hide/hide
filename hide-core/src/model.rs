@@ -2437,8 +2437,10 @@ pub struct SidebarAgentSnapshot {
     /// milliseconds; `None` before the core has observed it. Retained for
     /// state ordering, independently of the latest prompt.
     pub changed_at_unix_ms: Option<u64>,
-    /// Latest actual native request in this proven session, in epoch
-    /// milliseconds. Unknown or undated requests supply no display time.
+    /// While a turn runs whose start the core saw, that start
+    /// (`agent_state::turn_start`); otherwise the latest actual native request
+    /// in this proven session, in epoch milliseconds. Unknown or undated
+    /// requests supply no display time.
     /// The shell derives elapsed time on its shared clock, without snapshots.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_prompt_at_unix_ms: Option<u64>,

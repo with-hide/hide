@@ -256,7 +256,8 @@ pub struct SessionAgentPayload {
     #[serde(default)]
     pub changed_at_unix_ms: Option<u64>,
     /// When the core saw the agent's running turn begin, in epoch ms; laid
-    /// on by the label overlay, never read from the engine.
+    /// with the hook facts (`agent_state::turn_start`), never read from the
+    /// engine.
     #[serde(skip)]
     pub turn_started_at_unix_ms: Option<u64>,
     /// What the label worker read of the current session, if proven; laid

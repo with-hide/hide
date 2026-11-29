@@ -1897,6 +1897,9 @@ pub struct Runtime {
     /// What each pane's agent hook last reported (`agent_hooks::facts`),
     /// shared with the device coordinators that lay it on their sessions.
     hook_facts: crate::agent_hooks::facts::SharedHookFacts,
+    /// When each pane's running turn began, as the rows show it
+    /// (`agent_state::turn_start`), laid with the hook facts.
+    turn_starts: crate::agent_state::turn_start::TurnStarts,
     /// The hook tokens the last local session laid, by pane, until the next
     /// session replaces them.
     local_hook_tokens: BTreeMap<String, crate::agent_hooks::PaneHookTokens>,
@@ -2774,6 +2777,7 @@ impl Runtime {
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
             hook_facts: Default::default(),
+            turn_starts: Default::default(),
             local_hook_tokens: BTreeMap::new(),
             label_services: None,
             pull_request_times: Default::default(),

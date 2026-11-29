@@ -332,7 +332,7 @@
   "projects-sidebar.spec.ts › a project without agents is an ordinary row, and a working agent leaves a project's name as it was": 9.8,
   "projects-sidebar.spec.ts › a section head stays at the top of the scrolled list, and a row the keyboard reaches is not under one": 22.4,
   "projects-sidebar.spec.ts › the sidebar: kind, age, status badges, opened checkouts and folded projects": 23.0,
-  "prompt-elapsed.spec.ts › prompt elapsed survives state changes and restart, advances only on a prompt, and clears for a new session": 12.0,
+  "prompt-elapsed.spec.ts › prompt elapsed counts a running turn from its start, keeps the prompt time across a restart, and clears for a new session": 12.0,
   "read-across-restart.spec.ts › a read row stays read and an unread Done row stays Done across a restart of hided": 6.5,
   "recent-agents-restart.spec.ts › the recent agent pane order survives a daemon restart and a reload": 6.8,
   "recent-places.spec.ts › the held chord walks an automation's detail and an agent pane in one order, saved by the core": 5.5,

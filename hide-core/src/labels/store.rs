@@ -152,12 +152,6 @@ pub(crate) struct PaneRecord {
     pub(crate) status_before_engine: Option<String>,
     #[serde(default)]
     pub(crate) changed_unix_ms: u64,
-    /// The turn that runs now, from the observation that first found the
-    /// agent working with no turn running, which is the one that turns its
-    /// row working. A dialog (`blocked`) or an unread state keeps the turn;
-    /// resting (`idle`, `done`) ends it. None at rest.
-    #[serde(skip)]
-    pub(crate) turn: Option<TurnStart>,
     #[serde(default)]
     pub(crate) agent_status: Option<String>,
     /// What the session says without any AI; see `facts`.
@@ -173,25 +167,6 @@ pub(crate) struct PaneRecord {
     /// with the write does not have them summarized again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) summarized: Vec<u64>,
-}
-
-/// When the core saw the running turn begin.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TurnStart {
-    /// The core saw it begin then, in epoch milliseconds.
-    Seen(u64),
-    /// It was running when this engine's view of the pane began (a restore,
-    /// or a link that came back), so its start is the session's to say.
-    Unseen,
-}
-
-impl TurnStart {
-    pub(crate) fn seen(self) -> Option<u64> {
-        match self {
-            Self::Seen(at) => Some(at),
-            Self::Unseen => None,
-        }
-    }
 }
 
 /// Summarized request offsets a record keeps.
@@ -298,7 +273,6 @@ impl PaneRecord {
         self.turn_end_owed = None;
         self.notice_owed = None;
         self.notice_finalized = None;
-        self.turn = None;
         self.seq_of_earlier_engine = true;
         self.status_before_engine = self.agent_status.clone();
     }
