@@ -437,12 +437,20 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
             "{verb:?}"
         );
     }
+    // The rows below rest, and their turn settles what they wait on as the
+    // core's pass does (`agent_state::agent_turn::settle`).
+    let head = |agent: &crate::model::SidebarAgentSnapshot| {
+        let mut row = agent.clone();
+        row.turn.phase = crate::model::TurnPhase::Resting;
+        crate::agent_state::agent_turn::settle(&mut row);
+        header::of(&pane, Some(&row), None, None)
+    };
     // A wait on working children shows the request and their count; a wait
     // on anything else, or on children that no longer work, has no row.
     agent.state.verb = RequestVerb::Waiting;
     agent.wait = Some(crate::model::AgentWait::Children);
     agent.descendant_counts.working = 2;
-    let waiting = header::of(&pane, Some(&agent), None, None);
+    let waiting = head(&agent);
     assert_eq!(
         (
             waiting.waiting_on_children,
@@ -452,13 +460,10 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
         (Some(2), summary.clone(), None)
     );
     agent.descendant_counts.working = 0;
-    assert_eq!(
-        header::of(&pane, Some(&agent), None, None).waiting_on_children,
-        None
-    );
+    assert_eq!(head(&agent).waiting_on_children, None);
     agent.descendant_counts.working = 2;
     agent.wait = Some(crate::model::AgentWait::Background);
-    let background = header::of(&pane, Some(&agent), None, None);
+    let background = head(&agent);
     assert_eq!(
         (background.waiting_on_children, background.request),
         (None, None)
@@ -469,7 +474,7 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
     let activity = std::mem::replace(&mut agent.activity, "stopped".into());
     agent.subagents = 3;
     agent.wait = Some(crate::model::AgentWait::Subagents);
-    let subagents = header::of(&pane, Some(&agent), None, None);
+    let subagents = head(&agent);
     assert_eq!(
         (
             subagents.waiting_on_subagents,
@@ -479,16 +484,13 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
         (Some(3), None, summary.clone())
     );
     agent.wait = Some(crate::model::AgentWait::Children);
-    let both = header::of(&pane, Some(&agent), None, None);
+    let both = head(&agent);
     assert_eq!(
         (both.waiting_on_children, both.waiting_on_subagents),
         (Some(2), Some(3))
     );
     agent.wait = Some(crate::model::AgentWait::Background);
-    assert_eq!(
-        header::of(&pane, Some(&agent), None, None).waiting_on_subagents,
-        None
-    );
+    assert_eq!(head(&agent).waiting_on_subagents, None);
     agent.subagents = 0;
     agent.activity = activity;
     agent.wait = None;

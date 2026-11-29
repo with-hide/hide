@@ -475,3 +475,51 @@ fn a_question_read_under_an_unchanged_engine_state_never_rings_on_the_last_turn(
         );
     }
 }
+
+/// mission-115, one turn per agent: the conversation drew Claude Code working
+/// by its hook while its screen read it at rest, and ■ answered that there
+/// was nothing to stop, so the screen stayed showing a turn no one could
+/// stop. The screen's refusal, looked at last before the keys, is a fact the
+/// turn takes for that engine state: the row rests, and the core refuses ■
+/// as the screen did, until the engine's state moves.
+#[test]
+fn a_stop_the_screen_refused_at_rest_ends_the_turn_the_row_showed_working() {
+    use crate::model::TurnPhase;
+    use crate::operator_input::Unwritten;
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Working),
+        session: &[],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    let phase = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .map(|row| row.turn.phase)
+    };
+    assert_eq!(phase(&runtime), Some(TurnPhase::Working));
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Ok(Vec::new())
+    );
+    runtime
+        .interrupt_step(
+            PANE,
+            crate::InterruptStep::Answered {
+                written: Err(Unwritten::Busy("agent_not_working")),
+            },
+        )
+        .expect("the answer is taken");
+    let (payload, overlay) = sync_inputs(&witnesses);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    assert_eq!(phase(&runtime), Some(TurnPhase::Resting));
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Err("agent_not_working")
+    );
+}

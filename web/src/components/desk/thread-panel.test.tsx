@@ -1375,7 +1375,8 @@ it("keeps an unanswered send uncertain across reconnect and remount until its te
 });
 
 // PRD desk-queue: words sent while the agent works wait over the box, one going at each rest; ■ stops the turn and the line.
-const workingRow = (asking = false) => ({ pane_id: "w1:p2", agent_kind: "claude", activity: asking ? "stopped" : "working", state: { working: !asking, asking } }) as AgentRow;
+const NO_WORK_LEFT = { background: 0, children: 0, subagents: 0 };
+const workingRow = (asking = false) => ({ pane_id: "w1:p2", agent_kind: "claude", activity: asking ? "stopped" : "working", turn: { phase: asking ? "asking" : "working", left: NO_WORK_LEFT }, state: { working: !asking, asking } }) as AgentRow;
 const line = (id: number, text: string, extra: Partial<NonNullable<SessionThreadSection["queue"]>["lines"][number]> = {}) => ({ id, text, files: [], sending: false, ...extra });
 
 it("clears the box once the core queues the words, and draws the pane's waiting line over it with each line's ✕ (B1, B2, B7)", async () => {
@@ -1423,7 +1424,7 @@ it("puts ■ in send's place while the agent works, keeps ↵ adding to the line
 // ■ and Esc follow the agent's own activity; a row that waits (a background task, its children, a reply) draws none.
 it("draws no working line and no ■ while the agent rests and its row waits on a background task", async () => {
   const { container } = await mount();
-  const waiting = { ...workingRow(), activity: "stopped", wait: "background", status_code: "waiting", state: { working: true, asking: false } } as unknown as AgentRow;
+  const waiting = { ...workingRow(), activity: "stopped", turn: { phase: "waiting", waits_on: "background", left: { ...NO_WORK_LEFT, background: 1 } }, wait: "background", status_code: "waiting", state: { working: true, asking: false } } as unknown as AgentRow;
   await act(async () => useShellStore.setState({ agents: [waiting], sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
   expect(container.querySelector("[data-working-line]")).toBeNull();
   expect(container.querySelector("[data-desk-composer-stop]")).toBeNull();
@@ -1521,7 +1522,7 @@ it("words a refusal of a full line and of its files under the box (B8, B9)", asy
 // alone, whatever the card says of its place (a session moved out of Desk's group) and with no card at all (a session
 // Desk did not start), as the session "파리크라상 교육 자료 구성안 초안" did not.
 describe("what the agent does, from its sidebar row", () => {
-  const row = (state: { working: boolean; asking: boolean }) => ({ pane_id: "w1:p2", device_id: "local", agent_kind: "claude", activity: state.working ? "working" : "stopped", state }) as AgentRow;
+  const row = (state: { working: boolean; asking: boolean }) => ({ pane_id: "w1:p2", device_id: "local", agent_kind: "claude", activity: state.working ? "working" : "stopped", turn: { phase: state.asking ? "asking" : state.working ? "working" : "resting", left: NO_WORK_LEFT }, state }) as AgentRow;
   const ask = { kind: "question" as const, turn: "7", since_ms: null, text: "구성안을 이대로 확정할까요?", choices: [{ id: "1", label: "네" }, { id: "2", label: "아니요" }], answerable: true };
   const movedOut: DeskJob = { ...job, state: "moved_out", activity: "done" };
 

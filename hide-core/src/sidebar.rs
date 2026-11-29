@@ -255,11 +255,10 @@ pub struct SessionAgentPayload {
     /// When the core last saw this agent change state, in epoch ms.
     #[serde(default)]
     pub changed_at_unix_ms: Option<u64>,
-    /// When the core saw the agent's running turn begin, in epoch ms; laid
-    /// with the hook facts (`agent_state::turn_start`), never read from the
-    /// engine.
+    /// The agent's turn, made where the hook facts are laid
+    /// (`agent_state::agent_turn`), never read from the engine.
     #[serde(skip)]
-    pub turn_started_at_unix_ms: Option<u64>,
+    pub(crate) turn: Option<crate::agent_state::agent_turn::AgentTurn>,
     /// What the label worker read of the current session, if proven; laid
     /// on by the label overlay, never read from the engine.
     #[serde(skip)]
@@ -835,7 +834,12 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     });
     let identity_label = title.unwrap_or_else(|| provider_name(agent.agent.as_deref()));
     let thread_identity = crate::runtime::ThreadReference::identity(&agent);
+    let turn = agent
+        .turn
+        .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(&agent))
+        .shown;
     let projected = SidebarAgentSnapshot {
+        turn,
         thread_capability,
         thread_identity,
         device_id: Default::default(),
@@ -920,11 +924,11 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         human_turn: None,
         status_word_visible: true,
         changed_at_unix_ms: agent.changed_at_unix_ms,
-        // The running turn's start as the core saw it, in the observation
-        // that turned the row working; the session's latest request only at
-        // rest or for a turn whose start the core did not see, since its read
-        // lands after the row turns working.
-        last_prompt_at_unix_ms: agent.turn_started_at_unix_ms.or_else(|| {
+        // The running turn's start as the core saw it, in the pass that
+        // turned it working; the session's latest request only at rest or for
+        // a turn whose start the core did not see, since its read lands after
+        // the turn starts.
+        last_prompt_at_unix_ms: turn.started_at_unix_ms.or_else(|| {
             agent.facts.as_ref().and_then(|facts| {
                 facts
                     .operator_request

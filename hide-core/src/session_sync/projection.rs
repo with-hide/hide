@@ -215,7 +215,7 @@ impl ProjectionState {
                     // The coordinator's label worker lays these on.
                     label: None,
                     changed_at_unix_ms: None,
-                    turn_started_at_unix_ms: None,
+                    turn: None,
                     facts: None,
                     notification_pending: false,
                     notification_finalized: false,

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-30
-- Code: `hide-core/src/agent_state/turn_start.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`
+- Code: `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs`
 
 ## Context
 
@@ -22,8 +22,8 @@ The same survey counts eight places that read the screen alone where the hook sp
 
 ### A turn is made in one place
 
-One module of `hide-core/src/agent_state/` makes every agent's turn, and it is the only code that reads the hook's turn, the engine's screen status and the session record to decide one.
-It grows from the two answers that exist: `turn_projection`, with the inputs it reads now in `axes.rs` (`agent_activity`, `approval_prompt`, `native_question`, `session_wait`, `turn_interrupted`, `turn_end_read_owed`), moves into `turn_start.rs`, which is renamed `agent_turn.rs`; no third module is added.
+One module, `agent_state::agent_turn`, makes every agent's turn, and it is the only code that reads the hook's turn, the engine's screen status and the session record to decide one.
+It grew from the two answers that existed: `turn_projection`, with the inputs it read in `axes.rs` (`agent_activity`, `approval_prompt`, `native_question`, `session_wait`, `turn_interrupted`, `turn_end_read_owed`), moved into `turn_start.rs`, renamed `agent_turn.rs`; no third module was added, and `axes.rs` re-exports what the unmoved readers still call.
 The module makes the turn in two steps, both its own:
 
 1. In the pass that lays the hook facts (`Runtime::lay_hook_facts`, the local path and a device's `observe_device_session` alike), after the labels, it makes each agent's own turn from its three materials and the turn it kept for that pane, and lays it on the agent (`SessionAgentPayload::turn`).
@@ -32,12 +32,14 @@ The module makes the turn in two steps, both its own:
 ### The turn's shape
 
 ```rust
-/// One agent's turn, as the core decides it. Every reader reads this; none
-/// reads the hook, the screen or the session to decide a turn of its own.
-pub(crate) struct AgentTurn {
-    /// Whose turn: a change of any part is a new turn, never this one's.
-    pub who: TurnWho,
+/// One agent's turn as the core makes it (`model.rs`): the snapshot every
+/// screen reads, carried on each agent row as `turn`.
+pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
+    /// What the agent asks while the phase is `Asking`.
+    pub asks: Option<TurnAsk>,
+    /// What the turn waits on while the phase is `Waiting`.
+    pub waits_on: Option<TurnWait>,
     /// When the core saw this turn begin, in epoch ms: the pass where the
     /// phase left `Resting` for `Working`. `None` while resting, and for a
     /// turn the core did not see begin, whose time is the session's request.
@@ -45,35 +47,25 @@ pub(crate) struct AgentTurn {
     /// How the last turn ended, while `Resting`.
     pub ended: Option<TurnEnd>,
     pub left: WorkLeft,
-    /// The phase is the one the agent's own hook reported, not the screen's.
-    pub reported: bool,
 }
 
-pub(crate) struct TurnWho {
-    pub pane: String,
-    /// The agent kind (`hide_agent_adapter::canonical_kind`).
-    pub agent: Option<String>,
-    /// The native session's value.
-    pub session: Option<String>,
-}
-
-pub(crate) enum TurnPhase {
+pub enum TurnPhase {
     Working,
     /// The agent asks the operator: a permission or dialog, or its own
     /// question or plan. Asking then working is the same turn.
-    Asking(TurnAsk),
+    Asking,
     /// The agent itself rests but its turn is not over for the operator.
     /// Waiting is not working: nothing of it can be stopped.
-    Waiting(TurnWait),
+    Waiting,
     Resting,
     /// No material can be read now (stale telemetry, an unnamed state).
     Unknown,
 }
 
-pub(crate) enum TurnAsk { Permission, Question }
-pub(crate) enum TurnWait { Background, Children, Subagents, Reply }
+pub enum TurnAsk { Permission, Question }
+pub enum TurnWait { Background, Children, Subagents, Reply }
 
-pub(crate) enum TurnEnd {
+pub enum TurnEnd {
     Done,
     /// A key in the terminal or Hide's ■ stopped it, as the hook's idle turn
     /// or the session's interrupted end says.
@@ -83,11 +75,15 @@ pub(crate) enum TurnEnd {
     NeverRan,
 }
 
-pub(crate) struct WorkLeft { pub background: u32, pub children: u32, pub subagents: u32 }
+pub struct WorkLeft { pub background: u32, pub children: u32, pub subagents: u32 }
+
+/// What the module lays on each agent (`agent_turn.rs`): the snapshot, and
+/// the projection delivery reads under the engine state it was made for.
+pub(crate) struct AgentTurn { pub shown: AgentTurnSnapshot, pub projection: TurnProjection }
 ```
 
-The names are the contract; a field may change type in review.
-The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`) and the phone's row carries the part it draws (phase, start, work left); both are additive, so `PHONE_PROTOCOL` stays as it is and an older phone ignores them.
+Whose turn it is (the pane, the agent kind and the native session's value) is the key the module keeps a pane's turn under: a change of any part is a new turn, never this one's.
+The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`), and the phone's row its `working` value and its time made from it; both are additive, so `PHONE_PROTOCOL` stays as it is and an older phone ignores them.
 
 ### How the turn moves
 
@@ -101,16 +97,18 @@ The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`) a
 ### The screen is the last look, not a source
 
 The screen's status stays where keys are typed: before ■, Esc or a letter types into an agent, the engine looks once more and refuses to type into an agent at rest or asking (D-24).
-That look decides nothing about the turn; its refusal is a fact the turn takes at the next pass (the screen read rest, or a prompt, under that engine state), so a turn the screen refused ends or asks instead of staying stuck as working.
+That look decides nothing about the turn; its refusal is a fact the turn takes at the next pass (`Turns::screen_refused`: the screen read rest, or a prompt, under that engine state), so a turn the screen refused ends or asks instead of staying stuck as working; a later engine state drops it.
+Every ■ path, the phone's included, hands the core the write as it came back (`InterruptStep::Answered { written }`), so the core alone decides both whether the keys may have landed and whether the screen refused.
 
 ### Readers moved in this change
 
 - The conversation's working line and its time, beside Desk and in a pane's conversation: shown while the phase is `Working`, timed from `started_at_unix_ms`, else the session's request.
 - The sidebar and Task rows' time: `last_prompt_at_unix_ms` is made from the turn's start, else the session's request (ADR 0021, Time).
 - ■, Esc and the core's stop permission (`runtime/input_queue.rs` `queue_agent` and `interrupt_still`, `operator_input.rs`): allowed while the phase is `Working`, refused while `Asking`, `Waiting` or `Resting`.
-- The phone's working line and its time (`agent_state::tally`, `PhoneAgent`).
-- The pane header's waiting counts (`agent_state/header.rs`: `waiting_on_children`, `waiting_on_subagents`, and a background count), read from the phase and `left`.
-- The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no record for the state it was asked under is `TurnEnd::NeverRan`.
+- The phone's working line and its time (`agent_state::tally`, `PhoneAgent::working` from the turn's phase, `last_prompt_at_unix_ms` from its start).
+- The pane header's waiting counts (`agent_state/header.rs`: `waiting_on_children`, `waiting_on_subagents` and the new `waiting_on_background`), read from what the turn waits on and `left`.
+- The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`; a file read once and gone since is refused as any read is.
+- Delivery's projection: `runtime/delivery.rs` reads the laid turn (`delivery_turns`) instead of making one, and keeps its phase beside it (`ProjectedTurn::phase`).
 
 ### Readers left for node `turn-readers`
 

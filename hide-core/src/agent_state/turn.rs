@@ -1038,6 +1038,8 @@ pub fn group_of(agent: &SidebarAgentSnapshot) -> AgentGroup {
 /// describe a different read state than the row they sit on.
 pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     super::axes::settle_wait(agent);
+    // The turn's second step reads the wait just settled.
+    super::agent_turn::settle(agent);
     agent.human_turn = human_lead(agent);
     // A person's turn holds the operator's row in Needs You until it is
     // settled, read or not, working or not (PRD ask-human D-07, B11); a

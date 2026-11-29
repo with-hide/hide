@@ -26,7 +26,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0018. Agent definition files](adr/0018-agent-definition-files.md) | `hide-agent-adapter/agents/`, `hide-agent-adapter/src/definition/`, `hide-agent-adapter/build.rs`, `hide-screen-rules/`, `scripts/check-agent-screen-rules.py` |
 | [0019. Agent profiles and accounts](adr/0019-agent-profiles-and-accounts.md) | `hide-agent-adapter/src/account.rs`, `hide-core/src/agent_profiles.rs`, `hide-core/src/agent_profiles/`, `hide-node-link/src/profiles.rs`, `hide-host/src/profiles.rs`, `hide-core/src/launch.rs`, `scripts/check-agent-folders.sh` |
 | [0020. Agent sleep](adr/0020-agent-sleep.md) | `hide-core/src/agent_sleep.rs`, `hide-core/src/agent_sleep/`, `hide-core/src/agent_sleep_engine.rs`, `hide-core/src/runtime/agent_sleep.rs`, `hide-core/src/memory_pressure.rs` |
-| [0021. Agent labels in the core](adr/0021-agent-labels.md) | `hide-core/src/labels/`, `hide-core/src/agent_state/turn_start.rs`, `hide-session/src/label_transcript.rs` |
+| [0021. Agent labels in the core](adr/0021-agent-labels.md) | `hide-core/src/labels/`, `hide-core/src/agent_state/agent_turn.rs`, `hide-session/src/label_transcript.rs` |
 | [0022. Local agent delivery and inactivity watches](adr/0022-local-agent-delivery.md) | `hide-core/src/delivery/`, `hide-core/src/runtime/delivery.rs` |
 | [0023. Bots](adr/0023-bots.md) | `hide-core/src/access.rs`, `hided/src/access.rs`, `hided/src/access_cli.rs`, `hided/src/access_screen.rs`, `web/src/toolCells.ts` |
 | [0024. Session archive](adr/0024-session-archive.md) | `hide-core/src/session_archive.rs`, `hide-core/src/runtime/session_archive.rs` |
@@ -69,7 +69,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0061. The Android app host](adr/0061-android-app-host.md) | `mobile/android/`, `mobile/scripts/` |
 | [0062. Product usage statistics](adr/0062-product-usage-statistics.md) | `hide-core/src/product_analytics.rs`, `hided/src/product_analytics.rs`, `site/public/privacy.html` |
 | [0063. A paired machine's view is the operator](adr/0063-a-paired-view-is-the-operator.md) | `hide-core/src/runtime/look.rs`, `hide-core/src/runtime/unseen_views.rs`, `hide-core/src/runtime/agent_sleep.rs`, `hided/src/remote_screen.rs`, `hided/src/server/event_class.rs`, `desktop/src/main/browser.ts`, `web/src/viewFocus.ts`, `web/src/windowFocus.ts`, `web/src/missionReveal.ts` |
-| [0064. One turn per agent](adr/0064-one-turn-per-agent.md) | `hide-core/src/agent_state/turn_start.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs` |
+| [0064. One turn per agent](adr/0064-one-turn-per-agent.md) | `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs` |
 
 ## Product usage statistics
 

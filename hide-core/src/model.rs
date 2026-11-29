@@ -2295,6 +2295,10 @@ pub struct SidebarAgentSnapshot {
     /// The engine's `done` and `idle` are the same activity. Completion and Hide's
     /// pane-level read state remain separate axes.
     pub activity: String,
+    /// The agent's turn, the one answer every screen reads for whether it
+    /// works, asks, waits or rests and since when
+    /// (`docs/adr/0064-one-turn-per-agent.md`).
+    pub turn: AgentTurnSnapshot,
     /// Whether the engine reported a completed turn. A newly
     /// opened agent can be stopped while it waits for its first instruction;
     /// that ready state is not a completion and must not appear as Done.
@@ -2438,7 +2442,7 @@ pub struct SidebarAgentSnapshot {
     /// state ordering, independently of the latest prompt.
     pub changed_at_unix_ms: Option<u64>,
     /// While a turn runs whose start the core saw, that start
-    /// (`agent_state::turn_start`); otherwise the latest actual native request
+    /// (`agent_state::agent_turn`); otherwise the latest actual native request
     /// in this proven session, in epoch milliseconds. Unknown or undated
     /// requests supply no display time.
     /// The shell derives elapsed time on its shared clock, without snapshots.
@@ -3302,6 +3306,87 @@ fn sidebar_tab_naming<S: serde::Serializer>(
         named_by_operator: naming.operator_name().is_some(),
     }
     .serialize(serializer)
+}
+
+/// One agent's turn as the core makes it, in one place
+/// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
+/// screen draws whether the agent works, asks, waits or rests, the time a
+/// turn counts from and what it left, from this alone.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct AgentTurnSnapshot {
+    pub phase: TurnPhase,
+    /// What the agent asks while the phase is `asking`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<TurnAsk>,
+    /// What the turn waits on while the phase is `waiting`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waits_on: Option<TurnWait>,
+    /// When the core saw this turn begin, in epoch ms: the pass where the
+    /// phase left `resting` for `working`. None at rest and for a turn the
+    /// core did not see begin, whose time is the session's request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at_unix_ms: Option<u64>,
+    /// How the last turn ended, while the phase is `resting`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<TurnEnd>,
+    pub left: WorkLeft,
+}
+
+/// Where a turn stands.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnPhase {
+    Working,
+    /// The agent asks the operator; answering it goes on with the same turn.
+    Asking,
+    /// The agent itself rests, but its turn is not over for the operator:
+    /// waiting is not working, and nothing of it can be stopped.
+    Waiting,
+    #[default]
+    Resting,
+    /// Nothing the agent reports can be read now.
+    Unknown,
+}
+
+/// What an asking agent asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnAsk {
+    /// A permission prompt or dialog holds the pane.
+    Permission,
+    /// The agent's own question, or a plan to approve.
+    Question,
+}
+
+/// What a waiting turn waits on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnWait {
+    Background,
+    Children,
+    Subagents,
+    Reply,
+}
+
+/// How a turn ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEnd {
+    Done,
+    /// A key in the terminal or Hide's stop ended it, as the agent's hook or
+    /// its session record says.
+    Interrupted,
+    /// The agent was given the turn and recorded nothing of it: a prompt
+    /// cancelled before its first output.
+    NeverRan,
+}
+
+/// The work a turn left running.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct WorkLeft {
+    pub background: u32,
+    pub children: u32,
+    pub subagents: u32,
 }
 
 /// Why a quiet row is waiting rather than finished or stopped.

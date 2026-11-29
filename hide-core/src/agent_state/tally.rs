@@ -323,7 +323,6 @@ pub mod phone {
     use serde_json::Value;
 
     pub use crate::agent_sleep::{DormantPhase, SleepId};
-    use crate::agent_state::AgentActivity;
     use crate::model::AskSubject;
 
     /// Whether a project of a snapshot's `workspaces` is one the phone lists:
@@ -548,11 +547,11 @@ pub mod phone {
         pub ask_keys: Vec<String>,
         pub status_code: String,
         pub demand: String,
-        /// The agent works and asks nothing: the value the desktop's
-        /// conversation reads from the session's row (its `activity` and not
-        /// `state.asking`), so the phone's working line, running command and
-        /// ■ follow the same decision. A row that rests and waits on a
-        /// background task, its children or a reply is not at work.
+        /// The agent's turn works (`turn.phase`, the one answer the desktop's
+        /// conversation reads too), so the phone's working line, running
+        /// command and ■ follow the same decision. A turn that asks, or rests
+        /// and waits on a background task, its children or a reply, is not
+        /// at work.
         pub working: bool,
         /// Present while the agent's process is ended and its pane holds a
         /// bare shell; nothing may be typed into the pane then.
@@ -1330,8 +1329,7 @@ pub mod phone {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect(),
-                working: str_of(agent, "activity") == AgentActivity::Working.name()
-                    && agent.pointer("/state/asking").and_then(Value::as_bool) != Some(true),
+                working: agent.pointer("/turn/phase").and_then(Value::as_str) == Some("working"),
                 status_code: str_of(agent, "status_code").to_owned(),
                 demand: agent
                     .get("demand")
@@ -1712,15 +1710,20 @@ pub mod phone {
         /// Mission-115 (stop-sync): a Claude turn that ended leaving a
         /// background shell rests the agent while its row waits on the shell
         /// (`state.working`), and the phone drew its working line and ■, which
-        /// the core refused as nothing to stop.
+        /// the core refused as nothing to stop. The phone's line is the
+        /// turn's phase, whatever the row's other words say.
         #[test]
         fn a_resting_row_that_waits_on_a_background_task_is_not_at_work() {
-            let working = |activity: &str, state: Value| {
+            let working = |phase: &str| {
                 let row = agent(
                     "w1:p1",
                     "working",
                     1,
-                    json!({"activity": activity, "state": state}),
+                    json!({
+                        "activity": "working",
+                        "state": {"working": true, "asking": false, "tree_rank": 2},
+                        "turn": {"phase": phase, "left": {"background": 1, "children": 0, "subagents": 0}},
+                    }),
                 );
                 project(&json!({"navigator": {"agents": [row]}}), "local")
                     .agents()
@@ -1728,18 +1731,10 @@ pub mod phone {
                     .unwrap()
                     .working
             };
-            assert!(!working(
-                "stopped",
-                json!({"working": true, "asking": false, "tree_rank": 2})
-            ));
-            assert!(working(
-                "working",
-                json!({"working": true, "asking": false, "tree_rank": 2})
-            ));
-            assert!(!working(
-                "working",
-                json!({"working": true, "asking": true, "tree_rank": 2})
-            ));
+            assert!(!working("waiting"));
+            assert!(working("working"));
+            assert!(!working("asking"));
+            assert!(!working("resting"));
         }
 
         #[test]

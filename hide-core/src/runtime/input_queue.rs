@@ -192,7 +192,6 @@ impl Runtime {
     /// the engine's state sequence: at work by the core's turn, asking by a
     /// question or permission of its own or the engine's blocked prompt.
     fn queue_agent(&self, pane: &str) -> (Agent, Option<u64>) {
-        use crate::agent_state::AgentActivity;
         let Some(observation) = self.delivery_observations.get(pane) else {
             return (Agent::AtRest, None);
         };
@@ -200,8 +199,10 @@ impl Runtime {
         let asking = observation.status == "blocked"
             || projected
                 .is_some_and(|projected| projected.turn.prompt || projected.turn.operator_wait);
+        // At work by the turn's phase, the one the conversation draws: a turn
+        // the screen refused, or whose engine turn ended unread, is not.
         let working = projected.map_or(observation.status == "working", |projected| {
-            projected.turn.activity == AgentActivity::Working
+            projected.phase == crate::model::TurnPhase::Working
         });
         let agent = if asking {
             Agent::Asking
@@ -356,8 +357,8 @@ impl Runtime {
         match step {
             InterruptStep::Start => self.interrupt_keys(pane),
             InterruptStep::Ready => self.interrupt_still(pane).map(|()| Vec::new()),
-            InterruptStep::Answered { landed } => {
-                self.interrupt_answered(pane, landed);
+            InterruptStep::Answered { written } => {
+                self.interrupt_answered(pane, written);
                 Ok(Vec::new())
             }
         }
@@ -403,9 +404,39 @@ impl Runtime {
         Ok(keys)
     }
 
-    /// ■'s answer in `pane`: keys that may have reached the agent pause its
-    /// line (D-08); a refusal that typed nothing lets it go on as it was.
-    fn interrupt_answered(&mut self, pane: &str, landed: bool) {
+    /// ■'s answer in `pane`, the write as it came back: keys that may have
+    /// reached the agent pause its line (D-08); a refusal that typed nothing
+    /// lets it go on as it was. The screen's refusal, looked at last before
+    /// the keys (D-24), is a fact the agent's turn takes for the engine state
+    /// it was read in, so a turn the screen saw at rest or asking is not left
+    /// shown working (`agent_state::agent_turn`).
+    fn interrupt_answered(
+        &mut self,
+        pane: &str,
+        written: Result<(), crate::operator_input::Unwritten>,
+    ) {
+        use crate::agent_state::agent_turn::ScreenSaw;
+        use crate::operator_input::Unwritten;
+        let landed = written
+            .as_ref()
+            .map_or_else(|unwritten| !unwritten.certain(), |_| true);
+        let saw = match written {
+            Err(Unwritten::Busy("agent_not_working")) => Some(ScreenSaw::Rest),
+            Err(Unwritten::Busy("agent_asking")) => Some(ScreenSaw::Asking),
+            _ => None,
+        };
+        if let Some(saw) = saw {
+            let seq = self
+                .delivery_observations
+                .get(pane)
+                .and_then(|observation| observation.state_change_seq);
+            self.turns.screen_refused(pane, seq, saw);
+            crate::diagnostic!(serde_json::json!({
+                "component": "input_queue", "kind": "input_queue.interrupt_screen_refused",
+                "pane_id": pane, "seq": seq, "saw": format!("{saw:?}"),
+            }));
+            self.request_republish();
+        }
         self.input_queue.queues.interrupting(pane, false);
         if landed && self.input_queue.queues.pause(pane) {
             crate::diagnostic!(serde_json::json!({
@@ -474,8 +505,8 @@ impl Runtime {
                 reason: None,
             });
         });
-        // The keys' answer: whether they may have landed, which pauses the
-        // line, and what the box says.
+        // The keys' answer: the write as it came back, which the line and
+        // the turn take, and what the box says.
         let press = move |still: &dyn Fn() -> Result<(), &'static str>| {
             let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
             let written = crate::operator_input::write(
@@ -486,19 +517,16 @@ impl Runtime {
                 crate::operator_input::Typed::Interrupt(&keys),
                 &|| still().map(|()| engine.clone()),
             );
-            let landed = written
-                .as_ref()
-                .map_or_else(|unwritten| !unwritten.certain(), |_| true);
             (
-                landed,
+                written,
                 written.map_err(crate::operator_input::Unwritten::reason),
             )
         };
         let pane_id = payload.pane_id.clone();
         let Some(context) = self.worker_context.clone() else {
             let still = self.interrupt_still(&pane_id);
-            let (landed, pressed) = press(&|| still);
-            self.interrupt_answered(&pane_id, landed);
+            let (written, pressed) = press(&|| still);
+            self.interrupt_answered(&pane_id, written);
             return self.settle_thread_input_answered(&request_id, pressed, reply);
         };
         let worker_reply = reply.clone();
@@ -512,7 +540,7 @@ impl Runtime {
                     let runtime = runtime.lock().map_err(|_| "unavailable")?;
                     runtime.interrupt_still(&pane_id)
                 };
-                let (landed, pressed) = press(&still);
+                let (written, pressed) = press(&still);
                 if let Some(reply) = worker_reply {
                     reply(pressed.map(|()| crate::model::ThreadInputState::Sent));
                 }
@@ -523,12 +551,15 @@ impl Runtime {
                     }));
                 }
                 apply_queue(&context, move |runtime| {
-                    runtime.interrupt_answered(&pane_id, landed);
+                    runtime.interrupt_answered(&pane_id, written);
                     runtime.settle_thread_input(&request_id, pressed)
                 });
             });
         if spawned.is_err() {
-            self.interrupt_answered(&payload.pane_id, false);
+            self.interrupt_answered(
+                &payload.pane_id,
+                Err(crate::operator_input::Unwritten::Unready("unavailable")),
+            );
             return self.settle_thread_input_answered(
                 &payload.request_id,
                 Err("unavailable"),
