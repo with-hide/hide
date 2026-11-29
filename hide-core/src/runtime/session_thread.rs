@@ -4159,10 +4159,13 @@ mod tests {
         assert_eq!(start.waiting(), 0);
     }
 
-    /// A line whose typing the engine keeps refusing in one state stops
-    /// trying after `NOT_NOW_TRIES`, and tries again when the state moves.
+    /// A line whose typing the engine keeps refusing in one state pauses
+    /// after `NOT_NOW_TRIES` as refused, with its reason and 보내기, which
+    /// tries it once more on the same verdict, so a start screen passed late
+    /// in the same state still lets the operator send it.
     #[test]
-    fn a_refused_line_stops_trying_in_one_state_and_goes_on_when_it_moves() {
+    fn a_line_refused_in_one_state_pauses_with_its_reason_and_sends_on_the_same_verdict() {
+        use std::sync::atomic::Ordering;
         let node = Arc::new(ScriptedNode::default());
         let mut start = start_line(&node, None);
         start.observe("idle", 2);
@@ -4171,11 +4174,48 @@ mod tests {
             start.runtime.send_queued_lines(now);
             now += 3_000;
         }
-        let tries = start.fake.calls_of("prompt_agent").len();
-        assert_eq!(tries, 15, "capped in one state");
-        start.observe("idle", 3);
+        assert_eq!(start.fake.calls_of("prompt_agent").len(), 15, "then no more");
+        let line = start.runtime.input_queue_snapshot("w1:p1").unwrap();
+        assert_eq!(line.state, crate::model::InputQueueState::Paused);
+        assert_eq!(
+            line.lines[0].failure,
+            Some(crate::input_queue::Failure::Refused)
+        );
+        // The agent takes input in the same state; the operator sends it.
+        start.asking.store(false, Ordering::SeqCst);
+        start
+            .runtime
+            .input_queue_event(crate::runtime::input_queue::QueueEvent::Send(
+                serde_json::from_value(json!({"pane_id": "w1:p1", "id": start.line})).unwrap(),
+            ));
+        assert_eq!(start.typed().len(), 1);
+        assert_eq!(start.waiting(), 0);
+    }
+
+    /// ✕ on a line the engine refused takes its wait with it: the line
+    /// behind it is tried at once.
+    #[test]
+    fn the_line_behind_a_removed_one_is_tried_at_once() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut start = start_line(&node, None);
+        let behind = start
+            .runtime
+            .queue_start_input("w1:p1", "and this".into())
+            .unwrap();
+        start.observe("idle", 2);
+        let now = unix_milliseconds();
         start.runtime.send_queued_lines(now);
-        assert_eq!(start.fake.calls_of("prompt_agent").len(), tries + 1);
+        assert_eq!(start.fake.calls_of("prompt_agent").len(), 1, "refused");
+        start
+            .runtime
+            .input_queue_event(crate::runtime::input_queue::QueueEvent::Remove(
+                serde_json::from_value(json!({"pane_id": "w1:p1", "id": start.line})).unwrap(),
+            ));
+        start.runtime.send_queued_lines(now);
+        let calls = start.fake.calls_of("prompt_agent");
+        assert_eq!(calls.len(), 2, "the next is tried at once: {calls:?}");
+        assert_eq!(calls[1]["text"], "and this");
+        assert_ne!(behind, start.line);
     }
 
     /// PRD desk-queue B10, B14-B16: ■ types the agent's interrupt keys and

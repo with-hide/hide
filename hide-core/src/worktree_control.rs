@@ -1273,8 +1273,8 @@ pub enum TaskAgentOutcome {
     /// The agent started, but its first prompt was not typed in time: it did
     /// not take input within the wait, a question such as its folder trust
     /// question still on its screen, and nothing was typed. The prompt waits
-    /// in the pane's line, which types it once the agent rests
-    /// (`Runtime::send_queued_lines`).
+    /// in the pane's line, which types it once the engine says the agent
+    /// takes input (`Runtime::send_queued_lines`).
     Waiting(Option<crate::launch::LaunchProfile>),
     /// The engine refused, or the agent is not installed; nothing started.
     Failed(AgentFailure),

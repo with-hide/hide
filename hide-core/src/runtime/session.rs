@@ -5494,12 +5494,13 @@ impl Runtime {
     }
 
     /// Puts the first prompt of the task `id`'s start, which its agent took
-    /// no input for in time, at the end of the agent's pane's line
-    /// (`queue_input`): it shows there with its ✕ and goes once the agent
-    /// rests, as the operator's words do, on any screen and however the
-    /// agent's question is answered. A line that refuses it, full or with no
-    /// agent in the pane, settles the start as one whose prompt was not
-    /// typed, which asks the operator to look at the terminal.
+    /// no input for in time, at the end of the agent's pane's line, marked
+    /// as the start's (`queue_start_input`): it shows there with its ✕ and
+    /// goes once the engine says the agent takes input, as the start types
+    /// it within its wait, however the agent's question is answered. A line
+    /// that refuses it, full or with no agent in the pane, settles the start
+    /// as one whose prompt was not typed, which asks the operator to look at
+    /// the terminal.
     fn queue_start_prompt(
         &mut self,
         id: u64,

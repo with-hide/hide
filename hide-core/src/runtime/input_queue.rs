@@ -19,8 +19,8 @@ use crate::input_queue::{Agent, Failure, InputQueueStore, InterruptStep, Queues,
 /// not be saved).
 const RETRY_MS: u64 = 2_000;
 /// How many tries a line makes, `RETRY_MS` apart, while the agent's state
-/// stays the one the first met it not taking input in: past them it waits
-/// for the agent's next state.
+/// stays the one the first met it not taking input in: the last pauses it
+/// as refused, with its reason and 보내기, which tries it once more.
 const NOT_NOW_TRIES: u32 = 15;
 /// How long a line waits for the file that marks it on its way to reach the
 /// disk before it is typed (D-14): past it, nothing is typed and the line is
@@ -178,6 +178,13 @@ impl Runtime {
                 .is_ok()
     }
 
+    /// Forgets the tries `pane`'s head line made, which a ✕ or a clear
+    /// took out of the line.
+    fn forget_tries(&mut self, pane: &str) {
+        self.input_queue.not_before.remove(pane);
+        self.input_queue.not_now.remove(pane);
+    }
+
     /// The verdict the line `id` of `pane` (its head with none) goes on. A
     /// task start's first prompt goes as the start types it within its
     /// wait: whenever the engine does not hold the agent at a question of
@@ -328,6 +335,8 @@ impl Runtime {
         let now = unix_milliseconds();
         let (pane, line_id, changed, action) = match event {
             QueueEvent::Remove(line) => {
+                // The next line is tried at once, on its own count.
+                self.forget_tries(&line.pane_id);
                 let changed = self.input_queue.queues.remove(&line.pane_id, line.id);
                 (line.pane_id, Some(line.id), changed, "removed")
             }
@@ -372,6 +381,7 @@ impl Runtime {
                 (pane.pane_id, None, changed, "resumed")
             }
             QueueEvent::Clear(pane) => {
+                self.forget_tries(&pane.pane_id);
                 let changed = self.input_queue.queues.clear(&pane.pane_id, now);
                 (pane.pane_id, None, changed, "cleared")
             }
@@ -648,7 +658,7 @@ impl Runtime {
             }
             let hold = self.line_verdict(&pane, None, observation);
             let seq = observation.state_change_seq;
-            // The agent's state moved: a line that stopped trying goes on.
+            // The agent's state moved: the tries count again.
             if self
                 .input_queue
                 .not_now
@@ -656,7 +666,6 @@ impl Runtime {
                 .is_some_and(|(met, _)| *met != seq)
             {
                 self.input_queue.not_now.remove(&pane);
-                self.input_queue.not_before.remove(&pane);
             }
             let actor = observation.actor.clone();
             // The line typed last: its turn seen, or a line that opened none
@@ -823,15 +832,9 @@ impl Runtime {
             .delivery_observations
             .get(pane)
             .map_or(0, |observation| observation.observed_generation);
-        if !self
-            .input_queue
-            .queues
-            .settle(pane, id, sent, seq, observed)
-        {
-            return false;
-        }
         // A try that met the agent not taking input again, in the same
-        // state, is the one already recorded.
+        // state, is the one already recorded; the last allowed one pauses
+        // the line as refused, with its reason and 보내기, for the operator.
         let tries = match sent {
             Sent::NotNow => {
                 let met = self
@@ -850,6 +853,22 @@ impl Runtime {
                 0
             }
         };
+        let sent = if tries >= NOT_NOW_TRIES {
+            crate::diagnostic!(serde_json::json!({
+                "component": "input_queue", "kind": "input_queue.retry_capped",
+                "pane_id": pane, "line_id": id, "tries": tries,
+            }));
+            Sent::Failed(Failure::Refused)
+        } else {
+            sent
+        };
+        if !self
+            .input_queue
+            .queues
+            .settle(pane, id, sent, seq, observed)
+        {
+            return false;
+        }
         let repeated = tries > 1;
         match sent {
             Sent::Taken => {
@@ -859,18 +878,9 @@ impl Runtime {
                 self.record_operator_submit(pane);
             }
             Sent::NotNow => {
-                let next = if tries < NOT_NOW_TRIES {
-                    now + RETRY_MS
-                } else {
-                    if tries == NOT_NOW_TRIES {
-                        crate::diagnostic!(serde_json::json!({
-                            "component": "input_queue", "kind": "input_queue.retry_capped",
-                            "pane_id": pane, "line_id": id, "tries": tries,
-                        }));
-                    }
-                    u64::MAX
-                };
-                self.input_queue.not_before.insert(pane.to_owned(), next);
+                self.input_queue
+                    .not_before
+                    .insert(pane.to_owned(), now + RETRY_MS);
             }
             Sent::Failed(_) => {}
         }
