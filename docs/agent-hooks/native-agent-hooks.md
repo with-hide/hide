@@ -8,6 +8,7 @@
 Grok's native hooks carry the opener guard, subagent count and letter routes.
 Its events follow the hook guide Grok ships; retired Cursor layouts are retained only for ownership cleanup.
 Grok's `SessionStart` does not fire for a subagent, so it is where the pane's count starts over and the pane first reports itself instrumented.
+Its `UserPromptSubmit` and `Stop` of the main session name the session too, so a session start whose input came past the helper's read leaves the session to the first prompt rather than unknown ([Which session is the pane's](hook-report.md#which-session-is-the-panes)).
 
 Grok's file is Hide's own, `~/.grok/hooks/hide.json`, beside other tools' files in that folder (`{"hooks": {"<Event>": [{"matcher"?, "hooks": [{"type": "command", "command", "timeout"}]}]}}`, seconds); a switch-off deletes the file and nothing else there.
 The folder `~/.grok/hooks` is created when `~/.grok` exists, and nothing is created when it does not: the row says Grok has not made its folder yet.

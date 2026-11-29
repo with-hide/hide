@@ -494,6 +494,58 @@ fn a_grok_session_start_reports_the_session_it_starts() {
     assert_eq!(started, [(Some("grok-session"), Some(true))]);
 }
 
+// Issue 3182: Grok runs its session start beside the prompt it was started
+// with, and on a busy machine that hook's input can come past its read. The
+// pane's session then comes with the main session's prompt and turn end, and
+// never from a subagent's, which names the subagent's own session.
+#[test]
+fn a_grok_prompt_and_turn_end_name_the_session_no_session_start_named() {
+    let machine = Machine::new("registered");
+    for (event, grok_event, payload) in [
+        (
+            "UserPromptSubmit",
+            "user_prompt_submit",
+            json!({"sessionId":"child", "subagentType":"general", "prompt":"look"}),
+        ),
+        (
+            "UserPromptSubmit",
+            "user_prompt_submit",
+            json!({"sessionId":"grok-session", "prompt":"the brief"}),
+        ),
+        (
+            "Stop",
+            "stop",
+            json!({"sessionId":"child", "subagentType":"general", "backgroundTasks":[]}),
+        ),
+        (
+            "Stop",
+            "stop",
+            json!({"sessionId":"grok-session", "stopHookActive":false, "backgroundTasks":[]}),
+        ),
+    ] {
+        let env = [
+            ("GROK_HOOK_EVENT", grok_event),
+            ("GROK_SESSION_ID", "grok-session"),
+        ];
+        let run = machine.run_event("grok", event, &payload.to_string(), Some(PANE), &env);
+        assert!(run.status_ok, "{event}: {run:?}");
+    }
+    let named: Vec<_> = machine
+        .status_reports()
+        .iter()
+        .map(|report| report["session"].as_str().map(str::to_owned))
+        .collect();
+    // A subagent's turn end reports nothing; its prompt names no session.
+    assert_eq!(
+        named,
+        [
+            None,
+            Some("grok-session".to_owned()),
+            Some("grok-session".to_owned())
+        ]
+    );
+}
+
 #[test]
 fn grok_counts_its_subagents_and_keeps_background_ones_past_the_turn() {
     let machine = Machine::new("registered");

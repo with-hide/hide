@@ -835,4 +835,26 @@ describe("a remote screen's keyboard", () => {
     expect(told(screenContents)).toEqual([false, false, true, false, true]);
     expect(told(otherContents)).toEqual([false, true, false, true, false]);
   });
+
+  // Electron marks a window destroyed before it emits `closed`, and then
+  // refuses every call on it. The screen's view goes with the window, and its
+  // machine drops that view's keyboard with its connection, so the close
+  // tells the screen nothing.
+  it("closes every page when the window closes, reading nothing of the destroyed window and telling its screen nothing", async () => {
+    const { subject, remote, screenContents, window, sync, display, settle, views } = screen();
+    sync([display("d1")]);
+    await settle();
+    views[0]!.contents.emit("focus");
+    const before = screenContents.send.mock.calls.length;
+    const refused = () => { throw new TypeError("Object has been destroyed"); };
+    Object.assign(window, { isDestroyed: () => true, isFocused: refused, getContentBounds: refused, getBounds: refused });
+    Object.defineProperty(window, "webContents", { get: refused });
+
+    expect(() => window.emit("closed")).not.toThrow();
+    expect(views[0]!.contents.close).toHaveBeenCalledOnce();
+    expect(screenContents.send.mock.calls.slice(before)).toEqual([]);
+    // The screen's own close, which the host makes after this, finds nothing left to close.
+    expect(() => subject.removeRemote(remote)).not.toThrow();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

@@ -38,7 +38,7 @@ struct Machine {
     /// Held while the test runs: every core under this HOME ends once it is
     /// let go, by [`Drop`] or with the test's process.
     owner: Option<crate::fixtures::FixtureOwner>,
-    _dir: tempfile::TempDir,
+    _dir: crate::fixtures::FixtureRoot,
     home: PathBuf,
     state: PathBuf,
     core_root: PathBuf,

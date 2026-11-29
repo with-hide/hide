@@ -74,6 +74,35 @@ pub fn session(
     Ok(session.filter(|id| crate::delivery::valid_session(id)))
 }
 
+/// The session a Grok event of the main session names, which is the pane's
+/// own: `None` from a truncated or unreadable payload, and from an event that
+/// fires inside a subagent, which names the subagent's session and carries
+/// `subagentType` (Grok's hook guide: every event that can fire inside a
+/// subagent carries it there and omits it in the main session).
+pub fn main_session(payload: &[u8], truncated: bool) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Event {
+        subagent_type: Option<Value>,
+    }
+    if truncated {
+        return None;
+    }
+    let event = serde_json::from_slice::<Event>(payload).ok()?;
+    if names_subagent(event.subagent_type.as_ref()) {
+        return None;
+    }
+    crate::delivery::read_session(payload, truncated)
+        .ok()
+        .flatten()
+}
+
+/// Whether a Grok event's `subagentType` names a subagent; an empty or null
+/// type is no subagent's, and the event is the main session's.
+fn names_subagent(kind: Option<&Value>) -> bool {
+    kind.is_some_and(|kind| !kind.is_null() && kind.as_str() != Some(""))
+}
+
 /// The answer that lets a tool call run and hands the agent `context` with
 /// its result: Grok reads Claude Code's `additionalContext` (its guide says
 /// a `PreToolUse` one travels with the batch's tool results), Cursor its own
@@ -130,11 +159,7 @@ pub fn grok_stop(payload: &[u8], truncated: bool) -> GrokStop {
     let Ok(stop) = serde_json::from_slice::<Stop>(payload) else {
         return GrokStop::Ignore;
     };
-    // An empty or null type is no subagent's: the main session's stop.
-    if stop
-        .subagent_type
-        .is_some_and(|kind| !kind.is_null() && kind.as_str() != Some(""))
-    {
+    if names_subagent(stop.subagent_type.as_ref()) {
         return GrokStop::Ignore;
     }
     let running = stop
