@@ -3974,6 +3974,21 @@ fn printed_field(key: &str) -> String {
 /// commands' envelopes, whose mission object is documented by `hide
 /// mission help` and the snapshot it is drawn from.
 fn answers() -> Value {
+    let mut answers = core_answers();
+    let map = answers.as_object_mut().expect("the answers are an object");
+    // The schemas describe what the command line prints: each answer and
+    // each owned field in its printed name.
+    for (old, new) in crate::cli_answer::ANSWERS {
+        if let Some(schema) = map.remove(*old) {
+            map.insert((*new).into(), schema);
+        }
+    }
+    printed_fields(&mut answers);
+    answers
+}
+
+/// The answer schemas in the core's words, before the edge renames them.
+fn core_answers() -> Value {
     let mut answers = hide_core::delivery::answer::answer_schemas();
     let object = json!({"type": "object"});
     let shape = |fields: &[&str]| {
@@ -4120,14 +4135,6 @@ fn answers() -> Value {
     for (name, schema) in hide_core::store_command::answer_schemas() {
         map.insert(name.into(), schema);
     }
-    // The schemas describe what the command line prints: each answer and
-    // each owned field in its printed name.
-    for (old, new) in crate::cli_answer::ANSWERS {
-        if let Some(schema) = map.remove(*old) {
-            map.insert((*new).into(), schema);
-        }
-    }
-    printed_fields(&mut answers);
     answers
 }
 
@@ -5883,21 +5890,21 @@ mod tests {
         }
     }
 
-    /// Each field path the edge table lists (`cli_answer::RENAMES`) names,
-    /// in the typed schema of an answer its commands declare, an object that
-    /// carries a renamed field: a path the answer does not have fails here
-    /// rather than printing the old name. A mission's answer has no typed
-    /// schema, so its paths are checked against the core's types in
-    /// `cli_answer` (`each_listed_path_of_an_untyped_answer_is_in_the_answer_it_names`).
+    /// Each command renames exactly the objects of its answer that carry an
+    /// owned field (`cli_answer::RENAMES`, keyed by the command's words):
+    /// every path a command lists is in its own answer's schema, in the
+    /// core's words, and every object of that answer carrying `machine`,
+    /// `machine_label` or `parent_machine` is listed, so a path the answer
+    /// does not have and an answer the table misses both fail. A mission's
+    /// and an automation's answers have no typed schema here (their
+    /// `mission` and `automation` name their top keys only); a real answer
+    /// of the real `hide` checks their paths (`web/e2e/mission-letters.spec.ts`,
+    /// `hided/tests/it/automations.rs`).
     #[test]
-    fn each_listed_field_path_is_in_the_answer_schema_it_names() {
-        const UNTYPED: &[&[&str]] = &[&["mission"]];
+    fn each_command_renames_exactly_the_paths_its_answer_has() {
         fn flat<'a>(root: &'a Value, schema: &'a Value) -> Vec<&'a Value> {
             let schema = match schema["$ref"].as_str() {
-                Some(reference) => {
-                    let name = reference.rsplit('/').next().unwrap();
-                    &root["definitions"][name]
-                }
+                Some(reference) => &root["definitions"][reference.rsplit('/').next().unwrap()],
                 None => schema,
             };
             let mut all = vec![schema];
@@ -5908,63 +5915,100 @@ mod tests {
             }
             all
         }
-        fn reached<'a>(root: &'a Value, schema: &'a Value, path: &str) -> Vec<&'a Value> {
-            if path.is_empty() {
-                return flat(root, schema);
+        /// Each path under `schema` whose object carries an owned field.
+        fn owned(root: &Value, schema: &Value, path: &str, depth: usize, found: &mut Vec<String>) {
+            if depth > 6 {
+                return;
             }
-            let (step, rest) = path.split_once('.').unwrap_or((path, ""));
-            let (key, each) = step
-                .strip_suffix("[]")
-                .map_or((step, false), |key| (key, true));
-            let mut found = Vec::new();
             for object in flat(root, schema) {
-                let Some(inner) = object["properties"].get(key) else {
+                let Some(properties) = object["properties"].as_object() else {
                     continue;
                 };
-                if each {
-                    for list in flat(root, inner) {
-                        if let Some(items) = list.get("items") {
-                            found.extend(reached(root, items, rest));
+                if crate::cli_answer::FIELDS
+                    .iter()
+                    .any(|(old, _)| properties.contains_key(*old))
+                    && !found.iter().any(|seen| seen == path)
+                {
+                    found.push(path.to_owned());
+                }
+                for (key, inner) in properties {
+                    let step = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    for inner in flat(root, inner) {
+                        if let Some(items) = inner.get("items") {
+                            owned(root, items, &format!("{step}[]"), depth + 1, found);
+                        } else if inner.get("properties").is_some() {
+                            owned(root, inner, &step, depth + 1, found);
                         }
                     }
-                } else {
-                    found.extend(reached(root, inner, rest));
                 }
             }
-            found
         }
+        let untyped = |words: &[&str]| matches!(words.first(), Some(&"mission" | &"automation"));
+        let schemas = core_answers();
         let document = document();
-        let printed: Vec<&str> = crate::cli_answer::FIELDS
-            .iter()
-            .map(|(_, new)| *new)
-            .collect();
-        for row in crate::cli_answer::RENAMES {
-            if row.fields.is_empty() || UNTYPED.contains(&row.command) {
+        let mut rows_used = Vec::new();
+        for command in document["commands"].as_array().unwrap() {
+            if command.get("retired_for").is_some() {
                 continue;
             }
-            let mut names: Vec<&str> = Vec::new();
-            for command in document["commands"].as_array().unwrap() {
-                let words: Vec<&str> = command["command"].as_str().unwrap().split(' ').collect();
-                if words.starts_with(row.command) {
-                    names.extend(
-                        command["answers"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str),
-                    );
-                }
+            let words: Vec<&str> = command["command"].as_str().unwrap().split(' ').collect();
+            if untyped(&words) {
+                continue;
             }
-            for path in row.fields {
-                let found = names.iter().any(|name| {
-                    let schema = &document["answers"][*name];
-                    reached(schema, schema, path).iter().any(|object| {
-                        printed
-                            .iter()
-                            .any(|field| object["properties"].get(*field).is_some())
-                    })
+            let mut found = Vec::new();
+            for printed in command["answers"].as_array().into_iter().flatten() {
+                let printed = printed.as_str().unwrap();
+                let name = crate::cli_answer::ANSWERS
+                    .iter()
+                    .find(|(_, new)| *new == printed)
+                    .map_or(printed, |(old, _)| old);
+                let schema = &schemas[name];
+                owned(schema, schema, "", 0, &mut found);
+            }
+            let row = crate::cli_answer::RENAMES
+                .iter()
+                .filter(|row| words.starts_with(row.command))
+                .max_by_key(|row| row.command.len());
+            let listed: Vec<String> = row
+                .map(|row| row.fields.iter().map(|path| (*path).to_owned()).collect())
+                .unwrap_or_default();
+            found.sort();
+            let mut sorted = listed.clone();
+            sorted.sort();
+            assert_eq!(
+                sorted,
+                found,
+                "hide {}: the paths its answer carries an owned field at",
+                words.join(" ")
+            );
+            if let Some(row) = row {
+                rows_used.push(row.command);
+            }
+        }
+        // Every row names a command of the contract, by its exact words.
+        for row in crate::cli_answer::RENAMES {
+            let exact = document["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|command| {
+                    command["command"]
+                        .as_str()
+                        .unwrap()
+                        .split(' ')
+                        .eq(row.command.iter().copied())
                 });
-                assert!(found, "{:?}: {path} is in none of {names:?}", row.command);
+            assert!(exact, "{:?} is no command of the contract", row.command);
+            if !untyped(row.command) && !row.fields.is_empty() {
+                assert!(
+                    rows_used.contains(&row.command),
+                    "{:?} is no command's row",
+                    row.command
+                );
             }
         }
     }

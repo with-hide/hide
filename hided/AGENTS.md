@@ -91,7 +91,7 @@ Do not copy those contracts here.
 | --- | --- |
 | An old spelling reads as the command it is now, in the parser and in both readers; a retired (command, word) is not used by a current command | `each_retired_spelling_parses_as_the_command_it_is_now` (`cli_contract.rs`), `a_retired_spelling_is_read_as_the_command_it_is_now` (`hide-session/src/thread/hide_call.rs`), `a_retired_spelling_counts_as_the_command_it_is_now` (`hide-desk/src/permission/tests.rs`) |
 | A retired command keeps its contract entry and its envelope | `a_retired_command_keeps_its_entry_and_its_envelope` |
-| Every old code, field and answer name prints in its new spelling, a field only at its command's listed paths, each listed path is in the answer it names, and the contract names only printed spellings, written from the edge table | the tests of `cli_answer.rs`, `the_contract_names_only_what_the_command_line_prints`, `each_listed_field_path_is_in_the_answer_schema_it_names` |
+| Every old code, field and answer name prints in its new spelling, a field only at its command's listed paths, each listed path is in the answer it names, and the contract names only printed spellings, written from the edge table | the tests of `cli_answer.rs`, `the_contract_names_only_what_the_command_line_prints`, `each_command_renames_exactly_the_paths_its_answer_has`; for a mission's and an automation's answers, the real answers in `web/e2e/mission-letters.spec.ts` and `hided/tests/it/automations.rs` |
 | One value type per option name | `an_option_name_takes_one_value_type_across_the_table` |
 | Every verb has its line | `every_verb_of_the_table_is_in_the_registry` |
 | Usage and table agree both ways | `the_usage_and_the_table_name_the_same_commands_and_options` |

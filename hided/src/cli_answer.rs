@@ -18,10 +18,12 @@
 //! The renaming reads the answer as the JSON it reaches the command line as,
 //! because that is what it is here: the core hands its answer over the
 //! socket, and a Hide of an earlier version forwards its own over the peer
-//! link with no type of this build to read it into. What binds each path to
-//! the typed answer is a test: a path that names nothing fails, against the
-//! contract's typed schema where the answer has one and against what the
-//! core's types serialize for a mission's and an automation's.
+//! link with no type of this build to read it into, and reading it into one
+//! would drop every field this build does not name. What binds each path to
+//! the typed answer is a test: each command's paths are exactly the objects
+//! of its answer's typed schema in the contract that carry an owned field,
+//! and a real answer of the real `hide` checks a mission's and an
+//! automation's, whose answers have no typed schema there.
 
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -119,19 +121,15 @@ pub struct Renames {
     pub codes: &'static [&'static str],
 }
 
-const AGENT: &[&str] = &["", "spawn"];
-const SPAWN: &[&str] = &["spawn"];
-const MISSION: &[&str] = &[
+const OWN: &[&str] = &[""];
+const MISSION: &[&str] = &["mission.nodes[]", "mission.nodes[].criteria[].checkers[]"];
+const MISSION_SHOW: &[&str] = &[
     "mission.nodes[]",
     "mission.nodes[].criteria[].checkers[]",
     "node",
     "node.criteria[].checkers[]",
 ];
-const AUTOMATION_CODES: &[&str] = &[
-    "paused.code",
-    "automation.records[].reason",
-    "items[].last_record.reason",
-];
+const RECORDS: &[&str] = &["automation.records[].reason"];
 
 const fn answer(command: &'static [&'static str], fields: &'static [&'static str]) -> Renames {
     Renames {
@@ -142,27 +140,84 @@ const fn answer(command: &'static [&'static str], fields: &'static [&'static str
     }
 }
 
-/// Every command whose answer carries a renamed field or a code outside its
-/// refusal.
-pub const RENAMES: &[Renames] = &[
+const fn codes(command: &'static [&'static str], codes: &'static [&'static str]) -> Renames {
     Renames {
-        command: &["agent"],
-        fields: AGENT,
-        refused: SPAWN,
-        codes: &[],
-    },
-    answer(&["agent", "list"], &["items[]"]),
-    answer(&["skill"], &[""]),
-    answer(&["mcp"], &[""]),
-    answer(&["bot", "list"], &[""]),
-    answer(&["ps"], &["agents[]", "panes[]", "panes[].agent"]),
-    answer(&["mission"], MISSION),
-    Renames {
-        command: &["automation"],
+        command,
         fields: &[],
         refused: &[],
-        codes: AUTOMATION_CODES,
+        codes,
+    }
+}
+
+/// Every command whose answer carries a renamed field or a code outside its
+/// refusal, by its exact words. A command's typed answer in the contract
+/// says which of its objects carry an owned field, and the paths here must
+/// be exactly those (`cli_contract`,
+/// `each_command_renames_exactly_the_paths_its_answer_has`); a mission's and
+/// an automation's answers have no typed schema there, and a real answer of
+/// the real `hide` checks them (`web/e2e/mission-letters.spec.ts`,
+/// `hided/tests/it/automations.rs`).
+pub const RENAMES: &[Renames] = &[
+    answer(&["agent", "register"], OWN),
+    answer(&["agent", "list"], &["items[]"]),
+    answer(&["agent", "show"], &["", "spawn"]),
+    answer(&["agent", "show", "here"], OWN),
+    answer(&["agent", "ask-human"], OWN),
+    answer(&["agent", "end"], OWN),
+    answer(&["agent", "sleep"], OWN),
+    Renames {
+        command: &["agent", "spawn"],
+        fields: OWN,
+        refused: &["spawn"],
+        codes: &[],
     },
+    answer(&["agent", "catalog"], OWN),
+    answer(&["agent", "profile", "list"], OWN),
+    answer(&["agent", "profile", "add"], OWN),
+    answer(&["agent", "profile", "edit"], OWN),
+    answer(&["agent", "profile", "default"], OWN),
+    answer(&["agent", "profile", "remove"], OWN),
+    answer(&["agent", "profile", "reinstall"], OWN),
+    answer(&["skill", "list"], OWN),
+    answer(&["skill", "show"], OWN),
+    answer(&["skill", "add"], OWN),
+    answer(&["skill", "update"], OWN),
+    answer(&["skill", "on"], OWN),
+    answer(&["skill", "off"], OWN),
+    answer(&["skill", "remove"], OWN),
+    answer(&["mcp", "list"], OWN),
+    answer(&["mcp", "show"], OWN),
+    answer(&["mcp", "add"], OWN),
+    answer(&["mcp", "edit"], OWN),
+    answer(&["mcp", "on"], OWN),
+    answer(&["mcp", "off"], OWN),
+    answer(&["mcp", "remove"], OWN),
+    answer(&["bot", "list"], OWN),
+    answer(&["ps"], &["agents[]", "panes[]", "panes[].agent"]),
+    answer(&["mission", "create"], MISSION),
+    answer(&["mission", "plan"], MISSION),
+    answer(&["mission", "show"], MISSION_SHOW),
+    answer(&["mission", "node"], MISSION),
+    answer(&["mission", "record"], MISSION),
+    answer(&["mission", "skip"], MISSION),
+    answer(&["mission", "defect"], MISSION),
+    answer(&["mission", "gate"], MISSION),
+    answer(&["mission", "start"], MISSION),
+    answer(&["mission", "decide"], MISSION),
+    answer(&["mission", "delay"], MISSION),
+    answer(&["mission", "close"], MISSION),
+    answer(&["mission", "reopen"], MISSION),
+    answer(&["mission", "take"], MISSION),
+    codes(&["automation", "add"], RECORDS),
+    codes(&["automation", "show"], RECORDS),
+    codes(&["automation", "edit"], RECORDS),
+    codes(&["automation", "pause"], RECORDS),
+    codes(&["automation", "resume"], RECORDS),
+    codes(
+        &["automation", "run"],
+        &["paused.code", "automation.records[].reason"],
+    ),
+    codes(&["automation", "list"], &["items[].last_record.reason"]),
 ];
 
 /// Commands whose lines stay byte for byte: what one Hide runs on another
@@ -410,82 +465,6 @@ mod tests {
             line_for(&["agent", "catalog"], catalog)["value"],
             json!({"device_id": null, "items": []})
         );
-    }
-
-    /// Each value `path` names inside `value`; empty when a step is absent.
-    fn reached<'a>(value: &'a Value, path: &str) -> Vec<&'a Value> {
-        if path.is_empty() {
-            return vec![value];
-        }
-        let (step, rest) = path.split_once('.').unwrap_or((path, ""));
-        let (key, each) = step
-            .strip_suffix("[]")
-            .map_or((step, false), |key| (key, true));
-        let Some(inner) = value.get(key) else {
-            return Vec::new();
-        };
-        if each {
-            inner
-                .as_array()
-                .into_iter()
-                .flatten()
-                .flat_map(|item| reached(item, rest))
-                .collect()
-        } else {
-            reached(inner, rest)
-        }
-    }
-
-    /// A mission's and an automation's answers have no typed schema in the
-    /// contract (its `mission` and `automation` answers name their top keys
-    /// only), so each path the table lists for them is checked here against
-    /// an answer built from what the core's types serialize: a node's own
-    /// `machine` (`NodeView::machine`), a checker's (`Checker`, through its
-    /// own serde), and an automation's records (`Run`) as `show` and `list`
-    /// print them (`automation_cli::printed_item`). A path that names nothing
-    /// in them fails; every other row's paths are checked against the
-    /// contract's typed schemas (`cli_contract`,
-    /// `each_listed_field_path_is_in_the_answer_schema_it_names`).
-    #[test]
-    fn each_listed_path_of_an_untyped_answer_is_in_the_answer_it_names() {
-        let checker: hide_core::mission_criteria::Checker =
-            serde_json::from_value(json!({"worker": {"agent": "claude"}, "machine": "d2"}))
-                .unwrap();
-        let node = json!({"key": "n1", "machine": "d1",
-                          "criteria": [{"key": "c1", "checkers": [checker]}]});
-        let mission = json!({"mission": {"id": "mission-1", "nodes": [node.clone()]},
-                             "mission_id": "mission-1", "node": node});
-        let moved = hide_core::automations::MACHINE_CHANGED;
-        let run: hide_core::automations::Run = serde_json::from_value(json!({
-            "number": 1, "trigger": "manual", "started_at_unix_ms": 1,
-            "state": "failed", "attempt": 1, "reason": moved,
-        }))
-        .unwrap();
-        let item = json!({"id": "a1", "reads_as": null, "next_run_at_unix_ms": null,
-                          "paused": null, "records": [run]});
-        let automation = json!({
-            "automation": crate::automation_cli::printed_item(item.clone(), true),
-            "items": [crate::automation_cli::printed_item(item, false)],
-            "paused": {"code": moved},
-        });
-        for (command, answer) in [("mission", mission), ("automation", automation)] {
-            let row = RENAMES.iter().find(|row| row.command == [command]).unwrap();
-            for path in row.fields {
-                let objects = reached(&answer, path);
-                assert!(!objects.is_empty(), "{command}: {path} names nothing");
-                for object in objects {
-                    assert!(
-                        object.get("machine").is_some(),
-                        "{command}: {path} has no machine"
-                    );
-                }
-            }
-            for path in row.codes {
-                let codes = reached(&answer, path);
-                assert!(!codes.is_empty(), "{command}: {path} names nothing");
-                assert!(codes.iter().all(|code| *code == moved), "{command}: {path}");
-            }
-        }
     }
 
     /// What an answer carries as it was written keeps every key: a
