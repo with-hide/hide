@@ -1697,7 +1697,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "That machine already runs the most panes Hide keeps open there (the detail names the machine and the count); end finished agents on it with hide agent end <id>, which closes their panes, then run the same command again with the same intent"
         }
         "pane_close_failed" => {
-            "The registration ended, but the engine did not close its pane; run the same command again to close it"
+            "The registration or start ended and holds no place, but the engine did not close its pane; run the same command again to close it"
         }
         "composer_not_empty" => {
             "Someone is typing in the recipient's input, so nothing was typed or recorded; send it again without --force, and it is delivered once they submit"
@@ -1986,12 +1986,15 @@ fn start_waits_on(spawn: &Value) -> Option<String> {
         "first_turn" => format!(
             "It runs and asks nothing; some agents register only at their first turn: give it its first prompt in pane {pane}, or wait, then run the same command again with the same intent, which answers its id. {end}"
         ),
-        // The start still holds its place while its agent runs.
-        "not_ready" | "unread" => end,
         "pane_closed" => format!(
             "Its pane {pane} was closed before the agent registered, so nothing is left to finish there and it holds no mission place; spawn with a new intent"
         ),
-        _ => return None,
+        "agent_ended" => format!(
+            "Its agent ended in pane {pane} before it registered; run the same command again with the same intent, which starts it there once more"
+        ),
+        // `not_ready`, `unread`, and a cause of a newer core: the start
+        // still holds its place while its agent runs.
+        _ => end,
     })
 }
 
@@ -7211,7 +7214,17 @@ mod tests {
                 "whether to trust its folder",
             ),
             ("brief_not_submitted", "not_ready", "hide agent end spawn-7"),
+            (
+                "native_identity_unavailable",
+                "unread",
+                "hide agent end spawn-7",
+            ),
             ("agent_not_started", "pane_closed", "holds no mission place"),
+            (
+                "brief_not_submitted",
+                "agent_ended",
+                "starts it there once more",
+            ),
         ] {
             let detail = json!({"id": "spawn-7", "pane": "w1:p2", "cause": cause});
             let reason = format!("{code}\u{1f}{detail}");
@@ -7221,7 +7234,7 @@ mod tests {
             assert!(next.contains(words), "{cause}: {next}");
             assert_eq!(
                 next.contains("hide agent end spawn-7"),
-                cause != "pane_closed",
+                !matches!(cause, "pane_closed" | "agent_ended"),
                 "{cause}: {next}"
             );
         }

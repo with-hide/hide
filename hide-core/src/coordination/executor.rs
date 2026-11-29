@@ -122,9 +122,9 @@ pub(crate) const SPAWN_BUSY: &str = "spawn_busy";
 /// registered: it waits for its first turn ([`identity_unavailable`]).
 const FIRST_TURN: &str = "first_turn";
 
-/// The cause of a start whose pane was closed, or now runs another
-/// terminal, before its agent registered: nothing is left to finish there.
-const PANE_CLOSED: &str = "pane_closed";
+/// The cause of a start whose agent runs and whose screen or listing the
+/// engine could not read: it may still register, and holds its place.
+const UNREAD: &str = "unread";
 
 /// Waits until no start holds this machine's start line, each holding it
 /// for the seconds a start takes. False for a line a panicked start
@@ -456,7 +456,7 @@ fn agents_with_timeout(
     engine
         .agents(Wait::Each(timeout))
         .map_err(|error| match error {
-            EngineError::Answer(_) => "native_identity_unavailable".into(),
+            EngineError::Answer(_) => super::refusal("native_identity_unavailable", UNREAD),
             error => error.to_string(),
         })
 }
@@ -545,7 +545,7 @@ fn brief_ready(
             NotReady::Late(_) | NotReady::Asking(..) => "brief.agent_not_ready",
             NotReady::Ended(_) => "brief.agent_ended",
         };
-        let cause = not.cause().unwrap_or("unread");
+        let cause = not.cause().unwrap_or(UNREAD);
         let reason = brief_refused_because(spawn, pane, kind, cause, not.detail());
         if cause == "agent_ended" {
             BriefNotReady::Ended(reason)
@@ -630,7 +630,8 @@ fn brief_refused_because(
 /// of), which only someone at its pane answers and the agent would otherwise
 /// wait on unseen, and `first_turn` while it asks nothing, since some agents
 /// report their session only at their first turn. A screen the engine cannot
-/// read gives no cause, logged, since the agent may still report its session.
+/// read, or answers for another agent, gives `unread`, logged, since the
+/// agent may still report its session.
 fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str) -> String {
     const CODE: &str = "native_identity_unavailable";
     match engine.delivery_agent(Wait::Each(Duration::from_secs(2)), pane) {
@@ -642,13 +643,20 @@ fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str
             }));
             super::refusal(CODE, cause)
         }
-        Ok(_) => CODE.to_owned(),
+        Ok(agent) => {
+            crate::diagnostic!(json!({
+                "component": "spawn", "kind": "identity.screen_unread", "spawn": spawn,
+                "pane_id": pane, "detail": "another agent answers for the pane",
+                "shown": agent.name,
+            }));
+            super::refusal(CODE, UNREAD)
+        }
         Err(error) => {
             crate::diagnostic!(json!({
                 "component": "spawn", "kind": "identity.screen_unread", "spawn": spawn,
                 "pane_id": pane, "detail": error.to_string(),
             }));
-            CODE.to_owned()
+            super::refusal(CODE, UNREAD)
         }
     }
 }
@@ -2085,7 +2093,10 @@ fn spawn(
                     actor: None,
                 },
             )?;
-            return Err(super::refusal("agent_not_started", PANE_CLOSED));
+            return Err(super::refusal(
+                "agent_not_started",
+                super::identity_wait::PANE_CLOSED,
+            ));
         }
         let shell = ShellStart::launched(reserved.shell.clone());
         let observed = agents(engine.as_ref())?;

@@ -793,10 +793,9 @@ pub(super) fn apply(
                     .and_then(|definition| definition.screen.as_ref())
                     .and_then(|screen| screen.rules.asks_of(rule))
             });
-            if asks != current.live.asks {
-                current.live.asks = asks;
-                applied.changed = true;
-            }
+            // Read on request (`delivery_of`) and carried by no published
+            // projection, so a change of it alone publishes nothing.
+            current.live.asks = asks;
         }
         // A start that settled on what the screen read last stays settled
         // whatever this screen reads. Facts
@@ -1619,11 +1618,11 @@ mod tests {
     }
 
     /// What an agent's screen asks is the `asks` of the rule the holder's
-    /// read already matched, as its definition names it, published only
-    /// when it changes: Codex's folder trust question reads as that, a read
-    /// the holder could not make keeps it, and its next screen clears it.
+    /// read already matched, as its definition names it: Codex's folder
+    /// trust question reads as that, a read the holder could not make keeps
+    /// it, and its next screen clears it.
     #[test]
-    fn a_screen_asks_what_its_matched_rule_names_and_publishes_only_a_change() {
+    fn a_screen_asks_what_its_matched_rule_names() {
         let at = |screen: ScreenRead| PaneFacts {
             foreground: program("codex"),
             screen,
@@ -1639,12 +1638,8 @@ mod tests {
         pane.agent = Some(PaneAgent::started("codex", Some("worker"), None));
         pane.facts(at(unmatched()));
         assert_eq!(asks(&pane), None);
-        assert!(pane.facts(at(trust.clone())).changed);
+        pane.facts(at(trust));
         assert_eq!(asks(&pane), Some(Asks::FolderTrust));
-        assert!(
-            !pane.facts(at(trust.clone())).changed,
-            "the same screen publishes nothing"
-        );
         pane.facts(at(ScreenRead::Unknown {
             reason: "watch_lost".to_owned(),
         }));
