@@ -16,10 +16,7 @@ pub const LETTER_USAGE: &str = concat!(
     needs_hide!()
 );
 
-pub const INBOX_USAGE: &str = concat!(
-    "hide inbox\nhide inbox ack <bundle>\n",
-    needs_hide!()
-);
+pub const INBOX_USAGE: &str = concat!("hide inbox\nhide inbox ack <bundle>\n", needs_hide!());
 
 pub const WATCH_USAGE: &str = concat!(
     "hide watch start <target> [--observer <id>] [--actor <id>]\nhide watch assign <watch-or-target-id> --observer <id> [--actor <id>] [--expected-generation <n>] [--approval <text>]\nhide watch stop <id>\nhide watch list\n",

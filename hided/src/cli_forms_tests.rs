@@ -297,12 +297,30 @@ const FORMS: &[(&str, &str)] = &[
         "session fold-ask a1 --reason \"settled in the PR\" --json",
         "Ok(FoldAsk { id: \"a1\", reason: \"settled in the PR\" })",
     ),
-    ("memory show 12", "Ok(Memory { command: Show { number: 12 }, json: false })"),
-    ("memory show m12", "Ok(Memory { command: Show { number: 12 }, json: false })"),
-    ("memory forget 3", "Ok(Memory { command: Forget { number: 3 }, json: false })"),
-    ("memory undo 3", "Ok(Memory { command: Undo { number: 3 }, json: false })"),
-    ("memory release 3", "Ok(Memory { command: Release { number: 3 }, json: false })"),
-    ("memory recheck m3", "Ok(Memory { command: Recheck { number: 3 }, json: false })"),
+    (
+        "memory show 12",
+        "Ok(Memory { command: Show { number: 12 }, json: false })",
+    ),
+    (
+        "memory show m12",
+        "Ok(Memory { command: Show { number: 12 }, json: false })",
+    ),
+    (
+        "memory forget 3",
+        "Ok(Memory { command: Forget { number: 3 }, json: false })",
+    ),
+    (
+        "memory undo 3",
+        "Ok(Memory { command: Undo { number: 3 }, json: false })",
+    ),
+    (
+        "memory release 3",
+        "Ok(Memory { command: Release { number: 3 }, json: false })",
+    ),
+    (
+        "memory recheck m3",
+        "Ok(Memory { command: Recheck { number: 3 }, json: false })",
+    ),
     (
         "memory show m12 --json",
         "Ok(Memory { command: Show { number: 12 }, json: true })",
@@ -395,7 +413,10 @@ const FORMS: &[(&str, &str)] = &[
         "memory add --json is text here",
         "Ok(Memory { command: Add { text: \"--json is text here\" }, json: false })",
     ),
-    ("memory add -x y", "Ok(Memory { command: Add { text: \"-x y\" }, json: false })"),
+    (
+        "memory add -x y",
+        "Ok(Memory { command: Add { text: \"-x y\" }, json: false })",
+    ),
     (
         "memory add --repo /r --request-id r1",
         "Ok(Memory { command: Add { text: \"--repo /r --request-id r1\" }, json: false })",

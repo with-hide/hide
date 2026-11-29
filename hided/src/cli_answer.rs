@@ -653,12 +653,15 @@ mod tests {
             json!({"ok": true, "value": {"mission": {"nodes": [
                 {"key": "n1", "device_id": "d1", "criteria": []}]}}}),
         );
-        let keys: Vec<String> = line_for(&["inbox"], json!({"result": [], "ok": true, "type": "workspace_result"}))
-            .as_object()
-            .expect("a line")
-            .keys()
-            .cloned()
-            .collect();
+        let keys: Vec<String> = line_for(
+            &["inbox"],
+            json!({"result": [], "ok": true, "type": "workspace_result"}),
+        )
+        .as_object()
+        .expect("a line")
+        .keys()
+        .cloned()
+        .collect();
         assert_eq!(keys, ["ok", "value"]);
     }
 
@@ -699,7 +702,8 @@ mod tests {
             json!({"ok": false, "error": {"code": "page_unresponsive", "message": "n", "display": "d4"}}),
         );
         // U-: a line that asked for JSON and could not be read.
-        let usage = json!({"ok": false, "reason": "invalid_arguments", "next_action": "usage: hide x"});
+        let usage =
+            json!({"ok": false, "reason": "invalid_arguments", "next_action": "usage: hide x"});
         assert_eq!(
             line_for(&[], usage),
             json!({"ok": false, "error": {"code": "invalid_arguments", "message": "usage: hide x"}}),

@@ -422,7 +422,10 @@ mod tests {
             opened_view(&printed_by_1_2_13("file-open.txt")).as_deref(),
             Some("d4")
         );
-        assert_eq!(opened_view(&printed_by_1_2_13("file-open-missing.txt")), None);
+        assert_eq!(
+            opened_view(&printed_by_1_2_13("file-open-missing.txt")),
+            None
+        );
         assert_eq!(
             spawned_agent(&printed_by_1_2_13("agent-spawn-refused.txt")),
             None

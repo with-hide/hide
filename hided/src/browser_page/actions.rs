@@ -329,8 +329,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
                 ));
             }
             let result = &answer["result"];
-            let mut out =
-                json!({"value": result.get("value").cloned().unwrap_or(Value::Null)});
+            let mut out = json!({"value": result.get("value").cloned().unwrap_or(Value::Null)});
             if result.get("value").is_none() {
                 out["type"] = result["type"].clone();
             }

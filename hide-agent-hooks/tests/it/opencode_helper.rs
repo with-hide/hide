@@ -489,9 +489,7 @@ fn pi_and_omp_prompts_ask_the_core_for_memory_and_still_carry_letters() {
             memory_calls()[memory_calls().len() - 2..],
             [
                 format!("hook memory --event SessionStart --runtime {agent} --session {id}"),
-                format!(
-                    "hook memory --event UserPromptSubmit --runtime {agent} --session {id}"
-                ),
+                format!("hook memory --event UserPromptSubmit --runtime {agent} --session {id}"),
             ]
         );
 

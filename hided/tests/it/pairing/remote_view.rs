@@ -1298,12 +1298,7 @@ async fn a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_i
         for file in ["notes.md", "plan.md"] {
             let open = in_checkout(&host, &project, &["file", "open", file]);
             assert!(open.ok, "{}", open.text());
-            opened.push(
-                open.json()["value"]["view_id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            );
+            opened.push(open.json()["value"]["view_id"].as_str().unwrap().to_owned());
         }
         let deadline = Instant::now() + WITHIN;
         while !std::fs::read_to_string(&store)
@@ -1658,10 +1653,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     assert!(page.ok, "{}", page.text());
     // The page is open, and no desktop window here drives it: the agent
     // connects once one is.
-    let display = page.json()["value"]["view_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let display = page.json()["value"]["view_id"].as_str().unwrap().to_owned();
     assert_eq!(
         page.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "browser_unsupported",

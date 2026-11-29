@@ -450,8 +450,8 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session,
-    Span, Text, Unsigned, Unsigned32, Word, Words,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Span, Text,
+    Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -5047,7 +5047,11 @@ mod tests {
                     .or_default()
                     .insert(kind(option.value));
             }
-            for flags in table.options.iter().filter(|flags| flags.command == spec.words) {
+            for flags in table
+                .options
+                .iter()
+                .filter(|flags| flags.command == spec.words)
+            {
                 for flag in flags.renamed {
                     if let Some(now) = spec.options.iter().find(|option| option.name == flag.now) {
                         types.entry(flag.old).or_default().insert(kind(now.value));
@@ -5882,7 +5886,9 @@ mod tests {
         for (topic, envelope) in document["envelopes"].as_object().expect("envelopes") {
             assert_eq!(envelope, &one, "{topic}");
         }
-        for topic in ["browser", "file", "diff", "view", "links", "session", "memory"] {
+        for topic in [
+            "browser", "file", "diff", "view", "links", "session", "memory",
+        ] {
             assert!(document["envelopes"].get(topic).is_some(), "{topic}");
         }
     }

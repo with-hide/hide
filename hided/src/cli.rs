@@ -1065,8 +1065,8 @@ fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comman
         Some("building") => Some(3),
         _ => None,
     };
-    let json = arguments.is_some_and(|count| words.len() == count + 1)
-        && words.last() == Some(&"--json");
+    let json =
+        arguments.is_some_and(|count| words.len() == count + 1) && words.last() == Some(&"--json");
     if json {
         words.pop();
     }
@@ -4985,8 +4985,8 @@ mod tests {
             parse(&["hide", "memory", "search", "테스트", "nextest"]),
             Ok(CommandKind::Memory {
                 command: MemoryCommand::Search {
-                words: "테스트 nextest".into()
-            },
+                    words: "테스트 nextest".into()
+                },
                 json: false
             })
         );
@@ -4994,8 +4994,8 @@ mod tests {
             parse(&["hide", "memory", "add", "Lint runs before tests"]),
             Ok(CommandKind::Memory {
                 command: MemoryCommand::Add {
-                text: "Lint runs before tests".into()
-            },
+                    text: "Lint runs before tests".into()
+                },
                 json: false
             })
         );
@@ -5017,9 +5017,9 @@ mod tests {
             parse(&["hide", "memory", "placed", "m5", "docs/TESTING.md"]),
             Ok(CommandKind::Memory {
                 command: MemoryCommand::Placed {
-                number: 5,
-                path: "docs/TESTING.md".into()
-            },
+                    number: 5,
+                    path: "docs/TESTING.md".into()
+                },
                 json: false
             })
         );
@@ -5034,10 +5034,10 @@ mod tests {
             ]),
             Ok(CommandKind::Memory {
                 command: MemoryCommand::Building {
-                number: 5,
-                branch: "feat/overview".into(),
-                path: "docs/UI_BEHAVIOR.md".into()
-            },
+                    number: 5,
+                    branch: "feat/overview".into(),
+                    path: "docs/UI_BEHAVIOR.md".into()
+                },
                 json: false
             })
         );
@@ -5047,9 +5047,9 @@ mod tests {
             ]),
             Ok(CommandKind::Memory {
                 command: MemoryCommand::Unbuilt {
-                number: 5,
-                reason: "no branch builds it".into()
-            },
+                    number: 5,
+                    reason: "no branch builds it".into()
+                },
                 json: false
             })
         );
@@ -5059,9 +5059,9 @@ mod tests {
             ]),
             Ok(CommandKind::Memory {
                 command: MemoryCommand::Stale {
-                number: 5,
-                reason: "commits are English now".into()
-            },
+                    number: 5,
+                    reason: "commits are English now".into()
+                },
                 json: false
             })
         );

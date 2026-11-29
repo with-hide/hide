@@ -248,7 +248,10 @@ async fn the_cli_reaches_the_pane_bootstrap_from_powershell_and_git_bash() {
     .await
     .unwrap();
     for (name, answer) in answers {
-        assert_eq!(answer["error"]["code"], "caller_unavailable", "{name}: {answer}");
+        assert_eq!(
+            answer["error"]["code"], "caller_unavailable",
+            "{name}: {answer}"
+        );
     }
     running.stop();
     drop(dir);
