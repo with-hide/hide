@@ -291,18 +291,21 @@ def tracks(issue, test):
 
     An issue this script filed names its test whole, so only that exact file
     and name match: a renamed test, or a sibling that starts the same way,
-    opens an issue of its own. A hand-written issue quotes a title cut short
-    ("Agent tabs shrink in stages..."), so it matches by the file and the
-    start of the name.
+    opens an issue of its own. A hand-written issue about a web test quotes a
+    title cut short ("Agent tabs shrink in stages..."), so it matches by the
+    file and the start of the name. One about a nextest test, which has no
+    file, matches only where it names the test whole, its binary id and its
+    path: `a_test` is not the test an issue quoting `a_test_twice` is about.
     """
     body = issue.get("body") or ""
     filed = FILED_TEST.search(body)
     if filed:
         return filed.groups() == ((test["file"], test["name"]) if test["file"] else (test["name"], None))
-    if test["file"] and test["file"] not in body:
+    if not test["file"]:
+        return re.search(rf"(?<![\w:-]){re.escape(test['name'])}(?![\w:])", body) is not None
+    if test["file"] not in body:
         return False
-    name = test["name"] if not test["file"] else test["name"].split(" > ")[-1][:MATCH_PREFIX]
-    return name in body
+    return test["name"].split(" > ")[-1][:MATCH_PREFIX] in body
 
 
 def tracking(issues, test):

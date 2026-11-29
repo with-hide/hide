@@ -140,10 +140,16 @@ PACKAGE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 MODULE = re.compile(r"^(?:\*|[a-z0-9_]+(?:::[a-z0-9_]+)*)$")
 # A nextest test name: its module path and its function.
 TEST_NAME = re.compile(r"[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*")
+# A nextest binary id: the package for its library, `<package>::it` for its
+# `tests/it` binary, `<package>::bin/<name>` for one of its programs.
+BINARY_ID = re.compile(r"[a-z0-9][a-z0-9_-]*(?:::it|::bin/[A-Za-z0-9_-]+)?")
 # The filterset a Rust plan entry runs: the selected modules, the known flaky
-# tests left out of them, both, or neither (the whole target).
+# tests left out of them, both, or neither (the whole target). A test left out
+# is named with its binary, because a `bin` entry runs every program of the
+# package and two of them can hold a test of the same name.
 MODULES_FILTER = r"test\(/\^\([a-z0-9_:|]+\)::/\)"
-LEFT_OUT_FILTER = r"not \(test\(=[A-Za-z0-9_:]+\)(?: \| test\(=[A-Za-z0-9_:]+\))*\)"
+LEFT_OUT_TEST = r"\(binary_id\(=[a-z0-9_:/-]+\) and test\(=[A-Za-z0-9_:]+\)\)"
+LEFT_OUT_FILTER = rf"not \({LEFT_OUT_TEST}(?: \| {LEFT_OUT_TEST})*\)"
 PLAN_FILTER = re.compile(rf"(?:{MODULES_FILTER})?|(?:{MODULES_FILTER} and )?{LEFT_OUT_FILTER}")
 SPEC_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.spec\.ts$")
 
@@ -654,14 +660,14 @@ def rust_entry(item):
 
 def declared_modules(package):
     """Every module name one crate's `src` files and test-gated blocks declare."""
-    tree = module_tree(crate_targets(package))
+    tree = module_tree([(kind, path) for kind, path, _ in crate_targets(package)])
     return {entry["module"] for entry in tree.values() if entry["module"]} | {
         inline for entry in tree.values() for inline in entry["inline_tests"]
     }
 
 
 def crate_targets(package):
-    """The `(target, path)` pairs `cargo metadata` reports for one crate's `src`."""
+    """The `(kind, path, name)` of each target `cargo metadata` reports for one crate's `src`."""
     metadata = subprocess.run(
         [bash(), "scripts/verify-cargo.sh", "metadata", "--format-version", "1", "--no-deps"],
         cwd=ROOT, check=True, capture_output=True, text=True,
@@ -669,7 +675,7 @@ def crate_targets(package):
     for entry in json.loads(metadata.stdout)["packages"]:
         if entry["name"] == package:
             return [
-                ("lib" if "lib" in target["kind"] else "bin", target["src_path"])
+                ("lib" if "lib" in target["kind"] else "bin", target["src_path"], target["name"])
                 for target in entry["targets"]
                 if "lib" in target["kind"] or "bin" in target["kind"]
             ]
@@ -769,9 +775,13 @@ def leave_out_known_flaky(plan, issues, changed, names, lister, declared_in):
     outright still fails the pull request there.
 
     `names(package, test, filterset)` answers the `(binary id, name)` of each
-    test the filterset runs. `lister` is `rust_plan`'s and counts the entry
-    again under the filterset that leaves the tests out, which also proves
-    nextest reads it; an entry left with no test is dropped.
+    test the filterset runs, and the binary id goes with the test to its file
+    and to the filterset, since a `bin` entry's programs can share a test name.
+    `lister` is `rust_plan`'s and counts the entry again under the filterset
+    that leaves the tests out, which also proves nextest reads it; an entry
+    left with no test is dropped. `known_flaky_plan` refuses an entry that
+    listed none before anything was left out, so a dropped entry is always one
+    its known flaky tests emptied.
 
     Answers `(plan, left_out, repeated)`, the last two lists of `{test, issue}`.
     """
@@ -784,10 +794,10 @@ def leave_out_known_flaky(plan, issues, changed, names, lister, declared_in):
             if issue is None:
                 continue
             known = {"test": test["name"], "issue": issue["number"]}
-            if declared_in(entry["package"], entry["test"], name) in changed:
+            if declared_in(entry["package"], binary, name) in changed:
                 repeated.append(known)
             else:
-                leave.append(name)
+                leave.append((binary, name))
                 left_out.append(known)
         if not leave:
             kept.append(entry)
@@ -799,18 +809,25 @@ def leave_out_known_flaky(plan, issues, changed, names, lister, declared_in):
     return kept, left_out, repeated
 
 
-def left_out_filter(expression, names):
-    """A target's filterset with these tests of it taken out; an empty `expression` is the whole target."""
-    for name in names:
-        if not TEST_NAME.fullmatch(name):
-            raise ValueError(f"not a nextest test name: {name!r}")
-    left = "not (" + " | ".join(f"test(={name})" for name in sorted(names)) + ")"
+def left_out_filter(expression, tests):
+    """A target's filterset with these `(binary id, name)` tests of it taken out.
+
+    An empty `expression` is the whole target.
+    """
+    for binary, name in tests:
+        if not BINARY_ID.fullmatch(binary) or not TEST_NAME.fullmatch(name):
+            raise ValueError(f"not a nextest test: {binary!r} {name!r}")
+    left = "not (" + " | ".join(f"(binary_id(={binary}) and test(={name}))" for binary, name in sorted(tests)) + ")"
     return f"{expression} and {left}" if expression else left
 
 
-def declaring_file(package, test, name):
-    """The repository path of the file that declares one test of a package's target.
+def declaring_file(package, binary, name):
+    """The repository path of the file that declares one test of a package.
 
+    `binary` is the nextest binary id the test was listed under, so the test
+    is looked up in its own binary's files: `hided::it` is the crate's
+    `tests/it` binary, `hided` its library, and `hided::bin/hide` one of its
+    programs, never another program that has a module of the same name.
     A test's name is its module path and its function, and its file is the
     deepest of those modules that has a file of its own, as
     `scripts/rust_scan.py` reads the declarations (`#[path]` included): a
@@ -818,12 +835,14 @@ def declaring_file(package, test, name):
     and one of `pairing::remote_view` to `tests/it/pairing/remote_view.rs`,
     not to `tests/it/pairing.rs`.
     """
-    if test == "it":
+    if binary == f"{package}::it":
         roots = [("it", str(ROOT / package / "tests/it/main.rs"))]
     else:
-        roots = [(target, path) for target, path in crate_targets(package) if target == test]
-    if not roots:
-        raise ValueError(f"{package} has no {test} target to find {name} in")
+        kind, program = ("lib", None) if binary == package else ("bin", binary.removeprefix(f"{package}::bin/"))
+        roots = [(target, path) for target, path, target_name in crate_targets(package)
+                 if target == kind and program in (None, target_name)]
+    if len(roots) != 1:
+        raise ValueError(f"{package} has no one target for the binary {binary} to find {name} in")
     files = {}
     for path, entry in module_tree(roots).items():
         files.setdefault(entry["module"], path)
@@ -844,6 +863,12 @@ def known_flaky_plan(plan, changed, read, names, lister, declared_in):
     is the reason, for a warning and the summary: a known flaky test that
     then fails the lane is not a silence.
     """
+    # A target that lists no test of its own fails the lane, as it did before
+    # any test was left out; only one its known flaky tests emptied is dropped.
+    for entry in plan:
+        if not entry["tests"]:
+            raise ValueError(f"selected rust files listed no tests: {entry['package']}'s {entry['test']} target"
+                             + (f" under {entry['filter']}" if entry["filter"] else ""))
     issues, unread = read()
     if issues is None:
         reason = flaky_report.clean(unread)
