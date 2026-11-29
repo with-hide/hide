@@ -439,9 +439,10 @@ fn entries_another_installation_took_over_are_put_back_and_the_operators_removal
 }
 
 /// The record is written before the takeover's own write: when that write
-/// does not land, the other installation's entries are still there, and
-/// its next pass, with its helper back, takes them as its own again rather
-/// than reading anything as the operator's removal.
+/// does not land, the owner's record already says the piece is not its to
+/// keep, so whatever happens to the file next is never read as the
+/// operator's removal; its entries are still there, and its next pass, with
+/// its helper back, records them as its own again.
 #[test]
 fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
     let fixture = Fixture::new();
@@ -456,6 +457,12 @@ fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
     };
     let device_helper = helper_kit.join("hide-agent-hooks");
     apply(&device, &Scope::automatic());
+    let recorded = || {
+        crate::record::load(fixture.home(), &device.install)
+            .unwrap()
+            .contains(ComponentId::ClaudeCodeHook)
+    };
+    assert!(recorded());
     std::fs::remove_file(&device_helper).unwrap();
 
     // The account's own Hide cannot write the agent's folder.
@@ -470,6 +477,12 @@ fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
         "{report:?}"
     );
     assert!(fixture.settings().contains(device_helper.to_str().unwrap()));
+    // The record was saved first: a takeover written after the file, or
+    // never, would still list the piece here.
+    assert!(
+        !recorded(),
+        "the takeover is recorded before the agent's file is written"
+    );
 
     kit_program(&helper_kit, "hide-agent-hooks");
     let report = apply(&device, &Scope::automatic());
@@ -478,6 +491,7 @@ fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
         ComponentState::Installed,
         "{report:?}"
     );
+    assert!(recorded());
 }
 
 /// Another machine's work on this account keeps its hook entries and
