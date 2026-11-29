@@ -3480,7 +3480,12 @@ fn a_request_the_operator_submitted_is_theirs_and_survives_a_restart() {
 /// any read: what the next publish lays before the session read lands.
 fn observe_unread(worker: &mut LabelWorker, agent: &ObservedAgent, unix_ms: u64) {
     let live = HashSet::from([agent.pane_id.clone()]);
-    worker.observe(std::slice::from_ref(agent), Some(&live), Instant::now(), unix_ms);
+    worker.observe(
+        std::slice::from_ref(agent),
+        Some(&live),
+        Instant::now(),
+        unix_ms,
+    );
 }
 
 #[test]
@@ -3488,27 +3493,45 @@ fn a_second_prompt_counts_from_its_own_turn_before_the_session_read_lands() {
     let harness = Harness::new();
     let store = harness.store();
     let (mut worker, woken, _) = harness.worker(Arc::clone(&store));
-    let first = [("user", "요청 보기 만들어줘"), ("assistant", "만들었습니다")];
+    let first = [
+        ("user", "요청 보기 만들어줘"),
+        ("assistant", "만들었습니다"),
+    ];
     let path = harness.session("a", "native-a", &first);
     harness.backend.answer("요청 보기", "done", "");
     let rest = agent(&path, "idle", 3);
     observe(&mut worker, &rest);
     settle(&mut worker, &woken);
-    assert_eq!(shown_row(&worker, &rest).last_prompt_at_unix_ms, Some(turn_at(0)));
+    assert_eq!(
+        shown_row(&worker, &rest).last_prompt_at_unix_ms,
+        Some(turn_at(0))
+    );
 
     // Thirteen minutes later the operator sends again: the observation that
     // turns the row working dates the turn, before any read of the session.
     let sent = turn_at(0) + 13 * 60_000;
     let working = agent(&path, "working", 4);
     observe_unread(&mut worker, &working, sent);
-    assert_eq!(shown_row(&worker, &working).last_prompt_at_unix_ms, Some(sent));
+    assert_eq!(
+        shown_row(&worker, &working).last_prompt_at_unix_ms,
+        Some(sent)
+    );
 
     // A dialog the operator answers, or a read the screen could not make, is
     // the same turn.
-    for (status, seq, at) in [("blocked", 5, 5_000), ("working", 6, 9_000), ("unknown", 7, 9_500), ("working", 8, 10_000)] {
+    for (status, seq, at) in [
+        ("blocked", 5, 5_000),
+        ("working", 6, 9_000),
+        ("unknown", 7, 9_500),
+        ("working", 8, 10_000),
+    ] {
         let moved = agent(&path, status, seq);
         observe_unread(&mut worker, &moved, sent + at);
-        assert_eq!(shown_row(&worker, &moved).last_prompt_at_unix_ms, Some(sent), "{status} {seq}");
+        assert_eq!(
+            shown_row(&worker, &moved).last_prompt_at_unix_ms,
+            Some(sent),
+            "{status} {seq}"
+        );
     }
 
     // At rest the row reads the session's latest request again, and the next
@@ -3520,11 +3543,17 @@ fn a_second_prompt_counts_from_its_own_turn_before_the_session_read_lands() {
     let rested = agent(&path, "idle", 9);
     observe(&mut worker, &rested);
     settle_with_ticks(&mut worker, &woken);
-    assert_eq!(shown_row(&worker, &rested).last_prompt_at_unix_ms, Some(turn_at(2)));
+    assert_eq!(
+        shown_row(&worker, &rested).last_prompt_at_unix_ms,
+        Some(turn_at(2))
+    );
     let again = sent + 60_000;
     let next = agent(&path, "working", 10);
     observe_unread(&mut worker, &next, again);
-    assert_eq!(shown_row(&worker, &next).last_prompt_at_unix_ms, Some(again));
+    assert_eq!(
+        shown_row(&worker, &next).last_prompt_at_unix_ms,
+        Some(again)
+    );
 }
 
 #[test]
@@ -3544,11 +3573,18 @@ fn a_turn_running_across_a_restart_reads_its_start_from_the_session() {
     // dates it, and the session's request does.
     let restarted_store = harness.store();
     let (mut restarted, woken, _) = harness.worker(Arc::clone(&restarted_store));
-    observe_unread(&mut restarted, &agent(&path, "working", 0), turn_at(0) + 600_000);
+    observe_unread(
+        &mut restarted,
+        &agent(&path, "working", 0),
+        turn_at(0) + 600_000,
+    );
     let settled = agent(&path, "working", 4);
     observe_unread(&mut restarted, &settled, turn_at(0) + 601_000);
     settle_with_ticks(&mut restarted, &woken);
-    assert_eq!(shown_row(&restarted, &settled).last_prompt_at_unix_ms, Some(turn_at(0)));
+    assert_eq!(
+        shown_row(&restarted, &settled).last_prompt_at_unix_ms,
+        Some(turn_at(0))
+    );
 }
 
 #[test]

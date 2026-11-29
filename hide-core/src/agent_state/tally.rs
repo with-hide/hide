@@ -1274,9 +1274,7 @@ pub mod phone {
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
-                last_prompt_at_unix_ms: agent
-                    .get("last_prompt_at_unix_ms")
-                    .and_then(Value::as_u64),
+                last_prompt_at_unix_ms: agent.get("last_prompt_at_unix_ms").and_then(Value::as_u64),
                 line: line(agent),
                 detail: agent
                     .get("detail")
