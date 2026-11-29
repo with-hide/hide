@@ -158,7 +158,7 @@ export function PaneHeaderBand({ paneId, header, actions, flow = false }: {
       {ownProgress ? <Hint label={ownProgress}><span className={cn(sentence, missionLine?.decision && "text-mission-hold")} data-pane-own-progress={paneId} data-pane-mission-line={missionLine ? (missionLine.decision ? "decision" : "running") : undefined}>{ownProgress}</span></Hint> : null}
       {background ? <>
         {finished || waiting || ownProgress ? <span aria-hidden="true" className="shrink-0 text-subtle-foreground">·</span> : null}
-        <span className="shrink-0 whitespace-nowrap" data-pane-background-wait={paneId}>{background}</span>
+        <span className={sentence} title={background} data-pane-background-wait={paneId}>{background}</span>
       </> : null}
       {childConnection ? <span className={cn("min-w-0 truncate", ownProgress ? "max-w-1/4 shrink" : "flex-1")} title={childConnection} data-pane-child-connection={paneId}>{childConnection}</span> : null}
       {asks(true)}
