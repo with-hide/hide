@@ -620,7 +620,7 @@ pub fn helper_root(home: &Path) -> PathBuf {
 /// node run from a build in one of them installs its kit from that root
 /// under the root's installation name ([`install_of_root`]), the name the
 /// panes it starts carry, so its hooks act in them
-/// (`hide_host::kit::placed_build`, `hide_host::kit::pane_install`).
+/// (`hide_host::kit::placed_build`, `hide_host::kit::Installation::of`).
 pub fn placed_roots(home: &Path) -> [PathBuf; 2] {
     [helper_root(home), core_root(home)]
 }

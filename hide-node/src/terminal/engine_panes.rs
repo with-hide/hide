@@ -107,11 +107,16 @@ impl LocalPanes {
     /// no program of its own runs the account's shell with Hide's
     /// integration, as the node prepares it for a tab. What this machine's
     /// engine and a device's node both run.
-    /// Every such pane names the Hide installation this program belongs to,
-    /// so a hook entry or a `hide` command another installation wrote leaves
-    /// the pane to this one's (docs/agent-hooks.md, More than one Hide on an
-    /// account).
-    pub fn for_account(holders: Arc<Holders>, service: Arc<Service>, home: PathBuf) -> Self {
+    /// Every such pane names `install`, the Hide installation the node's
+    /// role decided it is (`hide_host::kit::Installation`), so a hook entry
+    /// or a `hide` command another installation wrote leaves the pane to this
+    /// one's (docs/agent-hooks.md, More than one Hide on an account).
+    pub fn for_account(
+        holders: Arc<Holders>,
+        service: Arc<Service>,
+        home: PathBuf,
+        install: Option<PaneInstall>,
+    ) -> Self {
         let mut panes = Self::new(
             holders,
             service,
@@ -120,7 +125,7 @@ impl LocalPanes {
                 user: hide_host::shell_integration::UserShell::of_process(),
             },
         );
-        panes.install = hide_host::kit::running_install();
+        panes.install = install;
         panes
     }
 

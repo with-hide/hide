@@ -42,8 +42,8 @@ pub fn handle(
     retirement_projects: &[String],
     env: &Env,
 ) -> HostResult<Value> {
-    match &env.kit {
-        KitPlace::Installed => {}
+    let (root, version) = match &env.install.kit {
+        KitPlace::Installed { root, version } => (root.clone(), version.clone()),
         KitPlace::Build { root, version } => {
             let home = env.home.clone().ok_or_else(|| {
                 HostError::new(
@@ -89,16 +89,8 @@ pub fn handle(
                 hide_kit::STANDALONE_REASON,
             ));
         }
-    }
-    let home = env.home.as_deref();
-    let executable = std::env::current_exe().map_err(|error| {
-        HostError::new(
-            ErrorCode::Io,
-            format!("The helper could not tell where it runs from: {error}"),
-        )
-    })?;
-    let (root, version) = install_layout(&executable)?;
-    let home = home.map(Path::to_path_buf).ok_or_else(|| {
+    };
+    let home = env.home.clone().ok_or_else(|| {
         HostError::new(
             ErrorCode::Unsupported,
             "The home folder is unknown, so the helper cannot tell where to install",
@@ -142,22 +134,24 @@ pub(crate) fn profile_target(env: &Env) -> HostResult<hide_kit::KitTarget> {
             "HOME is not set, so Hide cannot tell where to install",
         )
     })?;
+    kit_target(&env.install.kit, &home, Arc::clone(&env.stop))
+}
+
+/// The kit target a node whose kit is `place` installs into for the account
+/// at `home`: the installation whose hook entries it writes and judges is its
+/// `install`.
+pub fn kit_target(
+    place: &KitPlace,
+    home: &Path,
+    stop: Arc<AtomicBool>,
+) -> HostResult<hide_kit::KitTarget> {
     let cli_dir = home.join(".local").join("bin");
-    let stop = Arc::clone(&env.stop);
-    match &env.kit {
-        KitPlace::Installed => {
-            let executable = std::env::current_exe().map_err(|error| {
-                HostError::new(
-                    ErrorCode::Io,
-                    format!("The helper could not tell where it runs from: {error}"),
-                )
-            })?;
-            let (root, _) = install_layout(&executable)?;
-            Ok(hide_kit::device_target(&root, &home, &cli_dir, stop))
+    match place {
+        KitPlace::Installed { root, .. } | KitPlace::Build { root, .. } => {
+            Ok(hide_kit::device_target(root, home, &cli_dir, stop))
         }
-        KitPlace::Build { root, .. } => Ok(hide_kit::device_target(root, &home, &cli_dir, stop)),
-        KitPlace::Guest { root, .. } => Ok(hide_kit::guest_target(root, &home, stop)),
-        KitPlace::Bundled(kit_dir) => Ok(hide_kit::local_target(kit_dir, &home, stop)),
+        KitPlace::Guest { root, .. } => Ok(hide_kit::guest_target(root, home, stop)),
+        KitPlace::Bundled(kit_dir) => Ok(hide_kit::local_target(kit_dir, home, stop)),
         KitPlace::Standalone => Err(HostError::new(
             ErrorCode::Unsupported,
             hide_kit::STANDALONE_REASON,
@@ -285,21 +279,6 @@ pub struct Placement {
     pub home: PathBuf,
 }
 
-/// The helper root and build folder of a helper at
-/// `<root>/<16 hex>/hided`; any other copy, such as one a
-/// developer started by hand, runs no kit.
-fn install_layout(executable: &Path) -> HostResult<(PathBuf, String)> {
-    build_layout(executable).ok_or_else(|| {
-        HostError::new(
-            ErrorCode::Unsupported,
-            format!(
-                "{} is not a helper Hide installed, so it does not install the kit",
-                executable.display()
-            ),
-        )
-    })
-}
-
 /// The programs a build Hide places holds beside its `hided`, which the kit
 /// links and names in the hooks it writes.
 const BUILD_PROGRAMS: [&str; 2] = ["hide", "hide-agent-hooks"];
@@ -365,7 +344,7 @@ impl PaneInstall {
 /// package it runs from, or the helper root its build sits in (a device
 /// helper's, or a build Hide placed there), whose `current` leads to the
 /// build that runs now. A Cargo build or any other copy belongs to none.
-pub fn pane_install(executable: &Path) -> Option<PaneInstall> {
+fn pane_install(executable: &Path) -> Option<PaneInstall> {
     let cli = if cfg!(windows) { "hide.exe" } else { "hide" };
     if let Some(kit_dir) = hide_kit::bundled_kit_dir(executable) {
         return Some(PaneInstall {
@@ -388,106 +367,101 @@ fn of_root(root: &Path) -> PaneInstall {
     }
 }
 
-/// The installation the panes of a process whose kit is `place` name, for
-/// the program `executable` it runs: the one whose hook entries that kit
-/// writes, so a pane's hooks are always ones a Hide on the account keeps.
-/// A desktop package names the app; a build in an install root, a guest's
-/// build and a device's helper name their root's installation; a process
-/// that installs nothing names none, as a development build does, and the
-/// hooks of the account's other installations act in its panes
-/// (docs/agent-hooks.md, More than one Hide on an account).
-pub fn install_of_kit(place: &KitPlace, executable: &Path) -> Option<PaneInstall> {
-    match place {
-        KitPlace::Bundled(kit_dir) => Some(PaneInstall {
-            id: hide_agent_hooks::route::APP_INSTALL.to_owned(),
-            cli: kit_dir.join(if cfg!(windows) { "hide.exe" } else { "hide" }),
-            path_first: None,
-        }),
-        KitPlace::Build { root, .. } | KitPlace::Guest { root, .. } => Some(of_root(root)),
-        KitPlace::Installed => pane_install(executable),
-        KitPlace::Standalone => None,
+/// The Hide installation a process is (docs/agent-hooks.md, More than one
+/// Hide on an account), decided once by its role at its start and handed by
+/// value to what starts its panes, writes and judges its hooks, and answers
+/// a pane's `hide`: the name its panes carry is the name its kit's hook
+/// entries carry, so the hook a start is judged on is the one that acts in
+/// the panes it starts. No process-wide cell holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installation {
+    /// Where its kit takes its parts from, which names the hook entries it
+    /// writes and judges.
+    pub kit: KitPlace,
+    /// The installation its panes name: the one whose hook entries `kit`
+    /// writes, or, on a folder a split left ([`Installation::left_by_split`]),
+    /// the one the panes there already name; none for a process that
+    /// installs nothing, whose panes the account's other installations' hooks
+    /// act in.
+    pub panes: Option<PaneInstall>,
+    /// The other names whose panes it answers, each answer naming the pane's
+    /// own: the panes an earlier start named under another name, which
+    /// outlive a start.
+    pub also: Vec<String>,
+}
+
+/// A process that installs nothing and whose panes name no installation,
+/// until its role says what it is.
+impl Default for Installation {
+    fn default() -> Self {
+        Self {
+            kit: KitPlace::Standalone,
+            panes: None,
+            also: Vec::new(),
+        }
     }
 }
 
-/// What a process whose kit is `place` answers as ([`install_of_kit`]) and
-/// the other names it answers the panes of: `also`, and the name its
-/// program carries by its folder ([`pane_install`]) when that is another,
-/// which the panes an earlier start of the same program named still carry.
-pub fn naming(
-    place: &KitPlace,
-    executable: &Path,
-    also: &[String],
-) -> (Option<PaneInstall>, Vec<String>) {
-    let named = install_of_kit(place, executable);
-    let mut others = also.to_vec();
-    if let Some(own) = pane_install(executable)
-        && named.as_ref().map(|named| &named.id) != Some(&own.id)
-        && !others.contains(&own.id)
-    {
-        others.push(own.id);
+impl Installation {
+    /// The installation of a process whose kit is `kit`, running `program`:
+    /// a desktop package names the app; a build in an install root, a
+    /// guest's build and a device's helper name their root's installation; a
+    /// process that installs nothing names none, as a development build
+    /// does. It also answers `also`, and the name its program carries by
+    /// its folder when that is another, which panes an earlier start of the
+    /// same program named before its kit was decided (before 1.2.13) still
+    /// carry.
+    pub fn of(kit: KitPlace, program: &Path, also: &[String]) -> Self {
+        let panes = match &kit {
+            KitPlace::Bundled(kit_dir) => Some(PaneInstall {
+                id: hide_agent_hooks::route::APP_INSTALL.to_owned(),
+                cli: kit_dir.join(if cfg!(windows) { "hide.exe" } else { "hide" }),
+                path_first: None,
+            }),
+            KitPlace::Installed { root, .. }
+            | KitPlace::Build { root, .. }
+            | KitPlace::Guest { root, .. } => Some(of_root(root)),
+            KitPlace::Standalone => None,
+        };
+        let mut also = also.to_vec();
+        if let Some(own) = pane_install(program)
+            && panes.as_ref().map(|named| &named.id) != Some(&own.id)
+            && !also.contains(&own.id)
+        {
+            also.push(own.id);
+        }
+        Self { kit, panes, also }
     }
-    (named, others)
-}
 
-/// Makes the panes this process starts name the installation its kit
-/// writes, and its answers take the panes of its other names ([`naming`]).
-/// Said once, before anything reads [`running_install`]: a process that
-/// already said what it answers as ([`answer_as`]) keeps it.
-pub fn adopt_kit(place: &KitPlace, executable: &Path, also: &[String]) {
-    let (named, others) = naming(place, executable, also);
-    answer_as(named);
-    if !others.is_empty() {
-        also_answer_for(others);
+    /// The installation of a guest's node on the folder a split left this
+    /// account (PRD device-connect-iroh D-46): its panes, those the split
+    /// left and those it starts, name the installation the split recorded,
+    /// this machine's own Hide, whose hook entries act in them and which
+    /// keeps and judges those entries itself. The node keeps no hook entries
+    /// of its own, so no start there is judged on entries that act in no
+    /// pane.
+    pub fn left_by_split(panes: Option<PaneInstall>) -> Self {
+        Self {
+            kit: KitPlace::Standalone,
+            panes,
+            also: Vec::new(),
+        }
     }
-}
 
-/// The installation this running program belongs to ([`pane_install`] of
-/// its own executable): the one the panes it starts name, and the one its
-/// answers to a pane's `hide` confirm.
-pub fn running_install() -> Option<PaneInstall> {
-    if let Some(named) = ANSWERS_AS.get() {
-        return named.clone();
+    /// The name its panes carry.
+    pub fn id(&self) -> Option<&str> {
+        self.panes.as_ref().map(|install| install.id.as_str())
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|program| pane_install(&program))
-}
 
-/// The installation this process answers as in place of its executable's
-/// own ([`answer_as`]).
-static ANSWERS_AS: std::sync::OnceLock<Option<PaneInstall>> = std::sync::OnceLock::new();
-
-/// Makes [`running_install`] answer `install` for the rest of this process.
-/// A node that took over a folder whose panes another installation started
-/// (`hide_kit::layout::HelperGuest::panes`) says so once, before it starts
-/// a pane or binds its bridge, so the panes it holds and the ones it starts
-/// name one installation, and their `hide` and hooks reach it. `false`
-/// when it was said before.
-pub fn answer_as(install: Option<PaneInstall>) -> bool {
-    ANSWERS_AS.set(install).is_ok()
-}
-
-/// The other installation names whose panes this process answers for
-/// besides [`running_install`]'s ([`also_answer_for`]).
-static ALSO_ANSWERS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-
-/// Makes this process answer the panes that name any of `installs` too, for
-/// the rest of the process, each answer naming the pane's own name. A core
-/// run from a build in the account's install root is the app's core under
-/// two names, its build root's and the app's, and which one it starts panes
-/// under can change from one start to the next: the panes an earlier start
-/// named keep reaching it. Said once, before a pane asks; `false` when it
-/// was said before.
-pub fn also_answer_for(installs: Vec<String>) -> bool {
-    ALSO_ANSWERS.set(installs).is_ok()
-}
-
-/// Whether this process answers the panes that name `install` besides those
-/// of [`running_install`] ([`also_answer_for`]).
-pub fn also_answers(install: &str) -> bool {
-    ALSO_ANSWERS
-        .get()
-        .is_some_and(|installs| installs.iter().any(|name| name == install))
+    /// The name it answers a pane naming `asked` as: that name when it is one
+    /// of [`Installation::also`], so the answer confirms the pane's own, and
+    /// its own otherwise.
+    pub fn answering_as<'a>(&'a self, asked: Option<&'a str>) -> Option<&'a str> {
+        match asked {
+            Some(asked) if self.also.iter().any(|name| name == asked) => Some(asked),
+            _ => self.id(),
+        }
+    }
 }
 
 pub(crate) fn build_layout(executable: &Path) -> Option<(PathBuf, String)> {
@@ -827,22 +801,25 @@ mod tests {
 
     #[test]
     fn only_a_helper_in_a_build_folder_runs_the_kit() {
-        let (root, version) = install_layout(Path::new(
-            "/home/me/.local/share/hide/host-helper/0123456789abcdef/hided",
-        ))
-        .unwrap();
         assert_eq!(
-            root,
-            PathBuf::from("/home/me/.local/share/hide/host-helper")
+            KitPlace::installed(Path::new(
+                "/home/me/.local/share/hide/host-helper/0123456789abcdef/hided",
+            )),
+            KitPlace::Installed {
+                root: PathBuf::from("/home/me/.local/share/hide/host-helper"),
+                version: "0123456789abcdef".to_owned(),
+            }
         );
-        assert_eq!(version, "0123456789abcdef");
         for elsewhere in [
             "/work/hide/target/debug/hided",
             "/home/me/.local/share/hide/host-helper/current/hided",
             "/Applications/hide.app/Contents/Resources/hided",
         ] {
-            let refused = install_layout(Path::new(elsewhere)).unwrap_err();
-            assert_eq!(refused.code, ErrorCode::Unsupported, "{elsewhere}");
+            assert_eq!(
+                KitPlace::installed(Path::new(elsewhere)),
+                KitPlace::Standalone,
+                "{elsewhere}"
+            );
         }
     }
 
@@ -923,7 +900,8 @@ mod tests {
     }
 
     /// A process's panes name the installation whose hook entries its kit
-    /// writes (`naming`, over `KitPlace::of_program`), so their hooks act
+    /// writes and judges (`Installation::of`, against the kit's own target,
+    /// `kit_target`), so their hooks act
     /// in them: the app's package names the app, a whole build in either
     /// install root Hide places builds in for the account names that root,
     /// and a program that installs nothing names none while it still
@@ -945,8 +923,12 @@ mod tests {
         let stray = programs(&downloads.join("0123456789abcdef"), &whole);
         let bundle = Path::new("/Applications/hide.app/Contents/Resources/hided");
         let named = |place: &KitPlace, program: &Path, also: &[String]| {
-            let (named, others) = naming(place, program, also);
-            (named.map(|install| install.id), others)
+            let install = Installation::of(place.clone(), program, also);
+            let written = kit_target(place, &home, Arc::default())
+                .ok()
+                .map(|target| target.install);
+            assert_eq!(install.id().map(str::to_owned), written, "{place:?}");
+            (install.id().map(str::to_owned), install.also)
         };
         let of_program = |program: &Path| KitPlace::of_program(program, Some(&home));
         let root = |root: &Path| format!("root:{}", root.display());
@@ -987,7 +969,7 @@ mod tests {
             )
         );
         assert_eq!(
-            named(&KitPlace::Installed, &in_helper_root, &[]),
+            named(&KitPlace::installed(&in_helper_root), &in_helper_root, &[]),
             (Some(root(&helper_root)), none.clone())
         );
         // A login item's copy of the app's build installs the app's kit and

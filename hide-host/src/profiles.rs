@@ -1228,7 +1228,7 @@ mod tests {
                 hide_platform::fs::private::create_dir_all(folder).unwrap();
             }
             let mut env = Env::standalone(Some(home));
-            env.kit = KitPlace::Bundled(kit);
+            env.install.kit = KitPlace::Bundled(kit);
             env.state = Some(state);
             // Raised, so the kit asks no login shell for its search: what it
             // finds then is the process's own `PATH`, which these tests

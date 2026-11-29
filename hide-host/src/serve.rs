@@ -86,12 +86,14 @@ pub fn serve(
     serve_in(input, output, Env::of_process(), Services::none(end))
 }
 
-/// [`serve`] with the node's terminal service, for a node whose process is
-/// its link (`LinkEnd::Process`).
+/// [`serve`] with the node's terminal service, for a device's helper whose
+/// process is its link (`LinkEnd::Process`) and which is the installation
+/// `install` ([`crate::kit::Installation`], its terminals' too).
 pub fn serve_with_terminals(
     input: impl Read,
     output: impl Write + Send + 'static,
     terminals: &dyn Terminals,
+    install: crate::kit::Installation,
 ) -> io::Result<()> {
     serve_with(
         input,
@@ -107,7 +109,7 @@ pub fn serve_with_terminals(
             worktree_facts: hide_platform::host::home_dir().ok().map(|home| {
                 hide_kit::layout::worktree_facts(&hide_kit::layout::state_dir_from_process(&home))
             }),
-            kit: KitPlace::Installed,
+            install,
             panes: None,
         },
     )
@@ -155,10 +157,10 @@ pub struct Services<'a> {
     /// that restarted or linked again measures only the worktrees that
     /// moved; none keeps them for this link only.
     pub worktree_facts: Option<PathBuf>,
-    /// Where the node's install kit takes its parts from: a device's helper
-    /// is installed under its helper root, and a node that dialed its core
-    /// runs from the program its machine has (`KitPlace::of_program`).
-    pub kit: KitPlace,
+    /// The installation this node is, which its role decided at its start
+    /// ([`crate::kit::Installation`]): where its kit takes its parts from
+    /// and the name its panes carry.
+    pub install: crate::kit::Installation,
     /// The pane holders of a node that outlives its links, already owned
     /// (a guest's node, PRD device-connect-iroh D-77 (5)): this link asks
     /// them and leaves their ownership as it found it when it ends. `None`
@@ -230,7 +232,7 @@ impl Services<'_> {
             opened_roots: None,
             browser: None,
             worktree_facts: None,
-            kit: KitPlace::Installed,
+            install: crate::kit::Installation::default(),
             panes: None,
         }
     }
@@ -257,7 +259,7 @@ fn serve_in(
     // so a core that links again never finds a resident provider process of
     // the link before it.
     let env = Env {
-        kit: services.kit,
+        install: services.install,
         stop: Arc::default(),
         ai: Arc::default(),
         ..env
@@ -301,7 +303,7 @@ fn serve_in(
     let running: Mutex<HashMap<u64, bool>> = Mutex::new(HashMap::new());
     let panes = crate::panes::Panes::new()
         .with_checkout_callers(services.checkout_callers)
-        .with_install(crate::kit::running_install().map(|install| install.id));
+        .with_install(&env.install);
     // Where a pane's `hide` on this machine finds the node's bootstrap
     // socket; read once, so every start of the service agrees.
     let bridges = hide_platform::host::home_dir().map(|home| {
@@ -1034,7 +1036,8 @@ pub fn session_activity(
 #[derive(Clone, Debug)]
 pub struct Env {
     pub home: Option<PathBuf>,
-    pub kit: KitPlace,
+    /// The installation this node is ([`crate::kit::Installation`]).
+    pub install: crate::kit::Installation,
     /// The shell this account starts a pane with, and the variables Hide's
     /// shell integration replaces and gives back.
     pub shell: crate::shell_integration::UserShell,
@@ -1082,11 +1085,11 @@ fn process_ai() -> Arc<crate::ai::Backends> {
 /// target it installs into.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KitPlace {
-    /// A device's helper Hide installed under a helper root: the root the
-    /// running executable sits in (`kit::handle`). Each connection's pass
-    /// points `current` at its build and removes the others, since the
-    /// connection placed them.
-    Installed,
+    /// A device's helper Hide installed under a helper root: the root and
+    /// build the running executable sits in ([`KitPlace::installed`]). Each
+    /// connection's pass points `current` at its build and removes the
+    /// others, since the connection placed them.
+    Installed { root: PathBuf, version: String },
     /// A build Hide placed in one of the account's install roots that runs
     /// as a core or a node, as a login item's core runs it
     /// (`~/.hide/core/<16 hex>/hided`, or `~/.hide/host-helper/<16 hex>/hided`
@@ -1111,6 +1114,17 @@ pub enum KitPlace {
 }
 
 impl KitPlace {
+    /// Where the kit of a device's helper at `executable` takes its parts
+    /// from: the helper root and build of `<root>/<16 hex>/hided`, the
+    /// folder every install of a build into a helper root makes. Any other
+    /// copy, such as one a developer started by hand, installs nothing.
+    pub fn installed(executable: &Path) -> Self {
+        match crate::kit::build_layout(executable) {
+            Some((root, version)) => Self::Installed { root, version },
+            None => Self::Standalone,
+        }
+    }
+
     /// Where the kit of a core's own node, or of a node that dialed its
     /// core, takes its parts from, read from the program it runs and the
     /// account `home` it installs into: a desktop package, or a build Hide
@@ -1199,7 +1213,7 @@ impl Env {
                 )
             }),
             home,
-            kit: KitPlace::Installed,
+            install: crate::kit::Installation::default(),
             shell: crate::shell_integration::UserShell::of_process(),
             stop: Arc::default(),
             ai: process_ai(),
@@ -1216,7 +1230,7 @@ impl Env {
         hide_session::environment::initialize();
         Self {
             home,
-            kit: KitPlace::Standalone,
+            install: crate::kit::Installation::default(),
             shell: crate::shell_integration::UserShell::of_process(),
             stop: Arc::default(),
             ai: Arc::default(),
@@ -1897,11 +1911,10 @@ pub fn handle_with_progress(
             // folder it serves and never this process's environment; a folder
             // or a record that does not read is `records_error` on the
             // diagnosis, not a refusal that hides every other row.
-            let install = crate::kit::running_install().map(|install| install.id);
             let records = hide_agent_hooks::route::records_of_state(
                 &home,
                 env.state.as_deref(),
-                install.as_deref(),
+                env.install.id(),
             );
             to_value(hide_agent_hooks::Diagnosis::read_at(
                 &home, &search, records,
@@ -1914,11 +1927,10 @@ pub fn handle_with_progress(
             // folder is the one this node's daemon reads. It is resolved from
             // the state folder this node serves, never from this process's
             // environment, and the installation is applied once, by the route.
-            let install = crate::kit::running_install().map(|install| install.id);
             let records = hide_agent_hooks::route::records_of_state(
                 &home,
                 env.state.as_deref(),
-                install.as_deref(),
+                env.install.id(),
             )
             .map_err(|error| {
                 HostError::new(

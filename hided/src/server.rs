@@ -6654,7 +6654,8 @@ mod tests {
     fn desk_is_judged_at_the_command_boundary_as_a_bot_of_the_whole_hide() {
         use super::{ScopedRequest, admit_command};
         let directory = tempfile::tempdir().unwrap();
-        let registry = crate::pane_auth::Registry::new(directory.path()).unwrap();
+        let registry =
+            crate::pane_auth::Registry::new(directory.path(), Default::default()).unwrap();
         let path = registry
             .issue_desk(
                 "0123456789abcdef0123456789abcdef",

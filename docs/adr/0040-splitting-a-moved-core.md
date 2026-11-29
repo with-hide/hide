@@ -37,7 +37,7 @@ C keeps everything a core holds: projects, missions, letters, work started from 
 No work is divided between the two cores, since no record says which machine started it.
 
 The panes handed over name M's own installation (`HIDE_INSTALL=app`), not a guest's, so two things keep their `hide` and hooks reaching the node that holds them.
-C's node answers as the installation the record names (`hide_host::kit::answer_as`, set once before the node binds its bridge or starts a pane), so its bridge declares it, its answers carry it and the panes it starts name it.
+C's node answers as the installation the record names (`Installation::left_by_split` in `guest_node::installation`, decided before the node binds its bridge or starts a pane), so its bridge declares it, its answers carry it and the panes it starts name it; its kit is standalone, since the hook entries the panes there act on are M's own, so a spawn there is not judged on a hook part (D-46).
 M's own daemon, asked first by such a pane, finds no pane of its own; before it falls back to binding the caller by its checkout it asks whether the caller runs under a live holder of the handed-over folder (`pane_auth::guests_pane`, `hide_kit::panes::live_holders`) and, when it does, refuses the request as another installation's, which sends the caller on to the node's bridge (`hook_request::install`).
 Without that, a hook report from one of C's agents on M would be recorded by M's core, which does not run that session.
 

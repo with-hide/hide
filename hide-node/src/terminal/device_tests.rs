@@ -196,7 +196,7 @@ fn node() -> (NodeTerminals, Receiver<Opened>) {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
     };
-    let node = NodeTerminals::new();
+    let node = NodeTerminals::new(None);
     node.start_service(Box::new(attacher)).unwrap();
     (node, opened)
 }
@@ -246,6 +246,7 @@ fn a_resident_nodes_pane_goes_up_only_while_its_core_has_it_attached() {
             state_dir: std::path::PathBuf::new(),
             holders_home: std::path::PathBuf::new(),
         },
+        None,
     );
     node.start_service(Box::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
@@ -335,6 +336,7 @@ fn a_host_screens_size_resizes_a_guests_pane_so_its_frames_reach_the_host() {
             state_dir: std::path::PathBuf::new(),
             holders_home: std::path::PathBuf::new(),
         },
+        None,
     );
     node.start_service(Box::new(FakeAttacher {
         opened: Mutex::new(opened_tx),

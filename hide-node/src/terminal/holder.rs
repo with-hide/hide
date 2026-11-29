@@ -665,7 +665,7 @@ pub struct LocalTerminals {
 
 /// The app the holders this process starts answer macOS's consent as, when
 /// it was told one.
-static ANSWERS_AS: std::sync::OnceLock<hide_platform::privacy::Identity<'static>> =
+static CONSENT_AS: std::sync::OnceLock<hide_platform::privacy::Identity<'static>> =
     std::sync::OnceLock::new();
 
 /// Has every holder this process starts from [`Holders::local_source`]
@@ -677,13 +677,13 @@ static ANSWERS_AS: std::sync::OnceLock<hide_platform::privacy::Identity<'static>
 /// its `sshd`, never say it, and their panes start as they always did. It is
 /// said once, at the process's start, before anything starts a pane.
 pub fn answer_consent_as(app: hide_platform::privacy::Identity<'static>) {
-    let _ = ANSWERS_AS.set(app);
+    let _ = CONSENT_AS.set(app);
 }
 
 /// Whether this process was told an app ([`answer_consent_as`]), which a
 /// daemon tells a guest's node it starts in turn.
 pub fn answers_consent_as_app() -> bool {
-    ANSWERS_AS.get().is_some()
+    CONSENT_AS.get().is_some()
 }
 
 /// Where a node's holder panes live: the home whose version folders the
@@ -743,7 +743,7 @@ impl Holders {
         Ok(Source {
             program: dir.join(hide_kit::holders::program_name()),
             conpty: cfg!(windows).then(|| dir.join(hide_kit::holders::CONPTY_SOURCE)),
-            identity: ANSWERS_AS.get().copied(),
+            identity: CONSENT_AS.get().copied(),
         })
     }
 
