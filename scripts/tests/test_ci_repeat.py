@@ -550,6 +550,11 @@ ISSUES = [
     quarantine(2853, "hided::it remote_delivery::connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pending"),
     quarantine(3075, "hided screen_net::tests::a_head_is_reserved_before_it_is_written_and_one_past_the_budget_writes_nothing"),
 ]
+def left(*names, binary="hided::it"):
+    """The filterset term that leaves out these tests of one binary."""
+    return "not (" + " | ".join(f"(binary_id(={binary}) and test(={name}))" for name in names) + ")"
+
+
 # What `cargo nextest list` names for `test(/^(pairing)::/)` in `hided`'s `it` binary.
 PAIRING = [("hided::it", name) for name in (
     "pairing::a_paired_core_reports_its_peer", REMOTE_VIEW, "pairing::remote_view::a_view_closes_with_its_link",
@@ -578,7 +583,7 @@ class KnownFlaky(unittest.TestCase):
         # `pairing::remote_view` too and failed on #3064's test.
         entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing)::/)", "tests": 5, "run_ignored": ""}
         (plan, left_out, repeated), listed = self.plan(entry, PAIRING, ["hided/tests/it/pairing.rs"])
-        expression = f"test(/^(pairing)::/) and not (test(={CORE_LETTERS}) | test(={REMOTE_VIEW}))"
+        expression = f"test(/^(pairing)::/) and {left(CORE_LETTERS, REMOTE_VIEW)}"
         self.assertEqual(plan, [{**entry, "filter": expression, "tests": 3}])
         self.assertEqual(left_out, [{"test": f"hided::it {REMOTE_VIEW}", "issue": 3064},
                                     {"test": f"hided::it {CORE_LETTERS}", "issue": 2864}])
@@ -595,7 +600,7 @@ class KnownFlaky(unittest.TestCase):
         (plan, left_out, repeated), _ = self.plan(entry, PAIRING, changed)
         self.assertEqual(repeated, [{"test": f"hided::it {REMOTE_VIEW}", "issue": 3064}])
         self.assertEqual(left_out, [{"test": f"hided::it {CORE_LETTERS}", "issue": 2864}])
-        self.assertEqual(plan[0]["filter"], f"test(/^(pairing)::/) and not (test(={CORE_LETTERS}))")
+        self.assertEqual(plan[0]["filter"], f"test(/^(pairing)::/) and {left(CORE_LETTERS)}")
         # The selection that reaches the lane is folded, but its files are not.
         found = repeat.select(entries(*changed), CRATE_DIRS)
         self.assertEqual((found["rust"], found["rust_files"]), ([{"package": "hided", "module": "pairing"}], changed))
@@ -606,18 +611,45 @@ class KnownFlaky(unittest.TestCase):
         entry = {"package": "hided", "test": "it", "filter": "", "tests": len(names), "run_ignored": ""}
         (plan, left_out, _), _ = self.plan(entry, names, ["hided/tests/it/support/mod.rs"])
         self.assertEqual([known["issue"] for known in left_out], [3064, 2864, 2853])
-        self.assertTrue(plan[0]["filter"].startswith("not (test(=pairing::core_letters::"))
+        self.assertTrue(plan[0]["filter"].startswith("not ((binary_id(=hided::it) and test(=pairing::core_letters::"))
         self.assertEqual(plan[0]["tests"], len(names) - 3)
 
     def test_only_the_issues_own_test_is_known_flaky(self):
         # The flaky report's matcher: a filed issue names its test whole, so a
         # sibling that starts the same way, or the same name in another binary,
-        # is not it; a hand-written issue that names the test whole is.
-        names = [("hided::it", REMOTE_VIEW + "_twice"), ("hided", REMOTE_VIEW), ("hided::it", "handshake::a_seat")]
-        hand = {"number": 3001, "body": "`hided::it handshake::a_seat` fails one run in five on Windows."}
-        entry = {"package": "hided", "test": "it", "filter": "", "tests": 3, "run_ignored": ""}
+        # is not it; a hand-written issue is about the test it names whole, and
+        # not about a shorter sibling whose name its quote begins with.
+        names = [("hided::it", REMOTE_VIEW + "_twice"), ("hided", REMOTE_VIEW),
+                 ("hided::it", "handshake::a_seat"), ("hided::it", "handshake::a_seat_twice")]
+        hand = {"number": 3001, "body": "`hided::it handshake::a_seat_twice` fails one run in five on Windows."}
+        entry = {"package": "hided", "test": "it", "filter": "", "tests": 4, "run_ignored": ""}
         (plan, left_out, _), _ = self.plan(entry, names, [], issues=ISSUES + [hand])
-        self.assertEqual(left_out, [{"test": "hided::it handshake::a_seat", "issue": 3001}])
+        self.assertEqual(left_out, [{"test": "hided::it handshake::a_seat_twice", "issue": 3001}])
+        self.assertEqual(plan[0]["filter"], left("handshake::a_seat_twice"))
+
+    def test_a_program_leaves_out_only_its_own_test_when_another_program_has_one_of_the_same_name(self):
+        # A `bin` entry runs every program of `hided`, and both may hold
+        # `tests::works`; #3002 tracks the one in `hide`, and the pull request
+        # changed `hided`'s own file, which is not the tracked test's file.
+        names = [("hided::bin/hide", "tests::works"), ("hided::bin/hided", "tests::works"), ("hided::bin/hided", "tests::other")]
+        entry = {"package": "hided", "test": "bin", "filter": "", "tests": 3, "run_ignored": ""}
+        issues = [quarantine(3002, "hided::bin/hide tests::works")]
+        (plan, left_out, repeated), _ = self.plan(entry, names, ["hided/src/bin/hided.rs"], issues=issues)
+        self.assertEqual(left_out, [{"test": "hided::bin/hide tests::works", "issue": 3002}])
+        self.assertEqual(plan, [{**entry, "filter": left("tests::works", binary="hided::bin/hide"), "tests": 2}])
+        # A change to `hide`'s own file repeats it.
+        (plan, left_out, repeated), _ = self.plan(entry, names, ["hided/src/bin/hide.rs"], issues=issues)
+        self.assertEqual((plan, left_out, repeated), ([entry], [], [{"test": "hided::bin/hide tests::works", "issue": 3002}]))
+
+    def test_a_target_that_lists_no_test_of_its_own_is_refused_beside_one_left_out(self):
+        empty = {"package": "hide-core", "test": "lib", "filter": "test(/^(runtime::tests)::/)", "tests": 0, "run_ignored": ""}
+        flaky = {"package": "hided", "test": "it", "filter": "test(/^(pairing::remote_view)::/)", "tests": 1, "run_ignored": ""}
+        names = lambda package, test, expression: [("hided::it", REMOTE_VIEW)] if package == "hided" else []
+        for read in (lambda: (ISSUES, ""), lambda: (None, "HTTP 403")):
+            with self.subTest(read=read), self.assertRaisesRegex(
+                    ValueError, r"selected rust files listed no tests: hide-core's lib target under test\(/\^\(runtime::tests\)::/\)"):
+                repeat.known_flaky_plan([empty, flaky], {"hided/tests/it/pairing.rs"}, read, names,
+                                        lambda *args: (0, 0), repeat.declaring_file)
 
     def test_a_target_left_with_no_test_drops_out_and_the_rust_leg_does_not_run(self):
         entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing::remote_view)::/)", "tests": 1, "run_ignored": ""}
@@ -634,14 +666,20 @@ class KnownFlaky(unittest.TestCase):
             repeat.choose("pull_request", [], selection, "", None, "0", ["web/src/a.test.ts"], "0", rust_left_out="1")
 
     def test_a_test_belongs_to_the_deepest_module_of_its_name_that_has_a_file(self):
-        self.assertEqual(repeat.declaring_file("hided", "it", REMOTE_VIEW), "hided/tests/it/pairing/remote_view.rs")
-        self.assertEqual(repeat.declaring_file("hided", "it", "pairing::a_paired_core_reports_its_peer"), "hided/tests/it/pairing.rs")
+        self.assertEqual(repeat.declaring_file("hided", "hided::it", REMOTE_VIEW), "hided/tests/it/pairing/remote_view.rs")
+        self.assertEqual(repeat.declaring_file("hided", "hided::it", "pairing::a_paired_core_reports_its_peer"), "hided/tests/it/pairing.rs")
         # A `mod windows { ... }` block is part of the file that holds it.
-        self.assertEqual(repeat.declaring_file("hided", "it", "agent_exec::windows::a_break_ends_the_group"), "hided/tests/it/agent_exec.rs")
+        self.assertEqual(repeat.declaring_file("hided", "hided::it", "agent_exec::windows::a_break_ends_the_group"),
+                         "hided/tests/it/agent_exec.rs")
         # A library test module behind `#[path = "screen_net_tests.rs"]`.
-        self.assertEqual(repeat.declaring_file("hided", "lib", "screen_net::tests::a_head_is_reserved"), "hided/src/screen_net_tests.rs")
-        self.assertEqual(repeat.declaring_file("hide-core", "lib", "runtime::tests::desk_views::an_open_with_nothing_to_close"),
+        self.assertEqual(repeat.declaring_file("hided", "hided", "screen_net::tests::a_head_is_reserved"), "hided/src/screen_net_tests.rs")
+        self.assertEqual(repeat.declaring_file("hide-core", "hide-core", "runtime::tests::desk_views::an_open_with_nothing_to_close"),
                          "hide-core/src/runtime/tests/desk_views.rs")
+        # Each program of `hided` is read from its own file, not the first one's.
+        self.assertEqual(repeat.declaring_file("hided", "hided::bin/hide", "tests::works"), "hided/src/bin/hide.rs")
+        self.assertEqual(repeat.declaring_file("hided", "hided::bin/hided", "tests::works"), "hided/src/bin/hided.rs")
+        with self.assertRaises(ValueError):
+            repeat.declaring_file("hided", "hided::bin/nope", "tests::works")
 
     def test_when_github_cannot_be_read_nothing_is_left_out_and_the_run_says_why(self):
         entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing)::/)", "tests": 5, "run_ignored": ""}
@@ -687,11 +725,15 @@ class KnownFlaky(unittest.TestCase):
         self.assertIn("None of the selected Rust tests is tracked by one of the 4 open `quarantine` issues.", lines)
 
     def test_a_name_nextest_could_misread_never_reaches_the_filterset(self):
-        for name in ("pairing::a test", "pairing::a)|test(=b", ""):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                repeat.left_out_filter("", [name])
-        self.assertEqual(repeat.left_out_filter("", ["b::x", "a::y"]), "not (test(=a::y) | test(=b::x))")
-        for bad in ("not (test(=a::y)) and test(/^(a)::/)", "test(/^(a)::/) or not (test(=a::y))", "not test(=a::y)"):
+        for binary, name in (("hided::it", "pairing::a test"), ("hided::it", "pairing::a)|test(=b"), ("hided::it", ""),
+                             ("hided::it) | test(=x", "a::b"), ("hided::bin/a b", "a::b")):
+            with self.subTest(binary=binary, name=name), self.assertRaises(ValueError):
+                repeat.left_out_filter("", [(binary, name)])
+        self.assertEqual(repeat.left_out_filter("", [("hided::it", "b::x"), ("hided", "a::y")]),
+                         "not ((binary_id(=hided) and test(=a::y)) | (binary_id(=hided::it) and test(=b::x)))")
+        for bad in ("not ((binary_id(=hided) and test(=a::y))) and test(/^(a)::/)",
+                    "test(/^(a)::/) or not ((binary_id(=hided) and test(=a::y)))",
+                    "not (test(=a::y))", "not test(=a::y)"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 repeat.plan_entry({"package": "hided", "test": "it", "filter": bad, "run_ignored": ""})
 
