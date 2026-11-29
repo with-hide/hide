@@ -192,6 +192,9 @@ pub enum Asks {
     /// (docs/agent-hooks.md, Folder trust for the folders Hide starts agents
     /// in).
     FolderTrust,
+    /// The agent's screen that asks a person to sign in before it does
+    /// anything, which only someone at the pane answers.
+    SignIn,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -343,6 +346,17 @@ impl Rules {
     /// The rule set as it was written, to hand to another process.
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
+    }
+
+    /// What the screen of rule `id` asks ([`Asks`]), for the rule a screen
+    /// read already matched; none for a rule that asks nothing of Hide's or
+    /// that is not in this set.
+    pub fn asks_of(&self, id: &str) -> Option<Asks> {
+        self.manifest
+            .rules
+            .iter()
+            .find(|rule| rule.id == id)
+            .and_then(|rule| rule.asks)
     }
 
     /// The highest-priority rule that matches, or `None` when none does.

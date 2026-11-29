@@ -86,6 +86,14 @@ pub(crate) fn running() -> Option<String> {
 /// the line is free.
 pub(crate) const SPAWN_BUSY: &str = "spawn_busy";
 
+/// The cause of a start whose agent runs and asks nothing yet has not
+/// registered: it waits for its first turn ([`identity_unavailable`]).
+const FIRST_TURN: &str = "first_turn";
+
+/// The cause of a start whose pane was closed, or now runs another
+/// terminal, before its agent registered: nothing is left to finish there.
+const PANE_CLOSED: &str = "pane_closed";
+
 /// Waits until no start holds this machine's start line, each holding it
 /// for the seconds a start takes. False for a line a panicked start
 /// poisoned, which refuses every start, so a caller does not wait on it.
@@ -502,7 +510,7 @@ fn brief_ready(
         let kind = match &not {
             NotReady::Request(_) => return BriefNotReady::Refused(not.detail()),
             NotReady::Unread(_) => "brief.agent_unread",
-            NotReady::Late(_) | NotReady::Asking(_) => "brief.agent_not_ready",
+            NotReady::Late(_) | NotReady::Asking(..) => "brief.agent_not_ready",
             NotReady::Ended(_) => "brief.agent_ended",
         };
         let cause = not.cause().unwrap_or("unread");
@@ -583,21 +591,24 @@ fn brief_refused_because(
     super::refusal("brief_not_submitted", cause)
 }
 
-/// The answer of a spawn whose agent runs but has not reported its session:
-/// `native_identity_unavailable`, with the cause `question` while the agent's
-/// screen asks a question of its own (#2888: a folder's trust it was given
-/// none of), which only someone at its pane answers and the agent would
-/// otherwise wait on unseen. A screen the engine cannot read gives no cause,
-/// logged, since the agent may still report its session.
+/// The answer of a spawn whose agent runs but has not registered:
+/// `native_identity_unavailable`, with the cause its screen gives
+/// (`DeliveryAgent::asking`): `folder_trust`, `sign_in` or `question` while
+/// it asks a person something (#2888: a folder's trust it was given none
+/// of), which only someone at its pane answers and the agent would otherwise
+/// wait on unseen, and `first_turn` while it asks nothing, since some agents
+/// report their session only at their first turn. A screen the engine cannot
+/// read gives no cause, logged, since the agent may still report its session.
 fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str) -> String {
     const CODE: &str = "native_identity_unavailable";
     match engine.delivery_agent(Wait::Each(Duration::from_secs(2)), pane) {
-        Ok(agent) if agent.pane_id == pane && agent.name == name && agent.status == "blocked" => {
+        Ok(agent) if agent.pane_id == pane && agent.name == name => {
+            let cause = agent.asking().unwrap_or(FIRST_TURN);
             crate::diagnostic!(json!({
-                "component": "spawn", "kind": "identity.question", "spawn": spawn,
-                "pane_id": pane,
+                "component": "spawn", "kind": "identity.waits", "spawn": spawn,
+                "pane_id": pane, "cause": cause,
             }));
-            super::refusal(CODE, "question")
+            super::refusal(CODE, cause)
         }
         Ok(_) => CODE.to_owned(),
         Err(error) => {
@@ -1672,7 +1683,8 @@ fn spawn(
         // place was recorded makes its place again: the worktree and the
         // pane it made are found again, the folder's trust is recorded, and
         // the folder is (with-hide/hide#3174).
-        if !reserved.placed() {
+        let was_placed = reserved.placed();
+        if !was_placed {
             // An engine that names a pane before it runs anything there (the
             // core's own) has this record name it first, so the pane is
             // never seen running unregistered, and a pane whose holder does
@@ -1992,6 +2004,29 @@ fn spawn(
         }
         let pane = reserved.pane.clone().ok_or("spawn_unavailable")?;
         let pane = pane.as_str();
+        // A start asked again whose pane was closed, or now runs another
+        // terminal, has nothing left to finish there, and holds no place
+        // from this answer on: the wait that owed its registration ends now
+        // rather than at its writer's next pass.
+        if was_placed
+            && reserved.child.is_none()
+            && let Some(terminal) = reserved.terminal.as_deref()
+            && matches!(
+                recorded_pane(engine.as_ref(), Some(terminal), pane),
+                Ok(RecordedPane::Gone | RecordedPane::Replaced)
+            )
+        {
+            mutate(
+                client,
+                authority,
+                actor,
+                Mutation::EndStart {
+                    id: reserved.id.clone(),
+                    actor: None,
+                },
+            )?;
+            return Err(super::refusal("agent_not_started", PANE_CLOSED));
+        }
         let shell = ShellStart::launched(reserved.shell.clone());
         let observed = agents(engine.as_ref())?;
         let live = observed
@@ -2015,7 +2050,24 @@ fn spawn(
                         && agent.agent.is_none()
                 });
                 if held && !name_released(engine.as_ref(), name) {
-                    return Err("native_identity_unavailable".into());
+                    // Its agent may still come up: the core owes its
+                    // registration, so the start stays going.
+                    await_identity(
+                        client,
+                        authority,
+                        actor,
+                        &child_device,
+                        pane,
+                        name,
+                        kind,
+                        &reserved.id,
+                    )?;
+                    return Err(identity_unavailable(
+                        engine.as_ref(),
+                        &reserved.id,
+                        pane,
+                        name,
+                    ));
                 }
                 // The engine gave that start up. Only a shell back at rest, with
                 // nothing of its own in the foreground, takes the start again,

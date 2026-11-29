@@ -144,13 +144,17 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
 }
 
 /// The refusals of a spawn that stopped partway after it made its pane,
-/// whose detail names the spawn and the pane as JSON `{"id","pane"}`
-/// (`executor::incomplete_spawn`).
-pub const INCOMPLETE_SPAWN: [&str; 4] = [
+/// whose detail names the spawn and the pane as JSON `{"id","pane"}`, and
+/// the cause when there is one (`executor::incomplete_spawn`).
+/// `spawn_incomplete` is the store's guard against a start's writes out of
+/// order, which no command reaches while the start line orders them; it
+/// names the spawn too, so its caller can end it.
+pub const INCOMPLETE_SPAWN: [&str; 5] = [
     "native_identity_unavailable",
     "brief_not_submitted",
     "agent_not_started",
     "pane_busy",
+    "spawn_incomplete",
 ];
 
 /// The refusal of a spawn whose folder's workspace is closing its last pane:
@@ -1102,6 +1106,15 @@ pub(crate) enum Mutation {
         id: String,
         actor: Option<String>,
     },
+    /// Spawn `id`, which has no child, is ended for its caller: no wait owes
+    /// its registration any more, so it holds no place under a cap
+    /// (`SpawnRecord::going`). Its pane is closed before, so a crash
+    /// between the two leaves a wait whose pane is gone, which the wait's
+    /// next pass ends (`identity_wait::plan`).
+    EndStart {
+        id: String,
+        actor: Option<String>,
+    },
     Reserve {
         parent: String,
         command: Command,
@@ -1636,6 +1649,34 @@ pub(crate) fn here<'a>(
     }
 }
 
+/// Whether `caller` may end an agent whose own identity is `own` (none for a
+/// start that has not registered) and whose parent is registration
+/// `parent` (for a start, the caller that started it), asserting `actor` as
+/// itself: the agent itself, its parent, or an external tool at Act, which
+/// does what the operator does (PRD hide-external-control D-27) and whose
+/// connection's standing was checked before this ran.
+pub(crate) fn may_end(
+    ledger: &Ledger,
+    caller: &Actor,
+    own: Option<&Actor>,
+    parent: Option<&str>,
+    actor: Option<&str>,
+) -> Result<(), String> {
+    let parent = parent.and_then(|id| resolve_actor(ledger, id));
+    if !own.is_some_and(|own| own.same_identity(caller))
+        && !parent.is_some_and(|parent| parent.same_identity(caller))
+        && caller.access_connection().is_none()
+    {
+        return Err("parent_authority_required".into());
+    }
+    if actor.is_some_and(|id| {
+        !resolve_actor(ledger, id).is_some_and(|actor| actor.same_identity(caller))
+    }) {
+        return Err("actor_identity_conflict".into());
+    }
+    Ok(())
+}
+
 /// Whether the caller is the agent a spawn started and has not bound yet:
 /// the agent under the spawn's name in the pane the spawn placed, on the
 /// child's machine, while that start is still going ([`SpawnRecord::going`]):
@@ -1972,24 +2013,13 @@ pub(crate) fn apply_with(
                 .iter()
                 .find(|record| &record.id == id)
                 .ok_or("agent_unavailable")?;
-            let parent = record
-                .parent
-                .as_ref()
-                .and_then(|id| resolve_actor(ledger, id));
-            // An external tool at Act does what the operator does (PRD
-            // hide-external-control D-27): it may end any agent, which
-            // its connection's standing was checked for before this ran.
-            if !record.actor.same_identity(caller)
-                && !parent.is_some_and(|parent| parent.same_identity(caller))
-                && caller.access_connection().is_none()
-            {
-                return Err("parent_authority_required".into());
-            }
-            if actor.as_ref().is_some_and(|id| {
-                !resolve_actor(ledger, id).is_some_and(|actor| actor.same_identity(caller))
-            }) {
-                return Err("actor_identity_conflict".into());
-            }
+            may_end(
+                ledger,
+                caller,
+                Some(&record.actor),
+                record.parent.as_deref(),
+                actor.as_deref(),
+            )?;
             if let Some(connection) = caller.access_connection() {
                 // Who ended it, by the tool's connection (B31).
                 crate::diagnostic!(json!({
@@ -2610,6 +2640,18 @@ pub(crate) fn apply_with(
             spawn.completed = true;
             spawn.auto_watch_id = auto_watch_id;
             Ok(json!(spawn))
+        }
+        Mutation::EndStart { id, actor } => {
+            let spawn = ledger
+                .spawns
+                .iter()
+                .find(|spawn| &spawn.id == id)
+                .ok_or("agent_unavailable")?;
+            may_end(ledger, caller, None, Some(&spawn.parent), actor.as_deref())?;
+            ledger.identity_waits.retain(
+                |wait| !matches!(&wait.owed, identity_wait::Owed::Spawn { spawn } if spawn == id),
+            );
+            spawn_json(ledger, id)
         }
         Mutation::AwaitIdentity { wait } => identity_wait::reserve(ledger, caller, wait),
         Mutation::AdoptMissionWorkers {
@@ -4406,6 +4448,63 @@ mod tests {
         // Its run failed again: asking again took no place it keeps.
         assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
     }
+    /// Ending a start that has not registered (`hide agent end <spawn id>`)
+    /// gives its place back in the same write, so the next worker at the cap
+    /// is taken with no retry; ending it again answers the same, and only
+    /// its starter may end it (with-hide/hide#2636). Until then its place
+    /// outlives a restart of the core.
+    #[test]
+    fn an_ended_start_frees_its_place_at_once_and_ends_again_the_same_way() {
+        let mut ledger = Ledger::default();
+        let conductor = record("conductor", "native-conductor", None);
+        let caller = conductor.actor.clone();
+        let id = register(&mut ledger, conductor, &caller);
+        let stranger = record("stranger", "native-stranger", None);
+        let other = stranger.actor.clone();
+        register(&mut ledger, stranger, &other);
+        let worker = |intent: &str| {
+            let mut spawn = command(intent);
+            if let Command::Spawn { mission: slot, .. } = &mut spawn {
+                *slot = Some(Box::new(crate::runtime::missions::MissionAdmission {
+                    mission: "mission-1".into(),
+                    cap: 1,
+                    ..Default::default()
+                }));
+            }
+            Mutation::Reserve {
+                parent: id.clone(),
+                command: spawn,
+            }
+        };
+        let a = apply(&mut ledger, &caller, &worker("mission-1:a"), 2).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        rest_unregistered(&mut ledger, &caller, &a, "w1:p1", 3);
+        // The wait is the ledger's, so the place outlives a restart of the
+        // core, which keeps no run on the start line.
+        let restarted: Ledger =
+            serde_json::from_value(serde_json::to_value(&ledger).unwrap()).unwrap();
+        assert_eq!(mission_workers(&restarted, "mission-1", &[], None), 1);
+        let refused = apply(&mut ledger, &caller, &worker("mission-1:b"), 4).unwrap_err();
+        assert_eq!(split_refusal(&refused), ("mission_cap_reached", Some("1")));
+        let end = Mutation::EndStart {
+            id: a.clone(),
+            actor: None,
+        };
+        assert_eq!(
+            apply(&mut ledger, &other, &end, 5).unwrap_err(),
+            "parent_authority_required"
+        );
+        assert!(identity_wait::owes(&ledger, &a));
+        let ended = apply(&mut ledger, &caller, &end, 5).unwrap();
+        assert_eq!(ended["id"], a);
+        assert!(!identity_wait::owes(&ledger, &a));
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
+        apply(&mut ledger, &caller, &worker("mission-1:b"), 6).unwrap();
+        assert_eq!(apply(&mut ledger, &caller, &end, 7).unwrap(), ended);
+    }
+
     /// B2: a mission's worker whose pane starts another conversation keeps
     /// its place under the cap in the agent after it, while the spawn's
     /// receipt keeps naming the worker it started; the ledger saves and

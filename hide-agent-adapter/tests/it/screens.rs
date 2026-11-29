@@ -56,10 +56,18 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
                 .evaluate(Input::screen(&text))
                 .map_or(State::Idle, |detection| detection.state);
             assert_eq!(state, expected, "{id}/{name}");
-            // A capture of the agent's question whether to trust a folder is
-            // read by the rule that says it is that question, which is what
-            // Hide's folder trust contract reads (docs/agent-hooks.md).
-            if name.starts_with("blocked-trust-folder") {
+            // A capture of the agent's question whether to trust a folder, or
+            // of its sign-in screen, is read by the rule that says it is that
+            // screen, which is what Hide's folder trust contract and a start's
+            // answer read (docs/agent-hooks.md, docs/delivery/registration.md).
+            let says = if name.starts_with("blocked-trust-folder") {
+                Some(hide_screen_rules::Asks::FolderTrust)
+            } else if name.starts_with("blocked-sign-in") {
+                Some(hide_screen_rules::Asks::SignIn)
+            } else {
+                None
+            };
+            if let Some(says) = says {
                 let rule = rules
                     .evaluate(Input::screen(&text))
                     .map(|detection| detection.rule.to_owned());
@@ -68,11 +76,7 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
                     .iter()
                     .find(|each| Some(&each.id) == rule.as_ref())
                     .and_then(|each| each.asks);
-                assert_eq!(
-                    asks,
-                    Some(hide_screen_rules::Asks::FolderTrust),
-                    "{id}/{name}: read by {rule:?}"
-                );
+                assert_eq!(asks, Some(says), "{id}/{name}: read by {rule:?}");
             }
             checked += 1;
         }

@@ -195,114 +195,128 @@ fn device_engine(
     screen: Arc<AtomicUsize>,
     existing: Arc<Mutex<Option<String>>>,
 ) -> Fake {
-    FakeEngine::start(move |method, _| match method {
-        "worktree_path" => reply(existing.lock().unwrap().clone()),
-        "create_worktree" if full.load(Ordering::SeqCst) => self::refused(
-            hide_node_link::holders::HOLDER_CAP_REFUSAL,
-            "128 holders are recorded in this state folder, the most it keeps (128)",
-        ),
-        "create_worktree" => reply(crate::engine::CreatedWorktree {
-            tab_label: "hide".into(),
-            workspace_id: "w2".into(),
-            tab_id: "w2:t1".into(),
-            pane_id: "w2:p1".into(),
-            path: WORKTREE.into(),
-            branch: Some("topic".into()),
-        }),
-        // A branch the device already has out opens in its own tab.
-        "open_worktree" => reply(crate::engine::OpenedWorktree {
-            tab_label: "hide".into(),
-            workspace_id: "w2".into(),
-            label: "topic".into(),
-            tab_id: "w2:t1".into(),
-            pane_id: "w2:p1".into(),
-            already_open: false,
-        }),
-        // A repository's own folder opens under the folder's name.
-        "rename_workspace" => reply(()),
-        "launch_tab" => reply(("w2:t2".to_owned(), "w2:p1".to_owned())),
-        "pane_terminal" if terminal_fails.swap(false, Ordering::SeqCst) => {
-            self::refused("internal_error", "the terminal read timed out")
+    // The pane was closed: the engine has no such pane until it makes one.
+    let closed = Arc::new(AtomicBool::new(false));
+    FakeEngine::start(move |method, _| {
+        if matches!(method, "create_worktree" | "open_worktree" | "launch_tab") {
+            closed.store(false, Ordering::SeqCst);
         }
-        "pane_terminal" => reply("device-terminal".to_owned()),
-        "pane_token" => {
-            let marked = unmarked
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                    left.checked_sub(1)
-                })
-                .is_err();
-            reply(marked.then(|| "1".to_owned()))
-        }
-        "pane_processes" => reply(fake::processes(&json!({
-            "shell_pid": 4100, "foreground_process_group_id": 4100,
-            "foreground_processes": [{"pid": 4100, "name": "zsh"}]}))),
-        // What a shell stopped in its startup files shows last.
-        "read_pane" => reply(crate::engine::PaneText {
-            text: "Last login: today\n".to_owned(),
-            truncated: false,
-        }),
-        "start_agent" if refused.lock().unwrap().is_some() => {
-            let (code, message) = refused.lock().unwrap().take().unwrap();
-            self::refused(code, message)
-        }
-        "start_agent" => {
-            started.store(true, Ordering::SeqCst);
-            held.store(true, Ordering::SeqCst);
-            reply(crate::engine::StartedAgent {
+        match method {
+            "worktree_path" => reply(existing.lock().unwrap().clone()),
+            "create_worktree" if full.load(Ordering::SeqCst) => self::refused(
+                hide_node_link::holders::HOLDER_CAP_REFUSAL,
+                "128 holders are recorded in this state folder, the most it keeps (128)",
+            ),
+            "create_worktree" => reply(crate::engine::CreatedWorktree {
+                tab_label: "hide".into(),
+                workspace_id: "w2".into(),
+                tab_id: "w2:t1".into(),
                 pane_id: "w2:p1".into(),
-                terminal_id: Some("device-terminal".into()),
-            })
-        }
-        // The agent list, and the lineage writer's naming of the spawn's
-        // workspace and tab, which finds none of them here.
-        "session"
-            if started.load(Ordering::SeqCst)
-                && list_fails
+                path: WORKTREE.into(),
+                branch: Some("topic".into()),
+            }),
+            // A branch the device already has out opens in its own tab.
+            "open_worktree" => reply(crate::engine::OpenedWorktree {
+                tab_label: "hide".into(),
+                workspace_id: "w2".into(),
+                label: "topic".into(),
+                tab_id: "w2:t1".into(),
+                pane_id: "w2:p1".into(),
+                already_open: false,
+            }),
+            // A repository's own folder opens under the folder's name.
+            "rename_workspace" => reply(()),
+            "launch_tab" => reply(("w2:t2".to_owned(), "w2:p1".to_owned())),
+            "pane_terminal" if closed.load(Ordering::SeqCst) => {
+                self::refused("pane_not_found", "pane w2:p1 not found")
+            }
+            "pane_terminal" if terminal_fails.swap(false, Ordering::SeqCst) => {
+                self::refused("internal_error", "the terminal read timed out")
+            }
+            "pane_terminal" => reply("device-terminal".to_owned()),
+            "pane_token" => {
+                let marked = unmarked
                     .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                         left.checked_sub(1)
                     })
-                    .is_ok() =>
-        {
-            self::refused("internal_error", "the agent list timed out")
-        }
-        "session" => {
-            let shows = shows.load(Ordering::SeqCst);
-            let agents = if started.load(Ordering::SeqCst) && (shows || held.load(Ordering::SeqCst))
-            {
-                vec![agent_row(session.lock().unwrap().as_deref(), shows)]
-            } else {
-                Vec::new()
-            };
-            reply(fake::session(json!({"agents": agents})))
-        }
-        "delivery_agent" if screen.load(Ordering::SeqCst) == SCREEN_ENDED => {
-            self::refused("agent_not_found", "agent target worker not found")
-        }
-        "delivery_agent"
-            if started.load(Ordering::SeqCst)
-                && shows.load(Ordering::SeqCst)
-                && screen.load(Ordering::SeqCst) != SCREEN_STARTING =>
-        {
-            let mut row = agent_row(session.lock().unwrap().as_deref(), true);
-            if screen.load(Ordering::SeqCst) == SCREEN_ASKING {
-                // A screen that asks keeps the start pending past its
-                // deadline (`PaneAgent::launch_pending`).
-                row["agent_status"] = json!("blocked");
-                row["launch_pending"] = json!(true);
+                    .is_err();
+                reply(marked.then(|| "1".to_owned()))
             }
-            reply(fake::delivery_agent(&row))
+            "pane_processes" => reply(fake::processes(&json!({
+            "shell_pid": 4100, "foreground_process_group_id": 4100,
+            "foreground_processes": [{"pid": 4100, "name": "zsh"}]}))),
+            // What a shell stopped in its startup files shows last.
+            "read_pane" => reply(crate::engine::PaneText {
+                text: "Last login: today\n".to_owned(),
+                truncated: false,
+            }),
+            "start_agent" if refused.lock().unwrap().is_some() => {
+                let (code, message) = refused.lock().unwrap().take().unwrap();
+                self::refused(code, message)
+            }
+            "start_agent" => {
+                started.store(true, Ordering::SeqCst);
+                held.store(true, Ordering::SeqCst);
+                reply(crate::engine::StartedAgent {
+                    pane_id: "w2:p1".into(),
+                    terminal_id: Some("device-terminal".into()),
+                })
+            }
+            // The agent list, and the lineage writer's naming of the spawn's
+            // workspace and tab, which finds none of them here.
+            "session"
+                if started.load(Ordering::SeqCst)
+                    && list_fails
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                            left.checked_sub(1)
+                        })
+                        .is_ok() =>
+            {
+                self::refused("internal_error", "the agent list timed out")
+            }
+            "session" => {
+                let shows = shows.load(Ordering::SeqCst);
+                let agents =
+                    if started.load(Ordering::SeqCst) && (shows || held.load(Ordering::SeqCst)) {
+                        vec![agent_row(session.lock().unwrap().as_deref(), shows)]
+                    } else {
+                        Vec::new()
+                    };
+                reply(fake::session(json!({"agents": agents})))
+            }
+            "delivery_agent" if screen.load(Ordering::SeqCst) == SCREEN_ENDED => {
+                self::refused("agent_not_found", "agent target worker not found")
+            }
+            "delivery_agent"
+                if started.load(Ordering::SeqCst)
+                    && shows.load(Ordering::SeqCst)
+                    && screen.load(Ordering::SeqCst) != SCREEN_STARTING =>
+            {
+                let mut row = agent_row(session.lock().unwrap().as_deref(), true);
+                if matches!(screen.load(Ordering::SeqCst), SCREEN_ASKING | SCREEN_TRUST) {
+                    // A screen that asks keeps the start pending past its
+                    // deadline (`PaneAgent::launch_pending`).
+                    row["agent_status"] = json!("blocked");
+                    row["launch_pending"] = json!(true);
+                }
+                if screen.load(Ordering::SeqCst) == SCREEN_TRUST {
+                    row["asks"] = json!("folder_trust");
+                }
+                reply(fake::delivery_agent(&row))
+            }
+            "prompt_agent" | "send_text" | "press_pane_keys" => reply(()),
+            "delivery_agent" if !held.load(Ordering::SeqCst) => {
+                self::refused("agent_not_found", "agent target worker not found")
+            }
+            "delivery_agent" => reply(fake::delivery_agent(&agent_row(None, false))),
+            "close_pane" => {
+                started.store(false, Ordering::SeqCst);
+                closed.store(true, Ordering::SeqCst);
+                reply(())
+            }
+            "report_pane_tokens" => reply(()),
+            other => panic!("unexpected {other}"),
         }
-        "prompt_agent" | "send_text" | "press_pane_keys" => reply(()),
-        "delivery_agent" if !held.load(Ordering::SeqCst) => {
-            self::refused("agent_not_found", "agent target worker not found")
-        }
-        "delivery_agent" => reply(fake::delivery_agent(&agent_row(None, false))),
-        "close_pane" => {
-            started.store(false, Ordering::SeqCst);
-            reply(())
-        }
-        "report_pane_tokens" => reply(()),
-        other => panic!("unexpected {other}"),
     })
 }
 
@@ -347,6 +361,8 @@ const SCREEN_ASKING: usize = 1;
 const SCREEN_READY: usize = 2;
 /// The agent ended: the engine no longer lists it.
 const SCREEN_ENDED: usize = 3;
+/// Its folder trust question, which its definition's rule names.
+const SCREEN_TRUST: usize = 4;
 
 /// A caller registered on this machine and a connected device `mini`; a
 /// second registered device, `studio`, is not connected.
@@ -615,6 +631,20 @@ impl Spawner {
 
     fn ledger(&self) -> ledger::Ledger {
         store::load(&self.path).unwrap()
+    }
+
+    /// `hide agent end <id>` from the caller.
+    fn end(&self, id: &str) -> Result<Value, String> {
+        crate::coordination::run(
+            self.client.clone(),
+            authority(&self.actor),
+            self.actor.clone(),
+            Command::End {
+                id: id.into(),
+                actor: None,
+                keep_pane: false,
+            },
+        )
     }
 
     /// The ledger the store last published, read while its worker may be
@@ -2655,15 +2685,15 @@ fn brief_cause(refusal: &str) -> (String, Value) {
     (code.to_owned(), detail["cause"].clone())
 }
 
-/// #2888: a spawned agent that stops at a question of its own screen (its
-/// folder's trust) before it reports a session says so in the spawn's
-/// answer, rather than only that it has no session yet; one at rest gives no
-/// cause.
+/// #2888: a spawned agent that has not registered says what it waits on in
+/// the spawn's answer, from the rule its screen matched: its folder's trust
+/// question where its definition names that rule, a question of its own on
+/// any other screen that reads blocked, and its first turn on a screen that
+/// asks nothing. The device's start answers as this machine's would.
 #[test]
-fn a_child_whose_screen_asks_before_its_session_says_so() {
+fn a_child_that_has_not_registered_says_what_it_waits_on() {
     let spawner = spawner();
     *spawner.session.lock().unwrap() = None;
-    spawner.screen.store(SCREEN_ASKING, Ordering::SeqCst);
     let ask = || {
         brief_cause(
             &spawner
@@ -2671,15 +2701,106 @@ fn a_child_whose_screen_asks_before_its_session_says_so() {
                 .expect_err("no session yet"),
         )
     };
+    for (screen, cause) in [
+        (SCREEN_TRUST, "folder_trust"),
+        (SCREEN_ASKING, "question"),
+        (SCREEN_READY, "first_turn"),
+    ] {
+        spawner.screen.store(screen, Ordering::SeqCst);
+        assert_eq!(
+            ask(),
+            ("native_identity_unavailable".to_owned(), json!(cause))
+        );
+    }
+}
+
+/// A start whose pane was closed before its agent registered answers
+/// `agent_not_started` with the cause `pane_closed`, types nothing, and
+/// holds no place from that answer on.
+#[test]
+fn a_start_whose_pane_was_closed_answers_pane_closed_and_holds_no_place() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    let ask = || spawner.spawn(Some("here"), Some(DEVICE), "closed-pane");
     assert_eq!(
-        ask(),
-        ("native_identity_unavailable".to_owned(), json!("question"))
+        split_refusal(&ask().expect_err("no session yet")).0,
+        "native_identity_unavailable"
     );
-    spawner.screen.store(SCREEN_READY, Ordering::SeqCst);
-    assert_eq!(
-        ask(),
-        ("native_identity_unavailable".to_owned(), Value::Null)
-    );
+    assert!(spawner.published().spawns[0].going(&spawner.published(), None));
+    crate::engine::Engine::close_pane(
+        spawner.fake.as_ref(),
+        crate::engine::Wait::Each(Duration::from_secs(2)),
+        "w2:p1",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            brief_cause(&ask().expect_err("its pane is gone")),
+            ("agent_not_started".to_owned(), json!("pane_closed"))
+        );
+        let ledger = spawner.published();
+        assert!(!ledger.spawns[0].going(&ledger, None));
+    }
+    assert_eq!(spawner.count("start_agent"), 1);
+}
+
+/// #2636: `hide agent end <spawn id>` for a device start whose agent never
+/// registered closes its pane there and ends the wait that owed its
+/// registration, so the start holds no place once the command answers;
+/// asked again it answers the same start with its pane gone. A start whose
+/// agent registered meanwhile is ended as that agent.
+#[test]
+fn ending_a_device_start_that_has_not_registered_closes_its_pane_and_frees_its_place() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    let refused = spawner
+        .spawn(Some("here"), Some(DEVICE), "given-up")
+        .expect_err("no session yet");
+    assert_eq!(split_refusal(&refused).0, "native_identity_unavailable");
+    let spawn = spawner.published().spawns[0].id.clone();
+    assert!(spawner.published().spawns[0].going(&spawner.published(), None));
+    let ended = spawner.end(&spawn).expect("the start ends");
+    assert_eq!(ended["spawn"]["id"], spawn);
+    assert_eq!(ended["pane"], "closed");
+    let ledger = spawner.published();
+    assert!(!ledger.spawns[0].going(&ledger, None));
+    assert!(ledger.identity_waits.is_empty());
+    let again = spawner.end(&spawn).expect("the same answer");
+    assert_eq!(again["spawn"], ended["spawn"]);
+    assert_eq!(again["pane"], "gone");
+    assert_eq!(spawner.count("close_pane"), 1);
+}
+
+/// The spawn id of a start whose agent registered after its refusal ends
+/// that agent, as `hide agent end <agent id>` would.
+#[test]
+fn ending_a_start_whose_agent_registered_meanwhile_ends_that_agent() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner
+        .spawn(Some("here"), Some(DEVICE), "registered-late")
+        .expect_err("no session yet");
+    let mut writer = spawner.writer();
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes the at-rest batch", || {
+        writer.taken()
+    });
+    *spawner.session.lock().unwrap() = Some("device-child-session".into());
+    spawner.refresh(&mut writer);
+    wait_for("the core registers the agent", || {
+        spawner.published().spawns[0].child.is_some()
+    });
+    let spawn = spawner.published().spawns[0].clone();
+    let ended = spawner.end(&spawn.id).expect("its agent ends");
+    assert_eq!(ended["id"].as_str(), spawn.child.as_deref());
+    assert!(ended.get("spawn").is_none(), "{ended}");
+    let ledger = spawner.published();
+    let child = ledger
+        .agents
+        .iter()
+        .find(|agent| Some(&agent.id) == spawn.child.as_ref())
+        .unwrap();
+    assert!(child.ended);
 }
 
 /// with-hide/hide-private#717: an agent whose screen asks a question when

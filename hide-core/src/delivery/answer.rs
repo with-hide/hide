@@ -61,6 +61,16 @@ pub struct AgentEnd {
     pub conversation: ConversationEnd,
 }
 
+/// `hide agent end <spawn id>` for a start that has not registered: the
+/// start, which holds no place under a cap any more, and what became of the
+/// pane it made (`closed`, `gone`, or `left` when nothing proves the pane is
+/// still the start's; `kept` with `--keep-pane`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, JsonSchema)]
+pub struct SpawnEnd {
+    pub spawn: SpawnRef,
+    pub pane: PaneEnd,
+}
+
 /// The pane of an ended registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -434,6 +444,7 @@ pub fn answer_schemas() -> Value {
         "agent": schemars::schema_for!(AgentView),
         "agent_show": schemars::schema_for!(AgentShow),
         "agent_end": schemars::schema_for!(AgentEnd),
+        "spawn_end": schemars::schema_for!(SpawnEnd),
         "spawn_show": schemars::schema_for!(SpawnShow),
         "agent_list": schemars::schema_for!(AgentList),
         "agent_register_check": schemars::schema_for!(RegisterCheck),

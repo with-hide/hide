@@ -3,7 +3,11 @@
 # Copyright 2025 herdr contributors. Licensed under the Apache License,
 # Version 2.0; see NOTICE at the repository root.
 # Changed by Hide: the manifest's id and aliases became this file's identity
-# and its version, engine and rules moved under [screen], unchanged.
+# and its version, engine and rules moved under [screen], unchanged but for
+# the rules marked as added by Hide.
+# Added by Hide: `asks = "sign_in"` on the rules of its first screens in a
+# config folder with no login, which no evaluator reads
+# (docs/delivery/registration.md, a start that waits on them).
 schema = 1
 id = "claude-code"
 name = "Claude Code"
@@ -53,7 +57,7 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.10.11.1"
+version = "2026.11.29.1"
 min_engine_version = 2
 updated_at = "2026-10-11T00:00:00Z"
 
@@ -127,6 +131,27 @@ any = [
   { contains = ["ctrl+e", "collapse"] },
   { contains = ["↑↓ scroll"] },
   { contains = ["? for shortcuts"] },
+]
+
+# Added by Hide: Claude Code's first screens in a config folder with no login
+# (2.1.332, captured in an isolated CLAUDE_CONFIG_DIR): its text style, then
+# its login method, which only a person answers by signing in.
+[[screen.rules]]
+id = "sign_in"
+state = "blocked"
+asks = "sign_in"
+priority = 990
+region = "whole_recent"
+visible_blocker = true
+any = [
+  { all = [
+    { contains = ["Let's get started."] },
+    { contains = ["Choose the text style that looks best with your terminal"] },
+  ] },
+  { all = [
+    { contains = ["Select login method:"] },
+    { contains = ["Claude account with subscription"] },
+  ] },
 ]
 
 [[screen.rules]]

@@ -1143,7 +1143,8 @@ pub const COMMANDS: &[Spec] = &[
     // The answer is the registration as it ended with what became of its
     // pane (`closed`, `kept`, `gone`, `other_agent`, `left`) and of its
     // conversation (`archived`, `archive_full`, `none`); `--keep-pane` ends
-    // only the registration, as every end did before.
+    // only the registration, as every end did before. A spawn's id ends
+    // the agent it registered, or its start while none has.
     Spec {
         words: &["agent", "end"],
         arguments: AGENT_ID,
@@ -1155,13 +1156,16 @@ pub const COMMANDS: &[Spec] = &[
             switch("--json"),
         ],
         rest: None,
-        answers: &["agent_end"],
+        // A spawn's id whose start has not registered ends the start:
+        // `spawn_end`, its pane closed and its mission place free.
+        answers: &["agent_end", "spawn_end"],
         refusals: &[
             "agent_unavailable",
             "parent_authority_required",
             "actor_identity_conflict",
             "machine_unavailable",
             "pane_close_failed",
+            "spawn_busy",
         ],
     },
     // The answer is `{id, state}`, state `ending` or `asleep`; asking again
@@ -1292,6 +1296,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_brief_too_long",
             "invalid_agent_name",
             "brief_not_submitted",
+            "spawn_incomplete",
             "mission_brief_missing",
             "mission_node_held",
             "mission_gate_before_start",

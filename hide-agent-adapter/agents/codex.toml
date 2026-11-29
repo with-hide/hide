@@ -6,8 +6,10 @@
 # and its version, engine and rules moved under [screen], unchanged but for
 # the rules marked as added by Hide.
 # Added by Hide: `asks = "folder_trust"` on the rule of its question whether
-# to trust a folder, which no evaluator reads (docs/agent-hooks.md, Folder
-# trust for the folders Hide starts agents in).
+# to trust a folder, and `asks = "sign_in"` on the rule of its sign-in screen,
+# which no evaluator reads (docs/agent-hooks.md, Folder trust for the folders
+# Hide starts agents in; docs/delivery/registration.md for a start that waits
+# on either).
 schema = 1
 id = "codex"
 name = "Codex"
@@ -48,7 +50,7 @@ mcp_format = "codex"
 [account.forbid]
 vars = ["CODEX_SQLITE_HOME"]
 [screen]
-version = "2026.11.08.1"
+version = "2026.11.29.1"
 min_engine_version = 3
 updated_at = "2026-11-08T00:00:00Z"
 
@@ -120,6 +122,21 @@ all = [
     { contains = ["Trust all and continue"] },
     { contains = ["Continue without trusting"] },
   ] },
+]
+
+# Added by Hide: Codex's first screen in an account folder with no login
+# (codex-cli 0.172.0, captured in an isolated CODEX_HOME), which only a person
+# answers by signing in.
+[[screen.rules]]
+id = "sign_in"
+state = "blocked"
+asks = "sign_in"
+priority = 960
+region = "top_non_empty_lines(20)"
+visible_blocker = true
+all = [
+  { contains = ["Choose how you want to use Codex."] },
+  { contains = ["Sign in with ChatGPT"] },
 ]
 
 [[screen.rules]]

@@ -75,6 +75,26 @@ pub(crate) struct DeliveryAgent {
     pub status: String,
     pub state_change_seq: u64,
     pub readiness: Readiness,
+    /// What the screen rule its screen last matched asks, as its definition
+    /// says (`hide_screen_rules::Asks`): the agent's folder trust question
+    /// or its sign-in screen; none for any other screen.
+    pub asks: Option<hide_agent_adapter::definition::Asks>,
+}
+
+impl DeliveryAgent {
+    /// What the agent's screen asks a person before the agent goes on, as
+    /// the one word a start's answer and log give (`error.spawn.cause`):
+    /// `folder_trust` or `sign_in` where the rule its screen matched says so,
+    /// `question` for any other screen that reads blocked (a numbered menu,
+    /// Codex's hooks review); none while its screen asks nothing.
+    pub(crate) fn asking(&self) -> Option<&'static str> {
+        use hide_agent_adapter::definition::Asks;
+        match self.asks {
+            Some(Asks::FolderTrust) => Some("folder_trust"),
+            Some(Asks::SignIn) => Some("sign_in"),
+            None => (self.status == "blocked").then_some("question"),
+        }
+    }
 }
 
 /// What the engine says about whether an agent takes typed input at the
@@ -292,4 +312,105 @@ pub struct PaneProof {
     /// so a shell pid the system gave another process is refused. `None`
     /// from an engine that names only the pid.
     pub shell_started: Option<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hide_agent_adapter::definition::{Asks, Catalog};
+    use std::collections::BTreeMap;
+
+    /// The reasons each agent Hide supports can give for a start that has
+    /// not registered, beyond `question` and `first_turn`, which every one
+    /// gives: what its definition's rules name (`asks`), checked against
+    /// the agent's real screens. An agent whose definition names no such
+    /// screen answers `question` on any screen that reads blocked and
+    /// `first_turn` on any other; a new definition joins this table.
+    const NAMED: &[(&str, &[&str])] = &[
+        ("amp", &[]),
+        ("antigravity", &["folder_trust"]),
+        ("claude-code", &["sign_in"]),
+        ("cline", &[]),
+        ("codex", &["folder_trust", "sign_in"]),
+        ("copilot", &[]),
+        ("cursor", &[]),
+        ("devin", &["folder_trust"]),
+        ("droid", &[]),
+        ("gemini", &[]),
+        ("grok", &[]),
+        ("hermes", &[]),
+        ("kilo", &[]),
+        ("kimi", &[]),
+        ("kiro", &[]),
+        ("letta", &[]),
+        ("maki", &[]),
+        ("muse", &["folder_trust"]),
+        ("omp", &[]),
+        ("opencode", &[]),
+        ("pi", &["folder_trust"]),
+        ("qodercli", &[]),
+        ("qwen", &["folder_trust"]),
+    ];
+
+    fn agent(status: &str, asks: Option<Asks>) -> DeliveryAgent {
+        DeliveryAgent {
+            pane_id: "w1:p2".into(),
+            name: "worker".into(),
+            kind: None,
+            session: None,
+            status: status.into(),
+            state_change_seq: 1,
+            readiness: Readiness::Launching,
+            asks,
+        }
+    }
+
+    /// Every agent definition answers by the same reader: each screen rule
+    /// it declares gives the reason its `asks` names, `question` for any
+    /// other blocked rule and none at rest, and the reasons it can name are
+    /// the table's.
+    #[test]
+    fn every_agent_definition_answers_a_start_by_the_rule_its_screen_matched() {
+        let catalog = Catalog::read(Vec::new());
+        let mut named = BTreeMap::new();
+        for definition in &catalog.definitions {
+            let mut reasons = Vec::new();
+            for rule in definition
+                .screen
+                .iter()
+                .flat_map(|screen| &screen.rules.manifest().rules)
+            {
+                let asks = definition
+                    .screen
+                    .as_ref()
+                    .and_then(|screen| screen.rules.asks_of(&rule.id));
+                assert_eq!(asks, rule.asks, "{} {}", definition.id, rule.id);
+                let status = match rule.state {
+                    Some(hide_screen_rules::State::Blocked) => "blocked",
+                    _ => "idle",
+                };
+                let answer = agent(status, asks).asking();
+                match asks {
+                    Some(Asks::FolderTrust) => assert_eq!(answer, Some("folder_trust")),
+                    Some(Asks::SignIn) => assert_eq!(answer, Some("sign_in")),
+                    None if status == "blocked" => assert_eq!(answer, Some("question")),
+                    None => assert_eq!(answer, None, "{} {}", definition.id, rule.id),
+                }
+                reasons.extend(answer.filter(|answer| *answer != "question"));
+            }
+            reasons.sort_unstable();
+            reasons.dedup();
+            named.insert(definition.id.clone(), reasons);
+        }
+        let expected: BTreeMap<String, Vec<&str>> = NAMED
+            .iter()
+            .map(|(id, reasons)| ((*id).to_owned(), reasons.to_vec()))
+            .collect();
+        assert_eq!(named, expected);
+        assert_eq!(
+            agent("idle", None).asking(),
+            None,
+            "first_turn is the caller's"
+        );
+    }
 }

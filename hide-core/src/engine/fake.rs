@@ -120,7 +120,7 @@ pub(crate) fn processes(value: &Value) -> PaneProcessGroup {
 
 /// An agent written as JSON (`pane_id`, `name`, `agent`, `agent_status`,
 /// `state_change_seq`, `agent_session.value`, `interactive_ready`,
-/// `launch_pending`) as the delivery check reads it.
+/// `launch_pending`, `asks`) as the delivery check reads it.
 pub(crate) fn delivery_agent(agent: &Value) -> DeliveryAgent {
     let text = |key: &str| agent[key].as_str().map(str::to_owned);
     let pane_id = text("pane_id").expect("the fixture agent names its pane");
@@ -137,6 +137,7 @@ pub(crate) fn delivery_agent(agent: &Value) -> DeliveryAgent {
             agent["interactive_ready"].as_bool(),
             agent["launch_pending"].as_bool(),
         ),
+        asks: serde_json::from_value(agent["asks"].clone()).unwrap_or(None),
     }
 }
 
