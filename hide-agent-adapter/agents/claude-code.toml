@@ -59,7 +59,7 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.11.29.2"
+version = "2026.11.30.1"
 min_engine_version = 2
 updated_at = "2026-10-11T00:00:00Z"
 
@@ -137,23 +137,35 @@ any = [
 
 # Added by Hide: Claude Code's first screens in a config folder with no login
 # (2.1.332, captured in an isolated CLAUDE_CONFIG_DIR): its text style, then
-# its login method, which only a person answers by signing in.
+# its login method, which only a person answers by signing in. Each is read
+# by its menu as drawn, its heading and choices on lines of their own and the
+# login method at the bottom of the screen, never by its words alone, which
+# an answer quoting them carries too.
 [[screen.rules]]
 id = "sign_in"
 state = "blocked"
 asks = "sign_in"
 priority = 990
+region = "bottom_non_empty_lines(6)"
+visible_blocker = true
+all = [
+  { regex = ['(?m)^\s*Select login method:\s*$'] },
+  { regex = ['(?m)^\s*❯\s*\d\.\s'] },
+  { regex = ['(?m)^\s*(❯\s*)?\d\.\s+Claude account with subscription'] },
+]
+
+[[screen.rules]]
+id = "sign_in_text_style"
+state = "blocked"
+asks = "sign_in"
+priority = 990
 region = "whole_recent"
 visible_blocker = true
-any = [
-  { all = [
-    { contains = ["Let's get started."] },
-    { contains = ["Choose the text style that looks best with your terminal"] },
-  ] },
-  { all = [
-    { contains = ["Select login method:"] },
-    { contains = ["Claude account with subscription"] },
-  ] },
+all = [
+  { regex = ["(?m)^\\s*Let's get started\\.\\s*$"] },
+  { regex = ['(?m)^\s*Choose the text style that looks best with your terminal\s*$'] },
+  { regex = ['(?m)^\s*(❯\s*)?(✔\s*)?Auto \(match terminal\)\s*$'] },
+  { regex = ['(?m)^\s*(❯\s*)?(✔\s*)?Dark mode\s*$'] },
 ]
 
 # Added by Hide: Claude Code's question whether to trust the folder it starts
