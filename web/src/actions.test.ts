@@ -790,6 +790,34 @@ describe("which machine's screen this window shows", () => {
   });
 });
 
+// ADR 0063: a paired machine's page of this one is the operator, so it says which screen its keyboard draws as a
+// window of this machine does; hided holds that on the view's seat, never as this machine's windows'. What machine's
+// screen a window shows stays this machine's windows' own report.
+describe("another machine's page of this one", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useShellStore.setState({ connection: "connecting" } as never);
+  });
+
+  it("says its keyboard as any window does, and never which screen this machine's windows show", () => {
+    vi.stubGlobal("hideRemote", { bridge: 1, socket: {}, clipboardWrite: async () => true, onMenuCommand: () => {}, onVisible: () => {} });
+    useShellStore.setState({ connection: "live" } as never);
+    useUiStore.setState({ remoteScreen: null } as never);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.noteWindowFocus("workspace");
+    actions.noteWindowFocus("desk");
+    actions.noteWindowFocus(null);
+    actions.noteWindowScreen();
+    actions.followWindowScreen();
+    expect(sent.map((event) => [event.kind, event.payload])).toEqual([
+      ["window_focus", { focused: true, screen: "workspace" }],
+      ["window_focus", { focused: true, screen: "desk" }],
+      ["window_focus", { focused: false }],
+    ]);
+  });
+});
+
 // PRD device-connect-iroh D-55: this computer's work that runs on a paired machine opens in that
 // machine's tile, on the guest pane its screen reads and types into; where that screen cannot be
 // drawn or does not answer, it opens in this computer's tile as before.

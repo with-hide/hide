@@ -1747,10 +1747,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     observeAgents(observing: boolean) {
       dispatch({ schema_version: 2, kind: "ai_settings", payload: { observing } });
     },
-    /** Whether this window holds the keyboard, on the Workspace screen or with Desk's desk drawn, so the View in front of it is seen (PRD unseen-agent-views D-07; 한눈에). */
+    /**
+     * Whether this window holds the keyboard, on the Workspace screen or with Desk's desk drawn, so the View in front of
+     * it is seen (PRD unseen-agent-views D-07; 한눈에). Another machine's page of this one says it as any window does:
+     * hided holds it on that view's seat, as the view's keyboard and never this machine's windows' (ADR 0063).
+     */
     noteWindowFocus(screen: "workspace" | "desk" | null) {
-      // Another machine's view is no one in front of this machine (D-60, D-67).
-      if (remote) return;
       dispatch({ schema_version: 2, kind: "window_focus", payload: screen ? { focused: true, screen } : { focused: false } });
     },
     /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */

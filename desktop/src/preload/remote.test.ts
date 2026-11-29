@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { REMOTE_VIEWER_CHANNEL } from "../channel";
+import { REMOTE_BROWSER_EVENT_CHANNEL, REMOTE_VIEWER_CHANNEL } from "../channel";
 
+type Listener = (event: unknown, value: unknown) => void;
+type Api = { onViewer(listener: (viewer: unknown) => void): void; browser: { onEvent(listener: (event: unknown) => void): () => void } };
 /** What the preload exposed to the page, and the main process's channels it listens to. */
-const world = vi.hoisted(() => ({ api: null as null | { onViewer(listener: (viewer: unknown) => void): void }, channels: new Map<string, (event: unknown, value: unknown) => void>() }));
+const world = vi.hoisted(() => ({ api: null as null | Api, channels: new Map<string, Listener[]>() }));
 vi.mock("electron", () => ({
   contextBridge: { exposeInMainWorld: (_name: string, api: typeof world.api) => (world.api = api) },
   ipcRenderer: {
-    on: (channel: string, listener: (event: unknown, value: unknown) => void) => world.channels.set(channel, listener),
+    on: (channel: string, listener: Listener) => world.channels.set(channel, [...(world.channels.get(channel) ?? []), listener]),
+    removeListener: (channel: string, listener: Listener) => world.channels.set(channel, (world.channels.get(channel) ?? []).filter((each) => each !== listener)),
     removeAllListeners: () => undefined,
     send: () => undefined,
     invoke: () => Promise.resolve(),
@@ -19,7 +22,7 @@ describe("the remote screen's preload", () => {
   // candidate 5: Settings in a computer's screen read This Mac).
   it("hands the window's name told before the page listened to its later listener, then each change", async () => {
     await import("./remote");
-    const tell = (viewer: unknown) => world.channels.get(REMOTE_VIEWER_CHANNEL)?.({}, viewer);
+    const tell = (viewer: unknown) => world.channels.get(REMOTE_VIEWER_CHANNEL)?.forEach((listener) => listener({}, viewer));
     tell({ language: "ko", name: "Windows PC" });
 
     const heard: unknown[] = [];
@@ -33,5 +36,28 @@ describe("the remote screen's preload", () => {
       { language: "ko", name: "Windows PC", display: null },
       { language: "en", name: "Office PC", display },
     ]);
+  });
+
+  // The main process tells a new document its tile's keyboard once it is
+  // ready (`BrowserViews.remoteDocumentReady`), which can be before the page
+  // subscribes; a page that missed it would keep the keyboard it started with.
+  it("hands the tile's keyboard told before the page listened to each later listener, and nothing else told earlier", async () => {
+    await import("./remote");
+    const tell = (event: unknown) => world.channels.get(REMOTE_BROWSER_EVENT_CHANNEL)?.forEach((listener) => listener({}, event));
+    tell({ kind: "state", workspace: "w", id: "d" });
+    tell({ kind: "window-focus", focused: true });
+
+    const heard: unknown[] = [];
+    const stop = world.api!.browser.onEvent((event) => heard.push(event));
+    expect(heard).toEqual([{ kind: "window-focus", focused: true }]);
+
+    tell({ kind: "window-focus", focused: false });
+    stop();
+    tell({ kind: "window-focus", focused: true });
+    expect(heard).toEqual([{ kind: "window-focus", focused: true }, { kind: "window-focus", focused: false }]);
+
+    const later: unknown[] = [];
+    world.api!.browser.onEvent((event) => later.push(event));
+    expect(later).toEqual([{ kind: "window-focus", focused: true }]);
   });
 });

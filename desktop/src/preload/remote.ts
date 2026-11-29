@@ -28,6 +28,15 @@ ipcRenderer.on(REMOTE_VIEWER_CHANNEL, (_event: IpcRendererEvent, told: unknown) 
   viewerListener?.(viewer);
 });
 
+// Whether this screen's tile holds the keyboard, the last `window-focus` the
+// main process told: it tells a new document once it is ready, which may be
+// before the page first listens, so a listener that comes later hears it at
+// once (`docs/adr/0063-a-paired-view-is-the-operator.md`).
+let tileKeyboard: object | null = null;
+ipcRenderer.on(REMOTE_BROWSER_EVENT_CHANNEL, (_event: IpcRendererEvent, event: unknown) => {
+  if (typeof event === "object" && event !== null && (event as { kind?: unknown }).kind === "window-focus") tileKeyboard = event;
+});
+
 contextBridge.exposeInMainWorld("hideRemote", {
   bridge: 1,
   socket: {
@@ -111,6 +120,7 @@ contextBridge.exposeInMainWorld("hideRemote", {
         if (typeof event === "object" && event !== null) listener(event);
       };
       ipcRenderer.on(REMOTE_BROWSER_EVENT_CHANNEL, handler);
+      if (tileKeyboard) listener(tileKeyboard);
       return () => {
         ipcRenderer.removeListener(REMOTE_BROWSER_EVENT_CHANNEL, handler);
       };
