@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_live_check.processes import COMMAND_SECONDS, Cancelled, OwnedProcesses, ProcessError, ProcessSafetyError
+from agent_live_check.processes import COMMAND_SECONDS, TREE_WRITE_SECONDS, Cancelled, OwnedProcesses, ProcessError, ProcessSafetyError
 from agent_live_check.timing import Deadline
 
 
@@ -54,6 +54,14 @@ class ObservationDeadlines(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, f"at most {COMMAND_SECONDS} s"):
             owner.run([sys.executable, "-c", "pass"], env=dict(os.environ), seconds=COMMAND_SECONDS + 1)
         self.assertEqual(owner.children, {})
+
+    def test_only_a_tree_writing_command_may_wait_past_the_short_cap_and_never_past_its_own(self):
+        owner = OwnedProcesses()
+        self.addCleanup(owner.close)
+        code, _, _ = owner.run([sys.executable, "-c", "pass"], env=dict(os.environ), seconds=TREE_WRITE_SECONDS, tree_write=True)
+        self.assertEqual(code, 0)
+        with self.assertRaisesRegex(ValueError, f"at most {TREE_WRITE_SECONDS} s"):
+            owner.run([sys.executable, "-c", "pass"], env=dict(os.environ), seconds=TREE_WRITE_SECONDS + 1, tree_write=True)
 
 @unittest.skipIf(sys.platform == "win32", "a Windows run's children end with its job, not a guardian")
 class RunDeadline(unittest.TestCase):

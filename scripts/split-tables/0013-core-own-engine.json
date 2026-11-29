@@ -1,0 +1,49 @@
+{
+  "source": "docs/adr/0013-core-own-engine.md",
+  "folder": "docs/adr/0013-core-own-engine",
+  "pieces": [
+    {
+      "name": "own-engine",
+      "title": "The own engine's topology, saves and lifetime",
+      "code": [
+        "hide-core/src/engine/own/",
+        "hide-node/src/terminal/engine_panes.rs",
+        "hide-node-link/src/holders.rs"
+      ],
+      "sections": [
+        "Decision"
+      ]
+    },
+    {
+      "name": "devices",
+      "title": "Devices on the own engine",
+      "code": [
+        "hide-core/src/runtime/own_devices.rs"
+      ],
+      "sections": [
+        "A device on the core's own engine"
+      ]
+    },
+    {
+      "name": "agents",
+      "title": "Agents on the own engine",
+      "code": [
+        "hide-core/src/engine/own/agents.rs",
+        "hide-core/src/engine/own/restore.rs"
+      ],
+      "sections": [
+        "Agents on the core's own engine"
+      ]
+    },
+    {
+      "name": "session-import",
+      "title": "Importing a session into the core's own engine",
+      "code": [
+        "hide-core/src/engine/own/herdr_session.rs"
+      ],
+      "sections": [
+        "Importing a Herdr session into the core's own engine"
+      ]
+    }
+  ]
+}

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_journey import ci
 from agent_journey.failure import FailureLogs
 from agent_journey.journey import Journey
+from agent_live_check.processes import COMMAND_SECONDS, TREE_WRITE_SECONDS, ProcessError
 from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone, provider_keys
 from agent_journey.local import (ROUTES, agy_home, agy_login_refusal, claude_session_folders, disable_hide_ai,
                                   opencode_key_names, wrapper)
@@ -32,7 +33,9 @@ def git(root, *args):
 
 
 class MeasuredRepository(unittest.TestCase):
-    def test_the_clone_is_the_checkouts_commit_and_the_checkout_gains_nothing(self):
+    def measure(self, checkout_seconds):
+        """Runs measured_clone with an owner that keeps the real owner's caps and takes `checkout_seconds`
+        for the checkout, the clock being the only substituted boundary (git itself runs)."""
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder).resolve()
             checkout, home = base / "checkout", base / "run/probe/daemon-home"
@@ -42,14 +45,31 @@ class MeasuredRepository(unittest.TestCase):
             git(checkout, "commit", "-q", "--allow-empty", "-m", "base")
             commit = git(checkout, "rev-parse", "HEAD")
             before = git(checkout, "for-each-ref")
-            runtime = SimpleNamespace(home=home, env=GIT_ENV, owner=SimpleNamespace(
-                run=lambda argv, env, cwd: subprocess.run(argv, env=env, cwd=cwd, check=True, capture_output=True)))
+
+            def run(argv, env, cwd, tree_write=False):
+                cap = TREE_WRITE_SECONDS if tree_write else COMMAND_SECONDS
+                if "checkout" in argv and checkout_seconds > cap:
+                    raise ProcessError("command_timeout")
+                subprocess.run(argv, env=env, cwd=cwd, check=True, capture_output=True)
+
+            runtime = SimpleNamespace(home=home, env=GIT_ENV, owner=SimpleNamespace(run=run))
             root = measured_clone(runtime, checkout, commit)
             self.assertTrue(root.is_relative_to(home))
             self.assertEqual((git(root, "rev-parse", "--abbrev-ref", "HEAD"), git(root, "rev-parse", "HEAD")), ("main", commit))
             # The run's branches are the clone's; the checkout's refs stay as they were.
             git(root, "branch", "journey/r1-codex")
             self.assertEqual(git(checkout, "for-each-ref"), before)
+
+    def test_the_clone_is_the_checkouts_commit_and_the_checkout_gains_nothing(self):
+        self.measure(checkout_seconds=1)
+
+    def test_a_checkout_slower_than_a_short_command_but_within_the_tree_cap_still_passes(self):
+        # 4779 files took 1.5 s on an idle Mac mini and past 15 s right after its build.
+        self.measure(checkout_seconds=COMMAND_SECONDS + 1)
+
+    def test_a_checkout_past_the_tree_cap_fails_as_a_timeout_and_is_not_skipped(self):
+        with self.assertRaisesRegex(ProcessError, "command_timeout"):
+            self.measure(checkout_seconds=TREE_WRITE_SECONDS + 1)
 
 
 class ProviderKeys(unittest.TestCase):

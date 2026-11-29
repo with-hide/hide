@@ -271,8 +271,14 @@ pub enum Update {
         text: String,
         message: Option<String>,
     },
-    /// A thought or a plan: shown between the reply's words, so the text
-    /// after it is a block of its own.
+    /// A piece of a thought the agent shows (`agent_thought_chunk`): kept
+    /// between the reply's words, so the text after it is a block of its
+    /// own.
+    Thought {
+        text: String,
+    },
+    /// A plan: shown between the reply's words, so the text after it is a
+    /// block of its own.
     Break,
     /// A tool call announced or changed; kept by id for the permission
     /// request that may follow.
@@ -307,7 +313,15 @@ pub fn read_update(params: &Value) -> Update {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
             }),
-        Some("agent_thought_chunk" | "plan") => Update::Break,
+        Some("agent_thought_chunk") => Update::Thought {
+            text: update
+                .pointer("/content/text")
+                .and_then(Value::as_str)
+                .filter(|_| update.pointer("/content/type").and_then(Value::as_str) == Some("text"))
+                .unwrap_or_default()
+                .to_owned(),
+        },
+        Some("plan") => Update::Break,
         Some("tool_call" | "tool_call_update") => update
             .get("toolCallId")
             .and_then(Value::as_str)
@@ -353,7 +367,7 @@ impl ReplyBlocks {
                 self.written = true;
                 Some(piece)
             }
-            Update::Tool { .. } | Update::Break => {
+            Update::Tool { .. } | Update::Thought { .. } | Update::Break => {
                 self.open = None;
                 None
             }
@@ -362,8 +376,9 @@ impl ReplyBlocks {
     }
 }
 
-/// Tool calls a turn keeps for the steps its reply is folded into; past
-/// this the rest are not counted.
+/// Tool calls a turn remembers as its own, so their updates are told as
+/// its; past this the oldest is forgotten, and an update of it no longer
+/// moves the turn.
 pub const MAX_TURN_CALLS: usize = 256;
 
 /// The words a failed turn keeps after its mark; the failure line shows
@@ -397,8 +412,6 @@ fn keep_failure(words: &mut String, text: &str) {
 /// How a turn ended, as its updates told it.
 #[derive(Debug, Default, PartialEq)]
 pub struct Answered {
-    /// The tool calls it made.
-    pub calls: Vec<String>,
     /// The turn met its adapter's failed-turn mark: the text that came after
     /// it, which is the agent's error and not a reply.
     pub failed: Option<String>,
@@ -417,7 +430,8 @@ pub struct Answered {
 pub struct TurnReader {
     tag: Option<u64>,
     from: u64,
-    calls: Vec<String>,
+    /// The running turn's newest calls, at most [`MAX_TURN_CALLS`].
+    calls: std::collections::VecDeque<String>,
     /// The startup text the adapter said it writes on its own (Pi's), until
     /// it arrives: it may land inside the first turn and is not its reply.
     prelude: Option<String>,
@@ -452,6 +466,11 @@ impl TurnReader {
     /// The running turn's tag.
     pub fn running(&self) -> Option<u64> {
         self.tag
+    }
+
+    /// The running turn's tag when the arrival numbered `number` is its.
+    pub fn owner(&self, number: u64) -> Option<u64> {
+        self.tag.filter(|_| number >= self.from)
     }
 
     /// Whether the running turn made the tool call `id`.
@@ -515,8 +534,11 @@ impl TurnReader {
         }
         let piece = self.reply.piece(update);
         if let Update::Tool { id, .. } = update {
-            if self.tag.is_some() && self.calls.len() < MAX_TURN_CALLS && !self.calls.contains(id) {
-                self.calls.push(id.clone());
+            if self.tag.is_some() && !self.calls.contains(id) {
+                if self.calls.len() >= MAX_TURN_CALLS {
+                    self.calls.pop_front();
+                }
+                self.calls.push_back(id.clone());
             }
             return None;
         }
@@ -539,8 +561,8 @@ impl TurnReader {
             }
             None => (!rest.is_empty()).then_some(rest),
         };
+        self.calls.clear();
         Some(Answered {
-            calls: std::mem::take(&mut self.calls),
             failed,
             compaction: self.compaction.take(),
             rest,
@@ -623,10 +645,11 @@ mod tests {
             (5, tool("new")),
         ]);
         assert_eq!(text, ["응답: 델타넷째"]);
+        assert!(turn.made("new") && !turn.made("old"));
+        assert_eq!((turn.owner(2), turn.owner(3)), (None, Some(7)));
         assert_eq!(
             turn.end(7),
             Some(Answered {
-                calls: vec!["new".to_owned()],
                 failed: None,
                 compaction: None,
                 rest: None,
@@ -794,6 +817,10 @@ mod tests {
         assert_eq!(
             read_update(&json!({"update": {"sessionUpdate": "agent_thought_chunk",
                 "content": {"type": "text", "text": "hmm"}}})),
+            Update::Thought { text: "hmm".into() }
+        );
+        assert_eq!(
+            read_update(&json!({"update": {"sessionUpdate": "plan", "entries": []}})),
             Update::Break
         );
     }

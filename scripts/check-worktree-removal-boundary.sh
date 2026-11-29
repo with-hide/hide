@@ -57,7 +57,7 @@ fi
 # gone. A procedure that shows the raw command to run (a line of a fenced
 # block, or the `git worktree remove <path>` form) fails here. Prose may still
 # name the raw command, as the rule itself does.
-procedures=$(git ls-files -- AGENTS.md CONTRIBUTING.md hided/assets/guide.md '.claude/skills/*.md' '.claude/skills/**/*.md')
+procedures=$(git ls-files -- AGENTS.md CONTRIBUTING.md 'docs/contributing/*.md' hided/assets/guide.md '.claude/skills/*.md' '.claude/skills/**/*.md')
 for file in $procedures; do
     found=$(awk '
         /^[[:space:]]*```/ { fenced = !fenced; next }

@@ -19,6 +19,14 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
+/// What Cursor's chat store keeps of a step besides an answer's text: its
+/// kind alone, so its thread holds the requests and the answers.
+const CURSOR_STEP_KIND_ONLY: CapabilityAbsence = CapabilityAbsence {
+    reason: "Cursor's chat store keeps a tool step's and a thought's kind and none of its input, output, image or change.",
+    evidence: "hide-session/tests/fixtures/thread/cursor-2026.10.01/login.json",
+    would_change: "Cursor records a tool step's call and result in its chat store, or a pinned Cursor build writes them elsewhere.",
+};
+
 /// A retired agent is never rung, so it has no screen to declare.
 const RETIRED_SCENES: scene::SceneDeclaration = {
     const GONE: Capability<scene::SceneCase> = Support::Unsupported(RETIRED_CONTEXT_ABSENCE);
@@ -1110,10 +1118,13 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     resume: None,
     conversation: Some(SessionFormat::Cursor),
     titles: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
-    thread: Support::Unsupported(CapabilityAbsence {
-        reason: "Cursor is retired from active support; its records are read for search and Memory only.",
-        evidence: "docs/agent-hooks.md",
-        would_change: "Restore active support with a pinned Cursor transcript sample and a thread converter.",
+    thread: Support::Supported(ThreadReading {
+        format: SessionFormat::Cursor,
+        absent: &[
+            (ThreadPart::Image, CURSOR_STEP_KIND_ONLY),
+            (ThreadPart::FileChange, CURSOR_STEP_KIND_ONLY),
+            (ThreadPart::CommandOutput, CURSOR_STEP_KIND_ONLY),
+        ],
     }),
     composer: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     input: TYPED_ONLY,

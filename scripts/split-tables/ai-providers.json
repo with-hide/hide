@@ -1,0 +1,94 @@
+{
+  "source": "docs/AI_PROVIDERS.md",
+  "folder": "docs/ai-providers",
+  "pieces": [
+    {
+      "name": "boundary",
+      "title": "The Hide AI boundary and the output language",
+      "code": [
+        "hide-ai/src/lib.rs",
+        "hide-ai/src/schema.rs",
+        "hide-core/src/labels/context_label.rs",
+        "hide-core/src/runtime/output_language.rs",
+        "hide-memory/src/engine.rs",
+        "scripts/check-ai-prompt-language.py"
+      ],
+      "sections": [
+        "Ownership split",
+        "The suggestion investigation"
+      ]
+    },
+    {
+      "name": "providers",
+      "title": "Providers and the text-mode CLIs",
+      "code": [
+        "hide-ai/src/registry.rs",
+        "hide-ai/src/program.rs",
+        "hide-ai/src/runner.rs",
+        "hide-ai/src/claude.rs",
+        "hide-ai/src/codex_home.rs",
+        "hide-ai/src/omp.rs",
+        "hide-ai/src/antigravity.rs",
+        "hide-ai/src/text_cli.rs",
+        "hide-ai/tests/it/text_clis.rs"
+      ],
+      "sections": [
+        "Providers",
+        "The text-mode CLIs"
+      ]
+    },
+    {
+      "name": "choice-and-process",
+      "title": "The operator's choice and process ownership",
+      "code": [
+        "hide-ai/src/settings.rs",
+        "hide-ai/src/process.rs",
+        "hide-ai/src/item.rs",
+        "web/src/settings/HideAiTab.tsx",
+        "web/src/hideAi.ts",
+        "hide-core/src/model.rs",
+        "hided/src/demand.rs"
+      ],
+      "sections": [
+        "The operator's choice",
+        "Process ownership and budgets"
+      ]
+    },
+    {
+      "name": "usage",
+      "title": "Usage: declarations, limits, history and Hide AI's own count",
+      "code": [
+        "hide-agent-adapter/src/usage.rs",
+        "hide-core/src/usage.rs",
+        "hide-core/src/usage/limits/",
+        "hide-core/src/usage_ledger/ai_usage.rs",
+        "hide-host/src/usage.rs",
+        "hide-session/tests/it/usage.rs"
+      ],
+      "sections": [
+        "Usage capability declarations",
+        "Usage limits",
+        "Local historical usage readers",
+        "Counting Hide AI's own usage",
+        "Where the tokens go"
+      ]
+    },
+    {
+      "name": "selection-and-gaps",
+      "title": "Selection, fallback, retries, logging and known gaps",
+      "code": [
+        "hide-ai/src/router.rs",
+        "hide-ai/src/usage_limit.rs",
+        "hide-ai/src/log.rs",
+        "hide-ai/src/unproven.rs"
+      ],
+      "sections": [
+        "Selection and fallback",
+        "The usage limit",
+        "Retry policy",
+        "Logging",
+        "Known gaps"
+      ]
+    }
+  ]
+}

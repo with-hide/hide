@@ -171,10 +171,11 @@ it("draws the state strip from the row and a thinking line while the agent works
     // The list's line leads with its word (`Working · Reading holder.log`); the strip says that word once, as its own.
     expect(strip.querySelector("[data-phone-status-line]")!.textContent).toBe("Reading holder.log");
     expect(strip.textContent).toContain("1m");
-    // The thinking line counts from the agent's last word, not the row's older change.
-    expect(container.querySelector('[data-phone-activity="Thinking"]')!.textContent).toBe("Thinking·4s");
+    // The working line, the desktop's, names what the turn does after the agent's last word and counts from that word, not
+    // from the row's older change.
+    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·4s");
     await serve({ type: "agents", groups: [{ group: "done", count: 1, rows: [{ kind: "agent", ...working, group: "done", mark: "done", status_code: "done", changed_at_unix_ms: now }] }], devices: [], interface_language: "en", color_theme: null });
-    expect(container.querySelector("[data-phone-activity]")).toBeNull();
+    expect(container.querySelector("[data-working-line]")).toBeNull();
     expect(container.querySelector("[data-phone-status-strip]")!.getAttribute("data-phone-status-strip")).toBe("Done");
   } finally {
     await unmount();
@@ -194,11 +195,11 @@ it("keeps a reader at the bottom down at the thinking line when the agent starts
     ] });
     const log = container.querySelector<HTMLElement>("[data-phone-conversation]")!;
     expect(log.scrollTop).toBe(400);
-    expect(container.querySelector("[data-phone-activity]")).toBeNull();
+    expect(container.querySelector("[data-working-line]")).toBeNull();
     // The line adds height; the frame carries no message.
     height.mockReturnValue(460);
     await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...idle, group: "working", mark: "going", status_code: "working", changed_at_unix_ms: now }] }], devices: [], interface_language: "en", color_theme: null });
-    expect(container.querySelector("[data-phone-activity]")).not.toBeNull();
+    expect(container.querySelector("[data-working-line]")).not.toBeNull();
     expect(log.scrollTop).toBe(460);
   } finally {
     height.mockRestore();

@@ -1,0 +1,192 @@
+// Desk's own conversation as rows (mockup v3 section 8): each reply's words cut where its calls, thoughts and items
+// came, and fed to the one row rule a session's conversation is drawn by (`conversationTurns`, `conversationRows`), so
+// Desk's words are led by ●, the calls between them fold into gray lines that open in place, and the call running now
+// stands under the owl. Desk's own items (the operator's words, cards, notices, marker lines) keep their place: one
+// that came while a turn ran stands where it came in that turn, the rest where the record holds them.
+
+import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
+import { chipMention, handedSession, letterKindOf, threadLines, type AcpSessionUpdate } from "../../desk";
+import type { DeskCompaction } from "../../snapshot";
+import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
+
+/** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
+export type DeskTurnSource = {
+  /** Names its lines and rows: `r<id>` for a kept reply, `live` for the one being written. */
+  key: string;
+  text: string;
+  lines: readonly DeskTurnLine[];
+  /** Lines a cap dropped from its front. */
+  cut: number;
+  /** How long the agent thought before its first words. */
+  thoughtMs: number | null;
+  mentions: readonly DeskMention[];
+  missions: readonly DeskMissionMention[];
+  live: boolean;
+  stopped: boolean;
+  compaction: DeskCompaction | null;
+};
+
+/** What a segment's rows need beyond the rule's: the turn they come from and the items its part and letter rows stand for. */
+export type DeskSegment = {
+  source: DeskTurnSource;
+  rows: ConversationRow[];
+  /** The turn's first gray line, which says how long it thought and how many lines were cut. */
+  firstRun: string | null;
+  /** The turn's last piece of words, under which a stop or a compaction is said. */
+  lastWords: string | null;
+};
+
+export type DeskRow =
+  /** One of Desk's own items, drawn as Desk draws it. */
+  | { key: string; kind: "item"; item: DeskItem; index: number }
+  /** A run of a turn's words, calls and the sessions and letters it came with, drawn by the row rule. */
+  | { key: string; kind: "segment"; segment: DeskSegment }
+  /** A turn with no words, its stop, compaction or finished command said alone. */
+  | { key: string; kind: "end"; source: DeskTurnSource }
+  /** A turn whose lines a cap took all of: its gray line says so with nothing to open. */
+  | { key: string; kind: "cut"; source: DeskTurnSource };
+
+/** The item a part or a letter row stands for, by the line (a session Desk started) or the letter's peer (one it sent). */
+export type DeskRowItems = WeakMap<object, DeskItem>;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+const replyChips = new WeakMap<object, DeskMention[]>();
+
+/** A reply's sessions as mentions, one array per reply value, so its chips are drawn once whatever moves around it. */
+function replyMentions(item: Extract<DeskItem, { kind: "reply" }>): DeskMention[] {
+  let mentions = replyChips.get(item);
+  if (!mentions) {
+    mentions = item.mentions.map(chipMention);
+    replyChips.set(item, mentions);
+  }
+  return mentions;
+}
+
+/** The item ids a turn's lines place among its words: drawn there, never again at their own place. */
+function placedIds(sources: readonly DeskTurnSource[]): Set<number> {
+  const ids = new Set<number>();
+  for (const source of sources) for (const line of source.lines) if (line.kind === "item") ids.add(line.id);
+  return ids;
+}
+
+/**
+ * A turn's words and lines as lines of the rule, cut into segments wherever one of Desk's own items that the rule does
+ * not draw (an approval card, a notice) came: words between two `at`s are one piece, a call is its thread line, a
+ * session Desk started a part, a letter it sent a letter.
+ */
+function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>, items: DeskRowItems): (ThreadLine[] | DeskItem)[] {
+  const bytes = encoder.encode(source.text);
+  const pieces: (ThreadLine[] | DeskItem)[] = [];
+  let segment: ThreadLine[] = [];
+  let at = 0;
+  const words = (until: number) => {
+    const end = Math.min(Math.max(until, at), bytes.length);
+    const text = decoder.decode(bytes.subarray(at, end)).trim();
+    if (text) segment.push({ kind: "agent", id: `${source.key}~w${at}`, message: null, text, atMs: null } satisfies AgentLine);
+    at = end;
+  };
+  source.lines.forEach((line, index) => {
+    words(line.at);
+    switch (line.kind) {
+      case "tool": {
+        const [read] = threadLines([line.call as unknown as AcpSessionUpdate]);
+        if (!read) return;
+        // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
+        const id = `${source.key}~${read.id}`;
+        segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" ? { ...read, id, at: id } : { ...read, id });
+        return;
+      }
+      case "thought":
+        segment.push({ kind: "thought", id: `${source.key}~t${index}`, message: null, text: line.text });
+        return;
+      case "item": {
+        const item = byId.get(line.id);
+        if (!item) return;
+        const id = `${source.key}~i${item.id}`;
+        if (item.kind === "job") {
+          const session: DeskSessionRef = { name: item.job_id, mark: null, agent_kind: null };
+          const part: ThreadLine = { kind: "hide", id, at: id, part: { kind: "spawn", session, target: item.job_id }, command: null };
+          items.set(part, item);
+          segment.push(part);
+          return;
+        }
+        if (item.kind === "handed") {
+          const peer = handedSession(item);
+          items.set(peer, item);
+          segment.push({ kind: "hide", id, at: id, part: { kind: "letter", peer, body: item.body || item.line, letterKind: letterKindOf(item.letter_kind), target: id }, command: null });
+          return;
+        }
+        if (segment.length) pieces.push(segment);
+        segment = [];
+        pieces.push(item);
+        return;
+      }
+    }
+  });
+  words(bytes.length);
+  if (segment.length) pieces.push(segment);
+  return pieces;
+}
+
+/**
+ * Desk's conversation as rows: each item at its place, each reply as its turn's segments with the items that came in
+ * it, and the turn being written last, its last segment carrying the working foot while `working`. `open` holds the runs
+ * and letters the operator unfolded.
+ */
+export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null, { open, working }: { open: ReadonlySet<string>; working: boolean }): { rows: DeskRow[]; items: DeskRowItems } {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const sources = new Map<number, DeskTurnSource>();
+  items.forEach((item, index) => {
+    if (item.kind !== "reply") return;
+    const next = items[index + 1];
+    // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
+    const failed = next?.kind === "notice" && next.notice === "turn_failed";
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed, compaction: item.compaction ?? null });
+  });
+  const placed = placedIds([...sources.values(), ...(live ? [live] : [])]);
+  const partItems: DeskRowItems = new WeakMap();
+  const rows: DeskRow[] = [];
+  const turn = (source: DeskTurnSource, foot: boolean) => {
+    const pieces = turnPieces(source, byId, partItems);
+    if (foot && !Array.isArray(pieces.at(-1))) pieces.push([]);
+    const start = rows.length;
+    let firstRun: string | null = null;
+    let lastWords: string | null = null;
+    const segments: DeskSegment[] = [];
+    pieces.forEach((piece, at) => {
+      if (!Array.isArray(piece)) {
+        rows.push({ key: `${source.key}~item${piece.id}`, kind: "item", item: piece, index: items.indexOf(piece) });
+        return;
+      }
+      const last = at === pieces.length - 1;
+      const segmentRows = conversationRows(conversationTurns(piece), { working: foot && last, open, handed: false, foot: foot && last });
+      for (const row of segmentRows) {
+        if (row.kind === "run" && firstRun === null) firstRun = row.key;
+        if (row.kind === "text") lastWords = row.key;
+      }
+      const segment: DeskSegment = { source, rows: segmentRows, firstRun: null, lastWords: null };
+      segments.push(segment);
+      rows.push({ key: `${source.key}~s${at}`, kind: "segment", segment });
+    });
+    for (const segment of segments) {
+      segment.firstRun = firstRun;
+      segment.lastWords = lastWords;
+    }
+    if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
+    if (lastWords === null && !source.live && (source.stopped || source.compaction || source.lines.length === 0)) rows.push({ key: `${source.key}~end`, kind: "end", source });
+    return start;
+  };
+  items.forEach((item, index) => {
+    if (placed.has(item.id)) return;
+    if (item.kind === "reply") {
+      // A reply's first row keeps the reply's id as its key, which a kept scroll place names it by.
+      const start = turn(sources.get(item.id)!, false);
+      if (rows[start]) rows[start] = { ...rows[start], key: String(item.id) };
+    }
+    else rows.push({ key: String(item.id), kind: "item", item, index });
+  });
+  if (live) turn(live, working);
+  return { rows, items: partItems };
+}

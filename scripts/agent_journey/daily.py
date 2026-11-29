@@ -40,6 +40,7 @@ import threading
 import time
 
 from agent_live_check.processes import Limits, OwnedProcesses, ProcessError
+from agent_live_check.protection import private_directory, write_private
 
 from . import account
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
@@ -160,6 +161,13 @@ class Tail:
 
     def text(self):
         return bytes(self.data).decode("utf-8", errors="replace")
+
+
+def keep_failed_output(folder, tail):
+    """What a failed journey printed, kept beside its report in the run's own private folder and never in the
+    log, which names exits only: a refusal before the report folder exists leaves nothing else to read."""
+    private_directory(folder)
+    write_private(folder / "journey-output.txt", bytes(tail.data))
 
 
 def log(stream, message):
@@ -488,12 +496,15 @@ def run(settings):
         signal.signal(signal.SIGTERM, stop)
         request = root / "request.json"
         run_dir = runs_folder() / f"daily-{stamp}"
+        # The journey refuses a report folder that already exists, and a request makes the run folder
+        # below (to keep the request in it), so the journey gets a folder of its own inside it.
+        journey_dir = run_dir / "journey"
         asked = {}
         if request.exists() or request.is_symlink():
             require_removable(request)
             asked = json.loads(request.read_text())
             require_removable(run_dir)
-            run_dir.mkdir(parents=True, exist_ok=True)
+            private_directory(run_dir)
             replace(request, run_dir / "request.json")
         target = asked.get("commit")
         record = {"format": 1, "started": started.isoformat(timespec="seconds"), "if_stale": STALE,
@@ -520,11 +531,13 @@ def run(settings):
                 if answering:
                     # The journey's output is its screens' words: its report folder
                     # keeps what it found, the log only its exit.
-                    record["exit"], _ = step(owner, "journey", [
-                        sys.executable, "-X", "utf8", "scripts/agent-journey-check.py", "--run-dir", str(run_dir),
+                    record["exit"], output = step(owner, "journey", [
+                        sys.executable, "-X", "utf8", "scripts/agent-journey-check.py", "--run-dir", str(journey_dir),
                         "--controller-provider", str(controller_provider()), "--agents", ",".join(answering)],
                         stream, env, JOURNEY_SECONDS)
-                    report = run_dir / "report.json"
+                    if record["exit"]:
+                        keep_failed_output(run_dir, output)
+                    report = journey_dir / "report.json"
                     if not report.is_file():
                         raise Stage("journey left no report")
                     measured = {entry["id"]: entry for entry in summarize(json.loads(report.read_text()))}

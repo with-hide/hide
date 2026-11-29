@@ -217,6 +217,7 @@ impl Runtime {
                     project: self.desk_pane_project(&observed.actor.pane_id),
                     letter_kind: kind.clone(),
                     line: first_line(body),
+                    body: crate::desk::cut_text(body, crate::desk::MAX_LETTER_BYTES),
                     letter_id: None,
                     read: false,
                     agent_kind: Some(observed.actor.kind.clone()),
@@ -295,8 +296,6 @@ impl Runtime {
             if queued {
                 *result = Ok(queued_answer(&intent, 1));
             }
-        } else if let Some(turn) = self.desk.turn.as_mut() {
-            turn.steps.count(hide_desk::permission::Step::Start);
         }
         self.desk_line(crate::model::DeskItem::Job {
             id: 0,
@@ -345,6 +344,7 @@ impl Runtime {
             _ => return false,
         }
         self.desk.stored.conversation.push(line);
+        self.desk_mark_item(id);
         self.save_desk();
         self.compose_desk();
         true
@@ -642,7 +642,7 @@ fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
 pub(super) struct CardIndex<'a> {
     /// Registration ids the session archive holds.
     archived: HashSet<&'a str>,
-    rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
+    pub(super) rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
     /// Devices whose link is connected.
     connected: HashSet<&'a str>,
     plans: HashMap<&'a str, &'a crate::plans::PlanView>,
@@ -656,7 +656,7 @@ pub(super) struct CardIndex<'a> {
 }
 
 impl Runtime {
-    fn desk_card_index(&self) -> CardIndex<'_> {
+    pub(super) fn desk_card_index(&self) -> CardIndex<'_> {
         let mut missions: HashMap<&str, Vec<_>> = HashMap::new();
         for mission in &self.snapshot.missions.items {
             missions
@@ -1163,7 +1163,7 @@ impl Runtime {
 
     /// A card of a session Desk did not start, from its sidebar row: its
     /// project and checkout are where its pane is, its id its pane's.
-    fn desk_row_card(
+    pub(super) fn desk_row_card(
         &self,
         row: &SidebarAgentSnapshot,
         index: &CardIndex<'_>,
@@ -2495,6 +2495,7 @@ mod tests {
             project: None,
             letter_kind: "request".into(),
             line: first_line("check it\nmore"),
+            body: String::new(),
             letter_id: Some(letter.id.clone()),
             read: false,
             agent_kind: None,
@@ -2542,6 +2543,7 @@ mod tests {
             project: None,
             letter_kind: "request".into(),
             line: "check it".into(),
+            body: String::new(),
             letter_id: None,
             read: false,
             agent_kind: Some("claude".into()),
@@ -2555,7 +2557,9 @@ mod tests {
             at_ms: 0,
             state: crate::model::DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
                 name: "fixer".into(),
@@ -2632,7 +2636,9 @@ mod tests {
             at_ms: 0,
             state: crate::model::DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
             compaction: None,
@@ -2918,10 +2924,13 @@ mod tests {
         assert_eq!(told.load(Ordering::SeqCst), 1);
     }
 
+    /// Mockup v3 section 8: a session Desk started, or a start that was
+    /// refused, stands in its turn where it came among the turn's calls and
+    /// words, so the screen draws it there and not above the turn.
     #[test]
-    fn a_turn_tells_the_sessions_it_started_and_not_a_start_that_was_refused() {
+    fn a_turn_s_reply_keeps_where_each_session_it_started_came() {
         use super::super::{DeskEvent, Order, Report, TurnOutcome};
-        use hide_desk::permission::Step;
+        use crate::model::DeskTurnLine;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::super::tests::runtime(root.path());
         for (kind, payload) in [
@@ -2936,37 +2945,56 @@ mod tests {
                 _ => None,
             })
             .expect("a Send order");
-        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
-        runtime.desk_spawn_answered(
-            spawn_command("b", None),
-            &mut Err("parent_unavailable".into()),
+        let call = crate::desk::kept_call(
+            &json!({"toolCallId": "t1", "title": "Bash", "kind": "execute", "status": "completed",
+                "rawInput": {"command": "hide agent spawn --intent a"}}),
+            1,
         );
+        runtime.desk_report(Report::Call {
+            tag,
+            call: call.clone(),
+        });
+        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
         runtime.desk_report(Report::Text {
             tag,
             text: "one started".into(),
         });
-        runtime.desk_report(Report::Steps {
-            tag,
-            steps: vec![Step::Start, Step::Start, Step::Sessions],
-        });
+        runtime.desk_spawn_answered(
+            spawn_command("b", None),
+            &mut Err("parent_unavailable".into()),
+        );
         runtime.desk_report(Report::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });
 
-        let steps = runtime
-            .desk
-            .stored
-            .conversation
-            .items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                DeskItem::Reply { steps, .. } => Some(*steps),
-                _ => None,
-            })
-            .expect("the turn's reply");
-        assert_eq!((steps.starts, steps.sessions), (1, 1));
+        let items = &runtime.desk.stored.conversation.items;
+        let card = |intent: &str| {
+            items
+                .iter()
+                .find_map(|item| match item {
+                    DeskItem::Job { id, job_id } if job_id == intent => Some(*id),
+                    _ => None,
+                })
+                .expect("its card")
+        };
+        let Some(DeskItem::Reply { lines, .. }) = items.last() else {
+            panic!("the turn's reply comes last");
+        };
+        assert_eq!(
+            lines,
+            &[
+                DeskTurnLine::Tool { at: 0, call },
+                DeskTurnLine::Item {
+                    at: 0,
+                    id: card("intent-a")
+                },
+                DeskTurnLine::Item {
+                    at: "one started".len(),
+                    id: card("intent-b")
+                },
+            ]
+        );
     }
 
     #[test]
@@ -3098,6 +3126,7 @@ mod tests {
             project: Some("herdr-ide".into()),
             letter_kind: "request".into(),
             line: "check the dark capture".into(),
+            body: String::new(),
             letter_id: None,
             read: false,
             agent_kind: None,

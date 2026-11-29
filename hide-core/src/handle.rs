@@ -1888,6 +1888,25 @@ impl Core {
     /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
     /// alone. `None` while no agent row shows there. One short read under
     /// the lock.
+    /// Where each session a page of a thread names runs now, as the
+    /// desktop's thread page places them (`ThreadPage::sessions`): a
+    /// letter's addressee, a spawn's new agent and a letter's sender, for
+    /// the phone's conversation. Only the ledger's handle is taken under the
+    /// lock; the names are found in it after the lock is let go.
+    pub fn thread_sessions(
+        &self,
+        updates: &[serde_json::Value],
+        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
+        if !check_owner_thread(self, "thread_sessions") {
+            return std::collections::BTreeMap::new();
+        }
+        let (ledger, node) = lock_recover(&self.runtime).thread_places();
+        ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
+            crate::runtime::page_sessions(updates, parts, &ledger, &node)
+        })
+    }
+
     pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
         if !check_owner_thread(self, "pane_account") {
             return None;
