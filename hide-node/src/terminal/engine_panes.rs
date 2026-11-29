@@ -121,7 +121,7 @@ impl LocalPanes {
             },
         );
         panes.install = hide_host::kit::running_install();
-        // A pane starts on the account's search (`programs::pane_path`); its
+        // A pane starts on the account's search (`programs::account_path`); its
         // first read starts now, so the first pane seldom waits for the
         // login shell.
         hide_platform::programs::warm_account_path();
@@ -191,15 +191,15 @@ impl LocalPanes {
             .collect();
         // The pane finds by name what the spawn's probe found, not what this
         // process's own `PATH` reaches, which a login item or an SSH command
-        // gives the system's folders alone (#3000).
-        let runs_account_shell =
-            start.program.is_none() && matches!(self.shell, PaneShell::Account { .. });
+        // gives the system's folders alone (#3000). A login shell's launch
+        // names the `PATH` it rebuilds the search's answer from
+        // (`hide_host::shell_integration`), and that one is kept.
         set_pane_path(
             &mut env,
             self.install
                 .as_ref()
                 .and_then(|install| install.path_first.as_deref()),
-            hide_platform::programs::pane_path(runs_account_shell),
+            hide_platform::programs::account_path,
         )?;
         Ok(StartRequest {
             pane: start.pane.clone(),
@@ -242,8 +242,8 @@ impl LocalPanes {
 }
 
 /// Sets the pane's `PATH` in `env`: the last one `env` names, in any case of
-/// the name as Windows reads it, else `base`, the one the pane starts from
-/// (`hide_platform::programs::pane_path`), with `folder`, the
+/// the name as Windows reads it, else the one `base` answers, asked only
+/// then (`hide_platform::programs::account_path`), with `folder`, the
 /// installation's, first. The folder appears once, so a pane
 /// started from a shell of the same installation, whose `PATH` already holds
 /// it, does not grow. A folder `PATH` cannot hold is refused; with neither
@@ -251,7 +251,7 @@ impl LocalPanes {
 fn set_pane_path(
     env: &mut Vec<(OsString, OsString)>,
     folder: Option<&Path>,
-    base: Option<OsString>,
+    base: impl FnOnce() -> Option<OsString>,
 ) -> Result<(), HolderError> {
     let is_path = |name: &OsString| {
         name.to_str()
@@ -262,7 +262,7 @@ fn set_pane_path(
         .rev()
         .find(|(name, _)| is_path(name))
         .map(|(_, value)| value.clone())
-        .or(base);
+        .or_else(base);
     if folder.is_none() && named.is_none() {
         return Ok(());
     }
@@ -836,7 +836,7 @@ mod tests {
             (OsString::from("Path"), joined(&[&first, &second])),
             (OsString::from("HOME"), OsString::from("home")),
         ];
-        set_pane_path(&mut env, Some(&folder), Some(joined(&[&second]))).unwrap();
+        set_pane_path(&mut env, Some(&folder), || Some(joined(&[&second]))).unwrap();
         assert_eq!(
             env,
             [
@@ -846,16 +846,16 @@ mod tests {
         );
 
         let mut env = Vec::new();
-        set_pane_path(&mut env, Some(&folder), Some(joined(&[&second]))).unwrap();
+        set_pane_path(&mut env, Some(&folder), || Some(joined(&[&second]))).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&folder, &second]))]);
 
         let mut env = Vec::new();
-        set_pane_path(&mut env, Some(&folder), None).unwrap();
+        set_pane_path(&mut env, Some(&folder), || None).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&folder]))]);
 
         // A pane started inside one of this installation's panes.
         let mut env = vec![(OsString::from("PATH"), joined(&[&first, &folder, &second]))];
-        set_pane_path(&mut env, Some(&folder), None).unwrap();
+        set_pane_path(&mut env, Some(&folder), || None).unwrap();
         assert_eq!(
             env,
             [(OsString::from("PATH"), joined(&[&folder, &first, &second]))]
@@ -872,15 +872,15 @@ mod tests {
         let joined = |folders: &[&PathBuf]| std::env::join_paths(folders).unwrap();
 
         let mut env = Vec::new();
-        set_pane_path(&mut env, None, Some(joined(&[&first, &second]))).unwrap();
+        set_pane_path(&mut env, None, || Some(joined(&[&first, &second]))).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&first, &second]))]);
 
         let mut env = vec![(OsString::from("PATH"), joined(&[&second]))];
-        set_pane_path(&mut env, None, Some(joined(&[&first]))).unwrap();
+        set_pane_path(&mut env, None, || Some(joined(&[&first]))).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&second]))]);
 
         let mut env = Vec::new();
-        set_pane_path(&mut env, None, None).unwrap();
+        set_pane_path(&mut env, None, || None).unwrap();
         assert!(env.is_empty());
     }
 }

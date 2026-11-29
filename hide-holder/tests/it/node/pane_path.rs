@@ -23,15 +23,18 @@
 //! Ubuntu's does for `~/.local/bin`). Each row asserts the probe finds the
 //! programs that row's environment lets it find, and the pane runs each.
 //! The rows' panes run a plain `/bin/sh`, not a login shell, except the
-//! launchd row's, which runs the account's own shell through Hide's shell
-//! integration as a pane Hide opens does: a login shell on macOS, which
-//! rebuilds its `PATH` from the login files itself.
+//! launchd rows', which run the account's own shell through Hide's shell
+//! integration as a terminal pane and an agent's pane Hide opens do: a login
+//! shell on macOS, which rebuilds its `PATH` from the login files itself.
 
 use super::*;
 
 /// The variables the `pane_path` role reads besides the node's own: the
 /// programs it asks for, and whether its pane runs the account's shell
-/// (`account`) rather than `/bin/sh`.
+/// rather than `/bin/sh`: as a terminal pane does (`account`, the node's own
+/// shell launch) or as an agent's pane does (`account-agent`: the shell
+/// launch the node answers, as the program and the variables the core
+/// starts the pane with).
 const PROGRAMS: &str = "HIDE_HOLDER_TEST_PATH_PROGRAMS";
 const PANE_SHELL: &str = "HIDE_HOLDER_TEST_PATH_SHELL";
 
@@ -119,17 +122,11 @@ fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)])
         command.env(crate::support::CONPTY_VARIABLE, conpty);
     }
     let mut child = Spawned(command.spawn().unwrap());
-    let started = Instant::now();
-    while child.0.try_wait().unwrap().is_none() {
-        assert!(
-            started.elapsed() < HANG_LIMIT,
-            "the row's node did not answer in {HANG_LIMIT:?}:\n{}",
-            std::fs::read_to_string(node_log(folder)).unwrap_or_default()
-        );
-        #[allow(clippy::disallowed_methods)]
-        // the node is a process of its own; its end is not an event here
-        thread::sleep(Duration::from_millis(50));
-    }
+    let log = LogOnFailure(folder);
+    wait_until("the row's node to end", || {
+        child.0.try_wait().unwrap().is_some()
+    });
+    drop(log);
     assert!(
         child.0.wait().unwrap().success(),
         "the row's node failed:\n{}",
@@ -150,7 +147,27 @@ fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)])
             }
         })
         .collect();
-    Row { start_took, found }
+    let row = Row { start_took, found };
+    assert!(
+        row.start_took < HANG_LIMIT,
+        "the pane's start waited {:?}",
+        row.start_took
+    );
+    row
+}
+
+/// Prints a row's node log when the row fails before the node answers.
+struct LogOnFailure<'a>(&'a Folder);
+
+impl Drop for LogOnFailure<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            eprintln!(
+                "the row's node log:\n{}",
+                std::fs::read_to_string(node_log(self.0)).unwrap_or_default()
+            );
+        }
+    }
 }
 
 /// What a row's node answered: how long its pane's start took, and per
@@ -187,8 +204,9 @@ pub fn pane_path_role() {
     drop(owner);
     let service = Arc::new(service);
     let holders = Arc::new(holders);
-    let pane_shell = match std::env::var(PANE_SHELL).as_deref() {
-        Ok("account") => PaneShell::Account {
+    let form = std::env::var(PANE_SHELL).unwrap_or_default();
+    let pane_shell = match form.as_str() {
+        "account" | "account-agent" => PaneShell::Account {
             home: home.clone(),
             user: hide_host::shell_integration::UserShell::of_process(),
         },
@@ -202,6 +220,17 @@ pub fn pane_path_role() {
     .own(Duration::from_secs(5))
     .unwrap();
     let pane = "w1:p1";
+    // An agent's pane: the core starts it with the node's shell launch as
+    // its program and the launch's variables as its own
+    // (`hide-core`'s `checkout_owner::open::replace_tab`).
+    let (program, env) = if form == "account-agent" {
+        let launch = engine
+            .shell_launch()
+            .expect("the account's shell has Hide's integration");
+        (Some(launch.command), launch.env.into_iter().collect())
+    } else {
+        (None, Vec::new())
+    };
     // The pane starts before anything else in this process asks the login
     // shell, so its start is the one that waits for it.
     let starting = Instant::now();
@@ -209,9 +238,9 @@ pub fn pane_path_role() {
         &*engine,
         &HolderStart {
             pane: pane.to_owned(),
-            program: None,
+            program,
             cwd: hide_platform::path::to_wire(&home).unwrap(),
-            env: Vec::new(),
+            env,
             rows: SIZE.rows,
             cols: SIZE.cols,
             notice: None,
@@ -315,20 +344,19 @@ fn a_pane_of_a_core_systemd_started_runs_what_the_probe_found() {
 
 /// A core a launchd agent starts: the item gives `HOME`, and launchd its
 /// default `PATH` (launchd.plist(5)). Its pane runs the account's shell
-/// (bash) through Hide's shell integration, as a pane Hide opens does: on
-/// macOS a login shell, which rebuilds its `PATH` from the login files, where
-/// a guarded block (`pnpm setup` writes one) puts its folder first only when
-/// it is not on the `PATH` yet. That folder holds a `cal`, which macOS also
-/// ships in `/usr/bin`: the probe finds the guarded copy, and so must the
-/// pane, which it would not if it started from the probe's answer, since
-/// `path_helper` then puts the system's folders first and the guard keeps
-/// its folder behind them. A program only in an install folder no startup
-/// file names is not found by a macOS login-shell pane
+/// (bash) through Hide's shell integration, in `form`, a terminal's or an
+/// agent's: on macOS a login shell, which rebuilds its `PATH` from the login
+/// files, where a guarded block (`pnpm setup` writes one) puts its folder
+/// first only when it is not on the `PATH` yet. That folder holds a `cal`,
+/// which macOS also ships in `/usr/bin`: the probe finds the guarded copy,
+/// and so must the pane, which it would not if it started from the probe's
+/// answer, since `path_helper` then puts the system's folders first and the
+/// guard keeps its folder behind them. A program only in an install folder
+/// no startup file names is not found by a macOS login-shell pane
 /// (`docs/install/systems.md`), so this row asks the pane for it only where
 /// the pane's shell is not a login shell.
 #[cfg(unix)]
-#[test]
-fn a_pane_of_a_core_launchd_started_runs_what_the_probe_found_in_the_account_shell() {
+fn launchd_row(form: &str) {
     use std::io::Write;
     let folder = Folder::new();
     let mut programs = account(&folder);
@@ -347,7 +375,7 @@ fn a_pane_of_a_core_launchd_started_runs_what_the_probe_found_in_the_account_she
     let mut row = unix_row(&folder, "/usr/bin:/bin:/usr/sbin:/sbin");
     row.retain(|(name, _)| *name != "SHELL");
     row.push(("SHELL", "/bin/bash".into()));
-    row.push((PANE_SHELL, "account".into()));
+    row.push((PANE_SHELL, form.into()));
     let found = run_row(&folder, &programs, &row).found;
     let expected: Vec<&str> = programs
         .iter()
@@ -356,7 +384,22 @@ fn a_pane_of_a_core_launchd_started_runs_what_the_probe_found_in_the_account_she
             !(hide_platform::host::TERMINAL_SHELL_IS_LOGIN && *name == IN_INSTALL_FOLDER)
         })
         .collect();
-    assert_found("launchd, the account's shell", &found, &expected);
+    assert_found(&format!("launchd, {form}"), &found, &expected);
+}
+
+/// A terminal pane of a core launchd started: [`launchd_row`].
+#[cfg(unix)]
+#[test]
+fn a_pane_of_a_core_launchd_started_runs_what_the_probe_found_in_the_account_shell() {
+    launchd_row("account");
+}
+
+/// An agent's pane of a core launchd started, which the core starts with the
+/// node's shell launch as its program: [`launchd_row`].
+#[cfg(unix)]
+#[test]
+fn an_agent_pane_of_a_core_launchd_started_runs_what_the_probe_found() {
+    launchd_row("account-agent");
 }
 
 /// A device's node an SSH command starts: sshd gives the account's

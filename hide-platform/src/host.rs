@@ -151,9 +151,9 @@ pub fn herdr_config_dir_from(variables: Variables) -> io::Result<PathBuf> {
 /// build its `PATH` (Terminal.app's convention); on Linux a terminal inherits
 /// a session a login already set up and starts an ordinary shell; Windows
 /// has no login shell. A pane's shell starts as such a terminal's does
-/// (`hide-host`'s shell integration), and a pane whose shell rebuilds its
-/// `PATH` starts from what the login shell is asked with
-/// ([`crate::programs::pane_path`]).
+/// (`hide-host`'s shell integration), and a login shell's launch names the
+/// `PATH` it rebuilds its own from: what the account search asks the login
+/// shell with ([`crate::programs::account_path`]).
 pub const TERMINAL_SHELL_IS_LOGIN: bool = cfg!(target_os = "macos");
 
 /// The search path this process finds programs on (`PATH`), as whoever
