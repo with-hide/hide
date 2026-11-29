@@ -652,7 +652,10 @@ mod tests {
         let mut claude = listed(pane, &start.name, Some("other"));
         claude.agent = Some("claude".into());
 
-        assert!(!other(std::slice::from_ref(&resting), true), "its agent at rest");
+        assert!(
+            !other(std::slice::from_ref(&resting), true),
+            "its agent at rest"
+        );
         assert!(
             !other(&[resting], false),
             "an agent with no session is no conversation"
