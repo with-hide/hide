@@ -1562,12 +1562,6 @@ async fn screen_loop(
                             Ok(ClientAction::ScreenAsk(event)) => {
                                 screen_asks.ask(&state, device_frames_tx.clone(), |asks| asks.add(event), screen_ask);
                             }
-                            // Only a view is answered this way, and every view holds a seat.
-                            Ok(ClientAction::ViewKeyboard(keyboard)) => {
-                                if let Some(seat) = &seat {
-                                    seat.hold_keyboard(keyboard);
-                                }
-                            }
                             Ok(ClientAction::FileIndexAll(event)) => {
                                 file_search.ask(&state, device_frames_tx.clone(), |waiting| { *waiting = Some(event); Ok(()) }, file_index_all);
                             }
@@ -2931,10 +2925,6 @@ enum ClientAction {
     /// An agent's ask read (`pane_ask`) or answered (`pane_choice`) from a
     /// window as a phone does (`mobile::screen_ask`), off the socket loop.
     ScreenAsk(Value),
-    /// Another machine's view holds the keyboard, drawing that screen, or
-    /// lets go of it with none: kept on the view's seat
-    /// (`remote_screen::Seat::hold_keyboard`).
-    ViewKeyboard(Option<crate::demand::FocusScreen>),
     Replies(Vec<Message>),
 }
 
@@ -3155,12 +3145,9 @@ fn handle_client_text(
         }
         // A window that has the keyboard, and the screen it draws: the
         // Workspace or Desk's desk (a window that names none draws the
-        // Workspace); the core hears the screen of this machine's window that
-        // took the keyboard last, and a window that leaves without saying so
-        // lets go of its focus with its connection. Another machine's view
-        // holds its keyboard on its seat, which the core hears as that
-        // view's and which ends with it (`remote_screen`), never as this
-        // machine's windows'.
+        // Workspace); the core hears the screen of the window that took the
+        // keyboard last, and a window that leaves without saying so lets go
+        // of its focus with its connection.
         Some("window_focus") => {
             let payload = event.get("payload");
             let Some(focused) = payload
@@ -3176,9 +3163,6 @@ fn handle_client_text(
                     .and_then(crate::demand::FocusScreen::parse)
                     .ok_or_else(|| "window_focus.screen must be workspace or desk".to_owned())?,
             };
-            if client == Client::Remote {
-                return Ok(ClientAction::ViewKeyboard(focused.then_some(screen)));
-            }
             state
                 .window_focus_demand
                 .set(connection, focused.then_some(screen), |now| {

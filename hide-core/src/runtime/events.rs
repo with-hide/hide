@@ -127,18 +127,16 @@ pub(super) struct RequestViewPayload {
     pub(super) observing: bool,
 }
 
-/// Whether a window of this machine holds the keyboard, and the screen it
-/// draws, as the daemon sums every window's report (the window that took the
-/// keyboard last); sent only when that changes (PRD unseen-agent-views D-07;
-/// 한눈에 for Desk's desk). A report that names no screen is the
-/// Workspace's. A paired machine's view says its own keyboard with the views
-/// (`RemoteViewsPayload`), never here.
+/// Whether a window holds the keyboard, and the screen it draws, as the
+/// daemon sums every window's report (the window that took the keyboard
+/// last); sent only when that changes (PRD unseen-agent-views D-07; 한눈에
+/// for Desk's desk). A report that names no screen is the Workspace's.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WindowFocusPayload {
     pub(super) focused: bool,
     #[serde(default)]
-    pub(super) screen: super::look::FocusScreen,
+    pub(super) screen: super::unseen_views::FocusScreen,
 }
 
 /// What this machine's windows show, as the daemon sums every window's
@@ -455,17 +453,13 @@ pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
 }
 
-/// Every paired machine whose view of this one shows now, by its key, and
-/// what each of them that holds the keyboard draws; hided sends the whole of
-/// it each time a view is seated or ends or a view's keyboard moves, so a
-/// repeat converges (`look.rs`, `LookScreen::View`). A machine `keyboards`
-/// does not name holds none; absent reads as none holding it.
+/// Every paired machine whose view of this one shows now, by its key; hided
+/// sends the whole list each time a view is seated or ends, so a repeat
+/// converges (`look.rs`, `LookScreen::View`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RemoteViewsPayload {
     pub(super) machines: Vec<String>,
-    #[serde(default)]
-    pub(super) keyboards: BTreeMap<String, super::look::FocusScreen>,
 }
 
 /// Fork agent from the pane menu: where the fork goes, chosen at the press,
@@ -4409,9 +4403,7 @@ impl Runtime {
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
             Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
-            Event::RemoteViews(payload) => {
-                self.set_remote_views(payload.machines, payload.keyboards)
-            }
+            Event::RemoteViews(payload) => self.set_remote_views(payload.machines),
             Event::RequestView(payload) => {
                 self.observe_request_view(payload.observing, std::time::Instant::now());
                 false

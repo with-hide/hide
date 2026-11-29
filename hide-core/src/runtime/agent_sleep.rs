@@ -482,31 +482,6 @@ impl Runtime {
         self.wake_visited(entered, looked)
     }
 
-    /// Whether a screen shows this machine moved (`look.rs`, `any_shows`):
-    /// a visit of the tab in front, whichever machine holds it. Shown again
-    /// after none did, this machine's tab in front is entered as a committed
-    /// visit that changes the tab is, and the device in front's tabs on
-    /// screen are read again as its session confirming them is, so an agent
-    /// that slept there while nothing showed this machine wakes (ADR 0020);
-    /// going dark leaves that device's tabs off screen, so the return enters
-    /// them.
-    pub(super) fn agent_sleep_screen_moved(&mut self, shown_before: bool) -> bool {
-        let shown = self.look.any_shows();
-        if shown == shown_before {
-            return false;
-        }
-        let mut changed = shown && self.agent_sleep_visit(None);
-        let device = self
-            .look
-            .front()
-            .filter(|front| *front != self.node.as_str())
-            .map(str::to_owned);
-        if let Some(device) = device {
-            changed |= self.node_agent_sleep_visit(&device);
-        }
-        changed
-    }
-
     fn wake_visited(&mut self, entered: Vec<String>, looked: Vec<String>) -> bool {
         let mut persist = self
             .snapshot
@@ -1177,29 +1152,17 @@ impl Runtime {
     }
 
     /// The panes of the tabs on one machine's screen; empty while another
-    /// device is in front, because none of this machine's tabs is then, and
-    /// while no screen shows this machine: every window of it that reports
-    /// shows another computer's screen and no paired machine's view of it is
-    /// seated (`look.rs`, `any_shows`). Its panes a paired machine's screen shows in a window
-    /// of this one are on screen there (`shown_there`), as the read axis
-    /// reads them. A project no list shows (an automation's own folder) is
-    /// drawn by no Workspace, though the keys typed into a run's terminal
-    /// leave the focus there: only the automation screen draws its panes,
-    /// and says which (`viewed_panes`, B17).
+    /// device is in front, because none of this machine's tabs is then.
+    /// A project no list shows (an automation's own folder) is drawn by no
+    /// Workspace, though the keys typed into a run's terminal leave the
+    /// focus there: only the automation screen draws its panes, and says
+    /// which (`viewed_panes`, B17).
     pub(super) fn agent_sleep_on_screen(&self, device: Option<&str>) -> HashSet<String> {
         let tabs = match device {
-            None if self.look.any_shows() && self.device_in_front(self.node.as_str()) => {
-                self.shown_agent_tabs()
-            }
+            None if self.device_in_front(self.node.as_str()) => self.shown_agent_tabs(),
             None => Vec::new(),
             Some(device) => self.shown_node_tabs(device),
         };
-        let shown_there = self
-            .look
-            .shown_there()
-            .iter()
-            .filter(|pane| crate::address::pane_device(pane) == device)
-            .cloned();
         let unlisted: HashSet<&str> = self
             .snapshot
             .navigator
@@ -1219,16 +1182,13 @@ impl Runtime {
             .filter(|tab_id| !unlisted.contains(tab_id.as_str()))
             .flat_map(|tab_id| self.agent_sleep_tab_panes(tab_id))
             .chain(viewed)
-            .chain(shown_there)
             .collect()
     }
 
     /// The tabs of a node's session on screen: its Agent areas' while it is
-    /// in front with them, else the tab its engine has in front; none while
-    /// it is behind, or while no screen shows this machine (`any_shows`).
-    /// Agent sleep's "on screen" and a node's visit both read it.
+    /// in front with them, else the tab its engine has in front.
     fn shown_node_tabs(&self, device: &str) -> Vec<String> {
-        if !self.look.any_shows() || !self.device_in_front(device) {
+        if !self.device_in_front(device) {
             return Vec::new();
         }
         if let Some(key) = self.front_workspace_key().filter(|key| key.0 == device)

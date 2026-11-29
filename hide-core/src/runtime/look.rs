@@ -1,19 +1,6 @@
-//! What the operator looks at: every input of the operator's look, owned
-//! here so nothing else writes them, what each feature reads of it, and the
-//! one boundary a selection completes at (`Runtime::change_look`).
-//!
-//! The operator looks at this machine on screens: this machine's own
-//! windows, together, and each paired machine's view of this one
-//! (`LookScreen`), which is the operator as much as a window here is
-//! (`docs/adr/0063-a-paired-view-is-the-operator.md`). Each screen has the
-//! same two levels: whether it shows now, and what it draws while it holds
-//! the keyboard. A row is read while its screen shows; a View, and the tab
-//! in front of Desk's desk, are seen only while a screen that shows holds
-//! the keyboard (PRD unseen-agent-views D-07). Every feature that asks
-//! whether the operator looks reads one of the answers below and never an
-//! input: the rows' read (`looking_focus`, `chosen_shows`, `phones`,
-//! `shown_there`), the View to look at and Desk's desk (`keyboard_draws`),
-//! and agent sleep's "on screen" (`any_shows`, `shown_there`).
+//! What the operator looks at: the inputs of the read axis's look, owned
+//! here so nothing else writes them, and the one boundary a selection
+//! completes at (`Runtime::change_look`).
 //!
 //! A pane is read when it had the operator's look after its last state
 //! change (`docs/status-model.md`, Hide owns the read axis). The look is made
@@ -76,71 +63,6 @@ pub(super) enum WindowScreen {
     Computer,
 }
 
-impl WindowScreen {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Own => "own",
-            Self::Computer => "computer",
-        }
-    }
-}
-
-/// What a screen draws while it holds the keyboard (`window_focus.screen`):
-/// the Workspace screen, whose front tray's tab is then in front of the
-/// operator, or Desk's desk, whose front tab is. Every screen draws the same
-/// front Workspace and the same Desk's desk, since the core keeps one of
-/// each.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum FocusScreen {
-    #[default]
-    Workspace,
-    Desk,
-}
-
-impl FocusScreen {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Workspace => "workspace",
-            Self::Desk => "desk",
-        }
-    }
-}
-
-/// This machine's own windows, as one screen: what they show, and what the
-/// one holding the keyboard draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OwnWindows {
-    /// What the windows of this machine show (`window_screen`). They show
-    /// this machine's screen while one shows its own, and not while every
-    /// window that reports shows another computer's screen, so a look chosen
-    /// here waits. While no window reports, the screen last told stays, and
-    /// a launch starts at this machine's own: a machine with no window of
-    /// its own counts its own screen as shown, as it did before windows
-    /// reported (a known follow-up, ADR 0063: pages that never report and
-    /// the e2e fixtures rely on it).
-    screen: WindowScreen,
-    /// What the window of this machine that took the keyboard last draws, as
-    /// hided sums every window's report (`window_focus`); none while no
-    /// window holds it. It counts only while `shows`: a window that names a
-    /// screen before it says it came back from another computer's is read
-    /// once it has.
-    keyboard: Option<FocusScreen>,
-}
-
-impl OwnWindows {
-    /// A launch: this machine's own screen, no keyboard.
-    const LAUNCH: Self = Self {
-        screen: WindowScreen::Own,
-        keyboard: None,
-    };
-
-    /// Whether a window of this machine shows its own screen.
-    fn shows(self) -> bool {
-        self.screen == WindowScreen::Own
-    }
-}
-
 /// The inputs of the operator's look, and how many selections that move
 /// them are under way. The fields are private to this module, so every write
 /// is one of the setters below and a new path that moves the look goes
@@ -170,17 +92,16 @@ pub(super) struct LookInputs {
     /// operator choosing somewhere: an agent's command after the operator
     /// left a view never makes the view's choice count again. Memory only.
     chosen: LookScreen,
-    /// This machine's own windows (`OwnWindows`). Memory only; a launch
-    /// starts on this machine's own screen with nothing holding the
-    /// keyboard until a window says so.
-    own: OwnWindows,
-    /// The machines whose view of this one shows now, by key, each with what
-    /// it draws while it holds the keyboard there: hided names every view
-    /// seated now with its keyboard whenever a view is seated or ends or its
-    /// keyboard moves (`remote_views`). A view's keyboard is that view's, so
-    /// it never counts as a window of this machine's and ends with its seat.
-    /// Memory only; a launch starts with none.
-    views: BTreeMap<String, Option<FocusScreen>>,
+    /// Whether a window of this machine shows its own screen: false while
+    /// every window that reports shows another computer's screen
+    /// (`window_screen`), so a look chosen here waits, and true again the
+    /// moment one shows this machine's own. No window reporting is true, as
+    /// it was before windows reported. Memory only; a launch starts true.
+    own_shows: bool,
+    /// The machines whose view of this one shows now, by key: hided names
+    /// every one whenever a view is seated or ends (`remote_views`). Memory
+    /// only; a launch starts with none.
+    views: BTreeSet<String>,
     /// The agents a phone has open now, by the core's pane id (a device's
     /// pane carries its device): hided names every one whenever a phone opens
     /// or closes an agent's detail or disconnects (`phone_viewing`). Memory
@@ -211,8 +132,8 @@ impl LookInputs {
             focus: None,
             front,
             chosen: LookScreen::Own,
-            own: OwnWindows::LAUNCH,
-            views: BTreeMap::new(),
+            own_shows: true,
+            views: BTreeSet::new(),
             phones: BTreeSet::new(),
             shown_there: BTreeSet::new(),
             sent_from: None,
@@ -224,35 +145,20 @@ impl LookInputs {
         self.focus.as_deref()
     }
 
-    /// Whether `screen` shows now: this machine's own windows while one of
-    /// them shows its own screen, another machine's view while it is seated.
-    fn shows(&self, screen: &LookScreen) -> bool {
-        match screen {
-            LookScreen::Own => self.own.shows(),
-            LookScreen::View(machine) => self.views.contains_key(machine),
-        }
+    /// Whether a window of this machine shows its own screen
+    /// (`window_screen`).
+    pub(super) fn own_shows(&self) -> bool {
+        self.own_shows
     }
 
-    /// Whether the screen the focus and the front were chosen on shows now.
+    /// Whether the screen the focus and the front were chosen on shows now:
+    /// this machine's own while a window of it shows it (`own_shows`),
+    /// another machine's view while it is seated.
     pub(super) fn chosen_shows(&self) -> bool {
-        self.shows(&self.chosen)
-    }
-
-    /// Whether a screen that shows now holds the keyboard drawing `drawn`:
-    /// a window of this machine while one shows its own screen, or a
-    /// paired machine's view. The View in front of it is then seen, and so
-    /// is the tab in front of Desk's desk (PRD unseen-agent-views D-07).
-    pub(super) fn keyboard_draws(&self, drawn: FocusScreen) -> bool {
-        (self.own.shows() && self.own.keyboard == Some(drawn))
-            || self.views.values().any(|keyboard| *keyboard == Some(drawn))
-    }
-
-    /// Whether any screen of this machine shows now: its own windows while
-    /// they show its own screen (also while none reports, `OwnWindows`), or
-    /// a paired machine's view of it. This machine's tabs in front are on
-    /// screen only then (agent sleep's `on_screen`).
-    pub(super) fn any_shows(&self) -> bool {
-        self.own.shows() || !self.views.is_empty()
+        match &self.chosen {
+            LookScreen::Own => self.own_shows,
+            LookScreen::View(machine) => self.views.contains(machine),
+        }
     }
 
     /// The focus pane while it counts as the operator's look: while the
@@ -467,57 +373,31 @@ impl Runtime {
             );
             return false;
         }
+        let own_shows = screen == WindowScreen::Own;
         let shown_there = shown_there.into_iter().collect::<BTreeSet<_>>();
-        if self.look.own.screen == screen && self.look.shown_there == shown_there {
+        if self.look.own_shows == own_shows && self.look.shown_there == shown_there {
             return false;
         }
         crate::diagnostic!(serde_json::json!({
             "component": "runtime", "kind": "look.window_screen",
-            "screen": screen.as_str(),
+            "screen": if own_shows { "own" } else { "computer" },
             "shown_there": shown_there,
         }));
-        let shown_before = self.look.any_shows();
         let read = self
             .change_look(|runtime| {
-                runtime.look.own.screen = screen;
+                runtime.look.own_shows = own_shows;
                 runtime.look.shown_there = shown_there;
             })
             .1;
-        let woke = self.agent_sleep_screen_moved(shown_before);
-        // A window holding the keyboard draws this machine's Views only
-        // while one shows its own screen (`keyboard_draws`).
-        self.settle_seen_views() | read | woke
-    }
-
-    /// What the window of this machine holding the keyboard draws, or none,
-    /// as hided sums every window's report (`window_focus`). It moves no
-    /// row's read, which a window's screen moves whether or not it holds the
-    /// keyboard; answers whether it changed, the View in front of it seen
-    /// then.
-    pub(super) fn set_window_focus(&mut self, keyboard: Option<FocusScreen>) -> bool {
-        if self.look.own.keyboard == keyboard {
-            return false;
-        }
-        crate::diagnostic!(serde_json::json!({
-            "component": "runtime", "kind": "look.keyboard",
-            "screen": "own", "draws": keyboard.map(FocusScreen::as_str),
-        }));
-        self.look.own.keyboard = keyboard;
-        self.settle_seen_views();
-        true
+        // The View in front of the window with the keyboard is seen only
+        // while this machine's screen shows (`looked_at_view`).
+        self.settle_seen_views() | read
     }
 
     /// Exactly `machines` show their view of this one now (`remote_views`,
-    /// each by its key), and `keyboards` names what each of them that holds
-    /// the keyboard draws. A keyboard of a machine that shows no view is
-    /// refused with the list, which a view's keyboard never outlives.
-    /// Outside a selection this is one by itself and reads at once; answers
-    /// whether that read moved a row or a View was seen.
-    pub(super) fn set_remote_views(
-        &mut self,
-        machines: Vec<String>,
-        keyboards: BTreeMap<String, FocusScreen>,
-    ) -> bool {
+    /// each by its key). Outside a selection this is one by itself and reads
+    /// at once; answers whether that read moved a row.
+    pub(super) fn set_remote_views(&mut self, machines: Vec<String>) -> bool {
         if machines.len() > MAX_VIEWING_MACHINES {
             self.push_diagnostic(
                 "look.remote_views.refused",
@@ -528,41 +408,15 @@ impl Runtime {
             );
             return false;
         }
-        if let Some(stray) = keyboards.keys().find(|key| !machines.contains(key)) {
-            self.push_diagnostic(
-                "look.remote_views.refused",
-                format!(
-                    "A view list named the keyboard of {}, which shows no view of this machine",
-                    stray.get(..16).unwrap_or(stray)
-                ),
-            );
-            return false;
-        }
-        let views = machines
-            .into_iter()
-            .map(|machine| {
-                let keyboard = keyboards.get(&machine).copied();
-                (machine, keyboard)
-            })
-            .collect::<BTreeMap<_, _>>();
+        let views = machines.into_iter().collect::<BTreeSet<_>>();
         if views == self.look.views {
             return false;
         }
-        let named = |key: &String| key.get(..16).unwrap_or(key).to_owned();
         crate::diagnostic!(serde_json::json!({
             "component": "runtime", "kind": "look.remote_views",
-            "machines": views.keys().map(named).collect::<Vec<_>>(),
-            "keyboards": views
-                .iter()
-                .filter_map(|(key, keyboard)| Some((named(key), keyboard.as_ref()?.as_str())))
-                .collect::<BTreeMap<_, _>>(),
+            "machines": views.iter().map(|key| key.get(..16).unwrap_or(key)).collect::<Vec<_>>(),
         }));
-        let shown_before = self.look.any_shows();
-        let read = self.change_look(|runtime| runtime.look.views = views).1;
-        let woke = self.agent_sleep_screen_moved(shown_before);
-        // A view holding the keyboard sees the View in front of it
-        // (`keyboard_draws`).
-        self.settle_seen_views() | read | woke
+        self.change_look(|runtime| runtime.look.views = views).1
     }
 
     /// The phones have exactly `panes` open now. Outside a selection this is

@@ -438,7 +438,7 @@ function screensWith(now: () => number) {
     webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }) },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },
   };
-  const browsers = { addRemote: vi.fn(), removeRemote: vi.fn(), closeRemotePages: vi.fn(), viewAdded: vi.fn(), remoteSync: vi.fn(), remoteShown: vi.fn(), remoteHidden: vi.fn(), remoteReset: vi.fn(), remoteInput: vi.fn(), viewFocused: vi.fn(), remoteDocumentReady: vi.fn() };
+  const browsers = { addRemote: vi.fn(), removeRemote: vi.fn(), closeRemotePages: vi.fn(), viewAdded: vi.fn(), remoteSync: vi.fn(), remoteShown: vi.fn(), remoteHidden: vi.fn(), remoteReset: vi.fn(), remoteInput: vi.fn(), viewFocused: vi.fn() };
   const egress = { release: vi.fn(), ready: vi.fn(() => false), ensure: vi.fn() };
   const storage = { keep: vi.fn(), admit: vi.fn(() => "live") };
   const opened: string[] = [];
@@ -497,19 +497,6 @@ describe("a remote screen's pages and links", () => {
     expect(opened).toHaveLength(2);
     const reasons = log.event.mock.calls.filter(([name]) => name === "remote.window_refused").map(([, fields]) => (fields as { reason: string }).reason);
     expect(reasons).toEqual(["no_press", "local_network", "local_network", "local_network", "too_soon", "no_press"]);
-  });
-
-  // ADR 0063, the view's keyboard: the page manager tells a screen's page
-  // whether its tile holds the keyboard, from the tile's own focus, and tells
-  // each new document of the screen, which has heard nothing yet.
-  it("hands the page manager the screen's view taking the keyboard and each new document of the screen", () => {
-    const { screens, browsers } = screensWith(() => 0);
-    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
-    const view = views.at(-1)!;
-    view.webContents.handlers.get("dom-ready")!();
-    expect(browsers.remoteDocumentReady).toHaveBeenCalledExactlyOnceWith(browsers.addRemote.mock.calls[0]![0]);
-    view.webContents.handlers.get("focus")!();
-    expect(browsers.viewFocused).toHaveBeenCalledExactlyOnceWith(view.webContents);
   });
 
   // Only the screen's own top frame on its own origin places pages.

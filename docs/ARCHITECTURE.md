@@ -68,7 +68,6 @@ The headings after the table keep every section name and anchor this file had, s
 | [0060. The iOS app host](adr/0060-ios-app-host.md) | `mobile/ios/`, `mobile/scripts/`, `web/src/mobile/appHost.ts` |
 | [0061. The Android app host](adr/0061-android-app-host.md) | `mobile/android/`, `mobile/scripts/` |
 | [0062. Product usage statistics](adr/0062-product-usage-statistics.md) | `hide-core/src/product_analytics.rs`, `hided/src/product_analytics.rs`, `site/public/privacy.html` |
-| [0063. A paired machine's view is the operator](adr/0063-a-paired-view-is-the-operator.md) | `hide-core/src/runtime/look.rs`, `hide-core/src/runtime/unseen_views.rs`, `hide-core/src/runtime/agent_sleep.rs`, `hided/src/remote_screen.rs`, `hided/src/server/event_class.rs`, `desktop/src/main/browser.ts`, `web/src/viewFocus.ts`, `web/src/windowFocus.ts`, `web/src/missionReveal.ts` |
 
 ## Product usage statistics
 

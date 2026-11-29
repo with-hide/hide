@@ -3,34 +3,16 @@
 // is in front of such a window as seen (PRD unseen-agent-views D-07; 한눈에 for
 // Desk's desk). A window showing another computer's screen draws neither of
 // this machine's. It is sent only when it changes, and again on each new
-// connection, for which the daemon holds nothing yet. Another machine's page
-// of this one says it too, as that view's keyboard, never this machine's
-// windows' (`docs/adr/0063-a-paired-view-is-the-operator.md`).
-//
-// `keyboardScreen` is the one rule the page reads for "the operator looks at
-// this", so what the page decides by itself (a mission's first plan,
-// `missionReveal.ts`) never disagrees with what the core is told.
+// connection, for which the daemon holds nothing yet.
 
 import { deskViewOf } from "./deskDesk";
 import { deskShown } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { pageLooked, subscribeKeyboardOwner } from "./viewFocus";
+import { subscribeKeyboardOwner, windowIsActive } from "./viewFocus";
 
 /** The screen a window holding the keyboard draws, whose View in front is seen, or null. */
 export type FocusScreen = "workspace" | "desk" | null;
-
-/**
- * The screen of this machine this window draws while it holds the keyboard, or null: the Workspace screen, or Desk's
- * desk while Desk's room shows it, in a window that is shown and focused. Another computer's screen in this window
- * draws nothing of this machine's (`windowScreen.ts`).
- */
-export function keyboardScreen(): FocusScreen {
-  const ui = useUiStore.getState();
-  if (!pageLooked() || ui.remoteScreen !== null) return null;
-  if (ui.screen?.kind === "workspace") return "workspace";
-  return ui.screen?.kind === "desk" && deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest)?.layout.display_count ?? 0) ? "desk" : null;
-}
 
 export function installWindowFocus(send: (screen: FocusScreen) => void): () => void {
   let sent: FocusScreen | undefined;
@@ -39,7 +21,16 @@ export function installWindowFocus(send: (screen: FocusScreen) => void): () => v
       sent = undefined;
       return;
     }
-    const screen = keyboardScreen();
+    const looking = windowIsActive() && document.visibilityState === "visible";
+    const ui = useUiStore.getState();
+    // Another computer's screen in this window draws nothing of this machine's (`windowScreen.ts`).
+    const screen: FocusScreen = !looking || ui.remoteScreen !== null
+      ? null
+      : ui.screen?.kind === "workspace"
+        ? "workspace"
+        : ui.screen?.kind === "desk" && deskShown(ui.deskRoom, deskViewOf(useShellStore.getState().rest)?.layout.display_count ?? 0)
+          ? "desk"
+          : null;
     if (screen === sent) return;
     sent = screen;
     send(screen);
