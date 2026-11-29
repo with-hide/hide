@@ -3912,6 +3912,357 @@ mod tests {
         assert!(!runtime.input_queue_waits("w1:p1"));
     }
 
+    /// mission-115 plain-folder: a task start whose agent took no input
+    /// within the wait (agy at its folder trust question) leaves its first
+    /// prompt in that pane's line, the operator's own words: nothing is
+    /// typed while the agent asks, it is typed once when the agent rests,
+    /// though the agent has no session before that first input, and never
+    /// into the agent of another pane; ✕ keeps it from going at all.
+    #[test]
+    fn a_first_prompt_past_the_wait_waits_in_its_panes_line_and_goes_once_at_rest() {
+        let node = Arc::new(ScriptedNode::default());
+        // agy names no session before its first prompt; Claude Code started
+        // with its prompt typed (a batch launcher, a command line past its
+        // limit) names one at its start, which no read has settled.
+        for session in [None, Some("claude-session")] {
+            for removed in [false, true] {
+                first_prompt_waits(&node, session, removed);
+            }
+        }
+    }
+
+    /// A start's first prompt waiting in its pane's line, with the engine
+    /// that refuses a letter's typing while `asking` and keeps what it took.
+    struct StartLine {
+        runtime: Runtime,
+        fake: Arc<crate::engine::fake::FakeEngine<'static>>,
+        asking: Arc<std::sync::atomic::AtomicBool>,
+        typed: Arc<Mutex<Vec<Value>>>,
+        session: Option<&'static str>,
+        line: u64,
+    }
+
+    impl StartLine {
+        fn kind(&self) -> &'static str {
+            if self.session.is_some() {
+                "claude"
+            } else {
+                "agy"
+            }
+        }
+
+        /// The engine reads the start's agent in w1:p1 `status`, and an
+        /// agent of the same kind beside it in w1:p2 at rest.
+        fn observe(&mut self, status: &str, seq: u64) {
+            let kind = self.kind();
+            let mut agent = json!({"id": "task-agent", "pane_id": "w1:p1", "agent": kind,
+                "agent_status": status, "state_change_seq": seq, "cwd": "/tmp/plain"});
+            if let Some(session) = self.session {
+                agent["lineage_session"] = json!(session);
+                agent["agent_session"] = json!({"kind": "id", "value": session});
+            }
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({
+                "agents": [agent,
+                    {"id": "beside", "pane_id": "w1:p2", "agent": kind,
+                     "agent_status": "idle", "state_change_seq": 1, "cwd": "/tmp/plain"}],
+                "panes": [{"pane_id": "w1:p1", "terminal_id": "t1"},
+                          {"pane_id": "w1:p2", "terminal_id": "t2"}],
+            }))
+            .unwrap();
+            self.runtime
+                .observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+        }
+
+        /// The agent's prompt hook reports a prompt it took, through the
+        /// pane's own pull, before the engine shows the session that turn
+        /// began.
+        fn prompt_hook(&mut self) {
+            let actor = self.runtime.delivery_observations["w1:p1"].actor.clone();
+            let context = crate::workspace_control::Context {
+                device_id: crate::node::TEST_NODE.into(),
+                workspace_id: "workspace".into(),
+                checkout_id: "checkout".into(),
+                checkout_path: "/tmp/plain".into(),
+            };
+            let _ = self.runtime.prepare_as(
+                crate::node::TEST_NODE,
+                "w1:p1",
+                context,
+                crate::delivery::worker::Proven::Now,
+                actor,
+                crate::delivery::Command::Pull {
+                    prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest("by hand")),
+                    session: Some("first-session".into()),
+                    point: hide_node_link::panes::PullPoint::Prompt,
+                    bundle: true,
+                },
+            );
+        }
+
+        fn typed(&self) -> Vec<Value> {
+            self.typed.lock().unwrap().clone()
+        }
+
+        fn waiting(&self) -> usize {
+            self.runtime
+                .input_queue_snapshot("w1:p1")
+                .map_or(0, |line| line.lines.len())
+        }
+    }
+
+    /// Starts an agent in w1:p1 at its folder trust question, whose first
+    /// prompt was not typed in the start's wait.
+    fn start_line(node: &Arc<ScriptedNode>, session: Option<&'static str>) -> StartLine {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut runtime = runtime(node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let asking = Arc::new(AtomicBool::new(true));
+        let typed = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let fake = crate::engine::fake::FakeEngine::start({
+            let (asking, typed) = (Arc::clone(&asking), Arc::clone(&typed));
+            move |method, params| {
+                assert_eq!(method, "prompt_agent");
+                if asking.load(Ordering::SeqCst) {
+                    return crate::engine::fake::refused("agent_not_ready", "settling");
+                }
+                typed.lock().unwrap().push(params.clone());
+                crate::engine::fake::reply(())
+            }
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        let mut start = StartLine {
+            runtime,
+            fake,
+            asking,
+            typed,
+            session,
+            line: 0,
+        };
+        start.observe("blocked", 1);
+        let kind = start.kind();
+        let runtime = &mut start.runtime;
+        let id = runtime
+            .begin_task_operation(
+                "agent_start",
+                Some("/tmp/plain".into()),
+                None,
+                None,
+                Some(kind.into()),
+            )
+            .unwrap();
+        runtime.set_task_agent_launch(
+            id,
+            Some("Ask me which file to create".into()),
+            Vec::new(),
+            Default::default(),
+            None,
+        );
+        assert!(runtime.ingest_task_operation_result(
+            id,
+            Ok(crate::worktree_control::WorktreeTaskOutcome {
+                path: "/tmp/plain".into(),
+                pane_id: "w1:p1".into(),
+                created_tab_id: None,
+                purpose_error: None,
+                unconfirmed_purpose_token: None,
+                issue_error: None,
+                shell: crate::agent_start::ShellStart::Plain,
+            }),
+        ));
+        assert!(runtime.ingest_task_agent_result(
+            id,
+            crate::worktree_control::TaskAgentOutcome::Waiting(None),
+        ));
+        let operation = runtime.snapshot.task_operation.clone().unwrap();
+        assert_eq!(operation.agent_phase.as_deref(), Some("started"));
+        assert_eq!(operation.agent_reason, None, "no notice: the prompt waits");
+        let line = runtime
+            .input_queue_snapshot("w1:p1")
+            .expect("the pane's line");
+        assert_eq!(line.lines.len(), 1);
+        assert_eq!(line.lines[0].text, "Ask me which file to create");
+        assert!(runtime.input_queue_snapshot("w1:p2").is_none());
+        start.line = line.lines[0].id;
+        start
+    }
+
+    fn first_prompt_waits(node: &Arc<ScriptedNode>, session: Option<&'static str>, removed: bool) {
+        use std::sync::atomic::Ordering;
+        let mut start = start_line(node, session);
+        // While the engine holds the agent at its question nothing is tried,
+        // however long it asks.
+        let mut now = unix_milliseconds();
+        for seq in [1, 2] {
+            start.observe("blocked", seq);
+            start.runtime.send_queued_lines(now);
+            now += 3_000;
+        }
+        assert!(
+            start.fake.calls_of("prompt_agent").is_empty(),
+            "no try while the agent asks"
+        );
+        if removed {
+            start
+                .runtime
+                .input_queue_event(crate::runtime::input_queue::QueueEvent::Remove(
+                    serde_json::from_value(json!({"pane_id": "w1:p1", "id": start.line})).unwrap(),
+                ));
+        }
+        // The question answered: the engine refuses while the agent settles,
+        // then takes input, whatever the session's read says and whatever
+        // was typed at the question.
+        start.observe("idle", 3);
+        start.runtime.send_queued_lines(now);
+        start.asking.store(false, Ordering::SeqCst);
+        start.runtime.send_queued_lines(now + 3_000);
+        start.runtime.send_queued_lines(now + 6_000);
+        let sent = start.typed();
+        if removed {
+            assert!(sent.is_empty(), "a removed prompt never goes: {sent:?}");
+        } else {
+            assert_eq!(
+                start.fake.calls_of("prompt_agent").len(),
+                2,
+                "refused, then taken"
+            );
+            assert_eq!(sent.len(), 1, "once: {sent:?}");
+            assert_eq!(sent[0]["text"], "Ask me which file to create");
+            assert_eq!(sent[0]["target"], "w1:p1");
+            assert_eq!(sent[0]["by"], "Letter");
+        }
+        assert_eq!(start.waiting(), 0);
+        if session.is_some() {
+            // The operator's own words still wait for the rest verdict: a
+            // session whose read has not settled holds them.
+            start
+                .runtime
+                .queue_input("w1:p1", "and then?".into(), Vec::new(), 0, String::new())
+                .unwrap();
+            start.observe("idle", 4);
+            start.runtime.send_queued_lines(now + 9_000);
+            assert_eq!(start.typed().len(), usize::from(!removed));
+            assert_eq!(start.waiting(), 1);
+        }
+    }
+
+    /// A start prompt is the start's until the agent's prompt hook reports
+    /// its first turn, even before the engine shows that turn's session; a
+    /// screen read as working is no turn. A first message typed by hand
+    /// makes it an ordinary line, which waits for the rest a line goes at.
+    /// A paused start prompt's 보내기 sends it as the line would, on the
+    /// engine's state.
+    #[test]
+    fn a_start_prompt_ends_at_the_agents_prompt_hook_and_a_paused_one_sends_on_the_engines_state() {
+        use std::sync::atomic::Ordering;
+        let node = Arc::new(ScriptedNode::default());
+        // A start screen the engine reads as working before any turn is no
+        // turn: the prompt stays the start's and goes once input is taken.
+        let mut start = start_line(&node, None);
+        start.asking.store(false, Ordering::SeqCst);
+        start.observe("working", 2);
+        start.runtime.send_queued_lines(unix_milliseconds());
+        start.observe("idle", 3);
+        start.runtime.send_queued_lines(unix_milliseconds() + 3_000);
+        assert_eq!(start.typed().len(), 1);
+        assert_eq!(start.waiting(), 0);
+
+        // The operator typed a first message by hand: the agent's prompt
+        // hook ends the mark, and the line waits as the operator's words.
+        let mut start = start_line(&node, None);
+        start.asking.store(false, Ordering::SeqCst);
+        start.prompt_hook();
+        start.observe("working", 2);
+        start.runtime.send_queued_lines(unix_milliseconds());
+        start.observe("idle", 3);
+        start.runtime.send_queued_lines(unix_milliseconds() + 3_000);
+        assert!(
+            start.typed().is_empty(),
+            "an ordinary line waits for a record"
+        );
+        assert_eq!(start.waiting(), 1);
+
+        let mut start = start_line(&node, None);
+        start.asking.store(false, Ordering::SeqCst);
+        assert!(start.runtime.input_queue.queues.pause("w1:p1"));
+        let line = start.line;
+        let send = || {
+            crate::runtime::input_queue::QueueEvent::Send(
+                serde_json::from_value(json!({"pane_id": "w1:p1", "id": line})).unwrap(),
+            )
+        };
+        let event = send();
+        start.runtime.input_queue_event(event);
+        assert!(start.typed().is_empty(), "not while the agent asks");
+        start.observe("idle", 2);
+        let event = send();
+        start.runtime.input_queue_event(event);
+        assert_eq!(start.typed().len(), 1);
+        assert_eq!(start.waiting(), 0);
+    }
+
+    /// A line whose typing the engine keeps refusing in one state pauses
+    /// after `NOT_NOW_TRIES` as refused, with its reason and 보내기, which
+    /// tries it once more on the same verdict, so a start screen passed late
+    /// in the same state still lets the operator send it.
+    #[test]
+    fn a_line_refused_in_one_state_pauses_with_its_reason_and_sends_on_the_same_verdict() {
+        use std::sync::atomic::Ordering;
+        let node = Arc::new(ScriptedNode::default());
+        let mut start = start_line(&node, None);
+        start.observe("idle", 2);
+        let mut now = unix_milliseconds();
+        for _ in 0..40 {
+            start.runtime.send_queued_lines(now);
+            now += 3_000;
+        }
+        assert_eq!(
+            start.fake.calls_of("prompt_agent").len(),
+            15,
+            "then no more"
+        );
+        let line = start.runtime.input_queue_snapshot("w1:p1").unwrap();
+        assert_eq!(line.state, crate::model::InputQueueState::Paused);
+        assert_eq!(
+            line.lines[0].failure,
+            Some(crate::input_queue::Failure::Refused)
+        );
+        // The agent takes input in the same state; the operator sends it.
+        start.asking.store(false, Ordering::SeqCst);
+        start
+            .runtime
+            .input_queue_event(crate::runtime::input_queue::QueueEvent::Send(
+                serde_json::from_value(json!({"pane_id": "w1:p1", "id": start.line})).unwrap(),
+            ));
+        assert_eq!(start.typed().len(), 1);
+        assert_eq!(start.waiting(), 0);
+    }
+
+    /// ✕ on a line the engine refused takes its wait with it: the line
+    /// behind it is tried at once.
+    #[test]
+    fn the_line_behind_a_removed_one_is_tried_at_once() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut start = start_line(&node, None);
+        let behind = start
+            .runtime
+            .queue_start_input("w1:p1", "and this".into())
+            .unwrap();
+        start.observe("idle", 2);
+        let now = unix_milliseconds();
+        start.runtime.send_queued_lines(now);
+        assert_eq!(start.fake.calls_of("prompt_agent").len(), 1, "refused");
+        start
+            .runtime
+            .input_queue_event(crate::runtime::input_queue::QueueEvent::Remove(
+                serde_json::from_value(json!({"pane_id": "w1:p1", "id": start.line})).unwrap(),
+            ));
+        start.runtime.send_queued_lines(now);
+        let calls = start.fake.calls_of("prompt_agent");
+        assert_eq!(calls.len(), 2, "the next is tried at once: {calls:?}");
+        assert_eq!(calls[1]["text"], "and this");
+        assert_ne!(behind, start.line);
+    }
+
     /// PRD desk-queue B10, B14-B16: ■ types the agent's interrupt keys and
     /// pauses the line, which then goes only by a line's 보내기 (that line
     /// alone) or 이어 보내기.
