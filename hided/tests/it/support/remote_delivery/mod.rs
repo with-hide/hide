@@ -669,7 +669,9 @@ pub struct PaneOutput {
 }
 
 impl PaneOutput {
-    pub fn json(&self) -> Result<Value> {
+    /// The `value` of the command's answer, the one shape every `hide`
+    /// command prints (`{"ok":true,"value":…}`).
+    pub fn value(&self) -> Result<Value> {
         ensure!(
             self.status == 0,
             "pane command failed: {} {}",
@@ -677,22 +679,8 @@ impl PaneOutput {
             self.stderr
         );
         let answer: Value = serde_json::from_str(&self.stdout).context("pane command JSON")?;
-        ensure!(answer["ok"] == true, "pane CLI refused its command");
-        answer.get("result").cloned().context("pane CLI result")
-    }
-
-    /// The `value` of a `hide agent` answer, which does not use the envelope
-    /// of the mailbox commands.
-    pub fn value(&self) -> Result<Value> {
-        ensure!(
-            self.status == 0,
-            "agent command failed: {} {}",
-            self.stdout,
-            self.stderr
-        );
-        let answer: Value = serde_json::from_str(&self.stdout).context("agent command JSON")?;
-        ensure!(answer["ok"] == true, "agent command refused: {answer}");
-        answer.get("value").cloned().context("agent command value")
+        ensure!(answer["ok"] == true, "pane command refused: {answer}");
+        answer.get("value").cloned().context("pane command value")
     }
 }
 

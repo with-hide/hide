@@ -130,19 +130,10 @@ pub enum CommandKind {
     Guide(Option<String>),
     /// `hide issue help`: the guide for reporting a bug in Hide itself.
     IssueHelp,
+    /// `hide workspace bootstrap`: the reference a program outside Hide's
+    /// hooks registers this pane's checkout with, as `value.reference`.
     WorkspaceBootstrap,
-    /// `hide workspace memory`: a hook's Project Memory from the core, with
-    /// the prompt on stdin (PRD core-host-node-move B14).
-    WorkspaceMemory {
-        event: String,
-        runtime: String,
-        session: String,
-    },
     WorkspaceInfo,
-    WorkspaceHookInfo,
-    /// Private hook transport: one agent hook's report on its pane's agent
-    /// (`HookStatusReport` as JSON on stdin), proven like every hook request.
-    StatusHook,
     /// `hide view list [--session <id|here>]`: the checkout's Views, or
     /// the ones one session opened (PRD session-files D-31).
     ViewList {
@@ -165,12 +156,17 @@ pub enum CommandKind {
     Session(crate::session_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).
-    Memory(hide_core::memory_command::MemoryCommand),
+    /// `hide memory …`; `json` asks for the answer as the one JSON line
+    /// instead of its text, on the verbs whose words are not free text.
+    Memory {
+        command: hide_core::memory_command::MemoryCommand,
+        json: bool,
+    },
 }
 
 const LINKS_USAGE: &str = "hide links pr <number|#number|!number|address> [--all-projects]\nhide links issue <number> [--all-projects]\nhide links branch <name> [--all-projects]\nhide links session <id> [--all-projects]";
 
-const MEMORY_USAGE: &str = "hide memory show|forget|undo|release|recheck <card>\nhide memory search <words>\nhide memory add <text>\nhide memory placed <card> <path>\nhide memory building <card> <branch> <path>\nhide memory unbuilt|outdated|skipped|stale <card> <reason>";
+const MEMORY_USAGE: &str = "hide memory show|forget|undo|release|recheck <card> [--json]\nhide memory search <words>\nhide memory add <text>\nhide memory placed <card> <path> [--json]\nhide memory building <card> <branch> <path> [--json]\nhide memory unbuilt|outdated|skipped|stale <card> <reason>";
 
 /// `hide browser`'s own commands; the page commands' lines follow them
 /// ([`browser_usage`]).
@@ -899,22 +895,10 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             admitted(&args[1..], &browser_usage())?;
             parse_browser(iter)
         }
-        // A hook's own commands; `workspace info`, `purpose` and `remove`
-        // are read as `checkout` by the retired-words table.
+        // A program's own command; `workspace info`, `purpose` and
+        // `remove` are read as `checkout` by the retired-words table.
         Some("workspace") => match iter.next().map(String::as_str) {
-            Some("memory") => {
-                let words: Vec<&str> = iter.map(String::as_str).collect();
-                parse_workspace_memory(&words)
-            }
             Some("bootstrap") if iter.next().is_none() => Ok(CommandKind::WorkspaceBootstrap),
-            Some("status") => match (iter.next().map(String::as_str), iter.next()) {
-                (Some("--hook"), None) => Ok(CommandKind::StatusHook),
-                _ => Err("usage: hide workspace status --hook < report".to_owned()),
-            },
-            Some("info") => match (iter.next().map(String::as_str), iter.next()) {
-                (Some("--hook"), None) => Ok(CommandKind::WorkspaceHookInfo),
-                _ => Err(usage(CHECKOUT_USAGE)),
-            },
             _ => Err(usage(CHECKOUT_USAGE)),
         },
         Some("checkout") => match iter.next().map(String::as_str) {
@@ -1068,7 +1052,24 @@ fn parse_links<'a>(iter: impl Iterator<Item = &'a String>) -> Result<CommandKind
 fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<CommandKind, String> {
     use hide_core::memory_command::MemoryCommand;
     let verb = iter.next().map(String::as_str);
-    let words = iter.map(String::as_str).collect::<Vec<_>>();
+    let mut words = iter.map(String::as_str).collect::<Vec<_>>();
+    // `--json` is a trailing switch only where a word past the card's own is
+    // a usage error: on `search`, `add` and the reason verbs every word to
+    // the end of the line is the text, so a typed `--json` stays text there
+    // (mission-118's ruling on `changes.md` A5).
+    // A trailing `--json` counts only past the verb's whole arguments, so
+    // `memory placed 3 --json` still names the path `--json`.
+    let arguments = match verb {
+        Some("show" | "forget" | "undo" | "release" | "recheck") => Some(1),
+        Some("placed") => Some(2),
+        Some("building") => Some(3),
+        _ => None,
+    };
+    let json = arguments.is_some_and(|count| words.len() == count + 1)
+        && words.last() == Some(&"--json");
+    if json {
+        words.pop();
+    }
     let rest = words.join(" ");
     let command =
         match (verb, words.as_slice()) {
@@ -1116,7 +1117,7 @@ fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comman
             _ => None,
         };
     command
-        .map(CommandKind::Memory)
+        .map(|command| CommandKind::Memory { command, json })
         .ok_or_else(|| MEMORY_USAGE.to_owned())
 }
 
@@ -1371,7 +1372,6 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
             if matches!(
                 &kind,
                 CommandKind::WorkspaceBootstrap
-                    | CommandKind::WorkspaceMemory { .. }
                     | CommandKind::Delivery(_)
                     | CommandKind::AgentSpawnBriefFile { .. }
                     | CommandKind::Mission(_)
@@ -1390,8 +1390,6 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::Pane(_)
                     | CommandKind::WorkspaceRemove(_)
                     | CommandKind::WorkspaceInfo
-                    | CommandKind::WorkspaceHookInfo
-                    | CommandKind::StatusHook
                     | CommandKind::ViewList { .. }
                     | CommandKind::ViewStatus { .. }
                     | CommandKind::BrowserOpen { .. }
@@ -1400,7 +1398,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::WorkspaceAction { .. }
                     | CommandKind::Links(_)
                     | CommandKind::Session(_)
-                    | CommandKind::Memory(_)
+                    | CommandKind::Memory { .. }
             ) =>
         {
             return workspace_refusal("environment_invalid", env::next_action(&errors));
@@ -1493,73 +1491,10 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::BrowserPage(command) => crate::browser_page::run(&env, command),
         CommandKind::WorkspaceBootstrap => {
             let reference = crate::workspace_cli::bootstrap(&env, false)?;
-            crate::cli_answer::print(&serde_json::json!({"ok":true,"reference":reference}));
+            crate::cli_answer::print(&serde_json::json!({"ok":true,"value":{"reference":reference}}));
             Ok(())
         }
         CommandKind::WorkspaceInfo => workspace_query(&env, "info"),
-        CommandKind::WorkspaceHookInfo => {
-            let answer = crate::workspace_cli::request_hook(
-                &env,
-                hide_node_link::panes::HookCommand::WorkspaceInfo {},
-            )?;
-            crate::cli_answer::print(&answer);
-            Ok(())
-        }
-        CommandKind::StatusHook => {
-            use std::io::Read;
-            // The hook reads stdout as JSON, so every refusal answers as one
-            // and the hook records its reason rather than a format error.
-            const NEXT: &str = "Continue without the status report";
-            let limit = hide_node_link::panes::HOOK_REQUEST_LIMIT;
-            let mut bytes = Vec::new();
-            std::io::stdin()
-                .lock()
-                .take((limit + 1) as u64)
-                .read_to_end(&mut bytes)
-                .or_else(|_| workspace_refusal("status_input_unavailable", NEXT))?;
-            if bytes.len() > limit {
-                return workspace_refusal("status_input_too_large", NEXT);
-            }
-            let report: hide_node_link::panes::HookStatusReport = serde_json::from_slice(&bytes)
-                .or_else(|_| workspace_refusal("status_input_invalid", NEXT))?;
-            let answer = crate::workspace_cli::request_hook(
-                &env,
-                hide_node_link::panes::HookCommand::Status { report },
-            )
-            .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            crate::cli_answer::print(&answer);
-            if answer["ok"] == true {
-                Ok(())
-            } else {
-                Err(answer["reason"]
-                    .as_str()
-                    .unwrap_or("status_unavailable")
-                    .to_owned())
-            }
-        }
-        CommandKind::WorkspaceMemory {
-            event,
-            runtime,
-            session,
-        } => {
-            const NEXT: &str = "Continue without Project Memory";
-            let prompt = crate::workspace_cli::read_memory_prompt(std::io::stdin().lock())
-                .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            let answer = crate::workspace_cli::request_memory_hook(
-                &env,
-                json_memory_hook_ask(&event, &runtime, &session, &prompt),
-            )
-            .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            crate::cli_answer::print(&answer);
-            if answer["ok"] == true {
-                Ok(())
-            } else {
-                Err(answer["reason"]
-                    .as_str()
-                    .unwrap_or("memory_unavailable")
-                    .to_owned())
-            }
-        }
         CommandKind::ViewList { session } => view_list(&env, session.as_deref()),
         CommandKind::ViewStatus { view_id } => view_status(&env, &view_id),
         CommandKind::WorkspaceAction {
@@ -1579,13 +1514,18 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         }
         CommandKind::Links(query) => links(&env, &query),
         CommandKind::Session(cli) => crate::session_cli::run(&env, &cli),
-        CommandKind::Memory(command) => memory(&env, &command),
+        CommandKind::Memory { command, json } => memory(&env, &command, json),
     }
 }
 
-/// Prints a `hide memory` answer as text an agent reads; a refusal prints
-/// its reason and next action as one JSON line and exits non-zero (B8, B16).
-fn memory(env: &Env, command: &hide_core::memory_command::MemoryCommand) -> Result<(), String> {
+/// Prints a `hide memory` answer as text an agent reads, or with `json` as
+/// the one JSON line; a refusal prints its one JSON line and exits non-zero
+/// (B8, B16).
+fn memory(
+    env: &Env,
+    command: &hide_core::memory_command::MemoryCommand,
+    json: bool,
+) -> Result<(), String> {
     use hide_core::memory_command::{MemoryCommand, next_action};
     if !command.valid() {
         let reason = match command {
@@ -1620,7 +1560,11 @@ fn memory(env: &Env, command: &hide_core::memory_command::MemoryCommand) -> Resu
             .unwrap_or("memory_request_failed")
             .to_owned());
     }
-    print!("{}", memory_text(command, &answer["result"]));
+    if json {
+        crate::cli_answer::print(&serde_json::json!({"ok": true, "value": answer["result"]}));
+    } else {
+        print!("{}", memory_text(command, &answer["result"]));
+    }
     Ok(())
 }
 
@@ -1818,41 +1762,6 @@ fn memory_text(
                 .collect()
         }
     }
-}
-
-const WORKSPACE_MEMORY_USAGE: &str = "usage: hide workspace memory --event <SessionStart|UserPromptSubmit> --runtime <runtime> --session <id> < prompt";
-
-fn parse_workspace_memory(words: &[&str]) -> Result<CommandKind, String> {
-    let ["--event", event, "--runtime", runtime, "--session", session] = words else {
-        return Err(WORKSPACE_MEMORY_USAGE.to_owned());
-    };
-    if !matches!(*event, "SessionStart" | "UserPromptSubmit")
-        || runtime.is_empty()
-        || runtime.chars().any(char::is_control)
-        || !hide_core::delivery::valid_session(session)
-    {
-        return Err(WORKSPACE_MEMORY_USAGE.to_owned());
-    }
-    Ok(CommandKind::WorkspaceMemory {
-        event: (*event).to_owned(),
-        runtime: (*runtime).to_owned(),
-        session: (*session).to_owned(),
-    })
-}
-
-/// The `memory_hook` request's own fields; the prompt goes only when there
-/// is one.
-fn json_memory_hook_ask(
-    event: &str,
-    runtime: &str,
-    session: &str,
-    prompt: &str,
-) -> serde_json::Value {
-    let mut ask = serde_json::json!({"event": event, "runtime": runtime, "session": session});
-    if !prompt.is_empty() {
-        ask["prompt"] = serde_json::json!(prompt);
-    }
-    ask
 }
 
 /// Prints the record's answer as one line; a refusal prints its reason and
@@ -2287,9 +2196,15 @@ fn view_status_value(env: &Env, view_id: &str, report: bool) -> Result<serde_jso
     }
 }
 
+/// `hide view show|status`'s line: the View and the context it was read
+/// in, as the answer (`changes.md` S8).
+fn view_status_line(status: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"ok": true, "value": {"context": status["context"], "view": status["view"]}})
+}
+
 fn view_status(env: &Env, view_id: &str) -> Result<(), String> {
-    let answer = view_status_value(env, view_id, true)?;
-    crate::cli_answer::print(&answer);
+    let status = view_status_value(env, view_id, true)?;
+    crate::cli_answer::print(&view_status_line(status));
     crate::workspace_cli::note_view_read(env, view_id);
     Ok(())
 }
@@ -2350,6 +2265,15 @@ fn page_made(env: &Env, display_id: &str, load: u64) -> bool {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// `hide browser open --wait`'s line once the page loaded: the open's own
+/// answer with the page beside its `view_id` (`changes.md` S9). The
+/// request ID is the caller's own `--request-id`, which it has.
+fn loaded_line(opened: &serde_json::Value, page: &serde_json::Value) -> serde_json::Value {
+    let mut value = opened.clone();
+    value["page"] = page.clone();
+    serde_json::json!({"ok": true, "value": value})
 }
 
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
@@ -2434,9 +2358,7 @@ fn browser_open(
         }
         match page["state"].as_str() {
             Some("loaded") => {
-                crate::cli_answer::print(
-                    &serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page}),
-                );
+                crate::cli_answer::print(&loaded_line(&answer["result"], page));
                 return Ok(());
             }
             Some("failed") => {
@@ -4851,109 +4773,6 @@ mod tests {
     }
 
     #[test]
-    fn workspace_memory_takes_an_event_runtime_and_session() {
-        let parse = |args: &[&str]| {
-            let mut words = vec!["hide", "workspace", "memory"];
-            words.extend(args);
-            parse_args(
-                &words
-                    .iter()
-                    .map(|word| (*word).to_owned())
-                    .collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            parse(&[
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "codex",
-                "--session",
-                "s-1"
-            ])
-            .unwrap(),
-            CommandKind::WorkspaceMemory {
-                event: "SessionStart".into(),
-                runtime: "codex".into(),
-                session: "s-1".into(),
-            }
-        );
-        assert_eq!(
-            parse(&[
-                "--event",
-                "UserPromptSubmit",
-                "--runtime",
-                "pi",
-                "--session",
-                "/sessions/a.jsonl",
-            ])
-            .unwrap(),
-            CommandKind::WorkspaceMemory {
-                event: "UserPromptSubmit".into(),
-                runtime: "pi".into(),
-                session: "/sessions/a.jsonl".into(),
-            }
-        );
-        for args in [
-            vec![],
-            vec!["--event", "Stop", "--runtime", "codex", "--session", "s-1"],
-            vec![
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "codex",
-                "--session",
-                "-x",
-            ],
-            vec![
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "",
-                "--session",
-                "s-1",
-            ],
-            vec![
-                "--runtime",
-                "codex",
-                "--event",
-                "SessionStart",
-                "--session",
-                "s-1",
-            ],
-            vec![
-                "--event",
-                "SessionStart",
-                "--runtime",
-                "codex",
-                "--session",
-                "s-1",
-                "--cwd",
-                "/work/project",
-            ],
-        ] {
-            assert!(parse(&args).is_err(), "{args:?}");
-        }
-    }
-
-    #[test]
-    fn workspace_memory_reads_at_most_the_prompt_limit_and_keeps_whole_characters() {
-        let limit = hide_core::memory_hook::PROMPT_LIMIT_BYTES;
-        let long = "가".repeat(limit);
-        let read = crate::workspace_cli::read_memory_prompt(long.as_bytes()).unwrap();
-        assert!(
-            read.len() <= limit && long.starts_with(&read),
-            "{}",
-            read.len()
-        );
-        assert!(read.len() > limit - 3);
-        assert_eq!(
-            crate::workspace_cli::read_memory_prompt("keep going".as_bytes()).unwrap(),
-            "keep going"
-        );
-    }
-
-    #[test]
     fn parse_connect_and_status_json() {
         let parse = |line: &[&str]| {
             let args = line.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
@@ -5149,34 +4968,52 @@ mod tests {
         };
         assert_eq!(
             parse(&["hide", "memory", "show", "m3"]),
-            Ok(CommandKind::Memory(MemoryCommand::Show { number: 3 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Show { number: 3 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "search", "테스트", "nextest"]),
-            Ok(CommandKind::Memory(MemoryCommand::Search {
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Search {
                 words: "테스트 nextest".into()
-            }))
+            },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "add", "Lint runs before tests"]),
-            Ok(CommandKind::Memory(MemoryCommand::Add {
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Add {
                 text: "Lint runs before tests".into()
-            }))
+            },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "forget", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Forget { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Forget { number: 5 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "undo", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Undo { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Undo { number: 5 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "placed", "m5", "docs/TESTING.md"]),
-            Ok(CommandKind::Memory(MemoryCommand::Placed {
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Placed {
                 number: 5,
                 path: "docs/TESTING.md".into()
-            }))
+            },
+                json: false
+            })
         );
         assert_eq!(
             parse(&[
@@ -5187,37 +5024,52 @@ mod tests {
                 "feat/overview",
                 "docs/UI_BEHAVIOR.md"
             ]),
-            Ok(CommandKind::Memory(MemoryCommand::Building {
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Building {
                 number: 5,
                 branch: "feat/overview".into(),
                 path: "docs/UI_BEHAVIOR.md".into()
-            }))
+            },
+                json: false
+            })
         );
         assert_eq!(
             parse(&[
                 "hide", "memory", "unbuilt", "m5", "no", "branch", "builds", "it"
             ]),
-            Ok(CommandKind::Memory(MemoryCommand::Unbuilt {
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Unbuilt {
                 number: 5,
                 reason: "no branch builds it".into()
-            }))
+            },
+                json: false
+            })
         );
         assert_eq!(
             parse(&[
                 "hide", "memory", "stale", "m5", "commits", "are", "English", "now"
             ]),
-            Ok(CommandKind::Memory(MemoryCommand::Stale {
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Stale {
                 number: 5,
                 reason: "commits are English now".into()
-            }))
+            },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "release", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Release { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Release { number: 5 },
+                json: false
+            })
         );
         assert_eq!(
             parse(&["hide", "memory", "recheck", "m5"]),
-            Ok(CommandKind::Memory(MemoryCommand::Recheck { number: 5 }))
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Recheck { number: 5 },
+                json: false
+            })
         );
         for bad in [
             &["hide", "memory", "forget"][..],

@@ -297,84 +297,108 @@ const FORMS: &[(&str, &str)] = &[
         "session fold-ask a1 --reason \"settled in the PR\" --json",
         "Ok(FoldAsk { id: \"a1\", reason: \"settled in the PR\" })",
     ),
-    ("memory show 12", "Ok(Memory(Show { number: 12 }))"),
-    ("memory show m12", "Ok(Memory(Show { number: 12 }))"),
-    ("memory forget 3", "Ok(Memory(Forget { number: 3 }))"),
-    ("memory undo 3", "Ok(Memory(Undo { number: 3 }))"),
-    ("memory release 3", "Ok(Memory(Release { number: 3 }))"),
-    ("memory recheck m3", "Ok(Memory(Recheck { number: 3 }))"),
+    ("memory show 12", "Ok(Memory { command: Show { number: 12 }, json: false })"),
+    ("memory show m12", "Ok(Memory { command: Show { number: 12 }, json: false })"),
+    ("memory forget 3", "Ok(Memory { command: Forget { number: 3 }, json: false })"),
+    ("memory undo 3", "Ok(Memory { command: Undo { number: 3 }, json: false })"),
+    ("memory release 3", "Ok(Memory { command: Release { number: 3 }, json: false })"),
+    ("memory recheck m3", "Ok(Memory { command: Recheck { number: 3 }, json: false })"),
+    (
+        "memory show m12 --json",
+        "Ok(Memory { command: Show { number: 12 }, json: true })",
+    ),
+    (
+        "memory placed 3 docs/a.md --json",
+        "Ok(Memory { command: Placed { number: 3, path: \"docs/a.md\" }, json: true })",
+    ),
+    (
+        "memory placed 3 --json",
+        "Ok(Memory { command: Placed { number: 3, path: \"--json\" }, json: false })",
+    ),
+    (
+        "memory search --json x",
+        "Ok(Memory { command: Search { words: \"--json x\" }, json: false })",
+    ),
+    (
+        "memory search x --json",
+        "Ok(Memory { command: Search { words: \"x --json\" }, json: false })",
+    ),
+    (
+        "memory add --json x",
+        "Ok(Memory { command: Add { text: \"--json x\" }, json: false })",
+    ),
     (
         "memory placed 3 docs/a.md",
-        "Ok(Memory(Placed { number: 3, path: \"docs/a.md\" }))",
+        "Ok(Memory { command: Placed { number: 3, path: \"docs/a.md\" }, json: false })",
     ),
     (
         "memory placed 3 --x",
-        "Ok(Memory(Placed { number: 3, path: \"--x\" }))",
+        "Ok(Memory { command: Placed { number: 3, path: \"--x\" }, json: false })",
     ),
     (
         "memory building 3 m118/table docs/a.md",
-        "Ok(Memory(Building { number: 3, branch: \"m118/table\", path: \"docs/a.md\" }))",
+        "Ok(Memory { command: Building { number: 3, branch: \"m118/table\", path: \"docs/a.md\" }, json: false })",
     ),
     (
         "memory building 3 --branch --path",
-        "Ok(Memory(Building { number: 3, branch: \"--branch\", path: \"--path\" }))",
+        "Ok(Memory { command: Building { number: 3, branch: \"--branch\", path: \"--path\" }, json: false })",
     ),
     (
         "memory unbuilt 3 not needed now",
-        "Ok(Memory(Unbuilt { number: 3, reason: \"not needed now\" }))",
+        "Ok(Memory { command: Unbuilt { number: 3, reason: \"not needed now\" }, json: false })",
     ),
     (
         "memory outdated 3 the api moved",
-        "Ok(Memory(Outdated { number: 3, reason: \"the api moved\" }))",
+        "Ok(Memory { command: Outdated { number: 3, reason: \"the api moved\" }, json: false })",
     ),
     (
         "memory skipped 3 one reason",
-        "Ok(Memory(Skipped { number: 3, reason: \"one reason\" }))",
+        "Ok(Memory { command: Skipped { number: 3, reason: \"one reason\" }, json: false })",
     ),
     (
         "memory stale 3 \"what changed\"",
-        "Ok(Memory(Stale { number: 3, reason: \"what changed\" }))",
+        "Ok(Memory { command: Stale { number: 3, reason: \"what changed\" }, json: false })",
     ),
     (
         "memory stale 3 --reason it moved",
-        "Ok(Memory(Stale { number: 3, reason: \"--reason it moved\" }))",
+        "Ok(Memory { command: Stale { number: 3, reason: \"--reason it moved\" }, json: false })",
     ),
     (
         "memory search alpha",
-        "Ok(Memory(Search { words: \"alpha\" }))",
+        "Ok(Memory { command: Search { words: \"alpha\" }, json: false })",
     ),
     (
         "memory search alpha beta gamma",
-        "Ok(Memory(Search { words: \"alpha beta gamma\" }))",
+        "Ok(Memory { command: Search { words: \"alpha beta gamma\" }, json: false })",
     ),
     (
         "memory search --since yesterday",
-        "Ok(Memory(Search { words: \"--since yesterday\" }))",
+        "Ok(Memory { command: Search { words: \"--since yesterday\" }, json: false })",
     ),
     (
         "memory search -- foo",
-        "Ok(Memory(Search { words: \"-- foo\" }))",
+        "Ok(Memory { command: Search { words: \"-- foo\" }, json: false })",
     ),
     (
         "memory search \"two words\" three",
-        "Ok(Memory(Search { words: \"two words three\" }))",
+        "Ok(Memory { command: Search { words: \"two words three\" }, json: false })",
     ),
     (
         "memory add \"a fact about the build\"",
-        "Ok(Memory(Add { text: \"a fact about the build\" }))",
+        "Ok(Memory { command: Add { text: \"a fact about the build\" }, json: false })",
     ),
     (
         "memory add a fact in many words",
-        "Ok(Memory(Add { text: \"a fact in many words\" }))",
+        "Ok(Memory { command: Add { text: \"a fact in many words\" }, json: false })",
     ),
     (
         "memory add --json is text here",
-        "Ok(Memory(Add { text: \"--json is text here\" }))",
+        "Ok(Memory { command: Add { text: \"--json is text here\" }, json: false })",
     ),
-    ("memory add -x y", "Ok(Memory(Add { text: \"-x y\" }))"),
+    ("memory add -x y", "Ok(Memory { command: Add { text: \"-x y\" }, json: false })"),
     (
         "memory add --repo /r --request-id r1",
-        "Ok(Memory(Add { text: \"--repo /r --request-id r1\" }))",
+        "Ok(Memory { command: Add { text: \"--repo /r --request-id r1\" }, json: false })",
     ),
     ("browser help", "Ok(BrowserHelp)"),
     ("browser connect", "Ok(BrowserConnect { display_id: None })"),
@@ -420,27 +444,27 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "browser snapshot d1",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None, json: false }))",
     ),
     (
         "browser snapshot d1 --interactive",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: true, diff: false, grep: None }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: true, diff: false, grep: None, json: false }))",
     ),
     (
         "browser snapshot d1 --diff",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: true, grep: None }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: true, grep: None, json: false }))",
     ),
     (
         "browser snapshot d1 --grep Sign",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: Some(\"Sign\") }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: Some(\"Sign\"), json: false }))",
     ),
     (
         "browser snapshot d1 --interactive --grep \"Sign in\"",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: true, diff: false, grep: Some(\"Sign in\") }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: true, diff: false, grep: Some(\"Sign in\"), json: false }))",
     ),
     (
         "browser snapshot d1 --",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None, json: false }))",
     ),
     (
         "browser click d1 @3",
@@ -640,15 +664,15 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "browser console d1",
-        "Ok(BrowserPage(Console { display: \"d1\" }))",
+        "Ok(BrowserPage(Console { display: \"d1\", json: false }))",
     ),
     (
         "browser network d1",
-        "Ok(BrowserPage(Network { display: \"d1\" }))",
+        "Ok(BrowserPage(Network { display: \"d1\", json: false }))",
     ),
     (
         "browser snapshot d1 --verify 300",
-        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None }))",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None, json: false }))",
     ),
     (
         "browser wait d1 --text Done --verify 300",
@@ -664,11 +688,11 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "browser console d1 --verify 0300",
-        "Ok(BrowserPage(Console { display: \"d1\" }))",
+        "Ok(BrowserPage(Console { display: \"d1\", json: false }))",
     ),
     (
         "browser network d1 --verify 300",
-        "Ok(BrowserPage(Network { display: \"d1\" }))",
+        "Ok(BrowserPage(Network { display: \"d1\", json: false }))",
     ),
 ];
 

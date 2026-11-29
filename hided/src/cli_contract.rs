@@ -87,8 +87,6 @@ pub enum Input {
     Session,
     /// A letter body: not blank, at most `BODY_LIMIT` bytes.
     Body,
-    /// A SHA-256 as 64 lowercase hexadecimal digits.
-    Sha256,
     /// A git commit: 7 to 64 hexadecimal digits.
     Commit,
     /// Two decimal integers as `<passed>/<total>`.
@@ -158,7 +156,6 @@ impl Input {
             Key => "key",
             Session => "session",
             Body => "body",
-            Sha256 => "sha256",
             Commit => "commit",
             Ratio => "ratio",
             Span => "span",
@@ -453,7 +450,7 @@ const fn spec(
 
 use Input::{
     Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
-    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Sha256,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session,
     Span, Text, Unsigned, Unsigned32, Word, Words,
 };
 
@@ -696,6 +693,7 @@ const BROWSER_SNAPSHOT: &[Opt] = &[
         ..optional("--grep", Word)
     },
     KEPT_VERIFY,
+    switch("--json"),
 ];
 
 const BROWSER_CLICK: &[Opt] = &[
@@ -996,16 +994,18 @@ pub const COMMANDS: &[Spec] = &[
         ],
         &["agent", "agent_register_check"],
     ),
-    // Every registration, or with `--live` only those not ended (running
-    // or asleep). With `--device`, the registrations another machine's
-    // core keeps, asked of that core (PRD device-connect-iroh D-72).
+    // The registrations not ended (running, asleep or closed), which
+    // `--live` names, or with `--all` every one. With `--device`, the
+    // registrations another machine's core keeps, asked of that core (PRD
+    // device-connect-iroh D-72).
     Spec {
         words: &["agent", "list"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
         options: &[
-            switch("--live"),
+            exclusive("--live", &["--all"]),
+            exclusive("--all", &["--live"]),
             optional("--device", Text),
             switch("--json"),
         ],
@@ -2204,43 +2204,6 @@ pub const COMMANDS: &[Spec] = &[
     spec(&["letter", "cancel"], ID, &[], &["letter"]),
     spec(&["letter", "show"], ID, &[], &["letter"]),
     spec(&["inbox"], &[], &[], &["inbox"]),
-    spec(
-        &["inbox", "--hook"],
-        &[],
-        &[
-            optional("--prompt-digest", Sha256),
-            optional("--session", Session),
-            Opt {
-                name: "--tool",
-                value: None,
-                values: 0,
-                required: false,
-                requires: &["--session"],
-                conflicts: &["--turn-end"],
-                repeats: None,
-            },
-            Opt {
-                name: "--turn-end",
-                value: None,
-                values: 0,
-                required: false,
-                requires: &["--session"],
-                conflicts: &["--tool"],
-                repeats: None,
-            },
-        ],
-        &["intake"],
-    ),
-    Spec {
-        words: &["inbox", "--confirm"],
-        arguments: ID,
-        repeats: Some(BUNDLE_LETTERS),
-        needs_one_of: &[],
-        options: &[],
-        rest: None,
-        answers: &["confirmed"],
-        refusals: &[],
-    },
     spec(&["inbox", "ack"], ID, &[], &["acknowledged"]),
     spec(
         &["watch", "start"],
@@ -2321,6 +2284,7 @@ pub const COMMANDS: &[Spec] = &[
                 conflicts: &["--file"],
                 repeats: None,
             },
+            switch("--json"),
         ],
         rest: None,
         answers: &["mission_planned"],
@@ -2944,6 +2908,7 @@ pub const COMMANDS: &[Spec] = &[
             // `--ask [why]`: the reason may follow as the next word.
             switch("--ask"),
             optional("--reason", Text),
+            switch("--json"),
         ],
         rest: None,
         answers: &["plan"],
@@ -3033,9 +2998,8 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &["plan_agent_unknown"],
     },
     // `browser`, `file`, `diff`, `view`, `links`, `session` and `memory`:
-    // their words, arguments and options only. Their answers do not share one
-    // shape yet, so they name no answer schema and their topics no envelope
-    // (`docs/delivery/commands.md`).
+    // their words, arguments and options, and their topics' envelopes. They
+    // name no answer schema yet (`docs/delivery/commands.md`).
     spec(
         &["browser", "open"],
         &[Arg {
@@ -3186,8 +3150,18 @@ pub const COMMANDS: &[Spec] = &[
         &[],
         &[KEPT_VERIFY],
     ),
-    browser_spec(&["browser", "console"], DISPLAY, &[], &[KEPT_VERIFY]),
-    browser_spec(&["browser", "network"], DISPLAY, &[], &[KEPT_VERIFY]),
+    browser_spec(
+        &["browser", "console"],
+        DISPLAY,
+        &[],
+        &[KEPT_VERIFY, switch("--json")],
+    ),
+    browser_spec(
+        &["browser", "network"],
+        DISPLAY,
+        &[],
+        &[KEPT_VERIFY, switch("--json")],
+    ),
     spec(&["file", "open"], PATH, VIEW_OPEN, &[]),
     spec(&["diff", "open"], PATH, VIEW_OPEN, &[]),
     spec(
@@ -3305,11 +3279,11 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[],
     },
-    spec(&["memory", "show"], CARD, &[], &[]),
+    spec(&["memory", "show"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "search"], WORDS, &[], &[]),
     spec(&["memory", "add"], TEXT, &[], &[]),
-    spec(&["memory", "forget"], CARD, &[], &[]),
-    spec(&["memory", "undo"], CARD, &[], &[]),
+    spec(&["memory", "forget"], CARD, &[switch("--json")], &[]),
+    spec(&["memory", "undo"], CARD, &[switch("--json")], &[]),
     spec(
         &["memory", "placed"],
         &[
@@ -3321,7 +3295,7 @@ pub const COMMANDS: &[Spec] = &[
                 value_with: None,
             },
         ],
-        &[],
+        &[switch("--json")],
         &[],
     ),
     spec(
@@ -3341,15 +3315,15 @@ pub const COMMANDS: &[Spec] = &[
                 value_with: None,
             },
         ],
-        &[],
+        &[switch("--json")],
         &[],
     ),
     spec(&["memory", "unbuilt"], CARD_AND_REASON, &[], &[]),
     spec(&["memory", "outdated"], CARD_AND_REASON, &[], &[]),
     spec(&["memory", "skipped"], CARD_AND_REASON, &[], &[]),
     spec(&["memory", "stale"], CARD_AND_REASON, &[], &[]),
-    spec(&["memory", "release"], CARD, &[], &[]),
-    spec(&["memory", "recheck"], CARD, &[], &[]),
+    spec(&["memory", "release"], CARD, &[switch("--json")], &[]),
+    spec(&["memory", "recheck"], CARD, &[switch("--json")], &[]),
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
@@ -3786,27 +3760,49 @@ fn retired_spellings(spec: &Spec, table: &retired::Table) -> Vec<Vec<&'static st
         .collect()
 }
 
+/// The topics whose printed line the contract describes. Format 2 prints
+/// every one in the one shape (`cli_answer::line_for`).
+const ENVELOPE_TOPICS: &[&str] = &[
+    "agent",
+    "ps",
+    "letter",
+    "inbox",
+    "watch",
+    "mission",
+    "task",
+    "automation",
+    "device",
+    "pane",
+    "workspace",
+    "checkout",
+    "bot",
+    "skill",
+    "mcp",
+    "browser",
+    "file",
+    "diff",
+    "view",
+    "links",
+    "session",
+    "memory",
+];
+
 /// Where each topic's printed line carries the answer and, when the
-/// command fails (a non-zero exit), the failure's code; a retired topic
-/// word keeps its key beside the one it is now.
+/// command fails (a non-zero exit), the failure's code: the one shape,
+/// `{"ok":true,"value":…}` or `{"ok":false,"error":{"code",…}}`, on every
+/// topic; a retired topic word keeps its key beside the one it is now.
 fn envelopes(table: &retired::Table) -> Value {
-    let mut envelopes = json!({
-        "agent": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "ps": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "letter": {"ok": "ok", "answer": "result", "code": "reason"},
-        "inbox": {"ok": "ok", "answer": "result", "code": "reason"},
-        "watch": {"ok": "ok", "answer": "result", "code": "reason"},
-        "mission": {"ok": "ok", "answer": "result", "code": "reason"},
-        "task": {"ok": "ok", "answer": "result", "code": "reason"},
-        "automation": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "device": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "pane": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "workspace": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "checkout": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "bot": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "skill": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "mcp": {"ok": "ok", "answer": "value", "code": "error.code"},
-    });
+    let mut envelopes = Value::Object(
+        ENVELOPE_TOPICS
+            .iter()
+            .map(|topic| {
+                (
+                    (*topic).to_owned(),
+                    json!({"ok": "ok", "answer": "value", "code": "error.code"}),
+                )
+            })
+            .collect(),
+    );
     let map = envelopes
         .as_object_mut()
         .expect("the envelopes are an object");
@@ -4195,10 +4191,6 @@ mod tests {
             Key => ("k1", "-x"),
             Session => ("/sessions/a.jsonl", "-x"),
             Body => ("multi\nline body", " "),
-            Sha256 => (
-                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-                "BA7816BF",
-            ),
             Commit => ("abc1234", "xyz"),
             Ratio => ("3/4", "x/4"),
             Span => ("30m", "30"),
@@ -4337,7 +4329,7 @@ mod tests {
                 | CommandKind::ViewStatus { .. }
                 | CommandKind::Links(_)
                 | CommandKind::Session(_)
-                | CommandKind::Memory(_))
+                | CommandKind::Memory { .. })
         )
     }
 
@@ -5032,11 +5024,21 @@ mod tests {
             "--device",
             "text on every command that acts on a device (it was --machine, text), key on device accept-ssh, the asking machine's id, which another Hide sends",
         ),
+        (
+            "--json",
+            "switch, and the retired plan document (json) on mission plan and task set, read as --inline only when a value follows it",
+        ),
     ];
 
     /// The option names of `commands` that take more than one value type,
-    /// less the `allowed` ones, and an allowed one that no longer does.
-    fn value_type_problems(commands: &[Spec], allowed: &[(&str, &str)]) -> Vec<String> {
+    /// with each retired option as the contract lists it (the value type of
+    /// the option it is now, under its old name), less the `allowed` ones,
+    /// and an allowed one that no longer does.
+    fn value_type_problems(
+        commands: &[Spec],
+        table: &retired::Table,
+        allowed: &[(&str, &str)],
+    ) -> Vec<String> {
         // `one_of` with other values is another type: `--status` of a
         // mission node is not a plan step's.
         let kind = |value: Option<Input>| match value {
@@ -5056,6 +5058,13 @@ mod tests {
                     .entry(option.name)
                     .or_default()
                     .insert(kind(option.value));
+            }
+            for flags in table.options.iter().filter(|flags| flags.command == spec.words) {
+                for flag in flags.renamed {
+                    if let Some(now) = spec.options.iter().find(|option| option.name == flag.now) {
+                        types.entry(flag.old).or_default().insert(kind(now.value));
+                    }
+                }
             }
         }
         let mut problems = Vec::new();
@@ -5081,7 +5090,7 @@ mod tests {
     #[test]
     fn an_option_name_takes_one_value_type_across_the_table() {
         assert_eq!(
-            value_type_problems(COMMANDS, VALUE_TYPE_EXCEPTIONS),
+            value_type_problems(COMMANDS, &retired::TABLE, VALUE_TYPE_EXCEPTIONS),
             Vec::<String>::new()
         );
     }
@@ -5105,7 +5114,11 @@ mod tests {
                 &[],
             ),
         ];
-        let problems = value_type_problems(WRONG, &[("--for", "two ranges")]).join("\n");
+        let empty = retired::Table {
+            commands: &[],
+            options: &[],
+        };
+        let problems = value_type_problems(WRONG, &empty, &[("--for", "two ranges")]).join("\n");
         assert!(problems.contains("--depth takes"), "{problems}");
         assert!(problems.contains("--mode takes"), "{problems}");
         assert!(
@@ -5224,8 +5237,8 @@ mod tests {
     /// Commands the usage leaves out, each with why: a program calls them
     /// and no person or agent types them.
     const PROGRAM_ONLY: &[(&str, &str)] = &[(
-        "inbox --confirm",
-        "the prompt hook confirms the letters it showed (hide-agent-hooks/src/hook_request.rs)",
+        "workspace bootstrap",
+        "a live check registers its pane's checkout and reads value.reference (scripts/agent_live_check/runtime.py)",
     )];
 
     /// Options of the table the usage leaves out, each with why: a spelling
@@ -5537,8 +5550,12 @@ mod tests {
                 }
                 // The old name stays in the contract as the retired option,
                 // with the value type it had; a current option of the same
-                // name would change that type (`--json <plan>` as `--json`).
-                if spec.options.iter().any(|option| option.name == flag.old) {
+                // name would change that type, unless the old spelling is
+                // the one with a value and the current one the switch of the
+                // same name (`--json <plan>` beside a bare `--json`).
+                if spec.options.iter().any(|option| {
+                    option.name == flag.old && !(flag.only_with_value && option.value.is_none())
+                }) {
                     problems.push(format!("retired hide {command} {} is used", flag.old));
                 }
                 let now_line = argv(spec, now.conflicts, None, spec.repeats.unwrap_or(1));
@@ -5567,6 +5584,41 @@ mod tests {
             parse_args(&hide_line(&["plan", "set", "--json", "{\"nodes\": []}"])),
             parse_args(&hide_line(&["task", "set", "--inline", "{\"nodes\": []}"]))
         );
+        // A bare `--json` is the switch every other command has, and
+        // `--json <plan>` stays the retired spelling of `--inline`
+        // (`design.md` D8), on both commands and in both orders.
+        let plan = "{\"nodes\": []}";
+        for (bare, inline) in [
+            (
+                vec!["mission", "plan", "--json", "--inline", plan],
+                vec!["mission", "plan", "--inline", plan],
+            ),
+            (
+                vec!["mission", "plan", "--inline", plan, "--json"],
+                vec!["mission", "plan", "--inline", plan],
+            ),
+            (
+                vec!["task", "set", "--json", "--file", "p.json"],
+                vec!["task", "set", "--file", "p.json"],
+            ),
+            (
+                vec!["task", "set", "--inline", plan, "--json"],
+                vec!["task", "set", "--inline", plan],
+            ),
+            (
+                vec!["mission", "plan", "--json", plan],
+                vec!["mission", "plan", "--inline", plan],
+            ),
+            (
+                vec!["task", "set", "--json", plan],
+                vec!["task", "set", "--inline", plan],
+            ),
+        ] {
+            let (bare, inline) = (hide_line(&bare), hide_line(&inline));
+            assert!(admit(&bare[1..]).is_ok(), "{bare:?}");
+            assert!(parse_args(&inline).is_ok(), "{inline:?}");
+            assert_eq!(parse_args(&bare), parse_args(&inline), "{bare:?}");
+        }
         assert!(matches!(
             parse_args(&hide_line(&["plan", "show"])),
             Ok(CommandKind::Plan(_))
@@ -5602,10 +5654,9 @@ mod tests {
 
     /// An old spelling of the second batch of names (`hided/AGENTS.md`, One
     /// name per thing) parses as the command it is now, and the rewrite
-    /// leaves an option's value, the words after `--` and a hook's own
-    /// `workspace info --hook` as they are.
+    /// leaves an option's value and the words after `--` as they are.
     #[test]
-    fn an_old_spelling_keeps_its_values_the_words_after_dashes_and_the_hooks_command() {
+    fn an_old_spelling_keeps_its_values_and_the_words_after_dashes() {
         let parse = |line: &str| parse_args(&hide_line(&shell_words(line)));
         let same = |old: &str, now: &str| {
             let (then, today) = (parse(old), parse(now));
@@ -5613,10 +5664,6 @@ mod tests {
             assert_eq!(then, today, "{old}");
             format!("{today:?}")
         };
-        assert!(matches!(
-            parse("workspace info --hook"),
-            Ok(CommandKind::WorkspaceHookInfo)
-        ));
         assert!(matches!(
             parse("workspace info"),
             Ok(CommandKind::WorkspaceInfo)
@@ -5674,6 +5721,26 @@ mod tests {
             edited.contains("\"--agent\", \"codex\", \"--task\""),
             "{edited}"
         );
+    }
+
+    /// The commands only a hook once ran are gone (`design.md` D11): each
+    /// answers with its usage, as a word that names no command does, and
+    /// `workspace bootstrap`, which a program still runs, stays.
+    #[test]
+    fn the_hook_only_commands_are_gone() {
+        let parse = |line: &str| parse_args(&hide_line(&shell_words(line)));
+        for gone in [
+            "workspace info --hook",
+            "workspace status --hook",
+            "workspace memory --event SessionStart --runtime claude --session s-1",
+        ] {
+            assert!(parse(gone).is_err(), "{gone}");
+            assert!(!names(&shell_words(gone)), "{gone}");
+        }
+        assert!(matches!(
+            parse("workspace bootstrap"),
+            Ok(CommandKind::WorkspaceBootstrap)
+        ));
     }
 
     /// `line` split as a POSIX shell splits it.
@@ -5817,12 +5884,19 @@ mod tests {
             json!({"old": ["plan"], "now": ["task"]})
         );
         assert_eq!(document["envelopes"]["plan"], document["envelopes"]["task"]);
-        assert_eq!(document["envelopes"]["task"]["answer"], "result");
         assert_eq!(
             document["envelopes"]["request"],
             document["envelopes"]["letter"]
         );
-        assert_eq!(document["envelopes"]["letter"]["answer"], "result");
+        // Every key, a retired topic's among them, says the one shape
+        // (`changes.md` K2).
+        let one = json!({"ok": "ok", "answer": "value", "code": "error.code"});
+        for (topic, envelope) in document["envelopes"].as_object().expect("envelopes") {
+            assert_eq!(envelope, &one, "{topic}");
+        }
+        for topic in ["browser", "file", "diff", "view", "links", "session", "memory"] {
+            assert!(document["envelopes"].get(topic).is_some(), "{topic}");
+        }
     }
 
     /// The forms a later rename writes: an option row lists the old option

@@ -102,9 +102,8 @@ pub const VARIABLES: &[(&str, &str)] = &[(crate::env::HIDE_ACCESS, crate::env::H
 pub const SECTIONS: &[(&str, &str)] = &[("access", "bot")];
 
 /// Where one command's answer carries what [`FIELDS`] and [`CODES`]
-/// rename. A path is read inside the answer (the line's `value`, or its
-/// `result` on the topics that still print that) or, for `refused`, inside a
-/// refusal's `error`: `""` is the object itself, a name steps into a key,
+/// rename. A path is read inside the answer (the line's `value`, once the
+/// line is in the one shape) or, for `refused`, inside a refusal's `error`: `""` is the object itself, a name steps into a key,
 /// and `[]` into each item of a list.
 #[derive(Clone, Copy, Debug)]
 pub struct Renames {
@@ -300,14 +299,15 @@ pub fn text_for(command: &[&str], error: &str) -> String {
 }
 
 /// `line`, an answer of `command` (its current words), as the command line
-/// prints it.
-pub fn line_for(command: &[&str], mut line: Value) -> Value {
+/// prints it: in the one shape, `{"ok":true,"value":…}` or
+/// `{"ok":false,"error":{"code","message",…}}`, with the old words renamed.
+pub fn line_for(command: &[&str], line: Value) -> Value {
     if kept(command) {
         return line;
     }
+    let mut line = shaped(line);
     if line.get("ok") == Some(&Value::Bool(false)) {
         rename_code(line.pointer_mut("/error/code"));
-        rename_code(line.get_mut("reason"));
     }
     let Some(renames) = RENAMES
         .iter()
@@ -316,14 +316,12 @@ pub fn line_for(command: &[&str], mut line: Value) -> Value {
     else {
         return line;
     };
-    for key in ["value", "result"] {
-        if let Some(answer) = line.get_mut(key) {
-            for path in renames.fields {
-                at(answer, path, &mut rename_fields);
-            }
-            for path in renames.codes {
-                at(answer, path, &mut |value| rename_code(Some(value)));
-            }
+    if let Some(answer) = line.get_mut("value") {
+        for path in renames.fields {
+            at(answer, path, &mut rename_fields);
+        }
+        for path in renames.codes {
+            at(answer, path, &mut |value| rename_code(Some(value)));
         }
     }
     if let Some(error) = line.get_mut("error") {
@@ -332,6 +330,76 @@ pub fn line_for(command: &[&str], mut line: Value) -> Value {
         }
     }
     line
+}
+
+/// A refusal's own keys, which keep their names under `error`
+/// (`changes.md` S4). `request_id` is among them only beside `applied`,
+/// where it is the caller's retry key ([`shaped`]).
+pub const REFUSAL_KEYS: &[&str] = &[
+    "detail",
+    "applied",
+    "view_id",
+    "display",
+    "page",
+    "result",
+    "request_id",
+];
+
+/// `line` in the one shape. The daemon and the core answer on the result
+/// side (`{"type":"workspace_result","request_id","ok":true,"result"}` and
+/// `{"ok":false,"reason","next_action",…}`), the side 1.2.13 printed for
+/// letters, missions, tasks, waits, files and Views, and these reach the
+/// command line as they were sent, from this Hide and from an older one
+/// alike, so the one place they become the value side is here
+/// (`design.md` D1): `result` is the `value`; `reason` and `next_action`
+/// are the `error`'s `code` and `message`, and a refusal's own keys move
+/// under `error` by the same names. `type` is a transport tag, and a
+/// `request_id` is the daemon's own round trip, except on a refusal that
+/// says whether it was `applied`, where it is the key the caller retries
+/// with. A key no move names stays where it was. A line already in the
+/// one shape, and one with no `ok`, are printed as they are.
+fn shaped(line: Value) -> Value {
+    let Value::Object(mut map) = line else {
+        return line;
+    };
+    match map.get("ok") {
+        Some(Value::Bool(true)) if !map.contains_key("value") && map.contains_key("result") => {
+            map.remove("type");
+            map.remove("request_id");
+            let value = map.remove("result").unwrap_or(Value::Null);
+            map.insert("value".to_owned(), value);
+        }
+        Some(Value::Bool(false)) if !map.contains_key("error") && map.contains_key("reason") => {
+            map.remove("type");
+            if !map.contains_key("applied") {
+                map.remove("request_id");
+            }
+            let mut error = serde_json::Map::new();
+            error.insert(
+                "code".to_owned(),
+                map.remove("reason").unwrap_or(Value::Null),
+            );
+            if let Some(message) = map.remove("next_action") {
+                error.insert("message".to_owned(), message);
+            }
+            for key in REFUSAL_KEYS {
+                if let Some(value) = map.remove(*key) {
+                    error.insert((*key).to_owned(), value);
+                }
+            }
+            map.insert("error".to_owned(), Value::Object(error));
+        }
+        _ => return Value::Object(map),
+    }
+    // `ok` first, then the answer or the error, then any key no move named.
+    let mut ordered = serde_json::Map::new();
+    for key in ["ok", "value", "error"] {
+        if let Some(value) = map.remove(key) {
+            ordered.insert(key.to_owned(), value);
+        }
+    }
+    ordered.extend(map);
+    Value::Object(ordered)
 }
 
 fn rename_code(value: Option<&mut Value>) {
@@ -398,7 +466,7 @@ mod tests {
             let result_side = json!({"ok": false, "reason": old, "next_action": "m"});
             assert_eq!(
                 line_for(&["mission", "node"], result_side),
-                json!({"ok": false, "reason": new, "next_action": "m"}),
+                json!({"ok": false, "error": {"code": new, "message": "m"}}),
             );
         }
         // A code that did not move, and a `reason` of a success, stay.
@@ -472,7 +540,7 @@ mod tests {
     /// own settings, a page's result.
     #[test]
     fn an_authored_or_saved_machine_key_is_never_renamed() {
-        let mission = json!({"ok": true, "result": {"mission": {
+        let mission = json!({"ok": true, "value": {"mission": {
             "checkers": {"machine": "legacy", "access": "x", "workspace": "w"},
             "plan": {"nodes": [{"key": "n1", "machine": "authored"}]},
             "nodes": [{"key": "n1", "machine": "d1",
@@ -481,7 +549,7 @@ mod tests {
         }}});
         assert_eq!(
             line_for(&["mission", "show"], mission),
-            json!({"ok": true, "result": {"mission": {
+            json!({"ok": true, "value": {"mission": {
                 "checkers": {"machine": "legacy", "access": "x", "workspace": "w"},
                 "plan": {"nodes": [{"key": "n1", "machine": "authored"}]},
                 "nodes": [{"key": "n1", "device_id": "d1",
@@ -489,7 +557,7 @@ mod tests {
                                          "evidence": {"machine": "kept"}}]}],
             }}})
         );
-        let letter = json!({"ok": true, "result": {"id": "l1", "body": "{\"machine\":\"m\"}",
+        let letter = json!({"ok": true, "value": {"id": "l1", "body": "{\"machine\":\"m\"}",
                                                   "sender": {"machine": "kept"}}});
         assert_eq!(line_for(&["letter", "show"], letter.clone()), letter);
         let store = json!({"ok": true, "value": {"machine": "d1",
@@ -537,8 +605,8 @@ mod tests {
         let connect = json!({"ok": true, "machine": "build"});
         assert_eq!(line_for(&["connect"], connect.clone()), connect);
         assert_eq!(
-            line_for(&["device", "list"], look)["reason"],
-            "device_unavailable"
+            line_for(&["device", "list"], look),
+            json!({"ok": false, "error": {"code": "device_unavailable"}, "look": {"machine": "m"}}),
         );
     }
 
@@ -558,6 +626,101 @@ mod tests {
             text_for(&["device", "look-ssh"], "machine_unavailable"),
             "machine_unavailable"
         );
+    }
+
+    /// R+ and R2+ (`design.md` D1): the daemon's success and the core's
+    /// print as the value side; the transport tag and the round trip's id
+    /// go, and what the answer itself carries stays inside it.
+    #[test]
+    fn a_result_side_success_prints_its_result_as_the_value() {
+        let letter = json!({"type": "workspace_result", "request_id": "r1", "ok": true,
+                            "result": {"id": "letter-1", "state": "sent", "request_id": "r1"}});
+        assert_eq!(
+            line_for(&["letter", "send"], letter),
+            json!({"ok": true, "value": {"id": "letter-1", "state": "sent", "request_id": "r1"}}),
+        );
+        let task = json!({"ok": true, "result": {"plan": {"steps": []}}});
+        assert_eq!(
+            line_for(&["task", "show"], task),
+            json!({"ok": true, "value": {"plan": {"steps": []}}}),
+        );
+        // A mission the core answers on the result side has its owned
+        // fields renamed once it is the value.
+        let mission = json!({"ok": true, "result": {"mission": {"nodes": [
+            {"key": "n1", "machine": "d1", "criteria": []}]}}});
+        assert_eq!(
+            line_for(&["mission", "node"], mission),
+            json!({"ok": true, "value": {"mission": {"nodes": [
+                {"key": "n1", "device_id": "d1", "criteria": []}]}}}),
+        );
+        let keys: Vec<String> = line_for(&["inbox"], json!({"result": [], "ok": true, "type": "workspace_result"}))
+            .as_object()
+            .expect("a line")
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(keys, ["ok", "value"]);
+    }
+
+    /// R- and R2- (`design.md` D1, `changes.md` S3-S5, S10, S13): the code
+    /// and the next action are the error's code and message, a refusal's own
+    /// keys move under `error` by their names, and `request_id` stays only
+    /// where it is the key the caller retries an `applied` open with.
+    #[test]
+    fn a_result_side_refusal_keeps_its_own_keys_under_error() {
+        let missing = json!({"type": "workspace_result", "request_id": "r1", "ok": false,
+                             "reason": "file_missing", "next_action": "Check the path and retry"});
+        assert_eq!(
+            line_for(&["file", "open"], missing),
+            json!({"ok": false, "error": {"code": "file_missing", "message": "Check the path and retry"}}),
+        );
+        let unknown = json!({"ok": false, "request_id": "r2", "reason": "request_timeout",
+                             "applied": "unknown", "next_action": "retry with --request-id r2"});
+        assert_eq!(
+            line_for(&["view", "open"], unknown),
+            json!({"ok": false, "error": {"code": "request_timeout",
+                   "message": "retry with --request-id r2", "applied": "unknown", "request_id": "r2"}}),
+        );
+        let opened = json!({"ok": false, "request_id": "r3", "applied": "applied",
+                            "reason": "page_status_unavailable", "detail": "view_missing",
+                            "view_id": "d4", "result": {"view_id": "d4"}, "page": {"state": "x"},
+                            "next_action": "Run hide view show d4"});
+        assert_eq!(
+            line_for(&["browser", "open"], opened),
+            json!({"ok": false, "error": {"code": "page_status_unavailable",
+                   "message": "Run hide view show d4", "detail": "view_missing", "applied": "applied",
+                   "view_id": "d4", "page": {"state": "x"}, "result": {"view_id": "d4"},
+                   "request_id": "r3"}}),
+        );
+        let page = json!({"ok": false, "reason": "page_unresponsive", "display": "d4",
+                          "next_action": "n"});
+        assert_eq!(
+            line_for(&["browser", "click"], page),
+            json!({"ok": false, "error": {"code": "page_unresponsive", "message": "n", "display": "d4"}}),
+        );
+        // U-: a line that asked for JSON and could not be read.
+        let usage = json!({"ok": false, "reason": "invalid_arguments", "next_action": "usage: hide x"});
+        assert_eq!(
+            line_for(&[], usage),
+            json!({"ok": false, "error": {"code": "invalid_arguments", "message": "usage: hide x"}}),
+        );
+        // A key no move names stays where it was.
+        let other = json!({"ok": false, "reason": "r", "next_action": "n", "elsewhere": 1});
+        assert_eq!(
+            line_for(&["wait", "pr"], other),
+            json!({"ok": false, "error": {"code": "r", "message": "n"}, "elsewhere": 1}),
+        );
+    }
+
+    /// V+ and V-: already the one shape, printed as they are but for the
+    /// renamed words.
+    #[test]
+    fn a_line_in_the_one_shape_keeps_it() {
+        let success = json!({"ok": true, "value": {"result": 1, "reason": "kept"}});
+        assert_eq!(line_for(&["agent", "read"], success.clone()), success);
+        let refusal = json!({"ok": false, "error": {"code": "pane_unknown", "message": "m",
+                             "sent": {"bytes": 3}}});
+        assert_eq!(line_for(&["pane", "send"], refusal.clone()), refusal);
     }
 
     #[test]

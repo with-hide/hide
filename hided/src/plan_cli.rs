@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 /// The guide `hide task help` prints, which the `hide-task` skill points at.
 pub const HELP: &str = include_str!("../assets/task/help.md");
 
-pub const USAGE: &str = "hide task help\nhide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>]\nhide task node <key> [--status planned|working|done|dropped] [--line <text>] [--pr <number> | --file <path>]\nhide task approve [<agent>]\nhide task drop [<agent>]\nhide task show [<agent>]";
+pub const USAGE: &str = "hide task help\nhide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>] [--json]\nhide task node <key> [--status planned|working|done|dropped] [--line <text>] [--pr <number> | --file <path>]\nhide task approve [<agent>]\nhide task drop [<agent>]\nhide task show [<agent>]";
 
 /// The largest plan file read from disk.
 const FILE_LIMIT: u64 = 96 * 1024;
@@ -78,6 +78,12 @@ fn flags(args: &[String], valued: &[&str]) -> Result<Flags, String> {
                     at += 1;
                 }
             }
+            continue;
+        }
+        // Every answer is the one JSON line, so the switch asks for what it
+        // gets (`design.md` D8).
+        if arg == "--json" {
+            at += 1;
             continue;
         }
         if valued.contains(&arg) {
@@ -314,7 +320,7 @@ pub fn run(env: &Env, command: PlanCli) -> Result<(), String> {
     match answer {
         Ok(answer) if answer["ok"] == true => {
             keep_context(&answer["result"]);
-            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {

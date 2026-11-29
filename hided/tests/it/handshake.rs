@@ -162,10 +162,21 @@ async fn a_hook_of_another_installations_pane_is_refused_by_this_accounts_daemon
         &dir.path().join("elsewhere"),
     ));
     let answer = tokio::task::spawn_blocking(move || {
-        hided::workspace_cli::request_hook(
-            &env,
-            hide_node_link::panes::HookCommand::WorkspaceInfo {},
+        use hide_agent_hooks::hook_request::{Caller, HookCommand, fresh_request_id, send};
+        let caller = Caller {
+            state_dir: &env.state_dir,
+            pane_id: env.pane_id.as_deref(),
+            install: env.install.as_deref(),
+            named: None,
+        };
+        send(
+            &caller,
+            &fresh_request_id().unwrap(),
+            HookCommand::WorkspaceInfo {},
+            std::time::Instant::now() + std::time::Duration::from_secs(10),
         )
+        .answer
+        .map_err(|failure| failure.reason)
     })
     .await
     .unwrap();
@@ -202,13 +213,13 @@ async fn the_cli_reaches_the_pane_bootstrap_from_powershell_and_git_bash() {
             &[
                 "-NoProfile",
                 "-Command",
-                "& $env:HIDE_TEST_CLI workspace info --hook",
+                "& $env:HIDE_TEST_CLI checkout show",
             ],
         ),
         (
             "Git Bash",
             git_bash,
-            &["-c", "\"$HIDE_TEST_CLI\" workspace info --hook"],
+            &["-c", "\"$HIDE_TEST_CLI\" checkout show"],
         ),
     ];
     let state = dir.path().to_path_buf();
@@ -237,43 +248,10 @@ async fn the_cli_reaches_the_pane_bootstrap_from_powershell_and_git_bash() {
     .await
     .unwrap();
     for (name, answer) in answers {
-        assert_eq!(answer["reason"], "caller_unavailable", "{name}: {answer}");
+        assert_eq!(answer["error"]["code"], "caller_unavailable", "{name}: {answer}");
     }
     running.stop();
     drop(dir);
-}
-
-/// An agent hook's status report with no daemon to take it answers its
-/// refusal as JSON on standard output, the one channel the hook reads, so
-/// the hook records the daemon as unavailable rather than its answer as
-/// unreadable.
-#[test]
-fn a_hook_status_report_with_no_daemon_answers_unavailable_as_json() {
-    use std::io::Write as _;
-    use std::process::{Command, Stdio};
-    let state = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hide"))
-        .args(["workspace", "status", "--hook"])
-        .env_remove(hided::env::HIDE_CAP_REF)
-        .env(hided::env::HIDE_STATE_DIR, state.path())
-        .env(hided::env::HIDE_PANE_ID, "w1:p1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("hide starts");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(br#"{"runtime":"claude-code","version":8,"session":"s1","turn":"done"}"#)
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(!output.status.success());
-    let first = String::from_utf8_lossy(&output.stdout);
-    let answer: Value = serde_json::from_str(first.lines().next().unwrap()).unwrap();
-    assert_eq!(answer["ok"], false);
-    assert_eq!(answer["reason"], "hide_unavailable");
 }
 
 /// A command whose `HIDE_CAP_REF` names a reference the daemon no longer

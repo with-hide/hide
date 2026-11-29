@@ -1,7 +1,7 @@
 # hide
 
 Hide is the operator's workspace for coding agents, and this guide is for an agent running in one of its panes.
-Outside Hide, or in a pane Hide does not know, the commands below are refused with a `reason` and a `next_action`; if you cannot get past that, this guide does not apply to the session.
+Outside Hide, or in a pane Hide does not know, the commands below are refused with an `error` whose `code` says why and whose `message` says what to do; if you cannot get past that, this guide does not apply to the session.
 Hide runs the terminals: each pane, its split, its working folder, the agent in it and its terminal.
 Hide draws them and keeps the rest: which tab and pane the operator sees, the letters and watches between agents, who started whom, Project Memory, the Views each Agent tab keeps in the right lane, the browser displays, and a Conductor's missions.
 You change Hide only through the `hide` commands below; what you print in your own pane is read by the operator, not by Hide.
@@ -17,7 +17,7 @@ Every pane, agent and letter command here is a `hide` command; there is no other
 - Your session's start note from Hide, when there is one, names your checkout and points at the commands you need most; when the note and this guide differ, the note is right for this pane.
 - `hide checkout show` answers the same for this checkout now: the Workspace, the checkout, the device id and the commands available.
 - `hide --help` lists the topics by group, and `hide <topic> --help`, or `hide help <topic>`, prints one topic's commands; `hide agent spawn --help` explains spawning, and `hide browser help`, `hide mission help` and `hide wait help` are the guides to their topics.
-- The agent, letter and Workspace commands print one JSON line, `{"ok":true,...}` or `{"ok":false,"reason":...,"next_action":...}`; follow `next_action`, and after a timeout read the state before you run the command again.
+- The agent, letter and Workspace commands print one JSON line, `{"ok":true,"value":...}` or `{"ok":false,"error":{"code":...,"message":...}}`; follow `error.message`, and after a timeout read the state before you run the command again.
 
 ## Letters
 
@@ -47,7 +47,7 @@ hide inbox
 ```
 hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] [--profile <name>] --name <name> --intent <key> --kind <kind> --repo <path> --branch <branch> [--path <path>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>]
 hide ps [--all] [--here] [--json]
-hide agent list
+hide agent list [--all]
 hide agent show <id|here|spawn id|intent>
 hide agent catalog [--device <device id>]
 hide agent sleep <id> [--actor <id>]
@@ -60,7 +60,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 - Never start an agent with `hide pane open` or by typing its program into a pane: that agent has no parent, letters or watch.
 - From the machine that runs Hide, start the agent on a connected device by adding `--device <device id>` (the `device_id` `hide checkout show` shows, and `hide agent list` shows for agents there); `--repo` and `--path` are then that device's paths. An agent on a device cannot use `--device`: it is refused with `device_not_permitted`.
 - See current panes and agents with `hide ps`: one tree of the live panes and the agents in them; `--here` keeps this project, `--all` adds ended registrations, `--json` gives the flat list.
-- `hide agent list` shows the agents Hide knows, with their machine and their `runtime`: `running`, `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it), or `ended`; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
+- `hide agent list` shows the live agents Hide knows, with their machine and their `runtime`: `running`, or `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it); `--all` adds the `ended` ones; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
 - `hide agent show <id>` adds `state`, what the agent is doing now as the sidebar reads it: `activity` (`working`, `stopped` or `unknown`; a state Hide cannot read now is `unknown`, never ready), `waiting` (null when it waits on nothing; otherwise its `cause`, such as `question`, `approval`, `blocked`, `input_unconfirmed` or `human_turn` (with `human`: its kind, place and time), and `on`, `operator` or the agent id that should answer) and `pending_inputs` (a brief or letter Hide typed that the agent has not recorded, with its `attempts` and `phase`).
 - A child that never registered is still yours to look at: a spawn that stopped partway answers its code with `spawn` (`id` and `pane`), and `hide agent show <spawn id>`, or the intent you spawned it under, shows that spawn, its pane and its state. Running the same spawn again never starts a second child.
 - A stuck child: read its screen with `hide pane read <pane>`, then answer it with `hide pane send <pane> --key <name>`; Hide types an unconfirmed brief again once the screen is answered. You may answer a trust or approval screen for it when that is within your work: Hide does not check consent, and the operator sets how much agents may approve in Settings > Agents. A sign-in or a permission is the operator's: the agent at it declares it, as below.

@@ -1,6 +1,6 @@
 //! Small typed command surface for the core-owned durable mailbox.
 
-use hide_core::delivery::{BODY_LIMIT, BUNDLE_LETTERS, Command};
+use hide_core::delivery::{BODY_LIMIT, Command};
 
 use crate::env::Env;
 
@@ -17,7 +17,7 @@ pub const LETTER_USAGE: &str = concat!(
 );
 
 pub const INBOX_USAGE: &str = concat!(
-    "hide inbox [--hook [--prompt-digest <sha256>] [--session <id>] [--tool|--turn-end]]\nhide inbox ack <bundle>\n",
+    "hide inbox\nhide inbox ack <bundle>\n",
     needs_hide!()
 );
 
@@ -45,58 +45,6 @@ pub fn parse<'a>(
     if topic == "inbox" {
         return match verb {
             None => Ok(Command::Inbox { bundle: true }),
-            Some("--hook") => {
-                let mut prompt_digest = None;
-                let mut session = None;
-                let mut point = hide_node_link::panes::PullPoint::Prompt;
-                while let Some(flag) = args.next() {
-                    match flag.as_str() {
-                        "--tool" if point == hide_node_link::panes::PullPoint::Prompt => {
-                            point = hide_node_link::panes::PullPoint::Tool
-                        }
-                        "--turn-end" if point == hide_node_link::panes::PullPoint::Prompt => {
-                            point = hide_node_link::panes::PullPoint::TurnEnd
-                        }
-                        "--prompt-digest" if prompt_digest.is_none() => {
-                            prompt_digest = Some(
-                                args.next()
-                                    .filter(|digest| {
-                                        hide_core::delivery::valid_prompt_digest(digest)
-                                    })
-                                    .ok_or(usage)?
-                                    .clone(),
-                            );
-                        }
-                        "--session" if session.is_none() => {
-                            session = Some(
-                                args.next()
-                                    .filter(|id| hide_core::delivery::valid_session(id))
-                                    .ok_or(usage)?
-                                    .clone(),
-                            );
-                        }
-                        _ => return Err(usage.into()),
-                    }
-                }
-                // A tool event's ask names its session.
-                if point != hide_node_link::panes::PullPoint::Prompt && session.is_none() {
-                    return Err(usage.into());
-                }
-                // This `hide` confirms a whole bundle.
-                Ok(Command::Pull {
-                    prompt_digest,
-                    session,
-                    point,
-                    bundle: true,
-                })
-            }
-            Some("--confirm") => {
-                let ids: Vec<_> = args.cloned().collect();
-                if ids.is_empty() || ids.len() > BUNDLE_LETTERS || !ids.iter().all(|id| key(id)) {
-                    return Err(usage.into());
-                }
-                Ok(Command::Confirm { ids })
-            }
             Some("ack") => match (args.next(), args.next()) {
                 (Some(bundle), None) if key(bundle) => Ok(Command::AckBundle {
                     bundle: bundle.clone(),
@@ -238,23 +186,6 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
         .then(|| serde_json::to_value(&command).ok())
         .flatten();
     let result = (|| {
-        if let Command::Pull {
-            prompt_digest,
-            session,
-            point,
-            bundle,
-        } = &command
-        {
-            return crate::workspace_cli::request_hook(
-                env,
-                hide_node_link::panes::HookCommand::LetterPull {
-                    prompt_digest: prompt_digest.clone(),
-                    session: session.clone(),
-                    point: *point,
-                    bundle: *bundle,
-                },
-            );
-        }
         let mut credential = crate::workspace_cli::Credential::acquire(env)?;
         let hint = env.pane_id.clone();
         crate::workspace_cli::request_delivery(&mut credential, command, hint.as_deref())
@@ -310,81 +241,16 @@ mod tests {
             Command::Inbox { bundle: true }
         );
         assert!(parse_line(&["inbox", "wait"]).is_err());
+        // The hook's own forms are gone (`design.md` D11): a hook asks the
+        // daemon over its socket.
+        for gone in [
+            &["inbox", "--hook"][..],
+            &["inbox", "--hook", "--session", "abc", "--tool"],
+            &["inbox", "--confirm", "letter-1"],
+        ] {
+            assert!(parse_line(gone).is_err(), "{gone:?}");
+        }
         let digest = hide_core::delivery::prompt_digest("prompt");
-        assert_eq!(
-            parse_line(&["inbox", "--hook"]).unwrap(),
-            Command::Pull {
-                prompt_digest: None,
-                session: None,
-                point: hide_node_link::panes::PullPoint::Prompt,
-                bundle: true,
-            }
-        );
-        assert_eq!(
-            parse_line(&["inbox", "--hook", "--prompt-digest", &digest]).unwrap(),
-            Command::Pull {
-                prompt_digest: Some(digest.clone()),
-                session: None,
-                point: hide_node_link::panes::PullPoint::Prompt,
-                bundle: true,
-            }
-        );
-        assert_eq!(
-            parse_line(&[
-                "inbox",
-                "--hook",
-                "--session",
-                "abc",
-                "--prompt-digest",
-                &digest
-            ])
-            .unwrap(),
-            Command::Pull {
-                prompt_digest: Some(digest.clone()),
-                session: Some("abc".into()),
-                point: hide_node_link::panes::PullPoint::Prompt,
-                bundle: true,
-            }
-        );
-        assert_eq!(
-            parse_line(&["inbox", "--hook", "--session", "abc", "--tool"]).unwrap(),
-            Command::Pull {
-                prompt_digest: None,
-                session: Some("abc".into()),
-                point: hide_node_link::panes::PullPoint::Tool,
-                bundle: true,
-            }
-        );
-        assert!(parse_line(&["inbox", "--hook", "--tool"]).is_err());
-        assert_eq!(
-            parse_line(&["inbox", "--hook", "--session", "abc", "--turn-end"]).unwrap(),
-            Command::Pull {
-                prompt_digest: None,
-                session: Some("abc".into()),
-                point: hide_node_link::panes::PullPoint::TurnEnd,
-                bundle: true,
-            }
-        );
-        assert!(parse_line(&["inbox", "--hook", "--turn-end"]).is_err());
-        assert!(
-            parse_line(&[
-                "inbox",
-                "--hook",
-                "--session",
-                "abc",
-                "--tool",
-                "--turn-end"
-            ])
-            .is_err()
-        );
-        assert!(parse_line(&["inbox", "--hook", "--session", "abc", "--tool", "--tool"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--prompt-digest", &digest, "--tool"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--prompt-digest", &digest, "extra"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--prompt-digest", "prompt"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--prompt-digest"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--bell"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--session"]).is_err());
-        assert!(parse_line(&["inbox", "--hook", "--session", "-x"]).is_err());
         assert!(parse_line(&["inbox", "--prompt-digest", &digest]).is_err());
         assert!(parse_line(&["request", "send", "target", "--body", "body"]).is_err());
         assert_eq!(
@@ -402,14 +268,6 @@ mod tests {
             }
         );
         assert!(parse_line(&["watch", "start", "target", "--force"]).is_err());
-        let bundle: Vec<String> = (0..=BUNDLE_LETTERS)
-            .map(|n| format!("letter-{n}"))
-            .collect();
-        let mut args: Vec<&str> = vec!["inbox", "--confirm"];
-        args.extend(bundle[..BUNDLE_LETTERS].iter().map(String::as_str));
-        assert!(parse_line(&args).is_ok());
-        args.push(&bundle[BUNDLE_LETTERS]);
-        assert!(parse_line(&args).is_err());
         assert_eq!(
             parse_line(&["inbox", "ack", "letter-2~0123456789ab"]).unwrap(),
             Command::AckBundle {

@@ -89,11 +89,11 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
         let guidance = fixture
             .remote
             .run_in_pane(&format!(
-                "HIDE_CAP_REF={} {} workspace info --hook",
+                "HIDE_CAP_REF={} {} checkout show",
                 quote(&missing),
                 quote(&remote_hide),
             ))?
-            .json()?;
+            .value()?;
         ensure!(
             guidance["context"]["device_id"] == "remote"
                 && guidance["capabilities"]
@@ -107,12 +107,12 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
             quote(&fixture.hide),
             quote("DELIVERY_REMOTE_ONCE")
         );
-        let first = fixture.local.run_in_pane(&send)?.json()?;
+        let first = fixture.local.run_in_pane(&send)?.value()?;
         let first_id = first["id"].as_str().context("sent letter ID")?.to_owned();
         let inbox = fixture
             .remote
             .run_in_pane(&format!("{} inbox", quote(&remote_hide)))?
-            .json()?;
+            .value()?;
         ensure!(
             inbox.to_string().contains(&first_id),
             "remote inbox cannot see its letter"
@@ -203,7 +203,7 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
                 "{} watch start remote-child",
                 quote(&fixture.hide)
             ))?
-            .json()?;
+            .value()?;
         let watch_id = watch["id"].as_str().context("started watch ID")?.to_owned();
         let report = fixture
             .remote
@@ -212,7 +212,7 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
                 quote(&remote_hide),
                 quote("DELIVERY_LOCAL_REPORT")
             ))?
-            .json()?;
+            .value()?;
         let report_id = report["id"]
             .as_str()
             .context("report letter ID")?
@@ -250,7 +250,7 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
                 quote(&fixture.hide),
                 quote("DELIVERY_AFTER_RECONNECT")
             ))?
-            .json()?;
+            .value()?;
         let pending_id = pending["id"]
             .as_str()
             .context("pending letter ID")?
@@ -332,7 +332,7 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
                 quote(&fixture.hide),
                 quote("DELIVERY_AFTER_RECONNECT")
             ))?
-            .json()?;
+            .value()?;
         ensure!(
             replay["id"] == pending_id,
             "same intent created a new letter after reconnect"
@@ -390,7 +390,7 @@ fn a_request_for_a_device_agent_that_reported_is_belled_without_force_once_its_c
                 quote(&remote_hide),
                 quote("DEVICE_REPORT")
             ))?
-            .json()?;
+            .value()?;
         ensure!(
             report["id"].as_str().is_some(),
             "the device agent's report was not recorded: {report}"
@@ -412,7 +412,7 @@ fn a_request_for_a_device_agent_that_reported_is_belled_without_force_once_its_c
                 quote(&fixture.hide),
                 quote("DELIVERY_AFTER_REPORT")
             ))?
-            .json()?;
+            .value()?;
         let id = request["id"]
             .as_str()
             .context("the request's letter ID")?
@@ -461,7 +461,7 @@ fn ending_the_recipients_registration_ends_the_senders_answer_wait_and_says_why(
                 quote(&remote_hide),
                 quote("DELIVERY_WAIT_ENDS")
             ))?
-            .json()?;
+            .value()?;
         let id = sent["id"].as_str().context("sent letter ID")?.to_owned();
         ensure!(
             sent["waiting_answer"] == true,
@@ -488,7 +488,7 @@ fn ending_the_recipients_registration_ends_the_senders_answer_wait_and_says_why(
                 .then_some(()))
         })?;
         let show = format!("{} request show {id}", quote(&remote_hide));
-        let waiting = fixture.remote.run_in_pane(&show)?.json()?;
+        let waiting = fixture.remote.run_in_pane(&show)?.value()?;
         ensure!(
             waiting["waiting_answer"] == true && waiting["answer_wait_ended"].is_null(),
             "an awaited request already reports an end: {waiting}"
@@ -501,7 +501,7 @@ fn ending_the_recipients_registration_ends_the_senders_answer_wait_and_says_why(
             .run_in_pane(&format!("{hide} agent end {recipient} --keep-pane"))?
             .value()?;
 
-        let shown = fixture.remote.run_in_pane(&show)?.json()?;
+        let shown = fixture.remote.run_in_pane(&show)?.value()?;
         ensure!(
             shown["waiting_answer"] == false,
             "the wait did not end: {shown}"
@@ -536,12 +536,12 @@ fn ending_the_recipients_registration_ends_the_senders_answer_wait_and_says_why(
 }
 
 /// `command` run in `agent`'s pane, printed with its answer line as the
-/// run's transcript (`--no-capture`), and its `result`.
+/// run's transcript (`--no-capture`), and its `value`.
 fn transcribed(agent: &fixture::Agent, side: &str, command: &str) -> Result<Value> {
     println!("{side}$ {command}");
     let ran = agent.run_in_pane(command)?;
     println!("{}", ran.stdout.trim_end());
-    ran.json()
+    ran.value()
 }
 
 /// The letter commands answer the same under `hide letter` and under the
@@ -836,7 +836,7 @@ fn a_spawn_with_machine_starts_the_agent_on_the_device_under_its_caller() -> Res
                 quote(&fixture.hide),
                 quote("DELIVERY_TO_SPAWNED")
             ))?
-            .json()?;
+            .value()?;
         let letter_id = letter["id"].as_str().context("lead letter ID")?.to_owned();
         let bell = fixture.rung(&letter_id)?;
         let delivered = fixture.remote.run_in(
@@ -861,7 +861,7 @@ fn a_spawn_with_machine_starts_the_agent_on_the_device_under_its_caller() -> Res
                     quote("DELIVERY_SPAWNED_REPORT")
                 ),
             )?
-            .json()?;
+            .value()?;
         let report_id = report["id"]
             .as_str()
             .context("report letter ID")?

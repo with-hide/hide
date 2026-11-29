@@ -23,14 +23,14 @@ const PANE: &str = "w1:p1";
 const FAKE_HIDE: &str = r#"#!/bin/sh
 echo "$@" >> "${HOME%/*}/hide-calls"
 case "$1 $2" in
-  "inbox --hook") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0}}' ;;
-  "inbox --confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
+  "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"],"remaining":0}}' ;;
+  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
   "workspace bootstrap") echo '{"ok":true}' ;;
-  "workspace status")
+  "hook status")
     { cat; echo; } >> "${HOME%/*}/status"
     if [ -f "${HOME%/*}/status-down" ]; then echo '{"ok":false,"reason":"hide_unavailable"}'; exit 2; fi
     echo '{"ok":true,"result":{"recorded":true}}' ;;
-  "workspace memory")
+  "hook memory")
     cat > "${HOME%/*}/memory-prompt-$4"
     global=''
     if [ -f "${HOME%/*}/global" ] && [ "$4" = SessionStart ]; then global=',"global":"GLOBAL\n"'; fi
@@ -173,9 +173,9 @@ fn a_prompt_takes_the_panes_letters_for_this_session_and_confirms_nothing() {
     assert_eq!(
         calls,
         [
-            "inbox --hook --session ses_root",
-            "workspace memory --event SessionStart --runtime opencode --session ses_root",
-            "workspace memory --event UserPromptSubmit --runtime opencode --session ses_root",
+            "hook letter_pull --session ses_root",
+            "hook memory --event SessionStart --runtime opencode --session ses_root",
+            "hook memory --event UserPromptSubmit --runtime opencode --session ses_root",
         ]
     );
 }
@@ -224,7 +224,7 @@ fn confirm_confirms_exactly_the_letters_the_plugin_saw_stored() {
     let machine = Machine::new();
     let answer = machine.run("confirm", &json!({"letters": ["letter-1"]}), true);
     assert_eq!(answer["confirmed"], json!(["letter-1"]));
-    assert_eq!(machine.calls(), ["inbox --confirm letter-1"]);
+    assert_eq!(machine.calls(), ["hook letter_confirm letter-1"]);
     // Nothing to confirm asks nothing.
     let machine = Machine::new();
     assert_eq!(
@@ -364,7 +364,7 @@ fn outside_a_pane_or_with_unreadable_input_the_helper_answers_nothing_and_asks_n
 }
 
 /// The plugin's counts and its root session's turn reach the core through
-/// `hide workspace status --hook`, kept in the pane's record under the
+/// the status report request, kept in the pane's record under the
 /// session the plugin names; a report the core does not take is recorded
 /// (PRD engine-bundle-1 D-7, D-10).
 #[test]
@@ -460,7 +460,7 @@ fn pi_and_omp_prompts_ask_the_core_for_memory_and_still_carry_letters() {
         machine
             .calls()
             .into_iter()
-            .filter(|call| call.starts_with("workspace memory "))
+            .filter(|call| call.starts_with("hook memory "))
             .collect::<Vec<_>>()
     };
     for agent in ["pi", "omp"] {
@@ -488,9 +488,9 @@ fn pi_and_omp_prompts_ask_the_core_for_memory_and_still_carry_letters() {
         assert_eq!(
             memory_calls()[memory_calls().len() - 2..],
             [
-                format!("workspace memory --event SessionStart --runtime {agent} --session {id}"),
+                format!("hook memory --event SessionStart --runtime {agent} --session {id}"),
                 format!(
-                    "workspace memory --event UserPromptSubmit --runtime {agent} --session {id}"
+                    "hook memory --event UserPromptSubmit --runtime {agent} --session {id}"
                 ),
             ]
         );
@@ -501,7 +501,7 @@ fn pi_and_omp_prompts_ask_the_core_for_memory_and_still_carry_letters() {
         assert_eq!(
             memory_calls()[before..],
             [format!(
-                "workspace memory --event UserPromptSubmit --runtime {agent} --session {id}"
+                "hook memory --event UserPromptSubmit --runtime {agent} --session {id}"
             )]
         );
         let prompt = |event: &str| {

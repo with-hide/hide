@@ -9,7 +9,7 @@ The examples in this guide are in Korean, as Hide's Korean screens word them; wh
 
 ```
 hide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]
-hide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>)
+hide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]
 hide mission node <key> [--status <status>] [--agent-id <id>] [--pr <n>] [--base-pr <n>] [--branch <name>]
                         [--attempts <n>] [--line <text>] [--change <text>] [--review <text>]
                         [--commit <sha>] [--verdict pass|fail] [--checks <passed>/<total>]
@@ -32,7 +32,7 @@ hide mission settings
 hide agent catalog [--device <device id>]
 ```
 
-Every command prints one JSON line: `{"ok":true,"result":…}` or `{"ok":false,"reason":…,"next_action":…}`; `hide mission show` without `--json` is the one that prints text, and a refusal is still that JSON line.
+Every command prints one JSON line: `{"ok":true,"value":…}` or `{"ok":false,"error":{"code":…,"message":…}}`; `hide mission show` without `--json` is the one that prints text, and a refusal is still that JSON line.
 A command that names no `--mission` acts on the open mission you conduct, else the one open mission whose node you work or check (section 9), else the mission you conducted that was last closed as done.
 Working or checking nodes of two open missions, such a command is refused as `mission_ambiguous`: name the one you mean with `--mission <id>`.
 `hide mission show <mission id>`, the command Hide's letters name, reads that whole mission; a key that is also a node of the mission you mean reads that node.

@@ -2,7 +2,7 @@
 Put up the steps of the task you carry yourself so the operator sees where you are: Hide draws them as a map beside your pane and reminds you of your step on every prompt. You do the work in this session; to conduct several agents carrying pull requests as a group, run `hide mission help` instead. A step is something you deliver or a point to check (a spec, a change, a PR, a verification); research, failures and retries are not steps.
 
 ```
-hide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>]
+hide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>] [--json]
 hide task node <key> [--status planned|working|done|dropped] [--line <text>] [--pr <number> | --file <path>]
 hide task approve        hide task drop        hide task show [<agent>]        hide task help
 hide agent spawn --parent here --plan-node <key> --name <name> --kind <kind> --repo <path> --branch <branch> --brief <text>
