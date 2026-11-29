@@ -159,7 +159,7 @@ it("draws the state strip from the row and a thinking line while the agent works
   const now = Date.parse("2026-11-23T09:00:00Z");
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
-  const working = agent({ group: "working", mark: "going", status_code: "working", changed_at_unix_ms: now - 60_000, line: { text: "Reading holder.log", mode: "kept", tone: "subtle" } });
+  const working = agent({ group: "working", mark: "going", status_code: "working", changed_at_unix_ms: now - 60_000, last_prompt_at_unix_ms: now - 30_000, line: { text: "Reading holder.log", mode: "kept", tone: "subtle" } });
   const { container, serve, unmount } = await openDetail(working);
   try {
     await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, messages: [
@@ -171,9 +171,9 @@ it("draws the state strip from the row and a thinking line while the agent works
     // The list's line leads with its word (`Working · Reading holder.log`); the strip says that word once, as its own.
     expect(strip.querySelector("[data-phone-status-line]")!.textContent).toBe("Reading holder.log");
     expect(strip.textContent).toContain("1m");
-    // The working line, the desktop's, names what the turn does after the agent's last word and counts from that word, not
-    // from the row's older change.
-    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·4s");
+    // The working line, the desktop's, names what the turn does after the agent's last word and counts from the turn's
+    // start the row carries, as the desktop's does, not from that word or the row's older change.
+    expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·30s");
     await serve({ type: "agents", groups: [{ group: "done", count: 1, rows: [{ kind: "agent", ...working, group: "done", mark: "done", status_code: "done", changed_at_unix_ms: now }] }], devices: [], interface_language: "en", color_theme: null });
     expect(container.querySelector("[data-working-line]")).toBeNull();
     expect(container.querySelector("[data-phone-status-strip]")!.getAttribute("data-phone-status-strip")).toBe("Done");
