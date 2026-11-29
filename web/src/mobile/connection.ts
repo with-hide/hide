@@ -9,6 +9,8 @@
 
 import {
   MAX_MESSAGES,
+  MAX_UPDATES,
+  messageCount,
   automationFailure,
   credentialHash,
   inputFailure,
@@ -434,7 +436,7 @@ function reopenDetail(): void {
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
   patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null } });
-  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view });
+  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true });
 }
 
 /** Opens an agent's detail; the eye row of the list opens it on 볼 것 (B11), any other row on the conversation. */
@@ -448,7 +450,8 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFiles();
   patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null }, inputError: null, pendingInput: null });
-  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view });
+  // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
+  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true });
 }
 
 /**
@@ -566,13 +569,13 @@ export function loadMore(): void {
   send({ type: "more" });
 }
 
-/** Asks for the page of messages before the oldest one held, once per page and up to MAX_MESSAGES. */
+/** Asks for the page of messages before the oldest one held, once per page and up to MAX_MESSAGES and MAX_UPDATES. */
 export function loadOlder(): void {
   const detail = usePhone.getState().detail;
   const conversation = detail?.conversation;
   if (!detail || !conversation || conversation === "none") return;
   const before = conversation.before;
-  if (before === null || conversation.messages.length >= MAX_MESSAGES || detail.olderAskedAt === before) return;
+  if (before === null || messageCount(conversation) >= MAX_MESSAGES || conversation.updates.length >= MAX_UPDATES || detail.olderAskedAt === before) return;
   patch({ detail: { ...detail, olderAskedAt: before } });
   send({ type: "older", before });
 }

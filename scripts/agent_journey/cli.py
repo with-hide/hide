@@ -98,6 +98,12 @@ def refuse(reason):
     raise ProtectionError(reason)
 
 
+def require_new_report_folder(run, runs):
+    """The report folder is this run's own: one that exists is another run's or a caller's, never reused."""
+    if run.exists() or run.is_symlink() or not beneath(run, runs):
+        refuse("report_directory_must_be_new_and_local_only")
+
+
 def leftover_copies(checkout, run):
     """Login copies an uncatchable kill left in earlier runs: named, never reused."""
     found = []
@@ -137,8 +143,8 @@ def measured_clone(runtime, checkout, commit):
     worktrees never reach the operator's repository and go with the probe."""
     path = runtime.home / "projects/measured"
     private_directory(path.parent)
-    git(runtime, ["clone", "-q", "--shared", "--no-checkout", str(checkout), str(path)], runtime.home)
-    git(runtime, ["checkout", "-q", "-B", "main", commit], path)
+    git(runtime, ["clone", "-q", "--shared", "--no-checkout", str(checkout), str(path)], runtime.home, tree_write=True)
+    git(runtime, ["checkout", "-q", "-B", "main", commit], path, tree_write=True)
     return path.resolve()
 
 
@@ -206,9 +212,9 @@ def provider_keys(runtime, kind, names, environment=None):
     return {name: folder / name for name in variables}, None
 
 
-def git(runtime, args, cwd):
+def git(runtime, args, cwd, tree_write=False):
     env = {**runtime.env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
-    runtime.owner.run([git_program(), *args], env=env, cwd=cwd)
+    runtime.owner.run([git_program(), *args], env=env, cwd=cwd, tree_write=tree_write)
 
 
 def repository(runtime, name):
@@ -597,8 +603,7 @@ def main(argv=None):
     slug = ("agent-journey-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
             + "-" + os.urandom(3).hex())
     run = (args.run_dir or checkout / "agents/runs" / slug).absolute()
-    if run.exists() or run.is_symlink() or not beneath(run, checkout / "agents/runs"):
-        refuse("report_directory_must_be_new_and_local_only")
+    require_new_report_folder(run, checkout / "agents/runs")
     commit = measured_source(checkout)
     run_id = slug.removeprefix("agent-journey-") if not args.run_dir else run.name
     excluded = cells.excluded_agents(fake)

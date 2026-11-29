@@ -13,9 +13,9 @@ import { AgentMark } from "../AgentMark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu, SessionAgentBar } from "../components/desk/desk-composer";
 import { QueueGroup } from "../components/desk/queue-group";
 import { sampleShot } from "../components/sample-shot";
-import { DeskApprovalCard, DeskChat, DeskEmpty, DeskHandedLine, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskPaneReturn } from "../components/desk/desk-entry";
-import { DeskJobCard, JobMark, OutputMark } from "../components/desk/desk-job-card";
+import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
 import { GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
@@ -37,7 +37,7 @@ import { SessionRow } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { Separator } from "../components/ui/separator";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { askingCount, outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskPermission, type DeskSelection, type DeskSessionRef, type ThreadReadFailure, type WorkingPhase } from "../desk";
+import { askingCount, jobWorking, outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskPermission, type DeskSelection, type DeskSessionRef, type ThreadReadFailure, type WorkingPhase } from "../desk";
 import { commandRows, keepSent, mentionTree, type ComposerTray, type TrayFile } from "../deskComposer";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -50,7 +50,7 @@ import { useShellStore } from "../store";
 import type { DeskCommand, DeskGlanceFile, DeskRecord, GlanceFolds, GlanceTab, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { missionFixture } from "./MissionScene";
 import {
-  AGENTS, AGENTS_PREPARING, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, MENTIONS, MENU_PROJECTS, menuSessions,
+  AGENTS, AGENTS_PREPARING, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
   mentionItems, missionItems, missionLayoutScene, OUTPUTS, PICTURES, RECORD_THREAD, SESSION_VIEWS, SESSIONS, stateItems, statusItems, storyJobs, switchedItems, WORKER_THREAD,
 } from "./deskSceneData";
 
@@ -68,6 +68,8 @@ export const DESK_SCENES = [
   { state: "glance-crumb", label: "한눈에: 세션 위 길 표시 ‹ 한눈에 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
+  { state: "s8", label: "8 Desk 대화도 세션과 같은 줄 (글 ●, 회색 도구 줄, 새 세션, 편지 띠)" },
+  { state: "s8-working", label: "8 일하는 중: 부엉이 밑 지금 도는 도구" },
   { state: "agent", label: "에이전트 고르기 · 바꿈 (B4, B8, B9, B44)" },
   { state: "agent-preparing", label: "Desk를 켠 직후 · 어댑터 받는 중 (B44, D-80)" },
   { state: "permissions", label: "권한: 다 허용 ⌄ 메뉴를 연 모습 (피드백 1, A2)" },
@@ -111,7 +113,7 @@ const noop = () => undefined;
 const copied = () => Promise.resolve(true);
 
 const CHAT_ACTIONS: DeskChatActions = {
-  onOpen: noop, onAnswer: noop, onCancel: noop, onRequeue: noop, onRetry: noop, onOutput: noop, onMission: noop,
+  onOpen: noop, onAnswer: noop, onCancel: noop, onRequeue: noop, onRetry: noop, onMission: noop,
   onApproval: noop, onNoticeAction: noop, onCopy: copied, onMention: noop, onHanded: noop,
 };
 
@@ -216,18 +218,18 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
   const actions = useMemo(() => createActions(() => true), []);
   const lines = useMemo(() => threadLines(updates, parts, sceneSession), [updates, parts]);
   // A question is one Hide found in the conversation (the line above the box); an approval is the agent's own screen asking (its choice card).
-  const asks = useMemo(() => (job.state === "asking" && job.ask === "question" && job.question ? [
+  const asks = useMemo(() => (job.activity === "asking" && job.ask === "question" && job.question ? [
     { id: `${job.id}:earlier`, text: "라이트 캡처는 6장 모두 찍을까요?", at_unix_ms: Date.now() - 12 * 60_000 },
     { id: `${job.id}:ask`, text: job.question, at_unix_ms: Date.now() - 3 * 60_000 },
   ] : []), [job]);
-  const choice = job.state === "asking" && job.ask === "approval" && job.question
+  const choice = job.activity === "asking" && job.ask === "approval" && job.question
     ? <SessionAskCard ask={{ kind: "permission", turn: `${job.id}:turn`, since_ms: 2 * 60_000, command: job.question, choices: [{ id: "1", label: "Yes" }, { id: "2", label: "Yes, and don't ask again for this command" }, { id: "3", label: "No, and tell Codex what to do differently" }], answerable: true }} disabled={false} waited="2분" picked={null} answer={null} error={null} onPick={noop} onAnswer={noop} onTerminal={noop} onWrite={noop} />
     : null;
   return <>
-    <SessionHead paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.state === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
+    <SessionHead paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.activity === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
     <OutputShelf outputs={job.outputs} pulls={scenePulls(job)} onOpen={noop} onPull={noop} />
     <ThreadView
-      job={job} lines={lines} reading={reading} failure={failure} mentions={MENTIONS} startedByDesk
+      job={job} running={job.activity === "working"} lines={lines} reading={reading} failure={failure} startedByDesk
       composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
         // The session's bar (mission-106): the agent fixed, its model a menu, and an effort Hide cannot change for OpenCode-like agents yet.
         <SessionAgentBar
@@ -255,7 +257,7 @@ function EndedColumn({ record }: { record: DeskRecord }) {
   const resume = <LineButton icon={<PlayIcon aria-hidden="true" />} label="이어서 하기" blocked={null} busy={false} onClick={noop} data="resume" id={record.session.session_id} />;
   return <>
     <SessionHead paneId={record.pane_id} title={record.title} job={job} row={null} pane={null} machine={null} disconnected={false} sleeping={false} ended={{ pulls: record.pull_requests }} explorerOpen={false} filesChord={null} terminalChord={null} deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
-    <ThreadView job={job} lines={lines} mentions={MENTIONS} startedByDesk composer={{ value: "", tray: sceneTray([]), onChange: noop, onSend: noop }} foot={<SessionRecordFoot endedAt={record.ended_at_unix_ms} resume={resume} blocked={null} />} {...PART_ACTIONS} />
+    <ThreadView job={job} lines={lines} startedByDesk composer={{ value: "", tray: sceneTray([]), onChange: noop, onSend: noop }} foot={<SessionRecordFoot endedAt={record.ended_at_unix_ms} resume={resume} blocked={null} />} {...PART_ACTIONS} />
   </>;
 }
 
@@ -322,9 +324,9 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
   }, [mission, layout, state, theme, params]);
 
   const pick = (...ids: string[]) => ids.map((id) => jobs[id]!);
-  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; selectedJob?: string | null; live?: DeskLiveAnswer | null; working?: WorkingPhase; queued?: DeskQueuedMessage[] } = {}) => (
+  const chat = (items: DeskItem[], composer: ReactNode, options: { jobs?: Record<string, DeskJob>; live?: DeskLiveAnswer | null; working?: WorkingPhase; queued?: DeskQueuedMessage[] } = {}) => (
     <DeskChatColumn head={<ChatHead />} composer={composer}>
-      <DeskChat items={items} jobs={options.jobs ?? jobs} agents={AGENTS} selectedJob={options.selectedJob ?? null} live={options.live ?? null} working={options.working ? { phase: options.working, since: now - 3_000 } : null} queued={options.queued ?? []} {...CHAT_ACTIONS} />
+      <DeskChat items={items} jobs={options.jobs ?? jobs} agents={AGENTS} live={options.live ?? null} working={options.working ? { phase: options.working, since: now - 3_000 } : null} queued={options.queued ?? []} {...CHAT_ACTIONS} />
     </DeskChatColumn>
   );
   let sidebar: ReactNode = <SceneSidebar jobs={pick("mention", "gallery", "release")} selected={null} />;
@@ -334,11 +336,17 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       // A new conversation while threads from before still run: the sidebar, the rail and the empty Desk count the same ones.
       const running = pick("mention", "gallery", "release");
       sidebar = <SceneSidebar jobs={running} selected={null} />;
-      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty working={running.filter((job) => job.state === "working").length} asking={askingCount(running)} onExample={noop} /></DeskChatColumn>} />;
+      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty working={running.filter(jobWorking).length} asking={askingCount(running)} onExample={noop} /></DeskChatColumn>} />;
       break;
     }
     case "s2":
-      body = <Room chat={chat(handoffItems(now), <ChatComposer selection={CLAUDE} />, { working: "sessions", selectedJob: "gallery" })} />;
+      body = <Room chat={chat(handoffItems(now), <ChatComposer selection={CLAUDE} />, { working: "sessions" })} />;
+      break;
+    case "s8":
+      body = <Room chat={chat(turnLineItems(now), <ChatComposer selection={CLAUDE} />)} />;
+      break;
+    case "s8-working":
+      body = <Room chat={chat(turnLineItems(now).slice(0, 3).concat({ kind: "user", id: 90, text: "파리크라상 교육 자료를 어떻게 구성할지 계획을 세워 줘.", at_ms: now - 90_000, mentions: [] }), <ChatComposer selection={CLAUDE} answering />, { live: turnLineLive(now), working: "other" })} />;
       break;
     case "s2b":
       body = <Room chat={chat(statusItems(now), <ChatComposer selection={CLAUDE} />)} />;
@@ -348,14 +356,14 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       body = <CardStates />;
       break;
     case "s4": {
-      const gallery = deskJob(jobs.gallery!, { state: "working", ask: null, question: null, now: "다크 모드 찍는 중", plan: { done: 3, total: 5 } });
+      const gallery = deskJob(jobs.gallery!, { activity: "working", ask: null, question: null, now: "다크 모드 찍는 중", plan: { done: 3, total: 5 } });
       const thread = galleryThread();
       const items: DeskItem[] = [
         { kind: "user", id: 1, text: "갤러리 캡처 라이트·다크로 비교해줘", at_ms: now, mentions: [] },
-        { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "갤러리 비교를 새 스레드로 띄웠어요.", at_ms: now, state: "done", thought_ms: null, steps: { sessions: 0, files: 0, letters: 0, starts: 0, other: 0 } },
+        { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "갤러리 비교를 새 스레드로 띄웠어요.", at_ms: now, state: "done", thought_ms: null },
         { kind: "job", id: 3, job_id: "gallery" },
       ];
-      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { jobs: { gallery }, selectedJob: "gallery" })}
+      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { jobs: { gallery } })}
         session={<ThreadColumn job={gallery} updates={thread.updates} parts={thread.parts} />} />;
       break;
     }
@@ -380,15 +388,15 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     }
     case "s5": {
       const items: DeskItem[] = [{ kind: "job", id: 1, job_id: "record" }, { kind: "job", id: 2, job_id: "gallery" }];
-      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { selectedJob: "record" })}
+      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, {})}
         session={<ThreadColumn job={jobs.record!} updates={RECORD_THREAD} focused draft="응 지우고 다시 빌드해" />} />;
       break;
     }
     case "s7": {
-      const done = deskJob(jobs.gallery!, { state: "done", ask: null, question: null, summary: "차이 3곳", plan: { done: 5, total: 5 }, outputs: [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes] });
+      const done = deskJob(jobs.gallery!, { activity: "done", ask: null, question: null, summary: "차이 3곳", plan: { done: 5, total: 5 }, outputs: [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes] });
       const items: DeskItem[] = [{ kind: "job", id: 1, job_id: "gallery" }];
       // The session's page opened on Desk's desk as a page of Desk's own (B34), drawn from its still.
-      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { jobs: { gallery: done }, selectedJob: "gallery" })}
+      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />, { jobs: { gallery: done } })}
         panel={<SceneDesk displays={S7_DESK} active="page" actions={actions} />}
         session={<ThreadColumn job={done} updates={GALLERY_DONE_THREAD.updates} parts={GALLERY_DONE_THREAD.parts} />} />;
       break;
@@ -436,12 +444,11 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       break;
     }
     case "command-answers": {
-      const steps = { sessions: 0, files: 0, letters: 0, starts: 0, other: 0 };
       const items: DeskItem[] = [
         { kind: "user", id: 91, text: "/compact", at_ms: now - 120_000, mentions: [] },
-        { kind: "reply", id: 92, agent: "opencode", text: "", at_ms: now - 118_000, state: "done", thought_ms: null, steps, mentions: [], missions: [], compaction: { done: false, reason: "Nothing to compact yet" } },
+        { kind: "reply", id: 92, agent: "opencode", text: "", at_ms: now - 118_000, state: "done", thought_ms: null, mentions: [], missions: [], compaction: { done: false, reason: "Nothing to compact yet" } },
         { kind: "user", id: 93, text: "/compact", at_ms: now - 60_000, mentions: [] },
-        { kind: "reply", id: 94, agent: "opencode", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, steps, mentions: [], missions: [], compaction: { done: true, reason: null } },
+        { kind: "reply", id: 94, agent: "opencode", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [], compaction: { done: true, reason: null } },
         { kind: "user", id: 95, text: "/logout", at_ms: now - 10_000, mentions: [] },
         { kind: "notice", id: 96, notice: "command_left_out", agent: "codex", detail: null },
       ];
@@ -470,7 +477,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     }
     case "parts": {
       const thread = conductorThread(jobs);
-      body = <Room chat={chat(missionItems(now), <ChatComposer selection={CLAUDE} />, { selectedJob: "conductor" })}
+      body = <Room chat={chat(missionItems(now), <ChatComposer selection={CLAUDE} />, {})}
         session={<ThreadColumn job={jobs.conductor!} updates={thread.updates} parts={thread.parts} />} />;
       break;
     }
@@ -489,7 +496,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       );
       break;
     case "mission":
-      body = <Room chat={chat(missionItems(now), <ChatComposer selection={CLAUDE} />, { selectedJob: "conductor" })}
+      body = <Room chat={chat(missionItems(now), <ChatComposer selection={CLAUDE} />, {})}
         panel={<SceneDesk displays={MISSION_DESK} active="map" actions={actions} />}
         session={<ThreadColumn job={jobs["1b"]!} updates={WORKER_THREAD} />} />;
       break;
@@ -497,7 +504,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       body = <OutputsCriteria />;
       break;
     case "chat-states":
-      body = <Room chat={chat(stateItems(now), <ChatComposer agents={AGENTS_PREPARING} selection={CODEX} answering queued={[{ id: 900, text: "끝나면 release 노트도 정리해줘", at_ms: now, mentions: [] }]} />, { live: { text: "지금 돌고 있는 일은 세 개예요. @session(w1:record-now record-now)는 테스트를 돌리는 중이고 @session(w1:gallery 갤러리", mentions: [{ pane_id: "w1:record-now", name: "record-now", agent_kind: null, mark: null }], missions: [] } })} />;
+      body = <Room chat={chat(stateItems(now), <ChatComposer agents={AGENTS_PREPARING} selection={CODEX} answering queued={[{ id: 900, text: "끝나면 release 노트도 정리해줘", at_ms: now, mentions: [] }]} />, { live: { lines: [], cut: 0, text: "지금 돌고 있는 일은 세 개예요. @session(w1:record-now record-now)는 테스트를 돌리는 중이고 @session(w1:gallery 갤러리", mentions: [{ pane_id: "w1:record-now", name: "record-now", agent_kind: null, mark: null }], missions: [] } })} />;
       break;
     case "thread-states": {
       const fresh = deskJob(jobs.mention!, { id: "fresh", title: "로그 정리", state: "starting", now: null, plan: null, pull_requests: [], outputs: [] });
@@ -516,13 +523,13 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       break;
     }
     case "drop": {
-      const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000, steps: { sessions: 6, files: 0, letters: 0, starts: 0, other: 0 } }];
-      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} selectedJob={null} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
+      const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];
+      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
       break;
     }
     case "drop-session": {
       const thread = galleryThread();
-      body = <Room chat={chat([{ kind: "job", id: 1, job_id: "gallery" }], <ChatComposer selection={CLAUDE} />, { selectedJob: "gallery" })}
+      body = <Room chat={chat([{ kind: "job", id: 1, job_id: "gallery" }], <ChatComposer selection={CLAUDE} />, {})}
         session={<FileDropZone tray={sceneTray([])} dragging className="flex min-h-0 min-w-0 flex-1 flex-col"><ThreadColumn job={jobs.gallery!} updates={thread.updates} parts={thread.parts} /></FileDropZone>} />;
       break;
     }
@@ -545,7 +552,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
           <Room chat={chat(scene.items, <ChatComposer selection={CLAUDE} />)} />
           <aside className="flex shrink-0 flex-col gap-xs border-l border-border p-lg" data-desk-scene-chip-card="open">
             <h3 className="text-micro text-muted-foreground">칩에 마우스를 올리면</h3>
-            <span><SessionChip session={{ name: open.card!.title, mark: open.mark, agent_kind: open.agent_kind, pane_id: scene.open }} onPress={noop} className="ring-1 ring-mention-session" /></span>
+            <span><SessionChip session={{ name: open.card!.title, mark: open.mark, agent_kind: open.agent_kind, pane_id: scene.open }} onPress={noop} className="underline" /></span>
             <div className="w-(--size-pr-popover) max-w-full rounded-sm bg-popover text-popover-foreground shadow-overlay">
               <SessionCard job={open.card!} since={open.since} parent={open.parent} onOpen={noop} onParent={noop} />
             </div>
@@ -602,11 +609,11 @@ function CardStates() {
         {everyStateJobs(now).map(({ label, job }) => (
           <section key={job.id} className="flex min-w-0 flex-col gap-xxs">
             <h3 className="pt-xs text-micro text-muted-foreground">{label}</h3>
-            <DeskJobCard job={job} {...CHAT_ACTIONS} />
+            <DeskChat items={[{ kind: "job", id: 1, job_id: job.id }]} jobs={{ [job.id]: job }} agents={AGENTS} {...CHAT_ACTIONS} />
           </section>
         ))}
-        <h3 className="pt-sm text-micro text-muted-foreground">기존 세션에 맡김 (상태가 안 바뀜: 상자 없음)</h3>
-        <DeskHandedLine session={SESSIONS.recordNow} handed line="갤러리 숫자 줄인 거 다크에서도 확인해줘" read onOpen={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">기존 세션에 보낸 편지 (띠, 누르면 전체)</h3>
+        <DeskChat items={[{ kind: "handed", id: 1, agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name, project: "hide", letter_kind: "request", line: "갤러리 숫자 줄인 거 다크에서도 확인해줘", body: "갤러리 숫자 줄인 거 다크에서도 확인해줘\n라이트와 같은 간격인지도 같이 봐 주세요.", letter_id: null, read: true, agent_kind: "codex", mark: SESSIONS.recordNow.mark }]} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
         <h3 className="pt-sm text-micro text-muted-foreground">에이전트 바꿈 · Desk 자신의 승인 (로고 없는 유일한 ! 카드) · 답한 승인</h3>
         <DeskChat items={cardSceneItems()} jobs={{}} agents={AGENTS} {...CHAT_ACTIONS} />
         <h3 className="pt-sm text-micro text-muted-foreground">거절… 을 누르면 (한 줄은 Desk에게, 비우면 그냥 거절)</h3>

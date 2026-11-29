@@ -1,7 +1,5 @@
-import { ChevronRightIcon, GitBranchIcon, GlobeIcon, ImageIcon } from "lucide-react";
-import { pullLabel } from "../../codeHost";
-import type { ReactNode } from "react";
-import { jobDimmed, type DeskAsk, type DeskJob, type DeskJobFailure, type DeskOutput } from "../../desk";
+import { GitBranchIcon, GlobeIcon, ImageIcon } from "lucide-react";
+import { jobWorking, type DeskAsk, type DeskJob, type DeskJobFailure, type DeskOutput } from "../../desk";
 import { AgentMark } from "../../AgentMark";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -10,14 +8,10 @@ import type { MessageKey } from "../../i18n/catalogs";
 import type { CellTone } from "../../missions";
 
 import { PlanChipFace, planChipLook } from "../../PanePlanChip";
-import { DeviceChip } from "../device-chip";
 import { FileMark } from "../file-mark";
-import { DeskMissionChip } from "../mission-chip";
 import { PrMark } from "../pr-mark";
 import { StatusMark } from "../status-mark";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { RowOverlayButton } from "../ui/row-button";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -30,13 +24,9 @@ const ASK_VERB: Record<DeskAsk, MessageKey> = {
   blocked: "desk.ask.blocked",
 };
 
-/** A job's state in its words (B21-B24, B36-B39): what the second line says when nothing more specific does. */
-export function jobStateWords(t: T, job: DeskJob): string {
-  switch (job.state) {
-    case "queued":
-      return t("desk.job.queued", { position: job.queue_position ?? 0 });
-    case "starting":
-      return t("desk.job.starting");
+/** What a job's agent does in words, from its row's activity; none while it has no row. */
+function activityWords(t: T, job: DeskJob): string | null {
+  switch (job.activity) {
     case "working":
       return t("desk.job.working");
     case "asking":
@@ -45,14 +35,34 @@ export function jobStateWords(t: T, job: DeskJob): string {
       return t("desk.job.done");
     case "sleeping":
       return t("desk.job.sleeping");
+    case null:
+      return null;
+  }
+}
+
+/**
+ * A job's state in its words (B21-B24, B36-B39): what the second line says
+ * when nothing more specific does. A job not ended for Desk says what its
+ * agent does, and nothing while no row says it (a device not connected);
+ * one moved out of Desk's group says both facts.
+ */
+export function jobStateWords(t: T, job: DeskJob): string {
+  const doing = activityWords(t, job);
+  switch (job.state) {
+    case "queued":
+      return t("desk.job.queued", { position: job.queue_position ?? 0 });
+    case "starting":
+      return t("desk.job.starting");
+    case "open":
+      return doing ?? "";
     case "failed":
       return t("desk.job.failed");
     case "cancelled":
       return t("desk.job.cancelled");
     case "closed":
-      return t("desk.job.closed");
+      return doing ?? t("desk.job.closed");
     case "moved_out":
-      return t("desk.job.moved_out");
+      return doing ? `${t("desk.job.moved_out")} · ${doing}` : t("desk.job.moved_out");
     case "archived":
       return t("desk.job.archived");
   }
@@ -90,18 +100,31 @@ function failedWords(t: T, job: DeskJob): string | null {
   return job.failure ? t(FAILURE[job.failure]) : jobReasonWords(t, job.reason);
 }
 
-/** The second line's words after the place (B24): the verb and what follows it. */
-function jobWords(t: T, job: DeskJob): { verb: string | null; words: string | null; tone: "warning" | "destructive" | null; mono: boolean } {
+type Words = { verb: string | null; words: string | null; tone: "warning" | "destructive" | null; mono: boolean };
+
+/** What the agent of a job its place does not end does, in the second line's words. */
+function doingWords(t: T, job: DeskJob): Words | null {
+  if (job.activity === "asking") return { verb: activityWords(t, job), words: job.question ?? null, tone: "warning", mono: job.ask === "approval" };
+  if (job.activity === "done") return { verb: t("desk.job.done"), words: job.summary ?? null, tone: null, mono: false };
+  if (job.activity === "sleeping") return { verb: t("desk.job.sleeping"), words: null, tone: null, mono: false };
+  if (jobWorking(job)) return { verb: null, words: job.now ?? t("desk.job.working"), tone: null, mono: false };
+  return null;
+}
+
+/** The second line's words after the place (B24): the verb and what follows it; a job moved out of Desk's group leads with that, then what its agent does. */
+function jobWords(t: T, job: DeskJob): Words {
   if (job.disconnected) return { verb: t("desk.job.disconnected"), words: job.now ?? null, tone: null, mono: false };
   switch (job.state) {
-    case "working":
-      return { verb: null, words: job.now ?? t("desk.job.working"), tone: null, mono: false };
-    case "asking":
-      return { verb: jobStateWords(t, job), words: job.question ?? null, tone: "warning", mono: job.ask === "approval" };
-    case "done":
-      return { verb: t("desk.job.done"), words: job.summary ?? null, tone: null, mono: false };
     case "failed":
       return { verb: t("desk.job.failed"), words: failedWords(t, job), tone: "destructive", mono: false };
+    case "open":
+    case "closed":
+    case "moved_out": {
+      const doing = doingWords(t, job);
+      const place = job.state === "moved_out" ? t("desk.job.moved_out") : null;
+      if (!doing) return { verb: jobStateWords(t, job) || null, words: null, tone: null, mono: false };
+      return { ...doing, verb: [place, doing.verb].filter(Boolean).join(" · ") || null };
+    }
     default:
       return { verb: jobStateWords(t, job), words: null, tone: null, mono: false };
   }
@@ -114,10 +137,10 @@ function jobWords(t: T, job: DeskJob): { verb: string | null; words: string | nu
  * connected keep their word, since no head says those; anything else with
  * nothing to say has no words.
  */
-function glanceWords(t: T, job: DeskJob): ReturnType<typeof jobWords> {
+function glanceWords(t: T, job: DeskJob): Words {
   const all = jobWords(t, job);
-  if (job.disconnected || job.state === "asking" || job.state === "failed") return all;
-  const words = job.state === "working" ? job.now : job.state === "done" ? job.summary : null;
+  if (job.disconnected || job.activity === "asking" || job.state === "failed") return all;
+  const words = jobWorking(job) ? job.now : job.activity === "done" ? job.summary : null;
   return { verb: null, words: words ?? null, tone: null, mono: false };
 }
 
@@ -196,32 +219,6 @@ export function OutputMark({ output, className }: { output: DeskOutput; classNam
   return <FileMark icon={fileIcon(output.label)} className={size} />;
 }
 
-/**
- * A job's outputs as one chip (B31, D-75): the selected or first one, `+N`
- * for the rest, and a dot while any is unseen. Pressing it opens them in the
- * lane's 보기 column.
- */
-export function OutputsChip({ outputs, onOpen }: { outputs: readonly DeskOutput[]; onOpen: (output: DeskOutput) => void }) {
-  const shown = outputs[0];
-  if (!shown) return null;
-  const more = outputs.length - 1;
-  return (
-    <Button
-      variant="text"
-      size="inline"
-      className="relative h-(--size-badge-height) max-w-full gap-xxs rounded-xs bg-secondary px-xs text-micro text-subtle-foreground hover:fill-hovered hover:text-foreground"
-      aria-label={outputs.map((output) => output.label).join(", ")}
-      data-desk-output-chip={shown.id}
-      onClick={() => onOpen(shown)}
-    >
-      <OutputMark output={shown} />
-      <span className="truncate">{shown.label}</span>
-      {more > 0 ? <span className="shrink-0 text-muted-foreground" data-desk-job-more-outputs={more}>+{more}</span> : null}
-      {outputs.some((output) => !output.seen) ? <UnseenMark /> : null}
-    </Button>
-  );
-}
-
 /** A job's plan as the pane head's plan chip draws it (B24): its cells, `n/m`, and `검토` while it waits for review. */
 export function DeskPlanChip({ plan, review }: { plan: NonNullable<DeskJob["plan"]>; review: boolean }) {
   const finished = !review && plan.done >= plan.total;
@@ -239,83 +236,43 @@ export type DeskJobCardActions = {
   onCancel: (job: DeskJob) => void;
   onRequeue: (job: DeskJob) => void;
   onRetry: (job: DeskJob) => void;
-  onOutput: (output: DeskOutput) => void;
   onMission: (missionId: string) => void;
 };
 
 /**
- * The one chip at a card's or a row's right end (D-75): what matters most in
- * its state, in this order: its mission, its plan, the device it runs on,
- * the operator joining it, its outputs, its PR.
+ * What a session Desk started adds at the end of its `＋ 새 세션` line in Desk's conversation (mockup v3 section 8),
+ * only while it has no session the operator can open beside Desk: its state in words (its place in the queue, why its
+ * start failed, that it was cancelled) and the one thing to do about it (취소, 다시 시도, 다시 맡기기). A session that
+ * started adds nothing: its name opens it, and its card shows on hover.
  */
-export function JobChip({ job, onOutput, onMission }: { job: DeskJob; onOutput: (output: DeskOutput) => void; onMission: (missionId: string) => void }) {
-  const { t } = useInterfaceTranslation();
-  if (job.mission) return <DeskMissionChip mission={job.mission} onOpen={onMission} />;
-  if (job.plan && (job.state === "working" || job.ask === "plan_review")) return <DeskPlanChip plan={job.plan} review={job.ask === "plan_review"} />;
-  if (job.machine) return <DeviceChip label={job.machine} />;
-  if (job.joined) return <Badge variant="outline" data-desk-job-joined="true">{t("desk.job.joined")}</Badge>;
-  if (job.outputs.length) return <OutputsChip outputs={job.outputs} onOpen={onOutput} />;
-  const pr = job.pull_requests[0];
-  return pr ? <PrMark state={pr.state} label={pullLabel(pr)} /> : null;
+/** Whether a failed job never started: its start failed in the queue (or its device was not there), not a session that ended. */
+function startFailed(job: DeskJob): boolean {
+  return job.reason === "spawn_failed" || job.failure === "device_unavailable";
 }
 
-/** The words at the second line's end (D-75): the one thing the operator would do, as words; a card with nothing to do has none. */
-function action(t: T, job: DeskJob, actions: DeskJobCardActions): ReactNode {
-  const words = (kind: string, label: string, onPress: () => void, more = true) => (
-    <Button variant="text" size="inline" className="pointer-events-auto relative shrink-0 gap-0 text-caption text-foreground" data-desk-job-action={kind} onClick={onPress}>
-      {label}
-      {more ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : null}
-    </Button>
+export function StartTrail({ job, actions }: { job: DeskJob; actions: Pick<DeskJobCardActions, "onCancel" | "onRetry" | "onRequeue"> }) {
+  const { t } = useInterfaceTranslation();
+  const trail = (state: string, kind: string, label: string, onPress: () => void, tone?: string) => (
+    <span className="flex min-w-0 items-center gap-xs text-caption" data-desk-job-trail={job.state}>
+      <span aria-hidden="true">·</span>
+      <span className={cn("min-w-0 truncate", tone)}>{state}</span>
+      <span aria-hidden="true">·</span>
+      <Button variant="text" size="inline" className="shrink-0 text-caption text-foreground" data-desk-job-action={kind} onClick={onPress}>{label}</Button>
+    </span>
   );
   switch (job.state) {
-    case "asking":
-      return words("answer", t("desk.job.answer"), () => actions.onAnswer(job));
-    case "failed":
-      return words("retry", t("desk.action.retry"), () => actions.onRetry(job));
     case "queued":
-      return words("cancel", t("desk.job.cancel"), () => actions.onCancel(job), false);
+      return trail(jobStateWords(t, job), "cancel", t("desk.job.cancel"), () => actions.onCancel(job));
+    case "failed": {
+      // Only a start the queue still holds can start again (`desk_job_requeue`); a session that started and then
+      // ended is its name alone, which opens it or its record.
+      if (!startFailed(job)) return null;
+      const why = failedWords(t, job);
+      return trail(why ? `${t("desk.job.failed")}: ${why}` : t("desk.job.failed"), "retry", t("desk.action.retry"), () => actions.onRetry(job), "text-destructive");
+    }
     case "cancelled":
-      return words("requeue", t("desk.job.requeue"), () => actions.onRequeue(job));
+      return trail(t("desk.job.cancelled"), "requeue", t("desk.job.requeue"), () => actions.onRequeue(job));
     default:
       return null;
   }
-}
-
-/**
- * One job Desk started, as a card in the chat (D-39, D-75, B21-B24,
- * B36-B39): an unfilled card of two lines. The first is the session (its
- * status, its agent, its title) and the one chip that matters most; the
- * second is where it runs and what it does, asks or left, and the one thing
- * to do, as words at its end. Pressing the card opens its thread (B25); the
- * selected card sits on the selection ground. An ended job and a job on a
- * device that dropped are dimmed.
- */
-export function DeskJobCard({ job, selected = false, ...actions }: { job: DeskJob; selected?: boolean } & DeskJobCardActions) {
-  const { t } = useInterfaceTranslation();
-  const ended = jobDimmed(job.state);
-  return (
-    <article
-      className={cn("relative min-w-0 rounded-lg border border-border", selected ? "bg-accent" : "hover:bg-accent")}
-      aria-label={job.title}
-      data-desk-job={job.state}
-      data-desk-job-id={job.id}
-      data-desk-job-selected={selected ? "true" : undefined}
-    >
-      {job.state !== "moved_out" ? <RowOverlayButton className="rounded-lg" hover={false} aria-label={t("desk.job.open", { title: job.title })} onClick={() => actions.onOpen(job)} /> : null}
-      {/* The lead marks take their own column, so the line under the title starts where the title does. */}
-      <div className={cn("pointer-events-none relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-sm gap-y-xxs px-md py-sm", (ended || job.disconnected) && "opacity-(--opacity-dimmed)")}>
-        <span className="flex shrink-0 items-center gap-xs"><JobLead job={job} /></span>
-        <div className="flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs">
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{job.title}</span>
-          <span className="pointer-events-auto relative flex shrink-0 items-center gap-xxs">
-            <JobChip job={job} onOutput={actions.onOutput} onMission={actions.onMission} />
-          </span>
-        </div>
-        <div className="col-start-2 flex min-w-0 items-center gap-xs">
-          <JobLine job={job} className="flex-1" />
-          {action(t, job, actions)}
-        </div>
-      </div>
-    </article>
-  );
 }

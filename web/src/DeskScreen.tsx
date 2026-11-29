@@ -14,15 +14,15 @@ import type { Actions } from "./actions";
 import { answerPlace, type AnswerPlace, type FoundAnswerPath } from "./answerPaths";
 import { hostBridge } from "./host";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
-import { deskOn, deskPhase, holdsFoot, laneCards, livePane, recordCard, sessionFacts, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef, type DeskTurnLine } from "./desk";
 import { deskOpener, deskShown, followFrom, followMoved, newSessionBeside, openSession, outputNamed, rightSide, showDesk, takeAnswer, type NewSessionFollow } from "./deskRoom";
 import { deskViewOf, DESK_SCREEN } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
 import { ExplorerTree, type ExplorerScope } from "./ExplorerTree";
-import { SessionThreadAsk as DeskSessionAsk } from "./components/desk/session-ask";
 import { ThreadPanel } from "./components/desk/thread-panel";
-import { SessionChipProvider, type SessionChipSource } from "./components/desk/session-chip";
+import { SessionChipProvider } from "./components/desk/session-chip";
+import { useSessionChipSource } from "./sessionChipSource";
 import { SessionHead, SessionRecordFoot } from "./components/desk/desk-session";
 import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
@@ -183,7 +183,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const turn = live?.started_at_ms ?? null;
   const answering = turn !== null;
   const liveText = live?.text ? live.text : null;
-  const liveAnswer = useMemo(() => (liveText === null ? null : { text: liveText, mentions: live?.mentions ?? [], missions: live?.missions ?? [] }), [liveText, live?.mentions, live?.missions]);
+  // The turn under way, from its send to its end: its words so far and what it did besides them, drawn as its reply will be.
+  const liveAnswer = useMemo(() => (answering ? { text: liveText ?? "", lines: live?.lines ?? NO_LINES, cut: live?.lines_cut ?? 0, mentions: live?.mentions ?? [], missions: live?.missions ?? [] } : null), [answering, liveText, live?.lines, live?.lines_cut, live?.mentions, live?.missions]);
   // The working line stands from the send to the turn's end, and goes while an approval card waits on the operator (feedback 1 c3).
   const turnLine = useMemo(() => (answering && desk?.approvals_waiting === 0 ? { phase: deskPhase(live?.step, liveText), since: turn } : null), [answering, desk?.approvals_waiting, live?.step, liveText, turn]);
   const agent = desk?.selection.agent ? desk.agents.find((one) => one.id === desk.selection.agent) : undefined;
@@ -328,14 +329,14 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     }
   }, [actions]);
   const room = useRoomActions(actions);
-  const chipSource = useSessionChipSource(room);
+  const openSessionPane = useUiStore((s) => s.deskRoom.session);
+  const chipSource = useSessionChipSource(room.session, openSessionPane);
   const chatActions = useMemo<DeskChatActions>(() => ({
     onOpen: (job) => room.job(job),
     onAnswer: (job) => room.job(job, true),
     onCancel: (job) => actions.deskJobCancel(job.id),
     onRequeue: (job) => actions.deskJobRequeue(job.id),
     onRetry: (job) => actions.deskJobRequeue(job.id),
-    onOutput: room.output,
     onMission: room.mission,
     onApproval: (id, option, text) => actions.deskApproval(id, option, text),
     onNoticeAction,
@@ -356,9 +357,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useDeskAgentOpens();
 
   if (!desk) return null;
-  const working = jobs.filter((job) => job.state === "working").length;
-  // The card or chip that opened what shows is marked (B16).
-  const shownJob = place.session ? (jobs.find((job) => job.pane_id === place.session)?.id ?? null) : null;
+  const working = jobs.filter(jobWorking).length;
   // Desk's waiting messages stand over its box as a session's do (B30, B31): ■ pauses them, and a refusal of its agent
   // holds them until the notice's `다시 시작`.
   const group = (
@@ -413,9 +412,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
           chat={(
             <DeskChatColumn head={<DeskChatHead onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null} />} composer={composer} tray={tray} scrollRef={scroller}>
               {shown.length === 0 && !answering && queued.length === 0 ? (
-                <DeskEmpty working={working} asking={jobs.filter((job) => job.state === "asking").length} onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />
+                <DeskEmpty working={working} asking={askingCount(jobs)} onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />
               ) : (
-                <DeskChat items={shown} jobs={byId} agents={desk.agents} queued={queued} held={queuedHeld} live={liveAnswer} working={turnLine} selectedJob={shownJob} {...chatActions} />
+                <DeskChat items={shown} jobs={byId} agents={desk.agents} queued={queued} held={queuedHeld} live={liveAnswer} working={turnLine} {...chatActions} />
               )}
             </DeskChatColumn>
           )}
@@ -432,17 +431,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
  * pointer; a press opens the session beside Desk, and the chip of the session
  * open there is ringed (frame J).
  */
-function useSessionChipSource(room: RoomActions): SessionChipSource {
-  const rows = useShellStore((s) => allAgents(s.agents, s.rest?.status?.remote));
-  const section = useShellStore((s) => s.deskJobs);
-  const open = useUiStore((s) => s.deskRoom.session);
-  return useMemo(() => {
-    const byPane = new Map(rows.map((row) => [row.pane_id, row]));
-    const cards = laneCards(section);
-    return { facts: (session) => sessionFacts(byPane, cards, session, section), onOpen: room.session, open };
-  }, [rows, section, room, open]);
-}
-
 /** Every card Desk has: its jobs, their missions' workers, and the other sessions its conversation names. */
 function everyCard(): DeskJob[] {
   return laneCards(useShellStore.getState().deskJobs);
@@ -457,8 +445,6 @@ function outputOf(job: DeskJob | undefined, output: DeskOutput, place?: { device
 type RoomActions = {
   /** A card: its session beside Desk; `답하기` gives its input box the keyboard. */
   job: (job: DeskJob, answer?: boolean) => void;
-  /** An output: its session beside Desk, the output in front of Desk's desk. */
-  output: (output: DeskOutput) => void;
   /** A mission chip: its map in front of Desk's desk. */
   mission: (missionId: string) => void;
   /** A chip, a letter's name, a handed line: that session beside Desk, by its pane, or by the name its sidebar row carries. */
@@ -472,11 +458,6 @@ function useRoomActions(actions: Actions): RoomActions {
       job: (job, answer = false) => {
         if (job.pane_id) open(job.pane_id, answer);
         else useShellStore.getState().noteDiagnostic("desk job: no pane behind the card pressed");
-      },
-      output: (output) => {
-        const job = everyCard().find((one) => one.outputs.some((made) => made.id === output.id));
-        if (job?.pane_id) open(job.pane_id);
-        actions.deskOpen({ kind: "output", output: outputOf(job, output), project: job?.project.workspace_id ?? null });
       },
       mission: (missionId) => {
         actions.deskOpen({ kind: "card", card: { kind: "mission", mission: missionId } });
@@ -666,6 +647,7 @@ function DeskDeskView({ view, actions, room, scope, expanded }: { view: import("
 }
 
 const NO_QUEUED: readonly DeskQueuedMessage[] = [];
+const NO_LINES: readonly DeskTurnLine[] = [];
 const NO_OUTPUTS: readonly DeskOutput[] = [];
 const NO_WIDTHS: import("./snapshot").DeskLane = { view_width: null, session_width: null };
 
@@ -814,7 +796,6 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
   useEffect(() => {
     if (unread) actions.deskJobRead(unread);
   }, [actions, unread]);
-  const write = () => useUiStore.getState().setDeskRoom((now) => openSession(now, paneId, { answer: true }));
   return (
     <>
     <SessionCrumb title={title} kind={row?.agent_kind ?? job?.agent_kind ?? null} actions={actions} />
@@ -854,7 +835,6 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
         />
         </>
       }
-      ask={job?.state === "asking" ? <DeskSessionAsk paneId={paneId} deviceId={row?.device_id ?? null} job={job} row={row} actions={actions} onWrite={write} /> : null}
       asks={row?.open_asks?.items}
       onAsk={(id, status) => {
         const asking = row ? askingSession(row) : null;
@@ -926,16 +906,6 @@ function useWakeFollow(waking: SessionIdentity | null, oldPane: string, done: ()
 
 /** How long a wake is followed before Desk stops looking for its new pane. */
 const WAKE_FOLLOW_MS = 60_000;
-
-/**
- * What the session beside Desk asks, read from its screen with `pane_ask`
- * each time its ask changes (PRD desk-2-ui B14), and answered with
- * `pane_choice` as the phone answers it: a choice is marked, `답하기` sends
- * it once, and one that may have landed or that the screen no longer shows
- * is answered in the terminal from then on; a choice refused stale reads
- * the card again. Until the read lands, the card
- * says what its row or card says, with `직접 쓰기` only.
- */
 
 /**
  * At the head of an Agent tab Desk sent the operator to (PRD desk-2-ui B7):

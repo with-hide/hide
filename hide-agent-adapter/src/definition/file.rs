@@ -518,6 +518,17 @@ pub enum Hooks {
     None,
 }
 
+impl Hooks {
+    /// Whether the dialect's hook reports a turn that waits on the operator
+    /// (docs/agent-hooks.md, The turn the hook reports): Claude Code's and
+    /// Codex's `PermissionRequest`, OpenCode's `permission.asked`. Any other
+    /// hook's working turn says nothing of a wait, so the screen's blocked
+    /// prompt says it.
+    pub const fn reports_waits(self) -> bool {
+        matches!(self, Self::Claude | Self::Codex | Self::Opencode)
+    }
+}
+
 /// The shape of an agent's MCP file (`[account.paths] mcp_format`): which
 /// of Hide's MCP converters (`hide_agent_hooks::mcp`) reads and writes it,
 /// and with it which transports the agent takes. A dialect, never data: a

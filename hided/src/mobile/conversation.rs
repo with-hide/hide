@@ -2,125 +2,178 @@
 //!
 //! Claude Code and Codex draw in the terminal's alternate screen, so the terminal
 //! keeps no scrollback for their panes and a read of the pane holds only the screen.
-//! The whole conversation is in the agent's own transcript, found from the
-//! session the engine reports for the pane and read through `hide-session`, on
-//! this Mac only: an SSH device's transcript is on that device, so its detail
-//! shows the terminal alone. A pane with no reported session shows the
-//! terminal too, because the newest transcript in its folder may be a
-//! neighbour's.
+//! The whole conversation is in the agent's own records, found from the session
+//! the engine reports for the pane and read with the thread reader every
+//! conversation screen reads (`hide_session::thread`), on this Mac only: an SSH
+//! device's records are on that device, so its detail shows the terminal alone.
+//! A pane with no reported session shows the terminal too, because the newest
+//! record in its folder may be a neighbour's.
 //!
-//! A page is the newest `PAGE_MESSAGES` messages before a native ordinal, read
-//! backwards in `WINDOW_BYTES` windows and never more than
-//! `PAGE_BUDGET_BYTES` a request; the offset of its oldest message is the
-//! cursor the phone sends back for the page before it. What the agent appends
-//! is read the same way down to where the last read ended, so a transcript
-//! line of any size is passed over rather than stopping the reader. Only the
-//! operator's messages, the agent's text and an interruption leave hided:
-//! tool calls, tool output and injected context never do, but for the kind
-//! and start of a running command and the cut command a permission waits on
-//! (`super::calls`). OpenCode keeps
-//! its sessions in a database rather than a transcript file; its pages are
-//! read by message ([`opencode`]).
+//! A page is the newest [`PAGE_MESSAGES`] messages, with the work between them,
+//! of the thread pages read back from the session's end; the rest of the last
+//! thread page read waits here for the phone's pull, and the page before it is
+//! read once that runs out. What the agent appends is read forward from where
+//! the phone's content ends, so a record of any size costs what it adds.
+//!
+//! What leaves hided is chosen per phone ([`Form`]): a phone that reads the
+//! thread is sent its updates with every tool call stripped to its kind, its
+//! state, when it ran, its question and opaque tokens (`redact`), so the phone
+//! folds and counts the work with the desktop's own rule while commands, paths,
+//! diffs and output stay on this Mac; an older phone is sent the operator's and
+//! the agent's words alone, as before. The kind and start of a running command
+//! and the cut command a permission waits on come from `super::calls`.
 
-mod opencode;
-
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hide_agent_adapter::AccountKey;
-use hide_session::Accounts;
-
 use hide_core::engine::{EngineHandle, PaneSessionKind};
-use hide_session::{
-    Agent, EventKind, SessionError, SessionIdentity, SessionLocator, parse_events_at,
-    read_page_before,
-};
-use serde::Serialize;
+use hide_session::thread::{HideCall, ThreadCursor, ThreadRead, ThreadRequest, read_pane_thread};
+use hide_session::{Accounts, Agent, SessionIdentity};
+use serde_json::{Map, Value, json};
 
 use super::pane::PaneError;
+use hide_core::agent_state::phone::FRAME_LIMIT;
 
-/// The messages one page carries at most.
+/// The messages one page carries at most: the operator's and the agent's.
 pub const PAGE_MESSAGES: usize = 30;
-/// The text one page carries at most, past its newest message.
-const PAGE_TEXT_BYTES: usize = 256 * 1024;
-/// One backwards read.
-const WINDOW_BYTES: u64 = 512 * 1024;
-/// The most one page or one catch-up reads; a longer catch-up starts over
-/// from the newest page.
-const PAGE_BUDGET_BYTES: u64 = 8 * 1024 * 1024;
+/// The updates one page carries at most, the work between its messages
+/// included.
+const PAGE_UPDATES: usize = 600;
+/// The bytes one frame's updates and parts take at most as the phone is sent
+/// them, escapes included: a page, older or newest, stops short of it, and an
+/// append past it reads the newest page anew, whose rest waits for the pull.
+/// One update with its part never reaches it ([`ITEM_BYTES`]), so every page
+/// carries at least one and nothing is passed over.
+const FRAME_BYTES: usize = 160 * 1024;
+/// The most bytes one update and its part take as sent, with its id and the
+/// part's key: a message's words at six bytes a character escaped
+/// (`\u0001`) and its marks, a call within [`CALL_BYTES`], or a Hide call's
+/// few fields with its part, whose body is cut as a message is.
+const ITEM_BYTES: usize = 6 * MESSAGE_CHARS + 24 * 1024;
+/// The most bytes one call takes as sent: past it the call leaves out its
+/// changes, then its input and places, and says it was cut
+/// (`_meta.hide.truncated`), keeping its kind, state, time, question and
+/// answers, which [`META_BYTES`] bounds.
+const CALL_BYTES: usize = 96 * 1024;
+/// The characters an id the phone is sent as written keeps at most (a
+/// call's, a message's); a longer one is sent as its token, the same for the
+/// same id, so the phone still joins what shares it.
+const ID_CHARS: usize = 128;
+/// The most bytes a call's marks take: its questions' words, choices' names
+/// and ids, its answers and the answers a later page keyed, each escaped.
+const META_BYTES: usize = QUESTIONS
+    * (6 * (QUESTION_CHARS + 1) + QUESTIONS * (6 * (CHOICE_CHARS + 1) + 3) + 64)
+    + QUESTIONS * (6 * (ANSWER_CHARS + 1) + 3)
+    + QUESTIONS * (6 * (ANSWER_CHARS + 1) + 64)
+    + 256;
+/// The most bytes a call's fields beside its marks take once its changes,
+/// input and places are left out: its kind, state, title and id.
+const CALL_FIELDS_BYTES: usize = 6 * (ID_CHARS + 1) + 4 * 6 * (NAME_CHARS + 1) + 256;
+/// The most bytes a part takes: a body or an intent cut as a message is, and
+/// every other field a name.
+const PART_BYTES: usize = 6 * (MESSAGE_CHARS + 1) + 8 * 6 * (NAME_CHARS + 1) + 512;
+/// An update's id and the part's key with their punctuation.
+const WRAP_BYTES: usize = 64 + 6 * (ID_CHARS + 1);
+/// The characters a name the phone is sent keeps (a letter's sender or
+/// addressee, a session's), a question's words, one of its choices, one
+/// answer, and a letter's summary line; past each the rest is cut and `…`
+/// says so.
+const NAME_CHARS: usize = 128;
+const QUESTION_CHARS: usize = 500;
+const CHOICE_CHARS: usize = 100;
+const ANSWER_CHARS: usize = 200;
+const SUMMARY_CHARS: usize = 500;
+/// The questions of one call, and the choices of one question, the phone is
+/// sent at most: the reader's own bound.
+const QUESTIONS: usize = 8;
+/// The bytes the frame's other fields take at most: its type, device, pane,
+/// state, mode, cursors and running call.
+const FRAME_REST_BYTES: usize = 4 * 1024;
+/// One placed session at most: its name and where it runs.
+const SESSION_BYTES: usize = 6 * (NAME_CHARS + 1) + 512;
+const _: () = assert!(ITEM_BYTES < FRAME_BYTES);
+const _: () = assert!(FRAME_BYTES + SESSIONS * SESSION_BYTES + FRAME_REST_BYTES <= FRAME_LIMIT);
+// A call cut to its marks fits its bound, and every kind of item fits one:
+// a call, a message with its marks, a Hide call with its part.
+const _: () = assert!(META_BYTES + CALL_FIELDS_BYTES <= CALL_BYTES);
+const _: () = assert!(CALL_BYTES + WRAP_BYTES <= ITEM_BYTES);
+const _: () = assert!(
+    6 * (MESSAGE_CHARS + 1)
+        + 6 * (2 * NAME_CHARS + SUMMARY_CHARS + ID_CHARS + 4)
+        + 512
+        + WRAP_BYTES
+        <= ITEM_BYTES
+);
+const _: () = assert!(CALL_FIELDS_BYTES + PART_BYTES + 2 * WRAP_BYTES <= ITEM_BYTES);
+/// The most bytes an item's cut mark takes: its kind, state and kind of
+/// update as names, its ids, its time and the words that say it was cut.
+const MARK_BYTES: usize = 3 * 6 * (NAME_CHARS + 1) + 2 * 6 * (ID_CHARS + 1) + 256;
+const _: () = assert!(MARK_BYTES + WRAP_BYTES <= ITEM_BYTES);
+/// The thread pages one page or one catch-up reads at most; a longer
+/// catch-up starts over from the newest page.
+const READS_PER_PAGE: usize = 8;
+/// The forward pages a pull reads at most to prove what it serves of the
+/// pages read before: a page read backwards ([`THREAD_PAGE_BYTES`]) is this
+/// many forward pages ([`THREAD_TAIL_BYTES`]) and one more, which the marks
+/// of earlier proofs shorten. Past it the pull is refused and the newest page
+/// read anew.
+///
+/// [`THREAD_PAGE_BYTES`]: hide_session::thread::THREAD_PAGE_BYTES
+/// [`THREAD_TAIL_BYTES`]: hide_session::thread::THREAD_TAIL_BYTES
+const PROOF_READS: usize = 2
+    * (hide_session::thread::THREAD_PAGE_BYTES / hide_session::thread::THREAD_TAIL_BYTES) as usize
+    + 1;
 /// The characters one message carries; the rest is cut and marked.
-pub const MESSAGE_CHARS: usize = 20_000;
+pub const MESSAGE_CHARS: usize = hide_session::thread::TEXT_LIMIT_CHARS;
+/// The tokens one tool call is sent at most (its input's words, its places
+/// and its changed lines); past it the call keeps its kind and places and
+/// leaves its changes out, so the phone says the file changed, not by how
+/// much.
+const CALL_TOKENS: usize = 2_000;
+/// How deep and how wide a call's input is read for tokens.
+const INPUT_DEPTH: usize = 3;
+const INPUT_ITEMS: usize = 32;
+/// The sessions a page names that are placed for the phone at most.
+const SESSIONS: usize = 64;
 
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct Message {
-    /// The native record's ordinal: unique and in order.
+/// What a phone is sent of the conversation, by what its bundle reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Form {
+    /// An older bundle: the operator's and the agent's words as messages.
+    Messages,
+    /// A bundle that draws the thread with the desktop's rows: its updates,
+    /// stripped (its `open` says `thread`).
+    Thread,
+}
+
+/// One update of the thread as it was read, by the name the phone keeps it
+/// under: ids grow with what is appended and shrink with each older page,
+/// so they stay in order whatever page brought them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
     pub id: u64,
-    /// `you`, `agent`, or `stopped` for an interruption.
-    pub who: &'static str,
-    pub text: String,
-    pub truncated: bool,
-    pub at_ms: u64,
-    /// The images the operator's message carries as the agent recorded them
-    /// (a photo whose path the agent took in as an image), never their
-    /// bytes; absent at none. A phone finds its own reply's photos by it.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub images: u32,
-    /// The names of the files the agent recorded beside the operator's
-    /// message with their paths (`ConversationEvent::attached`); absent at
-    /// none. A phone finds its own reply by the upload id in such a name.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<String>,
-    /// The native message this record is a part of (Grok writes a prompt's
-    /// blocks and an answer's text runs as separate records).
-    #[serde(skip)]
-    part: Option<String>,
+    update: Value,
 }
 
-fn is_zero(count: &u32) -> bool {
-    *count == 0
-}
-
-impl Message {
-    fn continued_by(&self, next: &Self) -> bool {
-        self.part.is_some() && self.part == next.part && self.who == next.who
-    }
-}
-
-/// Join consecutive records of one native message into the first one.
-fn join(messages: Vec<Message>) -> Vec<Message> {
-    let mut joined: Vec<Message> = Vec::with_capacity(messages.len());
-    for message in messages {
-        match joined.last_mut() {
-            Some(last) if last.continued_by(&message) => {
-                last.images += message.images;
-                last.files.extend(message.files);
-                if !last.truncated {
-                    last.text
-                        .push_str(if last.who == "agent" { "\n\n" } else { "\n" });
-                    last.text.push_str(&message.text);
-                    if let Some((cut, _)) = last.text.char_indices().nth(MESSAGE_CHARS) {
-                        last.text.truncate(cut);
-                        last.truncated = true;
-                    }
-                    last.truncated |= message.truncated;
-                }
-            }
-            _ => joined.push(message),
-        }
-    }
-    joined
-}
-
-#[derive(Debug, Eq, PartialEq)]
+/// What a frame carries of some entries, as `form` says.
+#[derive(Debug, Default, PartialEq)]
 pub struct Page {
     /// Oldest first.
-    pub messages: Vec<Message>,
+    pub entries: Vec<Entry>,
     /// The cursor for the page before this one; `None` at the start.
     pub before: Option<u64>,
+    /// The Hide parts of the entries' calls, by tool call id.
+    pub parts: BTreeMap<String, HideCall>,
+    /// On an append, the id of the first entry the phone holds that the live
+    /// page read otherwise this time: the phone drops it and every later one
+    /// before taking `entries` (`Form::Thread` only).
+    pub drop_from: Option<u64>,
 }
 
-/// Which transcript a pane's agent writes, as the engine reports it.
+/// Which session a pane's agent writes, as the engine reports it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
     agent: Agent,
@@ -129,26 +182,25 @@ pub struct Source {
 }
 
 impl Source {
-    /// The thread of the same session, read in `account`, for following the
-    /// calls it has open (`super::calls`).
-    pub fn thread_request(&self, account: AccountKey) -> hide_session::thread::ThreadRequest {
+    /// The thread of this session, read in `account`.
+    pub fn thread_request(&self, account: AccountKey) -> ThreadRequest {
         let (reference_kind, reference_value) = match &self.identity {
             SessionIdentity::Id(id) => ("id", id.clone()),
             SessionIdentity::Path(path) => ("path", path.to_string_lossy().into_owned()),
         };
-        hide_session::thread::ThreadRequest {
+        ThreadRequest {
             agent: self.agent,
             reference_kind: reference_kind.to_owned(),
             reference_value,
             cwd: self.cwd.clone(),
             account,
-            read: hide_session::thread::ThreadRead::Newest,
+            read: ThreadRead::Newest,
         }
     }
 }
 
-/// The pane's transcript source; `None` when its agent has no conversation
-/// reader or reported no session.
+/// The pane's session; `None` when its agent has no conversation reader or
+/// reported no session.
 pub fn source(engine: &EngineHandle, pane_id: &str) -> Result<Option<Source>, PaneError> {
     let (cwd, session) =
         engine
@@ -162,6 +214,7 @@ pub fn source(engine: &EngineHandle, pane_id: &str) -> Result<Option<Source>, Pa
     };
     let Some(agent) = Agent::from_kind(&session.agent)
         .and_then(|agent| agent.format().adapter().conversation)
+        .filter(|format| hide_session::thread::reads(*format))
         .map(Agent::from_format)
     else {
         return Ok(None);
@@ -177,1192 +230,2482 @@ pub fn source(engine: &EngineHandle, pane_id: &str) -> Result<Option<Source>, Pa
     }))
 }
 
-/// One pane's open conversation.
-#[derive(Debug)]
-pub struct Transcript(Open);
-
-// One per open phone conversation and never collected, so its size is
-// not worth a box.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug)]
-enum Open {
-    File(FileTranscript),
-    OpenCode(Source, opencode::Transcript),
+/// Why a conversation could not be read: the session has written nothing
+/// yet, or a named refusal of the thread reader.
+#[derive(Debug, Eq, PartialEq)]
+pub enum ReadError {
+    Empty,
+    Refused(String),
 }
 
-/// One pane's open transcript file.
-#[derive(Debug)]
-struct FileTranscript {
-    source: Source,
-    path: PathBuf,
-    /// Where the messages the phone holds end: a line boundary.
-    end: u64,
-    /// The file's length at the last read, so an idle poll reads nothing.
-    length: u64,
-    proof: Option<NativeProof>,
-    /// The newest message the phone holds, which an append may continue.
-    newest: Option<Message>,
-    /// Cursor's graph position; SQLite file length is not its append position.
-    cursor: Option<hide_session::cursor::Checkpoint>,
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty => formatter.write_str("conversation_empty"),
+            Self::Refused(reason) => formatter.write_str(reason),
+        }
+    }
 }
 
-/// The phone retains no native authority beyond its source. Every native page,
-/// poll (including idle) and cloned pager proves that same source again.
+fn refused(refusal: hide_session::ReadRefusal) -> ReadError {
+    match refusal.reason() {
+        "session_file_missing" | "thread_records_unreadable" => ReadError::Empty,
+        reason => ReadError::Refused(reason.to_owned()),
+    }
+}
+
+/// The thread of one session, read in one account.
 #[derive(Clone, Debug)]
-struct NativeProof {
-    /// The one account the session lies in.
+struct Reader {
     accounts: Accounts,
-    source: Source,
-    confirmed: hide_session::ConfirmedLabelSession,
-    stamp: String,
+    request: ThreadRequest,
 }
 
-impl NativeProof {
-    fn confirm(
-        accounts: &Accounts,
-        source: &Source,
-        path: &Path,
-    ) -> Result<hide_session::ConfirmedLabelSession, SessionError> {
-        let reported_id = match &source.identity {
-            SessionIdentity::Id(id) => Some(id.as_str()),
-            SessionIdentity::Path(_) => None,
+impl Reader {
+    fn read(&self, read: ThreadRead) -> Result<hide_session::thread::ThreadPage, ReadError> {
+        let request = ThreadRequest {
+            read,
+            ..self.request.clone()
         };
-        hide_session::confirm_session_file(
-            accounts,
-            source.agent,
-            path,
-            reported_id,
-            source.cwd.as_deref(),
-        )
-        .map_err(|error| SessionError::Checkpoint(error.to_string()))
-    }
-
-    fn new(
-        accounts: &Accounts,
-        source: &Source,
-        path: &Path,
-    ) -> Result<Option<Self>, SessionError> {
-        if !source.agent.requires_native_file_proof() {
-            return Ok(None);
-        }
-        let confirmed = Self::confirm(accounts, source, path)?;
-        let stamp = hide_session::stamp::stamp_at(path).ok_or(SessionError::SessionFileMissing)?;
-        Ok(Some(Self {
-            accounts: accounts.clone(),
-            source: source.clone(),
-            confirmed,
-            stamp,
-        }))
-    }
-
-    fn current(&self, path: &Path) -> Result<Self, SessionError> {
-        let confirmed = Self::confirm(&self.accounts, &self.source, path)?;
-        if confirmed.owner != self.confirmed.owner {
-            return Err(SessionError::Checkpoint(
-                "label_session_read_changed".to_owned(),
-            ));
-        }
-        let stamp = hide_session::stamp::stamp_at(path).ok_or(SessionError::SessionFileMissing)?;
-        Ok(Self {
-            confirmed,
-            stamp,
-            ..self.clone()
-        })
-    }
-
-    fn require_same(&self, path: &Path) -> Result<Self, SessionError> {
-        let current = self.current(path)?;
-        if current.confirmed.incarnation != self.confirmed.incarnation
-            || current.confirmed.bytes < self.confirmed.bytes
-            || (current.confirmed.bytes == self.confirmed.bytes && current.stamp != self.stamp)
-            || (self.source.agent == Agent::Cursor && current.stamp != self.stamp)
-        {
-            return Err(SessionError::Checkpoint(
-                "label_session_read_changed".to_owned(),
-            ));
-        }
-        Ok(current)
+        read_pane_thread(&self.accounts, &request).map_err(refused)
     }
 }
+
+/// What waits for the phone's pull: the older updates of the last thread
+/// page read, and the thread page before them.
+#[derive(Debug)]
+struct Older {
+    held: Vec<Value>,
+    /// Where the source reads on from, by the place in `held` it reads at,
+    /// in order and starting at 0: what a pull serves of `held` is read again
+    /// from the last mark at or before it, so a source replaced or rewound
+    /// since is never sent from what was read of it before.
+    marks: Vec<(usize, ThreadCursor)>,
+    /// The source read otherwise than `held` says: every pull is refused and
+    /// the next poll reads the newest page anew.
+    stale: bool,
+    before: Option<ThreadCursor>,
+    /// The id the next older entry takes.
+    next_id: u64,
+    /// The id of the oldest entry the phone was sent, the cursor its pull
+    /// names.
+    oldest: Option<u64>,
+}
+
+/// The id the first entry of a conversation takes: room for 2^52 older
+/// entries below and as many appended above, all safe as JavaScript numbers.
+const FIRST_ID: u64 = 1 << 52;
 
 /// What the agent appended since the last poll.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Tail {
-    Messages(Vec<Message>),
-    /// The file shrank, was replaced, or ran too far ahead: read it anew.
+    Entries(Page),
+    /// The session was replaced or rewound, or ran too far ahead: read it anew.
     Reset,
 }
 
+/// One pane's open conversation.
+#[derive(Debug)]
+pub struct Transcript {
+    source: Source,
+    reader: Reader,
+    form: Form,
+    /// Where what the phone holds ends (`Form::Messages`, which reads on
+    /// from there).
+    end: ThreadCursor,
+    /// The live page (`Form::Thread`), read again from its start on every
+    /// poll as the desktop's live page is, so a record that changes how an
+    /// earlier one of the page reads (an answer to the page's question, a
+    /// result paired at its turn's end) reaches the phone.
+    live: Live,
+    /// The id the next appended entry takes.
+    next_id: u64,
+    /// The newest message the phone was sent as words (`Form::Messages`),
+    /// which an appended record may continue.
+    newest: Option<MessageKey>,
+    older: Arc<Mutex<Older>>,
+}
+
+/// Where the live page starts and what the phone was sent of it.
+#[derive(Debug)]
+struct Live {
+    start: ThreadCursor,
+    /// The updates at the page's start that wait for the phone's pull
+    /// rather than being sent with it.
+    held: usize,
+    /// What the phone holds of the rest, in order.
+    sent: Vec<Entry>,
+}
+
+/// Which message an update belongs to, as `threadLines` joins chunks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct MessageKey {
+    kind: String,
+    message: Option<String>,
+    origin: Option<String>,
+}
+
+fn message_key(update: &Value) -> Option<MessageKey> {
+    let kind = update["sessionUpdate"].as_str()?;
+    matches!(kind, "user_message_chunk" | "agent_message_chunk").then(|| MessageKey {
+        kind: kind.to_owned(),
+        message: update["messageId"].as_str().map(str::to_owned),
+        origin: update["_meta"]["hide"]["origin"]
+            .as_str()
+            .map(str::to_owned),
+    })
+}
+
+fn updates_of(page: &hide_session::thread::ThreadPage) -> Vec<Value> {
+    page.updates
+        .iter()
+        .filter_map(|update| serde_json::to_value(update).ok())
+        .collect()
+}
+
+/// Where a full page starts in `updates` (oldest first), or `None` while they
+/// do not fill one: [`PAGE_MESSAGES`] messages, [`PAGE_UPDATES`] updates, or
+/// [`FRAME_BYTES`] as the phone is sent them, past the newest update.
+fn page_start(updates: &[Value], parts: &BTreeMap<String, HideCall>) -> Option<usize> {
+    let mut messages = 0;
+    let mut bytes = 0;
+    for (taken, update) in updates.iter().rev().enumerate() {
+        let is_message = message_key(update).is_some();
+        let size = sent_len(update, parts);
+        if taken == PAGE_UPDATES
+            || (is_message && messages == PAGE_MESSAGES)
+            || (taken > 0 && bytes + size > FRAME_BYTES)
+        {
+            return Some(updates.len() - taken);
+        }
+        messages += usize::from(is_message);
+        bytes += size;
+    }
+    None
+}
+
+/// One update as the phone is sent it, with the part its call made, keyed
+/// as the phone joins it.
+struct Sent {
+    update: Value,
+    part: Option<(String, Value)>,
+}
+
+impl Sent {
+    /// `update` as the phone is sent it: the one place an item is measured,
+    /// so a page, a catch-up and a frame count the same bytes. Past
+    /// [`ITEM_BYTES`] it leaves as its cut mark.
+    fn of(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Self> {
+        let part = (update["sessionUpdate"] == "tool_call")
+            .then(|| update["toolCallId"].as_str())
+            .flatten()
+            .and_then(|id| parts.get(id).map(|part| (wire_id(id), redact_part(part))));
+        Some(
+            Self {
+                update: redact(update, parts)?,
+                part,
+            }
+            .fit(),
+        )
+    }
+
+    /// The bytes it takes in a frame of the thread, as `fields` lays it:
+    /// `{"id":…,"update":…},`, and its part as `"<call id>":…,`.
+    fn len(&self) -> usize {
+        json!({"id": u64::MAX, "update": self.update})
+            .to_string()
+            .len()
+            + 1
+            + self
+                .part
+                .as_ref()
+                .map_or(0, |(id, part)| json!({id: part}).to_string().len())
+    }
+
+    /// Itself within [`ITEM_BYTES`], or past them its cut mark: its kind,
+    /// ids, state and time, words that say it was cut and no part, which
+    /// [`MARK_BYTES`] bounds. Every field is capped before it gets here, so
+    /// this holds the bound whatever a record carries next.
+    fn fit(self) -> Self {
+        if self.len() <= ITEM_BYTES {
+            return self;
+        }
+        let update = &self.update;
+        let mut out = Map::new();
+        for key in ["sessionUpdate", "kind", "status"] {
+            if let Some(word) = update[key].as_str() {
+                out.insert(key.to_owned(), json!(cut(word, NAME_CHARS)));
+            }
+        }
+        for key in ["messageId", "toolCallId"] {
+            if let Some(id) = update[key].as_str() {
+                out.insert(key.to_owned(), json!(wire_id(id)));
+            }
+        }
+        if update["content"].is_object() {
+            out.insert("content".to_owned(), json!({"type": "text", "text": "…"}));
+        }
+        if update["entries"].is_array() {
+            out.insert("entries".to_owned(), json!([]));
+        }
+        let mut hide = json!({"truncated": true});
+        if let Some(at) = update["_meta"]["hide"]["at_ms"].as_u64() {
+            hide["at_ms"] = json!(at);
+        }
+        out.insert("_meta".to_owned(), json!({"hide": hide}));
+        Self {
+            update: Value::Object(out),
+            part: None,
+        }
+    }
+}
+
+/// The bytes an update takes in a frame of the thread, with the part its
+/// call made: an older phone's words take no more than the thread's pieces
+/// of them, so the same count bounds its frame.
+fn sent_len(update: &Value, parts: &BTreeMap<String, HideCall>) -> usize {
+    Sent::of(update, parts).map_or(0, |sent| sent.len())
+}
+
+/// The bytes `entries` and their parts take in a frame of the thread.
+fn entries_len(entries: &[Entry], parts: &BTreeMap<String, HideCall>) -> usize {
+    entries
+        .iter()
+        .map(|entry| sent_len(&entry.update, parts))
+        .sum()
+}
+
 impl Transcript {
-    /// Finds the conversation and reads its newest page. `SessionFileMissing`
-    /// means the session is reported but has written nothing yet.
-    ///
-    /// The conversation is read in `account` alone, the one the core says
-    /// the pane's agent runs in (`hide_core::Core::pane_account`, PRD
-    /// agent-profiles D-03, D-36, B19), among those the node registered
-    /// (`accounts`): an account it did not register is refused. The
-    /// account stays with the open transcript.
+    /// Finds the conversation and reads its newest page, in `account` alone,
+    /// the one the core says the pane's agent runs in (PRD agent-profiles
+    /// D-03, D-36, B19), among those the node registered.
     pub fn open(
         accounts: &Accounts,
         account: &AccountKey,
-        pane_id: &str,
         source: Source,
-    ) -> Result<(Self, Page), SessionError> {
-        let accounts = accounts
-            .reading(source.agent, account)
-            .map_err(|refusal| SessionError::Checkpoint(refusal.reason().to_owned()))?;
-        Self::open_in(&accounts, account.clone(), pane_id, source)
-    }
-
-    /// Opens the conversation in the account `key`, which `accounts` reads
-    /// alone.
-    fn open_in(
-        accounts: &Accounts,
-        key: AccountKey,
-        pane_id: &str,
-        source: Source,
-    ) -> Result<(Self, Page), SessionError> {
-        if source.agent == Agent::OpenCode {
-            // OpenCode reports its session by id; a path names nothing here.
-            let SessionIdentity::Id(id) = &source.identity else {
-                return Err(SessionError::UnsupportedSessionKind);
-            };
-            let (open, page) =
-                opencode::Transcript::open(accounts, key, id, source.cwd.as_deref())?;
-            return Ok((Self(Open::OpenCode(source, open)), page));
-        }
-        let (open, page) = FileTranscript::open(accounts, pane_id, source)?;
-        Ok((Self(Open::File(open)), page))
+        form: Form,
+    ) -> Result<(Self, Page), ReadError> {
+        let accounts = accounts.reading(source.agent, account).map_err(refused)?;
+        let reader = Reader {
+            accounts,
+            request: source.thread_request(account.clone()),
+        };
+        let newest = reader.read(ThreadRead::Newest)?;
+        let end = newest.end.clone();
+        let read = updates_of(&newest);
+        let (live_start, newest_len) = (newest.start.clone(), read.len());
+        let older = Arc::new(Mutex::new(Older {
+            held: read,
+            marks: vec![(0, newest.start.clone())],
+            stale: false,
+            before: newest.before.clone(),
+            next_id: FIRST_ID - 1,
+            oldest: None,
+        }));
+        let mut open = Self {
+            source,
+            reader,
+            form,
+            end,
+            live: Live {
+                start: live_start,
+                held: 0,
+                sent: Vec::new(),
+            },
+            next_id: FIRST_ID,
+            newest: None,
+            older,
+        };
+        let page = open.pager().page(None)?;
+        open.newest = page
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| message_key(&entry.update));
+        // The live page is the newest thread page; a short one's first page
+        // also took updates of the pages before it, which are not live.
+        let sent = page.entries.len().min(newest_len);
+        open.live.held = newest_len - sent;
+        open.live.sent = page.entries[page.entries.len() - sent..].to_vec();
+        Ok((open, page))
     }
 
     pub fn source(&self) -> &Source {
-        match &self.0 {
-            Open::File(open) => &open.source,
-            Open::OpenCode(source, _) => source,
-        }
+        &self.source
+    }
+
+    pub fn form(&self) -> Form {
+        self.form
     }
 
     /// What reads the page before a cursor, apart from the transcript, so it
     /// can run while the transcript keeps polling.
     pub fn pager(&self) -> Pager {
-        Pager(match &self.0 {
-            Open::File(open) => Paging::File(open.pager()),
-            Open::OpenCode(_, open) => Paging::OpenCode(open.pager()),
-        })
-    }
-
-    /// The messages appended since the last read.
-    pub fn poll(&mut self) -> Result<Tail, SessionError> {
-        match &mut self.0 {
-            Open::File(open) => open.poll(),
-            Open::OpenCode(_, open) => open.poll(),
+        Pager {
+            reader: self.reader.clone(),
+            older: Arc::clone(&self.older),
         }
     }
-}
 
-impl FileTranscript {
-    fn open(
-        accounts: &Accounts,
-        pane_id: &str,
-        source: Source,
-    ) -> Result<(Self, Page), SessionError> {
-        let path = SessionLocator::new(accounts).locate(
-            pane_id,
-            source.agent,
-            Some(&source.identity),
-            source.cwd.as_deref(),
-        )?;
-        let proof = NativeProof::new(accounts, &source, &path)?;
-        let length = file_length(&path)?;
-        let (page, end, cursor) = if source.agent == Agent::Cursor {
-            let native = cursor_page(
-                proof.as_ref().ok_or(SessionError::SessionFileMissing)?,
-                &path,
-                None,
-            )?;
-            let end = native.tail.offset();
-            let page = Page {
-                messages: messages_from(native.parsed),
-                before: native.before,
-            };
-            (page, end, Some(native.tail))
-        } else {
-            let (page, end) = page_before(&path, source.agent, None)?;
-            (page, end, None)
+    /// What changed since the last read.
+    pub fn poll(&mut self) -> Result<Tail, ReadError> {
+        if self.older.lock().map_or(true, |older| older.stale) {
+            return Ok(Tail::Reset);
+        }
+        match self.form {
+            Form::Messages => self.poll_on(),
+            Form::Thread => self.poll_live(),
+        }
+    }
+
+    /// The live page read again from its start once the record grew: what
+    /// it reads as the phone was sent is kept, the rest is sent again under
+    /// new ids with the id it starts at (`Page::drop_from`), and a page that
+    /// filled rolls on to the next, at most [`READS_PER_PAGE`] reads before
+    /// the newest page is read anew. An idle poll reads only past the end,
+    /// as an older phone's does.
+    fn poll_live(&mut self) -> Result<Tail, ReadError> {
+        let probe = match self.reader.read(ThreadRead::From(self.end.clone())) {
+            Ok(page) => page,
+            Err(ReadError::Refused(reason)) if reason == "thread_cursor_stale" => {
+                return Ok(Tail::Reset);
+            }
+            Err(error) => return Err(error),
         };
-        let proof = proof.map(|proof| proof.require_same(&path)).transpose()?;
-        Ok((
-            Self {
-                source,
-                path,
-                end,
-                length,
-                proof,
-                newest: page.messages.last().cloned(),
-                cursor,
-            },
-            page,
-        ))
-    }
-
-    fn pager(&self) -> FilePager {
-        FilePager {
-            path: self.path.clone(),
-            agent: self.source.agent,
-            proof: self.proof.clone(),
+        if probe.updates.is_empty() && !probe.more {
+            self.end = probe.end;
+            return Ok(Tail::Entries(Page::default()));
         }
-    }
-
-    fn poll(&mut self) -> Result<Tail, SessionError> {
-        let proof = self
-            .proof
-            .as_ref()
-            .map(|proof| proof.current(&self.path))
-            .transpose()?;
-        if self.source.agent == Agent::Cursor {
-            return self.poll_cursor(proof.ok_or(SessionError::SessionFileMissing)?);
-        }
-        if let (Some(before), Some(after)) = (&self.proof, &proof)
-            && (before.confirmed.incarnation != after.confirmed.incarnation
-                || after.confirmed.bytes < before.confirmed.bytes
-                || (before.confirmed.bytes == after.confirmed.bytes && before.stamp != after.stamp))
-        {
-            return Ok(Tail::Reset);
-        }
-        let length = file_length(&self.path)?;
-        if length == self.length {
-            if let Some(proof) = proof {
-                self.proof = Some(proof.require_same(&self.path)?);
-            }
-            return Ok(Tail::Messages(Vec::new()));
-        }
-        if length < self.end {
-            return Ok(Tail::Reset);
-        }
-        // A small append is read whole and no further back: the newest line
-        // ends at or before `length`, so this window reaches `self.end`.
-        let window = (length - self.end).clamp(1, WINDOW_BYTES);
-        let mut messages = Vec::new();
-        let mut end = None;
-        let mut newest_end = None;
-        let mut read = 0;
-        loop {
-            let chunk = read_page_before(&self.path, end, window)?;
-            newest_end.get_or_insert(chunk.end_offset);
-            read += chunk.end_offset - chunk.start_offset;
-            let mut found = messages_in(self.source.agent, &chunk.contents, chunk.start_offset);
-            found.retain(|message| message.id >= self.end);
-            found.append(&mut messages);
-            messages = found;
-            if chunk.start_offset <= self.end {
-                break;
-            }
-            if read > PAGE_BUDGET_BYTES {
-                return Ok(Tail::Reset);
-            }
-            end = Some(chunk.start_offset);
-        }
-        let messages = join(messages);
-        // A record that continues the message the phone already holds
-        // changes that message: read the newest page anew.
-        if let (Some(newest), Some(first)) = (&self.newest, messages.first())
-            && newest.continued_by(first)
-        {
-            return Ok(Tail::Reset);
-        }
-        if let Some(proof) = proof {
-            self.proof = Some(proof.require_same(&self.path)?);
-        }
-        self.length = length;
-        self.end = newest_end.unwrap_or(self.end);
-        if let Some(last) = messages.last() {
-            self.newest = Some(last.clone());
-        }
-        Ok(Tail::Messages(messages))
-    }
-
-    fn poll_cursor(&mut self, proof: NativeProof) -> Result<Tail, SessionError> {
-        if self.proof.as_ref().is_none_or(|before| {
-            before.confirmed.incarnation != proof.confirmed.incarnation
-                || proof.confirmed.bytes < before.confirmed.bytes
-        }) {
-            return Ok(Tail::Reset);
-        }
-        let native_id = proof
-            .confirmed
-            .native_session_id
-            .as_deref()
-            .ok_or(SessionError::SessionFileMissing)?;
-        let cwd = proof
-            .source
-            .cwd
-            .as_deref()
-            .ok_or(SessionError::SessionFileMissing)?;
-        let mut checkpoint = self
-            .cursor
-            .clone()
-            .ok_or_else(|| SessionError::Checkpoint("cursor_checkpoint_missing".into()))?;
-        let mut read_bytes = 0u64;
-        let mut messages = Vec::new();
-        for _ in 0..hide_session::cursor::ARCHIVE_PAGE_LIMIT {
-            let read = match hide_session::cursor::read(
-                proof.accounts.home(),
-                &self.path,
-                native_id,
-                cwd,
-                Some(checkpoint),
-                PAGE_BUDGET_BYTES.saturating_sub(read_bytes),
-            ) {
-                Err(SessionError::Capacity {
-                    resource: "cursor_read_bytes",
-                    ..
-                }) if read_bytes > 0 => return Ok(Tail::Reset),
-                other => other?,
-            };
-            if read.parsed.rescan_reason.is_some() {
-                return Ok(Tail::Reset);
-            }
-            read_bytes = read_bytes.saturating_add(read.read_bytes);
-            messages.extend(messages_from(read.parsed));
-            checkpoint = read.checkpoint;
-            if !read.has_more {
-                self.proof = Some(proof.require_same(&self.path)?);
-                self.end = checkpoint.offset();
-                self.cursor = Some(checkpoint);
-                if let Some(last) = messages.last() {
-                    self.newest = Some(last.clone());
+        let mut entries = Vec::new();
+        let mut parts = BTreeMap::new();
+        let mut drop_from = None;
+        for _ in 0..READS_PER_PAGE {
+            let page = match self.reader.read(ThreadRead::From(self.live.start.clone())) {
+                Ok(page) => page,
+                Err(ReadError::Refused(reason)) if reason == "thread_cursor_stale" => {
+                    return Ok(Tail::Reset);
                 }
-                return Ok(Tail::Messages(messages));
+                Err(error) => return Err(error),
+            };
+            let read = updates_of(&page);
+            // The page's start is fixed: fewer updates than it held for the
+            // phone's pull means it is not the page the phone was sent.
+            let Some(rest) = read.get(self.live.held..) else {
+                return Ok(Tail::Reset);
+            };
+            let kept = rest
+                .iter()
+                .zip(&self.live.sent)
+                .take_while(|(update, entry)| **update == entry.update)
+                .count();
+            if let Some(changed) = self.live.sent.get(kept) {
+                drop_from.get_or_insert(changed.id);
+                self.live.sent.truncate(kept);
             }
-            if read_bytes >= PAGE_BUDGET_BYTES {
+            let fresh = rest[kept..].to_vec();
+            let found = hide_core::thread_page_parts(&fresh, &parts);
+            parts.extend(found);
+            for update in fresh {
+                let entry = Entry {
+                    id: self.next_id,
+                    update,
+                };
+                self.next_id += 1;
+                self.live.sent.push(entry.clone());
+                entries.push(entry);
+            }
+            // More than one frame carries: the newest page instead, which
+            // stops short of it.
+            if entries_len(&entries, &parts) > FRAME_BYTES {
                 return Ok(Tail::Reset);
             }
+            if !page.more {
+                self.end = page.end;
+                return Ok(Tail::Entries(Page {
+                    entries,
+                    before: None,
+                    parts,
+                    drop_from,
+                }));
+            }
+            // The live page filled: the phone holds it whole, and the next
+            // one starts where it ended.
+            self.live = Live {
+                start: page.end,
+                held: 0,
+                sent: Vec::new(),
+            };
         }
         Ok(Tail::Reset)
+    }
+
+    /// What an older phone holds read on from where it ends.
+    fn poll_on(&mut self) -> Result<Tail, ReadError> {
+        let mut updates = Vec::new();
+        let mut parts = BTreeMap::new();
+        let mut end = self.end.clone();
+        let mut behind = true;
+        for _ in 0..READS_PER_PAGE {
+            let page = match self.reader.read(ThreadRead::From(end.clone())) {
+                Ok(page) => page,
+                Err(ReadError::Refused(reason)) if reason == "thread_cursor_stale" => {
+                    return Ok(Tail::Reset);
+                }
+                Err(error) => return Err(error),
+            };
+            let read = updates_of(&page);
+            let found = hide_core::thread_page_parts(&read, &parts);
+            parts.extend(found);
+            updates.extend(read);
+            end = page.end;
+            if !page.more {
+                behind = false;
+                break;
+            }
+        }
+        // Still behind after every read, or more than one frame carries: the
+        // newest page instead.
+        let size = updates
+            .iter()
+            .map(|update| sent_len(update, &parts))
+            .sum::<usize>();
+        if behind || size > FRAME_BYTES {
+            return Ok(Tail::Reset);
+        }
+        // An older phone holds a message whole: a record that continues the
+        // one it holds changes that message, so it is read anew.
+        if self.form == Form::Messages
+            && let (Some(newest), Some(first)) =
+                (&self.newest, updates.iter().find_map(message_key))
+            && newest.message.is_some()
+            && *newest == first
+        {
+            return Ok(Tail::Reset);
+        }
+        self.end = end;
+        let entries = updates
+            .into_iter()
+            .map(|update| {
+                let id = self.next_id;
+                self.next_id += 1;
+                Entry { id, update }
+            })
+            .collect::<Vec<_>>();
+        if let Some(key) = entries
+            .iter()
+            .rev()
+            .find_map(|entry| message_key(&entry.update))
+        {
+            self.newest = Some(key);
+        }
+        Ok(Tail::Entries(Page {
+            entries,
+            before: None,
+            parts,
+            drop_from: None,
+        }))
     }
 }
 
 /// Reads older pages of one conversation.
 #[derive(Clone, Debug)]
-pub struct Pager(Paging);
-
-#[derive(Clone, Debug)]
-enum Paging {
-    File(FilePager),
-    OpenCode(opencode::Pager),
+pub struct Pager {
+    reader: Reader,
+    older: Arc<Mutex<Older>>,
 }
 
 impl Pager {
-    pub fn before(&self, cursor: u64) -> Result<Page, SessionError> {
-        match &self.0 {
-            Paging::File(pager) => pager.before(cursor),
-            Paging::OpenCode(pager) => pager.before(cursor),
-        }
+    /// The page before `cursor`, the id of the oldest entry the phone holds;
+    /// a cursor other than the one this conversation last gave is refused.
+    pub fn before(&self, cursor: u64) -> Result<Page, ReadError> {
+        self.page(Some(cursor))
     }
-}
 
-/// Reads older pages of one transcript file.
-#[derive(Clone, Debug)]
-struct FilePager {
-    path: PathBuf,
-    agent: Agent,
-    proof: Option<NativeProof>,
-}
-
-impl FilePager {
-    fn before(&self, cursor: u64) -> Result<Page, SessionError> {
-        let proof = self
-            .proof
-            .as_ref()
-            .map(|proof| proof.require_same(&self.path))
-            .transpose()?;
-        let page = if self.agent == Agent::Cursor {
-            let native = cursor_page(
-                proof.as_ref().ok_or(SessionError::SessionFileMissing)?,
-                &self.path,
-                Some(cursor),
-            )?;
-            Page {
-                messages: messages_from(native.parsed),
-                before: native.before,
-            }
-        } else {
-            page_before(&self.path, self.agent, Some(cursor))?.0
+    /// Whether the source still reads as `older.held` from `from` to its
+    /// end, read on from the last mark at or before `from`, each page read
+    /// leaving a mark where the next begins: a cursor of a source replaced
+    /// or rewound since reads stale, and one rewritten past where it was
+    /// read reads otherwise. Past [`PROOF_READS`] it is not proved.
+    fn proves(&self, older: &mut Older, from: usize) -> Result<bool, ReadError> {
+        let Some((mut at, mut cursor)) = older
+            .marks
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= from)
+            .cloned()
+        else {
+            return Ok(false);
         };
-        if let Some(proof) = proof {
-            proof.require_same(&self.path)?;
-        }
-        Ok(page)
-    }
-}
-
-fn cursor_page(
-    proof: &NativeProof,
-    path: &Path,
-    before: Option<u64>,
-) -> Result<hide_session::cursor::Page, SessionError> {
-    let native_id = proof
-        .confirmed
-        .native_session_id
-        .as_deref()
-        .ok_or(SessionError::SessionFileMissing)?;
-    let cwd = proof
-        .source
-        .cwd
-        .as_deref()
-        .ok_or(SessionError::SessionFileMissing)?;
-    hide_session::cursor::page_before(
-        proof.accounts.home(),
-        path,
-        native_id,
-        cwd,
-        before,
-        hide_session::cursor::PageLimits::default(),
-    )
-}
-
-fn file_length(path: &Path) -> Result<u64, SessionError> {
-    std::fs::metadata(path)
-        .map(|metadata| metadata.len())
-        .map_err(|_| SessionError::SessionFileMissing)
-}
-
-/// The newest page before `end` (the file's end when `None`), and where it ends.
-fn page_before(path: &Path, agent: Agent, end: Option<u64>) -> Result<(Page, u64), SessionError> {
-    let mut messages: Vec<Message> = Vec::new();
-    let mut end = end;
-    let mut newest_end = None;
-    let mut read = 0;
-    let before = loop {
-        let chunk = read_page_before(path, end, WINDOW_BYTES)?;
-        newest_end.get_or_insert(chunk.end_offset);
-        read += chunk.end_offset - chunk.start_offset;
-        let mut found = messages_in(agent, &chunk.contents, chunk.start_offset);
-        found.append(&mut messages);
-        messages = join(found);
-        if let Some(keep) = page_start(&messages) {
-            messages.drain(..keep);
-            break messages.first().map(|message| message.id);
-        }
-        if chunk.start_offset == 0 {
-            break None;
-        }
-        if read >= PAGE_BUDGET_BYTES {
-            break Some(chunk.start_offset);
-        }
-        end = Some(chunk.start_offset);
-    };
-    let end = newest_end.unwrap_or(0);
-    Ok((Page { messages, before }, end))
-}
-
-/// Where a full page starts in `messages` (oldest first), or `None` while
-/// they do not fill one: `PAGE_MESSAGES` of them, or `PAGE_TEXT_BYTES` of
-/// text past the newest.
-fn page_start(messages: &[Message]) -> Option<usize> {
-    let mut text = 0;
-    for (taken, message) in messages.iter().rev().enumerate() {
-        if taken == PAGE_MESSAGES || (taken > 0 && text + message.text.len() > PAGE_TEXT_BYTES) {
-            return Some(messages.len() - taken);
-        }
-        text += message.text.len();
-    }
-    None
-}
-
-/// The messages a phone shows from one chunk of complete lines.
-fn messages_in(agent: Agent, contents: &str, start_offset: u64) -> Vec<Message> {
-    let parsed = parse_events_at(agent, contents, start_offset);
-    messages_from(parsed)
-}
-
-fn messages_from(parsed: hide_session::ParsedSession) -> Vec<Message> {
-    parsed
-        .events
-        .into_iter()
-        .zip(parsed.event_offsets)
-        .filter_map(|(event, id)| {
-            let who = match event.kind {
-                EventKind::Human => "you",
-                EventKind::Assistant => "agent",
-                EventKind::Interrupted => "stopped",
-                EventKind::Injected => return None,
+        for _ in 0..PROOF_READS {
+            let page = match self.reader.read(ThreadRead::From(cursor)) {
+                Ok(page) => page,
+                Err(ReadError::Refused(reason)) if reason == "thread_cursor_stale" => {
+                    return Ok(false);
+                }
+                Err(ReadError::Empty) => return Ok(false),
+                Err(error) => return Err(error),
             };
-            let part = event.part().map(str::to_owned);
-            message(
-                id,
-                who,
-                &event.text,
-                event.images,
-                event.attached,
-                event.at_unix_ms,
-                part,
-            )
+            let read = updates_of(&page);
+            let same = read.len().min(older.held.len() - at);
+            if read[..same] != older.held[at..at + same] {
+                return Ok(false);
+            }
+            at += read.len();
+            if at >= older.held.len() {
+                return Ok(true);
+            }
+            if read.is_empty() && !page.more {
+                return Ok(false);
+            }
+            cursor = page.end;
+            if !older.marks.iter().any(|(mark, _)| *mark == at) {
+                let place = older.marks.partition_point(|(mark, _)| *mark < at);
+                older.marks.insert(place, (at, cursor.clone()));
+            }
+        }
+        Ok(false)
+    }
+
+    fn page(&self, cursor: Option<u64>) -> Result<Page, ReadError> {
+        let mut older = self
+            .older
+            .lock()
+            .map_err(|_| ReadError::Refused("conversation_poisoned".to_owned()))?;
+        if older.stale || (cursor.is_some() && cursor != older.oldest) {
+            return Err(ReadError::Refused("conversation_cursor_stale".to_owned()));
+        }
+        // What was read of the source before this pull is sent only once it
+        // reads the same again.
+        let cached = older.held.len();
+        let mut reads = 0;
+        let start = loop {
+            let parts = hide_core::thread_page_parts(&older.held, &BTreeMap::new());
+            if let Some(start) = page_start(&older.held, &parts) {
+                break start;
+            }
+            let Some(before) = older.before.clone().filter(|_| reads < READS_PER_PAGE) else {
+                break 0;
+            };
+            let page = self.reader.read(ThreadRead::Before(before))?;
+            reads += 1;
+            let mut read = updates_of(&page);
+            let added = read.len();
+            read.append(&mut older.held);
+            older.held = read;
+            for mark in &mut older.marks {
+                mark.0 += added;
+            }
+            older.marks.insert(0, (0, page.start));
+            older.before = page.before;
+        };
+        // The part of the page read before this pull: from where it starts.
+        let from = start.max(older.held.len() - cached);
+        if cursor.is_some() && from < older.held.len() && !self.proves(&mut older, from)? {
+            older.stale = true;
+            older.held.clear();
+            older.marks.clear();
+            older.before = None;
+            older.oldest = None;
+            return Err(ReadError::Refused("conversation_cursor_stale".to_owned()));
+        }
+        let taken = older.held.split_off(start);
+        older.marks.retain(|(at, _)| *at < start);
+        let parts = hide_core::thread_page_parts(&taken, &BTreeMap::new());
+        let first = older.next_id + 1 - taken.len() as u64;
+        older.next_id = first.saturating_sub(1);
+        let entries = taken
+            .into_iter()
+            .enumerate()
+            .map(|(at, update)| Entry {
+                id: first + at as u64,
+                update,
+            })
+            .collect::<Vec<_>>();
+        let more = !older.held.is_empty() || older.before.is_some();
+        older.oldest = entries.first().map(|entry| entry.id).filter(|_| more);
+        Ok(Page {
+            before: older.oldest,
+            entries,
+            parts,
+            drop_from: None,
         })
+    }
+}
+
+/// The key every token of this run of hided is made with: drawn at random
+/// when first needed, kept in memory only and never written, so a token
+/// says nothing outside this run.
+fn token_key() -> &'static ring::hmac::Key {
+    static KEY: OnceLock<ring::hmac::Key> = OnceLock::new();
+    KEY.get_or_init(|| {
+        ring::hmac::Key::generate(ring::hmac::HMAC_SHA256, &ring::rand::SystemRandom::new())
+            .expect("the system's random source")
+    })
+}
+
+/// A word of a tool call as the phone is sent it: a fixed-length HMAC of it,
+/// equal for equal words in this run, so the phone counts each file once
+/// and the lines an edit changed without reading either.
+fn token(text: &str) -> String {
+    let tag = ring::hmac::sign(token_key(), text.as_bytes());
+    tag.as_ref()[..12]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
-/// The message a phone shows, cut at `MESSAGE_CHARS`; `None` for one with
-/// neither text nor, from the operator, an image or a recorded file. `part`
-/// names the native message a split record belongs to.
-fn message(
-    id: u64,
-    who: &'static str,
-    text: &str,
-    images: u32,
-    files: Vec<String>,
-    at_ms: u64,
-    part: Option<String>,
-) -> Option<Message> {
-    let text = text.trim();
-    let (images, files) = if who == "you" {
-        (images, files)
-    } else {
-        (0, Vec::new())
-    };
-    if text.is_empty() && images == 0 && files.is_empty() {
-        return None;
+/// Counts the tokens one call is sent, refusing the next past [`CALL_TOKENS`].
+struct Budget(usize);
+
+impl Budget {
+    fn take(&mut self, count: usize) -> bool {
+        if self.0 + count > CALL_TOKENS {
+            return false;
+        }
+        self.0 += count;
+        true
     }
-    let truncated = text.chars().nth(MESSAGE_CHARS).is_some();
-    let text = if truncated {
-        text.chars().take(MESSAGE_CHARS).collect()
-    } else {
-        text.to_owned()
-    };
-    Some(Message {
-        id,
-        who,
-        text,
-        truncated,
-        at_ms,
-        images,
-        files,
-        part,
+}
+
+/// The keys of a call's input the phone's rule reads, matched without case:
+/// the command a shell call ran, and the words that name what a call worked
+/// on, in the order `SUBJECT_KEYS` of `web/src/desk.ts` trusts them. Every
+/// other key is a word the agent chose, such as a file's name, and is left
+/// out with its value.
+const INPUT_KEYS: [&str; 14] = [
+    "command",
+    "pattern",
+    "query",
+    "q",
+    "regex",
+    "glob",
+    "url",
+    "path",
+    "file_path",
+    "filepath",
+    "searchpath",
+    "directorypath",
+    "searchdirectory",
+    "directory",
+];
+
+/// A call's input as the phone is sent it: a word as a token, and of an
+/// object only the keys [`INPUT_KEYS`] names, so the phone's rule finds the
+/// word that names what the call worked on and no key the agent chose.
+fn tokened_input(value: &Value, budget: &mut Budget) -> Option<Value> {
+    match value {
+        Value::Object(fields) => Some(Value::Object(
+            fields
+                .iter()
+                .filter(|(key, _)| INPUT_KEYS.iter().any(|kept| key.eq_ignore_ascii_case(kept)))
+                .filter_map(|(key, item)| {
+                    tokened_words(item, 1, budget).map(|item| (key.clone(), item))
+                })
+                .collect(),
+        )),
+        _ => tokened_words(value, 1, budget),
+    }
+}
+
+/// A value's words as tokens, an object's as a list without its keys.
+fn tokened_words(value: &Value, depth: usize, budget: &mut Budget) -> Option<Value> {
+    match value {
+        Value::String(text) => budget.take(1).then(|| Value::String(token(text))),
+        Value::Array(items) if depth < INPUT_DEPTH => Some(Value::Array(
+            items
+                .iter()
+                .take(INPUT_ITEMS)
+                .filter_map(|item| tokened_words(item, depth + 1, budget))
+                .collect(),
+        )),
+        Value::Object(fields) if depth < INPUT_DEPTH => Some(Value::Array(
+            fields
+                .values()
+                .take(INPUT_ITEMS)
+                .filter_map(|item| tokened_words(item, depth + 1, budget))
+                .collect(),
+        )),
+        _ => None,
+    }
+}
+
+/// A side of a change as tokens, one per line, or `None` past the budget.
+fn tokened_lines(text: &str, budget: &mut Budget) -> Option<String> {
+    let lines = text.split('\n').collect::<Vec<_>>();
+    budget.take(lines.len()).then(|| {
+        lines
+            .iter()
+            .map(|line| token(line))
+            .collect::<Vec<_>>()
+            .join("\n")
     })
+}
+
+/// An id as the phone is sent it: as written within [`ID_CHARS`], else its
+/// token, so one id always reads the same.
+fn wire_id(id: &str) -> String {
+    if id.chars().count() <= ID_CHARS {
+        id.to_owned()
+    } else {
+        token(id)
+    }
+}
+
+/// What a question's answer is matched to it by, as the phone is sent it:
+/// a token of the id its record gave it, or of its whole words, so two
+/// questions whose shown words or ids read alike once cut stay apart.
+fn question_key(id: Option<&str>, text: &str) -> String {
+    match id {
+        Some(id) => token(&format!("id\u{0}{id}")),
+        None => token(&format!("text\u{0}{text}")),
+    }
+}
+
+/// `text` within `limit` characters, `…` saying it was cut.
+fn cut(text: &str, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+/// The marks of a call the phone draws by, made anew from the fields it
+/// reads alone: when it ran, the agent's own question (each question's
+/// words, its choices' names and the key its answer is matched by), the
+/// operator's answers, and the answers a later page named by the question's
+/// id, words or place, each named by the same key. The phone is sent what
+/// the agent says to the operator and what the operator answers, never what
+/// a tool did (the Conductor's decision, `docs/ui-behavior/phone-app.md`).
+/// A call that made a Hide part keeps its time alone.
+fn call_meta(update: &Value, part: bool) -> Option<Value> {
+    let hide = &update["_meta"]["hide"];
+    let mut kept = Map::new();
+    if let Some(at) = hide["at_ms"].as_u64() {
+        kept.insert("at_ms".to_owned(), json!(at));
+    }
+    if part {
+        return (!kept.is_empty()).then(|| json!({"hide": kept}));
+    }
+    if let Some(questions) = hide["question"].as_array() {
+        let questions = questions
+            .iter()
+            .take(QUESTIONS)
+            .map(|question| {
+                let choices = question["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(QUESTIONS)
+                    .map(|choice| json!(cut(choice.as_str().unwrap_or_default(), CHOICE_CHARS)))
+                    .collect::<Vec<_>>();
+                let text = question["text"].as_str().unwrap_or_default();
+                json!({
+                    "text": cut(text, QUESTION_CHARS), "choices": choices,
+                    "id": question_key(question["id"].as_str(), text),
+                })
+            })
+            .collect::<Vec<_>>();
+        kept.insert("question".to_owned(), Value::Array(questions));
+    }
+    if let Some(answers) = hide["answers"].as_array() {
+        let answers = answers
+            .iter()
+            .take(QUESTIONS)
+            .map(|answer| {
+                answer
+                    .as_str()
+                    .map_or(Value::Null, |text| json!(cut(text, ANSWER_CHARS)))
+            })
+            .collect::<Vec<_>>();
+        kept.insert("answers".to_owned(), Value::Array(answers));
+    }
+    if let Some(answered) = hide["answered"].as_array() {
+        let answered = answered
+            .iter()
+            .take(QUESTIONS)
+            .filter_map(|one| {
+                let answer = json!(cut(one["answer"].as_str()?, ANSWER_CHARS));
+                if let Some(at) = one["index"].as_u64() {
+                    return Some(json!({"index": at, "answer": answer}));
+                }
+                let key = match (one["id"].as_str(), one["text"].as_str()) {
+                    (Some(id), _) => question_key(Some(id), ""),
+                    (None, Some(text)) => question_key(None, text),
+                    (None, None) => return None,
+                };
+                Some(json!({"id": key, "answer": answer}))
+            })
+            .collect::<Vec<_>>();
+        kept.insert("answered".to_owned(), Value::Array(answered));
+    }
+    (!kept.is_empty()).then(|| json!({"hide": kept}))
+}
+
+/// A tool call or its update as the phone is sent it: its id, kind, state,
+/// marks, and its input, places and changes as tokens; never its title, its
+/// output or an image it made. A call that made a Hide part keeps no input,
+/// since its part says what it did.
+fn redact_call(update: &Value, part: bool) -> Value {
+    let mut out = Map::new();
+    for key in ["sessionUpdate", "kind", "status"] {
+        if let Some(word) = update[key].as_str() {
+            out.insert(key.to_owned(), json!(cut(word, NAME_CHARS)));
+        }
+    }
+    if let Some(id) = update["toolCallId"].as_str() {
+        out.insert("toolCallId".to_owned(), json!(wire_id(id)));
+    }
+    if update["sessionUpdate"] == "tool_call" {
+        out.insert("title".to_owned(), json!(""));
+    }
+    if let Some(meta) = call_meta(update, part) {
+        out.insert("_meta".to_owned(), meta);
+    }
+    if part {
+        return Value::Object(out);
+    }
+    let mut budget = Budget(0);
+    let mut cut = false;
+    if let Some(input) = update.get("rawInput") {
+        match tokened_input(input, &mut budget) {
+            Some(input) => {
+                out.insert("rawInput".to_owned(), input);
+            }
+            None if input.is_string() => cut = true,
+            None => {}
+        }
+    }
+    if let Some(locations) = update["locations"].as_array() {
+        let places = locations
+            .iter()
+            .take(INPUT_ITEMS)
+            .filter_map(|place| place["path"].as_str())
+            .filter(|_| budget.take(1))
+            .map(|path| json!({"path": token(path)}))
+            .collect::<Vec<_>>();
+        out.insert("locations".to_owned(), Value::Array(places));
+    }
+    if let Some(content) = update["content"].as_array() {
+        let mut diffs = Vec::new();
+        for diff in content.iter().filter(|item| item["type"] == "diff") {
+            let Some(path) = diff["path"].as_str() else {
+                continue;
+            };
+            let old = match diff["oldText"].as_str() {
+                Some(text) => match tokened_lines(text, &mut budget) {
+                    Some(lines) => Value::String(lines),
+                    None => {
+                        cut = true;
+                        break;
+                    }
+                },
+                None => Value::Null,
+            };
+            let Some(new) =
+                tokened_lines(diff["newText"].as_str().unwrap_or_default(), &mut budget)
+            else {
+                cut = true;
+                break;
+            };
+            diffs
+                .push(json!({"type": "diff", "path": token(path), "oldText": old, "newText": new}));
+        }
+        // Past the budget the call says it changed its files and not by how
+        // much: no change of it is sent rather than some.
+        if cut {
+            diffs.clear();
+        }
+        out.insert("content".to_owned(), Value::Array(diffs));
+    }
+    // Past its bytes as sent, the call leaves out its changes, then its
+    // input and places, until its kind, state, time and question are left.
+    let len =
+        |out: &Map<String, Value>| serde_json::to_string(out).map_or(usize::MAX, |text| text.len());
+    if len(&out) > CALL_BYTES {
+        cut = true;
+        if let Some(content) = out.get_mut("content") {
+            *content = json!([]);
+        }
+    }
+    if len(&out) > CALL_BYTES {
+        out.remove("rawInput");
+        out.remove("locations");
+    }
+    if cut {
+        let meta = out.entry("_meta").or_insert_with(|| json!({"hide": {}}));
+        meta["hide"]["truncated"] = json!(true);
+    }
+    Value::Object(out)
+}
+
+/// A message's piece as the phone is sent it: words as written, cut words
+/// marked `…`, an image by its type alone, a file by its name alone.
+fn redact_block(block: &Value) -> Option<Value> {
+    let name = |field: &Value| field.as_str().map(|text| cut(text, NAME_CHARS));
+    match block["type"].as_str()? {
+        "text" => {
+            let text = block["text"].as_str()?;
+            let mut text = cut(text, MESSAGE_CHARS);
+            if block["_meta"]["hide"]["truncated"] == true && !text.ends_with('…') {
+                text.push('…');
+            }
+            Some(json!({"type": "text", "text": text}))
+        }
+        // A photo's or a file's type and name are cut as every name.
+        "image" => Some(json!({"type": "image", "mimeType": name(&block["mimeType"]), "data": ""})),
+        "resource_link" => Some(json!({
+            "type": "resource_link", "name": name(&block["name"]), "uri": "",
+            "mimeType": name(&block["mimeType"]),
+        })),
+        _ => None,
+    }
+}
+
+/// An update as a phone that reads the thread is sent it; `None` for one it
+/// has no use for.
+fn redact(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Value> {
+    match update["sessionUpdate"].as_str()? {
+        kind @ ("user_message_chunk" | "agent_message_chunk") => {
+            let mut out =
+                json!({"sessionUpdate": kind, "content": redact_block(&update["content"])?});
+            if let Some(message) = update["messageId"].as_str() {
+                out["messageId"] = json!(wire_id(message));
+            }
+            // Its marks, made anew from the fields the phone reads, each
+            // word within its cap.
+            let hide = &update["_meta"]["hide"];
+            let mut kept = Map::new();
+            for (key, limit) in [
+                ("origin", NAME_CHARS),
+                ("from", NAME_CHARS),
+                ("kind", NAME_CHARS),
+                ("summary", SUMMARY_CHARS),
+            ] {
+                if let Some(text) = hide[key].as_str() {
+                    kept.insert(key.to_owned(), json!(cut(text, limit)));
+                }
+            }
+            if let Some(at) = hide["at_ms"].as_u64() {
+                kept.insert("at_ms".to_owned(), json!(at));
+            }
+            if !kept.is_empty() {
+                out["_meta"] = json!({"hide": kept});
+            }
+            Some(out)
+        }
+        // A thought is counted in its run, never read on the phone.
+        "agent_thought_chunk" => Some(json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "messageId": update["messageId"].as_str().map(wire_id),
+            "content": {"type": "text", "text": ""},
+        })),
+        "tool_call" | "tool_call_update" => {
+            let id = update["toolCallId"].as_str()?;
+            Some(redact_call(update, parts.contains_key(id)))
+        }
+        "plan" => Some(json!({"sessionUpdate": "plan", "entries": []})),
+        _ => None,
+    }
+}
+
+/// A Hide part as the phone is sent it: a View by a token of its target,
+/// since the phone lists Views on its own tab.
+fn redact_part(part: &HideCall) -> Value {
+    let mut value = serde_json::to_value(part).unwrap_or(Value::Null);
+    if let HideCall::View { target, .. } = part {
+        value["target"] = json!(token(target));
+    }
+    // A letter's body and a spawn's intent are cut as a message is, and a
+    // name as every name, so one part stays within an item.
+    if let Value::Object(fields) = &mut value {
+        for (key, field) in fields.iter_mut() {
+            if let Value::String(text) = field {
+                let limit = if matches!(key.as_str(), "body" | "intent") {
+                    MESSAGE_CHARS
+                } else {
+                    NAME_CHARS
+                };
+                *text = cut(text, limit);
+            }
+        }
+    }
+    value
+}
+
+/// The names `parts` and the updates' letters name, for placing.
+pub fn named_sessions(page: &Page) -> (Vec<Value>, BTreeMap<String, HideCall>) {
+    let updates = page
+        .entries
+        .iter()
+        .map(|entry| entry.update.clone())
+        .collect::<Vec<_>>();
+    // A name past what the phone is sent of it names no session it holds.
+    let short = |name: Option<&str>| name.is_some_and(|name| name.chars().count() <= NAME_CHARS);
+    let parts: BTreeMap<String, HideCall> = page
+        .parts
+        .iter()
+        .filter(|(_, part)| match part {
+            HideCall::Letter { to, .. } => short(to.as_deref()),
+            HideCall::Spawn { name, .. } => short(name.as_deref()),
+            _ => false,
+        })
+        .take(SESSIONS)
+        .map(|(id, part)| (id.clone(), part.clone()))
+        .collect();
+    let letters = updates
+        .into_iter()
+        .filter(|update| short(update["_meta"]["hide"]["from"].as_str()))
+        .take(SESSIONS.saturating_sub(parts.len()))
+        .map(|update| json!({"_meta": {"hide": {"from": update["_meta"]["hide"]["from"]}}}))
+        .collect();
+    (letters, parts)
+}
+
+/// The frame's fields for `page` in `form`: `messages` for an older phone,
+/// and for one that reads the thread its `updates` (each `{id, update}`),
+/// the `parts` of their calls and where the `sessions` they name run.
+pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
+    let mut fields = Map::new();
+    match form {
+        Form::Messages => {
+            fields.insert("messages".to_owned(), json!(messages(&page.entries)));
+        }
+        Form::Thread => {
+            // Each update with the part it carries, as `sent_len` counted
+            // them: a part goes with the call that made it.
+            let mut parts = Map::new();
+            let updates = page
+                .entries
+                .iter()
+                .filter_map(|entry| {
+                    let sent = Sent::of(&entry.update, &page.parts)?;
+                    parts.extend(sent.part);
+                    Some(json!({"id": entry.id, "update": sent.update}))
+                })
+                .collect::<Vec<_>>();
+            fields.insert("updates".to_owned(), Value::Array(updates));
+            if let Some(id) = page.drop_from {
+                fields.insert("drop_from".to_owned(), json!(id));
+            }
+            fields.insert("parts".to_owned(), Value::Object(parts));
+            fields.insert("sessions".to_owned(), sessions);
+        }
+    }
+    fields
+}
+
+/// One message as an older phone draws it.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct Message {
+    /// The id of its first update: unique and in order.
+    pub id: u64,
+    /// `you`, `agent`, or `stopped` for an interruption.
+    pub who: &'static str,
+    pub text: String,
+    pub truncated: bool,
+    pub at_ms: u64,
+    /// The images the operator's message carries, never their bytes; absent
+    /// at none. A phone finds its own reply's photos by it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub images: u32,
+    /// The names of the files the operator's message names by their paths;
+    /// absent at none. A phone finds its own reply by the upload id in such
+    /// a name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+/// The operator's and the agent's words as an older phone draws them: the
+/// chunks of one message joined, an interruption as `stopped`, a letter as
+/// the operator's words as that phone always drew it, and every call and
+/// thought left out.
+pub fn messages(entries: &[Entry]) -> Vec<Message> {
+    let mut messages: Vec<(MessageKey, Message)> = Vec::new();
+    for entry in entries {
+        let Some(key) = message_key(&entry.update) else {
+            continue;
+        };
+        let block = &entry.update["content"];
+        let text = block["text"].as_str().unwrap_or_default();
+        let truncated = block["_meta"]["hide"]["truncated"] == true;
+        let (images, file) = match block["type"].as_str() {
+            Some("image") => (1, None),
+            Some("resource_link") => (0, block["name"].as_str().map(|name| cut(name, NAME_CHARS))),
+            _ => (0, None),
+        };
+        let who = match (key.kind.as_str(), key.origin.as_deref()) {
+            ("agent_message_chunk", _) => "agent",
+            (_, Some("interrupted")) => "stopped",
+            _ => "you",
+        };
+        match messages.last_mut() {
+            Some((last, message)) if *last == key && key.message.is_some() => {
+                if !message.truncated {
+                    message.text.push_str(text);
+                    if let Some((cut, _)) = message.text.char_indices().nth(MESSAGE_CHARS) {
+                        message.text.truncate(cut);
+                        message.truncated = true;
+                    }
+                }
+                message.truncated |= truncated;
+                message.images += images;
+                message.files.extend(file);
+            }
+            _ => messages.push((
+                key,
+                Message {
+                    id: entry.id,
+                    who,
+                    text: text.to_owned(),
+                    truncated,
+                    at_ms: entry.update["_meta"]["hide"]["at_ms"].as_u64().unwrap_or(0),
+                    images,
+                    files: file.into_iter().collect(),
+                },
+            )),
+        }
+    }
+    messages
+        .into_iter()
+        .map(|(_, mut message)| {
+            message.text = message.text.trim().to_owned();
+            if message.who != "you" {
+                message.images = 0;
+                message.files.clear();
+            }
+            message
+        })
+        .filter(|message| {
+            !message.text.is_empty() || message.images > 0 || !message.files.is_empty()
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::path::PathBuf;
 
-    fn cursor_transcript() -> (tempfile::TempDir, PathBuf, Source, serde_json::Value) {
-        let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().join("checkout");
-        std::fs::create_dir(&cwd).unwrap();
-        let id = "a1b2c3d4-0000-4000-8000-000000000001";
-        let bucket = format!("{:x}", md5::compute(cwd.to_str().unwrap().as_bytes()));
-        let path = home
-            .path()
-            .join(hide_session::cursor::SESSIONS)
-            .join(bucket)
-            .join(id)
-            .join("store.db");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let graph: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../hide-session/tests/fixtures/cursor-2026.10.01/graph.json"
-        ))
-        .unwrap();
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch("PRAGMA user_version=1; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); CREATE TABLE blobs(id TEXT PRIMARY KEY, data BLOB);").unwrap();
-        for (id, value) in graph["blobs"].as_object().unwrap() {
-            db.execute(
-                "INSERT INTO blobs VALUES (?1,?2)",
-                rusqlite::params![id, hex::decode(value.as_str().unwrap()).unwrap()],
-            )
-            .unwrap();
-        }
-        drop(db);
-        std::fs::write(path.with_file_name("meta.json"), serde_json::json!({"schemaVersion":1,"createdAtMs":1_790_989_200_000_u64,"hasConversation":true,"cwd":cwd}).to_string()).unwrap();
-        cursor_root(&path, &graph, "first");
-        let source = Source {
-            agent: Agent::Cursor,
-            identity: SessionIdentity::id(id),
-            cwd: Some(cwd.to_str().unwrap().into()),
-        };
-        (home, path, source, graph)
+    const ID: &str = "b92ea92e-9a98-4f83-b0cd-566cf1cdc37a";
+    /// The thread sample's checkout, replaced by the real folder.
+    const CHECKOUT: &str = "/work/app";
+
+    /// A session in a home of its own, read by its path: Claude Code's
+    /// unless [`Session::real`] places another agent's.
+    struct Session {
+        _home: tempfile::TempDir,
+        agent: Agent,
+        /// The id the engine names the session by, for an agent whose
+        /// session is a row of a database rather than a file.
+        id: Option<String>,
+        home: PathBuf,
+        cwd: PathBuf,
+        path: PathBuf,
     }
 
-    fn cursor_root(path: &Path, graph: &serde_json::Value, variant: &str) {
-        let metadata = serde_json::json!({"agentId":"a1b2c3d4-0000-4000-8000-000000000001","latestRootBlobId":graph["roots"][variant],"createdAt":1_790_989_200_000_u64});
-        rusqlite::Connection::open(path)
+    /// A real session's file at `to`, its checkout replaced by `cwd`.
+    fn install(fixture: &std::path::Path, to: &std::path::Path, cwd: &std::path::Path) {
+        let text = std::fs::read_to_string(fixture).unwrap();
+        let native = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::write(to, text.replace(CHECKOUT, &native[1..native.len() - 1])).unwrap();
+    }
+
+    impl Session {
+        fn new(lines: &[String]) -> Self {
+            let home = tempfile::tempdir().unwrap();
+            let root = home.path().canonicalize().unwrap();
+            let cwd = root.join("app");
+            std::fs::create_dir(&cwd).unwrap();
+            let path = root.join(format!(".claude/projects/-work-app/{ID}.jsonl"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let session = Self {
+                _home: home,
+                agent: Agent::Claude,
+                id: None,
+                home: root,
+                cwd,
+                path,
+            };
+            std::fs::write(&session.path, "").unwrap();
+            session.append(lines);
+            session
+        }
+
+        /// The real session of `agent` the thread reader's contract reads
+        /// (`hide-session/tests/it/thread.rs`), where that agent writes it.
+        fn real(agent: Agent) -> Self {
+            let session = Self::new(&[]);
+            let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../hide-session/tests/fixtures/thread");
+            let (fixture, path) = match agent {
+                Agent::Claude => (
+                    fixtures.join(format!("claude-2.1.314/projects/-work-app/{ID}.jsonl")),
+                    session.path.clone(),
+                ),
+                Agent::Codex => {
+                    let name =
+                        "rollout-2026-10-30T12-07-30-01a18cb5-3c3a-7060-b86b-164ca517dc11.jsonl";
+                    (
+                        fixtures
+                            .join("codex-0.166.0/sessions/2026/10/30")
+                            .join(name),
+                        session.home.join(".codex/sessions/2026/10/30").join(name),
+                    )
+                }
+                Agent::Pi => {
+                    let encoded = session
+                        .cwd
+                        .to_str()
+                        .unwrap()
+                        .trim_start_matches(['/', '\\'])
+                        .replace(['/', '\\', ':'], "-");
+                    (
+                        fixtures.join("pi-1.0.4/session.jsonl"),
+                        session
+                            .home
+                            .join(".pi/agent/sessions")
+                            .join(format!("--{encoded}--"))
+                            .join("2026-10-30T12-06-36-445Z_01a18cb4-6a9d-759a-94ee-7216aba6e3c6.jsonl"),
+                    )
+                }
+                Agent::Omp => {
+                    let temp = std::env::temp_dir().canonicalize().unwrap();
+                    let relative = session
+                        .cwd
+                        .strip_prefix(temp)
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .to_owned();
+                    let bucket = format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"));
+                    (
+                        fixtures.join("omp-18.7.0/session.jsonl"),
+                        session.home.join(".omp/agent/sessions").join(bucket).join(
+                            "2026-10-30T12-38-33-148Z_01a18cd1-a9bc-75c4-9fc0-613bba53d364.jsonl",
+                        ),
+                    )
+                }
+                Agent::Grok => {
+                    let group = session
+                        .cwd
+                        .to_str()
+                        .unwrap()
+                        .bytes()
+                        .map(|byte| {
+                            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+                                (byte as char).to_string()
+                            } else {
+                                format!("%{byte:02X}")
+                            }
+                        })
+                        .collect::<String>();
+                    let folder = session
+                        .home
+                        .join(".grok/sessions")
+                        .join(group)
+                        .join("01a18cbf-c706-7260-9188-d8a0c2fd7c59");
+                    install(
+                        &fixtures.join("grok-1.0.70/summary.json"),
+                        &folder.join("summary.json"),
+                        &session.cwd,
+                    );
+                    (
+                        fixtures.join("grok-1.0.70/updates.jsonl"),
+                        folder.join("updates.jsonl"),
+                    )
+                }
+                Agent::OpenCode => {
+                    let script = session.home.join("opencode.sql");
+                    install(
+                        &fixtures.join("opencode-2.0.29/opencode.sql"),
+                        &script,
+                        &session.cwd,
+                    );
+                    let folder = session.home.join(".local/share/opencode");
+                    std::fs::create_dir_all(&folder).unwrap();
+                    let database = folder.join("opencode.db");
+                    rusqlite::Connection::open(&database)
+                        .unwrap()
+                        .execute_batch(&std::fs::read_to_string(&script).unwrap())
+                        .unwrap();
+                    return Self {
+                        agent,
+                        id: Some("ses_e734b9580ffek8rvRhfLo6NEsw".to_owned()),
+                        path: database,
+                        ..session
+                    };
+                }
+                Agent::Antigravity => {
+                    let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
+                    let transcript = hide_session::antigravity::transcript(&session.home, id);
+                    install(
+                        &fixtures.join("antigravity-1.4.11/transcript_full.jsonl"),
+                        &transcript,
+                        &session.cwd,
+                    );
+                    // agy's index row is what proves the conversation's checkout.
+                    let folder = session.home.join(".gemini/antigravity-cli");
+                    std::fs::create_dir_all(folder.join("conversations")).unwrap();
+                    std::fs::write(folder.join("conversations").join(format!("{id}.db")), b"")
+                        .unwrap();
+                    let index =
+                        rusqlite::Connection::open(folder.join("conversation_summaries.db"))
+                            .unwrap();
+                    index
+                        .execute_batch(
+                            &std::fs::read_to_string(
+                                fixtures.join("../adapters/antigravity-1.3.6/summaries.sql"),
+                            )
+                            .unwrap(),
+                        )
+                        .unwrap();
+                    let wire = hide_platform::path::to_wire(&session.cwd).unwrap();
+                    let slash = if wire.starts_with('/') { "" } else { "/" };
+                    let uri = format!("file://{slash}{}", wire.replace(' ', "%20"));
+                    index
+                        .execute(
+                            "INSERT INTO conversation_summaries (conversation_id, title, last_modified_time, \
+                             workspace_uris, parent_conversation_id, last_user_input_time, app_data_dir) \
+                             VALUES (?1, 'login card', ?3, ?2, '', ?3, 'antigravity-cli')",
+                            rusqlite::params![id, json!([uri]).to_string(), "2026-10-30 12:22:45+00:00"],
+                        )
+                        .unwrap();
+                    return Self {
+                        agent,
+                        id: Some(id.to_owned()),
+                        path: transcript,
+                        ..session
+                    };
+                }
+                other => panic!("no real session of {other:?} here"),
+            };
+            install(&fixture, &path, &session.cwd);
+            Self {
+                agent,
+                path,
+                ..session
+            }
+        }
+
+        fn append(&self, lines: &[String]) {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&self.path)
+                .unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
+        }
+
+        fn source(&self) -> Source {
+            Source {
+                agent: self.agent,
+                identity: match &self.id {
+                    Some(id) => SessionIdentity::id(id.clone()),
+                    None => SessionIdentity::path(self.path.clone()),
+                },
+                cwd: Some(self.cwd.to_str().unwrap().to_owned()),
+            }
+        }
+
+        fn open(&self, form: Form) -> (Transcript, Page) {
+            Transcript::open(
+                &Accounts::new(&self.home),
+                &AccountKey::Default,
+                self.source(),
+                form,
+            )
             .unwrap()
-            .execute(
-                "INSERT OR REPLACE INTO meta VALUES ('0',?1)",
-                [hex::encode(metadata.to_string().as_bytes())],
-            )
-            .unwrap();
+        }
+
+        fn record(&self, role: &str, content: Value, second: u32) -> String {
+            json!({
+                "type": role, "isSidechain": false, "uuid": format!("{role}-{second}-{}", content.to_string().len()),
+                "timestamp": format!("2026-10-30T12:{:02}:{:02}Z", second / 60, second % 60),
+                "cwd": self.cwd, "sessionId": ID,
+                "message": {"role": role, "id": format!("msg_{second}"), "content": content},
+            })
+            .to_string()
+        }
+
+        fn human(&self, text: &str, second: u32) -> String {
+            self.record("user", json!(text), second)
+        }
+
+        fn assistant(&self, text: &str, second: u32) -> String {
+            self.record("assistant", json!([{"type": "text", "text": text}]), second)
+        }
+    }
+
+    /// The words of a page's messages, oldest first.
+    fn words(page: &Page) -> Vec<String> {
+        messages(&page.entries)
+            .into_iter()
+            .map(|message| message.text)
+            .collect()
+    }
+
+    fn texts(prefix: &str, range: std::ops::Range<u32>) -> Vec<String> {
+        range.map(|index| format!("{prefix}{index}")).collect()
     }
 
     #[test]
-    fn cursor_phone_uses_graph_ordinals_append_and_reset_without_reading_sqlite_as_lines() {
-        let (home, path, source, graph) = cursor_transcript();
-        let files = || {
-            std::fs::read_dir(path.parent().unwrap())
-                .unwrap()
-                .map(|entry| {
-                    let entry = entry.unwrap();
-                    (entry.file_name(), std::fs::read(entry.path()).unwrap())
-                })
-                .collect::<std::collections::BTreeMap<_, _>>()
-        };
-        let before = files();
-        let (mut transcript, page) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "fixture",
-            source,
-        )
-        .unwrap();
+    fn a_page_holds_the_newest_messages_and_older_pages_walk_back_to_the_start() {
+        let session = Session::new(&[]);
+        let lines = (0..70)
+            .map(|index| session.assistant(&format!("m{index}"), index))
+            .collect::<Vec<_>>();
+        session.append(&lines);
+        let (open, newest) = session.open(Form::Thread);
+        assert_eq!(words(&newest), texts("m", 40..70));
+        let pager = open.pager();
+        let older = pager.before(newest.before.unwrap()).unwrap();
+        assert_eq!(words(&older), texts("m", 10..40));
+        assert!(older.entries.last().unwrap().id < newest.entries[0].id);
+        // A pull for a page already read, or for another conversation's,
+        // is refused rather than answered with the wrong page.
         assert_eq!(
-            texts(&page.messages),
-            ["Read this conversation", "Native answer"]
+            pager.before(newest.before.unwrap()),
+            Err(ReadError::Refused("conversation_cursor_stale".to_owned()))
         );
-        assert_eq!(
-            page.messages
-                .iter()
-                .map(|message| (message.id, message.at_ms))
-                .collect::<Vec<_>>(),
-            [(0, 0), (1, 1_790_989_260_000)]
-        );
-        assert_eq!(page.before, None);
-        assert_eq!(transcript.poll().unwrap(), Tail::Messages(Vec::new()));
-        assert_eq!(files(), before);
-        let old_pager = transcript.pager();
-        cursor_root(&path, &graph, "append");
-        assert!(old_pager.before(1).is_err());
-        let Tail::Messages(appended) = transcript.poll().unwrap() else {
-            panic!("append reset")
-        };
-        assert_eq!(texts(&appended), ["Later answer"]);
-        assert_eq!(appended[0].id, 3);
-        cursor_root(&path, &graph, "rewrite");
-        assert_eq!(transcript.poll().unwrap(), Tail::Reset);
-        let (mut restored, _) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "fixture",
-            transcript.source().clone(),
-        )
-        .unwrap();
-        std::fs::remove_file(path.with_file_name("meta.json")).unwrap();
-        assert!(restored.poll().is_err());
-    }
-
-    fn human(text: &str, second: u32) -> String {
-        serde_json::json!({
-            "type": "user", "userType": "external", "promptId": "p",
-            "timestamp": format!("2026-09-29T10:00:{second:02}Z"),
-            "message": {"role": "user", "content": text},
-        })
-        .to_string()
-    }
-
-    fn assistant(text: &str, second: u32) -> String {
-        serde_json::json!({
-            "type": "assistant", "timestamp": format!("2026-09-29T10:00:{second:02}Z"),
-            "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
-        })
-        .to_string()
-    }
-
-    fn tool_output(size: usize) -> String {
-        serde_json::json!({
-            "type": "user", "timestamp": "2026-09-29T10:00:00Z",
-            "message": {"role": "user", "content": [{"type": "tool_result", "content": "x".repeat(size)}]},
-        })
-        .to_string()
-    }
-
-    fn transcript(lines: &[String]) -> (tempfile::TempDir, PathBuf) {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("session.jsonl");
-        std::fs::write(
-            &path,
-            lines
-                .iter()
-                .map(|line| format!("{line}\n"))
-                .collect::<String>(),
-        )
-        .unwrap();
-        (directory, path)
-    }
-
-    fn texts(page: &[Message]) -> Vec<&str> {
-        page.iter().map(|message| message.text.as_str()).collect()
-    }
-
-    #[test]
-    fn a_page_holds_the_newest_messages_and_the_cursor_walks_back_to_the_start() {
-        let lines: Vec<String> = (0..70)
-            .map(|index| assistant(&format!("m{index}"), index % 60))
-            .collect();
-        let (_directory, path) = transcript(&lines);
-        let (newest, _) = page_before(&path, Agent::Claude, None).unwrap();
-        assert_eq!(newest.messages.len(), PAGE_MESSAGES);
-        assert_eq!(newest.messages.last().unwrap().text, "m69");
-        let older = FilePager {
-            path: path.clone(),
-            agent: Agent::Claude,
-            proof: None,
-        }
-        .before(newest.before.unwrap())
-        .unwrap();
-        assert_eq!(texts(&older.messages).first(), Some(&"m10"));
-        assert_eq!(texts(&older.messages).last(), Some(&"m39"));
-        let oldest = FilePager {
-            path,
-            agent: Agent::Claude,
-            proof: None,
-        }
-        .before(older.before.unwrap())
-        .unwrap();
-        assert_eq!(
-            texts(&oldest.messages),
-            (0..10).map(|index| format!("m{index}")).collect::<Vec<_>>()
-        );
+        let oldest = pager.before(older.before.unwrap()).unwrap();
+        assert_eq!(words(&oldest), texts("m", 0..10));
         assert_eq!(oldest.before, None);
     }
 
     #[test]
-    fn tool_output_and_injected_context_never_reach_the_phone_and_huge_lines_are_passed_over() {
-        let lines = [
-            human("테스트 다시 돌려줘", 1),
-            tool_output(3 * 1024 * 1024),
-            human("<system-reminder>internal</system-reminder>", 2),
-            assistant("다 통과했어요", 3),
-        ];
-        let (_directory, path) = transcript(&lines);
-        let (page, _) = page_before(&path, Agent::Claude, None).unwrap();
-        assert_eq!(
-            texts(&page.messages),
-            ["테스트 다시 돌려줘", "다 통과했어요"]
+    fn appended_records_reach_the_phone_once_past_a_record_over_the_page() {
+        let session = Session::new(&[]);
+        session.append(&[session.human("테스트 다시 돌려줘", 1)]);
+        let (mut open, page) = session.open(Form::Thread);
+        assert_eq!(words(&page), ["테스트 다시 돌려줘"]);
+        assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
+        let huge = session.record(
+            "user",
+            json!([{"type": "tool_result", "tool_use_id": "t", "content": "x".repeat(5 * 1024 * 1024)}]),
+            2,
         );
-        assert_eq!(
-            page.messages
-                .iter()
-                .map(|message| message.who)
-                .collect::<Vec<_>>(),
-            ["you", "agent"]
-        );
-        assert_eq!(page.before, None);
+        session.append(&[huge, session.assistant("다 통과했어요", 3)]);
+        let Tail::Entries(appended) = open.poll().unwrap() else {
+            panic!("an append reads on");
+        };
+        assert_eq!(words(&appended), ["다 통과했어요"]);
+        assert!(appended.entries[0].id > page.entries.last().unwrap().id);
+        assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
     }
 
-    /// A photo whose path the agent took in as an image: the message keeps
-    /// the operator's words and says how many images it carries, and a
-    /// photo sent alone still reaches the phone, with no words. Claude Code
-    /// keeps no path beside an image, so such a message names no file.
+    /// The agent's question already on the phone, answered after it opened:
+    /// the answer is read where the question was, so the phone's question
+    /// line says it, as the desktop's does.
     #[test]
-    fn an_operators_images_reach_the_phone_as_a_count_and_a_photo_alone_is_kept() {
-        let pasted = |text: &str, images: usize, second: u32| {
-            let mut content = vec![serde_json::json!({"type": "text", "text": text})];
-            content.retain(|_| !text.is_empty());
-            content.extend((0..images).map(|_| {
-                serde_json::json!({"type": "image", "source": {"type": "base64",
-                    "media_type": "image/jpeg", "data": "/9j/4AAQSkZJRg=="}})
-            }));
-            serde_json::json!({
-                "type": "user", "origin": {"kind": "human"},
-                "timestamp": format!("2026-09-29T10:00:{second:02}Z"),
-                "message": {"role": "user", "content": content},
-            })
-            .to_string()
-        };
-        let lines = [
-            pasted("확인해줘", 1, 1),
-            assistant("봤어요", 2),
-            pasted("", 2, 3),
-            human("확인해줘", 4),
-        ];
-        let (_directory, path) = transcript(&lines);
-        let (page, _) = page_before(&path, Agent::Claude, None).unwrap();
-        assert_eq!(
-            page.messages
-                .iter()
-                .map(|message| (message.who, message.text.as_str(), message.images))
-                .collect::<Vec<_>>(),
-            [
-                ("you", "확인해줘", 1),
-                ("agent", "봤어요", 0),
-                ("you", "", 2),
-                ("you", "확인해줘", 0),
-            ]
+    fn an_answer_to_a_question_the_phone_already_holds_reaches_it() {
+        let session = Session::new(&[]);
+        let ask = session.record(
+            "assistant",
+            json!([{"type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": {"questions": [
+                {"question": "다음엔 무엇을 할까요?", "header": "다음", "multiSelect": false,
+                 "options": [{"label": "테스트 추가", "description": ""}, {"label": "문서 정리", "description": ""}]}]}}]),
+            2,
         );
-        let wire = serde_json::to_value(&page.messages).unwrap();
-        assert_eq!(wire[0]["images"], 1);
-        assert!(wire[3].get("images").is_none(), "{wire}");
-        assert!(wire[0].get("files").is_none(), "{wire}");
-        assert!(!wire.to_string().contains("/9j/"), "{wire}");
+        session.append(&[session.human("물어봐 줘", 1), ask]);
+        let (mut open, page) = session.open(Form::Thread);
+        assert!(
+            page.entries
+                .iter()
+                .any(|entry| entry.update["toolCallId"] == "q1")
+        );
+        let answered = json!({
+            "type": "user", "isSidechain": false, "uuid": "u-answer", "timestamp": "2026-10-30T12:00:03Z",
+            "cwd": session.cwd, "sessionId": ID,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "q1", "content": "answered"}]},
+            "toolUseResult": {"questions": [], "answers": {"다음엔 무엇을 할까요?": "테스트 추가"}},
+        });
+        session.append(&[
+            answered.to_string(),
+            session.assistant("테스트를 더할게요", 4),
+        ]);
+        let Tail::Entries(appended) = open.poll().unwrap() else {
+            panic!("the live page reads on");
+        };
+        let sent = fields_of_thread(&appended);
+        let answers = sent["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|entry| {
+                (entry["update"]["toolCallId"] == "q1")
+                    .then(|| entry["update"]["_meta"]["hide"]["answers"].clone())
+            })
+            .filter(|answers| !answers.is_null());
+        assert_eq!(answers, Some(json!(["테스트 추가"])));
+        assert_eq!(
+            words(&appended).last().map(String::as_str),
+            Some("테스트를 더할게요")
+        );
+        // What the phone already held stays as it was sent.
+        let held = page.entries.last().unwrap().id;
+        assert!(appended.drop_from.is_none_or(|id| id > held));
+        assert_eq!(open.poll().unwrap(), Tail::Entries(Page::default()));
     }
 
-    /// Codex keeps the path of each file it attached beside the message: the
-    /// phone gets each file's name (with the upload id a phone sent it
-    /// under), never the folders, and the words without Codex's wrappers; a
-    /// file sent alone, with no words and no image, still reaches it.
     #[test]
-    fn the_files_codex_recorded_with_a_message_reach_the_phone_by_name() {
-        let user = |content: serde_json::Value, second: u32| {
-            serde_json::json!({
-                "timestamp": format!("2026-10-03T01:00:{second:02}.000Z"), "type": "response_item",
-                "payload": {"type": "message", "role": "user", "content": content},
-            })
-            .to_string()
-        };
-        let photo = "0199a000-0000-4000-8000-000000000001-IMG_0001.jpg";
-        let log = "0199a000-0000-4000-8000-000000000002-holder.log";
-        let wrapped = |name: &str| {
-            [
-                serde_json::json!({"type": "input_text",
-                    "text": format!("<image name=[Image #1] path=\"/Users/me/.hide/state/attachments/{name}\">")}),
-                serde_json::json!({"type": "input_image", "image_url": "data:image/jpeg;base64,/9j/4AAQ", "detail": "auto"}),
-                serde_json::json!({"type": "input_text", "text": "</image>"}),
-            ]
-        };
-        let mut both = vec![serde_json::json!({"type": "input_text",
-            "text": format!("\n# Files mentioned by the user:\n\n## holder.log: /Users/me/.hide/state/attachments/{log}\n")})];
-        both.extend(wrapped(photo));
-        both.push(serde_json::json!({"type": "input_text", "text": "확인해줘"}));
-        let lines = [
-            user(serde_json::Value::Array(both), 1),
-            user(serde_json::Value::Array(wrapped(photo).to_vec()), 2),
-            user(
-                serde_json::json!([{"type": "input_text", "text": "확인해줘"}]),
+    fn an_older_phone_is_sent_words_alone_cut_and_marked_and_an_interruption() {
+        let session = Session::new(&[]);
+        let long = "가".repeat(MESSAGE_CHARS + 500);
+        session.append(&[
+            session.human("고쳐 줘", 1),
+            session.assistant(&long, 2),
+            session.record(
+                "user",
+                json!([{"type": "text", "text": "[Request interrupted by user]"}]),
                 3,
             ),
-            // A log sent alone: no words and no image, only Codex's list.
-            user(
-                serde_json::json!([{"type": "input_text",
-                    "text": format!("\n# Files mentioned by the user:\n\n## holder.log: /Users/me/.hide/state/attachments/{log}\n")}]),
-                4,
-            ),
-        ];
-        let (_directory, path) = transcript(&lines);
-        let (page, _) = page_before(&path, Agent::Codex, None).unwrap();
-        assert_eq!(
-            page.messages
-                .iter()
-                .map(|message| (message.text.as_str(), message.images, message.files.clone()))
-                .collect::<Vec<_>>(),
-            [
-                ("확인해줘", 1, vec![log.to_owned(), photo.to_owned()]),
-                ("", 1, vec![photo.to_owned()]),
-                ("확인해줘", 0, Vec::new()),
-                ("", 0, vec![log.to_owned()]),
-            ]
+        ]);
+        let (_, page) = session.open(Form::Messages);
+        let fields = fields(&page, Form::Messages, Value::Null);
+        assert!(
+            fields.get("updates").is_none(),
+            "an older phone reads no thread"
         );
-        let wire = serde_json::to_string(&page.messages).unwrap();
-        assert!(!wire.contains("/Users/me"), "{wire}");
-        assert!(!wire.contains("/9j/"), "{wire}");
-    }
-
-    #[test]
-    fn a_poll_returns_only_appended_messages_even_past_a_huge_line() {
-        let (_directory, path) = transcript(&[human("첫 질문", 1), assistant("첫 답", 2)]);
-        let length = file_length(&path).unwrap();
-        let (_, end) = page_before(&path, Agent::Claude, None).unwrap();
-        let mut open = FileTranscript {
-            source: Source {
-                agent: Agent::Claude,
-                identity: SessionIdentity::id("s"),
-                cwd: None,
-            },
-            path: path.clone(),
-            end,
-            length,
-            proof: None,
-            newest: None,
-            cursor: None,
-        };
-        assert_eq!(open.poll().unwrap(), Tail::Messages(Vec::new()));
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
-        // A line still being written ends the append.
-        write!(
-            file,
-            "{}\n{}\n{{\"type\":\"assi",
-            tool_output(700 * 1024),
-            assistant("두 번째 답", 3)
-        )
-        .unwrap();
-        let Tail::Messages(appended) = open.poll().unwrap() else {
-            panic!("reset")
-        };
-        assert_eq!(texts(&appended), ["두 번째 답"]);
-        writeln!(file, "stant\"}}").unwrap();
-        writeln!(file, "{}", human("다음", 4)).unwrap();
-        let Tail::Messages(appended) = open.poll().unwrap() else {
-            panic!("reset")
-        };
-        assert_eq!(texts(&appended), ["다음"]);
-    }
-
-    #[test]
-    fn a_long_message_is_cut_and_marked() {
-        let (_directory, path) = transcript(&[assistant(&"가".repeat(MESSAGE_CHARS + 5), 1)]);
-        let (page, _) = page_before(&path, Agent::Claude, None).unwrap();
-        assert!(page.messages[0].truncated);
-        assert_eq!(page.messages[0].text.chars().count(), MESSAGE_CHARS);
-    }
-
-    fn native_transcript(agent: Agent) -> (tempfile::TempDir, PathBuf, Source) {
-        let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().join("checkout");
-        std::fs::create_dir(&cwd).unwrap();
-        let cwd = std::fs::canonicalize(cwd).unwrap();
-        let (root, bucket) = match agent {
-            Agent::Pi => (
-                ".pi/agent/sessions",
-                format!(
-                    "--{}--",
-                    cwd.to_string_lossy()
-                        .trim_start_matches(['/', '\\'])
-                        .replace(['/', '\\', ':'], "-")
-                ),
-            ),
-            Agent::Omp => {
-                let temporary = std::env::temp_dir().canonicalize().unwrap();
-                let relative = cwd.strip_prefix(temporary).unwrap();
-                (
-                    ".omp/agent/sessions",
-                    format!(
-                        "-tmp-{}",
-                        relative.to_string_lossy().replace(['/', '\\', ':'], "-")
-                    ),
-                )
-            }
-            _ => unreachable!("native-file fixture"),
-        };
-        let path = home
-            .path()
-            .join(root)
-            .join(bucket)
-            .join("timestamp_native-phone.jsonl");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut file = std::fs::File::create(&path).unwrap();
-        writeln!(file, "{}", serde_json::json!({"type":"session","version":3,"id":"native-phone","cwd":cwd,"timestamp":"2026-10-03T01:00:00Z"})).unwrap();
-        for index in 0..70 {
-            writeln!(file, "{}", serde_json::json!({"type":"message","id":format!("entry-{index}"),"parentId":null,"timestamp":"2026-10-03T01:00:00Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":format!("답변 {index}")}],"stopReason":"stop"}})).unwrap();
-        }
-        let source = Source {
-            agent,
-            identity: SessionIdentity::path(&path),
-            cwd: Some(cwd.display().to_string()),
-        };
-        (home, path, source)
-    }
-
-    /// Grok's session folder, its id-owning summary and `records` as its
-    /// conversation, each `(kind, prompt or turn, text)`.
-    fn grok_transcript(records: &[(&str, &str, &str)]) -> (tempfile::TempDir, PathBuf, Source) {
-        let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().join("checkout");
-        std::fs::create_dir(&cwd).unwrap();
-        let cwd = std::fs::canonicalize(cwd).unwrap();
-        let group: String = cwd
-            .to_str()
+        let sent: Vec<Message> = serde_json::from_value::<Vec<Value>>(fields["messages"].clone())
             .unwrap()
-            .bytes()
-            .map(|byte| {
-                if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
-                    (byte as char).to_string()
-                } else {
-                    format!("%{byte:02X}")
-                }
+            .into_iter()
+            .map(|message| Message {
+                id: message["id"].as_u64().unwrap(),
+                who: match message["who"].as_str().unwrap() {
+                    "you" => "you",
+                    "agent" => "agent",
+                    _ => "stopped",
+                },
+                text: message["text"].as_str().unwrap().to_owned(),
+                truncated: message["truncated"].as_bool().unwrap(),
+                at_ms: message["at_ms"].as_u64().unwrap(),
+                images: 0,
+                files: Vec::new(),
             })
             .collect();
-        let id = "0199b000-0000-7000-8000-0000000000aa";
-        let folder = home.path().join(".grok/sessions").join(group).join(id);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(
-            folder.join("summary.json"),
-            serde_json::json!({"info":{"id":id,"cwd":cwd},"session_summary":"","created_at":"2026-10-03T01:00:00Z",
-                "updated_at":"2026-10-03T01:00:00Z","num_messages":0,"current_model_id":"grok-build"})
-            .to_string(),
-        )
-        .unwrap();
-        let path = folder.join("updates.jsonl");
-        std::fs::File::create(&path).unwrap();
-        grok_append(&path, records);
-        let source = Source {
-            agent: Agent::Grok,
-            identity: SessionIdentity::id(id),
-            cwd: Some(cwd.display().to_string()),
-        };
-        (home, path, source)
-    }
-
-    fn grok_append(path: &Path, records: &[(&str, &str, &str)]) {
-        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
-        for (kind, part, text) in records {
-            let (update, meta) = match *kind {
-                "user" => (
-                    serde_json::json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":text},
-                        "_meta":{"promptIndex":part.parse::<u64>().unwrap()}}),
-                    serde_json::json!({"agentTimestampMs":1_790_989_200_000_u64}),
-                ),
-                "agent" => (
-                    serde_json::json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}),
-                    serde_json::json!({"agentTimestampMs":1_790_989_200_000_u64,"promptId":part}),
-                ),
-                _ => (
-                    serde_json::json!({"sessionUpdate":"tool_call_update","toolCallId":text,"status":"completed",
-                        "content":[{"type":"content","content":{"type":"text","text":"hidden tool output"}}]}),
-                    serde_json::json!({"agentTimestampMs":1_790_989_200_000_u64,"promptId":part}),
-                ),
-            };
-            writeln!(
-                file,
-                "{}",
-                serde_json::json!({"timestamp":1_790_989_200_u64,"method":"session/update",
-                "params":{"sessionId":"x","update":update,"_meta":meta}})
-            )
-            .unwrap();
-        }
-    }
-
-    #[test]
-    fn grok_phone_shows_a_turns_answer_runs_as_one_message_and_resets_on_a_continuation() {
-        let mut records = Vec::new();
-        let prompts: Vec<String> = (0..40).map(|index| index.to_string()).collect();
-        let turns: Vec<String> = (0..40).map(|index| format!("p-{index}")).collect();
-        let answers: Vec<String> = (0..40).map(|index| format!("답변 {index}")).collect();
-        for index in 0..40 {
-            records.push(("user", prompts[index].as_str(), "요청"));
-            records.push(("agent", turns[index].as_str(), answers[index].as_str()));
-            records.push(("tool", turns[index].as_str(), "call"));
-            records.push(("agent", turns[index].as_str(), "이어서"));
-        }
-        let (home, path, source) = grok_transcript(&records);
-        let (mut transcript, page) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "pane",
-            source,
-        )
-        .unwrap();
-        assert_eq!(page.messages.len(), PAGE_MESSAGES);
-        assert_eq!(texts(&page.messages).last(), Some(&"답변 39\n\n이어서"));
-        assert_eq!(texts(&page.messages)[page.messages.len() - 2], "요청");
-        let older = transcript.pager().before(page.before.unwrap()).unwrap();
-        assert!(texts(&older.messages).contains(&"답변 10\n\n이어서"));
-
-        grok_append(
-            &path,
-            &[("user", "40", "새 요청"), ("agent", "p-40", "새 답")],
-        );
-        let Tail::Messages(appended) = transcript.poll().unwrap() else {
-            panic!("a new turn is appended");
-        };
-        assert_eq!(texts(&appended), ["새 요청", "새 답"]);
-        grok_append(
-            &path,
-            &[("tool", "p-40", "call-2"), ("agent", "p-40", "마저")],
-        );
         assert_eq!(
-            transcript.poll().unwrap(),
-            Tail::Reset,
-            "the held answer grew, so the phone takes the page anew"
+            sent.iter().map(|message| message.who).collect::<Vec<_>>(),
+            ["you", "agent", "stopped"]
         );
-        let (_, page) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "pane",
-            transcript.source().clone(),
-        )
-        .unwrap();
-        assert_eq!(texts(&page.messages).last(), Some(&"새 답\n\n마저"));
-    }
-
-    #[test]
-    fn native_phone_pages_native_message_units_and_only_appends_new_messages() {
-        for agent in [Agent::Pi, Agent::Omp] {
-            native_phone_pages(agent);
-        }
-    }
-
-    fn native_phone_pages(agent: Agent) {
-        let (home, path, source) = native_transcript(agent);
-        let (mut transcript, page) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "pane",
-            source,
-        )
-        .unwrap();
-        assert_eq!(texts(&page.messages).first(), Some(&"답변 40"));
-        assert_eq!(texts(&page.messages).last(), Some(&"답변 69"));
-        let older = transcript.pager().before(page.before.unwrap()).unwrap();
-        assert_eq!(texts(&older.messages).first(), Some(&"답변 10"));
-        assert_eq!(transcript.poll().unwrap(), Tail::Messages(vec![]));
-        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
-        for (role, content) in [
-            ("user", "다음 요청"),
-            ("toolResult", "hidden tool output"),
-            ("custom", "hidden context"),
-            ("assistant", "다음 답변"),
-        ] {
-            writeln!(file, "{}", serde_json::json!({"type":"message","timestamp":"2026-10-03T01:01:00Z","message":{"role":role,"content":content}})).unwrap();
-        }
-        let Tail::Messages(messages) = transcript.poll().unwrap() else {
-            panic!("unexpected reset");
-        };
-        assert_eq!(texts(&messages), ["다음 요청", "다음 답변"]);
-    }
-
-    #[test]
-    fn native_idle_poll_and_cloned_pager_reject_rebound_native_owner() {
-        for agent in [Agent::Pi, Agent::Omp] {
-            native_rebound_phone(agent);
-        }
-    }
-
-    fn native_rebound_phone(agent: Agent) {
-        let (home, path, source) = native_transcript(agent);
-        let (mut transcript, page) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "pane",
-            source,
-        )
-        .unwrap();
-        let pager = transcript.pager();
-        let original = std::fs::read_to_string(&path).unwrap();
-        let changed = original.replace("native-phone", "other-ownerx");
-        assert_eq!(original.len(), changed.len());
-        std::fs::write(path, changed).unwrap();
+        assert_eq!(sent[1].text.chars().count(), MESSAGE_CHARS);
+        assert!(sent[1].truncated);
+        assert!(sent[0].at_ms > 0);
+        let thread = fields_of_thread(&page);
         assert!(
-            transcript.poll().is_err(),
-            "same length idle reads prove the original owner"
+            thread.get("messages").is_none(),
+            "a phone that reads the thread reads no messages"
         );
-        assert!(pager.before(page.before.unwrap()).is_err());
+        let cut = thread["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["update"]["sessionUpdate"] == "agent_message_chunk")
+            .unwrap();
+        assert!(
+            cut["update"]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .ends_with('…')
+        );
     }
 
-    #[test]
-    fn native_same_owner_same_length_edit_resets_phone_and_invalidates_old_pager() {
-        for agent in [Agent::Pi, Agent::Omp] {
-            native_rewritten_phone(agent);
+    fn fields_of_thread(page: &Page) -> Map<String, Value> {
+        fields(page, Form::Thread, json!({}))
+    }
+
+    /// Every word a tool call holds, each key of its input and of its marks
+    /// included: its title, input, output, content, places and marks, but
+    /// its own question and the operator's answer, which the phone is sent
+    /// as the agent's words to the operator.
+    fn tool_words(update: &Value, found: &mut Vec<String>) {
+        fn strings(value: &Value, found: &mut Vec<String>) {
+            match value {
+                Value::String(text) => {
+                    found.push(text.clone());
+                    found.extend(text.lines().map(str::to_owned));
+                }
+                Value::Array(items) => items.iter().for_each(|item| strings(item, found)),
+                Value::Object(fields) => fields.iter().for_each(|(key, item)| {
+                    found.push(key.clone());
+                    strings(item, found);
+                }),
+                _ => {}
+            }
+        }
+        let Value::Object(fields) = update else {
+            return;
+        };
+        for (key, value) in fields {
+            match key.as_str() {
+                "sessionUpdate" | "toolCallId" | "kind" | "status" => {}
+                "_meta" => {
+                    let mut meta = value.clone();
+                    if let Some(hide) = meta["hide"].as_object_mut() {
+                        for kept in ["question", "answers", "at_ms"] {
+                            hide.remove(kept);
+                        }
+                    }
+                    strings(&meta, found);
+                }
+                _ => strings(value, found),
+            }
         }
     }
 
-    fn native_rewritten_phone(agent: Agent) {
-        let (home, path, source) = native_transcript(agent);
-        let (mut transcript, page) = Transcript::open(
-            &hide_session::Accounts::new(home.path()),
-            &AccountKey::Default,
-            "pane",
-            source,
+    /// The words of a frame a tool call could reach: every field of every
+    /// call and part but the ids the reader gave them, and of a message
+    /// every field but its words and its files' names.
+    fn sent_values(fields: &Map<String, Value>) -> Value {
+        let mut fields = Value::Object(fields.clone());
+        for item in fields["updates"].as_array_mut().unwrap() {
+            let update = &mut item["update"];
+            // A message's words and the names of its files, and the ids the
+            // reader names a message's, a thought's or a call's pieces by.
+            if message_key(update).is_some() {
+                update["content"]["text"] = json!("");
+                update["content"]["name"] = json!("");
+            }
+            for id in ["messageId", "toolCallId"] {
+                if update.get(id).is_some() {
+                    update[id] = Value::Null;
+                }
+            }
+            if let Some(hide) = update["_meta"]["hide"].as_object_mut() {
+                hide.remove("question");
+                hide.remove("answers");
+            }
+        }
+        fields
+    }
+
+    /// The keys a frame of the thread is made of: its fields, an update's,
+    /// a message's piece and marks, a call's and its marks, a place, a
+    /// change, a question and an answer, a part's, and a session's place.
+    const PROTOCOL_KEYS: &[&str] = &[
+        "updates",
+        "parts",
+        "sessions",
+        "drop_from",
+        "id",
+        "update",
+        "sessionUpdate",
+        "messageId",
+        "content",
+        "type",
+        "text",
+        "mimeType",
+        "data",
+        "name",
+        "uri",
+        "_meta",
+        "hide",
+        "origin",
+        "from",
+        "kind",
+        "summary",
+        "at_ms",
+        "toolCallId",
+        "title",
+        "status",
+        "rawInput",
+        "locations",
+        "path",
+        "oldText",
+        "newText",
+        "truncated",
+        "question",
+        "choices",
+        "answers",
+        "answered",
+        "index",
+        "answer",
+        "entries",
+        "to",
+        "body",
+        "letter_kind",
+        "reply_to",
+        "intent",
+        "agent_id",
+        "view",
+        "target",
+        "view_id",
+        "mission",
+        "pane_id",
+        "machine",
+    ];
+
+    /// Every key of `value` but those of the parts' and the sessions' maps,
+    /// whose keys are a call's id and a session's name.
+    fn keys(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| keys(item, found)),
+            Value::Object(fields) => fields.iter().for_each(|(key, item)| {
+                found.push(key.clone());
+                if matches!(key.as_str(), "parts" | "sessions") {
+                    item.as_object()
+                        .into_iter()
+                        .flatten()
+                        .for_each(|(_, inner)| keys(inner, found));
+                } else {
+                    keys(item, found);
+                }
+            }),
+            _ => {}
+        }
+    }
+
+    fn values(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::String(text) => found.push(text.clone()),
+            Value::Array(items) => items.iter().for_each(|item| values(item, found)),
+            Value::Object(fields) => fields.values().for_each(|item| values(item, found)),
+            _ => {}
+        }
+    }
+
+    /// c2: the frame a phone that reads the thread is sent from each agent's
+    /// real session carries no piece of a command, a path, a diff, an output
+    /// or a key the agent chose: a tool call leaves as its kind, its state,
+    /// when it ran and tokens, while every change keeps its count of lines.
+    #[test]
+    fn commands_paths_diffs_and_output_never_leave_for_the_phone() {
+        // The words the frame names on its own, as its keys and its fixed
+        // values.
+        let structure = [
+            "text",
+            "diff",
+            "content",
+            "type",
+            "path",
+            "oldText",
+            "newText",
+            "locations",
+            "rawInput",
+            "title",
+            "hide",
+            "_meta",
+            "truncated",
+            "messageId",
+            "completed",
+            "failed",
+            "pending",
+            "in_progress",
+            "execute",
+            "read",
+            "edit",
+            "search",
+            "fetch",
+            "think",
+            "other",
+            "delete",
+            "move",
+            "agent",
+            "plan",
+            "letter",
+            "spawn",
+            "view",
+            "mission",
+            "image",
+            "resource_link",
+            "data",
+            "mimeType",
+            "uri",
+            "name",
+            "image/png",
+            "image/jpeg",
+        ];
+        for agent in [
+            Agent::Claude,
+            Agent::Codex,
+            Agent::Pi,
+            Agent::Omp,
+            Agent::Grok,
+            Agent::OpenCode,
+            Agent::Antigravity,
+        ] {
+            let session = Session::real(agent);
+            let (_, page) = session.open(Form::Thread);
+            let mut secret = Vec::new();
+            for entry in &page.entries {
+                if message_key(&entry.update).is_none() {
+                    tool_words(&entry.update, &mut secret);
+                }
+            }
+            secret.push(session.cwd.to_str().unwrap().to_owned());
+            secret.retain(|word| {
+                let word = word.trim();
+                !word.is_empty()
+                    && !structure.contains(&word)
+                    && !PROTOCOL_KEYS.contains(&word)
+                    && !INPUT_KEYS.iter().any(|key| word.eq_ignore_ascii_case(key))
+            });
+            secret.sort();
+            secret.dedup();
+            let fields = fields_of_thread(&page);
+            let updates = fields["updates"].as_array().unwrap();
+            let calls = updates
+                .iter()
+                .map(|item| &item["update"])
+                .filter(|update| update["toolCallId"].is_string())
+                .collect::<Vec<_>>();
+            assert!(!calls.is_empty(), "{agent:?}'s sample ran tools");
+            let reachable = sent_values(&fields);
+            let sent = reachable.to_string();
+            let mut sent_words = Vec::new();
+            values(&reachable, &mut sent_words);
+            // Every key of the frame is one of the protocol's own, so a word
+            // of a call never leaves as a key; the keys of the parts (call
+            // ids) and of the sessions (names) are values, looked at as such.
+            let mut shape = Vec::new();
+            keys(&reachable, &mut shape);
+            for key in &shape {
+                assert!(
+                    PROTOCOL_KEYS.contains(&key.as_str())
+                        || INPUT_KEYS.iter().any(|kept| key.eq_ignore_ascii_case(kept)),
+                    "{agent:?}: the key {key:?} is not the protocol's"
+                );
+            }
+            for word in &secret {
+                // A word too short to look for inside others, or one of
+                // digits and hex alone (an id or a number, which a token or
+                // a time holds by chance), is looked for as a whole value.
+                let id_like = word
+                    .chars()
+                    .all(|char| char.is_ascii_hexdigit() || matches!(char, '-' | '.' | ':'));
+                if word.trim().chars().count() >= 4 && !id_like {
+                    assert!(
+                        !sent.contains(word.as_str()),
+                        "{agent:?}: {word:?} left for the phone"
+                    );
+                } else {
+                    assert!(
+                        !sent_words.contains(word),
+                        "{agent:?}: {word:?} left for the phone"
+                    );
+                }
+            }
+            for call in &calls {
+                assert_eq!(call.get("rawOutput"), None);
+                // What the agent asks and the operator answers leaves in the
+                // shape the phone reads and no other: words and choices'
+                // names, answers as words.
+                let hide = &call["_meta"]["hide"];
+                for question in hide["question"].as_array().into_iter().flatten() {
+                    let keys = question.as_object().unwrap().keys().collect::<Vec<_>>();
+                    assert_eq!(keys, ["choices", "text"], "{agent:?}");
+                    assert!(question["text"].is_string());
+                    assert!(
+                        question["choices"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(Value::is_string)
+                    );
+                }
+                for answer in hide["answers"].as_array().into_iter().flatten() {
+                    assert!(answer.is_string() || answer.is_null());
+                }
+                let marks = hide
+                    .as_object()
+                    .map(|marks| marks.keys().cloned().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                assert!(
+                    marks
+                        .iter()
+                        .all(|key| ["answers", "at_ms", "question", "truncated"]
+                            .contains(&key.as_str())),
+                    "{agent:?}: {marks:?}"
+                );
+                if call["sessionUpdate"] == "tool_call" {
+                    assert_eq!(call["title"], "");
+                    assert!(call.get("kind").is_none_or(Value::is_string));
+                }
+            }
+            // A change keeps its lines' count and their equality, so the
+            // phone counts it as the desktop does.
+            let raw = page
+                .entries
+                .iter()
+                .flat_map(|entry| {
+                    entry.update["content"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .filter(|item| item["type"] == "diff")
+                .collect::<Vec<_>>();
+            let tokened = calls
+                .iter()
+                .flat_map(|call| call["content"].as_array().cloned().unwrap_or_default())
+                .collect::<Vec<_>>();
+            assert_eq!(raw.len(), tokened.len(), "{agent:?}");
+            for (raw, tokened) in raw.iter().zip(&tokened) {
+                let lines = |value: &Value| value.as_str().map(|text| text.split('\n').count());
+                assert_eq!(lines(&raw["newText"]), lines(&tokened["newText"]));
+                assert_eq!(lines(&raw["oldText"]), lines(&tokened["oldText"]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_keeps_only_the_input_keys_the_phone_reads() {
+        let call = json!({
+            "sessionUpdate": "tool_call", "toolCallId": "m", "title": "", "kind": "other", "status": "completed",
+            "rawInput": {"command": "ls", "File_Path": "/a", "/secret/b.env": "x", "nested": {"/secret/c": "y"}},
+        });
+        let sent = redact_call(&call, false);
+        assert_eq!(
+            sent["rawInput"],
+            json!({"command": token("ls"), "File_Path": token("/a")})
+        );
+        // The phone's rule reads the same keys (`SUBJECT_KEYS` of
+        // `web/src/desk.ts`, after `command`).
+        let desk = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src/desk.ts"),
         )
         .unwrap();
-        let pager = transcript.pager();
-        let original = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, original.replace("답변 69", "수정 69")).unwrap();
-        assert_eq!(
-            std::fs::metadata(path).unwrap().len(),
-            original.len() as u64
+        let line = desk
+            .lines()
+            .find(|line| line.starts_with("const SUBJECT_KEYS = ["))
+            .unwrap();
+        let read = line.split('"').skip(1).step_by(2).collect::<Vec<_>>();
+        assert_eq!(read, INPUT_KEYS[1..]);
+    }
+
+    /// A page of changes too large for one frame stops short of it, and
+    /// following past it reads the newest page anew rather than send a
+    /// frame the relay would refuse; the rest waits for the phone's pull.
+    #[test]
+    fn a_page_of_large_changes_stays_within_one_frame_and_the_rest_waits_for_the_pull() {
+        let session = Session::new(&[]);
+        session.append(&[session.human("고쳐 줘", 1)]);
+        let (mut open, _) = session.open(Form::Thread);
+        let side = |mark: String| {
+            (0..950)
+                .map(|line| format!("{mark} {line}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut lines = Vec::new();
+        for edit in 0..6u32 {
+            let id = format!("e{edit}");
+            lines.push(session.record(
+                "assistant",
+                json!([{"type": "tool_use", "id": id, "name": "Edit", "input": {
+                    "file_path": format!("{}/f{edit}.txt", session.cwd.display()),
+                    "old_string": side(format!("old{edit}")), "new_string": side(format!("new{edit}")),
+                }}]),
+                10 + edit * 2,
+            ));
+            lines.push(session.record(
+                "user",
+                json!([{"type": "tool_result", "tool_use_id": id, "content": "ok"}]),
+                11 + edit * 2,
+            ));
+        }
+        lines.push(session.assistant("다 고쳤어요", 30));
+        session.append(&lines);
+        assert_eq!(open.poll().unwrap(), Tail::Reset);
+        let (open, newest) = session.open(Form::Thread);
+        let frame_len = |page: &Page| fields_of_thread(page).len_of_json();
+        let edits = |page: &Page| {
+            page.entries
+                .iter()
+                .filter(|entry| {
+                    entry.update["sessionUpdate"] == "tool_call" && entry.update["kind"] == "edit"
+                })
+                .count()
+        };
+        assert!(
+            frame_len(&newest) < FRAME_LIMIT,
+            "{} bytes",
+            frame_len(&newest)
         );
-        assert_eq!(transcript.poll().unwrap(), Tail::Reset);
-        assert!(pager.before(page.before.unwrap()).is_err());
+        assert!(edits(&newest) < 6, "the newest page stopped short");
+        let (mut seen, mut before, pager) = (edits(&newest), newest.before, open.pager());
+        while let Some(cursor) = before {
+            let older = pager.before(cursor).unwrap();
+            assert!(
+                frame_len(&older) < FRAME_LIMIT,
+                "{} bytes",
+                frame_len(&older)
+            );
+            seen += edits(&older);
+            before = older.before;
+        }
+        assert_eq!(seen, 6);
+    }
+
+    trait JsonLen {
+        fn len_of_json(&self) -> usize;
+    }
+
+    impl JsonLen for Map<String, Value> {
+        fn len_of_json(&self) -> usize {
+            serde_json::to_string(self).unwrap().len()
+        }
+    }
+
+    /// What was read of a session before it was replaced is never sent for
+    /// a pull: the pull is refused and the next poll reads the newest page.
+    #[test]
+    fn an_older_page_is_not_sent_from_a_source_replaced_since_it_was_read() {
+        let session = Session::new(&[]);
+        let lines = (0..70)
+            .map(|index| session.assistant(&format!("m{index}"), index))
+            .collect::<Vec<_>>();
+        session.append(&lines);
+        let (mut open, newest) = session.open(Form::Thread);
+        std::fs::write(&session.path, "").unwrap();
+        let other = (0..70)
+            .map(|index| session.assistant(&format!("other {index}"), 100 + index))
+            .collect::<Vec<_>>();
+        session.append(&other);
+        assert_eq!(
+            open.pager().before(newest.before.unwrap()),
+            Err(ReadError::Refused("conversation_cursor_stale".to_owned()))
+        );
+        assert_eq!(open.poll().unwrap(), Tail::Reset);
+    }
+
+    /// The largest message the reader keeps, in words that escape at six
+    /// bytes a character, reaches the phone in one frame cut and marked, and
+    /// what the agent writes next follows it.
+    #[test]
+    fn the_largest_message_reaches_the_phone_in_one_frame_and_what_follows_it_too() {
+        let session = Session::new(&[]);
+        session.append(&[session.human("시작", 1)]);
+        let (mut open, _) = session.open(Form::Thread);
+        session.append(&[session.assistant(&"\u{1}".repeat(MESSAGE_CHARS + 10), 2)]);
+        let Tail::Entries(page) = open.poll().unwrap() else {
+            panic!("one message reads on");
+        };
+        let fields = fields_of_thread(&page);
+        assert!(
+            fields.len_of_json() < FRAME_BYTES,
+            "{} bytes",
+            fields.len_of_json()
+        );
+        let text = fields["updates"][0]["update"]["content"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.ends_with('…'));
+        session.append(&[session.assistant("다음", 3)]);
+        let Tail::Entries(next) = open.poll().unwrap() else {
+            panic!("the next message reads on");
+        };
+        assert_eq!(words(&next), ["다음"]);
+    }
+
+    /// Words that escape at six bytes a character.
+    fn widest(chars: usize) -> String {
+        "\u{1}".repeat(chars)
+    }
+
+    /// A question call at every cap at once: 2,000 new files of one line
+    /// each, input at its widest, eight questions of the longest words,
+    /// choices and ids, and the longest answers, keyed and not.
+    fn widest_call(id: &str) -> Value {
+        let questions = (0..QUESTIONS * 2)
+            .map(|at| json!({
+                "text": widest(QUESTION_CHARS * 3), "id": format!("{}{at}", widest(ID_CHARS * 2)),
+                "choices": (0..QUESTIONS * 2).map(|_| widest(CHOICE_CHARS * 3)).collect::<Vec<_>>(),
+            }))
+            .collect::<Vec<_>>();
+        json!({
+            "sessionUpdate": "tool_call", "toolCallId": format!("{id}{}", widest(ID_CHARS * 2)),
+            "title": widest(1_000), "kind": "edit", "status": "completed",
+            "rawInput": {"command": widest(5_000), "path": (0..INPUT_ITEMS).map(|at| vec![widest(50 + at); INPUT_ITEMS]).collect::<Vec<_>>()},
+            "locations": (0..INPUT_ITEMS * 2).map(|at| json!({"path": format!("/{at}")})).collect::<Vec<_>>(),
+            "content": (0..CALL_TOKENS).map(|at| json!({"type": "diff", "path": format!("/new/{at}"), "oldText": null, "newText": "x"})).collect::<Vec<_>>(),
+            "_meta": {"hide": {
+                "at_ms": u64::MAX, "question": questions,
+                "answers": (0..QUESTIONS * 2).map(|_| widest(ANSWER_CHARS * 3)).collect::<Vec<_>>(),
+                "answered": (0..QUESTIONS * 2).map(|at| json!({"text": widest(QUESTION_CHARS * 3 + at), "answer": widest(ANSWER_CHARS * 3)})).collect::<Vec<_>>(),
+            }},
+        })
+    }
+
+    /// The reviewer's call at every cap, sent through the real redaction:
+    /// within its bytes, marked cut, and still the agent's whole question.
+    #[test]
+    fn a_call_at_every_cap_stays_within_its_bytes_and_keeps_its_question() {
+        let sent = redact_call(&widest_call("q"), false);
+        let bytes = sent.to_string().len();
+        assert!(bytes <= CALL_BYTES, "{bytes} bytes");
+        assert_eq!(sent["_meta"]["hide"]["truncated"], true);
+        assert_eq!(sent["content"], json!([]));
+        assert_eq!(
+            sent["_meta"]["hide"]["question"].as_array().unwrap().len(),
+            QUESTIONS
+        );
+        assert_eq!(
+            sent["_meta"]["hide"]["answered"].as_array().unwrap().len(),
+            QUESTIONS
+        );
+        assert_eq!(
+            sent["toolCallId"].as_str().unwrap().len(),
+            24,
+            "a long id leaves as its token"
+        );
+    }
+
+    /// A page of the largest item of every kind (a call at every cap, a
+    /// message at its longest with the longest marks, a Hide call whose part
+    /// has the longest body and names), with every session placed at the
+    /// longest names: each frame stays within what the relay carries, each
+    /// page carries at least one item, and the pages together carry them all.
+    #[test]
+    fn frames_of_the_largest_items_stay_within_the_relays_and_carry_every_item() {
+        let mut updates = Vec::new();
+        let mut parts = BTreeMap::new();
+        for at in 0..4 {
+            updates.push(widest_call(&format!("c{at}")));
+            updates.push(json!({
+                "sessionUpdate": "agent_message_chunk", "messageId": format!("m{at}{}", widest(ID_CHARS * 2)),
+                "content": {"type": "text", "text": widest(MESSAGE_CHARS * 2)},
+                "_meta": {"hide": {"from": widest(NAME_CHARS * 2), "kind": widest(NAME_CHARS * 2), "summary": widest(SUMMARY_CHARS * 2), "origin": "letter", "at_ms": u64::MAX}},
+            }));
+            let letter = format!("l{at}{}", widest(ID_CHARS * 2));
+            updates.push(json!({"sessionUpdate": "tool_call", "toolCallId": letter, "title": "", "kind": "execute", "status": "completed", "_meta": {"hide": {"at_ms": u64::MAX}}}));
+            parts.insert(
+                letter,
+                HideCall::Letter {
+                    to: Some(widest(NAME_CHARS * 2)),
+                    body: Some(widest(MESSAGE_CHARS * 2)),
+                    letter_kind: Some(widest(NAME_CHARS * 2)),
+                    reply_to: Some(widest(NAME_CHARS * 2)),
+                },
+            );
+        }
+        for update in &updates {
+            assert!(
+                sent_len(update, &parts) <= ITEM_BYTES,
+                "{} bytes",
+                sent_len(update, &parts)
+            );
+        }
+        let sessions = (0..SESSIONS)
+            .map(|index| (format!("{index}{}", widest(NAME_CHARS)), json!({"pane_id": "w9J:p1JY", "machine": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60"})))
+            .collect::<Map<_, _>>();
+        let (mut rest, mut carried) = (updates.clone(), 0);
+        while !rest.is_empty() {
+            let start = page_start(&rest, &parts).unwrap_or(0);
+            assert!(start < rest.len(), "a page carries at least one item");
+            let taken = rest.split_off(start);
+            carried += taken.len();
+            let page = Page {
+                entries: taken
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, update)| Entry {
+                        id: FIRST_ID + at as u64,
+                        update,
+                    })
+                    .collect(),
+                parts: parts.clone(),
+                ..Page::default()
+            };
+            let mut frame = json!({
+                "type": "conversation", "device_id": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60", "pane_id": "w9J:p1JY",
+                "state": "ok", "mode": "older", "before": u64::MAX, "drop_from": u64::MAX, "running": {"kind": "command", "since_ms": u64::MAX},
+            });
+            // Only the parts of the page's own calls go with it.
+            let own = page
+                .entries
+                .iter()
+                .filter_map(|entry| entry.update["toolCallId"].as_str())
+                .collect::<Vec<_>>();
+            let page = Page {
+                parts: parts
+                    .iter()
+                    .filter(|(id, _)| own.contains(&id.as_str()))
+                    .map(|(id, part)| (id.clone(), part.clone()))
+                    .collect(),
+                ..page
+            };
+            for (name, value) in fields(&page, Form::Thread, Value::Object(sessions.clone())) {
+                frame[name] = value;
+            }
+            let bytes = frame.to_string().len();
+            assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+        }
+        assert_eq!(carried, updates.len());
+    }
+
+    /// A frame of `page` as the relay carries it: its fields with every
+    /// session placed at the longest names, beside the frame's own fields at
+    /// their longest.
+    fn frame_len(page: &Page) -> usize {
+        let sessions = (0..SESSIONS)
+            .map(|index| (format!("{index}{}", widest(NAME_CHARS)), json!({"pane_id": "w9J:p1JY", "machine": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60"})))
+            .collect::<Map<_, _>>();
+        let mut frame = json!({
+            "type": "conversation", "device_id": "14ad0319-60d7-5a7c-ae5a-f71550dc8a60", "pane_id": "w9J:p1JY",
+            "state": "ok", "mode": "older", "before": u64::MAX, "drop_from": u64::MAX, "running": {"kind": "command", "since_ms": u64::MAX},
+        });
+        for (name, value) in fields(page, Form::Thread, Value::Object(sessions)) {
+            frame[name] = value;
+        }
+        frame.to_string().len()
+    }
+
+    /// The reviewer's record: a Grok prompt with a small GIF whose type runs
+    /// as long as the reader keeps a line, which sent as written would carry
+    /// the frame past the relay's limit. The photo reaches the phone, its
+    /// type cut as a name, within one frame.
+    #[test]
+    fn a_photo_whose_type_runs_to_the_readers_line_reaches_the_phone_within_one_frame() {
+        let session = Session::real(Agent::Grok);
+        // 262,117 bytes with its newline, as the reviewer's: within the
+        // 262,144 the reader keeps of a line.
+        let mime = format!("image/gif;name={}", "x".repeat(261_834));
+        let line = json!({"timestamp": 1_793_362_900u64, "method": "session/update", "params": {
+            "sessionId": "01a18cbf-c706-7260-9188-d8a0c2fd7c59",
+            "update": {"sessionUpdate": "user_message_chunk", "content": {
+                "type": "image", "mimeType": mime, "data": "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+            }},
+        }})
+        .to_string();
+        assert_eq!(line.len() + 1, 262_117);
+        assert!(line.len() < hide_session::SESSION_LINE_LIMIT_BYTES);
+        session.append(&[line]);
+        let (_, page) = session.open(Form::Thread);
+        let bytes = frame_len(&page);
+        assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+        let fields = fields_of_thread(&page);
+        let photo = fields["updates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["update"]["content"])
+            .find(|content| content["type"] == "image")
+            .expect("the photo reaches the phone");
+        assert_eq!(photo["mimeType"], json!(cut(&mime, NAME_CHARS)));
+    }
+
+    /// Pages of items drawn at random from every kind the phone is sent,
+    /// each field at a random width up to well past its cap and with a
+    /// field no record writes today: each item leaves within its bytes, an
+    /// item past them as its cut mark, each frame within the relay's limit,
+    /// each page carries at least one item and the pages carry them all.
+    #[test]
+    fn every_frame_stays_within_the_relays_limit_whatever_its_items_carry() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % below as u64).unwrap()
+        };
+        for _ in 0..16 {
+            let mut updates = Vec::new();
+            let mut parts = BTreeMap::new();
+            for at in 0..=next(10) {
+                let wide = |width: usize| match width % 2 {
+                    0 => widest(width),
+                    _ => "x".repeat(width),
+                };
+                let id = format!("{at}{}", wide(next(3 * ID_CHARS)));
+                let said = ["user_message_chunk", "agent_message_chunk"][next(2)];
+                let mut update = match next(7) {
+                    0 => json!({"sessionUpdate": said, "messageId": id,
+                        "content": {"type": "text", "text": wide(next(3 * MESSAGE_CHARS))},
+                        "_meta": {"hide": {"from": wide(next(3 * NAME_CHARS)), "kind": wide(next(3 * NAME_CHARS)), "summary": wide(next(3 * SUMMARY_CHARS)), "origin": "letter", "at_ms": u64::MAX}}}),
+                    1 => json!({"sessionUpdate": "user_message_chunk", "messageId": id,
+                        "content": {"type": "image", "mimeType": wide(next(3 * MESSAGE_CHARS)), "data": wide(next(3 * MESSAGE_CHARS))}}),
+                    2 => json!({"sessionUpdate": "agent_message_chunk", "messageId": id,
+                        "content": {"type": "resource_link", "name": wide(next(3 * MESSAGE_CHARS)), "uri": wide(next(MESSAGE_CHARS)), "mimeType": wide(next(3 * MESSAGE_CHARS))}}),
+                    3 => widest_call(&id),
+                    4 => {
+                        parts.insert(
+                            id.clone(),
+                            HideCall::Letter {
+                                to: Some(wide(next(3 * NAME_CHARS))),
+                                body: Some(wide(next(3 * MESSAGE_CHARS))),
+                                letter_kind: Some(wide(next(3 * NAME_CHARS))),
+                                reply_to: Some(wide(next(3 * NAME_CHARS))),
+                            },
+                        );
+                        json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": wide(next(MESSAGE_CHARS)), "kind": "execute", "status": wide(next(3 * NAME_CHARS))})
+                    }
+                    5 => {
+                        json!({"sessionUpdate": "agent_thought_chunk", "messageId": id, "content": {"type": "text", "text": wide(next(3 * MESSAGE_CHARS))}})
+                    }
+                    _ => {
+                        json!({"sessionUpdate": "plan", "entries": [{"content": wide(next(3 * MESSAGE_CHARS))}]})
+                    }
+                };
+                update["_meta"]["hide"]["unknown"] = json!(wide(next(MESSAGE_CHARS)));
+                let sent = Sent::of(&update, &parts).unwrap();
+                assert!(sent.len() <= ITEM_BYTES, "{} bytes", sent.len());
+                // Whatever an item holds, what leaves of it fits.
+                let raw = Sent {
+                    update: update.clone(),
+                    part: Some((id.clone(), json!(wide(next(3 * MESSAGE_CHARS))))),
+                };
+                let past = raw.len() > ITEM_BYTES;
+                let fit = raw.fit();
+                assert!(fit.len() <= ITEM_BYTES, "{} bytes", fit.len());
+                assert_eq!(fit.update["_meta"]["hide"]["truncated"] == true, past);
+                updates.push(update);
+            }
+            let (mut rest, mut carried) = (updates.clone(), 0);
+            while !rest.is_empty() {
+                let start = page_start(&rest, &parts).unwrap_or(0);
+                assert!(start < rest.len(), "a page carries at least one item");
+                let taken = rest.split_off(start);
+                carried += taken.len();
+                let page = Page {
+                    entries: taken
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, update)| Entry {
+                            id: FIRST_ID + at as u64,
+                            update,
+                        })
+                        .collect(),
+                    parts: parts.clone(),
+                    ..Page::default()
+                };
+                let bytes = frame_len(&page);
+                assert!(bytes <= FRAME_LIMIT, "{bytes} bytes");
+            }
+            assert_eq!(carried, updates.len());
+        }
+    }
+
+    /// An answer a later page named by its question's id or words finds that
+    /// question and no other, though two ids, or two questions' words, read
+    /// alike once cut for the phone.
+    #[test]
+    fn an_answer_a_later_page_names_finds_its_question_and_no_other() {
+        let id = |end: &str| format!("{}{end}", "k".repeat(ID_CHARS * 2));
+        let words = |end: &str| format!("{}{end}", "어느 쪽".repeat(QUESTION_CHARS));
+        let asked = redact_call(
+            &json!({"sessionUpdate": "tool_call", "toolCallId": "q", "kind": "other", "status": "pending", "_meta": {"hide": {"question": [
+                {"text": "첫째", "id": id("1"), "choices": ["A"]}, {"text": "둘째", "id": id("2"), "choices": ["B"]},
+                {"text": words("1"), "choices": ["C"]}, {"text": words("2"), "choices": ["D"]},
+            ]}}}),
+            false,
+        );
+        let answered = redact_call(
+            &json!({"sessionUpdate": "tool_call_update", "toolCallId": "q", "_meta": {"hide": {"answered": [
+                {"id": id("2"), "answer": "B"}, {"text": words("2"), "answer": "D"}, {"index": 0, "answer": "A"},
+            ]}}}),
+            false,
+        );
+        let keys = asked["_meta"]["hide"]["question"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|question| question["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let shown = asked["_meta"]["hide"]["question"].as_array().unwrap();
+        assert_eq!(
+            shown[2]["text"], shown[3]["text"],
+            "the words read alike once cut"
+        );
+        assert_eq!(
+            keys.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            4
+        );
+        let named = answered["_meta"]["hide"]["answered"].as_array().unwrap();
+        assert_eq!(named[0], json!({"id": keys[1], "answer": "B"}));
+        assert_eq!(named[1], json!({"id": keys[3], "answer": "D"}));
+        assert_eq!(named[2], json!({"index": 0, "answer": "A"}));
+    }
+
+    /// A session long enough that what a pull serves of the page read
+    /// before lies past the first page read again from where that page
+    /// begins: unchanged, every pull walks back to the start within one
+    /// frame; changed past that first page, the pull is refused and the next
+    /// poll reads the newest page anew.
+    #[test]
+    fn an_older_page_is_proved_to_its_end_before_it_is_sent() {
+        let session = Session::new(&[]);
+        let filler = "x".repeat(19_000);
+        let lines = (0..75)
+            .map(|index| session.assistant(&format!("m{index:02} {filler}"), index))
+            .collect::<Vec<_>>();
+        session.append(&lines);
+        let index = |page: &Page| -> usize { words(page)[0][1..3].parse().unwrap() };
+
+        let (open, newest) = session.open(Form::Thread);
+        let (pager, mut before, mut first) = (open.pager(), newest.before, index(&newest));
+        while let Some(cursor) = before {
+            let older = pager.before(cursor).unwrap();
+            assert!(fields_of_thread(&older).len_of_json() < FRAME_BYTES);
+            assert_eq!(
+                *words(&older).last().unwrap(),
+                format!("m{:02} {filler}", first - 1)
+            );
+            first = index(&older);
+            before = older.before;
+        }
+        assert_eq!(first, 0);
+
+        let (mut open, newest) = session.open(Form::Thread);
+        let held_from = open.older.lock().unwrap().held[0]["content"]["text"]
+            .as_str()
+            .unwrap()[..3]
+            .to_owned();
+        let served = index(&newest) - 1;
+        // From where the held page begins to the message the pull serves is
+        // more than one forward page.
+        let start: usize = held_from[1..3].parse().unwrap();
+        assert!((served - start) * 19_000 > hide_session::thread::THREAD_TAIL_BYTES as usize);
+        let target = format!("m{served:02} {filler}");
+        let changed = format!("m{served:02} y{}", &filler[1..]);
+        let text = std::fs::read_to_string(&session.path).unwrap();
+        std::fs::write(&session.path, text.replacen(&target, &changed, 1)).unwrap();
+        assert_eq!(
+            open.pager().before(newest.before.unwrap()),
+            Err(ReadError::Refused("conversation_cursor_stale".to_owned()))
+        );
+        assert_eq!(open.poll().unwrap(), Tail::Reset);
+    }
+
+    #[test]
+    fn a_call_past_its_tokens_says_it_changed_files_and_not_by_how_much() {
+        let lines = (0..CALL_TOKENS + 1)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let call = json!({
+            "sessionUpdate": "tool_call", "toolCallId": "e", "title": "Write a.txt", "kind": "edit", "status": "completed",
+            "locations": [{"path": "/secret/a.txt"}],
+            "content": [{"type": "diff", "path": "/secret/a.txt", "oldText": null, "newText": lines}],
+        });
+        let sent = redact_call(&call, false);
+        assert_eq!(sent["content"], json!([]));
+        assert_eq!(sent["_meta"]["hide"]["truncated"], true);
+        assert_eq!(sent["locations"][0]["path"], json!(token("/secret/a.txt")));
+        assert_eq!(
+            token("/secret/a.txt").len(),
+            24,
+            "a token's length says nothing of its word"
+        );
+    }
+
+    #[test]
+    fn a_letter_the_session_received_reaches_the_phone_as_a_letter_not_the_operators_words() {
+        let session = Session::new(&[]);
+        session.append(&[session.human(
+            "🦉 m110-mini-journey 답장: 실행 부분 앞에 확인을 넣었어요 · hide inbox",
+            1,
+        )]);
+        let (_, page) = session.open(Form::Thread);
+        let fields = fields_of_thread(&page);
+        let letter = &fields["updates"][0]["update"];
+        assert_eq!(letter["_meta"]["hide"]["origin"], "letter");
+        assert_eq!(letter["_meta"]["hide"]["from"], "m110-mini-journey");
     }
 }

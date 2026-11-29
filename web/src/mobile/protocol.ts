@@ -10,7 +10,8 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction } from "../snapshot";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, ThreadPart, ThreadSession } from "../snapshot";
+import type { AcpSessionUpdate } from "../desk";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionDelivery, MissionNodeBrief, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -58,6 +59,8 @@ export type PhoneAgent = {
   line: { text: string; mode: LineMode; tone: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef; subject?: AskSubject } | null;
   status_code: AgentStatusCode;
   demand: string;
+  /** The agent works and asks nothing: the value the desktop's conversation reads from the session's row; absent from a Mac that predates it. */
+  working?: boolean;
   /** Present while the agent's process is ended and its pane holds a bare shell: nothing may be sent to it, and the detail says so (`AgentSleepSnapshot`). */
   sleep?: AgentSleep;
   emphasized: boolean;
@@ -72,6 +75,11 @@ export type PhoneAgent = {
   /** The core opens its children until this phone chooses otherwise: a descendant waits for the operator. */
   children_open?: true;
 };
+
+/** Whether the agent works, as the desktop's conversation decides it; a Mac that predates the row's value says it by its status. */
+export function agentWorking(agent: Pick<PhoneAgent, "working" | "status_code">): boolean {
+  return agent.working ?? agent.status_code === "working";
+}
 
 /** What a parent's descendants are doing: asking the operator, working, finished. */
 export type Descendants = { asking: number; working: number; done: number };
@@ -334,9 +342,9 @@ export type LookHead = {
   taken_by?: string;
 };
 
-/** One message of an agent's conversation (hided/src/mobile/conversation.rs). */
+/** One message of an agent's conversation, as a computer that does not send the thread sends it (hided/src/mobile/conversation.rs). */
 export type ConversationMessage = {
-  /** The byte offset of its transcript record: unique and in order. */
+  /** Unique and in order: a record's place from a computer before the thread, the id of its first update since. */
   id: number;
   who: "you" | "agent" | "stopped";
   text: string;
@@ -347,6 +355,14 @@ export type ConversationMessage = {
   /** The files the agent recorded beside an operator's message by their paths, the last part of each; absent at none. */
   files?: string[];
 };
+
+/**
+ * One update of an agent's session thread as the computer sends it to a phone that asked for the thread (`open` with `thread`):
+ * the ACP update the desktop's conversation reads, with every tool call stripped to its kind, its state, when it ran, its
+ * question and opaque tokens of its input, places and changed lines, so the phone folds and counts the work with the
+ * desktop's rule (`conversationTurns`) while commands, paths, diffs and output stay on the computer. `id` is unique and in order.
+ */
+export type PhoneThreadUpdate = { id: number; update: AcpSessionUpdate };
 
 /** The agent kinds a phone may start (hided/src/mobile/start.rs KINDS). */
 export type StartKind = string;
@@ -428,6 +444,13 @@ export type ServerFrame =
       state: "ok" | "none";
       mode?: "reset" | "append" | "older";
       messages?: ConversationMessage[];
+      /** The thread's updates, from a computer that sends the thread to a phone that asked for it; absent from one before it, which sends `messages`. */
+      updates?: PhoneThreadUpdate[];
+      /** On an append, the first id of the updates the computer read again otherwise: those from it on are replaced by `updates`. */
+      drop_from?: number | null;
+      /** The Hide parts of those updates' calls, by tool call id, and where the sessions they name run, as the desktop's thread page carries them. */
+      parts?: Record<string, ThreadPart>;
+      sessions?: Record<string, ThreadSession>;
       /** The cursor for the page before the oldest message; null at the start. */
       before?: number | null;
       /** What the agent runs now, on a reset or an append from a computer that answers (its hello says `answer`); null while nothing does. */
@@ -463,7 +486,8 @@ export type ServerFrame =
 
 /** The only messages a phone sends after its first frame. */
 export type PhoneMessage =
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView }
+  /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }
@@ -829,28 +853,121 @@ export function boxDrawingRow(text: string): boolean {
   return /^[\s\u2500-\u257f]*[\u2500-\u257f][\s\u2500-\u257f]*$/.test(text);
 }
 
+/** The characters one message keeps, on the Mac (hided's `MESSAGE_CHARS`) and on the phone alike; past it the rest is cut. */
+export const MESSAGE_CHARS = 20_000;
+
 /** The most messages a detail holds; at it, no older page is asked for. */
 export const MAX_MESSAGES = 300;
+/**
+ * The most updates of the thread a detail holds, the calls and thoughts between its messages included: ten of the Mac's pages
+ * of at most 600 (hided/src/mobile/conversation.rs `PAGE_UPDATES`) would overrun it, so a session of calls alone stops at it
+ * too. At it, no older page is asked for, and an append drops the oldest.
+ */
+export const MAX_UPDATES = 3_000;
 
-export type Conversation = { messages: ConversationMessage[]; before: number | null };
+/**
+ * What a detail holds of a conversation: the messages a computer before the thread sent, or the thread's updates with their
+ * parts and sessions, and the cursor of the page before the oldest.
+ */
+export type Conversation = { messages: ConversationMessage[]; updates: PhoneThreadUpdate[]; parts: Record<string, ThreadPart>; sessions: Record<string, ThreadSession>; before: number | null };
+
+const isMessageUpdate = (item: PhoneThreadUpdate) => item.update.sessionUpdate === "user_message_chunk" || item.update.sessionUpdate === "agent_message_chunk";
+
+/** How many messages a conversation holds: each message, or each piece of words of the thread. */
+export function messageCount(conversation: Pick<Conversation, "messages" | "updates">): number {
+  return conversation.messages.length + conversation.updates.filter(isMessageUpdate).length;
+}
 
 /** What a detail holds after one conversation frame: a fresh page, appended messages, or an older page. */
 export function mergeConversation(
   current: Conversation | null,
-  frame: { mode?: "reset" | "append" | "older"; messages?: ConversationMessage[]; before?: number | null },
+  frame: { mode?: "reset" | "append" | "older"; messages?: ConversationMessage[]; updates?: PhoneThreadUpdate[]; drop_from?: number | null; parts?: Record<string, ThreadPart>; sessions?: Record<string, ThreadSession>; before?: number | null },
 ): Conversation {
-  const incoming = frame.messages ?? [];
-  if (!current || frame.mode === "reset" || !frame.mode) return { messages: incoming, before: frame.before ?? null };
+  const messages = frame.messages ?? [];
+  const updates = frame.updates ?? [];
+  const parts = frame.parts ?? {};
+  const sessions = frame.sessions ?? {};
+  if (!current || frame.mode === "reset" || !frame.mode) return { messages, updates, parts, sessions, before: frame.before ?? null };
   if (frame.mode === "older") {
-    const first = current.messages[0]?.id ?? Number.POSITIVE_INFINITY;
-    return { messages: [...incoming.filter((message) => message.id < first), ...current.messages], before: frame.before ?? null };
+    const merged: Conversation = {
+      messages: [...messages.filter((item) => item.id < (current.messages[0]?.id ?? Number.POSITIVE_INFINITY)), ...current.messages],
+      updates: [...updates.filter((item) => item.id < (current.updates[0]?.id ?? Number.POSITIVE_INFINITY)), ...current.updates],
+      // A later page's reading of a call, and of where a session runs, wins.
+      parts: { ...parts, ...current.parts },
+      sessions: { ...sessions, ...current.sessions },
+      before: frame.before ?? null,
+    };
+    // An older page past either cap keeps its newest part, and no page before it is asked for.
+    return withinCaps(merged, true);
   }
-  const last = current.messages.at(-1)?.id ?? -1;
-  const messages = [...current.messages, ...incoming.filter((message) => message.id > last)];
-  if (messages.length <= MAX_MESSAGES) return { messages, before: current.before };
-  // Past the cap the oldest go, and the page before the new oldest is still there to read.
-  const kept = messages.slice(-MAX_MESSAGES);
-  return { messages: kept, before: kept[0]?.id ?? null };
+  // The computer read its live page again and part of it came out otherwise: what it sent from there on goes first.
+  const dropFrom = frame.drop_from;
+  const held = typeof dropFrom === "number" ? current.updates.filter((item) => item.id < dropFrom) : current.updates;
+  const next: Conversation = {
+    messages: [...current.messages, ...messages.filter((item) => item.id > (current.messages.at(-1)?.id ?? -1))],
+    updates: [...held, ...updates.filter((item) => item.id > (held.at(-1)?.id ?? -1))],
+    parts: { ...current.parts, ...parts },
+    sessions: { ...current.sessions, ...sessions },
+    before: current.before,
+  };
+  // Updates the live page replaced take the parts and places only they named with them.
+  return withinCaps(held.length < current.updates.length ? { ...next, ...namedBy(next.updates, next) } : next, false);
+}
+
+/**
+ * A conversation within `MAX_MESSAGES` and `MAX_UPDATES`: past either the oldest go, with the parts and sessions only they
+ * named. After an append the page before the new oldest is still there to read; after an older page (`older`) none is.
+ */
+function withinCaps(next: Conversation, older: boolean): Conversation {
+  let over = messageCount(next) - MAX_MESSAGES;
+  if (over <= 0 && next.updates.length <= MAX_UPDATES) return next;
+  const keptMessages = next.messages.slice(Math.max(0, Math.min(over, next.messages.length)));
+  over -= next.messages.length - keptMessages.length;
+  let cut = Math.max(0, next.updates.length - MAX_UPDATES);
+  for (let at = 0; at < cut; at += 1) if (isMessageUpdate(next.updates[at]!)) over -= 1;
+  while (over > 0 && cut < next.updates.length) {
+    if (isMessageUpdate(next.updates[cut]!)) over -= 1;
+    cut += 1;
+  }
+  const keptUpdates = next.updates.slice(cut);
+  return { ...namedBy(keptUpdates, next), messages: keptMessages, updates: keptUpdates, before: older ? null : (keptMessages[0]?.id ?? keptUpdates[0]?.id ?? null) };
+}
+
+/** The parts the kept updates' calls made and the sessions those parts and the updates' letters name, and no others. */
+function namedBy(updates: readonly PhoneThreadUpdate[], held: Conversation): Pick<Conversation, "parts" | "sessions"> {
+  const parts: Record<string, ThreadPart> = {};
+  const names = new Set<string>();
+  for (const { update } of updates) {
+    const from = (update as { _meta?: { hide?: { from?: unknown } } })._meta?.hide?.from;
+    if (typeof from === "string") names.add(from);
+    const id = (update as { toolCallId?: unknown }).toolCallId;
+    const part = typeof id === "string" ? held.parts[id] : undefined;
+    if (!part || typeof id !== "string") continue;
+    parts[id] = part;
+    const name = part.kind === "letter" ? part.to : part.kind === "spawn" ? part.name : null;
+    if (name) names.add(name);
+  }
+  const sessions = Object.fromEntries(Object.entries(held.sessions).filter(([name]) => names.has(name)));
+  return { parts, sessions };
+}
+
+/**
+ * A computer before the thread sends words alone: its messages as the thread's updates, so the phone draws them with the same
+ * rule and parts, an interruption as one, an operator's images and named files as their pieces.
+ */
+export function messageUpdates(messages: readonly ConversationMessage[]): PhoneThreadUpdate[] {
+  return messages.flatMap((message): PhoneThreadUpdate[] => {
+    const meta = { hide: { at_ms: message.at_ms, ...(message.who === "stopped" ? { origin: "interrupted" as const } : {}) } };
+    const text = message.truncated ? `${message.text}…` : message.text;
+    const kind = message.who === "agent" ? "agent_message_chunk" : "user_message_chunk";
+    const messageId = `m${message.id}`;
+    const pieces: AcpSessionUpdate[] = [{ sessionUpdate: kind, content: { type: "text", text }, messageId, _meta: meta }];
+    if (message.who === "you") {
+      for (let image = 0; image < (message.images ?? 0); image += 1) pieces.push({ sessionUpdate: kind, content: { type: "image", mimeType: "image/*", data: "" }, messageId, _meta: meta });
+      for (const name of message.files ?? []) pieces.push({ sessionUpdate: kind, content: { type: "resource_link", name, uri: "" }, messageId, _meta: meta });
+    }
+    return pieces.map((update, at) => ({ id: message.id + at / 64, update }));
+  });
 }
 
 /** A message's time: the hour and minute today, with the day before today. */

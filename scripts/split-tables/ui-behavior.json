@@ -1,0 +1,407 @@
+{
+  "source": "docs/UI_BEHAVIOR.md",
+  "folder": "docs/ui-behavior",
+  "pieces": [
+    {
+      "name": "workspace",
+      "title": "Web workspace, notices and the right lane",
+      "code": [
+        "web/src/WorkspaceScreen.tsx",
+        "web/src/workspace.ts",
+        "web/src/TitleRow.tsx",
+        "web/src/Overlays.tsx",
+        "web/src/RenderBoundary.tsx",
+        "web/src/LaneDivider.tsx",
+        "web/src/laneCalls.ts",
+        "desktop/src/main/windowChrome.ts"
+      ],
+      "sections": [
+        "Web Workspace"
+      ]
+    },
+    {
+      "name": "areas",
+      "title": "Agent areas, focus mode and the pane floor",
+      "code": [
+        "hide-core/src/agent_groups.rs",
+        "web/src/TabBar.tsx",
+        "web/src/PaneGrid.tsx",
+        "web/src/PairLayer.tsx",
+        "web/src/pairView.ts",
+        "hide-core/src/runtime/pair_view.rs",
+        "hide-core/src/runtime/pane_floor.rs",
+        "hided/src/pane_sizes.rs"
+      ],
+      "sections": [
+        "Agent areas",
+        "Focus mode",
+        "Narrow windows",
+        "The pane floor",
+        "Library masters"
+      ]
+    },
+    {
+      "name": "views",
+      "title": "Views: areas, tabs, opening and comments",
+      "code": [
+        "web/src/ViewAreas.tsx",
+        "hide-core/src/workspace_views.rs",
+        "hide-core/src/view_layout.rs",
+        "web/src/ViewComments.tsx",
+        "web/src/viewFeedback.ts",
+        "web/src/editor/comments.ts"
+      ],
+      "sections": [
+        "View areas",
+        "Views per Agent tab",
+        "Opening, preview, and Open to the side",
+        "Dragging a view",
+        "The View tab menu",
+        "View states",
+        "Browser displays",
+        "View openers and comments"
+      ]
+    },
+    {
+      "name": "agent-panes",
+      "title": "Agent pane headers and the Agents explorer",
+      "code": [
+        "web/src/PaneView.tsx",
+        "web/src/PaneHeaderBand.tsx",
+        "web/src/sidebar.tsx",
+        "web/src/components/agent-tree.tsx",
+        "web/src/components/letter-mark.tsx"
+      ],
+      "sections": [
+        "Agent panes and the Agents explorer"
+      ]
+    },
+    {
+      "name": "agent-rows",
+      "title": "Agent rows: Hide AI work, bots, subagents, closing and lineage",
+      "code": [
+        "web/src/AgentMark.tsx",
+        "web/src/AgentRowMark.tsx",
+        "web/src/agentRow.ts",
+        "web/src/bots.ts",
+        "web/src/components/bot-mark.tsx",
+        "web/src/drawnDisplay.ts",
+        "web/src/components/subagent-row.tsx",
+        "web/src/close.ts",
+        "hide-core/src/runtime/tree_close.rs",
+        "web/src/PaneRelations.tsx",
+        "web/src/lineage.ts"
+      ],
+      "sections": [
+        "Work Hide AI does for a home",
+        "Work an external tool keeps",
+        "Agent logo view mode",
+        "Pane turn row mode",
+        "Subagents",
+        "Closing an agent that spawned others",
+        "Pane header lineage and ownership"
+      ]
+    },
+    {
+      "name": "terminal",
+      "title": "Terminal lines, links and image attachments",
+      "code": [
+        "web/src/terminals.ts",
+        "web/src/terminalBellLines.ts",
+        "web/src/terminalLinks.ts",
+        "web/src/terminalLinkProvider.ts",
+        "web/src/attachments.ts",
+        "hide-core/src/runtime/attachments.rs",
+        "hide-host/src/attachments.rs"
+      ],
+      "sections": [
+        "The doorbell's lines in a terminal",
+        "Terminal links",
+        "Terminal image attachment boundary"
+      ]
+    },
+    {
+      "name": "desk",
+      "title": "Desk and the Hide AI tool",
+      "code": [
+        "web/src/DeskScreen.tsx",
+        "web/src/desk.ts",
+        "web/src/deskRoom.ts",
+        "web/src/components/desk/",
+        "hide-core/src/runtime/desk/",
+        "hide-desk/"
+      ],
+      "sections": [
+        "Desk",
+        "Hide AI: the Hide AI tool"
+      ]
+    },
+    {
+      "name": "session-thread",
+      "title": "The session thread and its waiting line",
+      "code": [
+        "web/src/sessionThread.ts",
+        "web/src/threadView.ts",
+        "web/src/threadRows.ts",
+        "web/src/sessionInput.ts",
+        "hide-core/src/runtime/session_thread.rs",
+        "hide-session/src/thread/"
+      ],
+      "sections": [
+        "Session thread"
+      ]
+    },
+    {
+      "name": "missions",
+      "title": "Mission screen and card tab",
+      "code": [
+        "web/src/MissionScreen.tsx",
+        "web/src/missions.ts",
+        "web/src/missionLine.ts",
+        "web/src/missionList.ts",
+        "web/src/components/mission-hold.tsx",
+        "web/src/CardBody.tsx"
+      ],
+      "sections": [
+        "The mission screen"
+      ]
+    },
+    {
+      "name": "automations",
+      "title": "Automation screen",
+      "code": [
+        "web/src/AutomationScreen.tsx",
+        "web/src/AutomationForm.tsx",
+        "web/src/automationDraft.ts",
+        "web/src/automationWords.ts",
+        "hide-core/src/runtime/automations.rs"
+      ],
+      "sections": [
+        "The automation screen"
+      ]
+    },
+    {
+      "name": "overview",
+      "title": "Overview, tasks, the PR list and code hosts",
+      "code": [
+        "web/src/Overview.tsx",
+        "web/src/overviewTasks.ts",
+        "web/src/OverviewGraph.tsx",
+        "web/src/overviewGraphModel.ts",
+        "web/src/BacklogTab.tsx",
+        "web/src/overviewBacklog.ts",
+        "hide-core/src/tasks.rs",
+        "web/src/taskList.ts",
+        "web/src/codeHost.ts"
+      ],
+      "sections": [
+        "Overview",
+        "Tasks, card tabs and the PR list",
+        "Code hosts"
+      ]
+    },
+    {
+      "name": "files",
+      "title": "Explorer, editor preview and file documents",
+      "code": [
+        "web/src/explorer.ts",
+        "web/src/ExplorerTree.tsx",
+        "hide-core/src/changes.rs",
+        "hide-core/src/runtime/editor.rs",
+        "web/src/Editor.tsx",
+        "web/src/viewers/FileViewer.tsx",
+        "web/src/editor/markdownLive.ts"
+      ],
+      "sections": [
+        "Explorer file management",
+        "Editor preview tab",
+        "File document toolbar and Markdown"
+      ]
+    },
+    {
+      "name": "sidebar",
+      "title": "Sidebar: rows, hierarchy, pinning and ordering",
+      "code": [
+        "web/src/sidebar.tsx",
+        "web/src/sidebarTree.ts",
+        "web/src/sidebarFocus.ts",
+        "hide-core/src/sidebar.rs",
+        "hide-core/src/project_context.rs",
+        "web/src/components/pr-mark.tsx"
+      ],
+      "sections": [
+        "Projects and checkout context"
+      ]
+    },
+    {
+      "name": "projects",
+      "title": "Projects: the Project tool, adding, opening, settings and disk",
+      "code": [
+        "web/src/ProjectTool.tsx",
+        "web/src/ProjectDetail.tsx",
+        "web/src/AddProjectDialog.tsx",
+        "web/src/addProject.ts",
+        "web/src/ProjectSettingsSheet.tsx",
+        "web/src/projectSettings.ts",
+        "web/src/DiskCleanupSheet.tsx",
+        "hide-core/src/disk.rs",
+        "hide-core/src/runtime/project_open.rs",
+        "hide-core/src/runtime/home_retire.rs"
+      ],
+      "sections": [
+        "The Project tool",
+        "Disk allocation and cleanup",
+        "Adding a project",
+        "Opening a folder from a terminal",
+        "Removing a project's registration",
+        "Retired Home",
+        "Project settings"
+      ]
+    },
+    {
+      "name": "first-run",
+      "title": "First run, help menu, What's new and Herdr import",
+      "code": [
+        "web/src/FirstRunWizard.tsx",
+        "web/src/firstRun.ts",
+        "hide-core/src/runtime/first_run.rs",
+        "web/src/components/help-menu.tsx",
+        "web/src/components/whats-new.tsx",
+        "web/src/whatsNew.ts",
+        "web/src/releases.json",
+        "web/src/HerdrImport.tsx",
+        "hide-core/src/runtime/herdr_import.rs"
+      ],
+      "sections": [
+        "First run",
+        "Factory",
+        "Help menu",
+        "What's new and Update history",
+        "Importing a Herdr session into Hide"
+      ]
+    },
+    {
+      "name": "practice",
+      "title": "The practice window and its chapters",
+      "code": [
+        "web/src/practice/",
+        "desktop/src/main/practice.ts",
+        "web/src/i18n/resources/practice.ts",
+        "web/src/i18n/resources/practice/"
+      ],
+      "sections": [
+        "Practice window"
+      ]
+    },
+    {
+      "name": "navigation",
+      "title": "Navigation, search, keyboard shortcuts and overlays",
+      "code": [
+        "web/src/recent.ts",
+        "web/src/areaCycle.ts",
+        "web/src/keyboard.ts",
+        "web/src/SearchPalette.tsx",
+        "web/src/search.ts",
+        "web/src/Palette.tsx",
+        "web/src/shortcuts.ts",
+        "web/src/shortcutLabels.ts",
+        "desktop/src/main/menu.ts",
+        "web/src/components/ui/context-menu.tsx"
+      ],
+      "sections": [
+        "Recent navigation",
+        "Search keyboard navigation",
+        "Keyboard shortcuts per system",
+        "Keycaps, tooltips, and icon buttons",
+        "Sheets, overlays, and abnormal states"
+      ]
+    },
+    {
+      "name": "devices",
+      "title": "Device rail, other machines and the phone companion",
+      "code": [
+        "web/src/components/device-rail.tsx",
+        "web/src/devices.ts",
+        "web/src/RemoteStage.tsx",
+        "web/src/screenMachine.ts",
+        "web/src/guestWork.ts",
+        "web/src/GuestWorkRows.tsx",
+        "web/src/settings/PhoneRows.tsx",
+        "web/src/settings/ExternalToolsTab.tsx",
+        "web/src/mobile/HostList.tsx",
+        "web/src/mobile/demoSocket.ts"
+      ],
+      "sections": [
+        "Device rail",
+        "Another machine's work on this computer",
+        "Mobile companion",
+        "Phone demo mode"
+      ]
+    },
+    {
+      "name": "phone-app",
+      "title": "Phone app screens",
+      "code": [
+        "web/src/mobile/",
+        "mobile/"
+      ],
+      "sections": [
+        "The phone app"
+      ],
+      "over_cap": true
+    },
+    {
+      "name": "start-usage",
+      "title": "Start panel and Usage",
+      "code": [
+        "web/src/StartPanel.tsx",
+        "web/src/startTargets.ts",
+        "web/src/startDraft.ts",
+        "web/src/agentPicker.ts",
+        "web/src/components/agent-picker.tsx",
+        "web/src/components/usage.tsx",
+        "web/src/UsageOverview.tsx",
+        "web/src/usageHistory.ts"
+      ],
+      "sections": [
+        "Start panel",
+        "Usage"
+      ]
+    },
+    {
+      "name": "settings",
+      "title": "Settings: general, notifications, skills, missions and Hide AI",
+      "code": [
+        "web/src/settings.ts",
+        "web/src/settings/MachineKit.tsx",
+        "web/src/settings/GeneralTab.tsx",
+        "web/src/settings/NotificationsTab.tsx",
+        "web/src/settings/AboutTab.tsx",
+        "web/src/settings/SkillsTab.tsx",
+        "web/src/settings/HideAiTab.tsx"
+      ],
+      "sections": [
+        "Settings: each machine's install kit",
+        "Models by purpose",
+        "Skills & MCP",
+        "Mission",
+        "Hide AI"
+      ]
+    },
+    {
+      "name": "settings-language-devices-agents",
+      "title": "Settings: Language, Devices and Agents",
+      "code": [
+        "web/src/settings/GeneralTab.tsx",
+        "web/src/settings/DevicesTab.tsx",
+        "web/src/settings/AgentsTab.tsx",
+        "web/src/pairing.ts",
+        "hided/src/pairing_ssh.rs"
+      ],
+      "sections": [
+        "Language"
+      ],
+      "over_cap": true
+    }
+  ]
+}

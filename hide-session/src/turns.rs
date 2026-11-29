@@ -208,6 +208,14 @@ pub enum ToolTurnMark {
     Answered {
         call: String,
     },
+    /// The agent wrote a later step of its session, in a format whose
+    /// question call holds the agent until it is answered or skipped and
+    /// whose results name no call (agy's `ask_question`): every question
+    /// still open was answered, and so was any an earlier record the tracker
+    /// could not read or keep may have held, so the turn is known again.
+    /// Only a record the reader certified as one of the agent's steps gives
+    /// it (`antigravity::step_index`).
+    WentOn,
     /// The operator's reply to question number `question` of an async call.
     Replied {
         call: String,
@@ -333,8 +341,8 @@ pub struct TurnTracker {
     /// turn start or person's message: what the turn waits for is not known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     question_capacity: bool,
-    /// An unreadable record was folded since the last turn start or
-    /// person's message.
+    /// An unreadable record was folded since the last turn start, person's
+    /// message or later step of a serial format ([`ToolTurnMark::WentOn`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unreadable: bool,
     /// A plan the session's current state says awaits approval, set anew
@@ -784,6 +792,18 @@ impl TurnTracker {
                                 .questions
                                 .iter_mut()
                                 .find(|known| known.call == *call && known.unreplied.is_none())
+                            {
+                                question.answered = true;
+                                question.content = None;
+                            }
+                        }
+                        ToolTurnMark::WentOn => {
+                            self.unreadable = false;
+                            self.question_capacity = false;
+                            for question in self
+                                .questions
+                                .iter_mut()
+                                .filter(|known| known.unreplied.is_none())
                             {
                                 question.answered = true;
                                 question.content = None;

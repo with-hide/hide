@@ -16,7 +16,7 @@ use hide_agent_adapter::HookDialect;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
-use super::build::{Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
 use super::{THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor, ThreadPage, ThreadRead};
 use crate::opencode::{Owner, Schema, prove, sql_refusal, with_read};
 use crate::{ReadRefusal, SessionReadScope};
@@ -44,16 +44,8 @@ pub(super) fn read(
     scope: &SessionReadScope,
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
-    let incarnation = format!("opencode:{}", scope.id);
-    let stale = match read {
-        ThreadRead::Newest => false,
-        ThreadRead::Before(cursor) | ThreadRead::From(cursor) => cursor.incarnation != incarnation,
-    };
-    if stale {
-        return Err(ReadRefusal::from("thread_cursor_stale"));
-    }
     with_read(accounts, |connection, schema| {
-        prove(
+        let proven = prove(
             connection,
             schema,
             &scope.id,
@@ -61,6 +53,17 @@ pub(super) fn read(
                 cwd: Some(&scope.cwd),
             },
         )?;
+        let cursor = |position| -> Result<ThreadCursor, ReadRefusal> {
+            Ok(ThreadCursor {
+                position,
+                incarnation: incarnation(connection, schema, &scope.id, proven.created, position)?,
+            })
+        };
+        if let ThreadRead::Before(given) | ThreadRead::From(given) = read
+            && cursor(given.position)? != *given
+        {
+            return Err(ReadRefusal::from("thread_cursor_stale"));
+        }
         let (start, messages, more) = match read {
             ThreadRead::Newest => {
                 let (start, messages) = page(connection, schema, &scope.id, None)?;
@@ -87,11 +90,7 @@ pub(super) fn read(
         if thread.nothing_readable() {
             return Err(ReadRefusal::from("thread_records_unreadable"));
         }
-        let cursor = |position| ThreadCursor {
-            position,
-            incarnation: incarnation.clone(),
-        };
-        Ok(super::page_of(thread, cursor(start), cursor(end), more))
+        Ok(super::page_of(thread, cursor(start)?, cursor(end)?, more))
     })?
 }
 
@@ -154,6 +153,28 @@ fn page(
         message.parts = parts(connection, schema, &message.id)?;
     }
     Ok((start, messages))
+}
+
+/// Which session and which past a position belongs to: the session, when it
+/// was created, and the message just before the position. A session replaced
+/// under the same id, or rewound past the position (an OpenCode revert drops
+/// the newest messages and writes new ones in their place), gives another, so
+/// a cursor taken before is refused rather than read from a stranger's index.
+fn incarnation(
+    connection: &Connection,
+    schema: Schema,
+    session: &str,
+    created: u64,
+    position: u64,
+) -> Result<String, ReadRefusal> {
+    let before = match position.checked_sub(1) {
+        None => String::new(),
+        Some(index) => rows(connection, schema, session, index, position)?
+            .pop()
+            .map(|message| message.id)
+            .ok_or(ReadRefusal::from("thread_cursor_stale"))?,
+    };
+    Ok(format!("opencode:{session}:{created}:{before}"))
 }
 
 /// How many messages the session holds.
@@ -475,6 +496,19 @@ fn tool(piece: &Value, thread: &mut Thread) {
                 .filter_map(file)
                 .collect(),
             diffs: Vec::new(),
+            // A `question` call keeps the operator's picks by question.
+            answers: state["metadata"]["answers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(at, answer)| {
+                    Some((
+                        AnswerKey::Index(at),
+                        crate::turns::native::answer_text(answer)?,
+                    ))
+                })
+                .collect(),
         },
     );
     thread.at(message_at);

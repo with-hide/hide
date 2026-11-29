@@ -45,6 +45,8 @@ pub(super) struct DeltaState {
     last_desk_jobs: Option<Arc<crate::model::DeskJobsSnapshot>>,
     desk_mentions_revision: u64,
     last_desk_mentions: Option<Arc<crate::model::DeskMentionsSnapshot>>,
+    session_cards_revision: u64,
+    last_session_cards: Option<Arc<crate::model::SessionCardsSnapshot>>,
     desk_commands_revision: u64,
     last_desk_commands: Option<Arc<crate::model::DeskCommandsSnapshot>>,
     access_revision: u64,
@@ -222,6 +224,10 @@ impl Runtime {
             // Desk's cards read the rows, which ride `rest`: they are
             // followed only when it moved.
             self.refresh_desk_jobs();
+            self.refresh_thread_cards(true);
+        } else {
+            // A conversation's cards also follow its pages.
+            self.refresh_thread_cards(false);
         }
         if self.delta.last_editor.as_deref() != Some(&self.snapshot.editor) {
             self.delta.revision += 1;
@@ -297,6 +303,17 @@ impl Runtime {
             self.delta.revision += 1;
             self.delta.desk_jobs_revision = self.delta.revision;
             self.delta.last_desk_jobs = Some(Arc::clone(jobs));
+        }
+        if let Some(cards) = &self.snapshot.session_cards
+            && self
+                .delta
+                .last_session_cards
+                .as_ref()
+                .is_none_or(|last| !Arc::ptr_eq(last, cards))
+        {
+            self.delta.revision += 1;
+            self.delta.session_cards_revision = self.delta.revision;
+            self.delta.last_session_cards = Some(Arc::clone(cards));
         }
         if let Some(mentions) = &self.snapshot.desk_mentions
             && self
@@ -488,6 +505,12 @@ impl Runtime {
                 .last_desk_mentions
                 .as_ref()
                 .filter(|_| self.delta.desk_mentions_revision > have_revision)
+                .map(Arc::clone),
+            session_cards: self
+                .delta
+                .last_session_cards
+                .as_ref()
+                .filter(|_| self.delta.session_cards_revision > have_revision)
                 .map(Arc::clone),
             desk_commands: self
                 .delta

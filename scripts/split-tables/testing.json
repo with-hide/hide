@@ -1,0 +1,159 @@
+{
+  "source": "docs/TESTING.md",
+  "folder": "docs/testing",
+  "pieces": [
+    {
+      "name": "strategy",
+      "title": "Choosing a test, waiting and ordering, reviewing a test",
+      "code": [
+        "contracts/",
+        "hide-core/src/runtime/tests/",
+        "hided/tests/it/",
+        "hide-platform/tests/it/",
+        "web/e2e/wait.ts",
+        "scripts/check-timed-waits.py",
+        "scripts/timed-waits-baseline.json"
+      ],
+      "sections": [
+        "Choose what to test and where",
+        "Wait for state, not time",
+        "The test decides the order",
+        "Reviewing a pull request that adds or changes a test"
+      ]
+    },
+    {
+      "name": "fixtures",
+      "title": "Fixtures for tests",
+      "code": [
+        "web/e2e/platform-fixture.ts",
+        "web/e2e/engine-fixture.ts",
+        "web/e2e/hided-fixture.ts",
+        "web/e2e/global-setup.ts",
+        "web/e2e/shims/",
+        "desktop/e2e/fixture.ts",
+        "desktop/e2e/native-teardown.ts"
+      ],
+      "sections": [
+        "Writing a fixture"
+      ]
+    },
+    {
+      "name": "playwright-e2e",
+      "title": "Playwright e2e tests",
+      "code": [
+        "web/e2e/",
+        "web/playwright.config.ts",
+        "web/e2e/daemon-actions.ts",
+        "web/e2e/hided-control.mjs",
+        "desktop/e2e/",
+        "desktop/playwright.config.ts"
+      ],
+      "sections": [
+        "Writing a Playwright e2e test"
+      ]
+    },
+    {
+      "name": "rust-tests",
+      "title": "Rust tests",
+      "code": [
+        ".config/nextest.toml",
+        "hide-platform/tests/it/",
+        "hide-session/tests/it/",
+        "hide-ai/src/router.rs",
+        "scripts/release-gate.sh",
+        "scripts/release_state/",
+        "scripts/check-agent-screen-rules.py"
+      ],
+      "sections": [
+        "Writing a Rust test"
+      ]
+    },
+    {
+      "name": "relay-protocol",
+      "title": "Mobile relay protocol gate",
+      "code": [
+        "hide-relay-protocol/",
+        "hide-relay/",
+        "scripts/check-relay-protocol.sh"
+      ],
+      "sections": [
+        "Mobile relay protocol"
+      ]
+    },
+    {
+      "name": "lanes",
+      "title": "Pull request lanes and the checks behind them",
+      "code": [
+        "scripts/ci-plan.py",
+        "scripts/tests/test_ci_plan.py",
+        ".github/workflows/",
+        "hide-host/src/gh.rs",
+        "hide-host/src/glab.rs",
+        "hide-ai/tests/it/omp_sdk.rs",
+        "site/"
+      ],
+      "sections": [
+        "Which lanes a pull request runs",
+        "How many jobs a run starts",
+        "The user docs",
+        "OMP SDK boundary",
+        "The oldest gh Hide supports",
+        "The oldest glab Hide supports",
+        "No real login on CI"
+      ]
+    },
+    {
+      "name": "runners-and-shards",
+      "title": "Runners by system and the shards of each lane",
+      "code": [
+        "scripts/ci-plan.py",
+        ".github/workflows/rust.yml",
+        "scripts/prepare-ignored-tests.sh",
+        "scripts/tests/test_e2e_shard.py",
+        "desktop/playwright.config.ts",
+        "hided/tests/it/wsl_device.rs",
+        "hide-vt/build.rs"
+      ],
+      "sections": [
+        "Where the macOS runners went",
+        "Where the Windows runners went",
+        "WSL device lane",
+        "The Rust lane's shards",
+        "Balancing the e2e shards"
+      ]
+    },
+    {
+      "name": "holder-lanes",
+      "title": "The pane holder and holder restart lanes",
+      "code": [
+        "hide-holder/tests/it/",
+        "hide-holder/tests/xterm/",
+        ".github/workflows/holder-restart.yml",
+        "scripts/holder-restart-check.py",
+        "scripts/fetch-conpty.py",
+        "scripts/install-agent-clis.py"
+      ],
+      "sections": [
+        "The pane holder",
+        "The holder restart lane"
+      ]
+    },
+    {
+      "name": "flaky",
+      "title": "Flaky tests, the repeat lane and nightly failures",
+      "code": [
+        "scripts/ci-flaky-report.py",
+        "scripts/ci-repeat.py",
+        "scripts/check-stress-report.py",
+        "scripts/agent-canary-record.py",
+        ".config/nextest.toml",
+        "web/playwright.config.ts",
+        "web/e2e/windows-sockets-reporter.ts",
+        "web/e2e/unit-failure-reporter.ts"
+      ],
+      "sections": [
+        "Flaky tests"
+      ]
+    }
+  ]
+}

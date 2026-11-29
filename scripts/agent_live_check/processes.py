@@ -43,6 +43,10 @@ MAX_FAILURE_REASON = 512
 MAX_COMMANDS = 4096
 MAX_OWNER_FAMILIES = 4096
 COMMAND_SECONDS = 15
+# A command that writes a working tree (the measured repository's clone and checkout) spends
+# time on the tree's size and the disk's load, not on the command's own work, and its bound
+# is its own: 4779 files took 1.5 s on an idle Mac mini and past 15 s right after a build.
+TREE_WRITE_SECONDS = 120
 RUN_SECONDS = 30 * 60
 # The room a teardown has past the run's deadline or a cancellation, each command at its own cap.
 TEARDOWN_SECONDS = 60
@@ -456,11 +460,13 @@ class OwnedProcesses:
         if over.is_set():
             raise ProcessError("command_output_over_budget")
 
-    def run(self, argv, *, env, cwd=None, seconds=COMMAND_SECONDS, check=True, deadline=None,
-            stdin=subprocess.DEVNULL):
-        if seconds > COMMAND_SECONDS:
-            # A command never runs past the cap; a longer wait is not shortened behind the caller's back.
-            raise ValueError(f"a command runs at most {COMMAND_SECONDS} s, not {seconds} s")
+    def run(self, argv, *, env, cwd=None, seconds=None, check=True, deadline=None,
+            stdin=subprocess.DEVNULL, tree_write=False):
+        cap = TREE_WRITE_SECONDS if tree_write else COMMAND_SECONDS
+        seconds = cap if seconds is None else seconds
+        if seconds > cap:
+            # A command never runs past its cap; a longer wait is not shortened behind the caller's back.
+            raise ValueError(f"a command runs at most {cap} s, not {seconds} s")
         end = min(self.deadline, time.monotonic() + seconds,
                   self.deadline if deadline is None else deadline)
         child = self.spawn(argv, env=env, cwd=cwd, deadline=end, stdin=stdin)

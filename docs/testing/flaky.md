@@ -1,0 +1,205 @@
+# Flaky tests, the repeat lane and nightly failures
+
+- Code: `scripts/ci-flaky-report.py`, `scripts/ci-repeat.py`, `scripts/check-stress-report.py`, `scripts/agent-canary-record.py`, `.config/nextest.toml`, `web/playwright.config.ts`, `web/e2e/windows-sockets-reporter.ts`, `web/e2e/unit-failure-reporter.ts`
+- Index: [TESTING.md](../TESTING.md)
+
+## Flaky tests
+
+A test is flaky when it both fails and passes on the same SHA.
+A failure on a different SHA is not evidence of flakiness by itself, and the same title can carry two different failures.
+
+A flaky test never blocks a pull request's required gate or a merge, and it does not stay: it is isolated as an issue rather than moved out of its lane, and its cause is removed by that issue's deadline.
+CI retries a failed test once, for classification and for the report, and for nothing else.
+The repeat lane, which retries nothing, leaves out a known flaky test that a pull request reached only through another file, and repeats one whose own file it changes ([The repeat lane](#the-repeat-lane)).
+
+Every issue CI files lives in with-hide/hide beside the user bug reports, so a contributor can open each one a test or a comment names: the flaky `quarantine` issues, the `nightly-failure` issues, and the `agent-canary` record and its failures.
+The labels tell them apart from user reports, and an issue a person files about the code itself takes the Development issue form and its `development` label.
+`ISSUE_REPOSITORY` in `scripts/ci-flaky-report.py` and `scripts/agent-canary-record.py` names that repository.
+Each job that files these issues mints a token from the development issues GitHub App (its Client ID in `vars.HIDE_ISSUES_APP_CLIENT_ID`, and `secrets.HIDE_ISSUES_APP_KEY` in both the Actions and the Dependabot secret stores) with `actions/create-github-app-token`, and that token reads the run and writes the issue; the issues it files come from `with-hide-dev-issues[bot]`, which the contribution gate does not check.
+A reusable workflow receives the key from each caller by name.
+A lane whose run has no key, such as a fork's, files nothing and still passes.
+A job that only reads them, such as the repeat lane's count of the open `quarantine` issues, uses the run's own token with `issues: read` (`pr.yml`'s `repeat` job and the nightly's call of `pr.yml` grant it), which needs no key and works in a fork's pull request too.
+
+- Playwright runs with `retries: 1` when `CI` is set (`web/playwright.config.ts`, `desktop/playwright.config.ts`), and the Rust workspace runs under `cargo nextest` with the `ci` profile's `retries = 1` (`.config/nextest.toml`, `scripts/verify-cargo.sh nextest`).
+  Neither retries locally: a flaky test fails where it is written.
+- A test that fails and passes its retry is flaky: the lane passes, the log marks it, and `scripts/ci-flaky-report.py` reads the tool's own report (Playwright's JSON, nextest's JUnit) and files it as an issue labelled `quarantine`, or comments on the open issue that already tracks it.
+  An issue CI filed names its test whole in its `- Test:` line and tracks only that file and exact name, so a renamed test or a sibling that starts the same way opens an issue of its own; only a hand-written issue, which quotes a title cut short, matches by the file and the first 20 characters of the name.
+  Issue and comment lookup read every page, using the nightly report's existing bound of ten pages of 100 entries; an incomplete listing or a GitHub error stops filing and leaves the warning and unfiled-test summary below, rather than creating an issue or comment from a partial search.
+  The issue names the first run, the change and the system, and carries a deadline seven days out.
+  The report step also sets its `flaky` output, and a lane that keeps its e2e logs for a failure keeps them for a flaky run too, because the first attempt's daemon, holder and input logs are the evidence its issue needs.
+  The reusable web and desktop lanes suffix their log and screenshot artifact names with the workflow attempt, so a rerun preserves the first failure instead of replacing it or colliding with its upload.
+  On Windows CI the web suite also logs, for each failed attempt and at that moment, what holds TCP connections (count by state and by process name, the dynamic port range, and the kernel's nonpaged pool beside the available memory, `[windows sockets]` lines from `web/e2e/windows-sockets-reporter.ts`), because a Chromium `ERR_NO_BUFFER_SPACE` on a loopback connect left nothing saying who held the sockets, and then, with sixty-odd connections against a range of thousands, nothing saying whether the kernel's buffer memory ran short (with-hide/hide-private#296, #323); a passing attempt runs nothing.
+  Before querying sockets, the same reporter prints `[windows processes]` lines with the existing `windowsBusiestProcesses` helper: cumulative CPU seconds and resident memory for the eight processes with the most CPU time, plus available memory.
+  This captures runner-wide slowdowns without increasing a test deadline; cumulative CPU is context, not proof of which process was busy during the failure.
+  When a web unit test fails, `web/e2e/unit-failure-reporter.ts` prints `[unit failure]` lines from vitest's own process at that moment: the test's duration, the machine's processor count, load and free memory and, on Windows, the processes that have used the most processor time, because a test that ran in half a second on every other Windows run timed out at 5 s together with the files beside it and left nothing saying what else held the machine (with-hide/hide-private#354); it measures nothing before a failure, so a passing run costs and prints nothing.
+  A wait that gives up on a race between the engine and the page (the agent tab count in `checkout-owner.spec.ts` and `tab-strip-fit.spec.ts`, the dropped file's paste in `s3.spec.ts`) records both sides at that moment through `dumpOnFailure` in `web/e2e/failure-dump.ts`: a `[failure dump]` line in the log and an attachment in the attempt's `test-results` folder. It rethrows the wait's own error unchanged, so it explains a flake and never absorbs one.
+  The way into a Workspace every web spec takes (`enterWorkspace` in `web/e2e/wire.ts`) records the page's side the same way when the shell or the Project's row never draws: whether the app mounted, which screen it shows, the projects the sidebar lists, each request with the status it got and, for a page that counts its events (`countSent`), the first 32 requests that got no answer with Chromium's reason (`pageSide`, `keepFailedRequests`); a passing test prints none of it, because on Windows a shell that never drew opened no socket and raised no page error, which left the lost request unnamed (with-hide/hide-private#116, #133).
+  The same dump names failed render regions and, when the page's probe is enabled, their newest eight diagnostics, because a caught sidebar error leaves Main drawn but no project row (with-hide/hide-private#530).
+  The checkout PR card's final theme-and-hover step records its row key, distinct DOM mount count, geometry, pointer hit, focus and tooltip state at the failure, before teardown can move the sidebar; its observer keeps only the newest 32 transitions and is removed on every exit (checkout-hover.ts).
+  The desktop fixture's waits for the shell in the window (`shellPage`, `relaunch` in `desktop/e2e/fixture.ts`) record the app's side the same way when the shell never draws: the last forty lines of the host's `desktop.log` (its discovery, the CLI's connect records and the window's loads), each window as the main process sees it (its address path, whether it is loading or its renderer is gone, and what the page drew) and, for each page Playwright reports, the requests its performance entries list with their status (`pageSide`; why a request failed is not kept there), because on Windows a window missed its shell for 30 s in the middle of a job while its daemon had started and no view reported a size, and nothing said which step stopped (with-hide/hide-private#328).
+  The desktop suite keeps, for each failed attempt, the end of each private daemon's `Logs/core.jsonl` (at most 256 KiB, whole records) as `hided-<n>.jsonl` in that attempt's `test-results` folder, which the same artifact carries, with the run's folders, the repository, the home and the temporary folder written as placeholders, because the host log alone could not show the order of the core's focus records behind a flaky ⌃Tab cycle (issue 629); a passing attempt copies nothing.
+  A test that fails its retry too fails the lane; nothing else is retried anywhere.
+  The report step writes it on the job as an error annotation titled `Failed test` (its file and line, and its name on the first line of the message), which the run's summary page shows and the nightly report files (below).
+- A job rerun can reveal a flake that neither job's retry classified: a test fails both tries in attempt 1 (`unexpected`), then passes its first try in attempt 2 (`expected`).
+  The same reporter's `--history-record` mode preserves each reusable web/desktop job's original Playwright JSON and provenance for seven days, including successful jobs, under `ci-test-history-<suite>-<lane>-<shard>-attempt-<n>`.
+  The actual tested commit comes from `git rev-parse HEAD` in that checkout; neither the PR head nor the jobs API's `head_sha` substitutes for a tested merge commit.
+  The existing final `verify` job calls `--retry-history`, with the development issues App's token, even after a planned lane failed; it reads only this workflow run's attempts and files through the same `quarantine` issue, deadline, matching and comment contract.
+  The nightly's full `verify` call uses this path too; OS-only nightly calls retain their reports but have no final `verify` collector and do not link reruns.
+  A link requires equal checkout SHA, OS, calling workflow ref/SHA, suite, test file, complete describe/title path and Playwright project ID/name, plus one unambiguous completed job with the recorded runner, run and attempt.
+  Failure evidence requires explicit failed/timed-out results on both tries, each with a located standard `expect(...)` matcher diagnostic in both `error` and every entry of `errors`, followed by an error-free explicit first-try pass in a successful test job.
+  Playwright 1.63 JSON does not retain a general matcher type or assertion steps: the collector recognizes its rendered `expect(...).matcher(...)` message after removing terminal controls, with a source file and positive line number.
+  Generic exceptions, worker exits, plain test timeouts, mixed assertion/infrastructure errors, report-level errors and custom assertion messages without that format are unsupported or ambiguous and remain `Not measured`; status and retry count alone never prove an assertion failed.
+  This is a limited diagnostic format contract, not a classifier for every failure or a guarantee about custom errors that imitate that format; existing within-job flaky reporting is unchanged.
+  Skips, expected failures, interrupted or unsupported results, infrastructure failures and missing reports never prove a test passed or flaked; the summary identifies missing or unsupported evidence as `Not measured`.
+  The issue keeps the original first failure, the tested SHA, project, job URLs and workflow-attempt URLs, and records each original failure only once across repeated collection and later reruns.
+  It reports the original job's runner time and the newly executed passing job's additional runner time when their timestamps measure those intervals; total added run cost remains `not measured`.
+  A jobs endpoint can return earlier successful jobs under a new ID and `run_attempt`; a start before the attempt's `run_started_at` is a copied job, never a newly executed pass or added runner cost.
+  Runner seconds are not PR wall latency or billed cost, and missing duration is `not measured`.
+  History is capped at five workflow attempts, eighty history artifacts, sixteen MiB per archive and expanded contents, ten thousand tests per report and ten pages of one hundred entries per API listing.
+  The lane reporter reads its local Playwright JSON once, with the same sixteen MiB cap before parsing, and shares those bytes with history preservation; an oversized input stops reporting with a warning, summary and nonzero exit instead of being loaded again.
+  Artifact downloads use the existing `gh` credentials, need gh 2.97 or newer, stop at the byte cap and a 45-second deadline, and reap the child process on every exit.
+  Unsupported provenance, ambiguity, API refusal or a resource cap stops history filing with a warning and summary rather than guessing from partial evidence; a history notice cannot turn a failed lane green or block a passing lane.
+  Local reporter regressions use fixture reports and mocked APIs, never live test issues or comments.
+- A fix is shown by repetition in a CI job, not on a machine under load: `gh workflow run repeat.yml` repeats a named web spec, unit test file or Rust test module on Linux, macOS or Windows ([The repeat lane](#the-repeat-lane)), and `gh workflow run remote-mailbox.yml --ref <branch> -f repeat=10` runs the remote mailbox lane's tests ten times in one Linux job (nextest's `--stress-count`, with `--retries 0`), and a green job is the evidence.
+  A repeated job reads its own report with `scripts/check-stress-report.py`, because `--stress-count` exits 0 when its last iteration passes however many earlier ones failed.
+  That the read is right is shown on the runner rather than assumed: `-f repeat=10 -f canary-fail-iteration=3` fails the lane's gate canary in one iteration and passes the rest, and a red job proves the gate ([The repeat lane](#the-repeat-lane)).
+- At the deadline a flaky test is fixed or deleted.
+  Whoever knows the cause opens the fix or the deletion; if nobody does, the issue goes to the operator.
+  The deadline is not a timer that moves the test somewhere quieter, and a later flake on an issue past its deadline says so in its comment.
+- A green lane is not proof that a flaky test passed on that commit: its first attempt failed.
+  Read the `Report flaky and failed tests` step and the `quarantine` issues before claiming a flow verified.
+- The report step cannot fail a lane: the run already passed.
+  If it cannot file (a GitHub error, a run without the App's key), it leaves the unfiled tests in a warning annotation and in the job summary under "Flaky tests that were not filed", and the next flaky run files them; a filed run lists its issues in the same summary.
+- GitHub keeps 10 error annotations per step, so one report step runs the script once and annotates at most 8 failed tests; past that it writes one more annotation, `Failed tests not annotated`, whose message is the count it left out.
+- `cargo nextest` runs no doc test.
+  The workspace has none that runs (its three doc blocks are `ignore`, `text` and `sh`); a runnable doc test needs its own `cargo test --doc` step.
+- `verify-cargo.sh test` and `test-scoped` stay `cargo test` for local runs and the sealed harness; they never retry.
+
+What the retry does not do:
+
+- Record each failure in the issue that tracks the test: the run, job and attempt link, the tested SHA, the system, the failing assertion and its message.
+  Group failures by assertion signature, not by title, so two causes under one name are not read as one.
+- A flaky test is not a product-defect verdict.
+  A failure that shows lost or misrouted input, a broken OS contract, or a missing tab the user asked for is a product defect candidate, and is investigated as one.
+- Do not make a flaky test pass by raising a timeout or deadline, adding retries beyond the CI one, changing the number of clicks or keys, lowering an expected count, resending an action, accepting a partial string, or skipping it.
+  Each of these hides the order or readiness problem the failure was reporting; fix the wait or the gate, or fix the product.
+
+A flaky test is isolated by its issue, never by leaving a required lane:
+
+- There is no quarantine tag and no quarantine step: every web and desktop e2e test runs in the lanes its plan picks, and a flaky one is retried, filed and fixed or deleted like any other.
+- Rust has no quarantine either: a flaky Rust test is retried, filed and fixed or deleted, and the policy is zero `ignore`.
+  An `ignore` that names an external binary, such as `remote_delivery`, is an opt-in run with its own step and says what it needs; it is not a quarantine.
+
+### The repeat lane
+
+A new test that fails one run in ten passes its own pull request nine times in ten, so retrying a failure cannot keep it out.
+The `repeat` lane (`repeat.yml`, called from `pr.yml`) runs the tests a pull request adds or changes many times with no retry, and one failed run fails the lane and so `verify`.
+Nothing is handed to the nightly.
+
+- **What counts as a changed test is a file, not a test.**
+  A web `e2e/*.spec.ts` added or modified runs whole, and so does a module of a crate's `tests/it` binary added or modified (`foo.rs`, `foo/mod.rs` or `foo/bar.rs`, picked by nextest's `test(/^foo::/)`, children included).
+  A changed line says nothing reliable about which test it reaches (a helper, a hook, a fixture at the top of the file, a loop that declares tests), and reading the TypeScript to tell is more machinery than the lane earns.
+  A change to `tests/it/support` or `tests/it/main.rs`, or a module that lists no test (a helper file such as `stand_ins.rs`, even beside modules that do list tests), selects the crate's whole `it` binary, since what a helper reaches is not knowable from the diff; a deleted file and a desktop spec are not selected; the desktop suite needs the macOS runner, and [Where the macOS runners went](runners-and-shards.md#where-the-macos-runners-went) owns who gets one.
+  A unit test file of the `web`, `desktop` or `mobile` package added or modified (`src/a.test.ts`, `src/a.test.tsx`, `e2e/a.unit.ts`, `scripts/a.test.mjs`) runs whole under that package's Vitest, which is what `checks` runs.
+  A unit test file whose tests run on one system says so with Vitest's own declaration around them, `describe.runIf(process.platform === "win32")`, never a skip inside a test: Vitest's listing then leaves out the tests a system does not run, so the lane counts and repeats a file where its tests run (`web/e2e/windows-sockets.unit.ts`), and the e2e lint still reads each `test` inside it as a test.
+  A file under a crate's `src` that the crate's `lib`, `main` or `bin` target builds is selected by the test modules it declares: its own module when only a test build compiles it (`#[cfg(test)] mod clear_tests;` in `hided/src/mobile/` gives `mobile::clear_tests`), and each test-gated module block when a product file holds them (`#[cfg(test)] mod tests { ... }` in `hide-kit/src/process.rs` gives `process::tests`).
+  The product module itself is never selected: its name holds the product's code, not its tests. A `src` file whose tests sit nowhere a declaration names is not selected, because the diff cannot say what they are; `scripts/rust_scan.py`, "module_tree", reads the declarations the way rustc does, `#[path]` and inline blocks included.
+  `scripts/ci-repeat.py` selects them, `scripts/ci-plan.py` plans the lane from its answer, and `scripts/tests/test_ci_repeat.py` holds both.
+- **A known flaky test is repeated only when the pull request changes its own file.**
+  Selecting by file reaches more than the changed file declares: a module selects its children and a helper the whole binary, so with-hide/hide#3159, one call changed in `hided/tests/it/pairing.rs`, failed its repeat on `pairing::remote_view::a_screen_page_request_comes_from_a_port_the_host_dialed`, which #3064 already tracks.
+  The count job reads the open `quarantine` issues and matches each Rust test the plan lists with the flaky report's own matcher (`tracking` in `scripts/ci-flaky-report.py`, under the name it files a nextest test by, `hided::it pairing::remote_view::...`); the issues are the list, and no other list is kept.
+  A matched test whose declaring file the pull request changes is repeated with no retry like any other, so its fix still has to pass every run; the declaring file is the deepest module of the test's name with a file of its own, as `scripts/rust_scan.py` reads the declarations, checked against the plan's changed files (`repeat-rust-files`) before a child module is folded into its parent.
+  Any other matched test is left out of the filterset (`and not (test(=...))`) and the count listed again; a target left with no test drops out, and when every selected Rust test is left out the Rust leg does not run.
+  The `rust` lane still runs a left-out test with its one retry, so a change that breaks it outright fails `verify` there.
+  The job summary's `Known flaky tests` section names each test left out and each one repeated because its file changed, with its issue; when the issues cannot be read, nothing is left out and a `Known flaky tests not read` warning says why, never a silent pass or a silent skip.
+  A web spec or a unit test file is selected only by a change to itself, so its known flaky tests are always repeated, and a hand run leaves out nothing; `leave_out_known_flaky` in `scripts/ci-repeat.py` decides, and `scripts/tests/test_ci_repeat.py` (`KnownFlaky`) holds it.
+- **The web specs' budget is 2400 recorded test-seconds for the pull request.**
+  A web test costs seconds, from 1 to 150 of them, so a count of runs said nothing about how long the leg took: one spec of 132 runs at 38 s each held one runner for 84 minutes, and the web leg ended last in 28 % of the pull request runs that ran lanes (measured 2026-11-23 to 27).
+  Playwright's own `--list` names the tests that will run (so a loop that declares tests counts as many as it runs), and each weighs its recorded seconds in the Linux table `web/e2e/shard-durations.json`, a test the table lacks weighing the table's median as `scripts/e2e-shard.py` weighs it.
+  One pass is their sum, and each test runs `clamp(floor(2400 / one pass), 3, 10)` times: a 6.6-second spec runs 10 times on one shard, a spec of 286 seconds 8 times, and one of 630 seconds 3 times.
+  The specs run on as many of `web-e2e.yml`'s shards as keep each at 600 s of planned test time or less, at most four; when even three repeats exceed 2400 seconds they run three times anyway, over the budget, on at most six.
+  A shard runs one group of the tests, dealt by `e2e-shard.py split` as the suite's shards are, for one part of the repeat, so a test heavier than a shard's share repeats on several runners: one test of 150 s runs its ten repeats as 4, 3 and 3 on three shards.
+  The repeat is cut only where dealing the tests alone needs more shards, and with no plan under 600 s the shards are the ones whose heaviest is lightest.
+  `web_plan` in `scripts/ci-repeat.py` makes the plan and `shard_share` gives each shard its group and repeat; over the 2026-11 table, 133 of the 146 specs plan one shard that builds in place, and none plans a shard over 600 s.
+  The job summary says the tests, their seconds, the shards and the repeat chosen.
+- **The Rust modules and the unit test files repeated on Linux share a budget of 200 test runs; a Windows units leg has 200 of its own.**
+  N is the number of tests that will run, not the number of files: each package's `vitest list` counts its unit tests, and `cargo nextest list` counts the Rust tests the final plan matches.
+  A unit file that lists no test on Linux is not in N: its tests declare Windows, the one other system whose `windows check` runs the packages' Vitest suites in a pull request, so the units job gets a Windows leg that lists it there and repeats it by that count, `clamp(floor(200 / N), 3, 10)` again; a file that lists none there either fails the lane, as a file that lists none anywhere did (`units_plan` and `choose` in `scripts/ci-repeat.py`).
+  Before, a pull request that changed `desktop/e2e/windows-processes.unit.ts` repeated it on Linux, where every test skipped, and the lane failed with zero completed runs (#3150, run 46157698314).
+  A helper lists none under its own filter, so the PR plan counts and repeats its crate's whole `it` binary instead, and a `src` file that lists no test under its own module repeats its whole target.
+  A pull request's repeat asks for no ignored test: they need what another lane prepares (an sshd, an agent's program, Windows OpenSSH, a retained older build) or are a subprocess's entry point that fails run alone, and repeating them here would turn an ordinary pull request red.
+  A changed module of ignored tests alone lists none, so it runs its target whole with the ordinary tests, as a helper file does.
+  A hand run that names such a module (`-f rust=hide-core:lib:engine::contract`) runs its ignored tests: the Rust job lists it again with `--run-ignored ignored-only` and passes that flag.
+  A test is marked ignored because it needs something prepared that an ordinary run should not pay for, so a hand run that asks for ignored tests has the Rust job prepare them first, once, with `. scripts/prepare-ignored-tests.sh`: the built pane holder, its pinned ConPTY runtime on Windows, and the real login shells (`HIDE_TEST_ZSH_BIN`, `HIDE_TEST_FISH_BIN`, `HIDE_TEST_BASH_BIN`, `HIDE_TEST_TCSH_BIN`, `HIDE_TEST_CSH_BIN`).
+  `pr.yml`'s own two ignored steps source that one script too, so a test that needs one more thing is a change in one place; a lane that prepared its own again would drift from the other.
+  The count job's listing builds the changed crates' tests, the one build of them the lane makes: it packs each target of the plan into a nextest archive with the cargo arguments the listing used, so cargo only packs what it built (`rust_archive`), and the Rust job runs the archives as the `rust` lane's shards do ([The Rust lane's shards](runners-and-shards.md#the-rust-lanes-shards)).
+  Before, the Rust job built the same tests again on its own runner, 2 to 4 minutes of every Rust repeat.
+  Each test runs `clamp(floor(200 / N), 3, 10)` times: 5 tests run 10 times (50 runs), 20 run 10 (200), 50 run 4 (200), and 100 run 3 (300, the floor of 3 wins).
+  Fewer than three repeats shows too little, so a pull request that changes more than 66 of them runs over 200.
+  The job summary says how many tests were counted and the repeat chosen.
+- **Web specs** run through `web-e2e.yml` with `specs`, `repeat`, `shards` and `repeat-parts` (the same builds, fixtures and runner setup as the suite; one shard builds in place, and more wait for the daemon and shell build jobs) as `playwright test --retries=0 --repeat-each=<share> <spec>$...`, with the shard's `--test-list` and the same `e2e-shard.py check` as a suite shard when the tests are dealt into groups.
+  Each shard keeps the runs its own report completed, and the lane's `repeat total` job adds them up for the verdict; it files no flaky issue, because a retry is what classifies a test as flaky and this run has none.
+  **Unit test files** run as `<package> test --retry=0 <file>` once per iteration, `<repeat>` times, through the package's own `test` script, which builds what the tests import; Vitest has no `--repeat-each`, and each iteration writes its own report, which `scripts/check-stress-report.py` reads for the verdict.
+  **Rust modules** run under nextest with `--profile ci --retries 0 --stress-count <repeat>`: a pull request's from the count job's archive of their target (`--archive-file`, the filterset picking the modules), and a hand run's built on the `rust` lane's caches, selected by target: `--test it` for a `tests/it` module, `--lib` or `--bins` for a `src` module.
+  A PR's all-ignored module runs its target's ordinary tests, as above; the remote mailbox lane has its own `repeat` input for its opt-in tests.
+  A hand run keeps the named module's filter, so a module with no runnable test fails; a module whose tests are all ignored is proved this way, which is how a fix to one is shown on the system it failed (`gh workflow run repeat.yml --ref <branch> -f rust='hide-core:lib:engine::contract' -f repeat=20`).
+- **A failed iteration fails the lane, whatever nextest's exit status.**
+  `--stress-count N` exits 0 when the last iteration passes, so iterations 1 to N-1 can each fail and the command still ends successful: on 2026-11-14 a job ended green with `20/20 stress run iterations: 19 passed, 1 failed` in its log (run 43626029599).
+  `scripts/check-stress-report.py` reads the run's own JUnit report and its nextest log, and fails on any failed testcase or any failed iteration the summary counts; `repeat.yml` runs it after every repeated leg, and the remote mailbox and WSL device lanes take it for their own `--stress-count` runs.
+  It also fails a run whose summary counts fewer iterations than were asked for, and one whose log holds no stress summary at all when a repeat was asked for, so a truncated run, or a step that never repeated anything, proves nothing.
+- **The gate is shown on a real runner, not assumed.**
+  The remote mailbox lane runs `hided/tests/it/stress_gate_canary.rs` beside its own tests: with `canary-fail-iteration` naming a 1-based iteration it fails in that one and passes in the rest, so the run ends with a summary that counts a failure nextest itself exits 0 for, and a red job is the gate working.
+  The canary passes with the input empty, which is every ordinary run, and it injects nothing into a product test: no product test carries a fault path.
+  It reads nextest's own `NEXTEST_STRESS_CURRENT` (the 0-based iteration, `none` outside a `--stress-count` run) rather than counting processes, so the iteration it fails is the one nextest says it is in.
+  An iteration the run's repeat cannot reach, or the last one, which nextest itself fails on, stops the lane before it starts, so a hand run cannot pass for the wrong reason.
+- **A chosen repeat leg must complete tests.**
+  `scripts/ci-repeat.py choose` writes explicit `run-web`, `run-units` and `run-rust` decisions on every branch.
+  The final `verdict` job always checks those decisions, every job result and the actual completed runs from Playwright JSON, Vitest JUnit and nextest JUnit reports.
+  A missing decision or report, a chosen job skipped, cancelled or failed, or zero completed tests fails the lane and `pr.yml`'s required `verify` check.
+  A PR with no changed tests may skip every repeat leg; selected files that list no tests fail during counting.
+- **All three run on Linux in a pull request**, except a unit test file whose tests declare Windows, as above.
+  A fix is shown on the system that failed with a hand run, with no temporary commit:
+
+  ```sh
+  # web specs, N times, on linux (default), macos or windows
+  gh workflow run repeat.yml --ref <branch> -f runner=windows -f web='s3.spec.ts' -f repeat=10
+  # some tests of a spec, by Playwright's --grep
+  gh workflow run repeat.yml --ref <branch> -f web='s3.spec.ts' -f grep='explorer' -f repeat=20
+  # unit test files of a package
+  gh workflow run repeat.yml --ref <branch> -f units='web/src/searchDetail.test.ts' -f repeat=10
+  # Rust test modules, as package:test:module, where test is it, lib or bin
+  gh workflow run repeat.yml --ref <branch> -f runner=macos -f rust='hided:it:handshake hided:lib:mobile::clear_tests' -f repeat=10
+  ```
+
+  `repeat` is 1 to 100, and a name that is no spec, unit test file or module fails before anything runs.
+  A named spec, file or module with no runnable test, a `grep` that keeps none, and a spec whose tests all skip fail rather than ending green with no work.
+  A green run with completed tests is the evidence.
+  The macOS runner is the scarce one (operator decision 2026-11-01), so ask for it only when macOS is what failed.
+  A hand run's web specs run on one shard, the repeat it named; the step cap for a web repeat is 120 minutes, which a pull request's 600-second shards stay far inside and a hand run of 100 repeats of a long spec can reach.
+
+### Nightly failures
+
+The nightly runs at 02:17 in Korea (17:17 UTC): Linux and Windows every day, and macOS on Monday and Thursday (operator decision 2026-11-28).
+One full run had held 7 macOS jobs for 65 minutes, and the account shares five macOS runners across every repository, so the nightly was turned off on 2026-11-22 and two releases then lost about 13 hours to breaks first seen on their candidate.
+Each cron line names a lane, `scripts/ci-plan.py nightly-scope` turns it into the jobs and systems that run, and `nightly-aggregate` checks the run against the same answer: `all` (Monday and Thursday) is every job on every system with `verify` and the macOS package, `daily` (the other days) is the direct jobs on Linux and Windows (the agent journey and canary, holder restart, the agent contracts, the desktop and Windows web `@platform` tests) with the Linux and Windows packages.
+A hand run picks `all`, `daily`, one system or `agy` (`gh workflow run nightly.yml --ref <branch> -f lane=<lane>`).
+
+The nightly's `report` job (`scripts/ci-flaky-report.py --nightly`) is the one writer of `nightly-failure` issues, so the run's cap, the comments and the closing never race between lanes; a lane only writes its annotations.
+The agent canary's jobs in the same run are not the report's: it neither waits for nor reads them, since a vendor's release that breaks Hide is kept in its agent's `agent-canary` issue and a cell the pins fail too is filed from `agent journey` ([VERIFICATION.md](../VERIFICATION.md#the-agent-canary)).
+
+- A failure is one issue: a test a lane annotated as `Failed test`, a check the performance lane annotated as `Failed measurement`, or, for a failed job that annotated none (its report step died, wrote nothing or never ran), the lane and its failed step.
+  The lane is the job's name without its shard, so a test is the same failure in whichever shard ran it; `verify`'s gate, which fails whenever a lane it waits for did, is not a lane.
+  A step that only prepares the runner (checking out, installing, a lost runner) adds the label `infra`; any other step, a build included, does not.
+- The issue names the test, measurement or step, the lane and its runner, an excerpt of the error (run through the same cleaning as a flaky issue's), the run and its commit, the lane's last green nightly within 14 runs, the pull requests merged since then that touched the failing test's file (for a step, the lane's workflows and the scripts they call; for a measurement, every one of them, since a measurement moves with any change) as candidates, and an expiry two days out.
+  It is ended by fixing the cause or reverting the candidate; a longer timeout, more retries or a skip does not end it.
+- The same failure again (a hidden `nightly-failure:<lane>:<test or step>` marker) is one comment per run attempt on the open issue, never a second issue.
+  Windows web/build and Windows/macOS desktop calls that moved under `verify` resolve their former lane names to the same suite, so existing issues and green history remain connected; OS-only hand runs keep their direct names and use the same mapping.
+- A scheduled run on main, or a hand run of `all`, that passes a lane closes that lane's issues with a comment naming the commit and the run; a skipped or cancelled lane closes nothing, so a macOS lane's issue waits for the next Monday or Thursday run.
+- One run opens at most 10 issues; the rest, with the count of failed tests a lane had no annotation room for, go into one issue, `nightly: N more failures in run <id>`, which the next scheduled run closes as it files its own.
+- A run of any other branch writes no issue.
+- A failed scheduled nightly on main, or an open `nightly-failure` issue, stops a release candidate at its first job ([CONTRIBUTING.md](../../CONTRIBUTING.md#releases)), so the issues are read before a release rather than after it.
+- The report fails its job when GitHub does, and when it cannot mint the App's token, so a failure it could not file shows as a red report job rather than a silence.
+  `--dry-run` with `--runs-repo` and `--run` prints what it would write for any finished run and writes nothing; `--issues-repo` reads another issue repository than with-hide/hide.
+- The report reads a failed job's log through `gh api`, which from gh 2.97 hands over a body carrying a terminal escape only when told `--allow-escape-sequences`, and every job log carries one (the runner colors each step's command), so the report and its `--dry-run` need gh 2.97 or later.
+  An older gh does not know that flag, so the report reads `gh --version` before the first log and stops with one line naming the minimum, the version it found and the fix (`upgrade gh`) instead of gh's `unknown flag` and usage.
+  It decodes whatever bytes the log holds, reads a carriage return as a line break and removes every terminal control before it parses or quotes the text, and every excerpt a lane writes into an annotation or the report quotes into an issue goes through the same removal; on 2026-10-10 and 2026-10-16 the report died on the first log it read and opened no issue.

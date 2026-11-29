@@ -57,6 +57,14 @@ impl Answer {
         &self.text
     }
 
+    /// How far the words are settled: no later chunk changes a byte before
+    /// this, while a token still open or a tail that may begin one can still
+    /// be rewritten. What came between two chunks (a call, a session started)
+    /// is placed here, so it never lands inside a token that later closes.
+    pub fn settled(&self) -> usize {
+        self.open_at
+    }
+
     /// How many bytes the agent wrote.
     pub fn written(&self) -> usize {
         self.written
@@ -76,12 +84,16 @@ impl Answer {
         let mut from = self.open_at;
         loop {
             let Some((start, open)) = next_open(&self.text, from) else {
-                // No token starts past `from`; the last bytes may begin one.
-                let mut keep = self.text.len().saturating_sub(OPEN_LEN - 1).max(from);
-                while !self.text.is_char_boundary(keep) {
-                    keep += 1;
-                }
-                self.open_at = keep;
+                // No token starts past `from`; the last bytes may begin one,
+                // and only an `@` that an open starts with can.
+                let tail = self.text.len().saturating_sub(OPEN_LEN - 1).max(from);
+                self.open_at = (tail..self.text.len())
+                    .filter(|at| self.text.is_char_boundary(*at))
+                    .find(|at| {
+                        let rest = &self.text[*at..];
+                        SESSION_OPEN.starts_with(rest) || MISSION_OPEN.starts_with(rest)
+                    })
+                    .unwrap_or(self.text.len());
                 return;
             };
             let inner = start + OPEN_LEN;
@@ -308,6 +320,27 @@ mod tests {
             [("w1:p2", "fix login"), ("w3:p1", "docs")]
         );
         assert_eq!(pairs(whole.missions()), [("mission-8", "last")]);
+    }
+
+    #[test]
+    fn the_settled_words_are_never_rewritten_by_a_token_that_closes_later() {
+        let mut answer = Answer::default();
+        answer.push("hello world");
+        // Words that cannot begin a token are settled whole.
+        assert_eq!(answer.settled(), "hello world".len());
+        answer.push(" see @sess");
+        // A tail that may begin a token is not.
+        assert_eq!(answer.settled(), "hello world see ".len());
+        answer.push("ion(w1:p2 \"가");
+        let settled = answer.settled();
+        assert_eq!(settled, "hello world see ".len());
+        let before = answer.text()[..settled].to_owned();
+        // The quoted name closes and loses its quotes: the token shrinks, and
+        // only bytes past the settled point move.
+        answer.push("나다\") done");
+        assert_eq!(answer.text(), "hello world see @session(w1:p2 가나다) done");
+        assert_eq!(&answer.text()[..settled], before);
+        assert_eq!(answer.settled(), answer.text().len());
     }
 
     #[test]

@@ -5,9 +5,9 @@
 //! agent does.
 //!
 //! The MacBook's agent writes to the Mac mini's by `core:<device>:agent:<id>`
-//! and reads its reply, lists and shows that core's agents, and starts a
-//! Conductor there with no parent; the Mac mini's agent answers and writes
-//! nothing first. The Conductor's mission is the Mac mini's, and when it
+//! and reads its reply, lists and shows that core's agents, types into its
+//! pane, and starts a Conductor there with no parent; the Mac mini's agent
+//! answers and writes nothing first. The Conductor's mission is the Mac mini's, and when it
 //! closes, the MacBook's agent that asked gets its report as a letter under
 //! the Mac mini's name.
 //!
@@ -292,15 +292,33 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
     assert_eq!(reply_to, sent_id);
     assert!(from.ends_with(":worker"), "{from}");
 
+    // The MacBook's agent types into a pane of the Mac mini, whose core
+    // runs the send on its own pane and answers what landed, naming the
+    // pane as it was asked.
+    let pane_there = format!("core:{MINI}:pane:{}", mini.agent.pane);
+    let typed = mac
+        .asks(&format!("pane send {pane_there} hello --enter"))
+        .value()
+        .unwrap();
+    assert_eq!(
+        (
+            typed["pane"].as_str(),
+            typed["text_sent"].as_bool(),
+            typed["enter_sent"].as_bool()
+        ),
+        (Some(pane_there.as_str()), Some(true), Some(true)),
+        "{typed}"
+    );
+
     // The Mac mini does not open the MacBook, so its agent writes nothing
-    // there first, and no pane of another core is typed into.
+    // there first and types into none of its panes.
     let first = mini.asks(&format!(
         "request send {asker_there} --intent first-1 --kind request --body 'Hello'"
     ));
     assert_eq!(refusal(&first), "machine_not_permitted");
-    let typed = mac.asks(&format!(
-        "pane send core:{MINI}:pane:{} hello",
-        mini.agent.pane
+    let typed = mini.asks(&format!(
+        "pane send core:{GUEST}:pane:{} hello",
+        mac.agent.pane
     ));
     assert_eq!(refusal(&typed), "machine_not_permitted");
 

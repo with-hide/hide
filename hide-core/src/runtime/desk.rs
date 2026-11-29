@@ -19,6 +19,7 @@ pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+pub(super) mod thread_cards;
 pub(super) mod views;
 mod worker;
 
@@ -184,7 +185,8 @@ struct Turn {
     cut: bool,
     started_at_ms: u64,
     first_text_at_ms: Option<u64>,
-    steps: crate::model::DeskSteps,
+    /// What it did so far besides its words, in order, within its caps.
+    lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
     /// The compaction the agent told outside its reply.
@@ -981,7 +983,7 @@ impl Runtime {
             cut: false,
             started_at_ms: crate::links::now_ms(),
             first_text_at_ms: None,
-            steps: Default::default(),
+            lines: Default::default(),
             now: None,
             compaction: None,
             kind,
@@ -1424,7 +1426,8 @@ impl Runtime {
         self.desk.stored.selection.agent
     }
 
-    /// Ends the turn: its reply joins the conversation. A command that ends
+    /// Ends the turn: its reply joins the conversation, with the calls,
+    /// thoughts and items it came with in order. A command that ends
     /// as it should without a word, and without a compaction its adapter
     /// tells, still answers: its empty reply is the line that it finished,
     /// whichever agent ran it (letter-48464).
@@ -1435,7 +1438,13 @@ impl Runtime {
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
-        if turn.answer.written() > 0 || turn.compaction.is_some() || finished_command {
+        // A turn that only ran calls keeps them too, so a failed one shows what it did;
+        // one that only came with items leaves them where they stand.
+        if turn.answer.written() > 0
+            || turn.compaction.is_some()
+            || finished_command
+            || turn.lines.worked()
+        {
             let id = self.desk.stored.conversation.next_id();
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
             let text = turn.answer.text().to_owned();
@@ -1454,7 +1463,9 @@ impl Runtime {
                 thought_ms: turn
                     .first_text_at_ms
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
-                steps: turn.steps,
+                lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
+                lines_cut: turn.lines.cut,
+                steps: crate::model::OldSteps,
                 mentions,
                 missions,
                 compaction: turn.compaction,
@@ -1667,18 +1678,25 @@ impl Runtime {
                 self.compose_desk_live();
                 return true;
             }
-            Report::Steps { tag, steps } => {
-                if let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) {
-                    // A start counts once its spawn answered that it started
-                    // (`desk_spawn_answered`), so a refused one is not told
-                    // as a thread started.
-                    for step in steps {
-                        if step != hide_desk::permission::Step::Start {
-                            turn.steps.count(step);
-                        }
-                    }
+            Report::Call { tag, call } => {
+                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
+                    return false;
+                };
+                if !turn.lines.call(turn.answer.settled(), call) {
+                    return false;
                 }
-                return false;
+                self.compose_desk_live();
+                return true;
+            }
+            Report::Thought { tag, text } => {
+                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
+                    return false;
+                };
+                if !turn.lines.thought(turn.answer.settled(), &text) {
+                    return false;
+                }
+                self.compose_desk_live();
+                return true;
             }
             Report::AttachmentsGone { tag } => {
                 // No agent received the message, and sending it again would
@@ -1768,6 +1786,7 @@ impl Runtime {
                     answer: None,
                     refusal: None,
                 });
+                self.desk_mark_item(id);
                 self.desk.approvals.push(Approval {
                     item: id,
                     rpc_id,
@@ -2137,6 +2156,16 @@ impl Runtime {
             .collect()
     }
 
+    /// The conversation's item `id` came while a turn ran: its reply keeps
+    /// where (`DeskTurnLine::Item`), so the screen draws it there among the
+    /// turn's words and calls rather than above them.
+    pub(in crate::runtime) fn desk_mark_item(&mut self, id: u64) {
+        if let Some(turn) = self.desk.turn.as_mut() {
+            turn.lines.item(turn.answer.settled(), id);
+            self.compose_desk_live();
+        }
+    }
+
     fn compose_desk_live(&mut self) {
         if self.desk.worker.is_none() {
             return;
@@ -2146,6 +2175,10 @@ impl Runtime {
             text: turn.map(|turn| turn.answer.text().to_owned()),
             started_at_ms: turn.map(|turn| turn.started_at_ms),
             step: turn.and_then(|turn| turn.now),
+            lines: turn
+                .map(|turn| turn.lines.lines.clone())
+                .unwrap_or_default(),
+            lines_cut: turn.map_or(0, |turn| turn.lines.cut),
             mentions: turn
                 .map(|turn| session_chips(&turn.answer))
                 .unwrap_or_default(),
@@ -2213,6 +2246,12 @@ impl Runtime {
     /// Desk installed and on, its process not running a session.
     pub(in crate::runtime) fn close_test_desk(&mut self) {
         self.desk.host.open = false;
+    }
+
+    /// What Desk keeps across starts, for a test that writes it as an older
+    /// build left it.
+    pub(in crate::runtime) fn test_desk_stored(&mut self) -> &mut Stored {
+        &mut self.desk.stored
     }
 }
 
@@ -3082,14 +3121,49 @@ mod tests {
             step: Some(hide_desk::permission::Step::Letter),
         });
         assert_eq!(step(&runtime), Some(crate::model::DeskStepKind::Letters));
-        runtime.desk_report(Report::Steps {
+        // The turn's calls and thoughts join it where they came among its
+        // words; a call that moves is replaced where it stands.
+        let call = |status: &str| {
+            crate::desk::kept_call(
+                &json!({"toolCallId": "t1", "title": "Bash", "kind": "execute", "status": status,
+                    "rawInput": {"command": "hide letter send agent-7 --body hi"}}),
+                1,
+            )
+        };
+        assert!(runtime.desk_report(Report::Call {
             tag: send.tag,
-            steps: vec![
-                hide_desk::permission::Step::Sessions,
-                hide_desk::permission::Step::Sessions,
-                hide_desk::permission::Step::Letter,
-            ],
-        });
+            call: call("in_progress"),
+        }));
+        assert!(!runtime.desk_report(Report::Call {
+            tag: send.tag + 1,
+            call: call("completed"),
+        }));
+        let live_lines =
+            |runtime: &Runtime| runtime.snapshot.desk_live.as_ref().unwrap().lines.clone();
+        let said = "two sessions in @mission(mission-63 결제 흐름 정리 (11-25)).".len();
+        assert_eq!(
+            *live_lines(&runtime),
+            [crate::model::DeskTurnLine::Tool {
+                at: said,
+                call: call("in_progress")
+            }]
+        );
+        assert!(runtime.desk_report(Report::Call {
+            tag: send.tag,
+            call: call("completed"),
+        }));
+        assert!(!runtime.desk_report(Report::Call {
+            tag: send.tag,
+            call: call("completed"),
+        }));
+        assert!(runtime.desk_report(Report::Thought {
+            tag: send.tag,
+            text: "check ".into(),
+        }));
+        assert!(runtime.desk_report(Report::Thought {
+            tag: send.tag,
+            text: "it".into(),
+        }));
         runtime.desk_report(Report::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
@@ -3101,7 +3175,7 @@ mod tests {
             text,
             state: DeskReplyState::Done,
             thought_ms,
-            steps,
+            lines,
             missions,
             ..
         }) = desk.conversation.items.last()
@@ -3120,7 +3194,20 @@ mod tests {
             }]
         );
         assert!(thought_ms.is_some());
-        assert_eq!((steps.sessions, steps.letters), (2, 1));
+        let said = text.len();
+        assert_eq!(
+            lines,
+            &[
+                crate::model::DeskTurnLine::Tool {
+                    at: said,
+                    call: call("completed")
+                },
+                crate::model::DeskTurnLine::Thought {
+                    at: said,
+                    text: "check it".into()
+                },
+            ]
+        );
         let live = runtime.snapshot.desk_live.as_ref().unwrap();
         assert_eq!((live.text.as_deref(), live.step), (None, None));
     }

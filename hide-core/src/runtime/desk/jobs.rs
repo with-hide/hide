@@ -12,7 +12,7 @@ use super::super::Runtime;
 use crate::coordination::{Command as AgentCommand, SPAWN_BUSY};
 use crate::delivery::{Actor, Command, HIDE_DESK_ROLE};
 use crate::desk::{MAX_QUEUE, QueuedJob, QueuedState};
-use crate::model::{DeskJobState, SidebarAgentSnapshot};
+use crate::model::{DeskJobActivity, DeskJobState, SidebarAgentSnapshot};
 
 impl Runtime {
     fn desk_actor(&self) -> Actor {
@@ -217,6 +217,7 @@ impl Runtime {
                     project: self.desk_pane_project(&observed.actor.pane_id),
                     letter_kind: kind.clone(),
                     line: first_line(body),
+                    body: crate::desk::cut_text(body, crate::desk::MAX_LETTER_BYTES),
                     letter_id: None,
                     read: false,
                     agent_kind: Some(observed.actor.kind.clone()),
@@ -295,8 +296,6 @@ impl Runtime {
             if queued {
                 *result = Ok(queued_answer(&intent, 1));
             }
-        } else if let Some(turn) = self.desk.turn.as_mut() {
-            turn.steps.count(hide_desk::permission::Step::Start);
         }
         self.desk_line(crate::model::DeskItem::Job {
             id: 0,
@@ -345,6 +344,7 @@ impl Runtime {
             _ => return false,
         }
         self.desk.stored.conversation.push(line);
+        self.desk_mark_item(id);
         self.save_desk();
         self.compose_desk();
         true
@@ -634,7 +634,7 @@ pub(crate) const MAX_CARDS: usize = 64;
 
 /// The places the cards' jobs hold.
 fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
-    cards.iter().filter(|card| card.state.holds_place()).count()
+    cards.iter().filter(|card| card.holds_place()).count()
 }
 
 /// What every card reads, gathered once per build of the cards rather than
@@ -642,7 +642,7 @@ fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
 pub(super) struct CardIndex<'a> {
     /// Registration ids the session archive holds.
     archived: HashSet<&'a str>,
-    rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
+    pub(super) rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
     /// Devices whose link is connected.
     connected: HashSet<&'a str>,
     plans: HashMap<&'a str, &'a crate::plans::PlanView>,
@@ -656,7 +656,7 @@ pub(super) struct CardIndex<'a> {
 }
 
 impl Runtime {
-    fn desk_card_index(&self) -> CardIndex<'_> {
+    pub(super) fn desk_card_index(&self) -> CardIndex<'_> {
         let mut missions: HashMap<&str, Vec<_>> = HashMap::new();
         for mission in &self.snapshot.missions.items {
             missions
@@ -712,7 +712,7 @@ impl Runtime {
     /// Desk's jobs as cards, newest first: the queue's, then the newest
     /// [`MAX_CARDS`] of the ledger's, before the section's cap.
     fn desk_cards(&self, index: &CardIndex<'_>) -> Vec<crate::model::DeskJobSnapshot> {
-        use crate::model::{AgentStatusCode, DeskJobFailure, DeskJobReason, DeskJobSnapshot};
+        use crate::model::{DeskJobFailure, DeskJobReason, DeskJobSnapshot};
         let mut cards: Vec<DeskJobSnapshot> = Vec::new();
         let ledger = self.delivery_state().ok();
         let spawns = self.desk_spawns();
@@ -761,17 +761,13 @@ impl Runtime {
                 .filter(|spawn| spawn.machine.is_none())
                 .and_then(|spawn| spawn.pane.as_deref())
                 .filter(|pane| !self.desk_pane_closed(pane));
-            let following = opened
+            let activity = opened
                 .and_then(|pane| index.rows.get(pane))
-                .and_then(|row| match row.status_code {
-                    AgentStatusCode::Question
-                    | AgentStatusCode::Approval
-                    | AgentStatusCode::Error => Some(DeskJobState::Asking),
-                    AgentStatusCode::Done | AgentStatusCode::Idle | AgentStatusCode::Stopped => {
-                        None
-                    }
-                    _ => Some(DeskJobState::Working),
-                });
+                .map(|row| DeskJobActivity::of(row));
+            let following = matches!(
+                activity,
+                Some(DeskJobActivity::Working | DeskJobActivity::Asking)
+            );
             let (state, reason) = match job.state {
                 QueuedState::Waiting => {
                     position += 1;
@@ -790,7 +786,11 @@ impl Runtime {
                 }
                 QueuedState::Failed => (DeskJobState::Failed, Some(DeskJobReason::SpawnFailed)),
             };
-            let (state, reason) = following.map_or((state, reason), |state| (state, None));
+            let (state, reason) = if following {
+                (DeskJobState::Open, None)
+            } else {
+                (state, reason)
+            };
             let AgentCommand::Spawn {
                 name,
                 kind,
@@ -814,6 +814,7 @@ impl Runtime {
                 job.queued_at_ms,
             );
             card.state = state;
+            card.activity = activity;
             card.reason = reason;
             card.failure = (state == DeskJobState::Failed)
                 .then(|| job.code.as_deref().map(DeskJobFailure::of))
@@ -873,6 +874,7 @@ impl Runtime {
                 label: branch.to_owned(),
             },
             state: DeskJobState::Starting,
+            activity: None,
             queue_position: None,
             now: None,
             plan: None,
@@ -943,29 +945,28 @@ impl Runtime {
             .child
             .as_deref()
             .is_some_and(|child| index.archived.contains(child));
+        card.activity = row.map(DeskJobActivity::of);
         card.state = if archived {
             DeskJobState::Archived
         } else if mark.is_some_and(|mark| mark.closed) {
             DeskJobState::Closed
         } else if mark.is_some_and(|mark| mark.moved_out) {
             DeskJobState::MovedOut
-        } else if row.is_some_and(|row| row.sleep.is_some()) {
-            DeskJobState::Sleeping
         } else if !spawn.completed {
             DeskJobState::Starting
-        } else if card.disconnected {
-            DeskJobState::Working
-        } else if let Some(row) = row {
-            row_state(row)
-        } else if registration.is_none_or(|registration| registration.ended) {
-            card.reason = Some(if card.disconnected {
-                DeskJobReason::DeviceDisconnected
+        } else if row.is_none() && !card.disconnected {
+            if registration.is_none_or(|registration| registration.ended) {
+                card.reason = Some(DeskJobReason::Exited);
+                DeskJobState::Failed
             } else {
-                DeskJobReason::Exited
-            });
-            DeskJobState::Failed
+                // Its agent registered and its row is not read yet: still
+                // starting for Desk, which says nothing of what it does.
+                DeskJobState::Starting
+            }
         } else {
-            DeskJobState::Working
+            // A device that is not connected keeps the job open with no
+            // row to say what its agent does.
+            DeskJobState::Open
         };
         if let Some(row) = row {
             self.desk_card_from_row(&mut card, row, index);
@@ -1012,9 +1013,9 @@ impl Runtime {
             (None, AgentStatusCode::Error) => DeskAskKind::Blocked,
             (None, _) => DeskAskKind::Question,
         };
-        card.ask = (card.state == DeskJobState::Asking).then_some(ask);
+        card.ask = (card.activity == Some(DeskJobActivity::Asking)).then_some(ask);
         card.now = row.detail.clone();
-        card.question = (card.state == DeskJobState::Asking)
+        card.question = (card.activity == Some(DeskJobActivity::Asking))
             .then(|| {
                 row.state
                     .ask
@@ -1023,7 +1024,7 @@ impl Runtime {
                     .or_else(|| row.expected_reply.clone())
             })
             .flatten();
-        card.summary = (card.state == DeskJobState::Done)
+        card.summary = (card.activity == Some(DeskJobActivity::Done))
             .then(|| {
                 row.request
                     .as_ref()
@@ -1162,7 +1163,7 @@ impl Runtime {
 
     /// A card of a session Desk did not start, from its sidebar row: its
     /// project and checkout are where its pane is, its id its pane's.
-    fn desk_row_card(
+    pub(super) fn desk_row_card(
         &self,
         row: &SidebarAgentSnapshot,
         index: &CardIndex<'_>,
@@ -1224,30 +1225,11 @@ impl Runtime {
         };
         card.pane_id = Some(row.pane_id.clone());
         card.disconnected = machine.is_some_and(|machine| !index.connected.contains(machine));
-        card.state = if row.sleep.is_some() {
-            DeskJobState::Sleeping
-        } else if card.disconnected {
-            DeskJobState::Working
-        } else {
-            row_state(row)
-        };
+        card.state = DeskJobState::Open;
+        card.activity = Some(DeskJobActivity::of(row));
         self.desk_card_from_row(&mut card, row, index);
         desk_card_from_pane(&mut card, &row.pane_id, index);
         card
-    }
-}
-
-/// A card's state from its session's row as the sidebar reads it.
-fn row_state(row: &SidebarAgentSnapshot) -> DeskJobState {
-    use crate::model::AgentStatusCode;
-    match row.status_code {
-        AgentStatusCode::Question | AgentStatusCode::Approval | AgentStatusCode::Error => {
-            DeskJobState::Asking
-        }
-        AgentStatusCode::Done | AgentStatusCode::Idle | AgentStatusCode::Stopped => {
-            DeskJobState::Done
-        }
-        _ => DeskJobState::Working,
     }
 }
 
@@ -1566,10 +1548,22 @@ impl Runtime {
             let mark = self.desk_mark(&spawn.intent).cloned().unwrap_or_default();
             let mut next = mark.clone();
             next.intent.clone_from(&spawn.intent);
+            // What the mark says of its placement and of 한눈에 is about one
+            // pane: a start retried in a new pane is placed and listed again.
+            // A mark saved before it named its pane is about the pane there
+            // now.
+            if next.pane.as_deref() != Some(pane.as_str()) {
+                if next.pane.is_some() {
+                    next.grouped = false;
+                    next.moved_out = false;
+                    next.glanced = false;
+                }
+                next.pane = Some(pane.clone());
+            }
             // Put among 한눈에's sessions once, when its pane is first found;
             // one pushed out after it stays out, so a refresh never churns
             // a full list.
-            if !mark.glanced {
+            if !next.glanced {
                 marked |= self.keep_desk_glance(&pane, spawn.reserved_at_unix_ms);
                 next.glanced = true;
             }
@@ -1592,11 +1586,12 @@ impl Runtime {
                 next.joined = true;
             }
             if spawn.machine.is_none() && !next.closed && !next.moved_out {
-                // Placed once, from whatever group its tab opened in; out of
-                // the group after that is the operator's move.
+                // Its pane's tab is placed once, from whatever group it
+                // opened in; out of the group after that is the operator's
+                // move.
                 match self.desk_tab_group(&pane) {
                     Some((_, _, Some(true))) => next.grouped = true,
-                    Some((path, tab, _)) if !mark.grouped => {
+                    Some((path, tab, _)) if !next.grouped => {
                         next.grouped = self.desk_place_in_group(&path, &tab);
                     }
                     Some(_) => next.moved_out = true,
@@ -2152,7 +2147,8 @@ mod tests {
     fn a_spawn_past_the_cap_waits_in_order_and_cancel_moves_the_rest_up() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), 2, &["a", "b"]);
-        assert_eq!(card(&runtime, "a").state, DeskJobState::Working);
+        // Registered with no row read yet: starting, and holding its place.
+        assert_eq!(card(&runtime, "a").state, DeskJobState::Starting);
         assert_eq!(runtime.desk_places_taken(), 2);
 
         let answer = admit(&mut runtime, "c").expect("queued");
@@ -2499,6 +2495,7 @@ mod tests {
             project: None,
             letter_kind: "request".into(),
             line: first_line("check it\nmore"),
+            body: String::new(),
             letter_id: Some(letter.id.clone()),
             read: false,
             agent_kind: None,
@@ -2546,6 +2543,7 @@ mod tests {
             project: None,
             letter_kind: "request".into(),
             line: "check it".into(),
+            body: String::new(),
             letter_id: None,
             read: false,
             agent_kind: Some("claude".into()),
@@ -2559,7 +2557,9 @@ mod tests {
             at_ms: 0,
             state: crate::model::DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
                 name: "fixer".into(),
@@ -2636,7 +2636,9 @@ mod tests {
             at_ms: 0,
             state: crate::model::DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
             compaction: None,
@@ -2663,7 +2665,10 @@ mod tests {
             .iter()
             .find(|card| card.pane_id.as_deref() == Some("p7"))
             .unwrap();
-        assert_eq!(asking.state, DeskJobState::Asking);
+        assert_eq!(
+            (asking.state, asking.activity),
+            (DeskJobState::Open, Some(DeskJobActivity::Asking))
+        );
         assert_eq!(asking.mark, Some(row("p7", "blocked").mark));
         assert!(section.jobs.is_empty() && section.workers.is_empty());
     }
@@ -2919,10 +2924,13 @@ mod tests {
         assert_eq!(told.load(Ordering::SeqCst), 1);
     }
 
+    /// Mockup v3 section 8: a session Desk started, or a start that was
+    /// refused, stands in its turn where it came among the turn's calls and
+    /// words, so the screen draws it there and not above the turn.
     #[test]
-    fn a_turn_tells_the_sessions_it_started_and_not_a_start_that_was_refused() {
+    fn a_turn_s_reply_keeps_where_each_session_it_started_came() {
         use super::super::{DeskEvent, Order, Report, TurnOutcome};
-        use hide_desk::permission::Step;
+        use crate::model::DeskTurnLine;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::super::tests::runtime(root.path());
         for (kind, payload) in [
@@ -2937,37 +2945,56 @@ mod tests {
                 _ => None,
             })
             .expect("a Send order");
-        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
-        runtime.desk_spawn_answered(
-            spawn_command("b", None),
-            &mut Err("parent_unavailable".into()),
+        let call = crate::desk::kept_call(
+            &json!({"toolCallId": "t1", "title": "Bash", "kind": "execute", "status": "completed",
+                "rawInput": {"command": "hide agent spawn --intent a"}}),
+            1,
         );
+        runtime.desk_report(Report::Call {
+            tag,
+            call: call.clone(),
+        });
+        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
         runtime.desk_report(Report::Text {
             tag,
             text: "one started".into(),
         });
-        runtime.desk_report(Report::Steps {
-            tag,
-            steps: vec![Step::Start, Step::Start, Step::Sessions],
-        });
+        runtime.desk_spawn_answered(
+            spawn_command("b", None),
+            &mut Err("parent_unavailable".into()),
+        );
         runtime.desk_report(Report::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });
 
-        let steps = runtime
-            .desk
-            .stored
-            .conversation
-            .items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                DeskItem::Reply { steps, .. } => Some(*steps),
-                _ => None,
-            })
-            .expect("the turn's reply");
-        assert_eq!((steps.starts, steps.sessions), (1, 1));
+        let items = &runtime.desk.stored.conversation.items;
+        let card = |intent: &str| {
+            items
+                .iter()
+                .find_map(|item| match item {
+                    DeskItem::Job { id, job_id } if job_id == intent => Some(*id),
+                    _ => None,
+                })
+                .expect("its card")
+        };
+        let Some(DeskItem::Reply { lines, .. }) = items.last() else {
+            panic!("the turn's reply comes last");
+        };
+        assert_eq!(
+            lines,
+            &[
+                DeskTurnLine::Tool { at: 0, call },
+                DeskTurnLine::Item {
+                    at: 0,
+                    id: card("intent-a")
+                },
+                DeskTurnLine::Item {
+                    at: "one started".len(),
+                    id: card("intent-b")
+                },
+            ]
+        );
     }
 
     #[test]
@@ -3099,6 +3126,7 @@ mod tests {
             project: Some("herdr-ide".into()),
             letter_kind: "request".into(),
             line: "check the dark capture".into(),
+            body: String::new(),
             letter_id: None,
             read: false,
             agent_kind: None,

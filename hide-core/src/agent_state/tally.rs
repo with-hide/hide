@@ -542,6 +542,11 @@ pub mod phone {
         pub ask_keys: Vec<String>,
         pub status_code: String,
         pub demand: String,
+        /// The agent works and asks nothing: the value the desktop's
+        /// conversation reads from the session's row (`state.working` and
+        /// not `state.asking`), so the phone's working line and running
+        /// command follow the same decision.
+        pub working: bool,
         /// Present while the agent's process is ended and its pane holds a
         /// bare shell; nothing may be typed into the pane then.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1317,6 +1322,8 @@ pub mod phone {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect(),
+                working: agent.pointer("/state/working").and_then(Value::as_bool) == Some(true)
+                    && agent.pointer("/state/asking").and_then(Value::as_bool) != Some(true),
                 status_code: str_of(agent, "status_code").to_owned(),
                 demand: agent
                     .get("demand")
