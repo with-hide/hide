@@ -36,27 +36,39 @@ pub fn fixture_root(prefix: &str) -> FixtureRoot {
     fixture_root_in(&temporary, prefix)
 }
 
+/// How many new folders [`fixture_root_in`] makes before it gives up on
+/// finding one whose owner file's name is free.
+const NAME_TRIES: usize = 8;
+
 /// [`fixture_root`] in `temporary`.
 fn fixture_root_in(temporary: &Path, prefix: &str) -> FixtureRoot {
     remove_ended(temporary);
-    let path = tempfile::Builder::new()
-        .prefix(prefix)
-        .tempdir_in(temporary)
-        .expect("a folder in the system's temporary folder")
-        .keep();
-    match own(&path) {
-        Ok(owner) => FixtureRoot {
-            path,
-            owner: Some(owner),
-        },
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&path);
-            panic!(
+    let mut taken = Vec::new();
+    for _ in 0..NAME_TRIES {
+        let path = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(temporary)
+            .expect("a folder in the system's temporary folder")
+            .keep();
+        let owned = own(&path);
+        if owned.is_err() {
+            let _ = std::fs::remove_dir(&path);
+        }
+        match owned {
+            Ok(owner) => {
+                return FixtureRoot {
+                    path,
+                    owner: Some(owner),
+                };
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => taken.push(path),
+            Err(error) => panic!(
                 "the fixture folder {}'s owner lock: {error}",
                 path.display()
-            );
+            ),
         }
     }
+    panic!("every new fixture folder's owner file name was taken: {taken:#?}");
 }
 
 /// A fixture folder ([`fixture_root`]), removed when it is dropped. Its
@@ -112,9 +124,17 @@ fn owner_file(folder: &Path) -> PathBuf {
 
 /// Holds the owner file of the new fixture folder `folder`. The file is
 /// locked before it has the name [`remove_ended`] looks for, so no other
-/// test ever finds it free while this one lives.
+/// test ever finds it free while this one lives. Anything already at that
+/// name (`AlreadyExists`), an earlier folder's owner file that outlived it,
+/// is never taken over: only the test that made `folder` names an owner
+/// file after it.
 fn own(folder: &Path) -> io::Result<Lock> {
     let owner = owner_file(folder);
+    match std::fs::symlink_metadata(&owner) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) => return Err(error),
+    }
     let mut staged = owner.clone().into_os_string();
     staged.push(".new");
     let staged = PathBuf::from(staged);
@@ -155,28 +175,26 @@ fn remove_ended(temporary: &Path) {
             continue;
         };
         let folder = temporary.join(folder);
-        // Opened as the name itself: a link, a folder or another account's
-        // file there is no owner file of this account's.
-        let ended = private::open_own_file(&owner_file(&folder), false)
-            .and_then(|file| lock_file(file, Mode::Exclusive, Duration::ZERO, &|| false));
+        let owner = owner_file(&folder);
+        // A link, a folder or another account's file at the name is no
+        // owner file of this account's.
+        let ended = match foreign(&owner, std::fs::FileType::is_file) {
+            Ok(true) => continue,
+            Ok(false) => private::open_own_file(&owner, false)
+                .and_then(|file| lock_file(file, Mode::Exclusive, Duration::ZERO, &|| false)),
+            Err(error) => Err(error),
+        };
         let removed = match ended {
-            Ok(Waited::Locked(owner)) => match own_folder(&folder) {
-                Ok(true) => remove(&folder, owner),
+            Ok(Waited::Locked(lock)) => match foreign(&folder, std::fs::FileType::is_dir) {
+                Ok(false) => remove(&folder, lock),
                 // A link or another account's folder has its name.
-                Ok(false) => continue,
+                Ok(true) => continue,
                 Err(error) => Err(error),
             },
             // Its test still runs.
             Ok(_) => continue,
-            // Not this account's owner file, or another try removed it.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                ) =>
-            {
-                continue;
-            }
+            // Nothing is at the name, or another try removed it first.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => Err(error),
         };
         match removed {
@@ -195,12 +213,13 @@ fn remove_ended(temporary: &Path) {
     );
 }
 
-/// Whether `folder` is this account's own folder, not a link to one, or
-/// nothing is there any more.
-fn own_folder(folder: &Path) -> io::Result<bool> {
-    match std::fs::symlink_metadata(folder) {
-        Ok(found) => Ok(found.is_dir() && private::owned_by_current_user(folder)?),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+/// Whether what is at `path` itself, not what a link there leads to, is
+/// not this account's own entry of the `kind` asked for. Nothing there is
+/// not foreign.
+fn foreign(path: &Path, kind: fn(&std::fs::FileType) -> bool) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) => Ok(!kind(&found.file_type()) || !private::owned_by_current_user(path)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -342,28 +361,33 @@ fn a_fixture_folder_is_removed_once_no_test_holds_it_and_never_before() {
 
 /// A fixture folder whose removal failed keeps its owner file and goes
 /// with a later `fixture_root` once what kept it is gone. On Windows a
-/// process that still holds a file in it keeps it, which passes on its own
-/// and fails no test; elsewhere a folder its test made read-only keeps it,
-/// which nothing settles, so the test that met it fails and says so.
+/// process that holds the folder itself, as one working in it does, makes
+/// its very last step fail, and that passes on its own and fails no test;
+/// elsewhere a folder its test made read-only keeps it, which nothing
+/// settles, so the test that met it fails and says so.
 #[test]
 fn a_fixture_folder_whose_removal_failed_goes_with_a_later_fixture_root() {
     let temporary = tempfile::tempdir().unwrap();
     let temporary = temporary.path();
     let killed = left_by_a_killed_test(temporary, true);
-    let stuck = killed.join("home").join("build");
     #[cfg(windows)]
     let held = {
         use std::os::windows::fs::OpenOptionsExt;
+        // Shared for reading and writing but not for removal, as a
+        // process's working folder is; a folder opens only with
+        // FILE_FLAG_BACKUP_SEMANTICS.
         std::fs::OpenOptions::new()
             .read(true)
-            .share_mode(0)
-            .open(stuck.join("hided"))
+            .share_mode(0x1 | 0x2)
+            .custom_flags(0x0200_0000)
+            .open(&killed)
             .unwrap()
     };
     #[cfg(unix)]
     let mode = |mode| {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(mode)).unwrap();
+        let build = killed.join("home").join("build");
+        std::fs::set_permissions(build, std::fs::Permissions::from_mode(mode)).unwrap();
     };
     #[cfg(unix)]
     mode(0o500);
@@ -371,7 +395,7 @@ fn a_fixture_folder_whose_removal_failed_goes_with_a_later_fixture_root() {
     let tried = std::panic::catch_unwind(|| fixture_root_in(temporary, "hx"));
 
     assert!(
-        stuck.join("hided").is_file() && owner_file(&killed).is_file(),
+        killed.is_dir() && owner_file(&killed).is_file(),
         "a folder that could not be removed lost its owner file: {}",
         killed.display()
     );
@@ -394,4 +418,27 @@ fn a_fixture_folder_whose_removal_failed_goes_with_a_later_fixture_root() {
         killed.display()
     );
     drop(next);
+}
+
+/// A new fixture folder never takes over a file already at its owner
+/// file's name, such as an earlier folder's owner file that outlived it,
+/// which would leave the new folder's lock on a file another test may
+/// remove, or the earlier one's on a file that names this folder.
+#[test]
+fn a_new_fixture_folder_takes_over_no_owner_file_already_at_its_name() {
+    let temporary = tempfile::tempdir().unwrap();
+    let folder = temporary.path().join("hx");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(owner_file(&folder), "earlier").unwrap();
+
+    let taken = own(&folder).map(drop);
+
+    assert_eq!(
+        taken.map_err(|error| error.kind()),
+        Err(io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(
+        std::fs::read_to_string(owner_file(&folder)).unwrap(),
+        "earlier"
+    );
 }
