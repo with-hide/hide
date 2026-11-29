@@ -12,10 +12,11 @@
 //! where 이어가기 resumes it (`Runtime::archive_ended`).
 //!
 //! A start that has not registered is ended by the spawn id its refusal
-//! names (`error.spawn.id`): its pane is closed while it is still the
-//! start's, then the wait that owed its registration ends, so the start
-//! holds no place under a cap once the answer comes (with-hide/hide#2636).
-//! A start that registered meanwhile is ended as its agent.
+//! names (`error.spawn.id`), under the start line: the wait that owed its
+//! registration ends first, so the start holds no place under a cap once
+//! the answer comes (with-hide/hide#2636), then its pane is closed while it
+//! is still the start's. A start that registered meanwhile is ended as its
+//! agent.
 //!
 //! The close is the engine's own, on the agent's machine, as a spawn closes
 //! the panes of its unstarted attempts: it enters no Reopen Closed, and a
