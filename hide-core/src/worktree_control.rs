@@ -4652,8 +4652,8 @@ mod tests {
     /// The installed CLI help fixes these expectations independently of the
     /// adapter. A first prompt rides the start, after `--` so one that starts
     /// with `-` is never read as an option, only for an agent that declares
-    /// the launch prompt; OpenCode's and Pi's is typed once the agent takes
-    /// input, with the same start otherwise.
+    /// the launch prompt; OpenCode's, Pi's and agy's is typed once the agent
+    /// takes input, with the same start otherwise.
     #[test]
     fn a_first_prompt_rides_the_start_only_where_the_agent_declares_it() {
         // OpenCode takes no model, so its start names none; Pi asks no
@@ -4679,6 +4679,14 @@ mod tests {
             ),
             ("opencode", &[][..], None, &["--auto"]),
             ("pi", &[][..], Some("fixture-model"), &[]),
+            // agy runs `-i` behind its folder trust question, so its first
+            // prompt is typed after that question like any other.
+            (
+                "antigravity",
+                &[][..],
+                Some("fixture-model"),
+                &["--dangerously-skip-permissions"],
+            ),
             (
                 "omp",
                 &["--", "-fix the tests"][..],
@@ -5222,6 +5230,53 @@ mod tests {
         // The start carries no argument, so the engine is sent none.
         assert_eq!(requests[1]["params"]["args"], json!([]));
         assert_eq!(requests[3]["params"]["text"], prompt);
+    }
+
+    /// mission-115 plain-folder: agy started with a first prompt in a folder
+    /// it does not trust asks its trust question first. Nothing is typed
+    /// while its screen asks, whoever answers it, and the prompt is typed
+    /// once, after the answer, when its screen takes input; the start
+    /// carries no `-i`, which agy 1.5.19 would run behind the question.
+    #[test]
+    fn agys_first_prompt_waits_through_its_trust_question_and_is_typed_once() {
+        let asking = || {
+            let mut agent = agent("blocked");
+            agent["agent"] = json!("antigravity");
+            agent["name"] = json!(crate::fork::task_agent_name("antigravity", "w1:p1"));
+            agent["launch_pending"] = json!(true);
+            reply(crate::engine::fake::delivery_agent(&agent))
+        };
+        let mut replies = vec![shell_ready(), started(), asking(), asking()];
+        replies.extend(typed_replies("antigravity"));
+        let server = server(replies);
+        let outcome = launch_with_prompt(
+            &*server,
+            Some(&Starts(StartForm::Program)),
+            7,
+            PendingAgentStart {
+                kind: "antigravity".into(),
+                prompt: Some("Ask me which file to create".into()),
+                ..codex_start("")
+            },
+        );
+        assert!(
+            matches!(outcome, TaskAgentOutcome::Started(_)),
+            "{outcome:?}"
+        );
+        let requests = requests_of(&server);
+        assert_eq!(
+            methods_of(&requests),
+            [
+                "pane_processes",
+                "start_agent",
+                "delivery_agent",
+                "delivery_agent",
+                "delivery_agent",
+                "prompt_agent"
+            ]
+        );
+        assert_eq!(requests[1]["params"]["args"], json!([]));
+        assert_eq!(requests[5]["params"]["text"], "Ask me which file to create");
     }
 
     /// A first prompt the engine refused, one whose typing lost its answer and may
