@@ -1135,7 +1135,7 @@ it("draws a code block under a head row with its language and 복사, the code b
 });
 
 // mission-106: the session's box has Desk's `/` and `@` menus and its model and effort under it, its agent fixed.
-const claudeRow = { pane_id: "w1:p2", agent_kind: "claude", state: { working: false, asking: false } } as AgentRow;
+const claudeRow = { pane_id: "w1:p2", agent_kind: "claude", activity: "stopped", state: { working: false, asking: false } } as AgentRow;
 const projectRest = { navigator: { workspaces: [{ id: "w", device_id: "mac", label: "herdr-ide", path: "/repo", checkouts: [{ id: "c", path: "/repo", tabs: [{ panes: [{ id: "w1:p2" }] }] }] }] } } as unknown as SnapshotRest;
 const deskSessions: DeskMentions = {
   sessions: [
@@ -1362,7 +1362,7 @@ it("keeps an unanswered send uncertain across reconnect and remount until its te
 });
 
 // PRD desk-queue: words sent while the agent works wait over the box, one going at each rest; ■ stops the turn and the line.
-const workingRow = (asking = false) => ({ pane_id: "w1:p2", agent_kind: "claude", state: { working: !asking, asking } }) as AgentRow;
+const workingRow = (asking = false) => ({ pane_id: "w1:p2", agent_kind: "claude", activity: asking ? "stopped" : "working", state: { working: !asking, asking } }) as AgentRow;
 const line = (id: number, text: string, extra: Partial<NonNullable<SessionThreadSection["queue"]>["lines"][number]> = {}) => ({ id, text, files: [], sending: false, ...extra });
 
 it("clears the box once the core queues the words, and draws the pane's waiting line over it with each line's ✕ (B1, B2, B7)", async () => {
@@ -1403,6 +1403,35 @@ it("puts ■ in send's place while the agent works, keeps ↵ adding to the line
   await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
   expect(container.querySelector("[data-desk-composer-stop]")).toBeNull();
   expect(container.querySelector("[data-desk-composer-send]")).not.toBeNull();
+});
+
+// Mission-115 (stop-sync): a turn that ended leaving a background shell rested the agent while its row waited on the
+// shell, and the conversation drew `답하는 중 · 14분` with ■, which the core refused as nothing to stop. The working line,
+// ■ and Esc follow the agent's own activity; a row that waits (a background task, its children, a reply) draws none.
+it("draws no working line and no ■ while the agent rests and its row waits on a background task", async () => {
+  const { container } = await mount();
+  const waiting = { ...workingRow(), activity: "stopped", wait: "background", status_code: "waiting", state: { working: true, asking: false } } as unknown as AgentRow;
+  await act(async () => useShellStore.setState({ agents: [waiting], sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(container.querySelector("[data-working-line]")).toBeNull();
+  expect(container.querySelector("[data-desk-composer-stop]")).toBeNull();
+  expect(container.querySelector("[data-desk-composer-send]")).not.toBeNull();
+});
+
+// Mission-115 (stop-sync): Esc in the conversation's box stops the turn as ■ does while the agent works, and does
+// nothing new at rest or while it asks, where Escape keeps closing the session beside Desk.
+it("stops the turn with Esc in the box while the agent works, and leaves Esc alone at rest and while it asks", async () => {
+  const { actions, box } = await mount();
+  // The shell's one Escape owner answers the innermost layer first (`keyboard.ts`), as it is called here.
+  const esc = async () => act(async () => { box().focus(); useUiStore.getState().escapeLayers.at(-1)?.(); });
+  await act(async () => useShellStore.setState({ agents: [claudeRow], sessionThread: section() }));
+  await esc();
+  expect(actions.interruptThread).not.toHaveBeenCalled();
+  await act(async () => useShellStore.setState({ agents: [workingRow(true)] }));
+  await esc();
+  expect(actions.interruptThread).not.toHaveBeenCalled();
+  await act(async () => useShellStore.setState({ agents: [workingRow()] }));
+  await esc();
+  expect(actions.interruptThread).toHaveBeenCalledWith(4, "w1:p2");
 });
 
 // CR-08/F9: a lost stop answer must recover like another accepted command,
@@ -1479,7 +1508,7 @@ it("words a refusal of a full line and of its files under the box (B8, B9)", asy
 // alone, whatever the card says of its place (a session moved out of Desk's group) and with no card at all (a session
 // Desk did not start), as the session "파리크라상 교육 자료 구성안 초안" did not.
 describe("what the agent does, from its sidebar row", () => {
-  const row = (state: { working: boolean; asking: boolean }) => ({ pane_id: "w1:p2", device_id: "local", agent_kind: "claude", state }) as AgentRow;
+  const row = (state: { working: boolean; asking: boolean }) => ({ pane_id: "w1:p2", device_id: "local", agent_kind: "claude", activity: state.working ? "working" : "stopped", state }) as AgentRow;
   const ask = { kind: "question" as const, turn: "7", since_ms: null, text: "구성안을 이대로 확정할까요?", choices: [{ id: "1", label: "네" }, { id: "2", label: "아니요" }], answerable: true };
   const movedOut: DeskJob = { ...job, state: "moved_out", activity: "done" };
 

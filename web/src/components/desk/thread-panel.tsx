@@ -162,10 +162,11 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const row = rows.find((one) => one.pane_id === paneId);
   // Asleep: the conversation stays to read, dimmed, and the card in its middle wakes it; nothing is typed into it.
   const sleep = paneId ? conversationSleep(paneId, { row: row ?? null, job, session: asleep }, actions, onSessionWake) : null;
-  // What the agent does is its sidebar row's, the value its mark and its terminal's status show, beside Desk and over
-  // its pane alike, whatever its card says of its place (moved out of Desk's group, or no card of Desk's at all).
+  // What the agent does is its sidebar row's, beside Desk and over its pane alike, whatever its card says of its place
+  // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Esc follow the agent's own activity,
+  // the one the core stops a turn by: a row resting on a background task, its children or a reply is not at work.
   const asking = row?.state.asking === true;
-  const working = row?.state.working === true && !asking;
+  const working = row?.activity === "working" && !asking;
   // The agent's own question, read from its screen and answered in place, stands while its row asks.
   const ask = asking && row && paneId && !sleep && !foot ? (
     <SessionThreadAsk paneId={paneId} deviceId={row.device_id} job={job} row={row} actions={actions} onTerminal={toTerminal} onWrite={() => box.current?.focus()} />
