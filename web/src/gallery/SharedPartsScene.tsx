@@ -7,8 +7,6 @@ import { pullLabel } from "../codeHost";
 import { HouseIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import { AgentMark, ProfileBadge } from "../AgentMark";
-import { LiveToolLine } from "../components/conversation/tool-lines";
-import type { ToolLine } from "../components/conversation/rows";
 import { LetterTag, PaneLetterButton, RowLetterMark } from "../components/letter-mark";
 import { LookChip } from "../components/linked-view";
 import { MentionChip } from "../components/mention-chip";
@@ -31,11 +29,6 @@ import { planFixture } from "./PlanScene";
 const AT = new Date(2026, 9, 22, 15, 30).getTime();
 const MISSION_STATES = ["running", "decision", "stall", "delay", "done", "cancelled"] as const;
 const PR_STATES: PrState[] = ["pending", "failed", "mergeable", "draft", "merged", "closed"];
-
-/** A call still running, as a conversation's foot draws it: what the desktop reads from its record, and what the phone is sent. */
-function liveCall(id: string, toolKind: ToolLine["toolKind"], startedAtMs: number | null, named: Partial<ToolLine> = {}): ToolLine {
-  return { kind: "tool", id, at: id, title: "", toolKind, status: "in_progress", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs, ...named };
-}
 
 /** One mission per chip state, each conducted by its own session, so one store draws them all. */
 function missions(): Mission[] {
@@ -84,8 +77,6 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
   }, [theme, params]);
   const width = Number(params.get("width") ?? 560);
   const open = () => undefined;
-  // Four seconds into the call when the scene opens, so its clock reads as a call that just began.
-  const started = useMemo(() => Date.now() - 4_000, []);
   return (
     <TooltipProvider>
       <div style={{ width }} className="flex min-h-full min-w-0 flex-col gap-md bg-background p-lg text-body text-foreground" data-gallery-scene="shared-parts">
@@ -153,10 +144,6 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
         </Part>
         <Part name="Mission chip · MissionChip">
           <State name="States"><span className="flex flex-wrap items-center gap-sm">{MISSION_STATES.map((state) => <MissionChip key={state} agent={conductor(state)} onOpen={open} />)}</span></State>
-        </Part>
-        <Part name="Live call · LiveToolLine">
-          <State name="Named (desktop)"><LiveToolLine line={liveCall("d1", "execute", started, { input: "pnpm --dir web test -- src/mobile" })} /></State>
-          <State name="Kind only (phone): command, read, edit, other"><div className="flex min-w-0 flex-col gap-xxs">{([["p1", "execute"], ["p2", "read"], ["p3", "edit"], ["p4", "other"]] as const).map(([id, kind]) => <LiveToolLine key={id} line={liveCall(id, kind, kind === "execute" ? started : null, { input: "3f9a0c1d2e4b5a6978c0d1e2" })} kindOnly />)}</div></State>
         </Part>
         <Part name="@ chip · MentionChip">
           <State name="Session, project"><span className="flex flex-wrap items-baseline gap-xs"><MentionChip kind="session" name="record-now" /><MentionChip kind="project" name="creator" /></span></State>

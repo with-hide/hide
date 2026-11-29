@@ -239,24 +239,6 @@ export function conversationTurns(lines: readonly ThreadLine[]): ConversationTur
   return turns;
 }
 
-/** What a call of this kind does, in the working line's words: the step a turn is on while its newest call is one. */
-export function toolPhase(kind: ToolLine["toolKind"]): WorkingPhase {
-  switch (kind) {
-    case "read":
-    case "search":
-    case "fetch":
-      return "files";
-    case "edit":
-    case "delete":
-    case "move":
-      return "editing";
-    case "execute":
-      return "other";
-    default:
-      return "thinking";
-  }
-}
-
 /** What the working line says a session's running turn does now, from its newest line: its words, else its newest call or Hide part. */
 export function conversationPhase(turn: ConversationTurn | undefined): WorkingPhase {
   const last = turn?.last;
@@ -264,7 +246,20 @@ export function conversationPhase(turn: ConversationTurn | undefined): WorkingPh
     case "agent":
       return "answering";
     case "tool":
-      return toolPhase(last.toolKind);
+      switch (last.toolKind) {
+        case "read":
+        case "search":
+        case "fetch":
+          return "files";
+        case "edit":
+        case "delete":
+        case "move":
+          return "editing";
+        case "execute":
+          return "other";
+        default:
+          return "thinking";
+      }
     case "hide":
       return last.part.kind === "letter" ? "letters" : last.part.kind === "spawn" ? "starts" : "sessions";
     default:

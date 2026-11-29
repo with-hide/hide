@@ -10,7 +10,7 @@ import { LetterBand } from "../components/conversation/letter-band";
 import { QuestionLineView } from "../components/conversation/question-line";
 import { ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
-import type { ConversationRow, RowGap, ToolLine, UserLine } from "../components/conversation/rows";
+import type { ConversationRow, RowGap, UserLine } from "../components/conversation/rows";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { renderMarkdown } from "./markdown";
@@ -136,7 +136,7 @@ const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string
 /**
  * One row of the phone's conversation, drawn with the desktop's parts: the operator's bubble with its files (`files`), a
  * letter's band that opens in place and whose name opens that session's detail, the agent's words, a run's gray line (it does
- * not open: what ran stays on the computer), the agent's own question line, or the foot (`foot`, given the call still running). A new session, a mission and
+ * not open: what ran stays on the computer), the agent's own question line, or the foot (`foot`). A new session, a mission and
  * an opened View are drawn on the head and on 볼 것, not here.
  */
 export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession, files, foot }: {
@@ -148,7 +148,7 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
   onToggle: (key: string) => void;
   onSession: (name: string) => (() => void) | null;
   files: (message: ConversationMessage) => { message: ConversationMessage; files?: readonly (SentFile | NamedFile)[] } | null;
-  foot: (live: ToolLine | null) => React.ReactNode;
+  foot: React.ReactNode;
 }) {
   const body = (() => {
     switch (row.kind) {
@@ -168,7 +168,7 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
       case "question":
         return <QuestionLineView line={row.line} />;
       case "foot":
-        return foot(row.live);
+        return foot;
       default:
         return null;
     }

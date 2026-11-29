@@ -4,8 +4,7 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { Elapsed } from "../elapsed";
 import { WorkingOwl } from "../../WorkingOwl";
 
-/** Each step's short word, the working line's and a kind-only live call's (`LiveToolLine`). */
-export const PHASE_WORDS = {
+const PHASE_WORDS = {
   thinking: "desk.working.thinking",
   answering: "desk.working.answering",
   sessions: "desk.working.sessions",

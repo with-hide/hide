@@ -397,7 +397,7 @@ it("never drops an answer that may still hold its ask to make room, and answers 
   expect(withoutEnded(sending, first, { call: "b", turn: 999 })).toBe(sending);
 });
 
-it("draws the call still running under the owl as the desktop's live line, by its kind alone", async () => {
+it("says a running call in the owl's one line by its kind, with no second line and never the command", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-23T09:00:00Z") });
   const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 60_000 }));
   // The call as the Mac redacts it (hided/src/mobile/conversation.rs): its kind, state and time, an empty title, and a token
@@ -413,17 +413,12 @@ it("draws the call still running under the owl as the desktop's live line, by it
       ],
       running: { kind: "command", since_ms: Date.now() - 42_000 },
     });
-    const live = container.querySelector<HTMLElement>("[data-conversation-live]")!;
-    expect(live).not.toBeNull();
-    // Right under the owl's line, in the same foot.
-    expect(live.previousElementSibling?.matches('[data-working-line="other"]')).toBe(true);
-    expect(live.querySelector("[data-tool-name]")?.getAttribute("data-tool-name")).toBe("kind");
-    expect(live.textContent).toBe("Running a command0:42");
-    expect(container.textContent).not.toContain(command);
-    // The command ended: the live line goes with it, and the owl stays while the turn runs.
-    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], updates: [{ id: 4, update: { sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" } }], running: null });
+    const foot = container.querySelector<HTMLElement>('[data-phone-row="foot"]')!;
+    expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command·42s/);
+    // The owl's line is the foot's only line: no live call line repeats its words under it.
+    expect(foot.textContent).toBe(foot.querySelector("[data-working-line]")?.textContent);
     expect(container.querySelector("[data-conversation-live]")).toBeNull();
-    expect(container.querySelector("[data-working-line]")).not.toBeNull();
+    expect(container.textContent).not.toContain(command);
   } finally {
     await unmount();
   }
