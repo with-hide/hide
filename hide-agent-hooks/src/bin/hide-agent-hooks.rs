@@ -818,16 +818,15 @@ fn report_basic(
     let counted = dialect.adapter().subagent_counts.is_some();
     let change = if counted { change } else { Change::None };
     let Some(home) = home_directory() else { return };
-    // A session start names the session it starts, so the core knows the
-    // pane's session before its first turn and letters and the inbox reach
-    // it from the start (PRD engine-bundle-4-herdr-removal, mission c3). No
-    // other event's input is read for its session here: a subagent's events
-    // name the subagent's own, so the record names the agent's last session.
-    let session = (event == HookEvent::SessionStart)
-        .then_some(payload)
-        .flatten()
-        .and_then(|(payload, truncated)| basic::session(payload, *truncated, dialect).ok())
-        .flatten();
+    // Every event of the main session names the pane's session, as Claude
+    // Code's and Codex's hooks do: the session start, so the core knows it
+    // before the first turn (PRD engine-bundle-4-herdr-removal, mission c3),
+    // and each prompt and turn end after it. Grok runs the session start
+    // beside a first prompt it was started with, and that hook's input can
+    // come past its read on a busy machine; the session then comes with the
+    // prompt instead of never (issue 3182). An event inside a subagent names
+    // the subagent's session, so it names none here (`basic::main_session`).
+    let session = payload.and_then(|(payload, truncated)| basic::main_session(payload, *truncated));
     let who = Reporter {
         agent: Some(dialect.adapter().id),
         session: session.as_deref(),
