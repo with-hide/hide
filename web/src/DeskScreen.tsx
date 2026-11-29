@@ -53,7 +53,7 @@ import { askingSession } from "./sessionWork";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { AgentMark } from "./AgentMark";
-import { pageLooked } from "./viewFocus";
+import { windowIsActive } from "./viewFocus";
 
 const NO_JOBS: DeskJob[] = [];
 
@@ -80,7 +80,7 @@ function useReadShownCards(scroller: RefObject<HTMLDivElement | null>, jobs: rea
     let frame = 0;
     const read = () => {
       frame = 0;
-      if (!pageLooked()) return;
+      if (document.visibilityState !== "visible" || !windowIsActive()) return;
       const view = box.getBoundingClientRect();
       const unread = new Map(jobs.filter((job) => !job.read).map((job) => [job.id, job]));
       for (const card of Array.from(box.querySelectorAll<HTMLElement>("[data-desk-job-id]"))) {

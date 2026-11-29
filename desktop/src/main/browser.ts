@@ -280,16 +280,10 @@ type Source = {
   readonly refusals: Set<string>;
   /** The screen hid or failed: its popups are hidden until it shows again. */
   hidden: boolean;
-  /**
-   * What a remote screen's page was last told of its tile's keyboard
-   * (`window-focus`), or null before its document was told, so the next
-   * report reaches it.
-   */
-  toldKeyboard: boolean | null;
 };
 
 function newSource(id: string, remote: RemoteSource | null): Source {
-  return { id, remote, node: null, newestLoad: null, latest: null, syncTimer: null, syncedAt: 0, created: [], createTimer: null, capturing: false, captured: [], commanded: [], commandsRefused: false, popupAt: 0, egressAsked: false, refusals: new Set(), hidden: false, toldKeyboard: null };
+  return { id, remote, node: null, newestLoad: null, latest: null, syncTimer: null, syncedAt: 0, created: [], createTimer: null, capturing: false, captured: [], commanded: [], commandsRefused: false, popupAt: 0, egressAsked: false, refusals: new Set(), hidden: false };
 }
 
 /** A remote source's id, from its machine and key. */
@@ -352,42 +346,11 @@ export class BrowserViews {
   /** The page a blur cancelled a hold on, owed the keyboard once the window is back and the page shown. */
   private returnTo: Page | null = null;
   private reportedWindowFocus: boolean | null = null;
-  /**
-   * This window's shell hears whether the window holds the keyboard; each
-   * remote screen's page hears whether its own tile does (`tileHasKeyboard`).
-   */
   private reportWindowFocus(focused: boolean): void {
-    if (this.reportedWindowFocus !== focused) {
-      this.reportedWindowFocus = focused;
-      this.emit(this.local, { kind: "window-focus", focused });
-    }
-    this.reportTileKeyboards(focused);
-  }
-
-  /**
-   * Whether a remote screen's tile holds the keyboard: the window is
-   * focused and what took the keyboard in it last is that screen's own view
-   * or a page it placed, the tile's own focus, as its clipboard asks
-   * (`remoteScreens.ts`). Its page says that to its machine as that view's
-   * keyboard, never as a window of that machine's
-   * (`docs/adr/0063-a-paired-view-is-the-operator.md`), so a window in the
-   * background, or the keyboard in this window's own shell, holds none for it.
-   */
-  private tileHasKeyboard(source: Source, windowFocused: boolean): boolean {
-    const keyboard = this.keyboard;
-    if (!source.remote || !windowFocused || keyboard === null) return false;
-    for (const page of this.pages.values()) if (page === keyboard) return page.source === source;
-    return keyboard === source.remote.contents();
-  }
-
-  /** Tells each remote screen's page its tile's keyboard when that moved or the page has not heard it. */
-  private reportTileKeyboards(windowFocused = this.window?.isFocused() ?? false): void {
-    for (const source of this.sources.values()) {
-      const focused = this.tileHasKeyboard(source, windowFocused);
-      if (!source.remote || source.toldKeyboard === focused) continue;
-      source.toldKeyboard = focused;
-      this.emit(source, { kind: "window-focus", focused });
-    }
+    if (this.reportedWindowFocus === focused) return;
+    this.reportedWindowFocus = focused;
+    this.emit(this.local, { kind: "window-focus", focused });
+    for (const source of this.sources.values()) this.emit(source, { kind: "window-focus", focused });
   }
   /**
    * Whether the window has had its `focus` event since its last `blur`. On
@@ -623,20 +586,6 @@ export class BrowserViews {
     if (earlier?.remote) this.removeRemote(earlier.remote);
     const source = newSource(id, remote);
     this.sources.set(id, source);
-    // A new screen holds no keyboard until its tile takes it.
-    this.reportTileKeyboards();
-  }
-
-  /**
-   * A remote screen's page has a new document, which has heard nothing: it
-   * is told its tile's keyboard now, which its preload keeps for the page's
-   * listener (`desktop/src/preload/remote.ts`).
-   */
-  remoteDocumentReady(remote: RemoteSource): void {
-    const source = this.sourceOf(remote);
-    if (!source) return;
-    source.toldKeyboard = null;
-    this.reportTileKeyboards();
   }
 
   /** The screen is gone (trimmed, another key, unpaired, every screen closed): its pages and popups close with it. */
@@ -769,7 +718,6 @@ export class BrowserViews {
   /** A remote screen's view took the keyboard: a page's navigation gives it back there. */
   viewFocused(contents: WebContents): void {
     this.keyboard = contents;
-    this.reportTileKeyboards();
   }
 
   /**
@@ -919,7 +867,6 @@ export class BrowserViews {
     // pages' focus, blur and visibility after `browser.window_return`, says what took it.
     window.webContents.on("focus", () => {
       this.keyboard = null;
-      this.reportTileKeyboards();
       this.log.event("browser.shell_focus", { window_focused: window.isFocused(), owed: this.returnTo !== null });
     });
     // macOS reports the window hidden while nothing of it is drawn (covered,
@@ -2040,7 +1987,6 @@ export class BrowserViews {
 
   private tookKeyboard(page: Page): void {
     this.keyboard = page;
-    this.reportTileKeyboards();
     // Another page holding the keyboard settles the debt: it is not the page the hold began on.
     if (this.returnTo && this.returnTo !== page) this.returnTo = null;
     if (page.visible) this.emit(page.source, { kind: "focus", workspace: page.workspace, id: page.id });
@@ -2245,7 +2191,6 @@ export class BrowserViews {
     if (this.returnTo === page) this.returnTo = null;
     if (this.keyboard === page) this.keyboard = null;
     this.pages.delete(page.key);
-    if (this.keyboard === null) this.reportTileKeyboards();
     // A remote screen's page was never a CDP target.
     if (!page.source.remote) this.publishCdp({ contentsId: page.contentsId, reason: reason === "idle" ? "evicted" : reason });
     // An outside file's page resolved no route, so the daemon has none to let

@@ -152,11 +152,6 @@ fn dialed_device() -> Device {
 /// The device's session as the core takes it: its one tab, and the agent in
 /// it with state sequence `seq`, or no agent.
 fn report(runtime: &mut Runtime, seq: Option<u64>) {
-    runtime.ingest_remote_session(DEVICE, Ok(reported(seq)));
-}
-
-/// The session `report` hands the core.
-fn reported(seq: Option<u64>) -> RemoteSessionSnapshot {
     let mut reported = session(vec![engine_workspace(DEVICE, "w1", PATH, &[("t1", PATH)])]);
     if let Some(seq) = seq {
         reported.agents = project_agents(
@@ -170,7 +165,7 @@ fn reported(seq: Option<u64>) -> RemoteSessionSnapshot {
         )
         .agents;
     }
-    reported
+    runtime.ingest_remote_session(DEVICE, Ok(reported));
 }
 
 /// The device's session as its engine names its panes, before the core
@@ -323,67 +318,6 @@ fn a_dialed_devices_agent_sleeps_by_the_hours_and_wakes_into_the_same_conversati
     let mut back = engine_session(9);
     runtime.observe_device_session(DEVICE, &mut back, None);
     assert_eq!(phase(&runtime), None, "the agent back in its pane is awake");
-}
-
-/// ADR 0020 with ADR 0063, the device form of the wake on return: with the
-/// device in front, its tab in front is off screen while every window of
-/// this machine shows another computer's screen and no paired machine's
-/// view is seated, so the hours put its agent to sleep there; this machine's
-/// screen showing again is a visit of that tab, which wakes the agent on the
-/// device into the same conversation, as a tab coming on screen there does.
-#[test]
-fn a_screen_showing_this_machine_again_wakes_the_agent_asleep_in_the_device_in_front() {
-    let device = dialed_device();
-    // The device in front, its engine's keyboard in its one tab.
-    let in_front = || {
-        let mut session = reported(Some(4));
-        session.focused_tab_id = Some(format!("remote:{DEVICE}:tab:t1"));
-        session
-    };
-    {
-        let mut runtime = device.shared.lock().unwrap();
-        runtime.set_front_device(Some(DEVICE.into()));
-        runtime.ingest_remote_session(DEVICE, Ok(in_front()));
-        assert!(
-            runtime.agent_sleep_on_screen(Some(DEVICE)).contains(PANE),
-            "the device's tab in front is on screen"
-        );
-        runtime.dispatch_json(&event("window_screen", json!({"screen": "computer"})));
-        assert!(
-            !runtime.agent_sleep_on_screen(Some(DEVICE)).contains(PANE),
-            "nothing shows this machine"
-        );
-        runtime.dispatch_json(&event("agent_sleep_set", json!({"after_hours": 12})));
-        let later = unix_milliseconds() + 13 * 60 * 60 * 1000;
-        runtime.tick_node_agent_sleep(DEVICE, later);
-        assert_eq!(phase(&runtime), Some(SleepPhase::Ending));
-    }
-    wait(&device.shared, "the end landed", |runtime| {
-        phase(runtime) == Some(SleepPhase::Sleeping)
-    });
-
-    let mut runtime = device.shared.lock().unwrap();
-    // The ended agent still listed a moment, the device's tab still in front.
-    runtime.ingest_remote_session(DEVICE, Ok(in_front()));
-    assert_eq!(phase(&runtime), Some(SleepPhase::Sleeping));
-    runtime.dispatch_json(&event("window_screen", json!({"screen": "own"})));
-    assert_eq!(
-        phase(&runtime),
-        Some(SleepPhase::Waking),
-        "this machine's screen back wakes the agent in the device's tab in front"
-    );
-    drop(runtime);
-    wait(&device.shared, "the wake started", |_| {
-        !device.engine.calls_of("start_agent").is_empty()
-    });
-    let start = &device.engine.calls_of("start_agent")[0];
-    assert_eq!(start["pane"], DEVICE_PANE);
-    let args = serde_json::from_value::<Vec<String>>(start["args"].clone()).unwrap();
-    assert_eq!(
-        args[..2],
-        ["--resume".to_owned(), SESSION.to_owned()],
-        "the same conversation, on the device"
-    );
 }
 
 /// A device that is not connected neither puts an agent to sleep nor wakes

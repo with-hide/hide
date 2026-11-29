@@ -3,7 +3,7 @@
 //! delegated child's open does to its ancestors. Each test drives the
 //! runtime's own opens, events and reads, and reads the rows it publishes.
 
-use super::super::look::FocusScreen;
+use super::super::unseen_views::FocusScreen;
 use super::*;
 use crate::agent_state::RowMark;
 use crate::view_layout::DisplayKind;
