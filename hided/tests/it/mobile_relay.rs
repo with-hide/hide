@@ -1085,8 +1085,8 @@ async fn an_operator_notice_reaches_an_app_phone_through_the_relay() {
             session_modified_at_unix_ms: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
+            rests: false,
         }],
         activity + hide_core::delivery::INACTIVITY_MS,
     )
