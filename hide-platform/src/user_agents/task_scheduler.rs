@@ -16,6 +16,11 @@
 //! it a console no window shows. A task carries no environment and no
 //! output file: an agent with either is refused, and its program writes its
 //! own log.
+//!
+//! A task that names no priority gets 7, the below-normal class, and a
+//! process started by one of that class inherits it, so the program and
+//! everything it starts would wait behind the programs the account starts
+//! itself. The task names [`PRIORITY`], the normal class.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,6 +36,9 @@ const COMMAND_WITHIN: Duration = Duration::from_secs(15);
 const FOLDER: &str = "\\Hide\\";
 /// How often the logon trigger repeats.
 const EVERY: &str = "PT1M";
+/// The task's priority: 4 to 6 are the normal priority class, the one a
+/// program the account starts gets; 7, the default, is below normal.
+const PRIORITY: u8 = 4;
 
 #[derive(Clone, Debug)]
 pub(super) struct TaskScheduler {
@@ -248,7 +256,8 @@ impl TaskScheduler {
 
 /// `agent`'s task definition: started at `user`'s logon and again each
 /// minute while the session lasts, never beside a run still going, with no
-/// time limit and on battery too, its program under a headless console.
+/// time limit and on battery too, at the normal priority, its program under
+/// a headless console.
 fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
     let mut arguments = String::from("--headless ");
     arguments.push_str(&quote(&agent.program.to_string_lossy()));
@@ -278,7 +287,7 @@ fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
             "<Enabled>true</Enabled><Hidden>false</Hidden>",
             "<RunOnlyIfIdle>false</RunOnlyIfIdle>",
             "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
-            "<Priority>7</Priority>",
+            "<Priority>{priority}</Priority>",
             "</Settings>\r\n",
             "<Actions Context=\"Author\"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\r\n",
             "</Task>\r\n"
@@ -286,6 +295,7 @@ fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
         label = escape(agent.label),
         user = escape(user),
         every = EVERY,
+        priority = PRIORITY,
         command = escape(&conhost.to_string_lossy()),
         arguments = escape(&arguments),
     )
@@ -373,6 +383,9 @@ mod tests {
             task.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"),
             "{task}"
         );
+        // The normal priority class, not the below-normal one a task gets
+        // by default and its program's children would inherit.
+        assert!(task.contains("<Priority>4</Priority>"), "{task}");
         assert!(
             task.contains("<Command>C:\\Windows\\System32\\conhost.exe</Command><Arguments>--headless &quot;C:\\Users\\example\\a&amp;b\\.hide\\core\\0123\\hided.exe&quot; &quot;core-login&quot; &quot;--state-dir&quot; &quot;C:\\Users\\example\\a&amp;b\\.hide\\state&quot;</Arguments>"),
             "{task}"

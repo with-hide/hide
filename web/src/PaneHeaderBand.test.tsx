@@ -194,7 +194,41 @@ it("says the parent waits on its working children after the request, in the side
     expect(row.querySelector("[data-pane-turn-request-text]")?.textContent).toBe("Find the missing requests");
     expect(row.querySelector("[data-pane-children-wait]")?.textContent).toBe("Waiting on 2 children");
     expect(row.querySelector("[data-pane-own-progress]")).toBeNull();
+    // A core that sends no background count (one that predates it) leaves only those words out.
+    expect(row.querySelector("[data-pane-background-wait]")).toBeNull();
+    expect(row.textContent).toBe("5Find the missing requests→Waiting on 2 children");
   } finally { await unmount(); }
+});
+
+it("says the background tasks an ended turn left after its other words, with the core's count", async () => {
+  const finished = await mount({ working: false, notice: null, band: null, request: { text: "Set up the practice folder", images: 0 }, finished: true, progress: "Put the plan in plan.md", waiting_on_background: 2 }, [], { paneId: "solo" });
+  try {
+    const row = finished.container.querySelector('[data-pane-header-band="finished"]')!;
+    expect(row.querySelector('[data-pane-turn-part="answer"]')?.textContent).toBe("→DonePut the plan in plan.md·Waiting on 2 background tasks");
+    expect(row.querySelector("[data-pane-background-wait]")?.textContent).toBe("Waiting on 2 background tasks");
+  } finally { await finished.unmount(); }
+  // A turn waiting on its background tasks alone still says its request and them.
+  const alone = await mount({ working: false, notice: null, band: null, request: { text: "Run the build", images: 0 }, waiting_on_background: 1 }, [], { paneId: "solo" });
+  try {
+    const row = alone.container.querySelector('[data-pane-header-band="waiting"]')!;
+    expect(row.textContent).toBe("Run the build→Waiting on 1 background task");
+  } finally { await alone.unmount(); }
+});
+
+// A narrow pane cuts every part of the row where it overflows (agent-panes.md): the background words shrink and cut by the
+// same rule as the waiting words beside them, in one line and in two. jsdom draws no layout;
+// the widths themselves were measured in a browser (pull request 3256).
+it("cuts the background words by the waiting words' own rule in one line and in two", async () => {
+  const rest = (mode: "one_line" | "two_lines") => ({ status: { pane_focus_request: null }, ui_state: { pane_turn_row_mode: mode } }) as SnapshotRest;
+  for (const mode of ["one_line", "two_lines"] as const) {
+    const { container, unmount } = await mount({ working: false, notice: null, band: null, request: { text: "Set up the practice folder", images: 0 }, waiting_on_children: 1, waiting_on_background: 1 }, childrenFixture(), { rest: rest(mode) });
+    try {
+      const waiting = container.querySelector<HTMLElement>("[data-pane-children-wait]")!;
+      const background = container.querySelector<HTMLElement>("[data-pane-background-wait]")!;
+      expect(background.className, mode).toBe(waiting.className);
+      expect(background.classList.contains("truncate") && background.classList.contains("min-w-0") && !background.classList.contains("shrink-0"), mode).toBe(true);
+    } finally { await unmount(); }
+  }
 });
 
 it("draws each child's logo after its status mark in the tree popover", async () => {
