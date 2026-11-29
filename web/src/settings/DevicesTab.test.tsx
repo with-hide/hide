@@ -95,7 +95,7 @@ it("grows one line under the device for a failed part, with Reinstall, and the l
   await whole.unmount();
 });
 
-it("grows the same line, with Reinstall, for an agent's hook the core says Reinstall repairs while every part is whole (with-hide/hide#3233)", async () => {
+it("grows the same line, with Reinstall, for an agent's hook the core says Reinstall repairs while every part is whole (with-hide/hide issue 3233)", async () => {
   const taken = remote("mini", { kit: kit([part("cli", "installed"), part("claude_code_hook", "installed")], { problems: [{ label: "Grok hook", state: "removed", why: { cause: "taken_out" } }] }) });
   const view = await mount(state([taken]));
   expect(view.q('[data-kit-problem="mini"]')?.textContent).toContain("Grok hook: Removed");
