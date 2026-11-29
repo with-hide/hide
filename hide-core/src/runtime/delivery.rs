@@ -53,11 +53,20 @@ pub(crate) struct Observation {
     /// Input hide sent before it was consumed by that work, such as the
     /// answer to a menu.
     pub entered_working_at_unix_ms: u64,
-    /// The newest input the operator released by pressing Deliver now on
-    /// this pane's waiting letters (`deliver_letters_now`): input up to it is
-    /// no draft the bell waits for, since the operator saw the composer above
-    /// which the mark sits and chose to ring. Input after it is a draft again.
+    /// The newest input known not to wait in the composer: released by the
+    /// operator pressing Deliver now on this pane's waiting letters
+    /// (`deliver_letters_now`), since they saw the composer above which the
+    /// mark sits and chose to ring; read gone by a composer read; or taken by
+    /// a question the engine read the agent blocked at, once it has left the
+    /// screen (`observe_delivery`). Input up to it is no draft the bell or
+    /// the waiting line waits for; input after it is a draft again.
     pub released_input_at_unix_ms: u64,
+    /// Since when the engine reads the agent blocked at a question of its own
+    /// (a folder trust question, a permission) that found nothing unsent in
+    /// its composer: input after it went to the question. `None` while the
+    /// agent is not blocked, or was blocked over a draft, which the question
+    /// leaves in the composer.
+    pub asked_clean_since_unix_ms: Option<u64>,
     /// How many inputs were noted here, each counted once whatever its
     /// clock says: a writer that read it before an off-lock write knows
     /// after the write whether anyone else's input came meanwhile
@@ -455,7 +464,23 @@ impl Runtime {
                     _ if draft_kept => now.saturating_sub(1),
                     _ => now,
                 },
-                released_input_at_unix_ms: previous.map_or(0, |old| old.released_input_at_unix_ms),
+                // Input typed while the engine read the agent blocked, over a
+                // composer with nothing unsent, went to its question, which
+                // took it: once the question has left the screen, it is no
+                // draft in the composer, whoever typed it.
+                released_input_at_unix_ms: match previous {
+                    Some(old) if status != "blocked" && old.asked_clean_since_unix_ms.is_some() => {
+                        old.released_input_at_unix_ms.max(old.last_input_at_unix_ms)
+                    }
+                    Some(old) => old.released_input_at_unix_ms,
+                    None => 0,
+                },
+                asked_clean_since_unix_ms: match previous {
+                    _ if status != "blocked" => None,
+                    Some(old) if old.status == "blocked" => old.asked_clean_since_unix_ms,
+                    Some(old) => (!old.unsent_draft()).then_some(now),
+                    None => (!draft_kept).then_some(now),
+                },
                 input_generation: previous.map_or(0, |old| old.input_generation),
                 pane_send_generation: previous.and_then(|old| old.pane_send_generation),
                 answered_at_unix_ms: previous.map_or(0, |old| old.answered_at_unix_ms),
@@ -3789,6 +3814,33 @@ pub(crate) mod tests {
                 Err(Hold::Draft),
                 "{status}"
             );
+        }
+    }
+
+    /// Keys typed while the engine reads the agent blocked at its own
+    /// question (a folder trust question answered by the operator or by an
+    /// agent's `hide pane send`) went to the question: once it has left the
+    /// screen they are no draft the bell or the waiting line waits for. A
+    /// draft typed before the question stays one, and a key after it is a
+    /// draft again.
+    #[test]
+    fn input_a_question_took_is_no_draft_once_it_left_but_a_draft_before_it_stays() {
+        for draft_before in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _, _, _) = fixture(root.path());
+            let mut guard = runtime.lock().unwrap();
+            observe_recipient_status(&mut guard, "idle", 2);
+            clocks(&mut guard, "recipient", true);
+            if draft_before {
+                guard.note_delivery_key_at("recipient", 10);
+            }
+            observe_recipient_status(&mut guard, "blocked", 3);
+            guard.note_delivery_key_at("recipient", 20);
+            observe_recipient_status(&mut guard, "idle", 4);
+            let unsent = |guard: &Runtime| guard.delivery_observations["recipient"].unsent_draft();
+            assert_eq!(unsent(&guard), draft_before, "draft before: {draft_before}");
+            guard.note_delivery_key_at("recipient", 30);
+            assert!(unsent(&guard), "a key after the question is a draft");
         }
     }
 

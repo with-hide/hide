@@ -232,7 +232,9 @@ impl Patience {
 /// refuses); for an agent whose read reports turns, a read settled the engine's
 /// current state; hide has routed no input for the quiet period and none
 /// newer than the last submission and the last start of work (input before
-/// either was consumed by it, a menu answer for one); and the pane still
+/// either was consumed by it, a menu answer for one) or the last question of
+/// the agent's own that took the keys typed at it and left the screen (a
+/// folder trust question answered); and the pane still
 /// hosts the session the letter was written for.
 ///
 /// A forced letter skips the kind's bell declaration, the mid-turn wait, an
@@ -2255,6 +2257,7 @@ mod tests {
             last_submit_at_unix_ms: NOW - 60_000,
             entered_working_at_unix_ms: NOW - 120_000,
             released_input_at_unix_ms: 0,
+            asked_clean_since_unix_ms: None,
             input_generation: 0,
             pane_send_generation: None,
             answered_at_unix_ms: 0,
