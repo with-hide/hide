@@ -373,8 +373,9 @@ fn pane_bands_leave_pull_requests_and_results_to_the_header() {
 
 /// The second row leads with the turn's request while it shows the turn: an
 /// ask, the agent working, or a finished turn the operator has not looked at,
-/// which says its result, or a wait on working children. A read finished
-/// turn, any other wait and an idle pane have no row (PRD pane-last-request
+/// which says its result, or a wait on working children, subagents or
+/// background tasks. A read finished turn, any other wait and an idle pane
+/// have no row (PRD pane-last-request
 /// B1, B10, B11).
 #[test]
 fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
@@ -463,6 +464,39 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
         (background.waiting_on_children, background.request),
         (None, None)
     );
+    // Background tasks the session proves still run after the turn ended are
+    // counted on the row with the request, the count the sidebar row says,
+    // beside a children wait too and after a finished turn not looked at.
+    agent.row_facts = Some(crate::request_view::RowFacts {
+        wake_devices: 1,
+        ..Default::default()
+    });
+    let background = header::of(&pane, Some(&agent), None, None);
+    assert_eq!(
+        (background.waiting_on_background, background.request),
+        (Some(1), summary.clone())
+    );
+    agent.wait = Some(crate::model::AgentWait::Children);
+    let beside = header::of(&pane, Some(&agent), None, None);
+    assert_eq!(
+        (beside.waiting_on_children, beside.waiting_on_background),
+        (Some(2), Some(1))
+    );
+    agent.state.verb = RequestVerb::Result;
+    let finished = header::of(&pane, Some(&agent), None, None);
+    assert_eq!(
+        (finished.finished, finished.waiting_on_background),
+        (true, Some(1))
+    );
+    agent.unread = false;
+    assert_eq!(
+        header::of(&pane, Some(&agent), None, None).waiting_on_background,
+        None
+    );
+    agent.unread = true;
+    agent.state.verb = RequestVerb::Waiting;
+    agent.wait = Some(crate::model::AgentWait::Background);
+    agent.row_facts = None;
     // A quiet agent waiting on its own subagents shows the request and their
     // count, beside its children's when it waits on them too; subagents of
     // an agent that waits on anything else are no wait of the head's.
