@@ -283,8 +283,8 @@ mod tests {
             let native: Vec<String> = native.iter().map(|word| (*word).to_owned()).collect();
             launched(kind, &native, prompt, Some(&by_name))
         };
-        // Typed by default: OpenCode, Pi and Cursor declare no launch.
-        for kind in ["opencode", "pi", "cursor"] {
+        // Typed by default: OpenCode, Pi, Cursor and agy declare no launch.
+        for kind in ["opencode", "pi", "cursor", "antigravity"] {
             assert_eq!(words(kind, &[], "go"), Ok(None), "{kind}");
         }
         assert!(matches!(
@@ -298,10 +298,6 @@ mod tests {
         assert_eq!(
             words("codex", &[], "-x\ny"),
             Ok(Some(vec!["--".into(), "-x\u{2028}y".into()]))
-        );
-        assert_eq!(
-            words("antigravity", &[], "@a"),
-            Ok(Some(vec!["-i".into(), "@a".into()]))
         );
         // A whole brief, 16 KiB, rides the start.
         let brief = "x".repeat(16 * 1024);
