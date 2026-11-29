@@ -833,29 +833,16 @@ impl Runtime {
         // A try that met the agent not taking input again, in the same
         // state, is the one already recorded; the last allowed one pauses
         // the line as refused, with its reason and 보내기, for the operator.
+        // Counted only once the line proves to be the one on its way.
         let tries = match sent {
-            Sent::NotNow => {
-                let met = self
-                    .input_queue
-                    .not_now
-                    .entry(pane.to_owned())
-                    .or_insert((seq, 0));
-                if met.0 != seq {
-                    *met = (seq, 0);
-                }
-                met.1 += 1;
-                met.1
-            }
-            _ => {
-                self.input_queue.not_now.remove(pane);
-                0
-            }
+            Sent::NotNow => match self.input_queue.not_now.get(pane) {
+                Some((met, tries)) if *met == seq => tries + 1,
+                _ => 1,
+            },
+            _ => 0,
         };
-        let sent = if tries >= NOT_NOW_TRIES {
-            crate::diagnostic!(serde_json::json!({
-                "component": "input_queue", "kind": "input_queue.retry_capped",
-                "pane_id": pane, "line_id": id, "tries": tries,
-            }));
+        let capped = tries >= NOT_NOW_TRIES;
+        let sent = if capped {
             Sent::Failed(Failure::Refused)
         } else {
             sent
@@ -866,6 +853,19 @@ impl Runtime {
             .settle(pane, id, sent, seq, observed)
         {
             return false;
+        }
+        if tries == 0 {
+            self.input_queue.not_now.remove(pane);
+        } else {
+            self.input_queue
+                .not_now
+                .insert(pane.to_owned(), (seq, tries));
+        }
+        if capped {
+            crate::diagnostic!(serde_json::json!({
+                "component": "input_queue", "kind": "input_queue.retry_capped",
+                "pane_id": pane, "line_id": id, "tries": tries,
+            }));
         }
         let repeated = tries > 1;
         match sent {
