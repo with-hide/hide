@@ -15,7 +15,8 @@ pub struct Header {
     pub working: bool,
     /// The request the second row leads with (PRD pane-last-request B1):
     /// present only while the row shows this turn, an ask, a raised ask, the
-    /// agent working or a finished turn the operator has not looked at.
+    /// agent working, waiting on children, subagents or background tasks, or
+    /// a finished turn the operator has not looked at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request: Option<TurnRequest>,
     /// The turn finished and the operator has not looked at the pane since
@@ -32,8 +33,9 @@ pub struct Header {
     /// 서브에이전트 2개 기다림`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on_subagents: Option<u32>,
-    /// The agent rests while background tasks it started run: how many, by
-    /// its turn's work left.
+    /// A turn that waits, or finished and not looked at, left background
+    /// tasks running: how many, by the turn's work left
+    /// (`agent_turn::settle`). The row adds `백그라운드 N개 기다림`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_on_background: Option<u32>,
 }
@@ -268,7 +270,7 @@ pub(crate) fn of(
         ])
         .then_some(turn.left.subagents)
         .filter(|subagents| *subagents > 0);
-        let waiting_on_background = waiting
+        let waiting_on_background = (waiting || finished)
             .then_some(turn.left.background)
             .filter(|background| *background > 0);
         let sentence = |line: Option<&str>| {

@@ -5,6 +5,13 @@
 //! ten seconds, while its marker file exists (`KeepAlive` `PathState`, which
 //! launchd also watches, so a marker that appears starts a job not
 //! running); with the marker gone it stays stopped.
+//!
+//! launchd runs a job that names no `ProcessType` as a daemon, which macOS
+//! schedules below the programs the account starts itself (priority 20
+//! against their 31), and what the job starts inherits that for as long as
+//! it runs. A build started beside it then takes the processor first, and a
+//! core and the panes it started answer seconds late. `Interactive` is the
+//! one type launchd schedules as it does an app, so the job names it.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -315,8 +322,8 @@ impl Launchd {
 }
 
 /// `agent`'s property list: started at load and at each start of the GUI
-/// session, and again after any exit while `marker` exists, at most every
-/// ten seconds.
+/// session, scheduled as a program the account started, and started again
+/// after any exit while `marker` exists, at most every ten seconds.
 fn plist(agent: &LoginAgent<'_>, marker: &Path) -> String {
     property_list(
         agent,
@@ -352,6 +359,7 @@ fn property_list(agent: &LoginAgent<'_>, restarts: &str) -> String {
             "<key>ProgramArguments</key><array>{arguments}</array>",
             "<key>EnvironmentVariables</key><dict>{environment}</dict>",
             "<key>LimitLoadToSessionType</key><string>Aqua</string>",
+            "<key>ProcessType</key><string>Interactive</string>",
             "<key>RunAtLoad</key><true/>",
             "{restarts}",
             "<key>StandardOutPath</key>{log}",

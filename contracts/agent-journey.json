@@ -1655,7 +1655,7 @@
     "cells": {
       "start": true,
       "start_untrusted": true,
-      "launch_brief": true,
+      "launch_brief": false,
       "reply": true,
       "integration": true,
       "guidance_memory": true,
@@ -1882,12 +1882,11 @@
     "stop_observer": null,
     "account_vars": [],
     "input": [
-      "launch_prompt",
       "typed"
     ],
     "wake": "pane",
     "title": "automatic",
-    "request_budget": 27,
+    "request_budget": 24,
     "fake_home": {
       "status": "exception",
       "auto_update": {

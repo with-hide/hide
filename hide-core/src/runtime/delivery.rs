@@ -2006,9 +2006,11 @@ impl Runtime {
         }
         let actor_pane = actor.pane_id.as_str();
         // A prompt hook's digest is the agent's own record of the prompt it
-        // took, and confirms a brief a spawn typed into this pane. Judged
-        // before the native identity: Codex reports its session on the very
-        // turn the brief starts, and the engine may not show it yet.
+        // took, and confirms a brief a spawn typed into this pane. It is also
+        // the agent's first turn, which ends a task start's waiting prompt's
+        // mark. Judged before the native identity: Codex, OpenCode 2 and agy
+        // report their session on that very turn, and the engine may not
+        // show it yet.
         if let Command::Pull {
             prompt_digest: Some(digest),
             point: hide_node_link::panes::PullPoint::Prompt,
@@ -2017,6 +2019,7 @@ impl Runtime {
             && hide_agent_hooks::delivery::valid_prompt_digest(digest)
         {
             self.confirm_brief_by_hook(actor_pane, digest);
+            self.end_start_line(actor_pane);
         }
         actor.require_native_identity()?;
         if !actor.code_owned() && crate::delivery::reserved_name(&actor.name) {

@@ -5738,6 +5738,87 @@ pub(crate) mod antigravity {
         );
     }
 
+    /// The record agy 1.5.19 wrote in a folder that is no Git repository,
+    /// with its trust answered before the conversation started: Hide reads
+    /// the conversation in that folder, and its `ask_question` call as a
+    /// question with its words and choices (mission-115 plain-folder).
+    #[test]
+    fn a_conversation_agy_started_in_a_plain_folder_reads_with_its_question() {
+        use hide_session::turns::UserTurnKind;
+        let native = Native::new();
+        assert!(!native.cwd.join(".git").exists(), "a plain folder");
+        fs::copy(
+            fixtures().join("antigravity-1.5.19-plain/transcript_full.jsonl"),
+            hide_session::antigravity::transcript(native.home.path(), AGY_ID),
+        )
+        .unwrap();
+        let transcript = read(
+            &hide_session::Accounts::new(native.home.path()),
+            &native.request,
+        )
+        .unwrap();
+        let people: Vec<_> = transcript
+            .events
+            .iter()
+            .filter(|event| event.kind == LabelEventKind::Human)
+            .collect();
+        assert_eq!(people.len(), 1);
+        assert!(people[0].text.starts_with("Use your ask_question tool"));
+        let turns = transcript.turns.unwrap();
+        assert_eq!(turns.waiting(), Some(Waiting::Question));
+        let fact = turns.user_turn().unwrap();
+        assert_eq!(fact.kind, UserTurnKind::Question);
+        let content = fact.content.unwrap();
+        assert_eq!(content.text(), "Which new file name should I create?");
+        assert_eq!(content.choices(), ["a.txt", "b.txt"]);
+    }
+
+    /// The proof is the same in a plain folder as in a Git one: a pane in
+    /// another folder never reads the conversation, and a conversation agy
+    /// keeps no folder for (one it ran behind its trust question, an empty
+    /// `workspace_uris`) is refused in its own folder too, never taken as a
+    /// match (mission-115 plain-folder).
+    #[test]
+    fn another_folders_or_a_folderless_agy_conversation_is_refused_in_any_folder() {
+        for git in [false, true] {
+            let native = Native::new();
+            if git {
+                fs::create_dir(native.cwd.join(".git")).unwrap();
+            }
+            let refusal = |request: &LabelTranscriptRequest| {
+                read(&hide_session::Accounts::new(native.home.path()), request).unwrap_err()
+            };
+            let other = native.home.path().join("other");
+            fs::create_dir(&other).unwrap();
+            let elsewhere = LabelTranscriptRequest {
+                cwd: Some(fs::canonicalize(&other).unwrap().display().to_string()),
+                ..native.request.clone()
+            };
+            assert_eq!(
+                refusal(&elsewhere),
+                hide_session::ReadRefusal::Refused("label_session_cwd_mismatch".into()),
+                "git {git}"
+            );
+            rusqlite::Connection::open(
+                native
+                    .home
+                    .path()
+                    .join(".gemini/antigravity-cli/conversation_summaries.db"),
+            )
+            .unwrap()
+            .execute(
+                "UPDATE conversation_summaries SET workspace_uris = '' WHERE conversation_id = ?1",
+                [AGY_ID],
+            )
+            .unwrap();
+            assert_eq!(
+                refusal(&native.request),
+                hide_session::ReadRefusal::Refused("label_session_cwd_unconfirmed".into()),
+                "git {git}"
+            );
+        }
+    }
+
     /// A route proof that meets agy writing its index says so, and a read a
     /// moment later proves the route: Fork, Sleep and resume read it again
     /// rather than refuse a conversation agy still keeps.

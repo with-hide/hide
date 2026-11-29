@@ -1277,7 +1277,7 @@ export type PaneHeader = {
   waiting_on_children?: number;
   /** The agent rests while subagents run inside its session: how many, said after the request. */
   waiting_on_subagents?: number;
-  /** The agent rests while background tasks it started run: how many, by its turn's work left. */
+  /** The turn, waiting or finished and not looked at, left background tasks running: how many, by its turn's work left. */
   waiting_on_background?: number;
 };
 /** The shown request in one line and its images, which the row counts. */
