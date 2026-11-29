@@ -46,6 +46,7 @@ import { rowPulls } from "./prMark";
 import { machineName } from "./screenMachine";
 import { checkoutPathOfPane, sessionTreeLines } from "./sessionTree";
 import { sessionOfAgent } from "./sessionWork";
+import { chooseSessionItem, sessionMenu, sessionResolvable, type SessionMenuId } from "./sessionMenu";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
@@ -535,8 +536,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   const record = session ? () => actions.openSessionRecord(session, { pane: agent.pane_id }) : null;
   const toggle = () => actions.toggleSessionTree(agent.pane_id);
   // The ⋯ and a right-click on the row open the same menu (PRD session-archive B1, D-27).
-  // The core refuses to resolve work that runs or waits, or an approval prompt (`sessions::resolve_refusal`), so the menu does not offer it.
-  const resolvable = !agent.resolved && agent.activity !== "working" && agent.group !== "working" && agent.demand !== "approval";
+  const resolvable = sessionResolvable(agent);
   const menu = useTaskMenu(agent, record, go, resolvable, disabled, actions, true);
   // The row's own mark words, as the sidebar row says them (status-marks B3, B33); a fold's rows say the fold.
   // A task waiting in 다시 볼 것 wears the ★ in its mark's slot (PRD revisit-group B6). A read ask rests in
@@ -661,56 +661,34 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
   );
 }
 
-type TaskMenuId = "record" | "pane" | "revisit" | "put_away" | "resolve" | "archive" | "close";
+type TaskMenuId = SessionMenuId | "pane" | "close";
 type TaskMenu = { items: () => MenuEntry<TaskMenuId>[]; select: (id: TaskMenuId) => void };
 
 /**
- * A row's menu (B15, B18; PRD session-archive B1): 기록 보기 · pane으로 ·
- * Resolve and, on a root task, 세션 보관, disabled with why where Hide cannot
- * archive it now; last, 세션 닫기, the pane menu's close for the row's pane.
+ * A row's menu (B15, B18; PRD session-archive B1): 기록 보기 · pane으로, then
+ * the session's own items the 프로젝트 list's row offers too (`sessionMenu`:
+ * 다시 볼 것 · 치우기 · 해결 and, on a root task, 세션 보관, disabled with why
+ * where Hide cannot archive it now); last, 세션 닫기, the pane menu's close for the row's pane.
  */
 function useTaskMenu(agent: AgentRow, record: (() => void) | null, onPane: () => void, resolvable: boolean, disabled: boolean, actions: Actions, root: boolean): TaskMenu {
   const { t } = useInterfaceTranslation();
   const items = (): MenuEntry<TaskMenuId>[] => {
-    const entries: MenuEntry<TaskMenuId>[] = [
-      { id: "record", icon: "record", label: t("taskLens.menu.record"), unavailable: record ? null : "", shortcut: "Space" },
-      { id: "pane", icon: "terminal", label: t("taskLens.menu.pane"), unavailable: disabled ? "" : null, shortcut: "↩" },
-    ];
-    // Before 해결 and 세션 보관 on a root task (PRD revisit-group D-08, B9); a read ask also offers 치우기, which
-    // puts it away until the agent asks something new, the row then resting like any other (needs-you-cleanup B15).
-    if (root) entries.push(revisitEntry(agent, disabled, t));
-    if (root && readAsk(agent)) entries.push({ id: "put_away", icon: "put_away", label: t("taskLens.menu.putAway"), unavailable: disabled ? "" : null });
-    if (resolvable) entries.push({ id: "resolve", icon: "check", label: t("agentSessions.resolve"), unavailable: disabled ? "" : null });
     const archive = root ? archiveOffer(useShellStore.getState().rest, agent, t) : { kind: "hidden" as const };
-    if (archive.kind === "offered") entries.push({ id: "archive", icon: "archive", label: t("archive.menu.archive"), unavailable: archive.unavailable, separated: true });
-    entries.push({ id: "close", icon: "close", label: t("taskLens.menu.close"), unavailable: disabled ? "" : null, separated: archive.kind !== "offered" });
-    return entries;
+    const session = sessionMenu(agent, { record: record !== null, root, resolvable, disabled, archive }, t);
+    return [
+      { ...session.record, shortcut: "Space" },
+      { id: "pane", icon: "terminal", label: t("taskLens.menu.pane"), unavailable: disabled ? "" : null, shortcut: "↩" },
+      ...session.actions,
+      ...(session.archive ? [session.archive] : []),
+      { id: "close", icon: "close", label: t("taskLens.menu.close"), unavailable: disabled ? "" : null, separated: session.archive === null },
+    ];
   };
   const select = (id: TaskMenuId) => {
-    if (id === "record") return record?.();
     if (id === "pane") return onPane();
-    if (id === "revisit") return revisitOn(agent) ? actions.finishRevisit(agent.pane_id) : actions.starSession(agent.pane_id);
-    if (id === "put_away") return actions.finishRevisit(agent.pane_id);
-    if (id === "resolve") return actions.resolveSession(agent.pane_id);
     if (id === "close") return actions.closeSession(agent.pane_id);
-    return actions.archiveSession(agent.pane_id);
+    return chooseSessionItem(id, agent, actions, record);
   };
   return { items, select };
-}
-
-/** Whether the task wears the ★: its menu and button then say 다시 볼 것에서 빼기. */
-function revisitOn(agent: AgentRow): boolean {
-  return agent.revisit?.starred === true;
-}
-
-/** An ask the operator read and has not answered, not put off with ☆: it rests in 쉬는 중 (operator decision 2026-11-23). */
-function readAsk(agent: AgentRow): boolean {
-  return agent.revisit?.read_ask === true && !agent.revisit.starred;
-}
-
-function revisitEntry(agent: AgentRow, disabled: boolean, t: TFunction<"translation">): MenuEntry<TaskMenuId> {
-  const on = revisitOn(agent);
-  return { id: "revisit", icon: on ? "unstar" : "star", label: t(on ? "taskLens.menu.revisitDone" : "taskLens.menu.revisit"), unavailable: disabled ? "" : null, separated: true };
 }
 
 /**

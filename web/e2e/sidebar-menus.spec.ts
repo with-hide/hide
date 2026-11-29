@@ -316,7 +316,11 @@ test("the agent row's menu copies the session id and the agent's reference with 
     // B7, B8
     await expect(agentRow).toBeVisible();
     let menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
-    expect(await menuLines(menu)).toEqual(["Show", "─", "Revisit later", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    // The session's items are the 태스크 list row's (sessionMenu); 해결 depends on whether the agent is working, so only the fixed ones are named.
+    const lines = await menuLines(menu);
+    expect(lines.slice(0, 2)).toEqual(["Show", "View record"]);
+    expect(lines).toEqual(expect.arrayContaining(["Revisit later", "Archive session"]));
+    expect(lines.slice(-4)).toEqual(["Copy name and ID", "Copy session id", "─", "Close tab…"]);
     await screenshot(page, "sidebar-menus-agent-dark");
     await page.locator('[data-menu-item="copy_session_id"]').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(SESSION);

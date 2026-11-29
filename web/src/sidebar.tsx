@@ -20,7 +20,7 @@ import { PR_LOOK, rowPulls } from "./prMark";
 import { CheckoutCardHint, pullRequestOpenExternal } from "./components/pr-card";
 import { isRemoteView, readViewer, subscribeViewer } from "./remoteView";
 import { DeviceRail } from "./components/device-rail";
-import { frontDeviceId, frontTitle, railShown, readsHere, sidebarBody } from "./devices";
+import { deviceConnected, frontDeviceId, frontTitle, railShown, readsHere, sidebarBody } from "./devices";
 import { asksOperator, badgeWords, sumMarks } from "./agentRow";
 import { Badge } from "./components/ui/badge";
 import { cn } from "./lib/utils";
@@ -63,7 +63,10 @@ import { commandLabel } from "./shortcutLabels";
 import type { Digit } from "./shortcuts";
 import { contextAgents, contextWorkspaces, deviceCatalogLine, remoteContext, remoteView } from "./remote";
 import { agentReference } from "./agentReference";
-import { starred } from "./components/revisit-mark";
+import { revisitOffer } from "./components/revisit-mark";
+import { archiveOffer } from "./archive";
+import { chooseSessionItem, sessionMenu, sessionResolvable } from "./sessionMenu";
+import { sessionOfAgent } from "./sessionWork";
 import { agentMenu, checkoutMenu, checkoutRemoving, FOLDER_CHECKOUT_ITEMS, folderMenu, primaryCheckout, projectMenu, type MenuHost, type MenuItem } from "./workspaceManage";
 import { projectIssueSource, settingsTarget } from "./projectSettings";
 import { machineName, windowDeviceId, windowFirst } from "./screenMachine";
@@ -1870,20 +1873,31 @@ function useAgentRowMenu(actions: Actions): AgentRowMenu {
         const state = useShellStore.getState();
         const number = agentNumber(state, agent.pane_id, useUiStore.getState());
         const chord = number === null ? "" : commandLabel(`select_agent_${number}`, state.rest?.ui_state);
-        return agentMenu(agent, chord, t);
+        // The 태스크 list's row offers the same session items (`sessionMenu`); a root is one the operator owns, as on its pane.
+        const root = revisitOffer(agent) !== "hidden";
+        const session = sessionMenu(agent, {
+          record: sessionOfAgent(agent) !== null,
+          root,
+          resolvable: root && sessionResolvable(agent),
+          disabled: !deviceConnected(state.rest, agent.device_id),
+          archive: archiveOffer(state.rest, agent, t),
+        }, t);
+        return agentMenu(agent, chord, t, session);
       },
       onSelect: (agent, item) => {
         switch (item) {
           case "show_agent":
             return actions.openAgent(agent.pane_id);
-          case "revisit":
-            return starred(agent) ? actions.finishRevisit(agent.pane_id) : actions.starSession(agent.pane_id);
           case "copy_reference":
             return actions.copyText(agentReference(agent), "agent reference");
           case "copy_session_id":
             return agent.session_id ? actions.copyText(agent.session_id, "session id") : undefined;
           case "close_tab":
             return actions.closeTabOfPane(agent.pane_id);
+          default: {
+            const session = sessionOfAgent(agent);
+            return chooseSessionItem(item, agent, actions, session ? () => actions.openSessionRecord(session, { pane: agent.pane_id }) : null);
+          }
         }
       },
     }),
