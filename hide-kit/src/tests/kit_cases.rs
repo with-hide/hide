@@ -502,9 +502,15 @@ fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
 #[cfg(unix)]
 fn an_installation_that_keeps_nothing_reads_the_accounts_own_and_writes_nothing() {
     let fixture = Fixture::new();
+    // OpenCode is switched on in the account and too old for its plugin.
+    program(
+        &fixture.home().join(".local/bin/opencode"),
+        "#!/bin/sh\necho '0.0.1'\n",
+    );
+    std::fs::create_dir_all(fixture.home().join(".config/opencode")).unwrap();
     apply(&fixture.target, &Scope::automatic());
-    let record = crate::record::kit_state_dir(fixture.home()).join("installed.json");
-    let before = (fixture.settings(), std::fs::read(&record).unwrap());
+    apply(&fixture.target, &Scope::agents(["opencode"], []));
+    let before = home_tree(fixture.home());
     let kept = crate::kept_elsewhere_target(fixture.home(), Default::default());
     let all = [
         ComponentId::Cli,
@@ -512,19 +518,40 @@ fn an_installation_that_keeps_nothing_reads_the_accounts_own_and_writes_nothing(
         ComponentId::CodexHook,
         ComponentId::CoordinationRetirement,
     ];
-    for report in [
-        status(&kept),
-        apply(&kept, &Scope::automatic()),
-        apply(&kept, &Scope::agents([], ["claude-code"])),
-        apply(&kept, &Scope::reinstall(all)),
-    ] {
-        assert!(report.refused.is_none(), "{report:?}");
+    // Each step is compared with the files right after it runs.
+    let steps: [(&str, &dyn Fn() -> KitReport); 4] = [
+        ("status", &|| status(&kept)),
+        ("pass", &|| apply(&kept, &Scope::automatic())),
+        ("agent switch", &|| {
+            apply(&kept, &Scope::agents([], ["claude-code"]))
+        }),
+        ("reinstall", &|| apply(&kept, &Scope::reinstall(all))),
+    ];
+    for (step, run) in steps {
+        let report = run();
+        assert!(report.refused.is_none(), "{step}: {report:?}");
         for id in [ComponentId::ClaudeCodeHook, ComponentId::CodexHook] {
             let part = report.components.iter().find(|part| part.id == id).unwrap();
             assert_eq!(part.state, ComponentState::Absent, "{part:?}");
             assert_eq!(
                 part.why.as_ref().map(|why| why.cause),
                 Some(PartCause::OtherInstall)
+            );
+        }
+        // The command and the old layout's retirement are that Hide's too.
+        for id in [ComponentId::Cli, ComponentId::CoordinationRetirement] {
+            assert_eq!(state(&report, id), ComponentState::Absent, "{step}: {id:?}");
+        }
+        // An agent too old for its hook reads as that Hide's, not as one
+        // to update: its own Hide judges it.
+        let opencode = report.agents.iter().find(|agent| agent.id == "opencode");
+        assert!(opencode.is_some_and(|agent| agent.enabled), "{step}");
+        // One agent of each hook kind: a hook part, a plugin, guidance.
+        for id in ["claude-code", "opencode", "grok"] {
+            let agent = report.agents.iter().find(|agent| agent.id == id);
+            assert!(
+                agent.is_some_and(|agent| agent.hook.is_some()),
+                "{step}: {id} has a hook piece"
             );
         }
         for agent in &report.agents {
@@ -547,11 +574,7 @@ fn an_installation_that_keeps_nothing_reads_the_accounts_own_and_writes_nothing(
             }
         }
         assert!(report.profiles.is_empty() && report.store.is_none());
-        assert_eq!(
-            (fixture.settings(), std::fs::read(&record).unwrap()),
-            before,
-            "nothing is written"
-        );
+        assert_eq!(home_tree(fixture.home()), before, "{step} writes nothing");
     }
 }
 
@@ -1086,6 +1109,32 @@ fn the_operators_request_turns_the_shared_daemon_off_once_and_says_so() {
         None,
         "a pass that was not asked answers nothing about it"
     );
+    assert_eq!(fixture.codex_writes().len(), 1);
+}
+
+/// The folder a split left keeps nothing of Hide's, but the operator's own
+/// request to turn Codex's shared server off is the machine's Codex
+/// setting, not a piece of Hide's, so it still runs there, once.
+#[test]
+fn an_installation_that_keeps_nothing_still_turns_the_shared_daemon_off_when_asked() {
+    let mut fixture = Fixture::new();
+    fake_codex(&mut fixture, "true");
+    let mut kept = crate::kept_elsewhere_target(fixture.home(), Default::default());
+    kept.codex = fixture.target.codex.clone();
+
+    let report = apply(&kept, &Scope::codex_daemon_off());
+
+    assert!(
+        matches!(&report.codex_daemon_off, Some(CodexDaemonOff::Done { .. })),
+        "{:?}",
+        report.codex_daemon_off
+    );
+    assert_eq!(fixture.daemon_setting(), "false");
+    assert_eq!(
+        fixture.codex_writes(),
+        ["features disable daemon_auto_start"]
+    );
+    assert_eq!(apply(&kept, &Scope::automatic()).codex_daemon_off, None);
     assert_eq!(fixture.codex_writes().len(), 1);
 }
 

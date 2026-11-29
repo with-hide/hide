@@ -744,6 +744,31 @@ fn remove_root(root: &Path) -> hide_kit::RemoveOutcome {
 mod tests {
     use super::*;
 
+    /// The node on a folder a split left keeps nothing
+    /// ([`KitPlace::KeptByAccount`]): the account's store and taking the
+    /// machine off Hide are its own Hide's, so both are refused and nothing
+    /// lands in the home.
+    #[test]
+    fn a_node_that_keeps_nothing_refuses_the_store_and_a_removal() {
+        let home = tempfile::tempdir().unwrap();
+        let mut env = Env::standalone(Some(home.path().to_path_buf()));
+        env.install.kit = KitPlace::KeptByAccount;
+        // Raised, so the kit asks no login shell for its search.
+        env.stop = Arc::new(AtomicBool::new(true));
+        for action in [
+            KitAction::Store {
+                changes: Vec::new(),
+            },
+            KitAction::FollowStore,
+            KitAction::StoreExport,
+            KitAction::Remove,
+        ] {
+            let refused = handle(action.clone(), "", &[], &env).unwrap_err();
+            assert_eq!(refused.code, ErrorCode::Unsupported, "{action:?}");
+        }
+        assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+    }
+
     /// A device helper started with a home of its own
     /// (`HIDE_DEV_DEVICE_HOME`) keeps every place its kit and state write
     /// under that home, whatever the account's environment still says: the

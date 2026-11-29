@@ -2161,48 +2161,78 @@ mod tests {
     fn a_machine_whose_node_keeps_nothing_has_a_quiet_row_and_no_hook_judgment() {
         use super::super::start_hook::{HookRefusal, StartHook};
         let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join("accounts/work").display().to_string();
-        let work = hide_agent_adapter::Profile {
-            id: hide_agent_adapter::ProfileId("p-work".into()),
-            name: "work".into(),
-            account: Some(hide_agent_adapter::AccountRef::Folder(folder.clone())),
+        let profile = |id: &str, folder: &str| hide_agent_adapter::Profile {
+            id: hide_agent_adapter::ProfileId(id.into()),
+            name: id.into(),
+            account: Some(hide_agent_adapter::AccountRef::Folder(
+                home.path().join(folder).display().to_string(),
+            )),
             version: 1,
             ..hide_agent_adapter::Profile::builtin_default("claude-code")
         };
+        let work = profile("p-work", "accounts/work");
+        // Its account was never made, so no kit can find it.
+        let unmade = profile("p-unmade", "accounts/unmade");
         hide_kit::prepare_account(home.path(), &work).unwrap();
         let mut target = hide_kit::kept_elsewhere_target(home.path(), Default::default());
         target.profiles = Some(hide_kit::ProfileSource::fixed(hide_kit::KitProfiles {
-            live: vec![work.clone()],
+            live: vec![work.clone(), unmade.clone()],
             going: Vec::new(),
         }));
-        let report = hide_kit::status(&target);
-        assert!(report.refused.is_none(), "{report:?}");
+        let listed = |profile: &hide_agent_adapter::Profile| {
+            let Some(hide_agent_adapter::AccountRef::Folder(folder)) = &profile.account else {
+                unreachable!()
+            };
+            hide_node_link::profiles::ListedProfile {
+                id: profile.id.clone(),
+                kind: "claude-code".into(),
+                name: profile.name.clone(),
+                account: profile.account.clone(),
+                account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
+                program: None,
+                env_keys: Vec::new(),
+                env: None,
+                version: 1,
+                removing: false,
+                place: None,
+                login: None,
+                account_variables: Vec::new(),
+            }
+        };
         let mut runtime = super::super::tests::runtime();
         let node = runtime.node.clone();
         runtime.ingest_profiles(
             node.as_str(),
             ProfilesRead::Listed(hide_node_link::profiles::ProfileList {
                 version: 1,
-                profiles: vec![hide_node_link::profiles::ListedProfile {
-                    id: work.id.clone(),
-                    kind: "claude-code".into(),
-                    name: "work".into(),
-                    account: work.account.clone(),
-                    account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
-                    program: None,
-                    env_keys: Vec::new(),
-                    env: None,
-                    version: 1,
-                    removing: false,
-                    place: None,
-                    login: None,
-                    account_variables: Vec::new(),
-                }],
+                profiles: vec![listed(&work), listed(&unmade)],
                 defaults: std::collections::BTreeMap::new(),
                 unjudged: None,
             }),
         );
-        runtime.ingest_kit_report(node.as_str(), &report);
+        // What a read answers, then what the pass a start asks for answers.
+        for (step, report) in [
+            ("status", hide_kit::status(&target)),
+            (
+                "pass",
+                hide_kit::apply(&target, &hide_kit::Scope::automatic()),
+            ),
+        ] {
+            assert!(report.refused.is_none(), "{step}: {report:?}");
+            runtime.ingest_kit_report(node.as_str(), &report);
+            assert_eq!(
+                runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+                StartHook::Ready,
+                "{step}"
+            );
+            assert_eq!(
+                runtime
+                    .start_hook(node.as_str(), "claude", Some("p-unmade"))
+                    .after_pass(),
+                Err(HookRefusal::Unchecked),
+                "{step}: an account no kit finds is not judged ready"
+            );
+        }
         let row = runtime.kit_view(node.as_str());
         assert_eq!(row.unavailable, None);
         assert!(

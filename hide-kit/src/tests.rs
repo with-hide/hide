@@ -376,7 +376,8 @@ impl Fixture {
     }
 }
 
-#[cfg(unix)]
+/// Every path under `home` with its permissions (the mode on Unix, whether
+/// it is read-only elsewhere) and a file's bytes.
 fn home_tree(home: &Path) -> std::collections::BTreeMap<PathBuf, (u32, Option<Vec<u8>>)> {
     let mut result = std::collections::BTreeMap::new();
     let mut pending = vec![home.to_path_buf()];
@@ -391,7 +392,7 @@ fn home_tree(home: &Path) -> std::collections::BTreeMap<PathBuf, (u32, Option<Ve
             };
             result.insert(
                 entry.path().strip_prefix(home).unwrap().to_path_buf(),
-                (metadata.permissions().mode(), contents),
+                (permissions(&metadata), contents),
             );
             if metadata.is_dir() {
                 pending.push(entry.path());
@@ -399,4 +400,14 @@ fn home_tree(home: &Path) -> std::collections::BTreeMap<PathBuf, (u32, Option<Ve
         }
     }
     result
+}
+
+#[cfg(unix)]
+fn permissions(metadata: &std::fs::Metadata) -> u32 {
+    metadata.permissions().mode()
+}
+
+#[cfg(not(unix))]
+fn permissions(metadata: &std::fs::Metadata) -> u32 {
+    u32::from(metadata.permissions().readonly())
 }
