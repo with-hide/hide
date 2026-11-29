@@ -926,17 +926,27 @@ export class BrowserViews {
     // or ordered out), and the shell then draws no frame, so it sends no sync.
     window.on("show", () => this.log.event("browser.window_visible", { visible: true, owed: this.returnTo !== null }));
     window.on("hide", () => this.log.event("browser.window_visible", { visible: false, owed: this.returnTo !== null }));
-    window.on("closed", () => {
-      this.cancelCycle();
-      for (const page of [...this.pages.values()]) this.destroy(page, "window_closed");
-      if (this.window === window) {
+    // Electron marks the window destroyed before it emits `closed`, so the
+    // window, and the remote screens drawn in it, are let go of first, before
+    // any page closes and before the host's own `closed` listeners close those
+    // screens: what runs while they close finds no window, so no keyboard, and
+    // no screen to tell. A screen's view ends with the window, and its machine
+    // drops that view's keyboard with its connection
+    // (`docs/adr/0063-a-paired-view-is-the-operator.md`).
+    window.prependListener("closed", () => {
+      const current = this.window === window;
+      if (current) {
         this.window = null;
-        this.unloaded.clear();
-        this.local.newestLoad = null;
         for (const source of this.sources.values()) this.forgetSource(source);
         this.sources.clear();
         if (this.idleTimer) clearInterval(this.idleTimer);
         this.idleTimer = null;
+      }
+      this.cancelCycle();
+      for (const page of [...this.pages.values()]) this.destroy(page, "window_closed");
+      if (current) {
+        this.unloaded.clear();
+        this.local.newestLoad = null;
       }
     });
   }

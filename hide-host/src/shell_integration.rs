@@ -24,12 +24,16 @@
 //!   is passed inline as Herdr passed its own, because a script file would
 //!   need an execution policy that allows scripts.
 //!
-//! A shell starts as Herdr started its own by default (Herdr's `auto` mode):
+//! A shell starts as Herdr started its own by default (Herdr's `auto` mode,
+//! `hide_platform::host::TERMINAL_SHELL_IS_LOGIN`):
 //! a login shell on macOS and not on Linux. Other Unix shells, and an
 //! integration that cannot be installed, get an explicit ordinary launch
 //! with Plain readiness (`hide-core`'s `agent_start`). On macOS the same
 //! hided executable replaces itself with that shell using its login argv0;
 //! Linux starts it directly. Neither route invents shell-specific flags.
+//! A login shell's launch names this process's `PATH`, which the login shell
+//! builds its own from; every other pane starts from the account search
+//! (`hide_platform::programs::account_path`).
 //!
 //! The files live under the node's account home
 //! (`hide_kit::layout::shell_integration`), one folder per version of their
@@ -161,8 +165,7 @@ fn require_executable(path: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 fn plain(shell: &str, executor: Option<&Path>) -> io::Result<ShellLaunch> {
-    #[cfg(target_os = "macos")]
-    let command = {
+    let command = if hide_platform::host::TERMINAL_SHELL_IS_LOGIN {
         let executor = executor.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -183,17 +186,43 @@ fn plain(shell: &str, executor: Option<&Path>) -> io::Result<ShellLaunch> {
             shell.into(),
             "--login".into(),
         ]
-    };
-    #[cfg(not(target_os = "macos"))]
-    let command = {
-        let _ = executor;
+    } else {
         vec![shell.into()]
     };
+    let mut env = std::collections::BTreeMap::new();
+    if hide_platform::host::TERMINAL_SHELL_IS_LOGIN {
+        login_shell_path(&mut env)?;
+    }
     Ok(ShellLaunch {
         command,
-        env: Default::default(),
+        env,
         readiness: ShellReadiness::Plain,
     })
+}
+
+/// Names, for a login shell, the `PATH` it starts from: this process's own,
+/// which is what the account search asks the login shell with
+/// (`hide_platform::programs::account_path`). A login shell builds its
+/// `PATH` from the one it is given: `path_helper` puts the system's folders
+/// first and a startup file's "already on `PATH`" guard (`pnpm setup`'s,
+/// rustup's) skips its folder, so started from the search's answer it would
+/// order the folders otherwise than the search read them. The pane takes a
+/// `PATH` its launch names over the search's (`hide-node`'s `engine_panes`).
+/// With no `PATH` of its own the process names none, and the pane starts
+/// from the search.
+#[cfg(unix)]
+fn login_shell_path(env: &mut std::collections::BTreeMap<String, String>) -> io::Result<()> {
+    let Ok(path) = hide_platform::host::login_path() else {
+        return Ok(());
+    };
+    let path = path.into_string().map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "this process's PATH cannot be represented",
+        )
+    })?;
+    env.insert("PATH".into(), path);
+    Ok(())
 }
 
 /// Windows keeps the PowerShell launch and prompt contract Herdr had.
@@ -223,7 +252,7 @@ pub fn install(home: &Path, user: &UserShell) -> io::Result<Option<ShellLaunch>>
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     // Herdr's `auto` mode.
-    let login = cfg!(target_os = "macos");
+    let login = hide_platform::host::TERMINAL_SHELL_IS_LOGIN;
     let with = |path: PathBuf| path.to_string_lossy().into_owned();
     let mut command = vec![shell.to_owned()];
     let mut env = std::collections::BTreeMap::new();
@@ -249,6 +278,9 @@ pub fn install(home: &Path, user: &UserShell) -> io::Result<Option<ShellLaunch>>
             command.extend(["-C".into(), FISH_MARK.into()]);
         }
         _ => return Ok(None),
+    }
+    if login {
+        login_shell_path(&mut env)?;
     }
     Ok(Some(ShellLaunch {
         command,
@@ -445,6 +477,20 @@ mod tests {
         cfg!(target_os = "macos")
     }
 
+    /// `env` without the `PATH` a login shell's launch names, after checking
+    /// that it names this process's own exactly where the shell is a login
+    /// shell: what the login shell rebuilds its own from.
+    fn without_login_path(
+        env: &std::collections::BTreeMap<String, String>,
+    ) -> std::collections::BTreeMap<String, String> {
+        let own = std::env::var("PATH").ok().filter(|path| !path.is_empty());
+        let expected = if login() { own } else { None };
+        assert_eq!(env.get("PATH"), expected.as_ref(), "the launch's PATH");
+        let mut rest = env.clone();
+        rest.remove("PATH");
+        rest
+    }
+
     #[test]
     fn ordinary_sh_has_an_explicit_recipe_and_plain_readiness() {
         let executable = std::env::current_exe().unwrap();
@@ -462,7 +508,7 @@ mod tests {
         };
         assert_eq!(prepared.command, expected);
         assert_eq!(prepared.readiness, ShellReadiness::Plain);
-        assert!(prepared.env.is_empty());
+        assert!(without_login_path(&prepared.env).is_empty());
     }
 
     #[test]
@@ -474,7 +520,7 @@ mod tests {
         let prepared = prepare(Some(&home), &user("/bin/bash"), Some(&executable)).unwrap();
         assert_eq!(prepared, plain("/bin/bash", Some(&executable)).unwrap());
         assert!(
-            prepared.env.is_empty(),
+            without_login_path(&prepared.env).is_empty(),
             "no partial integration environment escapes"
         );
         assert_eq!(std::fs::read_to_string(home).unwrap(), "occupied");
@@ -536,7 +582,12 @@ mod tests {
             assert!(folder.join(name).is_file(), "{name}");
         }
         assert!(folder.starts_with(hide_kit::layout::shell_integration(home.path())));
-        assert_eq!(zsh.env.len(), 1, "the user had no ZDOTDIR: {:?}", zsh.env);
+        assert_eq!(
+            without_login_path(&zsh.env).len(),
+            1,
+            "the user had no ZDOTDIR: {:?}",
+            zsh.env
+        );
         // The user's own ZDOTDIR follows, and a second install answers the
         // same folder without writing it again.
         let again = install(
@@ -581,7 +632,10 @@ mod tests {
                 "interactive.bash"
             }
         );
-        assert!(bash.env.is_empty(), "bash's environment is the user's");
+        assert!(
+            without_login_path(&bash.env).is_empty(),
+            "bash's environment is the user's"
+        );
     }
 
     #[test]
@@ -594,7 +648,7 @@ mod tests {
         }
         expected.extend(["-C", FISH_MARK]);
         assert_eq!(fish.command, expected);
-        assert!(fish.env.is_empty());
+        assert!(without_login_path(&fish.env).is_empty());
         assert!(!hide_kit::layout::shell_integration(home.path()).exists());
     }
 
