@@ -397,6 +397,45 @@ it("never drops an answer that may still hold its ask to make room, and answers 
   expect(withoutEnded(sending, first, { call: "b", turn: 999 })).toBe(sending);
 });
 
+it("says a running call in the owl's one line by its kind, with no second line and never the command", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-23T09:00:00Z") });
+  const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 60_000 }));
+  // The call as the Mac redacts it (hided/src/mobile/conversation.rs): its kind, state and time, an empty title, and a token
+  // in place of the command.
+  const command = "3f9a0c1d2e4b5a6978c0d1e2";
+  try {
+    await serve({
+      type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null,
+      messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: 1 }],
+      updates: [
+        { id: 2, update: { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "테스트를 돌려 볼게요." } } },
+        { id: 3, update: { sessionUpdate: "tool_call", toolCallId: "c1", title: "", kind: "execute", status: "in_progress", rawInput: { command }, _meta: { hide: { at_ms: Date.now() - 42_000 } } } },
+      ],
+      running: { kind: "command", since_ms: Date.now() - 42_000 },
+    });
+    const foot = container.querySelector<HTMLElement>('[data-phone-row="foot"]')!;
+    expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command·42s/);
+    // The owl's line is the foot's only line: no live call line repeats its words under it.
+    expect(foot.textContent).toBe(foot.querySelector("[data-working-line]")?.textContent);
+    expect(container.querySelector("[data-conversation-live]")).toBeNull();
+    expect(container.textContent).not.toContain(command);
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps the reply field's border quiet in focus, as the desktop's conversation box does, and its over-limit mark", async () => {
+  const { container, unmount } = await openDetail({ answer: true });
+  try {
+    const frame = container.querySelector<HTMLElement>("[data-phone-reply]")!.closest("form")!;
+    expect(frame.getAttribute("data-phone-composer")).toBe("quiet");
+    expect(frame.className).not.toMatch(/focus-within:/);
+    expect(frame.className).toContain("has-[[aria-invalid=true]]:border-destructive");
+  } finally {
+    await unmount();
+  }
+});
+
 it("says a command runs by the clock from its start, never by what it runs", async () => {
   // A fixed clock, so the line reads the same however long the page takes to draw; the page's own timers stay real.
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-23T09:00:00Z") });
