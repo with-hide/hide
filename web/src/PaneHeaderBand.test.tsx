@@ -194,6 +194,9 @@ it("says the parent waits on its working children after the request, in the side
     expect(row.querySelector("[data-pane-turn-request-text]")?.textContent).toBe("Find the missing requests");
     expect(row.querySelector("[data-pane-children-wait]")?.textContent).toBe("Waiting on 2 children");
     expect(row.querySelector("[data-pane-own-progress]")).toBeNull();
+    // A core that sends no background count (one that predates it) leaves only those words out.
+    expect(row.querySelector("[data-pane-background-wait]")).toBeNull();
+    expect(row.textContent).toBe("5Find the missing requests→Waiting on 2 children");
   } finally { await unmount(); }
 });
 
