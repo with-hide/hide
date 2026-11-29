@@ -1343,6 +1343,32 @@ fn check_hook(
     }
 }
 
+/// Closes the pane of start `spawn`'s agent when nothing tracks that agent
+/// after its run failed: no child, no wait owing its registration, and the
+/// engine lists it running there under the start's name and kind, with no
+/// other conversation in the pane. An agent that ended leaves a shell the
+/// same command starts again in, and is left.
+fn close_untracked(client: &Client, engine: &dyn Engine, spawn: &str, pane: &str, reason: &str) {
+    let Ok(ledger) = state(client) else {
+        return;
+    };
+    let Some(record) = ledger.spawns.iter().find(|record| record.id == spawn) else {
+        return;
+    };
+    if record.child.is_some() || super::identity_wait::owes(&ledger, spawn) {
+        return;
+    }
+    let live = agents(engine).is_ok_and(|agents| {
+        agents
+            .iter()
+            .any(|agent| native_matches(agent, pane, Some(&record.name), &record.kind))
+            && !super::identity_wait::other_conversation(&agents, record, pane, true)
+    });
+    if live {
+        close_refused_pane(engine, record, pane, reason);
+    }
+}
+
 fn spawn(
     client: &Client,
     authority: &Authority,
@@ -1624,6 +1650,8 @@ fn spawn(
     let mut reserved: SpawnRecord =
         serde_json::from_value(reserved).map_err(|_| "spawn_unavailable")?;
     line.runs(&reserved.id);
+    // Once it typed its agent, the engine and pane that agent runs in.
+    let mut typed: Option<(crate::engine::SharedEngine, String)> = None;
     if reserved.completed {
         let (ledger, sleeping) = registrations(client)?;
         return Ok(view(
@@ -2167,6 +2195,9 @@ fn spawn(
                 }
                 not.refusal
             })?;
+            // Its agent runs from here: a failure on any later step leaves
+            // it to the run's end (`close_untracked`).
+            typed = Some((engine.clone(), pane.to_owned()));
             reserved = serde_json::from_value(mutate(
                 client,
                 authority,
@@ -2444,6 +2475,11 @@ fn spawn(
             actor.pane_reader(),
         ))
     })();
+    // A failure after its agent was typed leaves that agent to nothing:
+    // its pane closes before another run may take its place.
+    if let (Err(reason), Some((engine, pane))) = (&placed, &typed) {
+        close_untracked(client, engine.as_ref(), &spawn_id, pane, reason);
+    }
     // Nothing after this creates anything, so a device that has gone quiet
     // never holds the lock for the probe below.
     drop(line);

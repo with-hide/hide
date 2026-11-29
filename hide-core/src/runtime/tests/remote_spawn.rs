@@ -2809,6 +2809,56 @@ fn ending_a_start_leaves_a_later_conversation_in_its_shell_open() {
     assert!(ledger.spawns[0].child.is_none());
 }
 
+/// A start whose agent runs while the core holds every identity wait it
+/// keeps cannot be watched: its run closes that agent's pane before it
+/// answers `identity_waits_full`, so no agent runs that no cap counts.
+#[test]
+fn a_start_the_core_cannot_watch_closes_its_agents_pane_before_it_answers() {
+    use crate::coordination::identity_wait::{IdentityWait, LIMIT, Owed};
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    let caller = crate::coordination::run(
+        spawner.client.clone(),
+        authority(&spawner.actor),
+        spawner.actor.clone(),
+        Command::RegisterSelf { project: None },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for n in 0..LIMIT {
+        crate::coordination::executor::mutate(
+            &spawner.client,
+            &authority(&spawner.actor),
+            &spawner.actor,
+            crate::coordination::Mutation::AwaitIdentity {
+                wait: IdentityWait {
+                    id: String::new(),
+                    machine: crate::node::TEST_NODE.into(),
+                    pane: format!("w9:p{n}"),
+                    name: format!("fork-{n}"),
+                    kind: "codex".into(),
+                    owed: Owed::Fork {
+                        origin: caller.clone(),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    }
+    let refused = spawner
+        .spawn(Some("here"), Some(DEVICE), "unwatched")
+        .expect_err("no wait is left for it");
+    assert_eq!(split_refusal(&refused).0, "identity_waits_full");
+    assert_eq!(spawner.count("start_agent"), 1);
+    assert_eq!(spawner.count("close_pane"), 1, "its agent's pane closed");
+    let ledger = spawner.published();
+    let start = &ledger.spawns[0];
+    assert!(!start.going(&ledger, None));
+    assert!(start.child.is_none());
+}
+
 /// The spawn id of a start whose agent registered after its refusal ends
 /// that agent, as `hide agent end <agent id>` would.
 #[test]
