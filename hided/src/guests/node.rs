@@ -98,6 +98,27 @@ enum Exit {
     /// It asked to be started again, for a holder it lost.
     Restart,
     Crashed(String),
+    /// Not started: its build is no longer whole on this machine
+    /// ([`unplaced`]).
+    BuildMissing(String),
+}
+
+/// Why `program` is not run, when it is the node program of a build folder
+/// and that build is no longer whole there (`guest_build::placed`): every
+/// start of a node, a retry and a start again after a crash among them,
+/// runs only a build that carries what a node runs with and every file it
+/// lists, as the start the guest asked for does. A program outside any
+/// build folder, a test's stand-in, is run as it is.
+fn unplaced(program: &Path) -> Option<String> {
+    let folder = program.parent()?;
+    let id = folder
+        .file_name()?
+        .to_str()
+        .filter(|name| build::is_id(name))?;
+    let root = folder.parent()?;
+    (hide_node::ssh::host::guest_build::placed(root, id, std::env::consts::OS).as_deref()
+        != Some(program))
+    .then(|| format!("build {id} is no longer whole on this machine"))
 }
 
 /// Reads a node's exit code as the launch contract names it. A code the
@@ -137,6 +158,8 @@ fn follows(
         Exit::Ended => (Phase::ended(), None),
         Exit::UpdateNeeded(detail) => (stopped(NodeStop::UpdateNeeded, false, detail), None),
         Exit::FolderRefused(detail) => (stopped(NodeStop::FolderRefused, false, detail), None),
+        // The guest's next ask places the build again.
+        Exit::BuildMissing(detail) => (stopped(NodeStop::BuildMissing, false, detail), None),
         Exit::FolderHeld if *held < launch::FOLDER_HELD_RETRIES => {
             *held += 1;
             (
@@ -324,6 +347,18 @@ impl GuestNode {
             Phase::Ready(running) => Some(running.clone()),
             _ => None,
         }
+    }
+
+    /// The program this node runs, the one it is starting and the one it
+    /// was last asked for, which a retry starts: the builds a host keeps
+    /// while they may still run.
+    pub fn programs(&self) -> [Option<PathBuf>; 3] {
+        let control = lock(&self.control);
+        [
+            control.current.clone(),
+            control.next.clone(),
+            control.last.clone(),
+        ]
     }
 
     fn record(&self, kind: &str, extra: serde_json::Value) {
@@ -639,6 +674,9 @@ impl GuestNode {
 
     /// One run of the node: started, read until its output ends, reaped.
     fn run(&self, program: &Path) -> Exit {
+        if let Some(missing) = unplaced(program) {
+            return Exit::BuildMissing(missing);
+        }
         let mut command = self.command(
             program,
             hide_node::terminal::holder::answers_consent_as_app(),

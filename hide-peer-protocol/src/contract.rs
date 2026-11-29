@@ -577,6 +577,7 @@ pub fn shape() -> Value {
                 "max_files": build::MAX_FILES,
                 "max_bytes": build::MAX_BYTES,
                 "max_path_bytes": build::MAX_PATH,
+                "node_programs": build::NODE_PROGRAMS,
             },
         },
         "event": {

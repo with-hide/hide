@@ -218,7 +218,13 @@
       "id_chars": 16,
       "max_bytes": 536870912,
       "max_files": 64,
-      "max_path_bytes": 255
+      "max_path_bytes": 255,
+      "node_programs": [
+        "hided",
+        "hide",
+        "hide-agent-hooks",
+        "hide-holder"
+      ]
     },
     "build_file_fields": [
       "executable",
@@ -250,7 +256,7 @@
   },
   "guest": {
     "folder": {
-      "builds_kept": 2,
+      "builds_kept": 6,
       "guests": "g",
       "host_side": "h",
       "install_side": "i",
