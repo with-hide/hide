@@ -146,8 +146,9 @@ const MAX_VERIFY_MS: u64 = 10_000;
 const DEFAULT_WAIT: Duration = Duration::from_secs(5);
 const MAX_WAIT_MS: u64 = 60_000;
 
-fn usage(verb: &str) -> String {
-    let line = match verb {
+/// The usage line of a page command, as `hide browser --help` lists it.
+pub fn line(verb: &str) -> &'static str {
+    match verb {
         "snapshot" => "hide browser snapshot <display> [--interactive] [--diff | --grep <pattern>]",
         "click" => {
             "hide browser click <display> (@ref | --text <label> | --xy <x> <y> [--space css|image]) [--verify <ms> | --no-verify]"
@@ -172,8 +173,11 @@ fn usage(verb: &str) -> String {
         "console" => "hide browser console <display>",
         "network" => "hide browser network <display>",
         _ => "hide browser help",
-    };
-    format!("usage: {line}")
+    }
+}
+
+fn usage(verb: &str) -> String {
+    format!("usage: {}", line(verb))
 }
 
 /// `@N` or `@<tag>:N`; anything else is not a ref.

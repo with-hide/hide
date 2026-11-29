@@ -41,6 +41,8 @@ Do not copy those contracts here.
 - `--json` prints the answer as JSON and means nothing else on a new command; the plan document of `mission plan` and `task set` is `--inline`.
   Those two keep `--json` as the retired option with its `json` value, so neither takes a bare `--json` within the contract's format.
 - `--intent <key>` is the retry key: the same key converges on the first result.
+- The table says each form a parser reads, and grows by the least that says a new one: an option whose value is more than one word gives its count (`several("--xy", Number, 2)`); an option that stands for a positional argument conflicts with it by the argument's name (`hide browser click <display> (@ref | --text <label> | --xy <x> <y>)`); a value that may start with `--` is a `Word`, and free text to the end of the line is `Words` (`hide memory add <text>`); a command whose `--` ends its own options has the rest `Rest::Arguments` (`hide browser type <display> -- --x`).
+- An option a command no longer takes, and that became no other option, is a row of `REMOVED` in `cli_contract.rs` with the refusal that says how to run the command without it (`--beside` on `file open`, `diff open` and `browser open`); the contract does not list it.
 - A new command that answers data takes `--json`; one that always prints JSON takes it too and changes nothing.
   Many existing commands that always print JSON (`inbox`, `letter send`, `task show`, `mission list`) do not take it, and `admit` refuses it there.
 
@@ -48,6 +50,7 @@ Do not copy those contracts here.
 
 - `hide --help` (also `hide help` and `hide -h`) is one screen of 80 columns and 40 lines: the topics by group, each on one row with what it is for, and no command's syntax but `hide [open] [<path>]`.
   Every topic a person or an agent types is on it once, as a row or, for `open` and `guide`, in its first or last lines (`Shown::Around`); a hook's and the host's own commands are not topics, and a topic left off it says why (`Shown::Off`).
+- `TOPICS` in `cli_contract.rs` names the topics whose every command, argument and option is in the contract table, which `admit` reads before the topic's parser: every topic an agent or a calling tool types, `browser`, `file`, `diff`, `view`, `links`, `session` and `memory` among them (`checkout` only for `purpose` and `remove`); the words a person types at a terminal and the hooks' and the host's own commands stay outside it.
 - `TOPICS` in `cli.rs` is the one list of topics: the first screen, `hide <topic> --help`, `hide help <topic>` and the guide's test of what an agent is taught all read it, so a new topic, or a change of the screen's wording or grouping, is an edit of that list.
 - A topic's help is its own: `hide <topic> --help` prints that topic's commands and no other topic's, and a wrong command prints its reason, then that topic's usage.
 - `--help` is a topic's commands and its `help` verb is its guide: `hide mission --help` lists the mission commands and ends with the line naming `hide mission help`; only `hide agent spawn --help` prints a guide.
@@ -88,6 +91,7 @@ Do not copy those contracts here.
 | Every verb has its line | `every_verb_of_the_table_is_in_the_registry` |
 | Usage and table agree both ways | `the_usage_and_the_table_name_the_same_commands_and_options` |
 | The first screen is the topics by group on one screen, a topic's help is its own, `hide help <topic>` is the same text, and every topic of the table is in `TOPICS` | `the_first_screen_is_the_topics_by_group_on_one_screen`, `a_topics_help_names_only_its_own_commands`, `hide_help_topic_is_the_topics_help` (`cli.rs`), `every_topic_of_the_table_is_a_help_topic` (`cli_contract.rs`) |
+| Every form of `browser`, `file`, `diff`, `view`, `links`, `session` and `memory` parses to what it did before the table admitted them | `each_form_of_the_seven_topics_parses_as_it_did` (`cli_forms_tests.rs`) |
 | What an agent is taught names contract commands and no retired spelling | `every_contract_command_an_agent_is_taught_is_in_the_contract` (`guide.rs`) |
 | No retired spelling in any other tracked text file: the core's texts, the other crates, `docs/`, `site/`, `web/src`, the root documents, `.claude/skills`, the scripts | `python3 scripts/check-retired-spellings.py` |
 
