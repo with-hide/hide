@@ -37,6 +37,9 @@ struct Node {
     trusted: Mutex<Vec<(String, String)>>,
     /// Whether the node fails to record the next trust.
     trust_fails: AtomicBool,
+    /// Whether the node fails to read the next look at the worktree's
+    /// repository.
+    repository_fails: AtomicBool,
     /// How many checks the spawn has asked this node.
     calls: AtomicUsize,
     /// What the device's kit answers a pass, and the passes it ran.
@@ -53,6 +56,13 @@ impl NodeLink for Node {
             // Git gives a linked worktree a Git directory of its own under
             // the common one; the main checkout's is the common one, by
             // whatever spelling the path names it.
+            Call::Repository { path }
+                if path == WORKTREE && self.repository_fails.swap(false, Ordering::SeqCst) =>
+            {
+                return Err(LinkError::Unknown(
+                    "the repository read broke off".to_owned(),
+                ));
+            }
             Call::Repository { path } if self.repository.load(Ordering::SeqCst) => {
                 match path.strip_prefix("/srv/repo.worktrees/") {
                     Some(name) => json!({"root": path,
@@ -169,10 +179,12 @@ fn agent_row(session: Option<&str>, shows: bool) -> Value {
 /// engine fails to answer, and while `full` the device's node holds the
 /// most pane holders it keeps, so no pane starts there. `screen` is what the
 /// started agent shows when asked whether it takes input, and a prompt typed
-/// to it is taken.
+/// to it is taken. While `terminal_fails` the next read of a pane's terminal
+/// is not answered.
 #[allow(clippy::too_many_arguments)] // each the test's own control of the engine
 fn device_engine(
     started: Arc<AtomicBool>,
+    terminal_fails: Arc<AtomicBool>,
     session: Arc<Mutex<Option<String>>>,
     shows: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
@@ -209,6 +221,9 @@ fn device_engine(
         // A repository's own folder opens under the folder's name.
         "rename_workspace" => reply(()),
         "launch_tab" => reply(("w2:t2".to_owned(), "w2:p1".to_owned())),
+        "pane_terminal" if terminal_fails.swap(false, Ordering::SeqCst) => {
+            self::refused("internal_error", "the terminal read timed out")
+        }
         "pane_terminal" => reply("device-terminal".to_owned()),
         "pane_token" => {
             let marked = unmarked
@@ -297,6 +312,10 @@ struct Spawner {
     runtime: Arc<Mutex<Runtime>>,
     actor: Actor,
     node: Arc<Node>,
+    /// Whether the device's agent was started and still runs.
+    started: Arc<AtomicBool>,
+    /// Whether the next read of a pane's terminal goes unanswered.
+    terminal_fails: Arc<AtomicBool>,
     /// The native session the device's agent reports; none until it has one.
     session: Arc<Mutex<Option<String>>>,
     /// Whether the device's agent shows at all once its start is typed.
@@ -350,6 +369,7 @@ fn spawner() -> Spawner {
         .unwrap()
         .observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
     let started = Arc::new(AtomicBool::new(false));
+    let terminal_fails = Arc::new(AtomicBool::new(false));
     let session = Arc::new(Mutex::new(Some("device-child-session".to_owned())));
     let shows = Arc::new(AtomicBool::new(true));
     let held = Arc::new(AtomicBool::new(false));
@@ -360,7 +380,8 @@ fn spawner() -> Spawner {
     let screen = Arc::new(AtomicUsize::new(SCREEN_STARTING));
     let existing = Arc::new(Mutex::new(None));
     let fake = device_engine(
-        started,
+        started.clone(),
+        terminal_fails.clone(),
         session.clone(),
         shows.clone(),
         held.clone(),
@@ -378,6 +399,7 @@ fn spawner() -> Spawner {
         integrated: AtomicBool::new(false),
         trusted: Mutex::new(Vec::new()),
         trust_fails: AtomicBool::new(false),
+        repository_fails: AtomicBool::new(false),
         calls: AtomicUsize::new(0),
         kit: Mutex::new(None),
         kit_passes: Mutex::new(Vec::new()),
@@ -485,6 +507,8 @@ fn spawner() -> Spawner {
         runtime,
         actor,
         node,
+        started,
+        terminal_fails,
         session,
         shows,
         held,
@@ -1147,6 +1171,159 @@ fn a_device_that_cannot_record_the_worktree_trust_starts_no_agent_there() {
     );
     assert_eq!(spawner.count("start_agent"), 0);
     assert!(spawner.node.trusted.lock().unwrap().is_empty());
+}
+
+/// The steps between the engine naming a start's pane and the start
+/// recording its place (with-hide/hide#3174), each made to fail once.
+#[derive(Clone, Copy, Debug)]
+enum PlaceStep {
+    /// Git on the device cannot say whether the folder is a linked worktree.
+    LinkedWorktree,
+    /// The device cannot record the agent's trust of the folder.
+    Trust,
+    /// The engine does not answer which terminal the pane runs.
+    Terminal,
+}
+
+/// #3174: a start refused after the engine placed its pane, at any step
+/// before it recorded its place, left a record with a pane and no folder.
+/// The run let the start line go with nothing going, so the start holds no
+/// place; the same command then makes its place again (the trust and the
+/// folder), starts the agent once, and once the agent shows its session
+/// and the core registers it, answers the agent's id rather than
+/// `spawn_incomplete` for good.
+#[test]
+fn a_start_refused_after_its_pane_was_placed_answers_its_agent_once_it_registers() {
+    for (step, code) in [
+        (PlaceStep::LinkedWorktree, "agent_trust_unavailable"),
+        (PlaceStep::Trust, "agent_trust_failed"),
+        (PlaceStep::Terminal, "internal_error"),
+    ] {
+        let spawner = spawner();
+        *spawner.session.lock().unwrap() = None;
+        match step {
+            // A worktree the spawn did not make is asked about first.
+            PlaceStep::LinkedWorktree => {
+                *spawner.existing.lock().unwrap() = Some(WORKTREE.to_owned());
+                spawner.node.repository_fails.store(true, Ordering::SeqCst);
+            }
+            PlaceStep::Trust => spawner.node.trust_fails.store(true, Ordering::SeqCst),
+            PlaceStep::Terminal => spawner.terminal_fails.store(true, Ordering::SeqCst),
+        }
+        let ask = || spawner.spawn(Some("here"), Some(DEVICE), "place-retry");
+        let refused = ask().expect_err("the step failed");
+        assert!(refused.contains(code), "{step:?}: {refused}");
+        let left = spawner.published().spawns[0].clone();
+        assert_eq!(
+            (left.pane.as_deref(), left.path.as_deref()),
+            (Some("w2:p1"), None),
+            "{step:?}: the engine placed the pane before the step"
+        );
+        assert_eq!(crate::coordination::running(), None, "{step:?}");
+        assert!(
+            !left.going(&spawner.published(), None),
+            "{step:?}: the start that failed holds no place"
+        );
+        // The device has the worktree the first attempt made.
+        *spawner.existing.lock().unwrap() = Some(WORKTREE.to_owned());
+        assert_eq!(
+            split_refusal(&ask().expect_err("no session yet")).0,
+            "native_identity_unavailable",
+            "{step:?}"
+        );
+        // The trust is recorded by the retry, or again where the first
+        // attempt got that far: writing it twice changes nothing.
+        let trusted = spawner.node.trusted.lock().unwrap().clone();
+        assert!(
+            !trusted.is_empty()
+                && trusted
+                    .iter()
+                    .all(|entry| *entry == ("codex".to_owned(), WORKTREE.to_owned())),
+            "{step:?}: {trusted:?}"
+        );
+        let mut writer = spawner.writer();
+        spawner.refresh(&mut writer);
+        wait_for("the writer's worker takes the at-rest batch", || {
+            writer.taken()
+        });
+        *spawner.session.lock().unwrap() = Some("device-child-session".into());
+        spawner.refresh(&mut writer);
+        wait_for("the core registers the agent", || {
+            spawner.published().spawns[0].child.is_some()
+        });
+        let answer = ask().expect("the same command answers the registered agent");
+        assert_eq!(
+            answer["id"].as_str(),
+            spawner.published().spawns[0].child.as_deref(),
+            "{step:?}"
+        );
+        assert_eq!(answer["project"], WORKTREE, "{step:?}");
+        assert_eq!(ask().unwrap()["id"], answer["id"], "{step:?}");
+        assert_eq!(spawner.count("start_agent"), 1, "{step:?}");
+    }
+}
+
+/// #3174 as a ledger an earlier build left it: the start's pane named and no
+/// folder, its agent started there and registered as its child, every ask
+/// refused `spawn_incomplete`. The same command now records the place it
+/// left, types nothing, and answers that child.
+#[test]
+fn a_ledger_left_with_a_bound_child_and_no_folder_answers_that_child() {
+    let spawner = spawner();
+    spawner.node.trust_fails.store(true, Ordering::SeqCst);
+    let ask = || spawner.spawn(Some("here"), Some(DEVICE), "left-behind");
+    ask().expect_err("the trust write failed");
+    // What the earlier build went on to do: start the agent in the pane and
+    // bind it, then refuse at completion for want of a folder.
+    spawner.started.store(true, Ordering::SeqCst);
+    let mut ledger = spawner.ledger();
+    let parent = ledger.agents[0].clone();
+    let child = AgentRecord {
+        id: "agent-9".into(),
+        name: Some("worker".into()),
+        machine: DEVICE.into(),
+        host_scope: "fixture".into(),
+        native_machine: "machine-mini".into(),
+        session: "device-child-session".into(),
+        instance: "device-terminal".into(),
+        pane: "w2:p1".into(),
+        parent: Some(parent.id.clone()),
+        origin: None,
+        project: None,
+        actor: Actor {
+            pane_id: crate::address::scoped_pane_id(DEVICE, "w2:p1"),
+            name: "worker".into(),
+            kind: "codex".into(),
+            device_id: DEVICE.into(),
+            session: crate::engine::tokens::session_digest("device-child-session"),
+        },
+        ended: false,
+        terminal_id: Some("device-terminal".into()),
+        forked: false,
+        successor: None,
+    };
+    ledger.agents.push(child);
+    ledger.next_id = ledger.next_id.max(10);
+    let spawn = &mut ledger.spawns[0];
+    assert_eq!(
+        (spawn.pane.as_deref(), spawn.path.as_deref()),
+        (Some("w2:p1"), None)
+    );
+    spawn.typed = 1;
+    spawn.child = Some("agent-9".into());
+    store::save(&spawner.path, &ledger).unwrap();
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .publish_delivery(Arc::new(store::load(&spawner.path).unwrap()), false);
+    *spawner.existing.lock().unwrap() = Some(WORKTREE.to_owned());
+    let answer = ask().expect("the same command answers the bound child");
+    assert_eq!(answer["id"], "agent-9");
+    let spawn = &spawner.published().spawns[0];
+    assert!(spawn.completed);
+    assert_eq!(spawn.path.as_deref(), Some(WORKTREE));
+    assert_eq!(spawner.count("start_agent"), 0, "nothing is typed again");
 }
 
 /// B4: without `--parent` the device's agent is the operator's, unwatched,

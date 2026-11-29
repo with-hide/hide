@@ -39,6 +39,47 @@ fn worktree_create_refusal(error: EngineError) -> String {
 // read, so they are not: each is bounded by `TARGET_CHECK_TIMEOUT` and runs
 // beside another spawn's.
 pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
+/// The start whose run holds [`SPAWN`] now; only [`StartLine`] writes it.
+static RUNNING: Mutex<Option<String>> = Mutex::new(None);
+
+/// This core's start line, held by one run: it names the start it runs
+/// once the run reserved it ([`StartLine::runs`]), for [`running`], and lets
+/// the name go with the line on every exit, a refusal, an early return and
+/// a panic alike, so a start that failed holds no place at once
+/// (`SpawnRecord::going`). A restart starts with no run.
+struct StartLine {
+    _line: std::sync::MutexGuard<'static, ()>,
+}
+
+impl StartLine {
+    fn take() -> Result<Self, String> {
+        SPAWN
+            .try_lock()
+            .map(|line| Self { _line: line })
+            .map_err(|_| SPAWN_BUSY.to_owned())
+    }
+
+    fn runs(&self, spawn: &str) {
+        *running_slot() = Some(spawn.to_owned());
+    }
+}
+
+impl Drop for StartLine {
+    fn drop(&mut self) {
+        *running_slot() = None;
+    }
+}
+
+fn running_slot() -> std::sync::MutexGuard<'static, Option<String>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The start whose run holds the start line now, if any ([`StartLine`]).
+pub(crate) fn running() -> Option<String> {
+    running_slot().clone()
+}
 
 /// A start's answer when another start holds this machine's start line:
 /// nothing was started, and the same start asked again goes through once
@@ -195,11 +236,7 @@ impl Shown {
             Found::Agent(Box::new(record.clone()), facts)
         };
         let found = if key == super::HERE {
-            registered(super::here(
-                &ledger,
-                actor,
-                crate::runtime::unix_milliseconds(),
-            )?)
+            registered(super::here(&ledger, actor, running().as_deref())?)
         } else {
             // A bare pane id is one of the caller's own machine.
             let pane =
@@ -383,12 +420,25 @@ fn agents_with_timeout(
             error => error.to_string(),
         })
 }
-fn native_matches(agent: &ProjectedAgent, pane: &str, name: Option<&str>, kind: &str) -> bool {
+/// Whether the engine lists `agent` as the start's: in `pane`, under the
+/// start's `name` when one is given, and of its `kind`.
+pub(super) fn native_matches(
+    agent: &ProjectedAgent,
+    pane: &str,
+    name: Option<&str>,
+    kind: &str,
+) -> bool {
     agent.pane_id == pane
         && name.is_none_or(|name| agent.name.as_deref() == Some(name))
         && agent.agent.as_deref().is_some_and(|observed| {
             hide_agent_adapter::canonical_kind(observed) == hide_agent_adapter::canonical_kind(kind)
         })
+}
+/// Whether the engine shows `agent`'s session, both the one Hide's lineage
+/// reads and the agent's own: what registers an agent a start made, by its
+/// run or by the core's wait (`identity_wait::plan`).
+pub(super) fn shows_session(agent: &ProjectedAgent) -> bool {
+    agent.lineage_session.is_some() && agent.agent_session.is_some()
 }
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn wait_native_identity(
@@ -420,11 +470,10 @@ fn wait_native_identity(
                 Vec::new()
             }
         };
-        if let Some(agent) = observed.into_iter().find(|agent| {
-            native_matches(agent, pane, name, kind)
-                && agent.lineage_session.is_some()
-                && agent.agent_session.is_some()
-        }) {
+        if let Some(agent) = observed
+            .into_iter()
+            .find(|agent| native_matches(agent, pane, name, kind) && shows_session(agent))
+        {
             return Ok(agent);
         }
         std::thread::sleep(
@@ -1533,7 +1582,7 @@ fn spawn(
     // The device checks above only read, so a slow device never holds the
     // process-wide lock that local and Factory spawns need; everything that
     // creates something runs under it.
-    let single = SPAWN.try_lock().map_err(|_| SPAWN_BUSY)?;
+    let line = StartLine::take()?;
     let parent_id = if parent.as_deref().is_none_or(|parent| parent == super::HERE) {
         // A device's path names no project of the caller's machine.
         own_registration(
@@ -1561,6 +1610,7 @@ fn spawn(
     )?;
     let mut reserved: SpawnRecord =
         serde_json::from_value(reserved).map_err(|_| "spawn_unavailable")?;
+    line.runs(&reserved.id);
     if reserved.completed {
         let (ledger, sleeping) = registrations(client)?;
         return Ok(view(
@@ -1618,7 +1668,11 @@ fn spawn(
     let (spawn_id, on_device) = (reserved.id.clone(), reserved.machine.is_some());
     // A worktree spawn of a mission is judged against its project first.
     let placed = (|| -> Result<Value, String> {
-        if reserved.pane.is_none() {
+        // A start stopped after the engine named its pane and before its
+        // place was recorded makes its place again: the worktree and the
+        // pane it made are found again, the folder's trust is recorded, and
+        // the folder is (with-hide/hide#3174).
+        if !reserved.placed() {
             // An engine that names a pane before it runs anything there (the
             // core's own) has this record name it first, so the pane is
             // never seen running unregistered, and a pane whose holder does
@@ -2338,7 +2392,7 @@ fn spawn(
     })();
     // Nothing after this creates anything, so a device that has gone quiet
     // never holds the lock for the probe below.
-    drop(single);
+    drop(line);
     placed.map_err(|reason| {
         // The caller may have stopped waiting for this answer, so the log is
         // where a spawn that stopped partway is seen; the same intent

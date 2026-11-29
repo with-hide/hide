@@ -119,7 +119,9 @@ pub(crate) fn declare(
     turn: Option<&(HumanKind, String)>,
     now: u64,
 ) -> Result<Value, String> {
-    let record = here(ledger, caller, now)?.clone();
+    // The store runs no start, so an agent its start has not bound is
+    // registering only while a wait owes it (`SpawnRecord::going`).
+    let record = here(ledger, caller, None)?.clone();
     let standing = ledger.human_turns.get(&record.id).cloned();
     let (outcome, declaration) = match (turn, standing) {
         (None, Some(_)) => {

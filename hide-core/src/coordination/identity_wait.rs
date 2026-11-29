@@ -54,6 +54,16 @@ pub enum Owed {
     Fork { origin: String },
 }
 
+/// Whether a wait owes the registration of spawn `spawn`'s agent: the
+/// start is still going while its pane and agent live
+/// (`SpawnRecord::going`).
+pub(crate) fn owes(ledger: &Ledger, spawn: &str) -> bool {
+    ledger
+        .identity_waits
+        .iter()
+        .any(|wait| matches!(&wait.owed, Owed::Spawn { spawn: owed } if owed == spawn))
+}
+
 /// Why a wait ended with nothing registered.
 pub(crate) const PANE_CLOSED: &str = "pane_closed";
 pub(crate) const AGENT_ENDED: &str = "agent_ended";
@@ -94,18 +104,18 @@ pub(crate) fn plan(
         .iter()
         .filter(|wait| wait.machine == device)
     {
-        let same_kind = |kind: &str| {
-            hide_agent_adapter::canonical_kind(kind)
-                == hide_agent_adapter::canonical_kind(&wait.kind)
-        };
         let own = agents
             .iter()
             .find(|agent| agent.pane_id == wait.pane && agent.name.as_deref() == Some(&wait.name));
         let step = match own {
             // The engine holds the name with no agent while the start is pending.
             Some(agent) => match agent.agent.as_deref() {
-                Some(kind) if !same_kind(kind) => Some(Step::End(PANE_TAKEN)),
-                Some(_) if agent.lineage_session.is_some() && agent.agent_session.is_some() => {
+                Some(_)
+                    if !super::executor::native_matches(agent, &wait.pane, None, &wait.kind) =>
+                {
+                    Some(Step::End(PANE_TAKEN))
+                }
+                Some(_) if super::executor::shows_session(agent) => {
                     Some(Step::Bind(Box::new(agent.clone())))
                 }
                 _ => None,

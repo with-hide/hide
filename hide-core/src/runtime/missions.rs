@@ -1041,8 +1041,8 @@ struct ViewsMadeFrom {
     /// Per mission in book order: whether its Conductor's session cannot be
     /// read, which an answer waiting on it shows.
     unreadable: Vec<bool>,
-    /// The earliest time a worker still being made stops counting against
-    /// its mission's cap (`MISSION_RESERVATION_HOLD_MS`).
+    /// The earliest time a held letter of a Conductor or a mission's safety
+    /// net comes due.
     until: u64,
     /// The missions' workers Hide holds asleep, which their cards read.
     sleeping: crate::coordination::RegistrationFacts,
@@ -5636,12 +5636,7 @@ impl Runtime {
             .collect();
         let closed = sleeping.closed.iter().cloned().collect::<Vec<_>>();
         let running = ledger.map_or(0, |ledger| {
-            crate::coordination::mission_workers(
-                ledger,
-                &mission.id,
-                &closed,
-                crate::delivery::worker::now(),
-            )
+            crate::coordination::mission_workers(ledger, &mission.id, &closed, None)
         });
         MissionView {
             id: mission.id.clone(),
@@ -5955,11 +5950,7 @@ impl Runtime {
             .filter_map(|mission| self.mission_safety_net_due(mission, now))
             .min()
             .unwrap_or(u64::MAX);
-        let held_due = held_due.min(net_due);
-        let until = ledger.as_deref().map_or(u64::MAX, |ledger| {
-            crate::coordination::mission_reservations_end(ledger, now)
-        });
-        let until = until.min(held_due);
+        let until = held_due.min(net_due);
         let next = MissionsSnapshot { items, failed };
         if self.snapshot.missions != next {
             self.snapshot.missions = next;

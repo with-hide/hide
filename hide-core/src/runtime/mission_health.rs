@@ -1000,7 +1000,7 @@ impl Runtime {
                 continue;
             }
             let cap_full = ledger.as_deref().is_some_and(|ledger| {
-                crate::coordination::mission_workers(ledger, &mission.id, &closed, now)
+                crate::coordination::mission_workers(ledger, &mission.id, &closed, None)
                     >= usize::from(mission.cap)
             });
             // A node waiting for a place under the cap owes no start: a

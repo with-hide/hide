@@ -330,13 +330,13 @@ pub fn plan_intent(link: &PlanLink) -> String {
 
 /// The children `session`'s plans have now (D-15): spawns made for one of
 /// its steps whose child has neither ended nor is among `asleep`, and those
-/// still being made, which will be one. A start still childless past the
-/// mission's hold stopped partway and holds no place.
+/// still going ([`SpawnRecord::going`]), which will be one; a start that
+/// failed holds no place.
 pub(crate) fn plan_children(
     ledger: &Ledger,
     session: &crate::links::ledger::SessionIdentity,
     asleep: &[String],
-    now: u64,
+    running: Option<&str>,
 ) -> usize {
     ledger
         .spawns
@@ -348,10 +348,7 @@ pub(crate) fn plan_children(
                 .is_some_and(|link| link.parent_session == *session)
         })
         .filter(|spawn| match &spawn.child {
-            None => {
-                !spawn.completed
-                    && now.saturating_sub(spawn.reserved_at_unix_ms) < MISSION_RESERVATION_HOLD_MS
-            }
+            None => spawn.going(ledger, running),
             Some(child) => at_work(ledger, child).is_some_and(|agent| !asleep.contains(&agent.id)),
         })
         .count()
@@ -360,15 +357,16 @@ pub(crate) fn plan_children(
 /// Refuses a spawn whose mission has its cap of workers, or whose main's
 /// plans have `PLAN_DELEGATE_LIMIT` children, counted with the reservations
 /// under the same ledger write, so two starts at once never share the last
-/// place (D-29, plan B5); a plan child asleep holds no place.
+/// place (D-29, plan B5); a plan child asleep holds no place. It runs
+/// under the start line its own run holds, so no other start's run is
+/// going: a start of another intent holds a place by its wait or its child.
 fn spawn_cap(
     ledger: &Ledger,
     mission: Option<&crate::runtime::missions::MissionAdmission>,
     plan: Option<&PlanAdmission>,
-    now: u64,
 ) -> Result<(), String> {
     if let Some(admission) = mission
-        && mission_workers(ledger, &admission.mission, &admission.closed, now)
+        && mission_workers(ledger, &admission.mission, &admission.closed, None)
             >= usize::from(admission.cap)
     {
         return Err(refusal("mission_cap_reached", &admission.cap.to_string()));
@@ -378,7 +376,7 @@ fn spawn_cap(
             ledger,
             &admission.link.parent_session,
             &admission.asleep,
-            now,
+            None,
         ) >= crate::plans::PLAN_DELEGATE_LIMIT
     {
         return Err(refusal(
@@ -432,30 +430,22 @@ pub const END_ANSWER_WAIT: std::time::Duration = hide_node_link::link_panes::END
 /// exchange gives up.
 pub const HOOK_PASS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long a mission's spawn with no child yet counts as a worker being
-/// made. A start takes seconds to a minute or two; one still childless past
-/// this failed and was left (a retry under a new intent is its own spawn),
-/// so it stops holding a place under the cap.
-pub(crate) const MISSION_RESERVATION_HOLD_MS: u64 = 10 * 60 * 1000;
-
 /// The workers a mission has now (D-29): spawns made for it whose child has
 /// neither ended nor is among `closed` (its pane closed, held for Reopen
-/// closed), and those still being made, which will be one.
+/// closed), and those still going ([`SpawnRecord::going`]), which will be
+/// one; a start that failed holds no place.
 pub(crate) fn mission_workers(
     ledger: &Ledger,
     mission: &str,
     closed: &[String],
-    now: u64,
+    running: Option<&str>,
 ) -> usize {
     ledger
         .spawns
         .iter()
         .filter(|spawn| spawn.mission.as_deref() == Some(mission))
         .filter(|spawn| match &spawn.child {
-            None => {
-                !spawn.completed
-                    && now.saturating_sub(spawn.reserved_at_unix_ms) < MISSION_RESERVATION_HOLD_MS
-            }
+            None => spawn.going(ledger, running),
             Some(child) => at_work(ledger, child).is_some_and(|agent| !closed.contains(&agent.id)),
         })
         .count()
@@ -467,23 +457,6 @@ pub(crate) fn mission_workers(
 /// was made with; whoever counts the work now reads it through here.
 pub(crate) fn at_work<'a>(ledger: &'a Ledger, child: &str) -> Option<&'a AgentRecord> {
     live_successor(ledger, child).and_then(Result::ok)
-}
-
-/// The earliest time after `now` a mission's worker still being made stops
-/// counting against its cap, so a count read now holds until then.
-pub(crate) fn mission_reservations_end(ledger: &Ledger, now: u64) -> u64 {
-    ledger
-        .spawns
-        .iter()
-        .filter(|spawn| spawn.mission.is_some() && spawn.child.is_none() && !spawn.completed)
-        .map(|spawn| {
-            spawn
-                .reserved_at_unix_ms
-                .saturating_add(MISSION_RESERVATION_HOLD_MS)
-        })
-        .filter(|end| *end > now)
-        .min()
-        .unwrap_or(u64::MAX)
 }
 
 /// The serialized value of a Memory card's promotion into the repository.
@@ -921,6 +894,32 @@ impl BriefPhase {
 }
 
 impl SpawnRecord {
+    /// Whether the start's place is whole: its folder and its pane are
+    /// recorded, which `Mutation::Advance` writes together once the pane is
+    /// made and the agent's folder trust is recorded. The engine names the
+    /// pane earlier (`Mutation::Place`), so a start stopped between the two
+    /// names a pane and no folder; the same intent then makes its place
+    /// again, which finds the worktree and the pane it made, and every
+    /// later step waits for this (with-hide/hide#3174).
+    pub(crate) fn placed(&self) -> bool {
+        self.path.is_some() && self.pane.is_some()
+    }
+
+    /// Whether the start is still going while it has no child: the core
+    /// still carries it, as the run that holds the start line now
+    /// (`running`, [`executor::running`]) or as a wait that owes its
+    /// registration ([`identity_wait::owes`]). A start with no child that is
+    /// neither has failed: it holds no place under a cap (with-hide/hide#2636)
+    /// and its agent is no one yet ([`here`]). A reader whose answer is kept
+    /// rather than asked again (a mission's view) passes no `running`, so it
+    /// counts a start from its wait or its child, the facts its ledger
+    /// carries.
+    pub(crate) fn going(&self, ledger: &Ledger, running: Option<&str>) -> bool {
+        !self.completed
+            && self.child.is_none()
+            && (running == Some(self.id.as_str()) || identity_wait::owes(ledger, &self.id))
+    }
+
     /// The branch the child's worktree has out; none when the child works
     /// in a plain folder.
     pub(crate) fn branch(&self) -> Option<&str> {
@@ -1602,14 +1601,15 @@ pub(crate) fn earlier_spawn<'a>(
 
 /// The caller's own registration, by the same match as `--parent here`,
 /// refusing two. It never registers. A caller with no such record learns
-/// which of the ways it has none at `now`: its record ended, its pane's live
-/// record belongs to another session (the pane's agent session changed), the
-/// spawn that started it has not registered it yet ([`registering`]), or
-/// there is none.
+/// which of the ways it has none: its record ended, its pane's live record
+/// belongs to another session (the pane's agent session changed), the spawn
+/// that started it is still going and has not registered it yet
+/// ([`registering`]; `running` is the start the start line runs now,
+/// [`executor::running`]), or there is none.
 pub(crate) fn here<'a>(
     ledger: &'a Ledger,
     caller: &'a Actor,
-    now: u64,
+    running: Option<&str>,
 ) -> Result<&'a AgentRecord, &'static str> {
     let mut live = live_self(ledger, caller);
     match (live.next(), live.next()) {
@@ -1629,38 +1629,28 @@ pub(crate) fn here<'a>(
             && record.actor.device_id == caller.device_id
     }) {
         Err("participant_session_changed")
-    } else if registering(ledger, caller, now) {
+    } else if registering(ledger, caller, running) {
         Err("participant_registering")
     } else {
         Err("participant_unavailable")
     }
 }
 
-/// Whether the caller is the agent a spawn started and has not bound yet: the
-/// agent under the spawn's name in the pane the spawn placed, on the child's
-/// machine, while the spawn is younger than the time its caller waits for its
-/// answer ([`SPAWN_ANSWER_WAIT`], [`DEVICE_SPAWN_ANSWER_WAIT`] on a device).
-/// Such a spawn binds its child within that time, so the caller is told to
-/// ask again shortly; past it, the spawn is not going to answer, and the
-/// caller is no one as before. A pane id can name another pane later, so the
-/// agent's name is matched too. `reserved_at_unix_ms` is written after the
-/// spawn's hook wait and again at each step it places, so the bound covers
-/// the whole of the spawn's answer time.
-fn registering(ledger: &Ledger, caller: &Actor, now: u64) -> bool {
+/// Whether the caller is the agent a spawn started and has not bound yet:
+/// the agent under the spawn's name in the pane the spawn placed, on the
+/// child's machine, while that start is still going ([`SpawnRecord::going`]):
+/// its run binds it, or the core binds it once the agent shows its session,
+/// so the caller is told to ask again shortly. A start that failed is not
+/// going to answer, and the caller is no one as before. A pane id can name
+/// another pane later, so the agent's name is matched too.
+fn registering(ledger: &Ledger, caller: &Actor, running: Option<&str>) -> bool {
     let pane =
         crate::address::pane_of(&caller.pane_id, &caller.device_id).unwrap_or(&caller.pane_id);
     ledger.spawns.iter().any(|spawn| {
-        let wait = if spawn.machine.is_some() {
-            DEVICE_SPAWN_ANSWER_WAIT
-        } else {
-            SPAWN_ANSWER_WAIT
-        };
-        !spawn.completed
-            && spawn.child.is_none()
-            && spawn.name == caller.name
+        spawn.name == caller.name
             && spawn.pane.as_deref() == Some(pane)
             && spawn_machine(ledger, spawn) == Some(caller.device_id.as_str())
-            && u128::from(now.saturating_sub(spawn.reserved_at_unix_ms)) < wait.as_millis()
+            && spawn.going(ledger, running)
     })
 }
 
@@ -1868,8 +1858,7 @@ pub(crate) fn validate_records(ledger: &Ledger) -> Result<(), String> {
                         && Some(child.machine.as_str()) == spawn_machine(ledger, record)
                 })
             })
-            || (record.completed
-                && (record.path.is_none() || record.pane.is_none() || record.child.is_none()))
+            || (record.completed && (!record.placed() || record.child.is_none()))
             || record.auto_watch_id.as_ref().is_some_and(|id| {
                 !record.completed
                     || record.mode == SpawnMode::Handoff
@@ -2098,22 +2087,22 @@ pub(crate) fn apply_with(
             if let Some(admission) = mission {
                 adopt_mission_workers(ledger, &admission.mission, parent, None)?;
             }
-            // A mission's or plan step's start asked again after it stopped
-            // holding its place takes one again under its cap, or waits, so a
-            // start that comes back late never runs one past it (engineering
-            // #15).
+            // A mission's or plan step's start asked again after it failed,
+            // which gave its place back, takes one again under its cap, or
+            // waits, so a start that comes back never runs one past it
+            // (engineering #15); one still going keeps the place it has.
             if let Some(record) = ledger
                 .spawns
                 .iter()
                 .find(|record| &record.parent == parent && &record.intent == intent)
                 && record.child.is_none()
                 && !record.completed
-                && now.saturating_sub(record.reserved_at_unix_ms) >= MISSION_RESERVATION_HOLD_MS
+                && !record.going(ledger, None)
             {
                 let mission = mission.as_deref().filter(|admission| {
                     record.mission.as_deref() == Some(admission.mission.as_str())
                 });
-                spawn_cap(ledger, mission, plan.as_deref(), now)?;
+                spawn_cap(ledger, mission, plan.as_deref())?;
             }
             if let Some(record) = ledger
                 .spawns
@@ -2145,18 +2134,12 @@ pub(crate) fn apply_with(
                 if record.task.is_none() {
                     record.task.clone_from(task);
                 }
-                if (record.mission.is_some() || record.plan.is_some())
-                    && record.child.is_none()
-                    && !record.completed
-                {
-                    record.reserved_at_unix_ms = now;
-                }
                 return Ok(json!(record));
             }
             // A new worker past its mission's cap, or a plan's new child past
             // its main's, waits; the same intent asked again above still
             // answers the spawn it made.
-            spawn_cap(ledger, mission.as_deref(), plan.as_deref(), now)?;
+            spawn_cap(ledger, mission.as_deref(), plan.as_deref())?;
             room::for_spawn(ledger, holds)?;
             let record = SpawnRecord {
                 seed_tab: None,
@@ -2218,7 +2201,7 @@ pub(crate) fn apply_with(
                 .iter_mut()
                 .find(|record| &record.id == id)
                 .ok_or("spawn_unavailable")?;
-            if record.pane.is_none() || record.typed == 0 || record.brief.is_none() {
+            if !record.placed() || record.typed == 0 || record.brief.is_none() {
                 return Err("spawn_incomplete".into());
             }
             if let Some(input) = record.brief_input.as_mut() {
@@ -2247,7 +2230,7 @@ pub(crate) fn apply_with(
                 .iter_mut()
                 .find(|record| &record.id == id)
                 .ok_or("spawn_unavailable")?;
-            if record.pane.is_none() || record.typed == 0 || record.brief.is_none() {
+            if !record.placed() || record.typed == 0 || record.brief.is_none() {
                 return Err("spawn_incomplete".into());
             }
             let input = record.brief_input.get_or_insert_with(Default::default);
@@ -2315,7 +2298,7 @@ pub(crate) fn apply_with(
                 .iter_mut()
                 .find(|record| &record.id == id)
                 .ok_or("spawn_unavailable")?;
-            if record.pane.is_none() || record.brief.is_none() {
+            if !record.placed() || record.brief.is_none() {
                 return Err("spawn_incomplete".into());
             }
             let input = record.brief_input.get_or_insert_with(Default::default);
@@ -2425,8 +2408,6 @@ pub(crate) fn apply_with(
                 }
                 record.seed_tab = Some(seed.clone());
             }
-            // A step forward keeps a mission's start holding its place.
-            record.reserved_at_unix_ms = now;
             if path.is_some() {
                 record.path = path.clone();
                 record.made |= *made;
@@ -2463,11 +2444,12 @@ pub(crate) fn apply_with(
                 .ok_or("spawn_unavailable")?;
             let placing = matches!(mutation, Mutation::Place { .. });
             let moves = if placing {
-                if record.child.is_some() || record.typed > 0 {
+                let moves = record.pane.as_ref() != Some(pane);
+                if moves && (record.child.is_some() || record.typed > 0) {
                     // Its agent runs in the pane it names; nothing replaces it.
                     return Err("intent_conflict".into());
                 }
-                record.pane.as_ref() != Some(pane)
+                moves
             } else {
                 record.child.is_none() && record.pane.as_ref() == Some(pane)
             };
@@ -2502,7 +2484,7 @@ pub(crate) fn apply_with(
                 .iter_mut()
                 .find(|record| &record.id == id)
                 .ok_or("spawn_unavailable")?;
-            if record.pane.is_none() || record.child.is_some() {
+            if !record.placed() || record.child.is_some() {
                 return Err("spawn_incomplete".into());
             }
             record.typed = record.typed.saturating_add(1);
@@ -2596,7 +2578,7 @@ pub(crate) fn apply_with(
             if spawn.completed {
                 return Ok(json!(spawn));
             }
-            if spawn.path.is_none() || spawn.pane.is_none() {
+            if !spawn.placed() {
                 return Err("spawn_incomplete".into());
             }
             let child = spawn
@@ -3611,7 +3593,7 @@ fn allocate(ledger: &mut Ledger, prefix: &str) -> Result<String, String> {
 
 #[cfg(test)]
 pub(crate) use executor::{SPAWN, SPAWN_TURN};
-pub(crate) use executor::{SPAWN_BUSY, link_fork, run, wait_for_spawn_line};
+pub(crate) use executor::{SPAWN_BUSY, link_fork, run, running, wait_for_spawn_line};
 
 #[cfg(test)]
 mod tests {
@@ -4050,30 +4032,30 @@ mod tests {
         let observer = record("observer", "observer-session", None);
         let caller = observer.actor.clone();
         assert_eq!(
-            here(&ledger, &caller, 0).err(),
+            here(&ledger, &caller, None).err(),
             Some("participant_unavailable")
         );
         let id = register(&mut ledger, observer, &caller);
         let child = record("child", "child-session", Some(id.clone()));
         let child_actor = child.actor.clone();
         register(&mut ledger, child, &caller);
-        assert_eq!(here(&ledger, &caller, 0).unwrap().id, id);
+        assert_eq!(here(&ledger, &caller, None).unwrap().id, id);
         assert_eq!(
-            here(&ledger, &child_actor, 0).unwrap().name.as_deref(),
+            here(&ledger, &child_actor, None).unwrap().name.as_deref(),
             Some("child-agent")
         );
         // A remote participant on a pane of the same name is not this caller.
         let mut remote = caller.clone();
         remote.device_id = "mini".into();
         assert_eq!(
-            here(&ledger, &remote, 0).err(),
+            here(&ledger, &remote, None).err(),
             Some("participant_unavailable")
         );
         // The pane's session moved on: its record belongs to the old one.
         let mut handed_off = caller.clone();
         handed_off.session = crate::engine::tokens::session_digest("observer-after-compaction");
         assert_eq!(
-            here(&ledger, &handed_off, 0).err(),
+            here(&ledger, &handed_off, None).err(),
             Some("participant_session_changed")
         );
         ledger
@@ -4082,24 +4064,28 @@ mod tests {
             .find(|record| record.id == id)
             .unwrap()
             .ended = true;
-        assert_eq!(here(&ledger, &caller, 0).err(), Some("participant_ended"));
+        assert_eq!(
+            here(&ledger, &caller, None).err(),
+            Some("participant_ended")
+        );
         let mut twice = ledger.agents[1].clone();
         twice.id = "agent-copy".into();
         ledger.agents.push(twice);
         assert_eq!(
-            here(&ledger, &child_actor, 0).err(),
+            here(&ledger, &child_actor, None).err(),
             Some("ambiguous_participant")
         );
     }
 
     /// The agent a spawn started and has not bound yet, under the spawn's
     /// name in the pane it placed on the child's machine, is told its
-    /// registration is under way until the spawn is as old as its caller's
-    /// answer wait (45 s here, 60 s on a device), then that it is no one;
-    /// another agent in that pane, or the same pane id on another machine, is
-    /// no one at once, and once bound the caller is the child.
+    /// registration is under way while that start is going (its run holds
+    /// the start line, or a wait owes its registration), then that it is no
+    /// one once the start failed; another agent in that pane, or the same
+    /// pane id on another machine, is no one at once, and once bound the
+    /// caller is the child.
     #[test]
-    fn a_caller_its_spawn_has_not_bound_is_registering_only_within_the_answer_wait() {
+    fn a_caller_its_spawn_has_not_bound_is_registering_only_while_the_start_is_going() {
         const AT: u64 = 1_000;
         let mut ledger = Ledger::default();
         let parent = record("parent", "parent-session", None);
@@ -4119,9 +4105,15 @@ mod tests {
                 .unwrap()
                 .to_owned();
             for step in [
-                Mutation::Place {
+                Mutation::Advance {
+                    seed_tab: None,
                     id: id.clone(),
-                    pane: pane.into(),
+                    path: Some("/fixture/topic".into()),
+                    made: true,
+                    pane: Some(pane.into()),
+                    terminal: Some(format!("terminal-{pane}")),
+                    shell: None,
+                    child: None,
                 },
                 Mutation::Typed {
                     id: id.clone(),
@@ -4133,7 +4125,7 @@ mod tests {
             id
         };
         let local_spawn = started("here", None, "w1:p1");
-        started("there", Some("mini"), "w2:p1");
+        let device_spawn = started("there", Some("mini"), "w2:p1");
         // The started agents as the engine lists them, under the spawn's name.
         let child = Actor {
             pane_id: "w1:p1".into(),
@@ -4147,22 +4139,42 @@ mod tests {
             device_id: "mini".into(),
             ..child.clone()
         };
-        let wait = |ms: u64| AT + ms;
         assert_eq!(
-            here(&ledger, &child, wait(44_999)).err(),
-            Some("participant_registering")
+            here(&ledger, &child, Some(&local_spawn)).err(),
+            Some("participant_registering"),
+            "its run holds the start line"
         );
         assert_eq!(
-            here(&ledger, &child, wait(45_000)).err(),
+            here(&ledger, &child, None).err(),
+            Some("participant_unavailable"),
+            "its run returned with nothing going"
+        );
+        assert_eq!(
+            here(&ledger, &device_child, None).err(),
             Some("participant_unavailable")
         );
+        apply(
+            &mut ledger,
+            &actor,
+            &Mutation::AwaitIdentity {
+                wait: identity_wait::IdentityWait {
+                    id: String::new(),
+                    machine: "mini".into(),
+                    pane: "w2:p1".into(),
+                    name: "worker".into(),
+                    kind: "codex".into(),
+                    owed: identity_wait::Owed::Spawn {
+                        spawn: device_spawn,
+                    },
+                },
+            },
+            AT,
+        )
+        .unwrap();
         assert_eq!(
-            here(&ledger, &device_child, wait(59_999)).err(),
-            Some("participant_registering")
-        );
-        assert_eq!(
-            here(&ledger, &device_child, wait(60_000)).err(),
-            Some("participant_unavailable")
+            here(&ledger, &device_child, None).err(),
+            Some("participant_registering"),
+            "a wait owes its registration"
         );
         let stranger = Actor {
             name: "someone-else".into(),
@@ -4175,7 +4187,7 @@ mod tests {
         };
         for caller in [&stranger, &elsewhere] {
             assert_eq!(
-                here(&ledger, caller, AT).err(),
+                here(&ledger, caller, Some(&local_spawn)).err(),
                 Some("participant_unavailable"),
                 "{caller:?}"
             );
@@ -4183,6 +4195,7 @@ mod tests {
         let bound = AgentRecord {
             name: Some("worker".into()),
             actor: child.clone(),
+            project: Some("/fixture/topic".into()),
             ..record("w1:p1", "child-session", Some(parent_id.clone()))
         };
         apply(
@@ -4196,10 +4209,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            here(&ledger, &child, wait(45_000))
-                .unwrap()
-                .parent
-                .as_deref(),
+            here(&ledger, &child, None).unwrap().parent.as_deref(),
             Some(parent_id.as_str())
         );
     }
@@ -4240,9 +4250,47 @@ mod tests {
             Some(id)
         );
     }
+    /// Brings spawn `id` to a start whose agent rests with no session yet:
+    /// placed, typed, and owed by a wait (`identity_wait`), as a Codex that
+    /// reports its session at its first turn leaves it.
+    fn rest_unregistered(ledger: &mut Ledger, caller: &Actor, id: &str, pane: &str, at: u64) {
+        for mutation in [
+            Mutation::Advance {
+                seed_tab: None,
+                id: id.into(),
+                path: Some("/fixture/topic".into()),
+                made: true,
+                pane: Some(pane.into()),
+                terminal: Some(format!("terminal-{pane}")),
+                shell: None,
+                child: None,
+            },
+            Mutation::Typed {
+                id: id.into(),
+                profile: None,
+            },
+            Mutation::AwaitIdentity {
+                wait: identity_wait::IdentityWait {
+                    id: String::new(),
+                    machine: "local".into(),
+                    pane: pane.into(),
+                    name: "worker".into(),
+                    kind: "codex".into(),
+                    owed: identity_wait::Owed::Spawn { spawn: id.into() },
+                },
+            },
+        ] {
+            apply(ledger, caller, &mutation, at).unwrap();
+        }
+    }
+
     /// A mission's workers past its cap are refused with the cap named,
     /// while asking again for a worker it already has still answers it, and
     /// an ended worker frees its place (PRD software-factory-conductor B12).
+    /// A start holds its place while it is going, its run on the start line
+    /// or a wait owing its registration, and gives it back at its failure,
+    /// not by a clock; asked again it holds nothing once it failed again
+    /// (with-hide/hide#2636).
     #[test]
     fn a_mission_spawn_past_its_cap_is_refused_and_an_ended_worker_frees_a_place() {
         let mut ledger = Ledger::default();
@@ -4265,9 +4313,25 @@ mod tests {
                 command: spawn,
             }
         };
+        let spawn_of = |ledger: &Ledger, intent: &str| {
+            ledger
+                .spawns
+                .iter()
+                .find(|spawn| spawn.intent == intent)
+                .unwrap()
+                .id
+                .clone()
+        };
         let first = apply(&mut ledger, &caller, &worker("mission-1:a"), 2).unwrap();
         assert_eq!(first["mission"], "mission-1");
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], 6), 1);
+        let a = first["id"].as_str().unwrap().to_owned();
+        // Going while its run holds the start line; a run that returned with
+        // nothing going failed, and holds nothing.
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], Some(&a)), 1);
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
+        // Its agent rests without a session: the wait keeps it going.
+        rest_unregistered(&mut ledger, &caller, &a, "w1:p1", 3);
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 1);
         let refused = apply(&mut ledger, &caller, &worker("mission-1:b"), 3).unwrap_err();
         assert_eq!(split_refusal(&refused), ("mission_cap_reached", Some("1")));
         assert_eq!(
@@ -4275,7 +4339,7 @@ mod tests {
             first["id"]
         );
         // Another mission and an ordinary spawn are not counted here.
-        assert_eq!(mission_workers(&ledger, "mission-2", &[], 6), 0);
+        assert_eq!(mission_workers(&ledger, "mission-2", &[], None), 0);
         apply(
             &mut ledger,
             &caller,
@@ -4286,13 +4350,14 @@ mod tests {
             5,
         )
         .unwrap();
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], 6), 1);
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 1);
         // The worker came up and then ended: its place is free again.
         let child = register(
             &mut ledger,
             record("child", "native-child", Some(id.clone())),
             &caller,
         );
+        ledger.identity_waits.clear();
         let spawn = ledger
             .spawns
             .iter_mut()
@@ -4300,10 +4365,10 @@ mod tests {
             .unwrap();
         spawn.child = Some(child.clone());
         spawn.completed = true;
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], 6), 1);
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 1);
         // A worker whose pane was closed for Reopen closed holds no place.
         assert_eq!(
-            mission_workers(&ledger, "mission-1", std::slice::from_ref(&child), 6),
+            mission_workers(&ledger, "mission-1", std::slice::from_ref(&child), None),
             0
         );
         ledger
@@ -4312,24 +4377,34 @@ mod tests {
             .find(|agent| agent.id == child)
             .unwrap()
             .ended = true;
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], 6), 0);
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
         apply(&mut ledger, &caller, &worker("mission-1:b"), 6).unwrap();
-        // A start that never produced its worker stops holding the place
-        // once it is long past, so a retry under a new intent can start.
-        let later = 6 + MISSION_RESERVATION_HOLD_MS;
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], later - 1), 1);
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], later), 0);
-        apply(&mut ledger, &caller, &worker("mission-1:c"), later).unwrap();
-        // The start that stopped holding its place comes back while `c` holds
-        // the one place: it waits rather than run a second worker, and takes
-        // the place again once `c` is gone.
+        // `b` failed (its run returned with no agent to wait for): the next
+        // worker takes the place at once, with no clock to wait out.
+        apply(&mut ledger, &caller, &worker("mission-1:c"), 7).unwrap();
+        let c = spawn_of(&ledger, "mission-1:c");
+        rest_unregistered(&mut ledger, &caller, &c, "w1:p3", 7);
+        // `b` asked again while `c` holds the one place waits rather than
+        // run a second worker, and takes it once `c`'s wait ended.
         assert_eq!(
-            split_refusal(&apply(&mut ledger, &caller, &worker("mission-1:b"), later).unwrap_err()),
+            split_refusal(&apply(&mut ledger, &caller, &worker("mission-1:b"), 8).unwrap_err()),
             ("mission_cap_reached", Some("1"))
         );
-        let gone = later + MISSION_RESERVATION_HOLD_MS;
-        apply(&mut ledger, &caller, &worker("mission-1:b"), gone).unwrap();
-        assert_eq!(mission_workers(&ledger, "mission-1", &[], gone), 1);
+        let wait = ledger.identity_waits[0].id.clone();
+        identity_wait::apply(
+            &mut ledger,
+            &wait,
+            &identity_wait::Settle::End(identity_wait::PANE_CLOSED.into()),
+            9,
+            &Held::default(),
+        )
+        .unwrap();
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
+        let b = spawn_of(&ledger, "mission-1:b");
+        apply(&mut ledger, &caller, &worker("mission-1:b"), 9).unwrap();
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], Some(&b)), 1);
+        // Its run failed again: asking again took no place it keeps.
+        assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
     }
     /// B2: a mission's worker whose pane starts another conversation keeps
     /// its place under the cap in the agent after it, while the spawn's
@@ -4391,7 +4466,7 @@ mod tests {
         drop(store);
         let (_, read, _) = crate::delivery::store::LedgerStore::open(&path).unwrap();
         assert_eq!(read, ledger);
-        assert_eq!(mission_workers(&read, "mission-1", &[], 4), 1);
+        assert_eq!(mission_workers(&read, "mission-1", &[], None), 1);
         let refused = apply(&mut ledger, &caller, &worker("mission-1:b"), 4).unwrap_err();
         assert_eq!(split_refusal(&refused), ("mission_cap_reached", Some("1")));
     }
@@ -4431,11 +4506,18 @@ mod tests {
                 command: spawn,
             }
         };
-        let first = apply(&mut ledger, &caller, &step("a", &[]), 2).unwrap();
+        // Each start's agent rests without a session, so each is going.
+        let going = |ledger: &mut Ledger, key: &str, at: u64| {
+            let reserved = apply(ledger, &caller, &step(key, &[]), at).unwrap();
+            let spawn = reserved["id"].as_str().unwrap().to_owned();
+            rest_unregistered(ledger, &caller, &spawn, &format!("w1:{key}"), at);
+            reserved
+        };
+        let first = going(&mut ledger, "a", 2);
         assert_eq!(first["plan"]["step"], "a");
         assert_eq!(first["intent"], "plan:1000:a:1");
-        apply(&mut ledger, &caller, &step("b", &[]), 3).unwrap();
-        apply(&mut ledger, &caller, &step("c", &[]), 4).unwrap();
+        going(&mut ledger, "b", 3);
+        going(&mut ledger, "c", 4);
         assert_eq!(
             split_refusal(&apply(&mut ledger, &caller, &step("d", &[]), 5).unwrap_err()),
             ("plan_delegate_full", Some("3"))
@@ -4472,12 +4554,13 @@ mod tests {
             .unwrap();
         spawn.child = Some(child.clone());
         spawn.completed = true;
-        assert_eq!(plan_children(&ledger, &session, &[], 8), 3);
+        assert_eq!(plan_children(&ledger, &session, &[], None), 3);
         assert_eq!(
-            plan_children(&ledger, &session, std::slice::from_ref(&child), 8),
+            plan_children(&ledger, &session, std::slice::from_ref(&child), None),
             2
         );
-        apply(&mut ledger, &caller, &step("d", &[&child]), 9).unwrap();
+        let d = apply(&mut ledger, &caller, &step("d", &[&child]), 9).unwrap();
+        rest_unregistered(&mut ledger, &caller, d["id"].as_str().unwrap(), "w1:d", 9);
         assert_eq!(
             split_refusal(&apply(&mut ledger, &caller, &step("e", &[&child]), 10).unwrap_err()),
             ("plan_delegate_full", Some("3"))
@@ -4488,13 +4571,13 @@ mod tests {
             .find(|agent| agent.id == child)
             .unwrap()
             .ended = true;
-        assert_eq!(plan_children(&ledger, &session, &[], 11), 3);
+        assert_eq!(plan_children(&ledger, &session, &[], None), 3);
         // Another main's plans have their own places.
         let other = crate::links::ledger::SessionIdentity {
             session_id: "native-other".into(),
             ..session.clone()
         };
-        assert_eq!(plan_children(&ledger, &other, &[], 11), 0);
+        assert_eq!(plan_children(&ledger, &other, &[], None), 0);
     }
 
     /// A session that takes a mission over gets its workers: asking a start
@@ -5517,16 +5600,32 @@ mod tests {
         assert_eq!(pane(&ledger), None, "the pane that never ran is no one's");
 
         apply(&mut ledger, &actor, &place("w1:p3"), 6).unwrap();
+        // Nothing is typed into a pane whose place is not recorded whole.
+        let typed = Mutation::Typed {
+            id: id.clone(),
+            profile: None,
+        };
+        assert_eq!(
+            apply(&mut ledger, &actor, &typed, 7).unwrap_err(),
+            "spawn_incomplete"
+        );
         apply(
             &mut ledger,
             &actor,
-            &Mutation::Typed {
+            &Mutation::Advance {
+                seed_tab: None,
                 id: id.clone(),
-                profile: None,
+                path: Some("/fixture/topic".into()),
+                made: true,
+                pane: Some("w1:p3".into()),
+                terminal: Some("terminal-w1:p3".into()),
+                shell: None,
+                child: None,
             },
             7,
         )
         .unwrap();
+        apply(&mut ledger, &actor, &typed, 7).unwrap();
         assert_eq!(
             apply(&mut ledger, &actor, &place("w1:p4"), 8).unwrap_err(),
             "intent_conflict"
