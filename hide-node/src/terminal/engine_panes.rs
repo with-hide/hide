@@ -866,7 +866,7 @@ mod tests {
     /// `PATH` it is given, unless its caller named one; with neither,
     /// nothing is set and the pane inherits its holder's.
     #[test]
-    fn a_pane_with_no_installation_folder_searches_the_account_s_search() {
+    fn a_pane_with_no_installation_folder_starts_from_the_path_it_is_given() {
         let first = std::env::temp_dir().join("first");
         let second = std::env::temp_dir().join("second");
         let joined = |folders: &[&PathBuf]| std::env::join_paths(folders).unwrap();
