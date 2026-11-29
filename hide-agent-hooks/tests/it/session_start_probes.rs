@@ -153,10 +153,10 @@ fn session_start_asks_memory_and_the_workspace_probe_at_once() {
     assert_eq!(
         calls,
         [
-            "hook workspace_info",
             "hook memory --event SessionStart --runtime claude --session fixture-session",
             // A pane's session also reports that it started.
             "hook status",
+            "hook workspace_info",
         ]
     );
 }
