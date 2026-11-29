@@ -10744,7 +10744,7 @@
                 {
                     "name": "text",
                     "value": {
-                        "type": "text"
+                        "type": "any"
                     }
                 }
             ],
@@ -10786,7 +10786,7 @@
                 {
                     "name": "text",
                     "value": {
-                        "type": "text"
+                        "type": "filled"
                     }
                 }
             ],
@@ -10828,7 +10828,7 @@
                 {
                     "name": "key",
                     "value": {
-                        "type": "text"
+                        "type": "any"
                     }
                 }
             ],
@@ -11162,7 +11162,7 @@
                 {
                     "name": "path",
                     "value": {
-                        "type": "text"
+                        "type": "filled"
                     }
                 }
             ],
@@ -11203,7 +11203,7 @@
                 {
                     "name": "expression",
                     "value": {
-                        "type": "text"
+                        "type": "filled"
                     }
                 }
             ],
@@ -11552,7 +11552,7 @@
                 {
                     "name": "issue",
                     "value": {
-                        "type": "unsigned"
+                        "type": "issue"
                     }
                 }
             ],
@@ -11630,7 +11630,7 @@
                     "required": false,
                     "requires": [],
                     "value": {
-                        "type": "unsigned"
+                        "type": "unsigned32"
                     }
                 },
                 {
@@ -11712,7 +11712,7 @@
                     "required": false,
                     "requires": [],
                     "value": {
-                        "type": "unsigned"
+                        "type": "unsigned32"
                     }
                 },
                 {
@@ -11723,7 +11723,7 @@
                     "required": false,
                     "requires": [],
                     "value": {
-                        "type": "unsigned"
+                        "type": "unsigned32"
                     }
                 },
                 {
@@ -11731,7 +11731,7 @@
                     "required": false,
                     "requires": [],
                     "value": {
-                        "type": "unsigned"
+                        "type": "unsigned32"
                     }
                 },
                 {
@@ -11982,7 +11982,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:abba6425b45d20c09141b8e49581355dfa9f2cdd31ce1b51a5c995673744f3c3",
+    "digest": "sha256:67e2c5e14d1422a5233880a40c95ed8662a10dc72ff35283736729941622036b",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -12172,6 +12172,7 @@
         }
     ],
     "value_types": {
+        "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
         "approval": "not blank, at most 256 bytes, no control characters",
         "body": "not blank, at most 16384 bytes",
         "card": "a Project Memory card: its number above 0, bare or as m12",
@@ -12179,9 +12180,11 @@
         "commit": "7 to 64 hexadecimal digits",
         "deadline": "whole minutes, hours or days from 1h to 30d, such as 2h or 3d",
         "either": "either of the values listed under of",
+        "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
+        "issue": "an issue's number above 0, bare or as #7",
         "json": "a JSON document of the shape hide mission help or hide task help shows",
         "key": "non-empty, at most 256 bytes, no control characters, does not start with -",
-        "number": "a finite decimal number, which may be negative",
+        "number": "a finite number, which may be negative or written with an exponent, such as -1.5 or 1e3",
         "one_of": "one of the listed values",
         "paste_text": "non-empty, at most 16384 bytes, no control characters but line breaks (LF, CR) and tabs",
         "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
@@ -12192,6 +12195,7 @@
         "span": "whole minutes or hours, such as 30m or 2h",
         "text": "non-empty, no control characters, does not start with --",
         "unsigned": "a decimal integer from 0 to 18446744073709551615",
+        "unsigned32": "a decimal integer from 0 to 4294967295",
         "word": "one word, taken as written even when it starts with -",
         "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included"
     }
