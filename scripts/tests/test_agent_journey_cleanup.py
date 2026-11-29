@@ -8,18 +8,21 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_journey import ci
+from agent_journey import ci, opencode_service
+from agent_journey.contract import active_rows, load_contract
 from agent_journey.failure import FailureLogs
 from agent_journey.journey import Journey
 from agent_live_check.processes import COMMAND_SECONDS, TREE_WRITE_SECONDS, ProcessError
 from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone, provider_keys
 from agent_journey.local import (ROUTES, agy_home, agy_login_refusal, claude_session_folders, disable_hide_ai,
-                                  opencode_key_names, wrapper)
+                                  opencode_key_names, opencode_model, trust_codex, update_check, wrapper)
+from agent_live_check.protection import private_directory
 from agent_journey.report import markdown
 
 GIT_ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -101,7 +104,7 @@ class LocalStarts(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.base = Path(folder.name).resolve()
 
-    def start(self, kind, keys=None, shell=None):
+    def start(self, kind, keys=None, shell=None, extra=None):
         """Starts the pane's `kind` as Hide's Wake does (`--resume <id>`), from
         a pane environment holding `shell`; returns the stand-in's arguments and
         environment."""
@@ -110,7 +113,7 @@ class LocalStarts(unittest.TestCase):
         stand_in.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {argv}\nenv > {env}\n')
         stand_in.chmod(0o700)
         target = wrapper(self.base / "bin", stand_in, self.base / "operator", self.base / "state", kind,
-                         home, None, "/usr/bin:/bin", keys=keys)
+                         home, None, "/usr/bin:/bin", extra, keys)
         subprocess.run([str(target), "--resume", "session-1"], check=True,
                        env={"PATH": "/usr/bin:/bin", **(shell or {})})
         variables = dict(line.split("=", 1) for line in env.read_text().splitlines() if "=" in line)
@@ -138,7 +141,6 @@ class LocalStarts(unittest.TestCase):
         home, _, argv, variables = self.start("agy", shell={"HOME": str(operator)})
         self.assertEqual(argv, ["--resume", "session-1"])
         self.assertEqual(variables["HOME"], str(home))
-        self.assertEqual(variables["AGY_CLI_DISABLE_AUTO_UPDATE"], "1")
         # Its sign-in is the operator's keychain, reached through the link, never copied,
         # and its first-run onboarding is finished, so no notice takes the journey's input.
         agy_home(home, operator)
@@ -147,6 +149,39 @@ class LocalStarts(unittest.TestCase):
         self.assertEqual(ROUTES["agy"]["copies"], [])
         onboarding = json.loads((home / ".gemini/antigravity-cli/cache/onboarding.json").read_text())
         self.assertTrue(onboarding["onboardingComplete"])
+
+    def test_a_signed_in_start_runs_with_its_agents_declared_update_check_off(self):
+        # The daily real-login run of 2026-11-30 measured the pinned Codex 0.163.0 through its own
+        # "Update available" question: a start without a prompt (`resume`, `fork`) stops there once an
+        # earlier start recorded a newer release, and only the keyless routes applied the declaration.
+        home, operator, left_on = self.base / "daemon-home", self.base / "operator", {}
+        for row in active_rows(load_contract(Path(__file__).resolve().parents[2])):
+            kind, update = row["agent_cli"], row["fake_home"]["auto_update"]
+            with self.subTest(kind=kind):
+                # What the route makes before it: the agent's private folder, and OpenCode's own file.
+                if ROUTES[kind]["config"]:
+                    private_directory(home / ROUTES[kind]["config"])
+                if kind == "opencode":
+                    opencode_model(operator, home / opencode_service.CONFIG)
+                variables, reason = update_check(kind, home, update)
+                if reason:
+                    left_on[kind] = reason
+                    self.assertEqual(variables, {})
+                    self.assertFalse(update["kind"] == "config" and (home / update["path"]).exists())
+                elif update["kind"] == "environment":
+                    started = self.start(kind, extra=variables)[3]
+                    self.assertEqual(started[update["name"]], update["value"])
+                else:
+                    self.assertEqual(variables, {})
+                    path = home / update["path"]
+                    if kind == "codex":
+                        # The trust the run records after it keeps the file one Codex reads.
+                        trust_codex(path, self.base / "repository")
+                    held = (tomllib.loads if path.suffix == ".toml" else json.loads)(path.read_text())
+                    self.assertEqual(held[update["key"]], json.loads(update["value"]))
+        # Every other agent's check is off; these two only print a notice, and say why theirs stays.
+        self.assertEqual(sorted(left_on), ["omp", "pi"])
+        self.assertTrue(all(len(reason) > 40 for reason in left_on.values()))
 
     def test_agy_is_measured_only_when_its_model_list_answers(self):
         # `agy models` as agy 1.5.18 answered it signed in and in a HOME without its keychain.
