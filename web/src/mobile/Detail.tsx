@@ -29,8 +29,9 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
 import { PhoneConversationRow, phoneLines } from "./messages";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, type ToolLine } from "../components/conversation/rows";
 import { WorkingLine } from "../components/desk/working-line";
+import { LiveToolLine } from "../components/conversation/tool-lines";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
 import { shownFiles } from "./sentReplies";
@@ -468,9 +469,12 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   });
   const count = messageCount(conversation);
   const capped = before !== null && count >= MAX_MESSAGES;
-  const foot = (
+  // Under the owl, the call still running as the desktop draws it (`LiveToolLine`), named by its kind alone: the phone is sent
+  // a call's kind and state, never its command, path or output.
+  const foot = (live: ToolLine | null) => (
     <>
       {since !== null ? <WorkingLine phase={phase} since={since} /> : null}
+      {since !== null && live ? <LiveToolLine line={live} kindOnly /> : null}
       {ask ? <AskCard ask={ask} disabled={disabled} /> : null}
     </>
   );

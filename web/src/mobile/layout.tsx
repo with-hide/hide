@@ -130,9 +130,10 @@ const COMPOSER_LINES = 4;
 /**
  * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end. With `lines` it takes new
  * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box.
- * `input` and `send` carry each screen's own name, limit and test marks.
+ * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
+ * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, lead, input, send, onStop }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, input, send, onStop }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -140,6 +141,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   disabled: boolean;
   sendDisabled: boolean;
   lines?: boolean;
+  /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
+  ring?: boolean;
   /** What stands before the field inside its frame, such as the reply bar's `+` (Doop 08). */
   lead?: ReactNode;
   input?: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "placeholder" | "disabled"> & DataProps;
@@ -151,8 +154,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   const tall = useGrowingField(lines ? value : null);
   const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
-    // The rounded frame is the field: it takes the field's focus ring and its over-limit mark, as `Input` draws them on its own border.
-    <form className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs focus-within:border-ring focus-within:ring-1 focus-within:ring-ring has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", tall.grown ? "items-end rounded-xl" : "rounded-full", lead ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "items-end rounded-xl" : "rounded-full", lead ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
       {lines ? (
         <Textarea

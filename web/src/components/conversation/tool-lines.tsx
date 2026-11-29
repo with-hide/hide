@@ -10,8 +10,9 @@ import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
 import { formatElapsed, useRunningClock } from "../elapsed";
 import { Button } from "../ui/button";
+import { PHASE_WORDS } from "../desk/working-line";
 import { diffCounts } from "./diff";
-import { toolMark, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
+import { toolMark, toolPhase, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
 
 const MARK_ICON: Record<ToolMark, LucideIcon> = {
   command: SquareTerminalIcon,
@@ -111,21 +112,23 @@ export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: 
 /**
  * A call's head (B25): its kind's mark, its one-line name (`callName`: a command as the command itself, a search with
  * its term; its first line when `firstLine`), `+n −m` after an edit, `실행 중` with how long it has run while a command
- * runs, and `실패` after it failed.
+ * runs, and `실패` after it failed. `kindOnly` names the call by what its kind does (`명령 실행 중`) in place of its name
+ * and running word, for a reader that is sent no name: the phone, whose calls carry only their kind (docs/ui-behavior/phone-app.md).
  */
-export function ToolHead({ line, firstLine = false }: { line: ToolLine; firstLine?: boolean }) {
+export function ToolHead({ line, firstLine = false, kindOnly = false }: { line: ToolLine; firstLine?: boolean; kindOnly?: boolean }) {
   const { t } = useInterfaceTranslation();
   const { added, removed } = diffCounts(line.diffs);
-  const title = callName(line);
+  const title = kindOnly ? t(PHASE_WORDS[toolPhase(line.toolKind)]) : callName(line);
   const shown = firstLine ? (title.trim().split("\n", 1)[0] ?? "") : title;
   const running = line.status === "in_progress" || line.status === "pending";
   const clock = useRunningClock(running && line.toolKind === "execute" ? line.startedAtMs : null);
+  const runningWords = kindOnly ? clock : clock ? `${t("desk.thread.tool.running")} ${clock}` : t("desk.thread.tool.running");
   return (
-    <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
+    <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-tool-name={kindOnly ? "kind" : "call"}>
       <ToolMarkIcon mark={toolMark(line.toolKind)} />
-      <span className="min-w-0 truncate font-mono text-subtle-foreground" title={title}>{shown}</span>
+      <span className={cn("min-w-0 truncate text-subtle-foreground", !kindOnly && "font-mono")} title={title}>{shown}</span>
       {line.diffs.length ? <ChangeCounts added={added} removed={removed} both /> : null}
-      {running ? <span className="shrink-0 text-micro" data-desk-tool-clock={clock ?? undefined}>{clock ? `${t("desk.thread.tool.running")} ${clock}` : t("desk.thread.tool.running")}</span> : null}
+      {running && runningWords ? <span className="shrink-0 text-micro" data-desk-tool-clock={clock ?? undefined}>{runningWords}</span> : null}
       {line.status === "failed" ? <span className="shrink-0 text-micro text-destructive">{t("desk.thread.tool.failed")}</span> : null}
     </p>
   );
@@ -158,12 +161,12 @@ export function ThoughtLineView({ text }: { text: string }) {
 
 /**
  * The call the session runs now, one live line right under the owl (mockup v3 section 1): its head's first line,
- * never what came out, set in from the owl so it reads as what the owl does.
+ * never what came out, set in from the owl so it reads as what the owl does; `kindOnly` as `ToolHead` takes it.
  */
-export function LiveToolLine({ line }: { line: ToolLine }) {
+export function LiveToolLine({ line, kindOnly = false }: { line: ToolLine; kindOnly?: boolean }) {
   return (
     <div className="min-w-0 pl-(--size-working-owl) ml-xs" data-conversation-live={line.id}>
-      <ToolHead line={line} firstLine />
+      <ToolHead line={line} firstLine kindOnly={kindOnly} />
     </div>
   );
 }
