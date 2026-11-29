@@ -430,7 +430,7 @@ test("hide browser: a page unloaded past the live-page cap reports unloaded, and
   }), address);
   const state = async (display: string) => {
     const { out } = await hideCli(["view", "show", display]);
-    return (JSON.parse(out.trim().split("\n").at(-1)!) as { view: { page: { state: string } } }).view.page.state;
+    return (JSON.parse(out.trim().split("\n").at(-1)!) as { value: { view: { page: { state: string } } } }).value.view.page.state;
   };
   // Twelve pages live at once: the thirteenth shown closes the one shown least recently.
   const displays: string[] = [];
