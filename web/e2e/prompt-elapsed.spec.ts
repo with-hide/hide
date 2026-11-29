@@ -10,7 +10,7 @@ import { claudeProjects, continueFixtureTranscript } from "./pane-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { enterWorkspace, showTasks } from "./wire";
 
-test("prompt elapsed counts a running turn from its start, keeps the prompt time across a restart, and clears for a new session", async ({ page }) => {
+test("prompt elapsed survives state changes and restart, advances only when a new turn starts, and clears for a new session", async ({ page }) => {
   test.setTimeout(120_000);
   const engine = await startFixture();
   let daemon: Daemon | null = null;
