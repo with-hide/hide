@@ -2,7 +2,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::ledger::{Ledger, encoded_len};
-use super::{Actor, FILE_LIMIT, INACTIVITY_MS, QUESTION_WINDOW_MS, SECOND_WARNING_MS, WATCH_LIMIT};
+use super::{
+    Actor, FILE_LIMIT, INACTIVITY_MS, QUESTION_WINDOW_MS, REST_LIMIT_MS, SECOND_WARNING_MS,
+    WATCH_LIMIT,
+};
 
 /// The inactivity episode and external notification reservation survive the
 /// watch itself, so stopping/restarting or sibling watches cannot resend.
@@ -40,6 +43,14 @@ pub struct Watch {
     /// clears it. Left out of the file while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub operator_notified: bool,
+    /// When the target began resting in this stretch without movement
+    /// ([`Reading::resting`]): set on its first resting tick while no warning
+    /// stands, kept through a lapse of the rest, and cleared only by the
+    /// target's own movement or by a quiet or question warning. A stretch
+    /// that has rested [`REST_LIMIT_MS`] from here is told once, as the
+    /// waiting notice ([`waiting`]). Left out of the file while none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resting_since_unix_ms: Option<u64>,
     /// The engine connection `last_status` and `last_state_change_seq` were
     /// read on ([`StateRead::engine`]). Memory only: a core that starts again
     /// connects to every engine anew, so a loaded watch has none, and its first
@@ -130,12 +141,19 @@ impl Watch {
 }
 
 /// What a watch's observer reads of its quiet target in its status cell
-/// (`runtime::status_cells`), as of the warning made at `warned`. Which
-/// sentence it is comes from the stored warning alone
-/// ([`warned_on_question`]); `warned` gives only its minutes.
-pub(crate) fn warning_line(watch: &Watch, warned: u64) -> String {
+/// (`runtime::status_cells`), read from the stored warning alone: the same
+/// sentence and minutes whenever and by whom it is read.
+pub(crate) fn warning_line(watch: &Watch) -> String {
+    let first = watch.first_warning_at_unix_ms.unwrap_or_default();
+    let warned = warned_at(watch).unwrap_or_default();
     // The first line is what a bell names after the target's name.
-    let summary = if watch.warning_count == 1 && warned_on_question(watch) {
+    let summary = if let Some(since) = watch.resting_since_unix_ms.filter(|_| waiting(watch)) {
+        format!(
+            "Still waiting for {} minutes (watch {}).",
+            first.saturating_sub(since) / 60_000,
+            watch.id
+        )
+    } else if watch.warning_count == 1 && warned_on_question(watch) {
         format!("Stopped with a question (watch {}).", watch.id)
     } else {
         format!(
@@ -148,6 +166,37 @@ pub(crate) fn warning_line(watch: &Watch, warned: u64) -> String {
         "{summary}\nTarget {} in pane {}: read it with `hide pane read {}` before deciding whether it is blocked.",
         watch.target.name, watch.target.pane_id, watch.target.pane_id
     )
+}
+
+/// When the episode's latest warning fell due, from the stored warning alone:
+/// the first when it was made, the second [`SECOND_WARNING_MS`] after the
+/// first or after the rest's last tick, whichever is later
+/// ([`second_warning_from`]). The status cell's revision and the line's
+/// minutes.
+pub(crate) fn warned_at(watch: &Watch) -> Option<u64> {
+    let first = watch.first_warning_at_unix_ms?;
+    Some(if watch.warning_count == 2 {
+        second_warning_from(watch, first).saturating_add(SECOND_WARNING_MS)
+    } else {
+        first
+    })
+}
+
+/// Whether the episode's one warning is the waiting notice: made on a rest
+/// [`REST_LIMIT_MS`] long, standing until the target itself moves. While it
+/// stands a rest carries the quiet clock, so no second warning is due while
+/// the rest goes on or lapses ([`tick`]), and the operator is not told
+/// (`human::claim`).
+pub(crate) fn waiting(watch: &Watch) -> bool {
+    watch.warning_count == 1 && watch.resting_since_unix_ms.is_some()
+}
+
+/// Where the second warning's hour counts from: the first warning, or the
+/// rest's last tick when a waiting notice stood past it. A quiet or question
+/// warning carries no rest, so its activity is behind it and the hour counts
+/// from the warning, as it always has.
+fn second_warning_from(watch: &Watch, first: u64) -> u64 {
+    first.max(watch.last_activity_at_unix_ms)
 }
 
 /// Code-owned observers keep their existing thirty-minute window.
@@ -215,6 +264,7 @@ pub fn start(
         status_changed_at_unix_ms: activity,
         generation: 0,
         operator_notified: false,
+        resting_since_unix_ms: None,
         last_engine: None,
     };
     ledger.watches.push(watch.clone());
@@ -382,7 +432,7 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             watch.last_state_change_seq = reading.state_change_seq;
             watch.last_engine = reading.engine.clone();
         }
-        let mut activity = if reading.status_available {
+        let activity = if reading.status_available {
             reading
                 .session_modified_at_unix_ms
                 .unwrap_or(0)
@@ -391,13 +441,6 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
         } else {
             watch.last_activity_at_unix_ms
         };
-        // A rest is not activity: before the episode's first warning it
-        // only carries the quiet clock to its last tick, so quiet counts
-        // from the rest's end; a warning that stands it leaves standing,
-        // never lifted to be raised again.
-        if reading.resting() && watch.warning_count == 0 {
-            activity = activity.max(now);
-        }
         watch.activity_failures = if reading.failure.is_some() {
             watch
                 .activity_failures
@@ -406,11 +449,24 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
         } else {
             0
         };
+        // Only the target's own movement starts a new episode and a new
+        // stretch.
         if activity > watch.last_activity_at_unix_ms {
             watch.last_activity_at_unix_ms = activity;
             watch.first_warning_at_unix_ms = None;
             watch.warning_count = 0;
             watch.operator_notified = false;
+            watch.resting_since_unix_ms = None;
+        }
+        // A rest is not activity: while no warning stands, or its waiting
+        // notice does, it carries the quiet clock to its last tick, so quiet
+        // counts from the rest's end, and it marks when the stretch began
+        // resting; a lapse of the rest restarts neither. A quiet or question
+        // warning that stands it leaves standing, never lifted to be raised
+        // again.
+        if reading.resting() && (watch.warning_count == 0 || waiting(watch)) {
+            watch.resting_since_unix_ms.get_or_insert(now);
+            watch.last_activity_at_unix_ms = watch.last_activity_at_unix_ms.max(now);
         }
         let (valid, changed) = (watch.valid(), *watch != before);
         let updated_size = if !valid {
@@ -452,18 +508,26 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             continue;
         };
         let watch = &ledger.watches[index];
-        if reading.resting() {
-            continue;
-        }
+        // A stretch that has rested an hour is told once, whether this tick
+        // rests or lapses; a target that asks never rests.
+        let rested = watch.warning_count == 0
+            && !reading.asking
+            && watch
+                .resting_since_unix_ms
+                .is_some_and(|since| now.saturating_sub(since) >= REST_LIMIT_MS);
         // Quiet is counted from the episode's activity the loop above kept,
         // never from this reading's own: a reading older than the last one
         // (a session read that failed, an older session file, a device's
         // clock behind) moves no clock back.
-        let due = match (watch.warning_count, watch.first_warning_at_unix_ms) {
-            (0, _) => first_warning_due(watch, asks_early(ledger, watch, reading), now),
-            (1, Some(first)) => now.saturating_sub(first) >= SECOND_WARNING_MS,
-            _ => false,
-        };
+        let due = rested
+            || !reading.resting()
+                && match (watch.warning_count, watch.first_warning_at_unix_ms) {
+                    (0, _) => first_warning_due(watch, asks_early(ledger, watch, reading), now),
+                    (1, Some(first)) => {
+                        now.saturating_sub(second_warning_from(watch, first)) >= SECOND_WARNING_MS
+                    }
+                    _ => false,
+                };
         if !due {
             continue;
         }
@@ -475,6 +539,10 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
         let watch = &mut ledger.watches[index];
         watch.first_warning_at_unix_ms.get_or_insert(now);
         watch.warning_count = count;
+        if count == 1 && !rested {
+            // A quiet or question warning ends the stretch's rest.
+            watch.resting_since_unix_ms = None;
+        }
         let resized_now = match size {
             Some(size) => resized(size, encoded_len(&before)?, encoded_len(watch)?),
             None => full_size(ledger),
@@ -682,14 +750,7 @@ mod tests {
             .watches
             .iter()
             .filter(|watch| watch.warning_count > 0)
-            .filter_map(|watch| {
-                let first = watch.first_warning_at_unix_ms?;
-                let warned = first + u64::from(watch.warning_count - 1) * SECOND_WARNING_MS;
-                warning_line(watch, warned)
-                    .lines()
-                    .next()
-                    .map(str::to_owned)
-            })
+            .filter_map(|watch| warning_line(watch).lines().next().map(str::to_owned))
             .collect()
     }
 
@@ -987,7 +1048,9 @@ mod tests {
             };
             let mut now = 10;
             let mut first = None;
-            for _ in 0..4 {
+            // Three cycles, so the lapse of the full window below ends inside
+            // the rest's first hour.
+            for _ in 0..3 {
                 for _ in 0..12 {
                     now += TICK_MS;
                     tick(&mut ledger, &[read(true)], now).unwrap();
@@ -1014,8 +1077,8 @@ mod tests {
             if asking {
                 continue;
             }
-            // A lapse of the full window is told once, as quiet, and stands
-            // when the rest comes back.
+            // A lapse of the full window is told once, as quiet, ending the
+            // stretch's rest, and stands when the rest comes back.
             let rested = now - TICK_MS;
             tick(&mut ledger, &[read(false)], rested + INACTIVITY_MS - 1).unwrap();
             assert!(summaries(&ledger).is_empty());
@@ -1066,49 +1129,183 @@ mod tests {
         }
     }
 
-    /// Which sentence a warning is comes from the stored warning, never from
-    /// the time a caller reads it as of: the status cell, the human notice
-    /// and the delivery worker read the line at different times
-    /// (`status_cells::watch_cells`, `worker`), and all say the same
-    /// sentence; only the minutes follow the time asked.
+    /// The operator's rule for a rest (with-hide/hide#3144): a target resting
+    /// on work in progress an hour from when its rest began is told once,
+    /// `Still waiting for 60 minutes`, and nothing more while it rests. A wait
+    /// that flaps every ten minutes for two hours restarts neither the hour
+    /// nor the notice, no second warning climbs from it, and the operator is
+    /// never told while it stands.
+    #[test]
+    fn a_rest_is_told_once_at_the_hour_however_its_wait_flaps() {
+        let mut ledger = Ledger::default();
+        let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+        let waiting = [format!(
+            "Still waiting for 60 minutes (watch {}).",
+            watch.id
+        )];
+        let began = 10 + TICK_MS;
+        let mut now = 10;
+        // Ten minutes resting, ten lapsed, for two hours; then two hours of a
+        // rest that holds.
+        while now < 10 + 4 * REST_LIMIT_MS {
+            now += TICK_MS;
+            let minute = (now - 10) / TICK_MS;
+            let rests = minute > 120 || ((minute - 1) / 10).is_multiple_of(2);
+            let reading = Reading {
+                rests,
+                ..reading(&watch.id, 10)
+            };
+            tick(&mut ledger, &[reading], now).unwrap();
+            if now - began < REST_LIMIT_MS {
+                assert!(summaries(&ledger).is_empty(), "minute {minute}");
+            } else {
+                assert_eq!(summaries(&ledger), waiting, "minute {minute}");
+                assert_eq!(
+                    ledger.watches[0].first_warning_at_unix_ms,
+                    Some(began + REST_LIMIT_MS),
+                    "told once, at the hour"
+                );
+            }
+            assert!(
+                crate::delivery::human::claim(&mut ledger, now).is_empty(),
+                "the operator is told at minute {minute}"
+            );
+        }
+    }
+
+    /// With the waiting notice standing and the target still not moving once
+    /// its rest ends, the ladder goes on from it: the second warning comes an
+    /// hour after the rest's last tick, as the quiet it now is, and an
+    /// observer that never looked has the operator told. The target's own
+    /// movement lifts the notice and starts a new stretch, whose hour counts
+    /// from its own rest.
+    #[test]
+    fn a_waiting_notice_stands_until_the_target_moves_and_the_ladder_goes_on_from_it() {
+        let mut ledger = Ledger::default();
+        let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+        let read = |rests: bool, activity: u64| Reading {
+            rests,
+            ..reading(&watch.id, activity)
+        };
+        let mut now = 10;
+        while now < 10 + 90 * TICK_MS {
+            now += TICK_MS;
+            tick(&mut ledger, &[read(true, 10)], now).unwrap();
+        }
+        assert!(waiting(&ledger.watches[0]));
+        let rest_ended = now;
+        while now < rest_ended + SECOND_WARNING_MS - TICK_MS {
+            now += TICK_MS;
+            tick(&mut ledger, &[read(false, 10)], now).unwrap();
+            assert_eq!(ledger.watches[0].warning_count, 1, "at {now}");
+            assert!(crate::delivery::human::claim(&mut ledger, now).is_empty());
+        }
+        now += TICK_MS;
+        tick(&mut ledger, &[read(false, 10)], now).unwrap();
+        assert_eq!(
+            summaries(&ledger),
+            [format!("No activity for 60 minutes (watch {}).", watch.id)]
+        );
+        assert_eq!(crate::delivery::human::claim(&mut ledger, now).len(), 1);
+        // The target moves: the episode and the stretch start again, and the
+        // new rest is told an hour after it began.
+        let moved = now + TICK_MS;
+        tick(&mut ledger, &[read(true, moved)], moved).unwrap();
+        assert_eq!(
+            (
+                ledger.watches[0].warning_count,
+                ledger.watches[0].resting_since_unix_ms,
+                ledger.watches[0].operator_notified
+            ),
+            (0, Some(moved), false)
+        );
+        now = moved;
+        while now < moved + REST_LIMIT_MS {
+            now += TICK_MS;
+            tick(&mut ledger, &[read(true, moved)], now).unwrap();
+        }
+        assert_eq!(
+            summaries(&ledger),
+            [format!(
+                "Still waiting for 60 minutes (watch {}).",
+                watch.id
+            )]
+        );
+        assert_eq!(
+            ledger.watches[0].first_warning_at_unix_ms,
+            Some(moved + REST_LIMIT_MS)
+        );
+    }
+
+    /// The rest's beginning is the one stored addition, and an older file
+    /// reads it as none: it is left out of the file while none.
+    #[test]
+    fn a_watch_with_no_rest_writes_and_reads_none() {
+        let mut ledger = Ledger::default();
+        let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+        let written = serde_json::to_value(&watch).unwrap();
+        assert!(written.get("resting_since_unix_ms").is_none());
+        let read: Watch = serde_json::from_value(written).unwrap();
+        assert_eq!(read.resting_since_unix_ms, None);
+    }
+
+    /// A warning's line comes from the stored warning alone, never from the
+    /// time a caller reads it: the status cell, the human notice and the
+    /// delivery worker read it at different ticks
+    /// (`status_cells::watch_cells`, `worker`), and every tick after a warning
+    /// reads the same line, the question, the quiet, the waiting notice (whose
+    /// rest goes on carrying the quiet clock) and the second warning.
     #[test]
     fn a_warnings_sentence_does_not_depend_on_when_it_is_read() {
         let mut ledger = Ledger::default();
         let asked = start(&mut ledger, &actor("parent"), &actor("asker"), 10).unwrap();
         let quiet = start(&mut ledger, &actor("parent"), &actor("quiet"), 10).unwrap();
-        let asking = Reading {
-            asking: true,
-            ..reading(&asked.id, 10)
+        let rests = start(&mut ledger, &actor("parent"), &actor("rests"), 10).unwrap();
+        let readings = [
+            Reading {
+                asking: true,
+                ..reading(&asked.id, 10)
+            },
+            reading(&quiet.id, 10),
+            Reading {
+                rests: true,
+                ..reading(&rests.id, 10)
+            },
+        ];
+        // Each watch's line for its warning count, from the stored warning.
+        let expected = |count: &[u8]| {
+            [
+                if count[0] == 1 {
+                    format!("Stopped with a question (watch {}).", asked.id)
+                } else {
+                    format!("No activity for 61 minutes (watch {}).", asked.id)
+                },
+                if count[1] == 1 {
+                    format!("No activity for 20 minutes (watch {}).", quiet.id)
+                } else {
+                    format!("No activity for 80 minutes (watch {}).", quiet.id)
+                },
+                format!("Still waiting for 60 minutes (watch {}).", rests.id),
+            ]
         };
-        tick(&mut ledger, &[asking], 10 + QUESTION_WINDOW_MS).unwrap();
-        tick(&mut ledger, &[reading(&quiet.id, 10)], 10 + INACTIVITY_MS).unwrap();
-        let first =
-            |watch: &Watch, at: u64| warning_line(watch, at).lines().next().unwrap().to_owned();
-        let (asked, quiet) = (&ledger.watches[0], &ledger.watches[1]);
-        for later in [
-            0,
-            1,
-            2 * QUESTION_WINDOW_MS,
-            INACTIVITY_MS,
-            3 * INACTIVITY_MS,
-        ] {
-            let at = asked.first_warning_at_unix_ms.unwrap() + later;
-            assert_eq!(
-                first(asked, at),
-                format!("Stopped with a question (watch {}).", asked.id),
-                "read {later} ms after"
-            );
-            let at = quiet.first_warning_at_unix_ms.unwrap() + later;
-            assert_eq!(
-                first(quiet, at),
-                format!(
-                    "No activity for {} minutes (watch {}).",
-                    (INACTIVITY_MS + later) / 60_000,
-                    quiet.id
-                ),
-                "read {later} ms after"
-            );
+        let mut now = 10;
+        while now < 10 + 3 * REST_LIMIT_MS {
+            now += TICK_MS;
+            tick(&mut ledger, &readings, now).unwrap();
+            if now < 10 + TICK_MS + REST_LIMIT_MS {
+                continue;
+            }
+            let count: Vec<u8> = ledger.watches.iter().map(|w| w.warning_count).collect();
+            assert_eq!(summaries(&ledger), expected(&count), "at {now}");
         }
+        assert_eq!(
+            ledger
+                .watches
+                .iter()
+                .map(|w| w.warning_count)
+                .collect::<Vec<_>>(),
+            [2, 2, 1]
+        );
     }
 
     /// A target asking a question that the watch first sees only after the

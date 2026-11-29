@@ -2341,7 +2341,8 @@ mod tests {
                 .iter()
                 .filter(|watch| watch.warning_count > 0)
                 .filter_map(|watch| {
-                    let line = watch::warning_line(watch, watch.first_warning_at_unix_ms?);
+                    watch.first_warning_at_unix_ms?;
+                    let line = watch::warning_line(watch);
                     line.lines().next().map(str::to_owned)
                 })
                 .collect();
