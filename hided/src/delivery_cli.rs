@@ -7,7 +7,7 @@ use crate::env::Env;
 /// What each of the three topics' help says past its lines.
 macro_rules! needs_hide {
     () => {
-        "These commands need a running Hide and a current agent pane, or a connected bot (hide access); Hide's window does not have to be open."
+        "These commands need a running Hide and a current agent pane, or a connected bot (hide bot); Hide's window does not have to be open."
     };
 }
 
@@ -277,7 +277,7 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
     };
     match result {
         Ok(answer) => {
-            println!("{answer}");
+            crate::cli_answer::print(&answer);
             if answer["ok"] == true {
                 Ok(())
             } else {
@@ -288,10 +288,7 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             }
         }
         Err(code) => {
-            println!(
-                "{}",
-                serde_json::json!({"ok":false,"reason":code,"next_action":crate::cli::request_next_action(&code)})
-            );
+            crate::cli_answer::print(&serde_json::json!({"ok":false,"reason":code,"next_action":crate::cli::request_next_action(&code)}));
             Err(code)
         }
     }

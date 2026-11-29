@@ -3,9 +3,9 @@
 use crate::env::Env;
 use hide_core::{coordination::Command, delivery::Command as Delivery};
 use std::collections::BTreeMap;
-pub const USAGE: &str = "hide agent register [--check] [--machine <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live] [--machine <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--machine <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--machine <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
+pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
 
-pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--machine <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
+pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
 
 Choose whom to start from the operator's list:
   hide agent catalog answers it as candidates: each row's agent, profile, model, effort and what it is for.
@@ -41,7 +41,7 @@ Choose where the agent works with --repo and --branch:
   it has out there (a new branch makes a new worktree, at --path when given). They are required there.
   In a project that is a plain folder, not a Git repository, the agent works in the folder itself, on no branch:
   leave out both to start it in your own folder, or give --repo alone to name a plain-folder project
-  (of the --machine device too). A Git project asked without them is refused with spawn_repo_required.
+  (of the --device device too). A Git project asked without them is refused with spawn_repo_required.
 
 Choose responsibility when spawning:
   With --parent here (or your own id): delegate work you will supervise.
@@ -62,10 +62,10 @@ The origin field records who spawned the agent in both modes; it grants no autho
 Use delegation for work you will collect and report, and handoff for independent work the operator will handle.
 Responsibility cannot be changed after spawn; reusing an intent with another mode is refused.
 
-Start the agent on a connected device with --machine <device id>, from the machine that runs Hide:
+Start the agent on a connected device with --device <device id>, from the machine that runs Hide:
   The id is the device_id `hide checkout show` shows and the machine `hide agent list` shows for agents there.
-  --repo and --path are then paths on that device. Your own id, or no --machine, starts the agent here.
-  An agent running on a device cannot use --machine: it is refused with machine_not_permitted.
+  --repo and --path are then paths on that device. Your own id, or no --device, starts the agent here.
+  An agent running on a device cannot use --device: it is refused with machine_not_permitted.
   A device id that is unknown or not connected, a repository missing on the device or an agent not installed there is refused before anything is created.
   Reusing an intent with another machine is refused; running the same command again returns the same agent.";
 
@@ -124,7 +124,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
             flag if flag.starts_with("--") => {
                 let allowed = match verb {
                     "register" => [
-                        "--machine",
+                        "--device",
                         "--host-scope",
                         "--session",
                         "--instance",
@@ -136,7 +136,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                     .as_slice(),
                     "spawn" => [
                         "--parent",
-                        "--machine",
+                        "--device",
                         "--name",
                         "--intent",
                         "--plan-node",
@@ -152,7 +152,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                     ]
                     .as_slice(),
                     "end" => ["--actor"].as_slice(),
-                    "list" => ["--machine"].as_slice(),
+                    "list" => ["--device"].as_slice(),
                     _ => &[],
                 };
                 if flags.contains_key(flag) {
@@ -200,7 +200,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
             let pane = take("--pane")?;
             Command::Register {
                 check,
-                machine: flags.remove("--machine"),
+                machine: flags.remove("--device"),
                 host_scope,
                 session,
                 instance,
@@ -254,7 +254,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                         pick: None,
                         brief,
                         parent: flags.remove("--parent"),
-                        machine: flags.remove("--machine"),
+                        machine: flags.remove("--device"),
                         name,
                         intent,
                         kind,
@@ -276,7 +276,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
         }
         "list" => Command::List {
             live,
-            machine: flags.remove("--machine"),
+            machine: flags.remove("--device"),
         },
         // The core judges the kind and the place, so its refusals say what
         // to do (`human_kind_unknown`, `human_place_required`).
@@ -400,7 +400,7 @@ pub fn run(env: &Env, command: Delivery) -> Result<(), String> {
 /// caller's checkout, and the reserved intent, which is the same spawn only
 /// with the same `--repo`. So `C:\repo`, `c:/repo` and `repo/.` go out as the
 /// one spelling the core lists the folder by. A path on the device
-/// `--machine` names is that device's to spell and goes as given, the
+/// `--device` names is that device's to spell and goes as given, the
 /// caller's own device id included, since only a call to the core says
 /// which id is this machine's.
 fn with_wire_paths(mut command: Delivery) -> Result<Delivery, String> {
@@ -428,15 +428,12 @@ fn with_wire_paths(mut command: Delivery) -> Result<Delivery, String> {
 pub(crate) fn print_answer(result: Result<serde_json::Value, String>) -> Result<(), String> {
     match result {
         Ok(answer) if answer["ok"] == true => {
-            println!(
-                "{}",
-                serde_json::json!({"ok":true,"value":answer["result"]})
-            );
+            crate::cli_answer::print(&serde_json::json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
             let line = refused(&answer);
-            println!("{line}");
+            crate::cli_answer::print(&line);
             Err(line["error"]["code"]
                 .as_str()
                 .unwrap_or_default()
@@ -450,10 +447,7 @@ pub(crate) fn print_answer(result: Result<serde_json::Value, String>) -> Result<
             } else {
                 crate::cli::request_next_action(&code)
             };
-            println!(
-                "{}",
-                serde_json::json!({"ok":false,"error":{"code":code,"message":message}})
-            );
+            crate::cli_answer::print(&serde_json::json!({"ok":false,"error":{"code":code,"message":message}}));
             Err(code)
         }
     }
@@ -521,7 +515,7 @@ mod tests {
                 &typed_path,
             ];
             if let Some(machine) = machine {
-                args.extend(["--machine", machine]);
+                args.extend(["--device", machine]);
             }
             let Delivery::Agents {
                 command: Command::Spawn { repo, path, .. },
@@ -709,8 +703,8 @@ mod tests {
             line(&args)
         };
         for (extra, parent) in [
-            (&["--machine", "mini"][..], None),
-            (&["--parent", "here", "--machine", "mini"][..], Some("here")),
+            (&["--device", "mini"][..], None),
+            (&["--parent", "here", "--device", "mini"][..], Some("here")),
         ] {
             let Delivery::Agents {
                 command:
@@ -733,13 +727,13 @@ mod tests {
             panic!("spawn")
         };
         assert_eq!(machine, None);
-        assert!(spawn(&["--machine", "mini", "--machine", "studio"]).is_err());
-        assert!(spawn(&["--machine"]).is_err());
+        assert!(spawn(&["--device", "mini", "--device", "studio"]).is_err());
+        assert!(spawn(&["--device"]).is_err());
         // The operator learns the flag from `hide --help` and from the spawn
         // help, which says where its value comes from.
-        assert!(USAGE.contains("[--machine <device id>]"));
+        assert!(USAGE.contains("[--device <device id>]"));
         assert!(
-            SPAWN_HELP.starts_with("hide agent spawn [--parent <here|id>] [--machine <device id>]")
+            SPAWN_HELP.starts_with("hide agent spawn [--parent <here|id>] [--device <device id>]")
         );
         assert!(SPAWN_HELP.contains("`hide checkout show`"));
         assert!(SPAWN_HELP.contains("`hide agent list`"));
@@ -928,7 +922,7 @@ mod tests {
             }
         };
         assert_eq!(register(&[]), None);
-        assert_eq!(register(&["--machine", "mini"]).as_deref(), Some("mini"));
+        assert_eq!(register(&["--device", "mini"]).as_deref(), Some("mini"));
         assert!(line(&["list", "unexpected"]).is_err());
         // `--live` keeps a plain list as it was and asks for only the
         // agents not ended.
@@ -942,9 +936,9 @@ mod tests {
             }) => Ok(live),
             other => Err(format!("{other:?}")),
         };
-        // `--machine` asks another machine's core for its own agents.
+        // `--device` asks another machine's core for its own agents.
         assert!(matches!(
-            line(&["list", "--live", "--machine", "mac-mini"]),
+            line(&["list", "--live", "--device", "mac-mini"]),
             Ok(Delivery::Agents {
                 command: Command::List {
                     live: true,

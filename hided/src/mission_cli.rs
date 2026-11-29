@@ -743,7 +743,7 @@ fn read_file(path: &str) -> Result<String, String> {
 }
 
 fn refuse(reason: &str, next: &str) -> Result<(), String> {
-    println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+    crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
     Err(reason.to_owned())
 }
 
@@ -850,7 +850,7 @@ fn request(env: &Env, command: &MissionCommand) -> Result<Value, String> {
     crate::workspace_cli::request_mission(&mut credential, command)
 }
 
-/// `hide agent catalog [--machine <id>]`, printed in the agent topic's
+/// `hide agent catalog [--device <id>]`, printed in the agent topic's
 /// envelope.
 pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
     let answer = (|| {
@@ -859,7 +859,7 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
     })();
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -868,17 +868,11 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
                 .unwrap_or("catalog_unavailable")
                 .to_owned();
             let message = answer["next_action"].as_str().unwrap_or(&code);
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message}}));
             Err(code)
         }
         Err(code) => {
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":crate::cli::request_next_action(&code)}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":crate::cli::request_next_action(&code)}}));
             Err(code)
         }
     }
@@ -887,7 +881,7 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
 fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"result":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -899,7 +893,7 @@ fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(|| next_action(&reason).to_owned());
-            println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+            crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
             Err(reason)
         }
         Err(reason) => {
@@ -910,7 +904,7 @@ fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
             } else {
                 next_action(&reason)
             };
-            println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+            crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
             Err(reason)
         }
     }

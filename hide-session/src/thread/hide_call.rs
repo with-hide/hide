@@ -328,6 +328,15 @@ mod tests {
             }
         }
         assert!(read > 0, "no retired spelling names a call a thread draws");
+        // A renamed option reads as the option it is now.
+        for (old, now) in [(
+            "hide agent spawn --machine m1 --name review --intent m:review",
+            "hide agent spawn --device m1 --name review --intent m:review",
+        )] {
+            let expected = hide_call(now, Syntax::Posix);
+            assert!(expected.is_some(), "{now}");
+            assert_eq!(hide_call(old, Syntax::Posix), expected, "{old}");
+        }
     }
 
     /// Hide's guidance tells an agent to run the bundled `hide` by its path

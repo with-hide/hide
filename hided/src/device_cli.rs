@@ -354,7 +354,7 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
         Ok(Printed::Done) => return Ok(()),
         Ok(Printed::Value(value, lines)) => {
             if cli.json {
-                println!("{}", json!({"ok":true,"value":value}));
+                crate::cli_answer::print(&json!({"ok":true,"value":value}));
             } else {
                 print!("{lines}");
             }
@@ -363,10 +363,7 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
         Err(Refused::Answer { code, message }) => (code, message, None),
         Err(Refused::Looked { code, look }) => {
             let message = crate::cli::request_next_action(&code).to_owned();
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message},"look":look})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message},"look":look}));
             return Err(code);
         }
         Err(Refused::Unreachable(code)) => {
@@ -387,7 +384,7 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
     if let Some(device) = device {
         line["device"] = device;
     }
-    println!("{line}");
+    crate::cli_answer::print(&line);
     Err(code)
 }
 
@@ -576,7 +573,7 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
                             look[said] = core.get(said).cloned().unwrap_or(Value::Null);
                         }
                     }
-                    println!("{}", json!({"ok":true,"value":{"look":look}}));
+                    crate::cli_answer::print(&json!({"ok":true,"value":{"look":look}}));
                     Ok(Printed::Done)
                 }
                 // No daemon answered: a Hide of this account's own that is
@@ -610,13 +607,13 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
                 }),
             )?;
             // Read by the machine that ran it, never by a person.
-            println!("{}", json!({"ok":true,"value":value}));
+            crate::cli_answer::print(&json!({"ok":true,"value":value}));
             Ok(Printed::Done)
         }
         Verb::ProjectsSsh { projects } => {
             let added = add_projects(env, projects, Instant::now() + PROJECTS_BOUND);
             // Read by the machine that ran it, never by a person.
-            println!("{}", json!({"ok":true,"value":{"projects":added}}));
+            crate::cli_answer::print(&json!({"ok":true,"value":{"projects":added}}));
             Ok(Printed::Done)
         }
     }
@@ -1077,7 +1074,7 @@ fn share(env: &Env, json_line: bool) -> Result<Printed, Refused> {
     )?;
     let link = shared["link"].as_str().unwrap_or_default();
     if json_line {
-        println!("{}", json!({"ok":true,"value":shared}));
+        crate::cli_answer::print(&json!({"ok":true,"value":shared}));
     } else {
         println!(
             "Paste this link on the other machine: Settings > Devices > Add a device, or hide device add <link>.\nIt works once, for nine minutes, and ends when this command does.\n\n{link}\n"
@@ -1178,7 +1175,7 @@ fn join(env: &Env, link: &str, json_line: bool) -> Result<Printed, Refused> {
                 };
                 let value = json!({"host": join["host"], "name": name, "phase": phase});
                 if json_line {
-                    println!("{}", json!({"ok":true,"value":value}));
+                    crate::cli_answer::print(&json!({"ok":true,"value":value}));
                     return Ok(Printed::Done);
                 }
                 return Ok(Printed::Value(value, lines));

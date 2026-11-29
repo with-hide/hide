@@ -620,7 +620,7 @@ fn call_json(request: &Request) -> Result<Value, &'static str> {
 }
 
 fn refused(code: &str, message: &str) -> Result<(), String> {
-    println!("{}", crate::cli::refusal_line(code, message, &Value::Null));
+    crate::cli_answer::print(&crate::cli::refusal_line(code, message, &Value::Null));
     Err(code.to_owned())
 }
 
@@ -648,7 +648,7 @@ pub fn run(env: &Env, cli: AutomationCli) -> Result<(), String> {
     });
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok": true, "value": answer["result"]}));
+            crate::cli_answer::print(&json!({"ok": true, "value": answer["result"]}));
             Ok(())
         }
         Ok(answer) => {

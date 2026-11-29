@@ -38,7 +38,7 @@ pub enum CommandKind {
     AgentProfile(hide_core::agent_profiles::ProfileCommand),
     /// `hide skill …` / `hide mcp …` (PRD skill-mcp-manager D-19).
     Store(hide_core::store_command::StoreCommand),
-    /// `hide agent catalog [--machine <id>]`.
+    /// `hide agent catalog [--device <id>]`.
     AgentCatalog {
         machine: Option<String>,
     },
@@ -67,7 +67,7 @@ pub enum CommandKind {
     Phone(crate::phone_cli::PhoneCli),
     /// `hide always-on …`: a paired machine's login item and firewall rules.
     AlwaysOn(crate::always_on::cli::Command),
-    /// `hide access request|status|leave|list`: an external tool's own
+    /// `hide bot request|status|leave|list`: an external tool's own
     /// connection.
     Access(crate::access_cli::AccessCli),
     /// `hide pane …`, `hide agent read` and `hide checkout purpose`.
@@ -265,10 +265,10 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
     })
 }
 
-/// What `hide access --help` says of a bot before it points at the guide.
+/// What `hide bot --help` says of a bot before it points at the guide.
 const ACCESS_NOTE: &str = "A tool outside Hide's panes runs these on the machine where Hide's core runs; once the operator approves it as a bot, it runs Hide's commands as its connection: in its own space, only on the agents and missions it started, or Full, as the operator.";
 
-/// Where `hide access --help` sends a bot for what each mode may do; the
+/// Where `hide bot --help` sends a bot for what each mode may do; the
 /// guide holds `access_cli::USAGE` itself, so the pointer is added here.
 const ACCESS_GUIDE_POINTER: &str = "What a bot may do in each mode: hide guide, section Bots.";
 
@@ -471,7 +471,7 @@ pub(crate) const TOPICS: &[Topic] = &[
         usage: || usage(crate::phone_cli::USAGE),
     },
     Topic {
-        word: "access",
+        word: "bot",
         shown: Shown::Row("Bots", "connect a tool outside Hide's panes as a bot"),
         usage: || {
             usage(&format!(
@@ -876,7 +876,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Phone)
                 .map_err(|reason| wrong(reason, crate::phone_cli::USAGE))
         }
-        Some("access") => {
+        Some("bot") => {
             crate::cli_contract::admit(&args[1..])
                 .map_err(|refusal| format!("{refusal}\n{}", usage(crate::access_cli::USAGE)))?;
             crate::access_cli::parse(iter)
@@ -1007,7 +1007,7 @@ fn parse_catalog(args: &[String]) -> Result<CommandKind, String> {
         .collect();
     match args.as_slice() {
         [] => Ok(CommandKind::AgentCatalog { machine: None }),
-        ["--machine", machine]
+        ["--device", machine]
             if !machine.is_empty()
                 && !machine.starts_with('-')
                 && machine.len() <= 256
@@ -1017,7 +1017,7 @@ fn parse_catalog(args: &[String]) -> Result<CommandKind, String> {
                 machine: Some((*machine).to_owned()),
             })
         }
-        _ => Err("usage: hide agent catalog [--machine <device id>]".to_owned()),
+        _ => Err("usage: hide agent catalog [--device <device id>]".to_owned()),
     }
 }
 
@@ -1490,13 +1490,13 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         }
         CommandKind::BrowserConnect { display_id } => {
             let answer = browser_connect_value(&env, display_id.as_deref(), true)?;
-            println!("{answer}");
+            crate::cli_answer::print(&answer);
             Ok(())
         }
         CommandKind::BrowserPage(command) => crate::browser_page::run(&env, command),
         CommandKind::WorkspaceBootstrap => {
             let reference = crate::workspace_cli::bootstrap(&env, false)?;
-            println!("{}", serde_json::json!({"ok":true,"reference":reference}));
+            crate::cli_answer::print(&serde_json::json!({"ok":true,"reference":reference}));
             Ok(())
         }
         CommandKind::WorkspaceInfo => workspace_query(&env, "info"),
@@ -1505,7 +1505,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 &env,
                 hide_node_link::panes::HookCommand::WorkspaceInfo {},
             )?;
-            println!("{answer}");
+            crate::cli_answer::print(&answer);
             Ok(())
         }
         CommandKind::StatusHook => {
@@ -1530,7 +1530,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 hide_node_link::panes::HookCommand::Status { report },
             )
             .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            println!("{answer}");
+            crate::cli_answer::print(&answer);
             if answer["ok"] == true {
                 Ok(())
             } else {
@@ -1553,7 +1553,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                 json_memory_hook_ask(&event, &runtime, &session, &prompt),
             )
             .or_else(|reason| workspace_refusal(&reason, NEXT))?;
-            println!("{answer}");
+            crate::cli_answer::print(&answer);
             if answer["ok"] == true {
                 Ok(())
             } else {
@@ -1617,7 +1617,7 @@ fn memory(env: &Env, command: &hide_core::memory_command::MemoryCommand) -> Resu
         Err(reason) => return query_refusal(&reason, request_next_action(&reason), true),
     };
     if answer["ok"] != true {
-        println!("{answer}");
+        crate::cli_answer::print(&answer);
         return Err(answer["reason"]
             .as_str()
             .unwrap_or("memory_request_failed")
@@ -1871,7 +1871,7 @@ fn links(env: &Env, query: &hide_core::links::query::LinksQuery) -> Result<(), S
             return query_refusal(&reason, request_next_action(&reason), true);
         }
     };
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     if answer["ok"] == true {
         Ok(())
     } else {
@@ -1924,7 +1924,7 @@ fn absolute_action(action: Action) -> Result<Action, String> {
 
 fn workspace_action(env: &Env, action: Action, request_id: Option<&str>) -> Result<(), String> {
     let answer = workspace_action_value(env, action, request_id)?;
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     Ok(())
 }
 
@@ -2011,7 +2011,7 @@ fn workspace_action_value(
     if answer["ok"] == true {
         Ok(answer)
     } else {
-        println!("{answer}");
+        crate::cli_answer::print(&answer);
         Err(answer["reason"]
             .as_str()
             .unwrap_or("workspace_action_failed")
@@ -2103,16 +2103,13 @@ pub(crate) fn request_next_action(reason: &str) -> &'static str {
 }
 
 fn workspace_action_before_send_refusal<T>(request_id: &str, reason: &str) -> Result<T, String> {
-    println!(
-        "{}",
-        serde_json::json!({
-            "ok": false,
-            "request_id": request_id,
-            "reason": reason,
-            "applied": "not_applied",
-            "next_action": bootstrap_next_action(reason),
-        })
-    );
+    crate::cli_answer::print(&serde_json::json!({
+        "ok": false,
+        "request_id": request_id,
+        "reason": reason,
+        "applied": "not_applied",
+        "next_action": bootstrap_next_action(reason),
+    }));
     Err(reason.to_owned())
 }
 
@@ -2162,16 +2159,13 @@ fn workspace_action_refusal<T>(request_id: &str, reason: &str) -> Result<T, Stri
     } else {
         "not_applied"
     };
-    println!(
-        "{}",
-        serde_json::json!({
-            "ok": false,
-            "request_id": request_id,
-            "reason": reason,
-            "applied": applied,
-            "next_action": format!("Reconnect Hide, inspect hide view list, or retry the same command with --request-id {request_id}"),
-        })
-    );
+    crate::cli_answer::print(&serde_json::json!({
+        "ok": false,
+        "request_id": request_id,
+        "reason": reason,
+        "applied": applied,
+        "next_action": format!("Reconnect Hide, inspect hide view list, or retry the same command with --request-id {request_id}"),
+    }));
     Err(reason.to_owned())
 }
 
@@ -2186,7 +2180,7 @@ fn view_list(env: &Env, session: Option<&str>) -> Result<(), String> {
     {
         views.retain(|view| view_opened_by(view, session));
     }
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     Ok(())
 }
 
@@ -2201,7 +2195,7 @@ fn view_opened_by(view: &serde_json::Value, session: &str) -> bool {
 
 fn workspace_query(env: &Env, query: &str) -> Result<(), String> {
     let answer = workspace_query_value(env, query, true)?;
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     Ok(())
 }
 
@@ -2229,7 +2223,7 @@ fn workspace_query_options(
 ) -> Result<serde_json::Value, String> {
     workspace_query_answer(env, query, display_id).map_err(|refusal| {
         if report {
-            println!("{refusal}");
+            crate::cli_answer::print(&refusal);
         }
         refusal["reason"]
             .as_str()
@@ -2270,10 +2264,7 @@ fn query_refusal<T>(reason: &str, next_action: &str, report: bool) -> Result<T, 
 }
 
 fn workspace_refusal<T>(reason: &str, next_action: &str) -> Result<T, String> {
-    println!(
-        "{}",
-        serde_json::json!({"ok":false,"reason":reason,"next_action":next_action})
-    );
+    crate::cli_answer::print(&serde_json::json!({"ok":false,"reason":reason,"next_action":next_action}));
     Err(reason.to_owned())
 }
 
@@ -2299,7 +2290,7 @@ fn view_status_value(env: &Env, view_id: &str, report: bool) -> Result<serde_jso
 
 fn view_status(env: &Env, view_id: &str) -> Result<(), String> {
     let answer = view_status_value(env, view_id, true)?;
-    println!("{answer}");
+    crate::cli_answer::print(&answer);
     crate::workspace_cli::note_view_read(env, view_id);
     Ok(())
 }
@@ -2418,7 +2409,7 @@ fn browser_open(
         }
     }
     if !wait {
-        println!("{answer}");
+        crate::cli_answer::print(&answer);
         return Ok(());
     }
     let view_id = answer["result"]["view_id"]
@@ -2429,64 +2420,40 @@ fn browser_open(
         let status = match view_status_value(env, view_id, false) {
             Ok(status) => status,
             Err(reason) => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
-                );
+                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")}));
                 return Err("page_status_unavailable".to_owned());
             }
         };
         let page = &status["view"]["page"];
         if page["load"].as_u64() != Some(load) {
-            println!(
-                "{}",
-                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"})
-            );
+            crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"}));
             return Err("page_superseded".to_owned());
         }
         match page["state"].as_str() {
             Some("loaded") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page})
-                );
+                crate::cli_answer::print(&serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page}));
                 return Ok(());
             }
             Some("failed") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_failed","view_id":view_id,"page":page,"next_action":"Inspect the page failure and retry with a new request ID"})
-                );
+                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_failed","view_id":view_id,"page":page,"next_action":"Inspect the page failure and retry with a new request ID"}));
                 return Err("page_failed".to_owned());
             }
             Some("disconnected" | "unsupported") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"})
-                );
+                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"}));
                 return Err("page_unavailable".to_owned());
             }
             Some("unloaded") => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unloaded","view_id":view_id,"page":page,"next_action":format!("Run a hide browser command on {view_id}; Hide loads the page again without showing it")})
-                );
+                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unloaded","view_id":view_id,"page":page,"next_action":format!("Run a hide browser command on {view_id}; Hide loads the page again without showing it")}));
                 return Err("page_unloaded".to_owned());
             }
             Some("pending" | "loading") => {}
             _ => {
-                println!(
-                    "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
-                );
+                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}));
                 return Err("page_status_unavailable".to_owned());
             }
         }
         if std::time::Instant::now() >= deadline {
-            println!(
-                "{}",
-                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
-            );
+            crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}));
             return Err("page_wait_timeout".to_owned());
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -4561,15 +4528,18 @@ mod tests {
         );
     }
 
-    /// `hide access --help` sends a bot to the guide's section on what each
+    /// `hide bot --help` sends a bot to the guide's section on what each
     /// mode may do, and that section exists under the name it gives.
     #[test]
-    fn access_help_points_at_the_guides_bots_section() {
-        let args = ["hide", "access", "--help"].map(str::to_owned);
+    fn bot_help_points_at_the_guides_bots_section() {
+        let args = ["hide", "bot", "--help"].map(str::to_owned);
         let CommandKind::Usage(text) = parse_args(&args).unwrap() else {
-            panic!("hide access --help prints its usage");
+            panic!("hide bot --help prints its usage");
         };
-        assert!(text.contains("hide access request --name <name>"));
+        // The topic's first word prints the same help.
+        let old = ["hide", "access", "--help"].map(str::to_owned);
+        assert_eq!(parse_args(&old), Ok(CommandKind::Usage(text.clone())));
+        assert!(text.contains("hide bot request --name <name>"));
         assert!(text.ends_with(ACCESS_GUIDE_POINTER));
         assert!(ACCESS_GUIDE_POINTER.contains("section Bots"));
         assert!(crate::guide::text().contains("\n## Bots\n"));

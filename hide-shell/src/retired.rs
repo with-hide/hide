@@ -116,6 +116,13 @@ pub const TABLE: Table = Table {
             old: &["request"],
             now: &["letter"],
         },
+        // An outside tool connected to Hide is a bot, as Settings and the
+        // guide call it; `access` was the topic's first word, and a bot's
+        // own start script keeps typing it.
+        Command {
+            old: &["access"],
+            now: &["bot"],
+        },
     ],
     options: &[
         // A project is `--repo`, as `agent spawn` names it, and the text an
@@ -155,24 +162,102 @@ pub const TABLE: Table = Table {
         Flags {
             command: &["skill", "on"],
             valued: STORE_SWITCH_VALUED,
-            renamed: &[AGENT_TO_KIND],
+            renamed: &[AGENT_TO_KIND, MACHINE_TO_DEVICE],
         },
         Flags {
             command: &["skill", "off"],
             valued: STORE_SWITCH_VALUED,
-            renamed: &[AGENT_TO_KIND],
+            renamed: &[AGENT_TO_KIND, MACHINE_TO_DEVICE],
         },
         Flags {
             command: &["mcp", "on"],
             valued: STORE_SWITCH_VALUED,
-            renamed: &[AGENT_TO_KIND],
+            renamed: &[AGENT_TO_KIND, MACHINE_TO_DEVICE],
         },
         Flags {
             command: &["mcp", "off"],
             valued: STORE_SWITCH_VALUED,
-            renamed: &[AGENT_TO_KIND],
+            renamed: &[AGENT_TO_KIND, MACHINE_TO_DEVICE],
         },
+        // A machine that runs panes is a device, as its topic says: the
+        // option that names one by its id is `--device`.
+        device(&["skill", "list"], DEVICE_ONLY),
+        device(&["skill", "show"], DEVICE_ONLY),
+        device(&["skill", "add"], &["--name", "--device"]),
+        device(&["skill", "update"], DEVICE_ONLY),
+        device(&["skill", "remove"], DEVICE_ONLY),
+        device(&["mcp", "list"], DEVICE_ONLY),
+        device(&["mcp", "show"], DEVICE_ONLY),
+        device(&["mcp", "add"], MCP_VALUED),
+        device(&["mcp", "edit"], MCP_VALUED),
+        device(&["mcp", "remove"], DEVICE_ONLY),
+        device(&["agent", "profile", "list"], &["--kind", "--device"]),
+        device(
+            &["agent", "profile", "add"],
+            &["--account", "--program", "--env", "--device"],
+        ),
+        device(
+            &["agent", "profile", "edit"],
+            &["--rename", "--program", "--env", "--unset-env", "--device"],
+        ),
+        device(&["agent", "profile", "default"], DEVICE_ONLY),
+        device(&["agent", "profile", "remove"], DEVICE_ONLY),
+        device(&["agent", "profile", "reinstall"], DEVICE_ONLY),
+        device(
+            &["agent", "register"],
+            &[
+                "--device",
+                "--host-scope",
+                "--session",
+                "--instance",
+                "--name",
+                "--pane",
+                "--parent",
+                "--project",
+            ],
+        ),
+        device(&["agent", "list"], DEVICE_ONLY),
+        device(
+            &["agent", "spawn"],
+            &[
+                "--parent",
+                "--device",
+                "--name",
+                "--intent",
+                "--plan-node",
+                "--kind",
+                "--repo",
+                "--branch",
+                "--path",
+                "--profile",
+                "--model",
+                "--effort",
+                "--brief",
+                "--brief-file",
+            ],
+        ),
+        device(&["agent", "catalog"], DEVICE_ONLY),
     ],
+};
+
+/// A command whose only renamed option is `--machine`, now `--device`.
+const fn device(command: &'static [&'static str], valued: &'static [&'static str]) -> Flags {
+    Flags {
+        command,
+        valued,
+        renamed: &[MACHINE_TO_DEVICE],
+    }
+}
+
+const DEVICE_ONLY: &[&str] = &["--device"];
+
+const MCP_VALUED: &[&str] = &["--url", "--header", "--env", "--device"];
+
+const MACHINE_TO_DEVICE: Flag = Flag {
+    old: "--machine",
+    now: "--device",
+    arity: 1,
+    only_with_value: false,
 };
 
 const AUTOMATION_VALUED: &[&str] = &[
@@ -186,7 +271,7 @@ const AUTOMATION_VALUED: &[&str] = &[
     "--repo",
 ];
 
-const STORE_SWITCH_VALUED: &[&str] = &["--kind", "--machine"];
+const STORE_SWITCH_VALUED: &[&str] = &["--kind", "--device"];
 
 const TASK_TO_BRIEF: Flag = Flag {
     old: "--task",
@@ -444,9 +529,52 @@ mod tests {
         );
         assert_eq!(
             current(&["access", "request", "--name", "bot"]),
-            ["access", "request", "--name", "bot"]
+            ["bot", "request", "--name", "bot"]
         );
         assert_eq!(current(&["letter", "show", "l1"]), ["letter", "show", "l1"]);
+    }
+
+    /// The third batch: `access` is `bot`, and `--machine` is `--device` on
+    /// every command that named a device by it, while `device accept-ssh`'s
+    /// own `--device` and another option's value stay as they are.
+    #[test]
+    fn the_table_reads_the_device_and_bot_names() {
+        for verb in ["join", "request", "status", "leave", "list"] {
+            assert_eq!(read(&TABLE, &format!("access {verb}")), format!("bot {verb}"));
+        }
+        for (old, now) in [
+            ("access join c0de --name b1", "bot join c0de --name b1"),
+            ("access list --json", "bot list --json"),
+            ("agent list --machine m1", "agent list --device m1"),
+            ("agent list --machine=m1 --live", "agent list --device=m1 --live"),
+            (
+                "agent spawn --name a --machine m1 --brief --machine",
+                "agent spawn --name a --device m1 --brief --machine",
+            ),
+            ("agent register --machine m1", "agent register --device m1"),
+            ("agent catalog --machine m1", "agent catalog --device m1"),
+            (
+                "agent profile list --kind codex --machine m1",
+                "agent profile list --kind codex --device m1",
+            ),
+            ("skill on s1 --agent codex --machine m1", "skill on s1 --kind codex --device m1"),
+            ("mcp update fs --machine m1", "mcp edit fs --device m1"),
+            ("skill update s1 --machine m1", "skill update s1 --device m1"),
+            // Between two Hides, `--device` is the asking machine's id.
+            (
+                "device accept-ssh --request r --key k --device d1",
+                "device accept-ssh --request r --key k --device d1",
+            ),
+            // A command that never took `--machine` keeps whatever it is.
+            ("letter send x --machine m1", "letter send x --machine m1"),
+            // After `--`, every word is the program's.
+            (
+                "agent spawn --name a -- --machine m1",
+                "agent spawn --name a -- --machine m1",
+            ),
+        ] {
+            assert_eq!(read(&TABLE, old), now, "{old}");
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! `hide access join|request|status|leave|list`: an external tool's own
+//! `hide bot join|request|status|leave|list`: an external tool's own
 //! connection to Hide (PRD hide-external-control B1-B19, B32), and the key
 //! a tool's every other `hide` command runs with.
 //!
@@ -8,7 +8,7 @@
 //! Each holds the key whose hash the core keeps; the key never leaves this
 //! file and the bootstrap socket, which hands the core only its hash.
 //!
-//! `hide access join <code>` keeps its key in `join.pending` before it asks,
+//! `hide bot join <code>` keeps its key in `join.pending` before it asks,
 //! so a join whose answer was lost finishes when run again with the same
 //! code; a home keeps one unfinished join at a time.
 
@@ -25,13 +25,13 @@ use serde_json::{Value, json};
 
 use crate::env::Env;
 
-pub const USAGE: &str = "hide access join <code> [--json]\nhide access request --name <name> [--no-wait] [--json]\nhide access status [--json]\nhide access leave [--json]\nhide access list [--json]";
+pub const USAGE: &str = "hide bot join <code> [--json]\nhide bot request --name <name> [--no-wait] [--json]\nhide bot status [--json]\nhide bot leave [--json]\nhide bot list [--json]";
 
 const KEY_SCHEMA_VERSION: u32 = 1;
 /// A key file holds a name and a key: anything longer is not one.
 const KEY_FILE_LIMIT: u64 = 4096;
 const REQUEST_EXTENSION: &str = "request";
-/// How long `hide access request` waits for the operator's answer before it
+/// How long `hide bot request` waits for the operator's answer before it
 /// ends with the request still waiting (D-56).
 const ANSWER_WAIT: Duration = Duration::from_secs(600);
 /// How often a waiting request asks the core where it stands.
@@ -172,23 +172,20 @@ pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
     match answer {
         Ok(value) => {
             if cli.json {
-                println!("{}", json!({"ok": true, "value": value}));
+                crate::cli_answer::print(&json!({"ok": true, "value": value}));
             } else {
                 print!("{}", draw(&cli.verb, &value));
             }
             Ok(())
         }
         Err(refusal) => {
-            println!(
-                "{}",
-                json!({"ok": false, "error": {"code": refusal.code, "message": refusal.message}})
-            );
+            crate::cli_answer::print(&json!({"ok": false, "error": {"code": refusal.code, "message": refusal.message}}));
             Err(refusal.code)
         }
     }
 }
 
-/// `hide access join <code>`: takes the bot the operator made in Settings
+/// `hide bot join <code>`: takes the bot the operator made in Settings
 /// with this code. The key is kept in `join.pending` before it is sent, so
 /// an answer lost on the way, or a Hide not running, loses nothing: the same
 /// command run again sends the same key, which the core then answers as the
@@ -245,7 +242,7 @@ fn pending_join(folder: &Path, code: &str) -> Result<String, Refusal> {
                 return Err(Refusal::with(
                     "access_join_pending",
                     format!(
-                        "This home has a join that did not finish; run hide access join {} again to finish it, then run this one",
+                        "This home has a join that did not finish; run hide bot join {} again to finish it, then run this one",
                         spaced_code(&kept.code)
                     ),
                 ));
@@ -346,7 +343,7 @@ fn remove_join(folder: &Path, key: &str) {
     }
 }
 
-/// `hide access request --name <name>`: puts the tool up for the operator,
+/// `hide bot request --name <name>`: puts the tool up for the operator,
 /// or, asked again, answers where that request stands (B1, B5, B7, B9), and
 /// unless `wait` is false stays until the operator answers (D-56).
 fn request(env: &Env, name: &str, wait: bool) -> Result<Value, Refusal> {
@@ -476,7 +473,7 @@ fn settle(env: &Env, folder: &Path, key: Key) -> Result<Value, Refusal> {
     }
 }
 
-/// `hide access status`: where this tool stands, asking for nothing (B6).
+/// `hide bot status`: where this tool stands, asking for nothing (B6).
 fn status(env: &Env) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
     let folder = hide_kit::layout::access_keys(&env.home);
@@ -496,7 +493,7 @@ fn status(env: &Env) -> Result<Value, Refusal> {
     }
 }
 
-/// `hide access leave`: the tool ends its own connection, as the operator's
+/// `hide bot leave`: the tool ends its own connection, as the operator's
 /// disconnect would, and its key file goes (B14, D-32).
 fn leave(env: &Env) -> Result<Value, Refusal> {
     refuse_in_pane(env)?;
@@ -518,7 +515,7 @@ fn leave(env: &Env) -> Result<Value, Refusal> {
     Ok(json!({"state": "left", "name": key.name}))
 }
 
-/// `hide access list`: the tools connected and the requests waiting, read
+/// `hide bot list`: the tools connected and the requests waiting, read
 /// as the connected tool this command runs as (B17).
 fn list(env: &Env) -> Result<Value, Refusal> {
     let answer = crate::workspace_cli::Credential::acquire(env)
@@ -556,11 +553,11 @@ pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
 }
 
 /// The key of the request this home keeps once the operator has approved
-/// it, kept as the key from now on, so a tool whose `hide access request`
+/// it, kept as the key from now on, so a tool whose `hide bot request`
 /// ended before the answer needs no second one (D-56). A request still
 /// waiting, or one the core ended, leaves the command as it was with no
 /// key: a waiting request does not count for commands (B19), and an ended
-/// one is removed so the next `hide access request` asks anew.
+/// one is removed so the next `hide bot request` asks anew.
 fn approved_request(env: &Env, folder: &Path) -> Option<String> {
     let request = chosen(env, folder, false)
         .ok()
@@ -609,7 +606,7 @@ fn ask(env: &Env, ask: AccessAsk) -> Result<Value, Refusal> {
 
 fn waiting(mut value: Value, name: &str) -> Value {
     value["next_action"] = json!(format!(
-        "Once the operator approves it in Settings > Bots, the next hide command runs as {name}; hide access request --name {name} waits for the answer"
+        "Once the operator approves it in Settings > Bots, the next hide command runs as {name}; hide bot request --name {name} waits for the answer"
     ));
     value
 }
@@ -622,7 +619,7 @@ fn waiting_or(value: Value, name: &str) -> Value {
     }
 }
 
-/// The connection `HIDE_ACCESS` names, or the only one this home keeps.
+/// The connection `HIDE_BOT` (or `HIDE_ACCESS`) names, or the only one this home keeps.
 /// `keys_only` counts approved keys alone: a command other than `hide
 /// access` runs only as a connected tool.
 fn chosen(env: &Env, folder: &Path, keys_only: bool) -> Result<Option<Key>, Refusal> {
@@ -763,7 +760,7 @@ fn draw(verb: &Verb, value: &Value) -> String {
     match (verb, state) {
         (Verb::List, _) => draw_list(value),
         (Verb::Join { .. }, "connected") => format!(
-            "Connected to Hide as the bot {name} ({}).\nEvery hide command from this home now runs as {name}; a home that keeps several bots' keys picks one with HIDE_ACCESS=<name>.\nWhat the bot may do: hide guide, section Bots.\n",
+            "Connected to Hide as the bot {name} ({}).\nEvery hide command from this home now runs as {name}; a home that keeps several bots' keys picks one with HIDE_BOT=<name>.\nWhat the bot may do: hide guide, section Bots.\n",
             mode_words(value)
         ),
         (_, "pending") => format!(
@@ -774,7 +771,7 @@ fn draw(verb: &Verb, value: &Value) -> String {
         (_, "left") => format!(
             "Left. {name}'s key is removed, and the agents it started are the operator's now.\n"
         ),
-        _ => "Not connected. Run hide access request --name <name> to connect.\n".to_owned(),
+        _ => "Not connected. Run hide bot request --name <name> to connect.\n".to_owned(),
     }
 }
 
@@ -922,7 +919,7 @@ mod tests {
         let other = pending_join(&folder, "0123456789AB").err().unwrap();
         assert_eq!(other.code, "access_join_pending");
         assert!(
-            other.message.contains("hide access join K7Q4-MZ2P-X3RD"),
+            other.message.contains("hide bot join K7Q4-MZ2P-X3RD"),
             "{}",
             other.message
         );

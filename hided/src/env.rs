@@ -38,8 +38,11 @@ pub const HIDE_PANE_ID: &str = hide_agent_hooks::pane::HIDE_PANE_ID;
 pub const HIDE_INSTALL: &str = hide_agent_hooks::route::INSTALL_VARIABLE;
 pub const HIDE_INSTALL_CLI: &str = hide_agent_hooks::route::CLI_VARIABLE;
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
-/// Which of an external tool's connections a `hide` command runs as, when
-/// its home keeps several (`access_cli`).
+/// Which bot a `hide` command runs as, when its home keeps several bots'
+/// keys (`access_cli`).
+pub const HIDE_BOT: &str = "HIDE_BOT";
+/// [`HIDE_BOT`]'s first name, read beside it for good: a bot's own start
+/// script, which Hide cannot see, keeps it.
 pub const HIDE_ACCESS: &str = "HIDE_ACCESS";
 pub const HIDE_TAILSCALE_BIN: &str = "HIDE_TAILSCALE_BIN";
 pub const HIDE_RELAY_URL: &str = "HIDE_RELAY_URL";
@@ -204,10 +207,16 @@ pub const REGISTRY: &[EnvKey] = &[
         absent_behavior: "Pane callers try kernel peer bootstrap; detached agent tools require a session-scoped reference",
     },
     EnvKey {
+        key: HIDE_BOT,
+        required: false,
+        format: "the --name a bot connected with: letters, digits, '.', '_' or '-', starting with a letter or digit, at most 64",
+        absent_behavior: "HIDE_ACCESS names it; without either, a command outside Hide's panes runs as the one bot whose key is in $HOME/.hide/access, and is refused with bot_ambiguous when there are several; with no key it runs as the folder it was started in",
+    },
+    EnvKey {
         key: HIDE_ACCESS,
         required: false,
-        format: "the --name an external tool connected with: letters, digits, '.', '_' or '-', starting with a letter or digit, at most 64",
-        absent_behavior: "A command outside Hide's panes runs as the one tool whose key is in $HOME/.hide/access, and is refused with access_ambiguous when there are several; with no key it runs as the folder it was started in",
+        format: "HIDE_BOT's first name, read when HIDE_BOT is not set; both set to different names is refused (conflict)",
+        absent_behavior: "HIDE_BOT alone names the bot",
     },
     EnvKey {
         key: HIDE_TAILSCALE_BIN,
@@ -329,7 +338,7 @@ pub struct Env {
     pub pane_id: Option<String>,
     /// The Hide installation that started that pane (`HIDE_INSTALL`).
     pub install: Option<String>,
-    /// The external tool connection a command runs as (`HIDE_ACCESS`).
+    /// The bot a command runs as (`HIDE_BOT`, or `HIDE_ACCESS`).
     pub access: Option<String>,
     /// The only tailscale CLI Mobile runs, when set (`HIDE_TAILSCALE_BIN`).
     pub tailscale_bin: Option<PathBuf>,
@@ -408,6 +417,37 @@ pub fn load_from(read: impl FnMut(&str) -> Option<String>) -> Result<Env, Vec<En
         Ok(env)
     } else {
         Err(errors)
+    }
+}
+
+/// The bot a command runs as: `HIDE_BOT`, else `HIDE_ACCESS`, its first
+/// name. Both set to the same name is that name; to different names, either
+/// could act as the wrong bot, so it is refused.
+fn bot_name(
+    bot: Option<String>,
+    access: Option<String>,
+    errors: &mut Vec<EnvError>,
+) -> Option<String> {
+    let mut valid = |key, value: Option<String>| match value {
+        Some(value) if !hide_core::access::valid_name(&value) => {
+            errors.push(EnvError {
+                key,
+                kind: "invalid",
+            });
+            None
+        }
+        other => other,
+    };
+    let (bot, access) = (valid(HIDE_BOT, bot), valid(HIDE_ACCESS, access));
+    match (bot, access) {
+        (Some(bot), Some(access)) if bot != access => {
+            errors.push(EnvError {
+                key: HIDE_BOT,
+                kind: "conflict",
+            });
+            None
+        }
+        (bot, access) => bot.or(access),
     }
 }
 
@@ -555,16 +595,7 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         other => other,
     };
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
-    let access = match read(HIDE_ACCESS) {
-        Some(value) if !hide_core::access::valid_name(&value) => {
-            errors.push(EnvError {
-                key: HIDE_ACCESS,
-                kind: "invalid",
-            });
-            None
-        }
-        other => other,
-    };
+    let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {
         Some(value)
             if !Path::new(&value).is_absolute() || value.bytes().any(|b| b.is_ascii_control()) =>
@@ -856,6 +887,41 @@ mod tests {
         (HIDE_TAILSCALE_BIN, "relative"),
         (HIDE_DEV_DEVICE_HOME, "relative/home"),
     ];
+
+    /// `HIDE_BOT` names the bot, `HIDE_ACCESS` still does when it is the
+    /// only one, the same name in both is that name, and two names refuse.
+    #[test]
+    fn hide_bot_is_read_first_and_hide_access_beside_it() {
+        let bot = |pairs: &[(&str, &str)]| {
+            let mut all = vec![(HOME, "/Users/example")];
+            all.extend_from_slice(pairs);
+            from_map(&all).map(|env| env.access).map_err(|errors| {
+                errors
+                    .iter()
+                    .map(|error| format!("{}: {}", error.key, error.kind))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(bot(&[]), Ok(None));
+        assert_eq!(bot(&[(HIDE_BOT, "b1")]), Ok(Some("b1".into())));
+        assert_eq!(bot(&[(HIDE_ACCESS, "b1")]), Ok(Some("b1".into())));
+        assert_eq!(
+            bot(&[(HIDE_BOT, "b1"), (HIDE_ACCESS, "b1")]),
+            Ok(Some("b1".into()))
+        );
+        assert_eq!(
+            bot(&[(HIDE_BOT, "b1"), (HIDE_ACCESS, "b2")]),
+            Err(vec!["HIDE_BOT: conflict".to_owned()])
+        );
+        assert_eq!(
+            bot(&[(HIDE_ACCESS, "-x")]),
+            Err(vec!["HIDE_ACCESS: invalid".to_owned()])
+        );
+        assert_eq!(
+            bot(&[(HIDE_BOT, "-x"), (HIDE_ACCESS, "b2")]),
+            Err(vec!["HIDE_BOT: invalid".to_owned()])
+        );
+    }
 
     #[test]
     fn the_state_folder_is_all_stop_and_status_json_ask_for() {

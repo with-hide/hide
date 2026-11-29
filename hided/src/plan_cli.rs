@@ -248,7 +248,7 @@ fn read_file(path: &str) -> Result<String, String> {
 }
 
 fn refuse(reason: &str, next: &str) -> Result<(), String> {
-    println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+    crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
     Err(reason.to_owned())
 }
 
@@ -314,7 +314,7 @@ pub fn run(env: &Env, command: PlanCli) -> Result<(), String> {
     match answer {
         Ok(answer) if answer["ok"] == true => {
             keep_context(&answer["result"]);
-            println!("{}", json!({"ok":true,"result":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -326,7 +326,7 @@ pub fn run(env: &Env, command: PlanCli) -> Result<(), String> {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(|| next_action(&reason).to_owned());
-            println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+            crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
             Err(reason)
         }
         Err(reason) => {
@@ -337,7 +337,7 @@ pub fn run(env: &Env, command: PlanCli) -> Result<(), String> {
             } else {
                 next_action(&reason)
             };
-            println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+            crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
             Err(reason)
         }
     }

@@ -20,9 +20,9 @@ use serde_json::json;
 
 use crate::env::Env;
 
-pub const SKILL_USAGE: &str = "hide skill list [--machine <device id>]\nhide skill show <name> [--machine <device id>]\nhide skill add <github address|path> [--name <skill>]... [--machine <device id>]\nhide skill update <name> [--machine <device id>]\nhide skill on|off <name> [--kind <kind>] [--machine <device id>]\nhide skill remove <name> [--machine <device id>]\nadd and update wait until the operator answers the confirm in their Needs You.";
+pub const SKILL_USAGE: &str = "hide skill list [--device <device id>]\nhide skill show <name> [--device <device id>]\nhide skill add <github address|path> [--name <skill>]... [--device <device id>]\nhide skill update <name> [--device <device id>]\nhide skill on|off <name> [--kind <kind>] [--device <device id>]\nhide skill remove <name> [--device <device id>]\nadd and update wait until the operator answers the confirm in their Needs You.";
 
-pub const MCP_USAGE: &str = "hide mcp list [--machine <device id>]\nhide mcp show <name> [--machine <device id>]\nhide mcp add|edit <name> [--env <NAME>]... [--machine <device id>] -- <command> [<argument>...]\nhide mcp add|edit <name> --url <https address> [--sse] [--header <NAME>]... [--machine <device id>]\nhide mcp on|off <name> [--kind <kind>] [--machine <device id>]\nhide mcp remove <name> [--machine <device id>]\nHide's own options come before --, and every word after it is the server's.\n--env and --header take a key's name only; the operator types its value on the confirm in their Needs You.";
+pub const MCP_USAGE: &str = "hide mcp list [--device <device id>]\nhide mcp show <name> [--device <device id>]\nhide mcp add|edit <name> [--env <NAME>]... [--device <device id>] -- <command> [<argument>...]\nhide mcp add|edit <name> --url <https address> [--sse] [--header <NAME>]... [--device <device id>]\nhide mcp on|off <name> [--kind <kind>] [--device <device id>]\nhide mcp remove <name> [--device <device id>]\nHide's own options come before --, and every word after it is the server's.\n--env and --header take a key's name only; the operator types its value on the confirm in their Needs You.";
 
 /// The answer comes a little after the core's own wait ends, which then
 /// answers `store_unanswered` itself.
@@ -60,7 +60,7 @@ pub fn parse(kind: ItemKind, args: &[String]) -> Result<StoreCommand, String> {
         };
         match arg.as_str() {
             "--json" => {}
-            "--machine" => once(&mut machine, value()?)?,
+            "--device" => once(&mut machine, value()?)?,
             "--kind" => once(&mut agent, value()?)?,
             "--name" if kind == ItemKind::Skill => names.push(value()?),
             "--url" if kind == ItemKind::Mcp => once(&mut url, value()?)?,
@@ -241,7 +241,7 @@ pub fn run(env: &Env, command: StoreCommand) -> Result<(), String> {
     })();
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -251,10 +251,7 @@ pub fn run(env: &Env, command: StoreCommand) -> Result<(), String> {
                 .to_owned();
             let message = answer["next_action"].as_str().unwrap_or(&code);
             let detail = answer["detail"].as_str();
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message,"detail":detail}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message,"detail":detail}}));
             Err(code)
         }
         Err(code) => {
@@ -263,10 +260,7 @@ pub fn run(env: &Env, command: StoreCommand) -> Result<(), String> {
             } else {
                 crate::cli::request_next_action(&code)
             };
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message}}));
             Err(code)
         }
     }
@@ -292,7 +286,7 @@ mod tests {
             .replace("add|edit", "add")
             .replace("<name>", "demo")
             .replace("[--env <NAME>]...", "--env TOKEN")
-            .replace("[--machine <device id>]", "--machine mini")
+            .replace("[--device <device id>]", "--device mini")
             .replace("<command>", "npx")
             .replace("[<argument>...]", "server --stdio");
         assert_eq!(
@@ -392,7 +386,7 @@ mod tests {
         assert_eq!(
             parse(
                 ItemKind::Skill,
-                &words("add github.com/someone/archify --name archify --machine mini")
+                &words("add github.com/someone/archify --name archify --device mini")
             ),
             Ok(StoreCommand::Add {
                 source: SourceSpec::Git {
@@ -405,7 +399,7 @@ mod tests {
         assert_eq!(
             parse(
                 ItemKind::Skill,
-                &words("add /home/me/skills --machine mini")
+                &words("add /home/me/skills --device mini")
             ),
             Ok(StoreCommand::Add {
                 source: SourceSpec::Folder {
