@@ -1254,7 +1254,7 @@ struct SshOnly {
     guest: Terminal,
     ssh: crate::support::sshd::Sshd,
     _running: hided::RunningDaemon,
-    root: tempfile::TempDir,
+    root: crate::fixtures::FixtureRoot,
 }
 
 #[cfg(unix)]
@@ -1273,7 +1273,7 @@ impl SshOnly {
     /// target's account and the target's `hide` linked in it before the
     /// guest's daemon starts, so a guest that keeps the target from an
     /// earlier run dials it at once.
-    async fn started(root: tempfile::TempDir) -> Self {
+    async fn started(root: crate::fixtures::FixtureRoot) -> Self {
         use crate::support::sshd::Sshd;
 
         let mut env = host_env(root.path());
