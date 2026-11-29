@@ -10,28 +10,42 @@
 //! `systemd --user`, a Task Scheduler task), an SSH helper, a WSL
 //! distribution. The node runs in a process of its own (the `pane_path`
 //! role) with only that environment, through hide-node's own `LocalPanes`,
-//! which this machine's engine and a device's node both run, so the device
-//! form is the same rows.
+//! which this machine's engine, a guest node and a device's node all run,
+//! so the device and guest forms are the same rows; a core the app opened
+//! starts its node the same way with the desktop host's environment, which
+//! holds more than any row here. The rows differ only by the environment:
+//! nothing in a node branches on which way started it, and these hold that
+//! no row's start needs a folder another row's has.
 //!
 //! The fixture home holds two programs: one in `~/.local/bin`, an install
 //! folder the probe always searches, and on Unix one in a folder that only
 //! the login shell's `PATH` reaches (`~/.profile` puts it there, as
 //! Ubuntu's does for `~/.local/bin`). Each row asserts the probe finds the
 //! programs that row's environment lets it find, and the pane runs each.
+//! The rows' panes run a plain `/bin/sh`, not a login shell, except the
+//! launchd row's, which runs the account's own shell through Hide's shell
+//! integration as a pane Hide opens does: a login shell on macOS, which
+//! rebuilds its `PATH` from the login files itself.
 
 use super::*;
 
-/// The variables the `pane_path` role reads besides the node's own.
+/// The variables the `pane_path` role reads besides the node's own: the
+/// programs it asks for, and whether its pane runs the account's shell
+/// (`account`) rather than `/bin/sh`.
 const PROGRAMS: &str = "HIDE_HOLDER_TEST_PATH_PROGRAMS";
+const PANE_SHELL: &str = "HIDE_HOLDER_TEST_PATH_SHELL";
 
 /// A program in an install folder the probe searches on every system.
 const IN_INSTALL_FOLDER: &str = "hide-usual-agent";
 /// A program in a folder only the login shell's startup file names.
 #[cfg(unix)]
 const IN_PROFILE_FOLDER: &str = "hide-profile-agent";
+/// A program in a folder a guarded startup-file block names, by a name the
+/// system ships too (macOS's `/usr/bin/cal`).
+#[cfg(unix)]
+const IN_GUARDED_FOLDER: &str = "cal";
 
-/// What a row's node said: per program, what the probe found and whether
-/// the pane ran it.
+/// Per program, what the probe found and whether the pane ran it.
 #[derive(Debug)]
 struct Found {
     program: String,
@@ -82,7 +96,7 @@ fn account(folder: &Folder) -> Vec<&'static str> {
 /// Runs the node of one row in a process whose environment is cleared to
 /// `environment` and reads what it found; what the node logs goes to
 /// [`node_log`].
-fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)]) -> Vec<Found> {
+fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)]) -> Row {
     let answer = folder.home.path().join("found.txt");
     let log = std::fs::File::create(node_log(folder)).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
@@ -105,17 +119,26 @@ fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)])
         command.env(crate::support::CONPTY_VARIABLE, conpty);
     }
     let mut child = Spawned(command.spawn().unwrap());
-    wait_until("the row's node to answer", || {
-        child.0.try_wait().unwrap().is_some()
-    });
+    let started = Instant::now();
+    while child.0.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed() < HANG_LIMIT,
+            "the row's node did not answer in {HANG_LIMIT:?}:\n{}",
+            std::fs::read_to_string(node_log(folder)).unwrap_or_default()
+        );
+        #[allow(clippy::disallowed_methods)]
+        // the node is a process of its own; its end is not an event here
+        thread::sleep(Duration::from_millis(50));
+    }
     assert!(
         child.0.wait().unwrap().success(),
         "the row's node failed:\n{}",
         std::fs::read_to_string(node_log(folder)).unwrap_or_default()
     );
-    std::fs::read_to_string(answer)
-        .unwrap()
-        .lines()
+    let answer = std::fs::read_to_string(answer).unwrap();
+    let mut lines = answer.lines();
+    let start_took = Duration::from_millis(lines.next().unwrap().parse().unwrap());
+    let found = lines
         .map(|line| {
             let mut words = line.split('\t');
             let program = words.next().unwrap().to_owned();
@@ -126,7 +149,15 @@ fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)])
                 ran: words.next() == Some("ran"),
             }
         })
-        .collect()
+        .collect();
+    Row { start_took, found }
+}
+
+/// What a row's node answered: how long its pane's start took, and per
+/// program what the probe found and whether the pane ran it.
+struct Row {
+    start_took: Duration,
+    found: Vec<Found>,
 }
 
 /// Where a row's node writes its log.
@@ -146,10 +177,6 @@ pub fn pane_path_role() {
         .split(',')
         .map(str::to_owned)
         .collect();
-    let probed: Vec<Option<PathBuf>> = programs
-        .iter()
-        .map(|name| hide_platform::programs::find_cli(name).map(|found| found.into_path()))
-        .collect();
     let Node {
         service,
         holders,
@@ -160,19 +187,24 @@ pub fn pane_path_role() {
     drop(owner);
     let service = Arc::new(service);
     let holders = Arc::new(holders);
+    let pane_shell = match std::env::var(PANE_SHELL).as_deref() {
+        Ok("account") => PaneShell::Account {
+            home: home.clone(),
+            user: hide_host::shell_integration::UserShell::of_process(),
+        },
+        _ => PaneShell::Fixed(shell()),
+    };
     let engine = Arc::new(LocalPanes::new(
         Arc::clone(&holders),
         Arc::clone(&service),
-        PaneShell::Fixed(shell()),
+        pane_shell,
     ))
     .own(Duration::from_secs(5))
     .unwrap();
     let pane = "w1:p1";
-    service.control(TerminalControl::Attach {
-        pane: pane.to_owned(),
-        size: None,
-        manual: false,
-    });
+    // The pane starts before anything else in this process asks the login
+    // shell, so its start is the one that waits for it.
+    let starting = Instant::now();
     start_pane(
         &*engine,
         &HolderStart {
@@ -186,6 +218,14 @@ pub fn pane_path_role() {
         },
     )
     .unwrap();
+    let start_took = starting.elapsed();
+    // Its screen is asked for once it runs: a screen asked for while the
+    // start still waits for the shell gives up after its own ten seconds.
+    service.control(TerminalControl::Attach {
+        pane: pane.to_owned(),
+        size: None,
+        manual: false,
+    });
     screens.first_full(pane);
     let mut typed = Vec::new();
     for name in &programs {
@@ -203,12 +243,15 @@ pub fn pane_path_role() {
         Answer::Text { text, .. } => text,
         other => panic!("a read answered {other:?}"),
     };
-    // One line per program: its name, where the probe found it (empty for
-    // nowhere) and whether the pane ran it.
-    let found: String = programs
+    let probed: Vec<Option<PathBuf>> = programs
         .iter()
-        .zip(probed)
-        .map(|(program, probe)| {
+        .map(|name| hide_platform::programs::find_cli(name).map(|found| found.into_path()))
+        .collect();
+    // How long the pane's start took, then one line per program: its name,
+    // where the probe found it (empty for nowhere) and whether the pane ran
+    // it.
+    let found: String = std::iter::once(format!("{}\n", start_took.as_millis()))
+        .chain(programs.iter().zip(probed).map(|(program, probe)| {
             let probe = probe.map(|path| path.to_string_lossy().into_owned());
             let ran = if text.contains(&format!("ran:{program}")) {
                 "ran"
@@ -216,7 +259,7 @@ pub fn pane_path_role() {
                 "not_run"
             };
             format!("{program}\t{}\t{ran}\n", probe.unwrap_or_default())
-        })
+        }))
         .collect();
     engine.terminate(pane).unwrap();
     service.close();
@@ -266,20 +309,54 @@ fn a_pane_of_a_core_systemd_started_runs_what_the_probe_found() {
     let folder = Folder::new();
     let programs = account(&folder);
     let row = unix_row(&folder, "/usr/local/bin:/usr/bin:/bin");
-    let found = run_row(&folder, &programs, &row);
+    let found = run_row(&folder, &programs, &row).found;
     assert_found("systemd --user", &found, &programs);
 }
 
 /// A core a launchd agent starts: the item gives `HOME`, and launchd its
-/// default `PATH` (launchd.plist(5)).
+/// default `PATH` (launchd.plist(5)). Its pane runs the account's shell
+/// (bash) through Hide's shell integration, as a pane Hide opens does: on
+/// macOS a login shell, which rebuilds its `PATH` from the login files, where
+/// a guarded block (`pnpm setup` writes one) puts its folder first only when
+/// it is not on the `PATH` yet. That folder holds a `cal`, which macOS also
+/// ships in `/usr/bin`: the probe finds the guarded copy, and so must the
+/// pane, which it would not if it started from the probe's answer, since
+/// `path_helper` then puts the system's folders first and the guard keeps
+/// its folder behind them. A program only in an install folder no startup
+/// file names is not found by a macOS login-shell pane
+/// (`docs/install/systems.md`), so this row asks the pane for it only where
+/// the pane's shell is not a login shell.
 #[cfg(unix)]
 #[test]
-fn a_pane_of_a_core_launchd_started_runs_what_the_probe_found() {
+fn a_pane_of_a_core_launchd_started_runs_what_the_probe_found_in_the_account_shell() {
+    use std::io::Write;
     let folder = Folder::new();
-    let programs = account(&folder);
-    let row = unix_row(&folder, "/usr/bin:/bin:/usr/sbin:/sbin");
-    let found = run_row(&folder, &programs, &row);
-    assert_found("launchd", &found, &programs);
+    let mut programs = account(&folder);
+    install(&folder.home.path().join("guarded-bin"), IN_GUARDED_FOLDER);
+    let mut profile = std::fs::OpenOptions::new()
+        .append(true)
+        .open(folder.home.path().join(".profile"))
+        .unwrap();
+    profile
+        .write_all(
+            b"case \":$PATH:\" in\n  *\":$HOME/guarded-bin:\"*) ;;\n  \
+              *) PATH=\"$HOME/guarded-bin:$PATH\"; export PATH ;;\nesac\n",
+        )
+        .unwrap();
+    programs.push(IN_GUARDED_FOLDER);
+    let mut row = unix_row(&folder, "/usr/bin:/bin:/usr/sbin:/sbin");
+    row.retain(|(name, _)| *name != "SHELL");
+    row.push(("SHELL", "/bin/bash".into()));
+    row.push((PANE_SHELL, "account".into()));
+    let found = run_row(&folder, &programs, &row).found;
+    let expected: Vec<&str> = programs
+        .iter()
+        .copied()
+        .filter(|name| {
+            !(hide_platform::host::TERMINAL_SHELL_IS_LOGIN && *name == IN_INSTALL_FOLDER)
+        })
+        .collect();
+    assert_found("launchd, the account's shell", &found, &expected);
 }
 
 /// A device's node an SSH command starts: sshd gives the account's
@@ -291,7 +368,7 @@ fn a_pane_of_a_node_an_ssh_command_started_runs_what_the_probe_found() {
     let folder = Folder::new();
     let programs = account(&folder);
     let row = unix_row(&folder, "/usr/bin:/bin");
-    let found = run_row(&folder, &programs, &row);
+    let found = run_row(&folder, &programs, &row).found;
     assert_found("ssh", &found, &programs);
 }
 
@@ -307,7 +384,7 @@ fn a_pane_of_a_node_wsl_started_runs_what_the_probe_found() {
         &folder,
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/mnt/c/Windows/system32:/mnt/c/Windows",
     );
-    let found = run_row(&folder, &programs, &row);
+    let found = run_row(&folder, &programs, &row).found;
     assert_found("wsl", &found, &programs);
 }
 
@@ -320,14 +397,14 @@ fn a_pane_of_a_core_with_only_home_runs_what_the_probe_found() {
     let folder = Folder::new();
     let programs = account(&folder);
     let row = vec![("HOME", OsString::from(folder.home.path()))];
-    let found = run_row(&folder, &programs, &row);
+    let found = run_row(&folder, &programs, &row).found;
     assert_found("HOME only", &found, &[IN_INSTALL_FOLDER]);
 }
 
-/// A core whose login shell never answers: the first pane waits for the
-/// shell's deadline and no longer, starts with what the probe itself
-/// searches then (this process's `PATH` and the install folders), and the
-/// node logs why; nothing about it reaches the pane.
+/// A core whose login shell never answers: the pane's start waits for the
+/// shell's deadline (ten seconds) and no longer, starts with what the probe
+/// itself searches then (this process's `PATH` and the install folders), and
+/// the node logs why; nothing about it reaches the pane.
 #[cfg(unix)]
 #[test]
 fn a_pane_of_a_core_whose_login_shell_never_answers_starts_at_the_deadline() {
@@ -342,11 +419,23 @@ fn a_pane_of_a_core_whose_login_shell_never_answers_starts_at_the_deadline() {
     let mut row = unix_row(&folder, "/usr/bin:/bin");
     row.retain(|(name, _)| *name != "SHELL");
     row.push(("SHELL", shell.into()));
-    let found = run_row(&folder, &programs, &row);
+    let answer = run_row(&folder, &programs, &row);
     assert_found(
         "a login shell that never answers",
-        &found,
+        &answer.found,
         &[IN_INSTALL_FOLDER],
+    );
+    // It waited for the shell, and not past its deadline by more than a
+    // pane's own start.
+    assert!(
+        answer.start_took >= Duration::from_secs(5),
+        "the pane started in {:?}, without asking the shell",
+        answer.start_took
+    );
+    assert!(
+        answer.start_took < HANG_LIMIT,
+        "the pane's start waited {:?} for a shell that never answers",
+        answer.start_took
     );
     let log = std::fs::read_to_string(node_log(&folder)).unwrap();
     assert!(
@@ -375,6 +464,6 @@ fn a_pane_of_a_core_a_task_started_runs_what_the_probe_found() {
         .collect();
     row.push(("USERPROFILE", folder.home.path().into()));
     row.push(("PATH", path));
-    let found = run_row(&folder, &programs, &row);
+    let found = run_row(&folder, &programs, &row).found;
     assert_found("task", &found, &programs);
 }

@@ -146,6 +146,17 @@ pub fn herdr_config_dir_from(variables: Variables) -> io::Result<PathBuf> {
     Ok(home_dir_from(variables)?.join(".config").join("herdr"))
 }
 
+/// Whether a terminal's shell is a login shell on this system, as Herdr's
+/// `auto` shell mode decides (its `src/pane.rs`, `shell_mode_uses_login_shell`):
+/// on macOS every terminal starts one, so `path_helper` and the login files
+/// build its `PATH` (Terminal.app's convention); on Linux a terminal inherits
+/// a session a login already set up and starts an ordinary shell; Windows
+/// has no login shell. A pane's shell starts as such a terminal's does
+/// (`hide-host`'s shell integration), and a pane whose shell rebuilds its
+/// `PATH` starts from what the login shell is asked with
+/// ([`crate::programs::pane_path`]).
+pub const TERMINAL_SHELL_IS_LOGIN: bool = cfg!(target_os = "macos");
+
 /// The search path this process finds programs on (`PATH`), as whoever
 /// started it set it. It starts no shell, so a folder the account's startup
 /// files add (`~/.zshrc`, `~/.bashrc`) is on it only when the process was

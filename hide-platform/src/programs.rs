@@ -306,6 +306,28 @@ pub fn account_environment() -> Option<Environment> {
     login_shell_environment(&home, shell.as_deref(), &NEVER)
 }
 
+/// The `PATH` a pane starts with, so that what its shell finds by name is
+/// what [`account_path`] found (the spawn's probe, `hide_ai::resolve_start`,
+/// answers a program found there as started by its name). A pane that runs
+/// the account's shell where that shell is a login shell
+/// ([`host::TERMINAL_SHELL_IS_LOGIN`], macOS) starts from what the login
+/// shell is asked with, this process's own `PATH`, and rebuilds the login
+/// shell's answer itself: handed that answer instead, `path_helper` moves the
+/// account's folders after the system's and a startup file's "already on
+/// `PATH`" guard (`pnpm setup`'s, rustup's) skips its folder, so the shell
+/// would order them otherwise than the probe read them. Every other pane (a
+/// Linux or Windows shell, a program run directly) starts from
+/// [`account_path`] itself. Asked on each pane start, it answers the last
+/// read unless a startup file changed since; then, and once a minute while
+/// the shell does not answer, the start waits for the shell, at most its
+/// deadline, and goes on without the shell's folders (logged).
+pub fn pane_path(runs_account_shell: bool) -> Option<OsString> {
+    if runs_account_shell && host::TERMINAL_SHELL_IS_LOGIN {
+        return host::login_path().ok();
+    }
+    account_path()
+}
+
 /// The program `name` on [`account_path`].
 pub fn find_cli(name: &str) -> Option<Program> {
     Program::find(&account_path()?, name)

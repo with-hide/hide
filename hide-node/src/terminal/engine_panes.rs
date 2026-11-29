@@ -121,8 +121,9 @@ impl LocalPanes {
             },
         );
         panes.install = hide_host::kit::running_install();
-        // Every pane starts on the account's search; its first read starts
-        // now, so the first pane seldom waits for the login shell.
+        // A pane starts on the account's search (`programs::pane_path`); its
+        // first read starts now, so the first pane seldom waits for the
+        // login shell.
         hide_platform::programs::warm_account_path();
         panes
     }
@@ -188,15 +189,17 @@ impl LocalPanes {
             )])
             .chain(self.install.iter().flat_map(PaneInstall::variables))
             .collect();
-        // The pane searches what the spawn's probe searched, the account's
-        // search, not this process's own `PATH`, which a login item or an
-        // SSH command gives the system's folders alone (#3000).
-        put_first_on_path(
+        // The pane finds by name what the spawn's probe found, not what this
+        // process's own `PATH` reaches, which a login item or an SSH command
+        // gives the system's folders alone (#3000).
+        let runs_account_shell =
+            start.program.is_none() && matches!(self.shell, PaneShell::Account { .. });
+        set_pane_path(
             &mut env,
             self.install
                 .as_ref()
                 .and_then(|install| install.path_first.as_deref()),
-            hide_platform::programs::account_path_now(),
+            hide_platform::programs::pane_path(runs_account_shell),
         )?;
         Ok(StartRequest {
             pane: start.pane.clone(),
@@ -238,16 +241,17 @@ impl LocalPanes {
     }
 }
 
-/// Sets the `PATH` in `env`: the last one `env` names, in any case of the
-/// name as Windows reads it, else `account`, the account's search, with
-/// `folder`, the installation's, first. The folder appears once, so a pane
+/// Sets the pane's `PATH` in `env`: the last one `env` names, in any case of
+/// the name as Windows reads it, else `base`, the one the pane starts from
+/// (`hide_platform::programs::pane_path`), with `folder`, the
+/// installation's, first. The folder appears once, so a pane
 /// started from a shell of the same installation, whose `PATH` already holds
 /// it, does not grow. A folder `PATH` cannot hold is refused; with neither
 /// a folder nor a `PATH` to give, the pane inherits its holder's.
-fn put_first_on_path(
+fn set_pane_path(
     env: &mut Vec<(OsString, OsString)>,
     folder: Option<&Path>,
-    account: Option<OsString>,
+    base: Option<OsString>,
 ) -> Result<(), HolderError> {
     let is_path = |name: &OsString| {
         name.to_str()
@@ -258,7 +262,7 @@ fn put_first_on_path(
         .rev()
         .find(|(name, _)| is_path(name))
         .map(|(_, value)| value.clone())
-        .or(account);
+        .or(base);
     if folder.is_none() && named.is_none() {
         return Ok(());
     }
@@ -819,7 +823,7 @@ mod tests {
     use super::*;
 
     /// A pane of an installation that names a folder finds that folder first
-    /// on its `PATH`, ahead of the caller's or the account's search, whatever
+    /// on its `PATH`, ahead of the caller's or the one it starts from, whatever
     /// case the caller wrote the name in, and the rest of the `PATH` stays.
     #[test]
     fn the_installation_s_folder_comes_first_on_the_pane_s_path() {
@@ -832,7 +836,7 @@ mod tests {
             (OsString::from("Path"), joined(&[&first, &second])),
             (OsString::from("HOME"), OsString::from("home")),
         ];
-        put_first_on_path(&mut env, Some(&folder), Some(joined(&[&second]))).unwrap();
+        set_pane_path(&mut env, Some(&folder), Some(joined(&[&second]))).unwrap();
         assert_eq!(
             env,
             [
@@ -842,24 +846,24 @@ mod tests {
         );
 
         let mut env = Vec::new();
-        put_first_on_path(&mut env, Some(&folder), Some(joined(&[&second]))).unwrap();
+        set_pane_path(&mut env, Some(&folder), Some(joined(&[&second]))).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&folder, &second]))]);
 
         let mut env = Vec::new();
-        put_first_on_path(&mut env, Some(&folder), None).unwrap();
+        set_pane_path(&mut env, Some(&folder), None).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&folder]))]);
 
         // A pane started inside one of this installation's panes.
         let mut env = vec![(OsString::from("PATH"), joined(&[&first, &folder, &second]))];
-        put_first_on_path(&mut env, Some(&folder), None).unwrap();
+        set_pane_path(&mut env, Some(&folder), None).unwrap();
         assert_eq!(
             env,
             [(OsString::from("PATH"), joined(&[&folder, &first, &second]))]
         );
     }
 
-    /// A pane of an installation that names no folder searches the
-    /// account's search, unless its caller named a `PATH`; with neither,
+    /// A pane of an installation that names no folder starts from the
+    /// `PATH` it is given, unless its caller named one; with neither,
     /// nothing is set and the pane inherits its holder's.
     #[test]
     fn a_pane_with_no_installation_folder_searches_the_account_s_search() {
@@ -868,15 +872,15 @@ mod tests {
         let joined = |folders: &[&PathBuf]| std::env::join_paths(folders).unwrap();
 
         let mut env = Vec::new();
-        put_first_on_path(&mut env, None, Some(joined(&[&first, &second]))).unwrap();
+        set_pane_path(&mut env, None, Some(joined(&[&first, &second]))).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&first, &second]))]);
 
         let mut env = vec![(OsString::from("PATH"), joined(&[&second]))];
-        put_first_on_path(&mut env, None, Some(joined(&[&first]))).unwrap();
+        set_pane_path(&mut env, None, Some(joined(&[&first]))).unwrap();
         assert_eq!(env, [(OsString::from("PATH"), joined(&[&second]))]);
 
         let mut env = Vec::new();
-        put_first_on_path(&mut env, None, None).unwrap();
+        set_pane_path(&mut env, None, None).unwrap();
         assert!(env.is_empty());
     }
 }

@@ -24,7 +24,8 @@
 //!   is passed inline as Herdr passed its own, because a script file would
 //!   need an execution policy that allows scripts.
 //!
-//! A shell starts as Herdr started its own by default (Herdr's `auto` mode):
+//! A shell starts as Herdr started its own by default (Herdr's `auto` mode,
+//! `hide_platform::host::TERMINAL_SHELL_IS_LOGIN`):
 //! a login shell on macOS and not on Linux. Other Unix shells, and an
 //! integration that cannot be installed, get an explicit ordinary launch
 //! with Plain readiness (`hide-core`'s `agent_start`). On macOS the same
@@ -161,8 +162,7 @@ fn require_executable(path: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 fn plain(shell: &str, executor: Option<&Path>) -> io::Result<ShellLaunch> {
-    #[cfg(target_os = "macos")]
-    let command = {
+    let command = if hide_platform::host::TERMINAL_SHELL_IS_LOGIN {
         let executor = executor.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -183,10 +183,7 @@ fn plain(shell: &str, executor: Option<&Path>) -> io::Result<ShellLaunch> {
             shell.into(),
             "--login".into(),
         ]
-    };
-    #[cfg(not(target_os = "macos"))]
-    let command = {
-        let _ = executor;
+    } else {
         vec![shell.into()]
     };
     Ok(ShellLaunch {
@@ -223,7 +220,7 @@ pub fn install(home: &Path, user: &UserShell) -> io::Result<Option<ShellLaunch>>
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     // Herdr's `auto` mode.
-    let login = cfg!(target_os = "macos");
+    let login = hide_platform::host::TERMINAL_SHELL_IS_LOGIN;
     let with = |path: PathBuf| path.to_string_lossy().into_owned();
     let mut command = vec![shell.to_owned()];
     let mut env = std::collections::BTreeMap::new();
