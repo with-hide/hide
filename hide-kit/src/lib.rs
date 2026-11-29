@@ -362,7 +362,19 @@ impl KitTarget {
     /// Whether the account's `hide` command, login agents, store and old
     /// layout are left to the account's own Hide.
     pub fn hooks_only(&self) -> bool {
-        self.keeps != Keeps::All
+        match self.keeps {
+            Keeps::All => false,
+            Keeps::Hooks | Keeps::Nothing => true,
+        }
+    }
+
+    /// Whether every part is the account's own Hide's and no pass writes
+    /// ([`Keeps::Nothing`]).
+    pub fn keeps_nothing(&self) -> bool {
+        match self.keeps {
+            Keeps::Nothing => true,
+            Keeps::All | Keeps::Hooks => false,
+        }
     }
 }
 
@@ -522,7 +534,7 @@ pub(crate) enum Observed {
 
 fn observe(id: ComponentId, target: &KitTarget) -> Observed {
     match id {
-        ComponentId::ClaudeCodeHook | ComponentId::CodexHook if target.keeps == Keeps::Nothing => {
+        ComponentId::ClaudeCodeHook | ComponentId::CodexHook if target.keeps_nothing() => {
             Observed::Absent(kept_by_account(location(id, target)))
         }
         ComponentId::Cli if target.hooks_only() => Observed::Absent(Reason::with(
@@ -714,7 +726,7 @@ pub(crate) fn lock_account(target: &KitTarget) -> Result<AccountLock, KitRefusal
 /// a re-read never lists parts and agents a pass could not install, and the
 /// operator's Try again is answered by the same check.
 pub fn status(target: &KitTarget) -> KitReport {
-    if target.keeps == Keeps::Nothing {
+    if target.keeps_nothing() {
         return kept_elsewhere(target);
     }
     let preflight = if target.hooks_only() {
@@ -945,7 +957,7 @@ pub fn apply(target: &KitTarget, scope: &Scope) -> KitReport {
     // no other pass up.
     // An installation that keeps nothing writes nothing: an agent's switch
     // or Reinstall from its row reads back what the account's own Hide has.
-    if target.keeps == Keeps::Nothing {
+    if target.keeps_nothing() {
         return KitReport {
             codex_daemon_off: daemon_off,
             ..status(target)
@@ -1261,7 +1273,7 @@ pub fn apply_profiles(
     reinstall: &BTreeSet<hide_agent_adapter::ProfileId>,
 ) -> Result<ProfilesApplied, KitRefusal> {
     // The profile accounts are the account's own Hide's too.
-    if target.keeps == Keeps::Nothing {
+    if target.keeps_nothing() {
         return Ok(ProfilesApplied {
             profiles: Vec::new(),
             unsaved: None,
@@ -1287,7 +1299,7 @@ pub fn apply_profiles(
 
 /// Every profile account judged without changing anything.
 pub fn profile_status(target: &KitTarget) -> Result<Vec<ProfileReport>, KitRefusal> {
-    if target.keeps == Keeps::Nothing {
+    if target.keeps_nothing() {
         return Ok(Vec::new());
     }
     let record = record::load(&target.home, &target.install)?;

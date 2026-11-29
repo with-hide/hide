@@ -602,7 +602,7 @@ fn report_agent(
     let availability = availability(installed);
     // An installation that keeps nothing reads every piece as the account's
     // own Hide's; a hook part reads as its part does.
-    let kept_elsewhere = (target.keeps == crate::Keeps::Nothing).then(|| {
+    let kept_elsewhere = target.keeps_nothing().then(|| {
         piece_report(
             ComponentState::Absent,
             Some(crate::kept_by_account(String::new())),
