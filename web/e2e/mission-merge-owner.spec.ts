@@ -20,7 +20,7 @@ import { initGithubRepository } from "./github-remote";
 import { fakeGh, git, writes } from "./work-prs-fixture";
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
-type Answer = { ok: boolean; result?: Record<string, unknown> };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 
 async function ok(hide: Hide, args: string[]): Promise<Answer> {
   const ran = await hide(args);
@@ -111,7 +111,7 @@ async function readyPull(page: Page, label: string, planned: ReturnType<typeof p
 
 /** Where the Conductor's schema node stands, as `hide mission show --json` reads it. */
 async function schemaNode(conductor: Hide): Promise<{ status?: string; merge?: { by?: string; why?: string; state?: string; prs?: number[] } }> {
-  const shown = (await ok(conductor, ["mission", "show", "--json"])).result as { mission: { nodes: { key: string }[] } };
+  const shown = (await ok(conductor, ["mission", "show", "--json"])).value as { mission: { nodes: { key: string }[] } };
   return shown.mission.nodes.find((node) => node.key === "schema") as { status?: string; merge?: { by?: string; why?: string; state?: string; prs?: number[] } };
 }
 
@@ -172,7 +172,7 @@ test("a node the plan leaves to the operator is done once its pull request is re
     // The same PR identity survives the close and is the one named in the report.
     await ok(conductor, ["mission", "node", "guide", "--status", "dropped"]);
     await expect.poll(async () => {
-      const shown = (await ok(conductor, ["mission", "show", "--json"])).result as { mission: { report?: string } };
+      const shown = (await ok(conductor, ["mission", "show", "--json"])).value as { mission: { report?: string } };
       return shown.mission.report?.split("Left for the operator to merge (1):\n")[1];
     }, { timeout: 30_000 }).toBe(`- DB 스키마 변경 (schema) · PR #31 · ${WHY}`); // wait-ok: the mission closes merge_wait after its last unfinished node is dropped
 

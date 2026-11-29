@@ -76,10 +76,10 @@ function stop(stack: Stack): void {
 }
 
 /** `hide <args>` run inside `host`'s pane, as its agent would run it, parsed. */
-async function hide(host: Host, ...args: string[]): Promise<{ ok?: boolean; result?: Record<string, unknown> }> {
+async function hide(host: Host, ...args: string[]): Promise<{ ok?: boolean; value?: Record<string, unknown> }> {
   const ran = await host.send({ op: "shell", argv: [bundledExecutable("hide"), ...args] });
   expect(ran.stdout, JSON.stringify(ran)).not.toBe("");
-  return JSON.parse(String(ran.stdout)) as { ok?: boolean; result?: Record<string, unknown> };
+  return JSON.parse(String(ran.stdout)) as { ok?: boolean; value?: Record<string, unknown> };
 }
 
 type Hidden = { customType: string; content: string; display: boolean; details: { hide: string } };
@@ -96,7 +96,7 @@ test("a letter rides each agent's next prompt as a hidden message and is confirm
       const body = `E2E-LETTER-TO-${recipient.agent.toUpperCase()}`;
       const sent = await hide(sender, "request", "send", pane, "--intent", `e2e-${recipient.agent}-letter`, "--body", body);
       expect(sent.ok, JSON.stringify(sent)).toBe(true);
-      const id = String(sent.result?.id);
+      const id = String(sent.value?.id);
 
       // B3: the next prompt carries the letter in Hide's hidden message, which the host keeps off the screen.
       const prompted = (await recipient.send({ op: "prompt", text: "Fix the failing parser test" })).message as Hidden | null;
@@ -107,7 +107,7 @@ test("a letter rides each agent's next prompt as a hidden message and is confirm
       expect(prompted!.content).toContain(body);
 
       // Until the host wrote the prompt and its reply, the letter is not confirmed.
-      const shown = async () => (await hide(sender, "request", "show", id)).result ?? {};
+      const shown = async () => (await hide(sender, "request", "show", id)).value ?? {};
       expect((await shown()).hook_confirmed).toBe(false);
       await recipient.send({ op: "written" });
       await expect.poll(async () => (await shown()).hook_confirmed, { message: `${recipient.agent} confirmed the letter`, timeout: 20_000 }).toBe(true);

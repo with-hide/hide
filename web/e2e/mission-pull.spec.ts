@@ -19,7 +19,7 @@ import { enterWorkspace } from "./wire";
 import { git } from "./work-prs-fixture";
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
-type Answer = { ok: boolean; result?: Record<string, unknown> };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 type Shown = { mission: { id: string; status: string; destination?: string; report?: string | null } };
 
 async function ok(hide: Hide, args: string[]): Promise<Answer> {
@@ -74,7 +74,7 @@ test("a closed mission fast-forwards the checkout on its destination by its own 
     });
 
     await ok(conductor, ["mission", "create", "--title", "로그인 고치기"]);
-    const created = (await ok(conductor, ["mission", "show", "--json"])).result as Shown;
+    const created = (await ok(conductor, ["mission", "show", "--json"])).value as Shown;
     expect(created.mission.destination).toBe("feat/login");
     await ok(conductor, ["mission", "plan", "--json", JSON.stringify({ scope: "merge", nodes: [{ key: "fix", title: "로그인 · 세션 유지", kind: "change", delivery: "direct", criteria: ["로그인이 유지된다"] }] })]);
     await ok(conductor, ["mission", "start"]);
@@ -106,7 +106,7 @@ test("a closed mission fast-forwards the checkout on its destination by its own 
     await untilLogged(live, { kind: "mission.folder_pull", outcome: "updated" }, 1, "the close's pull", 60_000);
     expect(git(repo, ["rev-parse", "HEAD"]).trim()).toBe(newest);
     expect(git(repo, ["branch", "--show-current"]).trim()).toBe("feat/login");
-    const closed = (await ok(conductor, ["mission", "show", "--json"])).result as Shown;
+    const closed = (await ok(conductor, ["mission", "show", "--json"])).value as Shown;
     expect(closed.mission.status).toBe("done");
     expect(closed.mission.report?.trim().split("\n").at(-1)).toBe("Your folder is up to date too (pulled 2 commits)");
 

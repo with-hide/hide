@@ -14,8 +14,8 @@ test.describe.configure({ timeout: 90_000 });
 type CliView = { view_id: string; area_id: string; kind: string; target: string };
 type CliAnswer = {
   ok: boolean;
-  reason?: string;
-  result: {
+  error?: { code: string; message?: string };
+  value: {
     context: { checkout_path: string };
     capabilities?: string[];
     view_id?: string;
@@ -82,24 +82,24 @@ test("pane CLI opens its own file and diff while another Workspace remains in fr
 
     const info = await fromPane(engine, daemon, ["checkout", "show"], 1);
     expect(info.ok).toBe(true);
-    expect(info.result.context.checkout_path).toBe(checkout);
-    expect(info.result.capabilities).toContain("file.open");
-    expect(info.result.capabilities).not.toContain("browser.open");
+    expect(info.value.context.checkout_path).toBe(checkout);
+    expect(info.value.capabilities).toContain("file.open");
+    expect(info.value.capabilities).not.toContain("browser.open");
     const unsupported = await fromPane(engine, daemon, ["browser", "open", "https://example.com/"], 20, 2);
-    expect(unsupported).toMatchObject({ ok: false, reason: "browser_unsupported" });
+    expect(unsupported).toMatchObject({ ok: false, error: { code: "browser_unsupported" } });
     const opened = await fromPane(engine, daemon, ["file", "open", "보고서.md"], 2);
     expect(opened.ok).toBe(true);
-    expect(opened.result.context.checkout_path).toBe(checkout);
-    expect(opened.result.view_id).toBeTruthy();
+    expect(opened.value.context.checkout_path).toBe(checkout);
+    expect(opened.value.view_id).toBeTruthy();
     const diff = await fromPane(engine, daemon, ["diff", "open", "changed.txt"], 3);
     expect(diff.ok).toBe(true);
     const views = await fromPane(engine, daemon, ["view", "list"], 4);
     expect(views.ok).toBe(true);
-    expect(views.result.views).toEqual(expect.arrayContaining([
-      expect.objectContaining({ view_id: opened.result.view_id, kind: "file", target: expectedFile }),
-      expect.objectContaining({ view_id: diff.result.view_id, kind: "diff", target: expectedChanged }),
+    expect(views.value.views).toEqual(expect.arrayContaining([
+      expect.objectContaining({ view_id: opened.value.view_id, kind: "file", target: expectedFile }),
+      expect.objectContaining({ view_id: diff.value.view_id, kind: "diff", target: expectedChanged }),
     ]));
-    const fileView = views.result.views!.find((view) => view.view_id === opened.result.view_id);
+    const fileView = views.value.views!.find((view) => view.view_id === opened.value.view_id);
     expect(fileView).toBeDefined();
     const retryId = `${Date.now()}-fixture-split`;
     const command = ["view", "split", fileView!.view_id, "--area", fileView!.area_id, "--edge", "right", "--request-id", retryId];
@@ -121,8 +121,8 @@ test("pane CLI opens its own file and diff while another Workspace remains in fr
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "closed");
     await expect(page.locator('[data-lane-tool="documents"]')).toHaveAttribute("aria-description", "2 views open");
     await showDocuments(page);
-    await expect(page.locator(`[data-view-tab-bar] [data-display="${opened.result.view_id}"]`)).toHaveAttribute("data-tab-kind", "file");
-    await expect(page.locator(`[data-view-tab-bar] [data-display="${diff.result.view_id}"]`)).toHaveAttribute("data-tab-kind", "diff");
+    await expect(page.locator(`[data-view-tab-bar] [data-display="${opened.value.view_id}"]`)).toHaveAttribute("data-tab-kind", "file");
+    await expect(page.locator(`[data-view-tab-bar] [data-display="${diff.value.view_id}"]`)).toHaveAttribute("data-tab-kind", "diff");
     await expect(page.locator('[data-view-tab-bar] [role="tab"][aria-label*="/보고서.md"]')).toHaveCount(1);
     await expect(page.locator('[data-view-tab-bar] [role="tab"][aria-label*="/changed.txt"]')).toHaveCount(1);
     await expect(page.locator("[data-view-area-id]")).toHaveCount(2);
