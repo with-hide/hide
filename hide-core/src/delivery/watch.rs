@@ -296,12 +296,23 @@ pub struct Reading {
     pub session_modified_at_unix_ms: Option<u64>,
     pub failure: Option<String>,
     pub gone: bool,
-    /// The target's own row says it stopped on a question, neither working
-    /// nor held by an engine-blocked prompt.
+    /// The target's own row says it stopped on a question of its own,
+    /// neither working nor held by an engine-blocked prompt.
     pub asking: bool,
+    /// The target rests on work in progress that will move it on (its row's
+    /// proven wait, or a mission node waiting on someone else): no warning
+    /// is due while it rests, unless it asks ([`Reading::resting`]).
+    pub rests: bool,
 }
 
 impl Reading {
+    /// Whether the target rests: on work in progress, and asking nothing. A
+    /// target that asks never rests, so its question is told once, one tick
+    /// after it stopped, whatever its work waits on.
+    fn resting(&self) -> bool {
+        self.rests && !self.asking
+    }
+
     pub(crate) fn read(&self) -> StateRead<'_> {
         StateRead {
             engine: self.engine.as_deref(),
@@ -323,8 +334,9 @@ pub struct Tick {
     pub rejections: Vec<(String, String)>,
 }
 
-/// A failed metadata read uses only this tick's status evidence. The durable
-/// highest accepted activity identifies the episode, never a fallback read.
+/// The episode is the highest activity accepted so far, and both warnings
+/// count quiet from it: a reading behind it (a failed metadata read, which
+/// has only this tick's status evidence, among them) moves no clock back.
 /// Each warning and its ordinal are admitted together; a rejected warning
 /// cannot undo another target's exit or activity reset.
 pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick, String> {
@@ -370,7 +382,7 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             watch.last_state_change_seq = reading.state_change_seq;
             watch.last_engine = reading.engine.clone();
         }
-        let activity = if reading.status_available {
+        let mut activity = if reading.status_available {
             reading
                 .session_modified_at_unix_ms
                 .unwrap_or(0)
@@ -379,6 +391,13 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
         } else {
             watch.last_activity_at_unix_ms
         };
+        // A rest is not activity: before the episode's first warning it
+        // only carries the quiet clock to its last tick, so quiet counts
+        // from the rest's end; a warning that stands it leaves standing,
+        // never lifted to be raised again.
+        if reading.resting() && watch.warning_count == 0 {
+            activity = activity.max(now);
+        }
         watch.activity_failures = if reading.failure.is_some() {
             watch
                 .activity_failures
@@ -433,10 +452,13 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             continue;
         };
         let watch = &ledger.watches[index];
+        if reading.resting() {
+            continue;
+        }
         // Quiet is counted from the episode's activity the loop above kept,
         // never from this reading's own: a reading older than the last one
-        // (a wait that lapsed, a session read that failed, an older session
-        // file, a device's clock behind) moves no clock back.
+        // (a session read that failed, an older session file, a device's
+        // clock behind) moves no clock back.
         let due = match (watch.warning_count, watch.first_warning_at_unix_ms) {
             (0, _) => first_warning_due(watch, asks_early(ledger, watch, reading), now),
             (1, Some(first)) => now.saturating_sub(first) >= SECOND_WARNING_MS,
@@ -525,6 +547,7 @@ mod tests {
             failure: None,
             gone: false,
             asking: false,
+            rests: false,
         }
     }
 
@@ -875,24 +898,21 @@ mod tests {
         );
     }
 
-    /// with-hide/hide#3144: a reading whose activity goes back behind the
-    /// episode's moves no clock. Each source of one: a mission worker's wait
-    /// that lapses (`worker::read_activity` reads it as active, `now`, on
-    /// every tick it waits), a session read that fails (the engine's older
-    /// status time alone), a session file replaced by an older one, a
-    /// device's clock behind this machine's. None is a question or a quiet:
-    /// the episode counts from its own activity, so a backward reading that
-    /// comes and goes tells the parent nothing however often, and one that
-    /// stays is told once, as quiet, when the full window has passed since
-    /// the episode's last activity.
+    /// with-hide/hide#3144: a reading whose activity is behind the
+    /// episode's moves no clock back. Its two forms at the tick: a session
+    /// time behind the episode (a session reference that resolves to an
+    /// older or replaced file, a device's clock behind this machine's), and
+    /// a session read that failed (a device helper busy or down, a capacity
+    /// refusal), which leaves only the older status time. Neither is a
+    /// question or a quiet: a backward reading that comes and goes tells the
+    /// parent nothing however often, and one that stays is told once, as
+    /// quiet, when the full window has passed since the episode's last
+    /// activity.
     #[test]
     fn a_reading_whose_activity_goes_backwards_is_neither_a_question_nor_quiet() {
-        // Each source as the session time it reads, and its failure.
         let backwards = [
-            ("wait lapsed", Some(10), None),
+            ("session time behind", Some(30 * 60_000), None),
             ("session read failed", None, Some("helper_busy")),
-            ("older session file", Some(5), None),
-            ("device clock behind", Some(30 * 60_000), None),
         ];
         for (source, modified, failure) in backwards {
             let back = |reading: Reading| Reading {
@@ -902,7 +922,7 @@ mod tests {
             };
             let mut ledger = Ledger::default();
             let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
-            // The child stopped at 10; each tick reads it active then.
+            // The child's session file moves on every tick but the lapsed ones.
             let active = |now: u64| Reading {
                 session_modified_at_unix_ms: Some(now),
                 ..reading(&watch.id, 10)
@@ -941,6 +961,107 @@ mod tests {
                 summaries(&ledger),
                 [format!("No activity for 20 minutes (watch {}).", watch.id)],
                 "{source}"
+            );
+        }
+    }
+
+    /// with-hide/hide#3144: a rest is not activity. A worker resting on work
+    /// in progress whose rest lapses for a tick (a GitHub read that does not
+    /// hold its pull request) and comes back, again and again, tells its
+    /// parent nothing, and once its rest ends it is told as quiet when the
+    /// full window has passed since the rest's last tick. One that asks never
+    /// rests ([`Reading::resting`]), so its question is told once,
+    /// one tick after it stopped, and stands through every lapse: never
+    /// lifted and raised again.
+    #[test]
+    fn a_rest_that_lapses_tells_nothing_and_a_question_beside_it_is_told_once() {
+        for asking in [false, true] {
+            let mut ledger = Ledger::default();
+            let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+            // The child stopped at 10; its work waits on every tick but the
+            // lapsed ones.
+            let read = |rests: bool| Reading {
+                asking,
+                rests,
+                ..reading(&watch.id, 10)
+            };
+            let mut now = 10;
+            let mut first = None;
+            for _ in 0..4 {
+                for _ in 0..12 {
+                    now += TICK_MS;
+                    tick(&mut ledger, &[read(true)], now).unwrap();
+                    first = first.or(ledger.watches[0].first_warning_at_unix_ms);
+                }
+                now += TICK_MS;
+                tick(&mut ledger, &[read(false)], now).unwrap();
+                if asking {
+                    assert_eq!(
+                        summaries(&ledger),
+                        [format!("Stopped with a question (watch {}).", watch.id)],
+                        "at {now}"
+                    );
+                    assert_eq!(ledger.watches[0].first_warning_at_unix_ms, first);
+                    assert_eq!(
+                        first,
+                        Some(10 + QUESTION_WINDOW_MS),
+                        "told one tick after it stopped"
+                    );
+                } else {
+                    assert!(summaries(&ledger).is_empty(), "a lapse at {now} is told");
+                }
+            }
+            if asking {
+                continue;
+            }
+            // A lapse of the full window is told once, as quiet, and stands
+            // when the rest comes back.
+            let rested = now - TICK_MS;
+            tick(&mut ledger, &[read(false)], rested + INACTIVITY_MS - 1).unwrap();
+            assert!(summaries(&ledger).is_empty());
+            now = rested + INACTIVITY_MS;
+            tick(&mut ledger, &[read(false)], now).unwrap();
+            let quiet = [format!("No activity for 20 minutes (watch {}).", watch.id)];
+            assert_eq!(summaries(&ledger), quiet);
+            let warned = ledger.watches[0].first_warning_at_unix_ms;
+            for _ in 0..12 {
+                now += TICK_MS;
+                tick(&mut ledger, &[read(true)], now).unwrap();
+                assert_eq!(summaries(&ledger), quiet, "at {now}");
+                assert_eq!(ledger.watches[0].first_warning_at_unix_ms, warned);
+            }
+        }
+    }
+
+    /// A rest that begins after a warning was made leaves it standing: the
+    /// same cell, never lifted to be raised again, no second warning while
+    /// the target rests, and the operator's notice it already owed kept.
+    #[test]
+    fn a_rest_after_a_warning_leaves_the_warning_standing() {
+        let mut ledger = Ledger::default();
+        let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+        tick(&mut ledger, &[reading(&watch.id, 10)], 10 + INACTIVITY_MS).unwrap();
+        // The observer did not look within the hour, so the operator was told.
+        ledger.watches[0].operator_notified = true;
+        let warned = ledger.watches[0].clone();
+        assert_eq!(warned.warning_count, 1);
+        let resting = Reading {
+            rests: true,
+            ..reading(&watch.id, 10)
+        };
+        let mut now = 10 + INACTIVITY_MS;
+        while now < 10 + INACTIVITY_MS + 2 * SECOND_WARNING_MS {
+            now += TICK_MS;
+            tick(&mut ledger, std::slice::from_ref(&resting), now).unwrap();
+            assert_eq!(
+                (
+                    ledger.watches[0].warning_count,
+                    ledger.watches[0].first_warning_at_unix_ms,
+                    ledger.watches[0].last_activity_at_unix_ms,
+                    ledger.watches[0].operator_notified
+                ),
+                (1, warned.first_warning_at_unix_ms, 10, true),
+                "at {now}"
             );
         }
     }
@@ -1172,6 +1293,7 @@ mod tests {
             failure: None,
             gone: false,
             asking: false,
+            rests: false,
         };
         reading.gone = true;
         tick(&mut ledger, &[reading], 2 + INACTIVITY_MS).unwrap();
