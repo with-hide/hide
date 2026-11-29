@@ -56,8 +56,9 @@ pub fn fixture_root(prefix: &str) -> FixtureRoot {
 /// system lets that lock go with the test's process however it ends, so a
 /// folder a runner's timeout or a cancelled job left is one whose lock
 /// anyone can take, and the next `fixture_root` on the machine removes it.
-/// Each held four debug builds of `hided` and `hide`, and seventeen filled
-/// 28 GB of the Mac mini's disk (with-hide/hide#3167).
+/// A killed core-update test's folder holds four debug builds of `hided`
+/// and `hide`, and seventeen such folders filled 28 GB of the Mac mini's
+/// disk (with-hide/hide#3167).
 pub struct FixtureRoot {
     path: PathBuf,
     owner: Option<Lock>,
