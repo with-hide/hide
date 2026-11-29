@@ -652,19 +652,19 @@ mod tests {
         let mut claude = listed(pane, &start.name, Some("other"));
         claude.agent = Some("claude".into());
 
-        assert!(!other(&[resting.clone()], true), "its agent at rest");
+        assert!(!other(std::slice::from_ref(&resting), true), "its agent at rest");
         assert!(
             !other(&[resting], false),
             "an agent with no session is no conversation"
         );
         assert!(
-            !other(&[owned.clone()], true),
+            !other(std::slice::from_ref(&owned), true),
             "its agent, owed, about to register"
         );
         assert!(other(&[named_other], true), "another name with a session");
         assert!(other(&[claude], true), "another agent under its name");
         assert!(
-            other(&[owned.clone()], false),
+            other(std::slice::from_ref(&owned), false),
             "the same name and kind after its wait ended: a later conversation in its shell"
         );
         assert!(!other(&[], false), "nothing shows there");
