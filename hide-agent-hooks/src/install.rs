@@ -189,6 +189,21 @@ pub fn install<'a, 'h>(
     at: impl Into<AccountAt<'h>>,
     helper: impl Into<HookTarget<'a>>,
 ) -> Result<InstallOutcome, InstallFailure> {
+    install_with(runtime, at, helper, |_| Ok(()))
+}
+
+/// [`install`], telling `before_write` which other installations' entries
+/// the write takes over ([`Taken`]) before the file changes: a kit records
+/// that it, not the operator, took them, so a write that never lands leaves
+/// only a record the owner's next pass mends, never an entry gone that the
+/// owner reads as the operator's removal. An error from `before_write`
+/// leaves the file as it was.
+pub fn install_with<'a, 'h>(
+    runtime: AgentRuntime,
+    at: impl Into<AccountAt<'h>>,
+    helper: impl Into<HookTarget<'a>>,
+    before_write: impl FnOnce(&Taken) -> Result<(), String>,
+) -> Result<InstallOutcome, InstallFailure> {
     let helper = helper.into();
     let path = runtime.config_path(at);
     let mut document =
@@ -196,12 +211,13 @@ pub fn install<'a, 'h>(
     let before = document.value.clone();
     let hooks = hooks_object_mut(&mut document, &path)?;
     let mut preserved = 0usize;
+    let mut taken = Taken::new();
     for event in runtime.events() {
         let groups = event_array_mut(hooks, event, &path)?;
         // Remove this installation's own entries first so a second install
         // converges on one entry per event rather than appending another
         // (engineering rule 11, PRD B25); another installation's stay.
-        strip_owned(groups, helper.install());
+        strip_owned(groups, helper.install(), &mut taken);
         preserved += groups.len();
         groups.push(hook_group(helper, runtime, event));
     }
@@ -211,12 +227,23 @@ pub fn install<'a, 'h>(
             preserved_entries: preserved,
         });
     }
+    if !taken.is_empty() {
+        before_write(&taken).map_err(|detail| InstallFailure::NotWritable {
+            path: path.display().to_string(),
+            detail,
+        })?;
+    }
     write_document(&path, &document)?;
     Ok(InstallOutcome {
         changed: true,
         preserved_entries: preserved,
     })
 }
+
+/// The other installations whose entries a write takes over, by the name
+/// each entry carried: entries [`crate::route::owns_entry`] gives the
+/// account's own Hide because the helper they run is gone.
+pub type Taken = std::collections::BTreeSet<String>;
 
 /// Whether each owned entry is exactly the command this target installs.
 pub fn matches_install<'a, 'h>(
@@ -323,7 +350,7 @@ pub fn remove<'h>(
         let Some(groups) = value.as_array_mut() else {
             continue;
         };
-        let taken = strip_owned(groups, install);
+        let taken = strip_owned(groups, install, &mut Taken::new());
         removed += taken;
         preserved += groups.len();
         if taken != 0 && groups.is_empty() {
@@ -683,18 +710,31 @@ pub(crate) fn hook_is_mine(hook: &Value, install: Option<&str>) -> bool {
 }
 
 /// A group can belong to several writers. Only a marked command of the
-/// installation `install` ([`hook_is_mine`]) is taken.
-fn strip_owned(groups: &mut Vec<Value>, install: Option<&str>) -> usize {
+/// installation `install` ([`hook_is_mine`]) is taken; the name of another
+/// installation whose entry is taken with them goes into `taken`.
+fn strip_owned(groups: &mut Vec<Value>, install: Option<&str>, taken: &mut Taken) -> usize {
     let mut removed = 0;
     groups.retain_mut(|group| {
         let Some(hooks) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
             return true;
         };
         let before = hooks.len();
-        hooks.retain(|hook| !hook_is_mine(hook, install));
-        let taken = before - hooks.len();
-        removed += taken;
-        taken == 0 || !hooks.is_empty()
+        hooks.retain(|hook| {
+            if !hook_is_mine(hook, install) {
+                return true;
+            }
+            if let Some(other) = hook_texts(hook)
+                .map(crate::route::install_in_command)
+                .find_map(|found| found.ok().flatten())
+                .filter(|named| install.is_some_and(|install| install != named))
+            {
+                taken.insert(other);
+            }
+            false
+        });
+        let gone = before - hooks.len();
+        removed += gone;
+        gone == 0 || !hooks.is_empty()
     });
     removed
 }

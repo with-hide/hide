@@ -128,15 +128,19 @@ pub(crate) fn observe(target: &KitTarget, runtime: AgentRuntime, at: AccountAt<'
     observed
 }
 
+/// Writes this installation's entries; `before_write` hears first which
+/// other installations' entries the write takes over
+/// ([`crate::record::taking_over`]).
 pub(crate) fn install(
     target: &KitTarget,
     runtime: AgentRuntime,
     at: AccountAt<'_>,
+    before_write: impl FnOnce(&hide_agent_hooks::Taken) -> Result<(), String>,
 ) -> Result<(), String> {
     let helper = helper(target);
     let state = crate::layout::state_dir_from_process(&target.home);
     let hook_target = HookTarget::new(&helper, &state)?.of_install(&target.install)?;
-    hide_agent_hooks::install(runtime, at, hook_target)
+    hide_agent_hooks::install_with(runtime, at, hook_target, before_write)
         .map(|_| ())
         .map_err(|failure| failure.message())
 }

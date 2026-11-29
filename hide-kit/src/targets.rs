@@ -776,11 +776,22 @@ fn observe_hook(target: &KitTarget, own: &Own, kind: HookKind, detection: &Detec
     }
 }
 
-fn install_hook(target: &KitTarget, own: &Own, kind: HookKind) -> Result<(), String> {
+/// Writes the hook piece `code` of one profile account, the record key
+/// `key`, first forgetting it in the part of each installation whose
+/// entries the write takes over ([`crate::record::taking_over`]).
+fn install_hook(
+    target: &KitTarget,
+    own: &Own,
+    kind: HookKind,
+    record: &mut Record,
+    code: &str,
+    key: &str,
+) -> Result<(), String> {
     let at = own.at(&target.home);
+    let taking_over = crate::record::taking_over(record, &target.home, code, Some(key));
     match kind {
-        HookKind::Part(runtime) => crate::hooks::install(target, runtime, at),
-        HookKind::Guidance(agent) => install_guidance(target, agent, at),
+        HookKind::Part(runtime) => crate::hooks::install(target, runtime, at, taking_over),
+        HookKind::Guidance(agent) => install_guidance(target, agent, at, taking_over),
         HookKind::Plugin(dialect) => plugin_install(target, dialect, at),
     }
 }
@@ -938,7 +949,8 @@ fn pass_own(
     pieces: &mut BTreeSet<String>,
     detection: &Detection,
     kept: &BTreeSet<PathBuf>,
-    record: &Record,
+    record: &mut Record,
+    key: &str,
 ) -> Pieces {
     let hook = places.hook.as_ref();
     let skill = places.skill.as_ref();
@@ -974,7 +986,7 @@ fn pass_own(
     let mut decide = |code: &str,
                       spot: &Spot,
                       observe: &dyn Fn() -> Observed,
-                      install: &dyn Fn() -> Result<(), String>|
+                      install: &mut dyn FnMut() -> Result<(), String>|
      -> PieceReport {
         let recorded = pieces.contains(code);
         // A piece Hide may not write is left as it is, and said so.
@@ -997,7 +1009,7 @@ fn pass_own(
                 | Observed::Absent(_)
                 | Observed::Unsupported(_) => false,
             };
-        let failure = install_now.then(install).and_then(Result::err);
+        let failure = install_now.then(&mut *install).and_then(Result::err);
         let after = if install_now && failure.is_none() {
             observe()
         } else {
@@ -1014,7 +1026,7 @@ fn pass_own(
             code,
             spot,
             &|| observe_hook(target, own, *kind, detection),
-            &|| install_hook(target, own, *kind),
+            &mut || install_hook(target, own, *kind, record, code, key),
         )
     });
     let skill_report = skill.map(|spot| {
@@ -1022,7 +1034,7 @@ fn pass_own(
             &skill_code(own.adapter.skill_dir),
             spot,
             &|| observe_skill_at(&spot.location),
-            &|| install_skill_in(&spot.location, restore),
+            &mut || install_skill_in(&spot.location, restore),
         )
     });
     // Codex asks the operator to review a hook it has not trusted, in each
@@ -1166,6 +1178,7 @@ fn pass(
             detection,
             &kept,
             record,
+            key,
         );
         if matches!(mode, Mode::Apply { .. }) {
             let skill_root = places

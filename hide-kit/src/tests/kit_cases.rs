@@ -357,6 +357,129 @@ fn another_installations_hide_is_left_until_its_command_is_gone() {
     assert_eq!(std::fs::read_link(&link).unwrap(), package_hide);
 }
 
+/// An installation's hook entries that the account's own Hide took over,
+/// because the helper they ran was gone at that pass, were not taken out
+/// by the operator: the owning installation's next pass puts its own back
+/// (with-hide/hide#3233), and no start there is refused until Reinstall.
+/// Entries the operator takes out stay out until Reinstall (D-26).
+#[test]
+fn entries_another_installation_took_over_are_put_back_and_the_operators_removal_stays() {
+    let fixture = Fixture::new();
+    let helper_root = fixture.root.join("helper-root");
+    let helper_kit = helper_root.join("current");
+    kit_program(&helper_kit, "hide");
+    kit_program(&helper_kit, "hide-agent-hooks");
+    let device = KitTarget {
+        install: hide_agent_hooks::route::install_of_root(&helper_root),
+        kit_dir: helper_kit.clone(),
+        ..fixture.target.clone()
+    };
+    let device_helper = helper_kit.join("hide-agent-hooks");
+    let entries_of = |helper: &Path| fixture.settings().matches(helper.to_str().unwrap()).count();
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Installed
+    );
+    assert!(entries_of(&device_helper) > 0);
+
+    // The build the helper's `current` led to went away, and the account's
+    // own Hide's pass took the helper's entries over as nothing's.
+    std::fs::remove_file(&device_helper).unwrap();
+    let report = apply(&fixture.target, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Installed
+    );
+    assert_eq!(entries_of(&device_helper), 0, "{}", fixture.settings());
+
+    // While the helper is still gone, its kit writes nothing the account's
+    // own Hide would strip again, and a second pass of each changes nothing.
+    for _ in 0..2 {
+        let report = apply(&device, &Scope::automatic());
+        assert_eq!(
+            state(&report, ComponentId::ClaudeCodeHook),
+            ComponentState::Failed,
+            "{report:?}"
+        );
+        apply(&fixture.target, &Scope::automatic());
+        assert_eq!(entries_of(&device_helper), 0, "{}", fixture.settings());
+    }
+
+    // The helper's build is back: its kit reads its entries as never put
+    // there, not as the operator's removal, and its pass puts them back.
+    kit_program(&helper_kit, "hide-agent-hooks");
+    assert_eq!(
+        state(&status(&device), ComponentId::ClaudeCodeHook),
+        ComponentState::NotInstalled
+    );
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Installed
+    );
+    assert!(entries_of(&device_helper) > 0);
+    // With its helper there, the account's own Hide leaves them.
+    apply(&fixture.target, &Scope::automatic());
+    assert!(entries_of(&device_helper) > 0);
+
+    // The operator takes the helper's entries out by hand: that stays.
+    hide_agent_hooks::remove(
+        hide_agent_hooks::AgentRuntime::ClaudeCode,
+        fixture.home(),
+        Some(&device.install),
+    )
+    .unwrap();
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Removed
+    );
+    assert_eq!(entries_of(&device_helper), 0);
+}
+
+/// The record is written before the takeover's own write: when that write
+/// does not land, the other installation's entries are still there, and
+/// its next pass, with its helper back, takes them as its own again rather
+/// than reading anything as the operator's removal.
+#[test]
+fn a_takeover_whose_write_does_not_land_leaves_the_owner_its_entries() {
+    let fixture = Fixture::new();
+    let helper_root = fixture.root.join("helper-root");
+    let helper_kit = helper_root.join("current");
+    kit_program(&helper_kit, "hide");
+    kit_program(&helper_kit, "hide-agent-hooks");
+    let device = KitTarget {
+        install: hide_agent_hooks::route::install_of_root(&helper_root),
+        kit_dir: helper_kit.clone(),
+        ..fixture.target.clone()
+    };
+    let device_helper = helper_kit.join("hide-agent-hooks");
+    apply(&device, &Scope::automatic());
+    std::fs::remove_file(&device_helper).unwrap();
+
+    // The account's own Hide cannot write the agent's folder.
+    let folder = fixture.home().join(".claude");
+    let writable = std::fs::metadata(&folder).unwrap().permissions();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let report = apply(&fixture.target, &Scope::automatic());
+    std::fs::set_permissions(&folder, writable).unwrap();
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Failed,
+        "{report:?}"
+    );
+    assert!(fixture.settings().contains(device_helper.to_str().unwrap()));
+
+    kit_program(&helper_kit, "hide-agent-hooks");
+    let report = apply(&device, &Scope::automatic());
+    assert_eq!(
+        state(&report, ComponentId::ClaudeCodeHook),
+        ComponentState::Installed,
+        "{report:?}"
+    );
+}
+
 /// Another machine's work on this account keeps its hook entries and
 /// nothing else (PRD device-connect-iroh D-77 (4), (5)). Its pass writes
 /// entries under its own installation's name beside the account's own

@@ -512,18 +512,21 @@ fn observe(id: ComponentId, target: &KitTarget) -> Observed {
     }
 }
 
-fn install(id: ComponentId, target: &KitTarget) -> Result<(), String> {
+fn install(id: ComponentId, target: &KitTarget, record: &mut record::Record) -> Result<(), String> {
+    let taking_over = record::taking_over(record, &target.home, id.code(), None);
     match id {
         ComponentId::Cli => cli::install(target),
         ComponentId::ClaudeCodeHook => hooks::install(
             target,
             hide_agent_hooks::AgentRuntime::ClaudeCode,
             (&target.home).into(),
+            taking_over,
         ),
         ComponentId::CodexHook => hooks::install(
             target,
             hide_agent_hooks::AgentRuntime::Codex,
             (&target.home).into(),
+            taking_over,
         ),
         ComponentId::CoordinationRetirement => coordination_retirement::install(target),
     }
@@ -943,7 +946,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
             ) || (hook_part && matches!(observed, Observed::Blocked(_))));
         let mut failure = None;
         if install_now {
-            match install(id, target) {
+            match install(id, target, &mut record) {
                 Ok(()) => {}
                 Err(reason) => failure = Some(reason),
             }

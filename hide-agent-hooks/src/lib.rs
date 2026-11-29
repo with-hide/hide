@@ -54,8 +54,8 @@ pub use diagnosis::{
     program_version, runtime_compatibility, runtime_program, version_at_least,
 };
 pub use install::{
-    HookStatus, InstallFailure, InstallOutcome, RemoveOutcome, install, installed_helper_path,
-    remove,
+    HookStatus, InstallFailure, InstallOutcome, RemoveOutcome, Taken, install, install_with,
+    installed_helper_path, remove,
 };
 pub use runtime::{
     AgentRuntime, HELPER_BINARY_NAME, HOOK_ENTRY_VERSION, HOOK_SOURCE_NAME, HOOK_VERSION,

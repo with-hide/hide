@@ -274,15 +274,19 @@ pub(crate) fn no_helper(helper: &Path) -> Reason {
     )
 }
 
+/// Writes this installation's guidance entry; `before_write` hears first
+/// which other installations' entries the write takes over
+/// ([`crate::record::taking_over`]).
 pub(crate) fn install_guidance(
     target: &KitTarget,
     agent: GuidanceAgent,
     at: AccountAt<'_>,
+    before_write: impl FnOnce(&hide_agent_hooks::Taken) -> Result<(), String>,
 ) -> Result<(), String> {
     let helper = helper(target);
     let state = crate::layout::state_dir_from_process(&target.home);
     let hook_target = HookTarget::new(&helper, &state)?.of_install(&target.install)?;
-    hide_agent_hooks::guidance::install(agent, at, hook_target)
+    hide_agent_hooks::guidance::install_with(agent, at, hook_target, before_write)
         .map(|_| ())
         .map_err(|failure| failure.message())
 }
@@ -851,7 +855,14 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
             Observed::Missing => restore || !recorded,
             _ => false,
         };
-        if install_now && let Err(reason) = install_guidance(target, agent, (&target.home).into()) {
+        if install_now
+            && let Err(reason) = install_guidance(
+                target,
+                agent,
+                (&target.home).into(),
+                crate::record::taking_over(record, &target.home, &code, None),
+            )
+        {
             failures.hook.insert(adapter.id, reason);
             continue;
         }
