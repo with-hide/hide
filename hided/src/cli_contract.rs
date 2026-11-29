@@ -3674,8 +3674,18 @@ fn listed(spec: &Spec, table: &retired::Table) -> Value {
         // A list that names other options by "any of" names the old
         // spelling too, right before the option it is now.
         with_retired(command.get_mut("needs_one_of"), &renamed);
+        // So does a conflict, unless the old spelling is also an option of
+        // the command now (a bare `--json` beside the retired `--json
+        // <plan>`): the retired entry lists its own conflicts, and the
+        // current option takes the others.
+        let current: Vec<&str> = spec.options.iter().map(|option| option.name).collect();
+        let conflicting: Vec<&retired::Flag> = renamed
+            .iter()
+            .copied()
+            .filter(|flag| !current.contains(&flag.old))
+            .collect();
         for option in command["options"].as_array_mut().into_iter().flatten() {
-            with_retired(option.get_mut("conflicts"), &renamed);
+            with_retired(option.get_mut("conflicts"), &conflicting);
         }
         // A retired option is listed as the option it is now, under its old
         // name: what a caller that types the old spelling reads stays as it
@@ -5226,12 +5236,11 @@ mod tests {
         lines
     }
 
-    /// Commands the usage leaves out, each with why: a program calls them
-    /// and no person or agent types them.
-    const PROGRAM_ONLY: &[(&str, &str)] = &[(
-        "workspace bootstrap",
-        "a live check registers its pane's checkout and reads value.reference (scripts/agent_live_check/runtime.py)",
-    )];
+    /// Commands of the table the usage leaves out, each with why: a program
+    /// calls them and no person or agent types them. None today: the last,
+    /// `inbox --confirm`, went with the hook-only commands, and `workspace
+    /// bootstrap`, which a live check runs, is outside the table.
+    const PROGRAM_ONLY: &[(&str, &str)] = &[];
 
     /// Options of the table the usage leaves out, each with why: a spelling
     /// a parser took by accident, kept so it still runs, and taught nowhere.
@@ -5713,6 +5722,31 @@ mod tests {
             edited.contains("\"--agent\", \"codex\", \"--task\""),
             "{edited}"
         );
+    }
+
+    /// A bare `--json` on `mission plan` and `task set` is the switch, so
+    /// `--file` conflicts with `--inline` and not with it; the retired
+    /// `--json <plan>` names its own conflict with `--file` (`design.md` D8).
+    #[test]
+    fn a_bare_json_beside_file_is_no_conflict() {
+        let document = document();
+        for command in ["mission plan", "task set"] {
+            let options = document["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["command"] == command)
+                .unwrap()["options"]
+                .as_array()
+                .unwrap();
+            let file = options.iter().find(|option| option["name"] == "--file").unwrap();
+            assert_eq!(file["conflicts"], json!(["--inline"]), "{command}");
+            let retired = options
+                .iter()
+                .find(|option| option["name"] == "--json" && option["retired_for"] == "--inline")
+                .unwrap();
+            assert_eq!(retired["conflicts"], json!(["--file"]), "{command}");
+        }
     }
 
     /// The commands only a hook once ran are gone (`design.md` D11): each

@@ -873,7 +873,7 @@ fn authorized<'a>(ledger: &'a Ledger, actor: &Actor, id: &str) -> Result<&'a Let
         .ok_or_else(|| "letter_unavailable".into())
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Intake {
     pub context: String,
     pub ids: Vec<String>,

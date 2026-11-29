@@ -748,7 +748,8 @@ fn refuse(reason: &str, next: &str) -> Result<(), String> {
 }
 
 /// Runs a parsed `hide mission` command and prints its answer as one JSON
-/// line: `{"ok":true,"result":…}`, or the refusal's reason and next action.
+/// line, the core's `{"ok":true,"result":…}` or its refusal, which the
+/// command line's edge prints in the one shape (`cli_answer`).
 /// `show` prints its answer as text unless `--json` asks for that line.
 pub fn run(env: &Env, command: MissionCli) -> Result<(), String> {
     let command = match command {
