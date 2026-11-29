@@ -2,8 +2,10 @@
 //! sees it (`design.md` D1, U-, and its rule that exit status stays): a line
 //! of a topic that answers in JSON prints the one shape's refusal on
 //! standard output, any other prints its usage on standard error, and both
-//! exit 2 before any daemon is asked. Each run points the account's home and
-//! `HIDE_STATE_DIR` into an empty temporary folder.
+//! exit 2 before any daemon is asked; and an error a command returns is
+//! printed as its code on standard error, in the code's new name (S14).
+//! Each run points the account's home and `HIDE_STATE_DIR` into an empty
+//! temporary folder.
 
 use std::io::Read;
 use std::path::Path;
@@ -23,6 +25,11 @@ struct Ran {
 }
 
 fn hide(root: &Path, args: &[&str]) -> Ran {
+    hide_in(root, args, &[])
+}
+
+/// [`hide`] with `envs` set besides.
+fn hide_in(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> Ran {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_hide"));
@@ -33,6 +40,7 @@ fn hide(root: &Path, args: &[&str]) -> Ran {
         .env("HIDE_STATE_DIR", home.join(".hide").join("state"))
         .env_remove("HIDE_CAP_REF")
         .env_remove("HIDE_PANE_ID")
+        .envs(envs.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -104,4 +112,26 @@ fn an_unreadable_line_of_another_topic_prints_its_usage_as_text() {
         assert!(ran.stderr.starts_with(reason), "{args:?}: {}", ran.stderr);
         assert!(ran.stderr.contains("usage:"), "{args:?}: {}", ran.stderr);
     }
+}
+
+/// S14: an error a command returns is its code as text on standard error,
+/// exit 2, and an old code there prints its new name. `hide bot join` in a
+/// pane is refused before any daemon is asked and returns the core's
+/// `access_from_pane`, which prints as `bot_from_pane` on standard error
+/// and in the refusal the command prints on standard output.
+#[test]
+fn a_returned_old_code_prints_its_new_name_on_standard_error() {
+    let root = tempfile::tempdir().unwrap();
+    let ran = hide_in(
+        root.path(),
+        &["bot", "join", "ABCD-EFGH"],
+        &[("HIDE_PANE_ID", "p1")],
+    );
+    assert_eq!(ran.code, Some(2), "{} {}", ran.stdout, ran.stderr);
+    assert_eq!(ran.stderr, "bot_from_pane\n");
+    let lines: Vec<&str> = ran.stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "{}", ran.stdout);
+    let line: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(line["ok"], false);
+    assert_eq!(line["error"]["code"], "bot_from_pane", "{line}");
 }

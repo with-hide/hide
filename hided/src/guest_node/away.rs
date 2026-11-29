@@ -160,12 +160,17 @@ pub fn ask(node_dir: &Path, pane_id: Option<&str>, command: Option<&Value>) -> O
 
 /// What a caller does about the node's refusal of a letter it was asked to
 /// keep: [`next_action`], or, for a letter the node could not read (one
-/// too large among them), send it again; so every refusal of a letter
-/// prints a message beside its code.
+/// too large among them) and for a reason this service may add later, send
+/// it again; so every refusal of a letter prints a message beside its code.
 pub fn letter_next_action(reason: &str) -> &'static str {
-    next_action(reason).unwrap_or(
-        "This machine could not read the letter, or it was too large to keep; send it again, shorter if it was long",
-    )
+    if let Some(next_action) = next_action(reason) {
+        return next_action;
+    }
+    if reason == "invalid_request" {
+        "This machine could not read the letter, or it was too large to keep; send it again, shorter if it was long"
+    } else {
+        "Send the letter again once the Hide this work belongs to has reconnected"
+    }
 }
 
 /// What a caller does about a reason this service gave.
