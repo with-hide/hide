@@ -15,7 +15,7 @@
 //! document and `hide version --json` its digest, and `contracts/hide-cli.json`
 //! is the committed copy a review sees change.
 
-use hide_core::delivery::{BODY_LIMIT, BUNDLE_LETTERS};
+use hide_core::delivery::BODY_LIMIT;
 use hide_shell::retired;
 use serde_json::{Map, Value, json};
 
