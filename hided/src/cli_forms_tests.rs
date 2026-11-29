@@ -646,6 +646,30 @@ const FORMS: &[(&str, &str)] = &[
         "browser network d1",
         "Ok(BrowserPage(Network { display: \"d1\" }))",
     ),
+    (
+        "browser snapshot d1 --verify 300",
+        "Ok(BrowserPage(Snapshot { display: \"d1\", interactive: false, diff: false, grep: None }))",
+    ),
+    (
+        "browser wait d1 --text Done --verify 300",
+        "Ok(BrowserPage(Wait { display: \"d1\", wait: Text(\"Done\"), timeout: 5s }))",
+    ),
+    (
+        "browser screenshot d1 /tmp/a.png --verify 300",
+        "Ok(BrowserPage(Screenshot { display: \"d1\", path: \"/tmp/a.png\", target: None }))",
+    ),
+    (
+        "browser eval d1 1 --verify 300",
+        "Ok(BrowserPage(Eval { display: \"d1\", expression: \"1\" }))",
+    ),
+    (
+        "browser console d1 --verify 0300",
+        "Ok(BrowserPage(Console { display: \"d1\" }))",
+    ),
+    (
+        "browser network d1 --verify 300",
+        "Ok(BrowserPage(Network { display: \"d1\" }))",
+    ),
 ];
 
 #[test]

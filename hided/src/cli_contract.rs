@@ -668,6 +668,11 @@ const VERIFY: Opt = Opt {
 };
 const NO_VERIFY: Opt = exclusive("--no-verify", &["--verify"]);
 
+/// `--verify 300` on a command that reads a page: its parser took the value
+/// equal to the default and refused every other, so it stays untaught and is
+/// still read (`UNTAUGHT` in the usage test).
+const KEPT_VERIFY: Opt = optional("--verify", OneOf(&["300"]));
+
 const BROWSER_SNAPSHOT: &[Opt] = &[
     switch("--interactive"),
     exclusive("--diff", &["--grep"]),
@@ -675,6 +680,7 @@ const BROWSER_SNAPSHOT: &[Opt] = &[
         conflicts: &["--diff"],
         ..optional("--grep", Word)
     },
+    KEPT_VERIFY,
 ];
 
 const BROWSER_CLICK: &[Opt] = &[
@@ -731,6 +737,7 @@ const BROWSER_WAIT: &[Opt] = &[
         ..switch("--gone")
     },
     optional("--timeout", Unsigned),
+    KEPT_VERIFY,
 ];
 
 /// A `hide browser` command on one display: `--` ends its options, so a
@@ -3148,7 +3155,7 @@ pub const COMMANDS: &[Spec] = &[
             },
         ],
         &[],
-        &[optional("--ref", Ref)],
+        &[optional("--ref", Ref), KEPT_VERIFY],
     ),
     browser_spec(
         &["browser", "eval"],
@@ -3162,10 +3169,10 @@ pub const COMMANDS: &[Spec] = &[
             },
         ],
         &[],
-        &[],
+        &[KEPT_VERIFY],
     ),
-    browser_spec(&["browser", "console"], DISPLAY, &[], &[]),
-    browser_spec(&["browser", "network"], DISPLAY, &[], &[]),
+    browser_spec(&["browser", "console"], DISPLAY, &[], &[KEPT_VERIFY]),
+    browser_spec(&["browser", "network"], DISPLAY, &[], &[KEPT_VERIFY]),
     spec(&["file", "open"], PATH, VIEW_OPEN, &[]),
     spec(&["diff", "open"], PATH, VIEW_OPEN, &[]),
     spec(
@@ -4867,6 +4874,10 @@ mod tests {
             "by design: the asking machine's request id (key) on device accept-ssh, which another Hide sends; a request's number (unsigned) on session read",
         ),
         (
+            "--verify",
+            "unsigned on the commands that act on a page; one_of 300 on those that read one, which took only the default (KEPT_VERIFY)",
+        ),
+        (
             "--status",
             "by design: a mission node's status (working, done, dropped) and a plan step's, which can also go back to planned",
         ),
@@ -5070,6 +5081,13 @@ mod tests {
         "the prompt hook confirms the letters it showed (hide-agent-hooks/src/hook_request.rs)",
     )];
 
+    /// Options of the table the usage leaves out, each with why: a spelling
+    /// a parser took by accident, kept so it still runs, and taught nowhere.
+    const UNTAUGHT: &[(&str, &str)] = &[(
+        "--verify",
+        "browser snapshot, wait, screenshot, eval, console and network took --verify 300, the default, and refused every other value",
+    )];
+
     /// Where the usage and the table disagree, both ways: a command of the
     /// table that `usage_of` (its `--help`) does not show, with every option
     /// the table gives it but `--json`, which a command that always prints
@@ -5119,7 +5137,11 @@ mod tests {
                 continue;
             }
             for option in spec.options {
-                if option.name == "--help" || (option.name == "--json" && option.value.is_none()) {
+                if option.name == "--help"
+                    || (option.name == "--json" && option.value.is_none())
+                    || (UNTAUGHT.iter().any(|(name, _)| *name == option.name)
+                        && matches!(option.value, Some(OneOf(["300"]))))
+                {
                     continue;
                 }
                 if !lines.iter().any(|line| line.options.contains(option.name)) {

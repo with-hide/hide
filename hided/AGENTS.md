@@ -43,6 +43,7 @@ Do not copy those contracts here.
 - `--intent <key>` is the retry key: the same key converges on the first result.
 - The table says each form a parser reads, and grows by the least that says a new one: an option whose value is more than one word gives its count (`several("--xy", Number, 2)`); an option that stands for a positional argument conflicts with it by the argument's name (`hide browser click <display> (@ref | --text <label> | --xy <x> <y>)`); a value that may start with `--` is a `Word`, and free text to the end of the line is `Words` (`hide memory add <text>`); a command whose `--` ends its own options has the rest `Rest::Arguments` (`hide browser type <display> -- --x`).
 - An option a command no longer takes, and that became no other option, is a row of `REMOVED` in `cli_contract.rs` with the refusal that says how to run the command without it (`--beside` on `file open`, `diff open` and `browser open`); the contract does not list it.
+- A spelling a parser took by accident still runs: the table lists it as exactly what was taken and the usage leaves it out, with its reason in the usage test's `UNTAUGHT` (`--verify 300` on `browser`'s commands that read a page, `KEPT_VERIFY`).
 - A new command that answers data takes `--json`; one that always prints JSON takes it too and changes nothing.
   Many existing commands that always print JSON (`inbox`, `letter send`, `task show`, `mission list`) do not take it, and `admit` refuses it there.
 
