@@ -1710,7 +1710,12 @@ pub mod phone {
         #[test]
         fn a_resting_row_that_waits_on_a_background_task_is_not_at_work() {
             let working = |activity: &str, state: Value| {
-                let row = agent("w1:p1", "working", 1, json!({"activity": activity, "state": state}));
+                let row = agent(
+                    "w1:p1",
+                    "working",
+                    1,
+                    json!({"activity": activity, "state": state}),
+                );
                 project(&json!({"navigator": {"agents": [row]}}), "local")
                     .agents()
                     .next()
