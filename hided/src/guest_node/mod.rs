@@ -190,6 +190,50 @@ impl Helper {
     }
 }
 
+/// Where the kit of the node that runs `program` takes its parts from. A
+/// node that runs from its guest's install root keeps that installation's
+/// hook entries on this account, which its core asks for as it asks any
+/// device's kit (D-77 (4)); a copy anywhere else, a development build among
+/// them, installs nothing. On a helper's folder the installation is the
+/// helper's, kept as the helper kept it.
+fn kit_place(helper: Option<&Helper>, install_root: Option<&Path>, program: &Path) -> KitPlace {
+    match (
+        helper,
+        install_root,
+        program.parent().and_then(Path::file_name),
+    ) {
+        // The host's own Hide keeps its installation on this account; this
+        // node keeps the entries of the build it runs, as a guest's does.
+        (Some(helper), _, Some(version)) if helper.placed && helper.panes.is_some() => {
+            match &helper.root {
+                Some(root) => KitPlace::Guest {
+                    root: root.clone(),
+                    version: version.to_string_lossy().into_owned(),
+                },
+                None => KitPlace::Standalone,
+            }
+        }
+        // The helper's installation, kept as the helper kept it, but its
+        // builds are the host's now: the host places them for this guest
+        // and removes them (`Guests::make_room`). So this node's pass
+        // points `current` at its own build and removes no build, where a
+        // device helper's removes every other one, a build the host is
+        // placing for the guest's next node among them.
+        (Some(helper), _, Some(version)) if helper.placed => match &helper.root {
+            Some(root) => KitPlace::Build {
+                root: root.clone(),
+                version: version.to_string_lossy().into_owned(),
+            },
+            None => KitPlace::Standalone,
+        },
+        (None, Some(root), Some(version)) => KitPlace::Guest {
+            root: root.to_path_buf(),
+            version: version.to_string_lossy().into_owned(),
+        },
+        _ => KitPlace::Standalone,
+    }
+}
+
 fn build_name(build: &Path) -> String {
     build
         .file_name()
@@ -290,34 +334,7 @@ pub fn run(dir: &str) -> ! {
     };
 
     let install_root = launch::runs_from_install_root(&dir, &program);
-    // A node that runs from its guest's install root keeps that
-    // installation's hook entries on this account, which its core asks for
-    // as it asks any device's kit (D-77 (4)); a copy anywhere else, a
-    // development build among them, installs nothing. On a helper's folder
-    // the installation is the helper's, kept as the helper kept it.
-    let kit = match (
-        &helper,
-        &install_root,
-        program.parent().and_then(Path::file_name),
-    ) {
-        // The host's own Hide keeps its installation on this account; this
-        // node keeps the entries of the build it runs, as a guest's does.
-        (Some(helper), _, Some(version)) if helper.placed && helper.panes.is_some() => {
-            match &helper.root {
-                Some(root) => KitPlace::Guest {
-                    root: root.clone(),
-                    version: version.to_string_lossy().into_owned(),
-                },
-                None => KitPlace::Standalone,
-            }
-        }
-        (Some(helper), _, _) if helper.placed => KitPlace::Installed,
-        (None, Some(root), Some(version)) => KitPlace::Guest {
-            root: root.clone(),
-            version: version.to_string_lossy().into_owned(),
-        },
-        _ => KitPlace::Standalone,
-    };
+    let kit = kit_place(helper.as_ref(), install_root.as_deref(), &program);
     // The panes this node starts name the installation whose hook entries
     // that kit writes, before its terminals read the name; a node that
     // installs nothing names none. The panes a split left here already
@@ -699,5 +716,67 @@ fn watch_life(life: &Life, terminals: &NodeTerminals, tap: &tap::TapHub) {
             say(&FromNode::Idle(idle));
             told = Some(idle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A node on the device helper's folder keeps the helper's
+    /// installation as a build Hide placed keeps its own (`KitPlace::Build`),
+    /// whose pass points `current` at the node's build and removes no other
+    /// (`hide_host::kit`'s
+    /// `a_core_s_kit_points_current_at_its_build_and_removes_no_other`): the
+    /// host's guests' service owns that root's builds. The helper's own
+    /// place (`KitPlace::Installed`) removes every build but its own, and on
+    /// 2026-11-28 took the build the host was placing for the guest's next
+    /// node. A folder a split left keeps the host's installation, and a
+    /// guest's own root its own.
+    #[test]
+    fn a_node_on_the_helpers_folder_keeps_its_installation_and_removes_no_build() {
+        let root = PathBuf::from("/home/example/.hide/host-helper");
+        let id = "0123456789abcdef";
+        let program = root.join(id).join("hided");
+        let helper = |panes| Helper {
+            home: PathBuf::from("/home/example"),
+            placed: true,
+            root: Some(root.clone()),
+            panes,
+        };
+        assert_eq!(
+            kit_place(Some(&helper(None)), None, &program),
+            KitPlace::Build {
+                root: root.clone(),
+                version: id.to_owned(),
+            }
+        );
+        let split = hide_kit::layout::PanesInstall {
+            id: Some("app".to_owned()),
+            cli: None,
+        };
+        assert_eq!(
+            kit_place(Some(&helper(Some(split))), None, &program),
+            KitPlace::Guest {
+                root: root.clone(),
+                version: id.to_owned(),
+            }
+        );
+        let guest_root = PathBuf::from("/home/example/.hide/state/g/0123456789abcdef/i");
+        assert_eq!(
+            kit_place(
+                None,
+                Some(guest_root.as_path()),
+                &guest_root.join(id).join("hided")
+            ),
+            KitPlace::Guest {
+                root: guest_root.clone(),
+                version: id.to_owned(),
+            }
+        );
+        assert_eq!(
+            kit_place(None, None, &PathBuf::from("/work/hide/target/debug/hided")),
+            KitPlace::Standalone
+        );
     }
 }

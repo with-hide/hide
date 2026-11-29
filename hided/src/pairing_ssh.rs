@@ -129,12 +129,7 @@ pub enum Looked {
 /// Whether `alias` is a name `ssh` reads as a destination and never as an
 /// option.
 pub fn valid_alias(alias: &str) -> bool {
-    !alias.is_empty()
-        && alias.len() <= 255
-        && !alias.starts_with('-')
-        && !alias
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
+    hide_peer::store::valid_alias(alias)
 }
 
 /// The channel a target's account is reached on.
@@ -256,6 +251,27 @@ pub fn raise(
     raised
 }
 
+/// The target's `hide` as the command folder names it: whether its path is
+/// under the account's home (and so relative to it), and that path, in wire
+/// spelling. The one rule [`program`] and [`carry_argv`] read, so the
+/// command that paired is the command that carries.
+fn folder_program(reach: &Reach, system: &str) -> (bool, String) {
+    let folder = reach.command_folder.as_deref().unwrap_or(COMMAND_FOLDER);
+    let (under_home, folder) = match folder.strip_prefix("~/") {
+        Some(under) => (true, under),
+        None => (false, folder),
+    };
+    let name = if system == "windows" {
+        "hide.cmd"
+    } else {
+        "hide"
+    };
+    (
+        under_home,
+        format!("{}/{name}", folder.trim_end_matches('/')),
+    )
+}
+
 /// The words that start the target's `hide` in a run step. A folder under
 /// the account's home is read from that account's own `HOME` on a POSIX
 /// system; a Windows session starts in the profile folder, which a path
@@ -264,21 +280,36 @@ fn program(reach: &Reach, system: &str) -> Vec<String> {
     if let Some(hide) = &reach.hide {
         return hide.clone();
     }
-    let folder = reach.command_folder.as_deref().unwrap_or(COMMAND_FOLDER);
-    let under_home = folder.strip_prefix("~/");
+    let (under_home, path) = folder_program(reach, system);
     if system == "windows" {
-        let folder = under_home.unwrap_or(folder).replace('/', "\\");
-        return vec![format!("{folder}\\hide.cmd")];
+        return vec![path.replace('/', "\\")];
     }
     match under_home {
-        Some(folder) => vec![
+        true => vec![
             "sh".to_owned(),
             "-c".to_owned(),
             "exec \"$HOME/$0\" \"$@\"".to_owned(),
-            format!("{folder}/hide"),
+            path,
         ],
-        None => vec![format!("{folder}/hide")],
+        false => vec![path],
     }
+}
+
+/// The words that start the target's `hide device carry --ssh` in the start
+/// script's place: the `hide` [`program`] runs, made absolute
+/// from the account's `home` (wire spelling), since the script execs it
+/// rather than running it through a shell. Named words that do not start
+/// with an absolute program are read through the command folder instead.
+pub(crate) fn carry_argv(reach: &Reach, home: &str, system: &str) -> Vec<String> {
+    let mut argv = match reach.hide.as_deref() {
+        Some(words @ [hide, ..]) if hide_platform::path::is_wire_absolute(hide) => words.to_vec(),
+        _ => match folder_program(reach, system) {
+            (true, path) => vec![format!("{}/{path}", home.trim_end_matches('/'))],
+            (false, path) => vec![path],
+        },
+    };
+    argv.extend(["device", "carry", "--ssh"].map(str::to_owned));
+    argv
 }
 
 /// How one command on the target ended.
@@ -467,13 +498,87 @@ fn core_of(said: Said) -> Option<CoreThere> {
     }
 }
 
-/// Asks the machine `alias` names whether it can pair over SSH. Blocks for
-/// as long as ssh takes to sign in and the target to answer.
-pub fn look(reach: &Reach, alias: &str) -> Looked {
+/// What a Host the operator chose in Add device said (B7): whether a Hide of
+/// its own runs, the system its account runs, and for one that runs none,
+/// why a switch could start none there, `None` when it could. Add device
+/// and `hide device add` connect it as a server from this, or add it over
+/// SSH (operator decision 2026-11-28).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostLook {
+    pub looked: Looked,
+    /// As `std::env::consts::OS` spells it; none for a login that did not
+    /// sign in.
+    pub system: Option<String>,
+    /// For [`Looked::Absent`] alone: the code of why no Hide is started
+    /// there.
+    pub leaves: Option<&'static str>,
+    /// For [`Looked::Ready`] alone: where the machine stands on the rule
+    /// every switch passes, as a look reads it ([`may_move`]), so a Mac
+    /// that does not log its account in by itself is said before the press
+    /// (operator decision 2026-11-28); none when its `hide` did not say.
+    pub condition: Option<Condition>,
+}
+
+/// Asks the machine `alias` names whether it can pair over SSH and, when it
+/// runs no Hide, whether one can be started there, over one login that asks
+/// nobody and changes nothing there. Blocks for as long as ssh takes to
+/// sign in and the target to answer.
+pub fn look(reach: &Reach, alias: &str) -> HostLook {
     let upstream = Upstream::new(SshTarget::new(&reach.home, alias));
-    let looked = look_on(&Ssh(&upstream), reach);
+    let login = Ssh(&upstream);
+    let looked = host_look(&login, reach, look_on(&login, reach));
     upstream.close();
     looked
+}
+
+/// `looked`, with what the login it was read on says of the machine.
+fn host_look(login: &dyn Login, reach: &Reach, looked: Looked) -> HostLook {
+    if looked == Looked::NotReached {
+        return HostLook {
+            looked,
+            system: None,
+            leaves: None,
+            condition: None,
+        };
+    }
+    let system = login
+        .system()
+        .map_err(|error| not_reached(login, "system", &error))
+        .ok();
+    let leaves = match (&looked, system.as_deref()) {
+        (Looked::Absent, Some(system)) => takes_no_hide(login, system),
+        (Looked::Absent, None) => Some(login.channel().not_reached()),
+        _ => None,
+    };
+    let condition = match looked {
+        Looked::Ready => may_move(login, reach, Asked::Look)
+            .ok()
+            .map(|moved| moved.condition),
+        _ => None,
+    };
+    HostLook {
+        looked,
+        system,
+        leaves,
+        condition,
+    }
+}
+
+/// Why a switch could start no Hide on an account of `system` that runs
+/// none, read before anything is put there: the rule [`switch_on`] and
+/// [`may_move`] pass, as far as it is read without a `hide` there. Windows
+/// is not switched, a Mac takes a Hide only from a Mac, and a Linux with no
+/// systemd has nothing that starts it again. Whether a Linux account may
+/// linger and whether a Mac has someone logged in are read by the switch
+/// itself, through the `hide` its device helper brings.
+fn takes_no_hide(login: &dyn Login, system: &str) -> Option<&'static str> {
+    match system {
+        "windows" => Some("windows"),
+        "macos" => install_refusal(system, std::env::consts::OS, None),
+        "linux" if runs_systemd(login) => None,
+        "linux" => Some("no_systemd"),
+        _ => Some("unknown"),
+    }
 }
 
 /// [`look`], on a login.
@@ -1025,7 +1130,7 @@ fn hand_projects(login: &dyn Login, switch: &Switch<'_>) {
 fn login_addresses(host: &str, own: &[Candidate]) -> Vec<Candidate> {
     let Some(port) = own.iter().find_map(|candidate| match candidate {
         Candidate::Ip(address) => Some(address.port()),
-        Candidate::Relay(_) | Candidate::Wsl(_) => None,
+        Candidate::Relay(_) | Candidate::Wsl(_) | Candidate::Ssh(_) => None,
     }) else {
         return Vec::new();
     };
@@ -1207,6 +1312,199 @@ mod tests {
                 assert_eq!(install_refusal(target, from, Some(false)), None);
             }
         }
+    }
+
+    /// An account with no `hide` at all, as a scripted login: every `hide`
+    /// is a command that is not there, and `/run/systemd/system` is there
+    /// when `systemd` says so.
+    struct Bare {
+        system: Result<&'static str, ()>,
+        systemd: bool,
+    }
+
+    impl Login for Bare {
+        fn channel(&self) -> Channel {
+            Channel::Ssh
+        }
+
+        fn name(&self) -> &str {
+            "bare"
+        }
+
+        fn system(&self) -> Result<String, String> {
+            self.system
+                .map(str::to_owned)
+                .map_err(|()| "lost".to_owned())
+        }
+
+        fn on(&self) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        fn run(&self, argv: &[String], _cap: usize, _within: Duration) -> Result<Ran, String> {
+            let status = match argv.first().map(String::as_str) {
+                Some("test") if self.systemd => 0,
+                Some("test") => 1,
+                _ => 127,
+            };
+            Ok(Ran {
+                status,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        }
+
+        fn first(&self, _own: &[Candidate]) -> Vec<Candidate> {
+            Vec::new()
+        }
+
+        fn install(&self, _packages: &HelperPackages, _root: &str) -> Result<String, NotInstalled> {
+            Err(NotInstalled::Failed("not scripted".to_owned()))
+        }
+    }
+
+    /// Add device connects a Host with no Hide as a server only where the
+    /// switch could start one (operator decision 2026-11-28): Windows, a
+    /// Linux with no systemd and a Mac asked from another system are added
+    /// over SSH with the reason, and a machine with a Hide of its own is
+    /// asked nothing more.
+    #[test]
+    fn a_host_with_no_hide_says_whether_a_switch_could_start_one() {
+        let reach = Reach {
+            home: PathBuf::from("/nonexistent"),
+            command_folder: None,
+            hide: None,
+        };
+        let leaves = |system, systemd| {
+            let login = Bare { system, systemd };
+            let look = host_look(&login, &reach, look_on(&login, &reach));
+            assert_eq!(look.looked, Looked::Absent);
+            look.leaves
+        };
+        assert_eq!(leaves(Ok("linux"), true), None);
+        assert_eq!(leaves(Ok("linux"), false), Some("no_systemd"));
+        assert_eq!(leaves(Ok("windows"), true), Some("windows"));
+        assert_eq!(leaves(Ok("freebsd"), true), Some("unknown"));
+        let mac = install_refusal("macos", std::env::consts::OS, None);
+        assert_eq!(leaves(Ok("macos"), true), mac);
+        assert_eq!(
+            host_look(
+                &Bare {
+                    system: Err(()),
+                    systemd: true
+                },
+                &reach,
+                Looked::Absent
+            ),
+            HostLook {
+                looked: Looked::Absent,
+                system: None,
+                leaves: Some("ssh_not_reached"),
+                condition: None,
+            }
+        );
+        let ready = host_look(
+            &Bare {
+                system: Ok("macos"),
+                systemd: false,
+            },
+            &reach,
+            Looked::Ready,
+        );
+        assert_eq!(
+            ready,
+            HostLook {
+                looked: Looked::Ready,
+                system: Some("macos".to_owned()),
+                leaves: None,
+                condition: None,
+            }
+        );
+    }
+
+    /// An account whose Hide runs, as a scripted login: its look answers,
+    /// and `hide always-on unattended` says `said`.
+    struct Running {
+        said: Value,
+    }
+
+    impl Login for Running {
+        fn channel(&self) -> Channel {
+            Channel::Ssh
+        }
+
+        fn name(&self) -> &str {
+            "running"
+        }
+
+        fn system(&self) -> Result<String, String> {
+            Ok("macos".to_owned())
+        }
+
+        fn on(&self) -> Result<bool, String> {
+            Ok(true)
+        }
+
+        fn run(&self, argv: &[String], _cap: usize, _within: Duration) -> Result<Ran, String> {
+            let words: Vec<&str> = argv
+                .iter()
+                .map(String::as_str)
+                .skip_while(|word| !matches!(*word, "device" | "always-on"))
+                .take(2)
+                .collect();
+            let answer = match words.as_slice() {
+                ["device", "look-ssh"] => {
+                    json!({"ok":true,"value":{"look":{"system":"macos","core":true}}})
+                }
+                ["always-on", "unattended"] => json!({"ok":true,"value":self.said}),
+                other => return Err(format!("not scripted: {other:?}")),
+            };
+            Ok(Ran {
+                status: 0,
+                stdout: line(answer),
+                stderr: Vec::new(),
+            })
+        }
+
+        fn first(&self, _own: &[Candidate]) -> Vec<Candidate> {
+            Vec::new()
+        }
+
+        fn install(&self, _packages: &HelperPackages, _root: &str) -> Result<String, NotInstalled> {
+            Err(NotInstalled::Failed("not scripted".to_owned()))
+        }
+    }
+
+    /// A Mac that runs Hide says before Add device's press whether it logs
+    /// its account in by itself (operator decision 2026-11-28): one that
+    /// does not, FileVault's included, needs a login after a restart.
+    #[test]
+    fn a_mac_running_hide_says_before_the_press_whether_it_logs_in_by_itself() {
+        let reach = Reach {
+            home: PathBuf::from("/nonexistent"),
+            command_folder: None,
+            hide: None,
+        };
+        let condition = |said: Value| {
+            let login = Running { said };
+            let look = host_look(&login, &reach, look_on(&login, &reach));
+            assert_eq!(look.looked, Looked::Ready);
+            look.condition
+        };
+        assert_eq!(
+            condition(json!({"unattended": true, "desktop": true})),
+            Some(Condition::AutoLoginOn)
+        );
+        assert_eq!(
+            condition(json!({"unattended": false, "desktop": true})),
+            Some(Condition::AutoLoginOff { how: true })
+        );
+        assert_eq!(
+            condition(
+                json!({"unattended": false, "desktop": true, "automatic_login_offered": false})
+            ),
+            Some(Condition::AutoLoginOff { how: false })
+        );
     }
 
     /// A target account whose own Hide stopped, as a scripted login: it

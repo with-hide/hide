@@ -537,9 +537,14 @@ impl Core {
             let moving = matches!(restored, Restored::Moving(_));
             let desk = crate::desk::DeskStore::new(hide_kit::layout::desk_store(directory));
             let desk_restored = desk.restore();
-            let desk_commands =
-                crate::desk::DeskCommandsStore::new(hide_kit::layout::desk_commands(directory));
+            let desk_commands = crate::agent_commands::AgentCommandsStore::with_legacy(
+                hide_kit::layout::agent_commands(directory),
+                hide_kit::layout::desk_commands(directory),
+            );
             let desk_commands_restored = desk_commands.restore();
+            let input_queue =
+                crate::input_queue::InputQueueStore::new(hide_kit::layout::input_queue(directory));
+            let input_queue_restored = input_queue.restore();
             let (access, access_restored) =
                 crate::runtime::access::restore(hide_kit::layout::access_store(directory));
             let (automations, automations_restored, zone) = crate::runtime::automations::restore(
@@ -554,7 +559,8 @@ impl Core {
                 guard.save_missions();
             }
             guard.install_desk_store(desk, desk_restored);
-            guard.install_desk_commands(desk_commands, desk_commands_restored);
+            guard.install_agent_commands(desk_commands, desk_commands_restored);
+            guard.install_input_queue(input_queue, input_queue_restored);
             guard.install_access_store(access, access_restored);
             guard.install_automations_store(automations, automations_restored, zone);
             drop(guard);
@@ -728,14 +734,86 @@ impl Core {
         }))
     }
 
+    /// Dispatches an event that is no screen's choice: the daemon's own, a
+    /// tool's, or a client's that moves no part of the operator's look.
+    /// Whatever it moves of the look stays on the screen the look was chosen
+    /// on.
     pub fn dispatch_bytes(&self, bytes: &[u8]) -> bool {
+        self.dispatch_bytes_on(bytes, None)
+    }
+
+    /// Sends one trusted daemon input and completes it separately from the
+    /// display snapshot. `reply` must be nonblocking; no I/O runs under the
+    /// runtime lock. A coalesced snapshot cannot erase this request's answer.
+    pub fn send_thread_input(
+        &self,
+        kind: &str,
+        payload: serde_json::Value,
+        reply: impl Fn(Result<crate::model::ThreadInputState, &'static str>) + Send + Sync + 'static,
+    ) {
+        if !check_owner_thread(self, "thread_input") {
+            reply(Err("unavailable"));
+            return;
+        }
+        let reply: crate::runtime::ThreadInputReply = Arc::new(reply);
+        let mut runtime = lock_recover(&self.runtime);
+        let changed = match kind {
+            "session_thread_input" => {
+                match serde_json::from_value::<crate::runtime::ThreadInputPayload>(payload) {
+                    Ok(payload) => runtime.send_session_thread_input_answered(payload, Some(reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
+            "session_thread_switch" => {
+                match serde_json::from_value::<crate::runtime::ThreadSwitchPayload>(payload) {
+                    Ok(payload) => runtime.switch_session_thread_answered(payload, Some(reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
+            "session_thread_interrupt" => {
+                match serde_json::from_value::<crate::runtime::ThreadInterruptPayload>(payload) {
+                    Ok(payload) => runtime.interrupt_session_thread_answered(payload, Some(reply)),
+                    Err(_) => {
+                        reply(Err("invalid_request"));
+                        false
+                    }
+                }
+            }
+            _ => {
+                reply(Err("invalid_request"));
+                false
+            }
+        };
+        drop(runtime);
+        if changed {
+            notify_change(self);
+        }
+    }
+
+    /// Dispatches a window's or a view's event sent from `screen`, which is
+    /// where whatever it chooses of the operator's look is chosen
+    /// (`docs/status-model.md`, Hide owns the read axis).
+    pub fn dispatch_bytes_from(&self, bytes: &[u8], screen: crate::LookScreen) -> bool {
+        self.dispatch_bytes_on(bytes, Some(screen))
+    }
+
+    fn dispatch_bytes_on(&self, bytes: &[u8], screen: Option<crate::LookScreen>) -> bool {
         if !check_owner_thread(self, "dispatch") {
             notify_change(self);
             return false;
         }
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
-            let changed = runtime.dispatch_json(bytes);
+            let changed = match screen {
+                Some(screen) => runtime.dispatch_json_from(bytes, screen),
+                None => runtime.dispatch_json(bytes),
+            };
             (changed, runtime.take_retired_remote_syncs())
         };
         drop(retired_syncs);
@@ -854,10 +932,22 @@ impl Core {
     /// One change under one short lock; the book is saved by its own thread
     /// and the screens are told when the section moved.
     pub fn automation(&self, call: crate::automations::Call) -> Result<serde_json::Value, String> {
+        self.automation_from(call, None)
+    }
+
+    /// The automation screen's call sent from `screen`, where whatever it
+    /// chooses of the operator's look is chosen (`Runtime::on_screen`); none
+    /// for a tool's or a phone's.
+    pub fn automation_from(
+        &self,
+        call: crate::automations::Call,
+        screen: Option<crate::LookScreen>,
+    ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "automation.call") {
             return Err("automations_unavailable".into());
         }
-        let (answer, changed) = lock_recover(&self.runtime).automation_call(call);
+        let (answer, changed) =
+            lock_recover(&self.runtime).on_screen(screen, |runtime| runtime.automation_call(call));
         if changed {
             notify_change(self);
         }
@@ -937,7 +1027,7 @@ impl Core {
         Ok(answer)
     }
 
-    /// Starts `hide workspace remove`: the delete dialog's removal of a
+    /// Starts `hide checkout remove`: the delete dialog's removal of a
     /// worktree on the caller's machine, admitted under the lock. The id is
     /// the removal record [`Self::worktree_removal_answer`] reads.
     pub fn worktree_remove(
@@ -1250,7 +1340,7 @@ impl Core {
         serde_json::to_value(rows.answer(all)).map_err(|_| "ps_unavailable".into())
     }
 
-    /// Checks a `hide pane`, `hide agent read` or `hide workspace purpose`
+    /// Checks a `hide pane`, `hide agent read` or `hide checkout purpose`
     /// caller and resolves what its command acts on; the command's engine
     /// calls then run on the daemon's blocking task, off this lock.
     pub fn prepare_pane_command(
@@ -1396,6 +1486,81 @@ impl Core {
             return Vec::new();
         }
         lock_recover(&self.runtime).desk_files_in_use()
+    }
+
+    /// The paths of the files the operator's waiting words name (PRD
+    /// desk-queue D-12), which hided's folder for waiting input keeps
+    /// whatever its cap says.
+    pub fn input_files_in_use(&self) -> Vec<String> {
+        if !check_owner_thread(self, "input_files_in_use") {
+            return Vec::new();
+        }
+        lock_recover(&self.runtime).input_queue_files_in_use()
+    }
+
+    /// `pane_id`'s waiting words as every screen draws them, for a phone's
+    /// open detail; none while it holds none.
+    pub fn input_queue(&self, pane_id: &str) -> Option<serde_json::Value> {
+        if !check_owner_thread(self, "input_queue") {
+            return None;
+        }
+        lock_recover(&self.runtime)
+            .input_queue_snapshot(pane_id)
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok())
+    }
+
+    /// Whether the operator's words to `pane_id` wait in its line now rather
+    /// than being typed (PRD desk-queue D-01): its agent works, or words wait
+    /// ahead of them. A phone's reply asks before it types.
+    pub fn input_waits(&self, pane_id: &str) -> bool {
+        if !check_owner_thread(self, "input_waits") {
+            return false;
+        }
+        lock_recover(&self.runtime).input_route(pane_id) == crate::input_queue::Route::Queue
+    }
+
+    /// Holds the operator's words at the end of `pane_id`'s line, with the
+    /// files at `paths` (kept in hided's folder for waiting input, `bytes`
+    /// together) that a device's pane stages under `stage_id` when they go.
+    /// Refused past the line's caps (`queue_full`, `queue_files_full`).
+    pub fn queue_input(
+        &self,
+        pane_id: &str,
+        text: String,
+        paths: Vec<String>,
+        bytes: u64,
+        stage_id: String,
+    ) -> Result<u64, String> {
+        if !check_owner_thread(self, "queue_input") {
+            return Err("core_unavailable".to_owned());
+        }
+        let queued = lock_recover(&self.runtime)
+            .queue_input(pane_id, text, paths, bytes, stage_id)
+            .map_err(str::to_owned);
+        if queued.is_ok() {
+            self.notifier.notify();
+        }
+        queued
+    }
+
+    /// A step of ■ in `pane_id` (PRD desk-queue D-08, D-24), whose keys the
+    /// caller types off the lock: `Start` answers the keys, refused while the
+    /// agent asks or rests, and holds its waiting words; `Ready` looks once
+    /// more, right before the keys go; `Answered` pauses the words when the
+    /// keys may have landed.
+    pub fn interrupt(
+        &self,
+        pane_id: &str,
+        step: crate::InterruptStep,
+    ) -> Result<Vec<String>, String> {
+        if !check_owner_thread(self, "interrupt") {
+            return Err("core_unavailable".to_owned());
+        }
+        let keys = lock_recover(&self.runtime)
+            .interrupt_step(pane_id, step)
+            .map_err(str::to_owned);
+        self.notifier.notify();
+        keys
     }
 
     /// Why a link from `node` would be refused now, if it would.
@@ -1602,17 +1767,18 @@ impl Core {
         lock_recover(&self.runtime).laid_record_pulls(record)
     }
 
-    /// What a hook's Memory read for a pane in `context` is answered from,
-    /// which the daemon then answers off this thread
-    /// (`crate::memory_hook::answer`), or why there is none.
+    /// What a hook's Memory read for `pane`, a pane in `context` as the hook
+    /// names it, is answered from, which the daemon then answers off this
+    /// thread (`crate::memory_hook::answer`), or why there is none.
     pub fn memory_scope(
         &self,
         context: &crate::workspace_control::Context,
+        pane: &str,
     ) -> Result<crate::memory_hook::Scope, &'static str> {
         if !check_owner_thread(self, "memory_scope") {
             return Err("core_unavailable");
         }
-        lock_recover(&self.runtime).memory_scope(context)
+        lock_recover(&self.runtime).memory_scope(context, pane)
     }
 
     /// What a prompt hook in `caller`'s pane on `device` reads the open
@@ -1722,6 +1888,25 @@ impl Core {
     /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
     /// alone. `None` while no agent row shows there. One short read under
     /// the lock.
+    /// Where each session a page of a thread names runs now, as the
+    /// desktop's thread page places them (`ThreadPage::sessions`): a
+    /// letter's addressee, a spawn's new agent and a letter's sender, for
+    /// the phone's conversation. Only the ledger's handle is taken under the
+    /// lock; the names are found in it after the lock is let go.
+    pub fn thread_sessions(
+        &self,
+        updates: &[serde_json::Value],
+        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
+        if !check_owner_thread(self, "thread_sessions") {
+            return std::collections::BTreeMap::new();
+        }
+        let (ledger, node) = lock_recover(&self.runtime).thread_places();
+        ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
+            crate::runtime::page_sessions(updates, parts, &ledger, &node)
+        })
+    }
+
     pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
         if !check_owner_thread(self, "pane_account") {
             return None;

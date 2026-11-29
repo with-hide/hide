@@ -15,7 +15,7 @@
             "access_key_unreadable": "This tool's key file cannot be read; run hide access request --name <name>, which replaces it and asks the operator again",
             "access_limit": "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide access request again",
             "access_name_taken": "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide access request again",
-            "access_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide request send",
+            "access_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send",
             "access_not_connected": "Run hide access request --name <name> first",
             "access_not_own_work": "This bot acts on its own work only: the agents it started, the agents under them and the missions they conduct; start an agent with hide agent spawn and ask it, or ask the operator to give the bot the whole Hide in Settings",
             "access_operator_only": "Only the operator adds or removes a device, in Settings > Devices; ask the operator",
@@ -81,7 +81,7 @@
         },
         "acknowledged": {
             "$schema": "http://json-schema.org/draft-07/schema#",
-            "description": "`hide inbox --ack`: the bundle it took and how many letters were in it.",
+            "description": "`hide inbox ack`: the bundle it took and how many letters were in it.",
             "properties": {
                 "acknowledged": {
                     "format": "uint",
@@ -2278,7 +2278,7 @@
                         },
                         "forced": {
                             "default": false,
-                            "description": "Sent with `hide request send --force` (PRD engine-bundle-1 D-14): its composer was read empty when it was sent, and the doorbell types its bell even while the recipient works, after reading the composer empty once more; a composer that shows text then leaves it an ordinary letter sent with `--now`. An older build drops the field and the letter waits as a `--now` letter.",
+                            "description": "Sent with `hide letter send --force` (PRD engine-bundle-1 D-14): its composer was read empty when it was sent, and the doorbell types its bell even while the recipient works, after reading the composer empty once more; a composer that shows text then leaves it an ordinary letter sent with `--now`. An older build drops the field and the letter waits as a `--now` letter.",
                             "type": "boolean"
                         },
                         "from": {
@@ -2320,7 +2320,7 @@
                         },
                         "immediate": {
                             "default": false,
-                            "description": "Sent with `hide request send --now`: delivered at the recipient's next safe gap while it works, without the mid-turn wait (PRD letters-to-busy-agents D-05). An older build drops the field at its next save, and the letter then waits as any other.",
+                            "description": "Sent with `hide letter send --now`: delivered at the recipient's next safe gap while it works, without the mid-turn wait (PRD letters-to-busy-agents D-05). An older build drops the field at its next save, and the letter then waits as any other.",
                             "type": "boolean"
                         },
                         "input_noticed": {
@@ -2544,7 +2544,7 @@
                     ]
                 },
                 "folded": {
-                    "description": "Per sender, the older letters the bundle folded, oldest first; each opens with `hide request show <id>`.",
+                    "description": "Per sender, the older letters the bundle folded, oldest first; each opens with `hide letter show <id>`.",
                     "items": {
                         "$ref": "#/definitions/Folded"
                     },
@@ -2901,7 +2901,7 @@
                 },
                 "forced": {
                     "default": false,
-                    "description": "Sent with `hide request send --force` (PRD engine-bundle-1 D-14): its composer was read empty when it was sent, and the doorbell types its bell even while the recipient works, after reading the composer empty once more; a composer that shows text then leaves it an ordinary letter sent with `--now`. An older build drops the field and the letter waits as a `--now` letter.",
+                    "description": "Sent with `hide letter send --force` (PRD engine-bundle-1 D-14): its composer was read empty when it was sent, and the doorbell types its bell even while the recipient works, after reading the composer empty once more; a composer that shows text then leaves it an ordinary letter sent with `--now`. An older build drops the field and the letter waits as a `--now` letter.",
                     "type": "boolean"
                 },
                 "from": {
@@ -2943,7 +2943,7 @@
                 },
                 "immediate": {
                     "default": false,
-                    "description": "Sent with `hide request send --now`: delivered at the recipient's next safe gap while it works, without the mid-turn wait (PRD letters-to-busy-agents D-05). An older build drops the field at its next save, and the letter then waits as any other.",
+                    "description": "Sent with `hide letter send --now`: delivered at the recipient's next safe gap while it works, without the mid-turn wait (PRD letters-to-busy-agents D-05). An older build drops the field at its next save, and the letter then waits as any other.",
                     "type": "boolean"
                 },
                 "input_noticed": {
@@ -3581,7 +3581,7 @@
         },
         "purpose_set": {
             "$schema": "http://json-schema.org/draft-07/schema#",
-            "description": "`hide workspace purpose`: the purpose the checkout now shows.",
+            "description": "`hide checkout purpose`: the purpose the checkout now shows.",
             "properties": {
                 "checkout": {
                     "description": "The folder of the checkout that shows it.",
@@ -4587,7 +4587,7 @@
         },
         "worktree_removed": {
             "$schema": "http://json-schema.org/draft-07/schema#",
-            "description": "`hide workspace remove`: the worktree removed, with its workspace and panes closed first.",
+            "description": "`hide checkout remove`: the worktree removed, with its workspace and panes closed first.",
             "properties": {
                 "branch": {
                     "description": "Its local branch, when it had one.",
@@ -4622,7 +4622,7 @@
         "refusals": {
             "outbox_full": "Too many letters wait for the Hide this work belongs to; send again once it has reconnected",
             "outbox_unavailable": "This machine could not keep the letter; send again once the Hide this work belongs to has reconnected",
-            "owner_offline": "The Hide this work belongs to is not connected and reconnects by itself; run the command again then. A letter (hide request send) is kept and delivered once it is back"
+            "owner_offline": "The Hide this work belongs to is not connected and reconnects by itself; run the command again then. A letter (hide letter send) is kept and delivered once it is back"
         }
     },
     "commands": [
@@ -4807,7 +4807,7 @@
             "command": "skill on",
             "options": [
                 {
-                    "name": "--agent",
+                    "name": "--kind",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4827,6 +4827,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--agent",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--kind",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -4855,7 +4864,7 @@
             "command": "skill off",
             "options": [
                 {
-                    "name": "--agent",
+                    "name": "--kind",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4875,6 +4884,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--agent",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--kind",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5108,7 +5126,7 @@
                     }
                 }
             ],
-            "command": "mcp update",
+            "command": "mcp edit",
             "options": [
                 {
                     "conflicts": [
@@ -5203,10 +5221,55 @@
                     }
                 }
             ],
-            "command": "mcp on",
+            "command": "mcp update",
             "options": [
                 {
-                    "name": "--agent",
+                    "conflicts": [
+                        "--env",
+                        "--"
+                    ],
+                    "name": "--url",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--env",
+                        "--"
+                    ],
+                    "name": "--sse",
+                    "required": false,
+                    "requires": [
+                        "--url"
+                    ],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--env",
+                        "--"
+                    ],
+                    "name": "--header",
+                    "repeats_at_most": 64,
+                    "required": false,
+                    "requires": [
+                        "--url"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--url",
+                        "--sse",
+                        "--header"
+                    ],
+                    "name": "--env",
+                    "repeats_at_most": 64,
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5226,6 +5289,66 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                }
+            ],
+            "refusals": [
+                "machine_unknown",
+                "store_not_found",
+                "store_invalid",
+                "store_busy",
+                "store_unavailable",
+                "store_refused",
+                "store_declined",
+                "store_unanswered"
+            ],
+            "repeats_at_most": null,
+            "rest": "a local server's command and its arguments, which --url replaces",
+            "retired_for": "mcp edit"
+        },
+        {
+            "answers": [
+                "store_changed"
+            ],
+            "arguments": [
+                {
+                    "name": "name",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "mcp on",
+            "options": [
+                {
+                    "name": "--kind",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--agent",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--kind",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5254,7 +5377,7 @@
             "command": "mcp off",
             "options": [
                 {
-                    "name": "--agent",
+                    "name": "--kind",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5274,6 +5397,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--agent",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--kind",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -6322,6 +6454,7 @@
                 "sender_not_registered",
                 "codex_capability_unknown",
                 "invalid_brief",
+                "mission_brief_too_long",
                 "invalid_agent_name",
                 "brief_not_submitted",
                 "mission_brief_missing",
@@ -6335,6 +6468,9 @@
                 "beside_other_checkout",
                 "beside_other_machine",
                 "beside_needs_agent_pane",
+                "beside_too_narrow",
+                "beside_unmeasured",
+                "beside_tab_busy",
                 "beside_with_parent",
                 "beside_pane_unavailable",
                 "plan_missing",
@@ -6578,7 +6714,8 @@
             "answers": [
                 "device_added",
                 "device_joined",
-                "device_paired"
+                "device_paired",
+                "device_switched"
             ],
             "arguments": [
                 {
@@ -6597,6 +6734,12 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--ssh",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "name": "--json",
@@ -6630,7 +6773,17 @@
                 "ssh_busy",
                 "device_own",
                 "device_limit",
-                "peer_unavailable"
+                "peer_unavailable",
+                "device_not_added",
+                "added_not_connected",
+                "device_unknown",
+                "switch_running",
+                "switch_not_connected",
+                "switch_not_moved",
+                "switch_cut",
+                "ssh_core_not_started",
+                "ssh_mac_from_mac_only",
+                "ssh_mac_signed_out"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7080,12 +7233,21 @@
             "arguments": [],
             "command": "device carry",
             "hidden": true,
-            "options": [],
+            "options": [
+                {
+                    "name": "--ssh",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "refusals": [
                 "device_from_pane",
                 "hide_unavailable",
                 "request_timeout",
-                "peer_unavailable"
+                "peer_unavailable",
+                "hide_not_running",
+                "ssh_update_there"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7475,6 +7637,9 @@
                 "command_too_long",
                 "pane_unavailable",
                 "pane_open_unconfirmed",
+                "pane_too_narrow",
+                "pane_unmeasured",
+                "pane_tab_busy",
                 "shell_not_ready"
             ],
             "repeats_at_most": null,
@@ -7532,6 +7697,30 @@
                     }
                 }
             ],
+            "command": "checkout purpose",
+            "options": [],
+            "refusals": [
+                "pane_required",
+                "purpose_invalid",
+                "purpose_too_long",
+                "purpose_no_workspace",
+                "purpose_checkout_unlisted"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "purpose_set"
+            ],
+            "arguments": [
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
             "command": "workspace purpose",
             "options": [],
             "refusals": [
@@ -7540,6 +7729,57 @@
                 "purpose_too_long",
                 "purpose_no_workspace",
                 "purpose_checkout_unlisted"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "checkout purpose"
+        },
+        {
+            "answers": [
+                "worktree_removed"
+            ],
+            "arguments": [
+                {
+                    "name": "path",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "checkout remove",
+            "options": [
+                {
+                    "name": "--delete-branch",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--force",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "worktree_remove_unknown",
+                "worktree_remove_blocked",
+                "worktree_remove_needs_force",
+                "worktree_remove_desk_no_force",
+                "worktree_remove_branch_unmerged",
+                "worktree_remove_branch_kept",
+                "worktree_remove_agent_working",
+                "worktree_remove_own_checkout",
+                "worktree_remove_busy",
+                "worktree_remove_unavailable",
+                "worktree_remove_stopped",
+                "worktree_remove_still_running",
+                "worktree_remove_pane_appeared",
+                "worktree_remove_changed",
+                "worktree_remove_close_failed",
+                "worktree_remove_host_failed",
+                "worktree_remove_result_unknown",
+                "worktree_remove_pending"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7590,6 +7830,86 @@
                 "worktree_remove_host_failed",
                 "worktree_remove_result_unknown",
                 "worktree_remove_pending"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "checkout remove"
+        },
+        {
+            "answers": [
+                "letter",
+                "queued"
+            ],
+            "arguments": [
+                {
+                    "name": "target",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "letter send",
+            "options": [
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--kind",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "request",
+                            "block",
+                            "report",
+                            "progress"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--force"
+                    ],
+                    "name": "--now",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--now"
+                    ],
+                    "name": "--force",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "composer_not_empty",
+                "composer_unconfirmed",
+                "force_target_asleep",
+                "machine_not_permitted",
+                "no_parent",
+                "outbox_full",
+                "outbox_unavailable",
+                "participant_registering",
+                "recipient_not_agent",
+                "sender_not_registered"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7671,6 +7991,41 @@
                 "sender_not_registered"
             ],
             "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "letter send"
+        },
+        {
+            "answers": [
+                "letter"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "letter reply",
+            "options": [
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
             "rest": null
         },
         {
@@ -7705,6 +8060,24 @@
                 }
             ],
             "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "letter reply"
+        },
+        {
+            "answers": [
+                "letter"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "letter ack",
+            "options": [],
+            "repeats_at_most": null,
             "rest": null
         },
         {
@@ -7720,6 +8093,24 @@
                 }
             ],
             "command": "request ack",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "letter ack"
+        },
+        {
+            "answers": [
+                "letter"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "letter cancel",
             "options": [],
             "repeats_at_most": null,
             "rest": null
@@ -7739,6 +8130,24 @@
             "command": "request cancel",
             "options": [],
             "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "letter cancel"
+        },
+        {
+            "answers": [
+                "letter"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "letter show",
+            "options": [],
+            "repeats_at_most": null,
             "rest": null
         },
         {
@@ -7756,7 +8165,8 @@
             "command": "request show",
             "options": [],
             "repeats_at_most": null,
-            "rest": null
+            "rest": null,
+            "retired_for": "letter show"
         },
         {
             "answers": [
@@ -7846,10 +8256,28 @@
                     }
                 }
             ],
-            "command": "inbox --ack",
+            "command": "inbox ack",
             "options": [],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [
+                "acknowledged"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "inbox --ack",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "inbox ack"
         },
         {
             "answers": [
@@ -8060,7 +8488,8 @@
                 },
                 {
                     "conflicts": [
-                        "--json"
+                        "--json",
+                        "--inline"
                     ],
                     "name": "--file",
                     "required": false,
@@ -8073,9 +8502,21 @@
                     "conflicts": [
                         "--file"
                     ],
+                    "name": "--inline",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "json"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--file"
+                    ],
                     "name": "--json",
                     "required": false,
                     "requires": [],
+                    "retired_for": "--inline",
                     "value": {
                         "type": "json"
                     }
@@ -8093,6 +8534,8 @@
                 "mission_dependency_line_unknown",
                 "mission_dependency_stack_split",
                 "mission_merge_order_stack",
+                "mission_paths_unordered",
+                "mission_paths_in_other_mission",
                 "mission_criteria_missing",
                 "mission_criteria_too_many",
                 "mission_steps_invalid",
@@ -8572,6 +9015,14 @@
                     "value": {
                         "type": "unsigned"
                     }
+                },
+                {
+                    "name": "--follow-up",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
                 }
             ],
             "refusals": [
@@ -8580,7 +9031,9 @@
                 "mission_criterion_unknown",
                 "mission_ambiguous",
                 "mission_skip_reason_missing",
-                "mission_criteria_protected"
+                "mission_criteria_protected",
+                "mission_skip_follow_up_required",
+                "mission_follow_up_invalid"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -9056,7 +9509,7 @@
                     }
                 },
                 {
-                    "name": "--task",
+                    "name": "--brief",
                     "required": true,
                     "requires": [],
                     "value": {
@@ -9110,7 +9563,7 @@
                     }
                 },
                 {
-                    "name": "--folder",
+                    "name": "--repo",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -9121,7 +9574,7 @@
                     "name": "--worktree",
                     "required": false,
                     "requires": [
-                        "--folder"
+                        "--repo"
                     ],
                     "value": null
                 },
@@ -9130,6 +9583,24 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--task",
+                    "required": true,
+                    "requires": [],
+                    "retired_for": "--brief",
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--folder",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--repo",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -9273,10 +9744,13 @@
             "needs_one_of": [
                 "--name",
                 "--task",
+                "--brief",
                 "--schedule",
                 "--kind",
                 "--folder",
+                "--repo",
                 "--own-folder",
+                "--no-repo",
                 "--worktree",
                 "--no-worktree"
             ],
@@ -9290,7 +9764,7 @@
                     }
                 },
                 {
-                    "name": "--task",
+                    "name": "--brief",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -9345,9 +9819,10 @@
                 },
                 {
                     "conflicts": [
-                        "--own-folder"
+                        "--own-folder",
+                        "--no-repo"
                     ],
-                    "name": "--folder",
+                    "name": "--repo",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -9356,9 +9831,10 @@
                 },
                 {
                     "conflicts": [
-                        "--folder"
+                        "--folder",
+                        "--repo"
                     ],
-                    "name": "--own-folder",
+                    "name": "--no-repo",
                     "required": false,
                     "requires": [],
                     "value": null
@@ -9379,6 +9855,39 @@
                     "name": "--no-worktree",
                     "required": false,
                     "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--task",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--brief",
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--own-folder",
+                        "--no-repo"
+                    ],
+                    "name": "--folder",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--repo",
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--folder",
+                        "--repo"
+                    ],
+                    "name": "--own-folder",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--no-repo",
                     "value": null
                 }
             ],
@@ -9633,7 +10142,8 @@
             "options": [
                 {
                     "conflicts": [
-                        "--json"
+                        "--json",
+                        "--inline"
                     ],
                     "name": "--file",
                     "required": false,
@@ -9646,7 +10156,7 @@
                     "conflicts": [
                         "--file"
                     ],
-                    "name": "--json",
+                    "name": "--inline",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -9665,6 +10175,18 @@
                     "requires": [],
                     "value": {
                         "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--file"
+                    ],
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--inline",
+                    "value": {
+                        "type": "json"
                     }
                 }
             ],
@@ -9685,6 +10207,82 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [
+                "plan"
+            ],
+            "arguments": [],
+            "command": "plan set",
+            "options": [
+                {
+                    "conflicts": [
+                        "--json",
+                        "--inline"
+                    ],
+                    "name": "--file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--file"
+                    ],
+                    "name": "--inline",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "json"
+                    }
+                },
+                {
+                    "name": "--ask",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--reason",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--file"
+                    ],
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--inline",
+                    "value": {
+                        "type": "json"
+                    }
+                }
+            ],
+            "refusals": [
+                "plan_invalid",
+                "plan_order_refused",
+                "plan_too_large",
+                "plan_full",
+                "plan_unavailable",
+                "plan_session_unknown",
+                "plan_evidence_missing",
+                "plan_pr_not_yours",
+                "plan_pr_unconfirmed",
+                "plan_file_outside",
+                "plan_file_missing",
+                "plan_file_unconfirmed",
+                "plan_report_missing"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "task set"
         },
         {
             "answers": [
@@ -9767,6 +10365,84 @@
             "answers": [
                 "plan"
             ],
+            "arguments": [
+                {
+                    "name": "key",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "plan node",
+            "options": [
+                {
+                    "name": "--status",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "done",
+                            "planned",
+                            "working",
+                            "dropped"
+                        ]
+                    }
+                },
+                {
+                    "name": "--line",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--file"
+                    ],
+                    "name": "--pr",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "change_request"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--pr"
+                    ],
+                    "name": "--file",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "refusals": [
+                "plan_missing",
+                "plan_node_unknown",
+                "plan_order_refused",
+                "plan_evidence_missing",
+                "plan_pr_not_yours",
+                "plan_pr_unconfirmed",
+                "plan_file_outside",
+                "plan_file_missing",
+                "plan_file_unconfirmed",
+                "plan_report_missing",
+                "change_request_other_host",
+                "change_request_other_repository",
+                "change_request_project_unknown"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "task node"
+        },
+        {
+            "answers": [
+                "plan"
+            ],
             "arguments": [],
             "command": "task approve",
             "options": [],
@@ -9777,6 +10453,22 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [
+                "plan"
+            ],
+            "arguments": [],
+            "command": "plan approve",
+            "options": [],
+            "refusals": [
+                "plan_missing",
+                "plan_not_yours",
+                "plan_agent_unknown"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "task approve"
         },
         {
             "answers": [
@@ -9797,6 +10489,21 @@
                 "plan"
             ],
             "arguments": [],
+            "command": "plan drop",
+            "options": [],
+            "refusals": [
+                "plan_not_yours",
+                "plan_agent_unknown"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "task drop"
+        },
+        {
+            "answers": [
+                "plan"
+            ],
+            "arguments": [],
             "command": "task show",
             "options": [],
             "refusals": [
@@ -9804,9 +10511,1478 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [
+                "plan"
+            ],
+            "arguments": [],
+            "command": "plan show",
+            "options": [],
+            "refusals": [
+                "plan_agent_unknown"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "task show"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "url-or-path",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "browser open",
+            "options": [
+                {
+                    "name": "--wait",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "browser connect",
+            "options": [
+                {
+                    "name": "--display",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "browser snapshot",
+            "options": [
+                {
+                    "name": "--interactive",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--grep"
+                    ],
+                    "name": "--diff",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--diff"
+                    ],
+                    "name": "--grep",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "word"
+                    }
+                },
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "target",
+                    "required": false,
+                    "value": {
+                        "type": "ref"
+                    }
+                }
+            ],
+            "command": "browser click",
+            "needs_one_of": [
+                "target",
+                "--text",
+                "--xy"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "target",
+                        "--xy",
+                        "--space"
+                    ],
+                    "name": "--text",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "word"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "target",
+                        "--text"
+                    ],
+                    "name": "--xy",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "number"
+                    },
+                    "values": 2
+                },
+                {
+                    "conflicts": [
+                        "target",
+                        "--text"
+                    ],
+                    "name": "--space",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "css",
+                            "image"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "ref",
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "any"
+                    }
+                }
+            ],
+            "command": "browser fill",
+            "options": [
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "filled"
+                    }
+                }
+            ],
+            "command": "browser type",
+            "options": [
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "key",
+                    "value": {
+                        "type": "any"
+                    }
+                }
+            ],
+            "command": "browser press",
+            "options": [
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "target",
+                    "required": false,
+                    "value": {
+                        "type": "ref"
+                    }
+                }
+            ],
+            "command": "browser hover",
+            "needs_one_of": [
+                "target",
+                "--xy"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "target"
+                    ],
+                    "name": "--xy",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "number"
+                    },
+                    "values": 2
+                },
+                {
+                    "conflicts": [
+                        "target"
+                    ],
+                    "name": "--space",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "css",
+                            "image"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "from",
+                    "value": {
+                        "of": [
+                            {
+                                "type": "ref"
+                            },
+                            {
+                                "type": "point"
+                            }
+                        ],
+                        "type": "either"
+                    }
+                },
+                {
+                    "name": "to",
+                    "value": {
+                        "of": [
+                            {
+                                "type": "ref"
+                            },
+                            {
+                                "type": "point"
+                            }
+                        ],
+                        "type": "either"
+                    }
+                }
+            ],
+            "command": "browser drag",
+            "options": [
+                {
+                    "name": "--mode",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "auto",
+                            "pointer",
+                            "html5"
+                        ]
+                    }
+                },
+                {
+                    "name": "--space",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "css",
+                            "image"
+                        ]
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "target",
+                    "value": {
+                        "of": [
+                            {
+                                "type": "one_of",
+                                "values": [
+                                    "up",
+                                    "down"
+                                ]
+                            },
+                            {
+                                "type": "ref"
+                            }
+                        ],
+                        "type": "either"
+                    }
+                }
+            ],
+            "command": "browser scroll",
+            "options": [
+                {
+                    "conflicts": [
+                        "--no-verify"
+                    ],
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--verify"
+                    ],
+                    "name": "--no-verify",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "browser wait",
+            "needs_one_of": [
+                "--text",
+                "--selector"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "--selector",
+                        "--gone"
+                    ],
+                    "name": "--text",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "word"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--text"
+                    ],
+                    "name": "--selector",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "word"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--text"
+                    ],
+                    "name": "--gone",
+                    "required": false,
+                    "requires": [
+                        "--selector"
+                    ],
+                    "value": null
+                },
+                {
+                    "name": "--timeout",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "path",
+                    "value": {
+                        "type": "filled"
+                    }
+                }
+            ],
+            "command": "browser screenshot",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "expression",
+                    "value": {
+                        "type": "filled"
+                    }
+                }
+            ],
+            "command": "browser eval",
+            "options": [
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "browser console",
+            "options": [
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "display",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "browser network",
+            "options": [
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "path",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "file open",
+            "options": [
+                {
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "path",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "diff open",
+            "options": [
+                {
+                    "name": "--repo",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "view list",
+            "options": [
+                {
+                    "name": "--session",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "session"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "view",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "view show",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "view",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "view status",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "view show"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "view",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "view select",
+            "options": [
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "view",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "view close",
+            "options": [
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "view",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "view split",
+            "options": [
+                {
+                    "name": "--area",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--edge",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "left",
+                            "right",
+                            "up",
+                            "down"
+                        ]
+                    }
+                },
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "view",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "view move",
+            "options": [
+                {
+                    "name": "--area",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--index",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--request-id",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "pr",
+                    "value": {
+                        "type": "change_request"
+                    }
+                }
+            ],
+            "command": "links pr",
+            "options": [
+                {
+                    "name": "--all-projects",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "issue",
+                    "value": {
+                        "type": "issue"
+                    }
+                }
+            ],
+            "command": "links issue",
+            "options": [
+                {
+                    "name": "--all-projects",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "branch",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "links branch",
+            "options": [
+                {
+                    "name": "--all-projects",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "session",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "links session",
+            "options": [
+                {
+                    "name": "--all-projects",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "session list",
+            "options": [
+                {
+                    "name": "--since",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "period"
+                    }
+                },
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "session show",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "session record",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "session show"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "session read",
+            "needs_one_of": [
+                "--request",
+                "--from"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "--from"
+                    ],
+                    "name": "--request",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--request"
+                    ],
+                    "name": "--from",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--events",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                }
+            ],
+            "command": "memory show",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "words",
+                    "value": {
+                        "type": "words"
+                    }
+                }
+            ],
+            "command": "memory search",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "words"
+                    }
+                }
+            ],
+            "command": "memory add",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                }
+            ],
+            "command": "memory forget",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                }
+            ],
+            "command": "memory undo",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                },
+                {
+                    "name": "path",
+                    "value": {
+                        "type": "word"
+                    }
+                }
+            ],
+            "command": "memory placed",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                },
+                {
+                    "name": "branch",
+                    "value": {
+                        "type": "word"
+                    }
+                },
+                {
+                    "name": "path",
+                    "value": {
+                        "type": "word"
+                    }
+                }
+            ],
+            "command": "memory building",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                },
+                {
+                    "name": "reason",
+                    "value": {
+                        "type": "words"
+                    }
+                }
+            ],
+            "command": "memory unbuilt",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                },
+                {
+                    "name": "reason",
+                    "value": {
+                        "type": "words"
+                    }
+                }
+            ],
+            "command": "memory outdated",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                },
+                {
+                    "name": "reason",
+                    "value": {
+                        "type": "words"
+                    }
+                }
+            ],
+            "command": "memory skipped",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                },
+                {
+                    "name": "reason",
+                    "value": {
+                        "type": "words"
+                    }
+                }
+            ],
+            "command": "memory stale",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                }
+            ],
+            "command": "memory release",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "card",
+                    "value": {
+                        "type": "card"
+                    }
+                }
+            ],
+            "command": "memory recheck",
+            "options": [],
+            "repeats_at_most": null,
+            "rest": null
         }
     ],
-    "digest": "sha256:b91d796896fde54d487e23389683aaeec71991874f4a71876ca58cda8037095f",
+    "digest": "sha256:67e2c5e14d1422a5233880a40c95ed8662a10dc72ff35283736729941622036b",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -9823,12 +11999,22 @@
             "code": "error.code",
             "ok": "ok"
         },
+        "checkout": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
         "device": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
         },
         "inbox": {
+            "answer": "result",
+            "code": "reason",
+            "ok": "ok"
+        },
+        "letter": {
             "answer": "result",
             "code": "reason",
             "ok": "ok"
@@ -9868,6 +12054,11 @@
             "code": "error.code",
             "ok": "ok"
         },
+        "task": {
+            "answer": "result",
+            "code": "reason",
+            "ok": "ok"
+        },
         "watch": {
             "answer": "result",
             "code": "reason",
@@ -9880,20 +12071,132 @@
         }
     },
     "format": 1,
+    "retired_words": [
+        {
+            "now": [
+                "task"
+            ],
+            "old": [
+                "plan"
+            ]
+        },
+        {
+            "now": [
+                "checkout",
+                "show"
+            ],
+            "old": [
+                "workspace",
+                "info"
+            ]
+        },
+        {
+            "now": [
+                "workspace",
+                "info",
+                "--hook"
+            ],
+            "old": [
+                "workspace",
+                "info",
+                "--hook"
+            ]
+        },
+        {
+            "now": [
+                "checkout",
+                "purpose"
+            ],
+            "old": [
+                "workspace",
+                "purpose"
+            ]
+        },
+        {
+            "now": [
+                "checkout",
+                "remove"
+            ],
+            "old": [
+                "workspace",
+                "remove"
+            ]
+        },
+        {
+            "now": [
+                "inbox",
+                "ack"
+            ],
+            "old": [
+                "inbox",
+                "--ack"
+            ]
+        },
+        {
+            "now": [
+                "session",
+                "show"
+            ],
+            "old": [
+                "session",
+                "record"
+            ]
+        },
+        {
+            "now": [
+                "view",
+                "show"
+            ],
+            "old": [
+                "view",
+                "status"
+            ]
+        },
+        {
+            "now": [
+                "mcp",
+                "edit"
+            ],
+            "old": [
+                "mcp",
+                "update"
+            ]
+        },
+        {
+            "now": [
+                "letter"
+            ],
+            "old": [
+                "request"
+            ]
+        }
+    ],
     "value_types": {
+        "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
         "approval": "not blank, at most 256 bytes, no control characters",
         "body": "not blank, at most 16384 bytes",
+        "card": "a Project Memory card: its number above 0, bare or as m12",
         "change_request": "a change request's number above 0, bare, with its host's label (# or !) or as its address",
         "commit": "7 to 64 hexadecimal digits",
         "deadline": "whole minutes, hours or days from 1h to 30d, such as 2h or 3d",
+        "either": "either of the values listed under of",
+        "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
+        "issue": "an issue's number above 0, bare or as #7",
         "json": "a JSON document of the shape hide mission help or hide task help shows",
         "key": "non-empty, at most 256 bytes, no control characters, does not start with -",
+        "number": "a finite number, which may be negative or written with an exponent, such as -1.5 or 1e3",
         "one_of": "one of the listed values",
         "paste_text": "non-empty, at most 16384 bytes, no control characters but line breaks (LF, CR) and tabs",
+        "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
+        "point": "a point of a browser page as <x>,<y>, two decimal numbers",
         "ratio": "two decimal integers as <passed>/<total>, such as 6/6",
+        "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
         "span": "whole minutes or hours, such as 30m or 2h",
         "text": "non-empty, no control characters, does not start with --",
-        "unsigned": "a decimal integer from 0 to 18446744073709551615"
+        "unsigned": "a decimal integer from 0 to 18446744073709551615",
+        "unsigned32": "a decimal integer from 0 to 4294967295",
+        "word": "one word, taken as written even when it starts with -",
+        "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included"
     }
 }

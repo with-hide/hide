@@ -1,5 +1,5 @@
 import { ArrowUpIcon, ChevronDownIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
-import { useRef, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentWord } from "../../desk";
@@ -27,6 +27,13 @@ import { useFileDropOver } from "./file-drop";
 import { MentionInput, type MentionInputHandle } from "./mention-input";
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
+
+/**
+ * The words' height in both composers, Desk's and a session's: two lines at
+ * rest, growing with the words up to about eight lines, then scrolling
+ * inside, so the files above and the bar under them stay in view.
+ */
+const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
 const BATCH_MIB = MAX_BATCH_BYTES / (1024 * 1024);
 
 function useByteSize(): (bytes: number) => string {
@@ -111,7 +118,7 @@ export function SentAttachments({ files }: { files: readonly SentAttachment[] })
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
  * it is a plain text box.
  */
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -122,8 +129,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   placeholder: string;
   /** The files attached so far; without it the box takes none. */
   tray?: ComposerTray;
-  /** Desk is answering: send becomes stop (B7). A thread never answers here. */
+  /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
+  /** What stop's hint says it stops; Desk's answer when not given. */
+  stopHint?: string;
   /** Drawn as the keyboard's place, as `답하기` leaves it (B29). */
   focused?: boolean;
   /** Send waits: the words have nowhere to go yet, or the last ones are still on their way. */
@@ -141,6 +150,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** The box's keys before it takes them, such as the `@` menu's moves; one it prevents is not sent. */
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
+  /** ↵ with words or files while send waits: nothing is sent and the words stay. */
+  onHeld?: () => void;
   onStop?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
   children?: ReactNode;
@@ -156,6 +167,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || composingKey(event) || (menuOpen && !menuEmpty)) return;
     event.preventDefault();
     if (!blocked) onSend();
+    else if (!empty && held) onHeld?.();
   };
   const over = useFileDropOver();
   // A paste that carries files attaches them; words paste as words.
@@ -164,6 +176,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     event.preventDefault();
     tray.add([...event.clipboardData.files]);
   };
+  // Words scrolled past the box's top fade out there, so the line cut under the files reads as more above.
+  const [above, setAbove] = useState(false);
+  const scrolled = (event: UIEvent<HTMLElement>) => setAbove(event.currentTarget.scrollTop > 0);
+  const text = cn(TEXT_HEIGHT, above && "mask-t-from-75%");
   // A notice in the window's corner stands above the box, never over it.
   const box = useRef<HTMLDivElement>(null);
   useNoticeFloor(box);
@@ -172,19 +188,21 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
           <div
-            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", focused || menuOpen || over ? "border-ring ring-1 ring-ring" : "border-input")}
-            data-desk-composer-frame={over ? "drop" : focused ? "focused" : "rest"}
+            // One quiet border at rest, in focus and with a menu open; only files dragged over it change its color, with no ring.
+            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : "border-input")}
+            data-desk-composer-frame={over ? "drop" : "rest"}
             onPasteCapture={paste}
           >
             {files.length > 0 ? (
-              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs" data-desk-attachments={files.length}>
+              // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
+              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length}>
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
             {draft ? (
-              <MentionInput ref={inputRef} draft={draft} label={label} placeholder={placeholder} autoFocus={focused} className="max-h-(--size-search-sheet-h) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]" onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
+              <MentionInput ref={inputRef} draft={draft} label={label} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className="max-h-(--size-search-sheet-h) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)] py-xxs" autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
             )}
             <div className="flex min-w-0 items-center gap-xs">
               {tray ? (
@@ -194,7 +212,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
               ) : null}
               <span className="flex min-w-0 flex-1 items-center justify-end">{children}</span>
               {answering ? (
-                <Hint label={t("desk.composer.stopHint")}>
+                <Hint label={stopHint ?? t("desk.composer.stopHint")}>
                   <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
                 </Hint>
               ) : (

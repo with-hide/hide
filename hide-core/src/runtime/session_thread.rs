@@ -32,8 +32,8 @@ use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
-    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, opened_view,
-    recorded_syntax, spawned_agent,
+    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, letter_addressee,
+    opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -64,24 +64,74 @@ pub(crate) struct ThreadReference {
 }
 
 impl ThreadReference {
+    /// The same admission used by `of`, without account-specific read data.
+    pub(crate) fn capability(
+        agent: &crate::sidebar::SessionAgentPayload,
+    ) -> crate::model::ThreadCapability {
+        use crate::model::ThreadCapability;
+        let Some(kind) = agent
+            .agent
+            .as_deref()
+            .and_then(hide_session::Agent::from_kind)
+        else {
+            return ThreadCapability::None;
+        };
+        if !hide_session::thread::reads(kind.format()) {
+            return ThreadCapability::None;
+        }
+        if agent.agent_session.as_ref().is_some_and(|session| {
+            !session.value.trim().is_empty()
+                && session.value.len() <= 4096
+                && matches!(session.kind.as_str(), "id" | "path")
+        }) {
+            ThreadCapability::Ready
+        } else {
+            ThreadCapability::Pending
+        }
+    }
+
+    /// Opaque session identity for window-local mode invalidation, including path-based readers.
+    pub(crate) fn identity(agent: &crate::sidebar::SessionAgentPayload) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        if Self::capability(agent) != crate::model::ThreadCapability::Ready {
+            return None;
+        }
+        let session = agent.agent_session.as_ref()?;
+        let mut digest = Sha256::new();
+        digest.update(agent.agent.as_deref()?.as_bytes());
+        digest.update([0]);
+        digest.update(session.kind.as_bytes());
+        digest.update([0]);
+        digest.update(session.value.as_bytes());
+        Some(format!("{:x}", digest.finalize()))
+    }
+
     /// The reference of an agent whose runtime has a thread reader and that
     /// reported its session, read in `account`; `None` otherwise.
     pub(crate) fn of(
         agent: &crate::sidebar::SessionAgentPayload,
         account: hide_agent_adapter::AccountKey,
     ) -> Option<Self> {
+        if Self::capability(agent) != crate::model::ThreadCapability::Ready {
+            return None;
+        }
         let kind = hide_session::Agent::from_kind(agent.agent.as_deref()?)?;
         let session = agent.agent_session.as_ref()?;
-        (hide_session::thread::reads(kind.format())
-            && session.value.len() <= 4096
-            && matches!(session.kind.as_str(), "id" | "path"))
-        .then(|| Self {
+        Some(Self {
             agent: kind,
             account,
             reference_kind: session.kind.clone(),
             reference_value: session.value.clone(),
             cwd: agent.cwd.clone().filter(|cwd| cwd.len() <= 4096),
         })
+    }
+
+    /// Whether `other` names the same session: the same reader and reference,
+    /// whatever folder or account each was read with.
+    fn same_session(&self, other: &Self) -> bool {
+        self.agent == other.agent
+            && self.reference_kind == other.reference_kind
+            && self.reference_value == other.reference_value
     }
 
     /// Whether it holds what [`ThreadReference::of`] admits: a reference
@@ -155,6 +205,13 @@ struct OpenThread {
     reading: bool,
     /// The record moved while a read was out: read again when it returns.
     owed: bool,
+    /// A page of the record arrived and was drawn. Set only by a page,
+    /// never by a wait, a lost node or a record not written yet, it is the
+    /// one fact both rules read: a thread that drew a page keeps it past a
+    /// refusal, and a ready thread that drew none is waiting for the first
+    /// record (`ReadFailure::NotWritten`), read again each second until a
+    /// page or a refusal answers, a refusal then showing as one.
+    drew_page: bool,
     reading_older: bool,
     checking: bool,
     activity: Option<SessionActivity>,
@@ -188,6 +245,7 @@ impl OpenThread {
             starts: Vec::new(),
             reading: false,
             owed: false,
+            drew_page: false,
             reading_older: false,
             checking: false,
             activity: None,
@@ -203,6 +261,8 @@ impl OpenThread {
 #[serde(deny_unknown_fields)]
 pub(super) struct ThreadOpenPayload {
     pub pane_id: String,
+    #[serde(default)]
+    pub pane_conversation: bool,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -216,20 +276,29 @@ pub(super) struct ThreadOlderPayload {
 /// hided's boundary.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ThreadInputPayload {
+pub(crate) struct ThreadInputPayload {
     pub generation: u64,
     pub pane_id: String,
     pub request_id: String,
     pub text: String,
     #[serde(default)]
     pub paths: Vec<String>,
+    /// The bytes the files at `paths` hold together, which hided measured
+    /// as it kept them: a line of waiting words is capped by them.
+    #[serde(default)]
+    pub bytes: u64,
 }
+
+/// One nonblocking completion to the requesting connection, independent of
+/// coalesced display snapshots. The input worker owns it until completion.
+pub(crate) type ThreadInputReply =
+    Arc<dyn Fn(Result<ThreadInputState, &'static str>) + Send + Sync>;
 
 /// A change of model or effort for the session a thread shows (`[switch]`
 /// of its agent's definition): exactly one of `model` and `effort`.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ThreadSwitchPayload {
+pub(crate) struct ThreadSwitchPayload {
     pub generation: u64,
     pub pane_id: String,
     pub request_id: String,
@@ -248,6 +317,12 @@ enum ReadFailure {
     Busy,
     /// The cursor's file was replaced: the thread starts over.
     Stale,
+    /// The session the agent reported has not written its conversation
+    /// yet (`session_file_missing`: no file, or a Claude Code file holding
+    /// no message yet): the agent writes it with its first message, so for
+    /// a pane still running that session this is an empty conversation, and
+    /// for one whose pane is gone a missing record.
+    NotWritten,
     NoRecord,
     Refused,
 }
@@ -261,6 +336,11 @@ impl ReadFailure {
             LinkError::Refused(refusal) => match refusal.code {
                 hide_node_link::ErrorCode::Busy => Self::Busy,
                 _ if refusal.message == "thread_cursor_stale" => Self::Stale,
+                hide_node_link::ErrorCode::NotFound
+                    if refusal.message == "session_file_missing" =>
+                {
+                    Self::NotWritten
+                }
                 hide_node_link::ErrorCode::NotFound | hide_node_link::ErrorCode::Unsupported => {
                     Self::NoRecord
                 }
@@ -277,7 +357,14 @@ enum ReadKind {
 }
 
 impl Runtime {
+    pub(in crate::runtime) fn session_thread_is_open(&self) -> bool {
+        self.session_thread.open.is_some()
+    }
+
     pub(super) fn open_session_thread(&mut self, payload: ThreadOpenPayload) -> bool {
+        if payload.pane_conversation {
+            self.note_feature_used(crate::product_analytics::Feature::PaneConversation);
+        }
         if let Some(open) = &self.session_thread.open
             && open.pane_id == payload.pane_id
         {
@@ -293,6 +380,7 @@ impl Runtime {
             pane_id: Some(payload.pane_id.clone()),
             failure: Some(ThreadFailure::NoRecord),
             connected: true,
+            input: self.last_thread_input(),
             ..SessionThreadSnapshot::default()
         };
         if let Some(observation) = observed {
@@ -314,6 +402,21 @@ impl Runtime {
                     reference,
                 )
             });
+        } else if let Some((device, reference)) = self.sleeping_thread(&payload.pane_id) {
+            // An agent asleep in its pane: the engine no longer lists it, so
+            // no observation holds its session, and the session its sleep
+            // kept is read in its place. Its conversation stays to read while
+            // it sleeps; the pane's terminal is taken from the agent that
+            // wakes on it (`follow_session_thread`).
+            thread.machine = Some(device.clone());
+            thread.state = ThreadState::Loading;
+            thread.failure = None;
+            self.session_thread.open = Some(OpenThread::opened(
+                generation,
+                payload.pane_id.clone(),
+                device,
+                Some(reference),
+            ));
         } else if let Some((device, reference)) = self.desk_named_thread(&payload.pane_id) {
             // A session a Desk chip names whose pane is gone: its kept
             // reference is read once, read-only (feedback 2, frame K). The
@@ -332,15 +435,43 @@ impl Runtime {
             thread.pane = ThreadPane::Gone;
         }
         thread.choice = self.session_choice(&payload.pane_id);
+        thread.queue = self.input_queue_snapshot(&payload.pane_id);
         self.snapshot.session_thread = Some(Arc::new(thread));
         self.snapshot.session_thread_history = Some(Arc::new(SessionThreadHistorySnapshot {
             generation,
             pages: Vec::new(),
         }));
         self.read_session_thread();
+        // A session opened beside Desk is one of 한눈에's.
+        if self.desk_glance_opened(&payload.pane_id) {
+            self.save_desk();
+        }
         // A session that is no job of Desk's gets its card for the thread's head (D-87).
         self.compose_desk_jobs();
+        self.compose_desk_mentions();
         true
+    }
+
+    /// The machine and session of an agent asleep in `pane_id`, from its
+    /// sleep record (PRD agent-sleep: the record is the only holder of the
+    /// conversation id while the agent sleeps), read as its row reads it.
+    fn sleeping_thread(&self, pane_id: &str) -> Option<(String, ThreadReference)> {
+        let record = self.snapshot.ui_state.agent_sleep.records.get(pane_id)?;
+        let session = record.session_id.as_deref()?;
+        let reference = ThreadReference {
+            agent: hide_session::Agent::from_kind(&record.kind)?,
+            account: self.pane_account(
+                pane_id,
+                &record.kind,
+                record.agent_name.as_deref(),
+                Some(session),
+            ),
+            reference_kind: "id".to_owned(),
+            reference_value: session.to_owned(),
+            cwd: record.cwd.clone(),
+        };
+        let device = crate::address::device_of(pane_id).unwrap_or(self.node.as_str());
+        (reference.bounded() && !session.trim().is_empty()).then(|| (device.to_owned(), reference))
     }
 
     pub(super) fn close_session_thread(&mut self) -> bool {
@@ -356,6 +487,7 @@ impl Runtime {
         let generation = self.session_thread.generation;
         self.snapshot.session_thread = Some(Arc::new(SessionThreadSnapshot {
             generation,
+            input: self.last_thread_input(),
             ..SessionThreadSnapshot::default()
         }));
         self.snapshot.session_thread_history = Some(Arc::new(SessionThreadHistorySnapshot {
@@ -412,6 +544,14 @@ impl Runtime {
         device: &str,
         payload: &SessionSnapshotPayload,
     ) -> bool {
+        // The session the pane's sleep keeps, while its agent sleeps.
+        let kept = self
+            .session_thread
+            .open
+            .as_ref()
+            .filter(|open| open.device == device)
+            .and_then(|open| self.sleeping_thread(&open.pane_id))
+            .map(|(_, reference)| reference);
         let Some(open) = self
             .session_thread
             .open
@@ -421,6 +561,19 @@ impl Runtime {
             return false;
         };
         let observed = self.delivery_observations.get(&open.pane_id);
+        // A thread opened while its agent slept took no terminal: the agent
+        // that wakes in the pane on the same session is the one it was
+        // opened for, and its terminal and reference are taken up.
+        if open.raw_pane.is_empty()
+            && open.terminal_id.is_none()
+            && let Some(observation) = observed
+            && let (Some(woken), Some(reference)) = (&observation.thread, &open.reference)
+            && woken.same_session(reference)
+        {
+            open.raw_pane.clone_from(&observation.raw_pane_id);
+            open.terminal_id.clone_from(&observation.terminal_id);
+            open.reference = Some(woken.clone());
+        }
         let same_terminal = observed.is_some_and(|observation| {
             observation.terminal_id == open.terminal_id && observation.raw_pane_id == open.raw_pane
         });
@@ -448,6 +601,15 @@ impl Runtime {
                 ThreadPane::Same
             }
             Some(_) => ThreadPane::Changed,
+            // Asleep on the session the thread reads: still the same pane.
+            None if kept.as_ref().is_some_and(|kept| {
+                open.reference
+                    .as_ref()
+                    .is_some_and(|reference| reference.same_session(kept))
+            }) =>
+            {
+                ThreadPane::Same
+            }
             None if payload
                 .panes
                 .iter()
@@ -513,6 +675,13 @@ impl Runtime {
         let Some(reference) = open.reference.clone() else {
             return changed;
         };
+        // Ready with no page drawn is waiting for the first record: the read
+        // itself is the look, answering with the page, the same wait, or the
+        // refusal the screen says.
+        if !open.drew_page {
+            open.next_check_ms = now_unix_ms + ACTIVITY_EVERY_MS;
+            return self.read_session_thread() || changed;
+        }
         open.checking = true;
         open.next_check_ms = now_unix_ms + ACTIVITY_EVERY_MS;
         let (generation, device) = (open.generation, open.device.clone());
@@ -566,17 +735,21 @@ impl Runtime {
     }
 
     pub(super) fn send_session_thread_input(&mut self, payload: ThreadInputPayload) -> bool {
+        self.send_session_thread_input_answered(payload, None)
+    }
+
+    pub(crate) fn send_session_thread_input_answered(
+        &mut self,
+        payload: ThreadInputPayload,
+        reply: Option<ThreadInputReply>,
+    ) -> bool {
         if !ingress::valid_request_id(&payload.request_id) {
+            if let Some(reply) = reply {
+                reply(Err("invalid_request"));
+            }
             return false;
         }
-        self.type_into_thread(
-            payload.generation,
-            &payload.pane_id,
-            payload.request_id,
-            payload.text,
-            payload.paths,
-            None,
-        )
+        self.type_into_thread(payload, None, reply)
     }
 
     /// Changes the model or the effort of the session the thread shows the
@@ -590,22 +763,43 @@ impl Runtime {
     /// its pane's launch record when one describes the agent (a restart
     /// starts it so), else beside it by session.
     pub(super) fn switch_session_thread(&mut self, payload: ThreadSwitchPayload) -> bool {
+        self.switch_session_thread_answered(payload, None)
+    }
+
+    pub(crate) fn switch_session_thread_answered(
+        &mut self,
+        payload: ThreadSwitchPayload,
+        reply: Option<ThreadInputReply>,
+    ) -> bool {
         use hide_agent_adapter::definition::SwitchTo;
         if !ingress::valid_request_id(&payload.request_id) {
+            if let Some(reply) = reply {
+                reply(Err("invalid_request"));
+            }
             return false;
         }
         let to = match (payload.model.as_deref(), payload.effort.as_deref()) {
             (Some(model), None) => SwitchTo::Model(model),
             (None, Some(effort)) => SwitchTo::Effort(effort),
-            _ => return self.settle_thread_input(&payload.request_id, Err("invalid_request")),
+            _ => {
+                return self.settle_thread_input_answered(
+                    &payload.request_id,
+                    Err("invalid_request"),
+                    reply,
+                );
+            }
         };
         if self.session_thread.open.as_ref().is_none_or(|open| {
             open.generation != payload.generation || open.pane_id != payload.pane_id
         }) {
-            return self.settle_thread_input(&payload.request_id, Err("closed"));
+            return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
         }
         let Some(observation) = self.delivery_observations.get(&payload.pane_id) else {
-            return self.settle_thread_input(&payload.request_id, Err("switch_unsupported"));
+            return self.settle_thread_input_answered(
+                &payload.request_id,
+                Err("switch_unsupported"),
+                reply,
+            );
         };
         // The line ends with Enter, which answers whatever the agent shows: a
         // question on screen (a permission's Enter allows it) or a turn under
@@ -621,7 +815,7 @@ impl Runtime {
             _ => None,
         };
         if let Some(reason) = busy {
-            return self.settle_thread_input(&payload.request_id, Err(reason));
+            return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
         }
         let switch = hide_agent_adapter::definition::find(
             hide_agent_adapter::definition::builtins(),
@@ -629,21 +823,31 @@ impl Runtime {
         )
         .map(|definition| &definition.switch);
         let Some(switch) = switch else {
-            return self.settle_thread_input(&payload.request_id, Err("switch_unsupported"));
+            return self.settle_thread_input_answered(
+                &payload.request_id,
+                Err("switch_unsupported"),
+                reply,
+            );
         };
         let now = self.session_choice(&payload.pane_id);
         let line = match switch.line(to, &now) {
             Ok(line) => line,
-            Err(reason) => return self.settle_thread_input(&payload.request_id, Err(reason)),
+            Err(reason) => {
+                return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
+            }
         };
         let after = switch.after(to, &now);
         self.type_into_thread(
-            payload.generation,
-            &payload.pane_id,
-            payload.request_id,
-            line,
-            Vec::new(),
+            ThreadInputPayload {
+                generation: payload.generation,
+                pane_id: payload.pane_id,
+                request_id: payload.request_id,
+                text: line,
+                paths: Vec::new(),
+                bytes: 0,
+            },
             Some(after),
+            reply,
         )
     }
 
@@ -697,26 +901,16 @@ impl Runtime {
         }
     }
 
-    /// Types `text` (with the files at `paths` before it) into the thread's
-    /// pane through the one operator write, answered on the thread's input
-    /// state by `request_id`; `choice` is what a switch line makes the
-    /// session's model and effort once it is typed.
+    /// Types the payload's text (with the files at its paths before it) into
+    /// the thread's pane through the one operator write, answered on the
+    /// thread's input state by its request id; `choice` is what a switch line
+    /// makes the session's model and effort once it is typed.
     fn type_into_thread(
         &mut self,
-        generation: u64,
-        pane_id: &str,
-        request_id: String,
-        text: String,
-        paths: Vec<String>,
+        payload: ThreadInputPayload,
         choice: Option<hide_agent_adapter::LaunchChoice>,
+        reply: Option<ThreadInputReply>,
     ) -> bool {
-        let payload = ThreadInputPayload {
-            generation,
-            pane_id: pane_id.to_owned(),
-            request_id,
-            text,
-            paths,
-        };
         let Some(open) = self.session_thread.open.as_ref().filter(|open| {
             open.generation == payload.generation && open.pane_id == payload.pane_id
         }) else {
@@ -727,13 +921,38 @@ impl Runtime {
             // The screen keeps its words until an answer names them; a
             // closed thread keeps its section, so there is always one to
             // answer on.
-            return self.settle_thread_input(&payload.request_id, Err("closed"));
+            return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
         };
         let refusal = crate::operator_input::problem(&payload.text, payload.paths.len())
             .or(self.thread_input_target(open.generation).err())
             .or(open.inputting.then_some("in_flight"));
         if let Some(reason) = refusal {
-            return self.settle_thread_input(&payload.request_id, Err(reason));
+            return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
+        }
+        // The operator's words wait for an agent at work, behind words that
+        // wait already (PRD desk-queue D-01); a switch line is refused there
+        // instead (`switch_session_thread`).
+        if choice.is_none()
+            && self.input_route(&payload.pane_id) == crate::input_queue::Route::Queue
+        {
+            let queued = self.queue_input(
+                &payload.pane_id,
+                payload.text,
+                payload.paths,
+                payload.bytes,
+                payload.request_id.clone(),
+            );
+            return match queued {
+                Ok(_) => {
+                    if let Some(reply) = reply {
+                        reply(Ok(ThreadInputState::Queued));
+                    }
+                    self.settle_thread_queued(&payload.request_id)
+                }
+                Err(reason) => {
+                    self.settle_thread_input_answered(&payload.request_id, Err(reason), reply)
+                }
+            };
         }
         let device = open.device.clone();
         let raw_pane = open.raw_pane.clone();
@@ -747,7 +966,7 @@ impl Runtime {
             } else {
                 "device_unreachable"
             };
-            return self.settle_thread_input(&payload.request_id, Err(reason));
+            return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
         };
         let attach = self.input_attach(&device);
         let terminals: Arc<dyn hide_node_link::terminal::TerminalRoutes> =
@@ -786,7 +1005,7 @@ impl Runtime {
                     &core_pane,
                     &raw_pane,
                     if command {
-                        crate::operator_input::Typed::Command(&text)
+                        crate::operator_input::Typed::AtRest(&text)
                     } else {
                         crate::operator_input::Typed::Words(&text)
                     },
@@ -797,12 +1016,16 @@ impl Runtime {
         let Some(context) = self.worker_context.clone() else {
             // Nothing moves between here and the write without a worker.
             let sent = write(&|| Ok(()));
+            if let Some(reply) = reply {
+                reply(sent.map(|()| ThreadInputState::Sent));
+            }
             return self.ingest_thread_input(generation, &request_id, sent, choice.as_ref());
         };
         let spawned = thread::Builder::new()
             .name("hide-thread-input".to_owned())
             .spawn({
                 let request_id = request_id.clone();
+                let reply = reply.clone();
                 move || {
                     let still = || {
                         let runtime = context.runtime.upgrade().ok_or("closed")?;
@@ -810,12 +1033,18 @@ impl Runtime {
                         runtime.thread_input_target(generation)
                     };
                     let sent = write(&still);
+                    if let Some(reply) = reply {
+                        reply(sent.map(|()| ThreadInputState::Sent));
+                    }
                     apply_in(&context, move |runtime| {
                         runtime.ingest_thread_input(generation, &request_id, sent, choice.as_ref())
                     });
                 }
             });
         if spawned.is_err() {
+            if let Some(reply) = reply {
+                reply(Err("unavailable"));
+            }
             return self.ingest_thread_input(generation, &request_id, Err("unavailable"), None);
         }
         true
@@ -871,7 +1100,10 @@ impl Runtime {
             .map(|page| ReadPage::of(page, &earlier, ledger.as_deref(), &node))
             .map_err(|error| {
                 let failure = ReadFailure::of(&error);
-                if matches!(failure, ReadFailure::NoRecord | ReadFailure::Refused) {
+                if matches!(
+                    failure,
+                    ReadFailure::NotWritten | ReadFailure::NoRecord | ReadFailure::Refused
+                ) {
                     crate::diagnostic!(serde_json::json!({
                         "kind": "session_thread.read_refused", "generation": generation,
                         "error": error.to_string(),
@@ -929,6 +1161,13 @@ impl Runtime {
             ReadKind::Older => open.reading_older = false,
         }
         let now = unix_milliseconds();
+        // Whether the thread shows a page it read, which a refusal leaves as
+        // it is, rather than the empty one a session not written yet stands
+        // in.
+        let drawn = open.drew_page;
+        if matches!(kind, ReadKind::Live) && answer.is_ok() {
+            open.drew_page = true;
+        }
         let changed = match (answer, kind) {
             (Ok(page), ReadKind::Older) => self.prepend_thread_page(page),
             (Ok(page), ReadKind::Live) if open.tail_start.is_none() => {
@@ -960,8 +1199,28 @@ impl Runtime {
                         thread.has_older = false;
                     })
             }
+            // The session the pane still runs has not written its record
+            // yet: its conversation is empty until it does, and the thread
+            // reads again each second until a page or a refusal answers
+            // (`tick_session_thread`). The phone's conversation reads the
+            // same answer the same way (`hided/src/mobile/phone.rs`).
+            (Err(ReadFailure::NotWritten), ReadKind::Live)
+                if !drawn
+                    && self
+                        .snapshot
+                        .session_thread
+                        .as_ref()
+                        .is_some_and(|thread| thread.pane == ThreadPane::Same) =>
+            {
+                self.set_session_thread(|thread| {
+                    thread.connected = true;
+                    thread.state = ThreadState::Ready;
+                    thread.failure = None;
+                })
+            }
             (Err(failure), ReadKind::Live) => {
-                let failure = if failure == ReadFailure::NoRecord {
+                let failure = if matches!(failure, ReadFailure::NoRecord | ReadFailure::NotWritten)
+                {
                     ThreadFailure::NoRecord
                 } else {
                     ThreadFailure::Refused
@@ -970,7 +1229,7 @@ impl Runtime {
                 // in the diagnostic log.
                 self.set_session_thread(|thread| {
                     thread.connected = true;
-                    if thread.state != ThreadState::Ready {
+                    if !drawn {
                         thread.state = ThreadState::Failed;
                         thread.failure = Some(failure);
                     }
@@ -1140,7 +1399,12 @@ impl Runtime {
             .as_mut()
             .filter(|open| open.generation == generation)
         else {
-            return false;
+            // The thread closed or another opened while the words were on
+            // their way: the answer still reaches the screen by its request
+            // id, through whichever thread section stands now, so the box
+            // that sent them learns whether they went and is never left
+            // waiting.
+            return self.settle_thread_input(request_id, sent);
         };
         open.inputting = false;
         let pane_id = open.pane_id.clone();
@@ -1186,7 +1450,25 @@ impl Runtime {
         }
     }
 
-    fn settle_thread_input(&mut self, request_id: &str, sent: Result<(), &'static str>) -> bool {
+    /// The last input's answer, carried into the thread section that
+    /// replaces this one, so an answer that landed just before a close or an
+    /// open is not wiped before the screen reads it; the next input replaces
+    /// it. An input still on its way is not carried: it would hold the new
+    /// thread's box, and its answer reaches whichever thread stands when it
+    /// lands.
+    fn last_thread_input(&self) -> Option<ThreadInputSnapshot> {
+        self.snapshot
+            .session_thread
+            .as_ref()
+            .and_then(|thread| thread.input.clone())
+            .filter(|input| input.state != ThreadInputState::Sending)
+    }
+
+    pub(super) fn settle_thread_input(
+        &mut self,
+        request_id: &str,
+        sent: Result<(), &'static str>,
+    ) -> bool {
         self.set_session_thread(|thread| {
             thread.input = Some(ThreadInputSnapshot {
                 request_id: request_id.to_owned(),
@@ -1200,9 +1482,54 @@ impl Runtime {
         })
     }
 
+    pub(super) fn settle_thread_input_answered(
+        &mut self,
+        request_id: &str,
+        sent: Result<(), &'static str>,
+        reply: Option<ThreadInputReply>,
+    ) -> bool {
+        if let Some(reply) = reply {
+            reply(sent.map(|()| ThreadInputState::Sent));
+        }
+        self.settle_thread_input(request_id, sent)
+    }
+
+    /// The words of `request_id` wait in the pane's line: the box lets them
+    /// go as it does sent ones (PRD desk-queue B1).
+    pub(super) fn settle_thread_queued(&mut self, request_id: &str) -> bool {
+        self.set_session_thread(|thread| {
+            thread.input = Some(ThreadInputSnapshot {
+                request_id: request_id.to_owned(),
+                state: ThreadInputState::Queued,
+                reason: None,
+            });
+        })
+    }
+
+    /// The open thread's pane, while one is open on a pane that still runs
+    /// its session.
+    pub(super) fn session_thread_pane(&self) -> Option<&str> {
+        self.session_thread
+            .open
+            .as_ref()
+            .map(|open| open.pane_id.as_str())
+    }
+
+    /// Whether the open thread is `generation`'s, on `pane`: an answer to
+    /// an older open, or to another pane's, types nothing.
+    pub(super) fn session_thread_is(&self, generation: u64, pane: &str) -> bool {
+        self.session_thread
+            .open
+            .as_ref()
+            .is_some_and(|open| open.generation == generation && open.pane_id == pane)
+    }
+
     /// Changes the thread section, as a new value so a payload already
     /// handed out keeps the state it was taken at.
-    fn set_session_thread(&mut self, change: impl FnOnce(&mut SessionThreadSnapshot)) -> bool {
+    pub(super) fn set_session_thread(
+        &mut self,
+        change: impl FnOnce(&mut SessionThreadSnapshot),
+    ) -> bool {
         let Some(held) = self.snapshot.session_thread.as_ref() else {
             return false;
         };
@@ -1282,11 +1609,15 @@ impl ReadPage {
         let sessions = ledger.map_or_else(BTreeMap::new, |ledger| {
             page_sessions(&updates, &parts, ledger, node)
         });
+        let at = page.start.position();
+        let record = page.start.incarnation().to_owned();
         Self {
             start: page.start,
             end: page.end,
             more: page.more,
             snapshot: ThreadPageSnapshot {
+                record,
+                start: at,
                 updates,
                 parts,
                 sessions,
@@ -1299,34 +1630,84 @@ impl ReadPage {
 /// spawn's new agent and a received letter's sender, each as written, found
 /// among the live registrations by id or name the way a letter's target is
 /// (`coordination::resolve_registered`), its pane named as its agent row is
-/// (`AgentRecord::pane_on`).
-fn page_sessions(
+/// (`AgentRecord::pane_on`). A sender read from the doorbell's line is named
+/// as the line showed it (its title, cut to `BELL_NAME_CHARS`), which no
+/// registration may answer to; it is found through the letter that line rang
+/// for (`Letter::bell_line`, its sender `Letter::from`) while the ledger
+/// keeps that letter.
+pub(crate) fn page_sessions(
     updates: &[Value],
     parts: &BTreeMap<String, HideCall>,
     ledger: &Ledger,
     node: &str,
 ) -> BTreeMap<String, ThreadSession> {
     let called = parts.values().filter_map(|part| match part {
-        HideCall::Letter { to, .. } => Some(to.as_str()),
+        HideCall::Letter { to, .. } => to.as_deref(),
         HideCall::Spawn { name, agent_id, .. } => agent_id.as_deref().or(name.as_deref()),
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
-    let senders = updates
-        .iter()
-        .filter_map(|update| update["_meta"]["hide"]["from"].as_str());
-    called
-        .chain(senders)
+    let place = |record: &crate::coordination::AgentRecord| ThreadSession {
+        pane_id: record.pane_on(node),
+        machine: record.machine.clone(),
+    };
+    let mut sessions: BTreeMap<String, ThreadSession> = called
         .filter_map(|name| {
             let record = crate::coordination::registered_record(ledger, name)?;
-            Some((
-                name.to_owned(),
-                ThreadSession {
-                    pane_id: record.pane_on(node),
-                    machine: record.machine.clone(),
-                },
-            ))
+            Some((name.to_owned(), place(record)))
         })
+        .collect();
+    let mut rung: Option<BTreeMap<(&str, Option<&str>), &str>> = None;
+    for hide in updates.iter().map(|update| &update["_meta"]["hide"]) {
+        let Some(name) = hide["from"].as_str() else {
+            continue;
+        };
+        if sessions.contains_key(name) {
+            continue;
+        }
+        let record = crate::coordination::registered_record(ledger, name).or_else(|| {
+            let rung = rung.get_or_insert_with(|| rung_senders(ledger));
+            let from = rung.get(&(name, hide["summary"].as_str()))?;
+            crate::coordination::registered_record(ledger, from)
+        });
+        if let Some(record) = record {
+            sessions.insert(name.to_owned(), place(record));
+        }
+    }
+    sessions
+}
+
+/// Each bell line the ledger's letters were last rung with, by the sender
+/// and first line it showed, to the registration that sent the letter; a
+/// line shown for two senders names neither.
+fn rung_senders(ledger: &Ledger) -> BTreeMap<(&str, Option<&str>), &str> {
+    let mut rung: BTreeMap<(&str, Option<&str>), Option<&str>> = BTreeMap::new();
+    for letter in &ledger.letters {
+        let (Some(line), Some(from)) = (letter.bell_line.as_deref(), letter.from.as_deref()) else {
+            continue;
+        };
+        let Some(bell) = hide_session::bell_line(line) else {
+            continue;
+        };
+        rung.entry((bell.sender, bell.summary))
+            .and_modify(|known| {
+                if *known != Some(from) {
+                    *known = None;
+                }
+            })
+            .or_insert(Some(from));
+    }
+    rung.into_iter()
+        .filter_map(|(shown, from)| Some((shown, from?)))
         .collect()
+}
+
+impl Runtime {
+    /// What places the sessions a thread names (`page_sessions`): the
+    /// delivery ledger's handle and the core's node, so the caller finds the
+    /// names in it after the lock is let go.
+    pub(crate) fn thread_places(&self) -> (Option<Arc<Ledger>>, String) {
+        (self.delivery_state().ok(), self.node.as_str().to_owned())
+    }
 }
 
 fn merged_parts(pages: &[Arc<ThreadPageSnapshot>]) -> BTreeMap<String, HideCall> {
@@ -1338,9 +1719,10 @@ fn merged_parts(pages: &[Arc<ThreadPageSnapshot>]) -> BTreeMap<String, HideCall>
 }
 
 /// The Hide parts a page's shell calls made, by tool call id (B26): a
-/// `hide` command's call, and a spawn's call again once its output names
-/// the agent it made, which may be on a later page than the call.
-fn page_parts(
+/// `hide` command's call, and a spawn's or a reply's call again once its
+/// output names the agent it made or answered, which may be on a later page
+/// than the call.
+pub fn page_parts(
     updates: &[Value],
     earlier: &BTreeMap<String, HideCall>,
 ) -> BTreeMap<String, HideCall> {
@@ -1391,6 +1773,23 @@ fn page_parts(
                         target,
                         view_id: Some(view_id),
                     }),
+                    // A letter's answer says whom it went to: a reply names no
+                    // addressee, and a send may name a pane id or a name the
+                    // session list does not read.
+                    HideCall::Letter {
+                        to,
+                        body,
+                        letter_kind,
+                        reply_to,
+                    } => texts()
+                        .find_map(letter_addressee)
+                        .filter(|addressee| to.as_deref() != Some(addressee))
+                        .map(|addressee| HideCall::Letter {
+                            to: Some(addressee),
+                            body,
+                            letter_kind,
+                            reply_to,
+                        }),
                     _ => None,
                 };
                 if let Some(answered) = answered {
@@ -1594,7 +1993,106 @@ mod tests {
     fn open(runtime: &mut Runtime) {
         runtime.open_session_thread(ThreadOpenPayload {
             pane_id: "w1:p1".to_owned(),
+            pane_conversation: false,
         });
+    }
+
+    /// An agent asleep in its pane is no longer listed by the engine: its
+    /// thread opened then reads the session its sleep kept, stays the same
+    /// pane while it sleeps, and takes the terminal of the agent that wakes
+    /// on that session, which input then reaches.
+    #[test]
+    fn a_thread_opened_while_the_agent_sleeps_reads_the_kept_session_and_follows_the_wake() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        let row: crate::model::SidebarAgentSnapshot = crate::sidebar::project_agents(
+            serde_json::from_value(json!({"agents": [{"id": "worker", "pane_id": "w1:p1",
+                "agent": "claude", "agent_status": "idle", "state_change_seq": 1,
+                "cwd": "/tmp/project", "agent_session": {"kind": "id", "value": SESSION}}]}))
+            .unwrap(),
+        )
+        .agents
+        .remove(0);
+        let mut record =
+            crate::agent_sleep::SleepRecord::ending(&row, Some("/tmp/project".into()), 5).unwrap();
+        record.phase = crate::agent_sleep::SleepPhase::Sleeping;
+        runtime
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .insert("w1:p1".into(), record);
+        let asleep: SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [], "panes": [{"pane_id": "w1:p1", "terminal_id": "t1"}],
+        }))
+        .unwrap();
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &asleep, None, None);
+
+        node.answer(Ok(page(0, 100, false, vec![said("잠들기 전 답")])));
+        open(&mut runtime);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        let shown = thread(&runtime);
+        assert_eq!(
+            (shown.state, shown.failure, shown.pane),
+            (ThreadState::Ready, None, ThreadPane::Same)
+        );
+        runtime.follow_session_thread(crate::node::TEST_NODE, &asleep);
+        assert_eq!(
+            thread(&runtime).pane,
+            ThreadPane::Same,
+            "asleep on its session"
+        );
+
+        // The agent wakes on the same session in the same terminal.
+        node.answer(Ok(page(0, 100, false, vec![said("잠들기 전 답")])));
+        observe(&mut runtime, "idle", 2, "t1", true);
+        assert_eq!(
+            thread(&runtime).pane,
+            ThreadPane::Same,
+            "the woken agent is the one it was opened for"
+        );
+        let open = runtime.session_thread.open.as_ref().unwrap();
+        assert_eq!(
+            (open.raw_pane.as_str(), open.terminal_id.as_deref()),
+            ("w1:p1", Some("t1"))
+        );
+    }
+
+    /// The approved reader set controls row admission, before any file read or web rendering.
+    #[test]
+    fn reader_capability_and_identity_follow_the_reported_session() {
+        use crate::model::ThreadCapability::{None, Pending, Ready};
+        for name in [
+            "claude",
+            "codex",
+            "opencode",
+            "pi",
+            "omp",
+            "grok",
+            "antigravity",
+        ] {
+            let mut agent: crate::sidebar::SessionAgentPayload =
+                serde_json::from_value(json!({"id":"worker", "pane_id":"w1:p1", "agent":name}))
+                    .unwrap();
+            assert_eq!(ThreadReference::capability(&agent), Pending, "{name}");
+            assert!(ThreadReference::identity(&agent).is_none());
+            agent.agent_session =
+                Some(serde_json::from_value(json!({"kind":"id", "value":SESSION})).unwrap());
+            assert_eq!(ThreadReference::capability(&agent), Ready, "{name}");
+            let identity = ThreadReference::identity(&agent).unwrap();
+            agent.agent_session.as_mut().unwrap().value.push('2');
+            assert_ne!(
+                ThreadReference::identity(&agent).as_deref(),
+                Some(identity.as_str())
+            );
+            agent.agent_session.as_mut().unwrap().value.clear();
+            assert_eq!(ThreadReference::capability(&agent), Pending);
+        }
+        let agent = serde_json::from_value(
+            json!({"id":"worker", "pane_id":"w1:p1", "agent":"unsupported"}),
+        )
+        .unwrap();
+        assert_eq!(ThreadReference::capability(&agent), None);
     }
 
     #[test]
@@ -1631,8 +2129,10 @@ mod tests {
         assert_eq!(
             kept.pages[0].parts.get("call-1"),
             Some(&HideCall::Letter {
-                to: "agent-7".to_owned(),
+                to: Some("agent-7".to_owned()),
                 body: Some("hi".to_owned()),
+                letter_kind: None,
+                reply_to: None,
             })
         );
 
@@ -1855,9 +2355,19 @@ mod tests {
         assert_eq!(kept.pages[1].updates[0]["content"]["text"], "긴 출력");
         let shown = thread(&runtime);
         assert!(!shown.has_older, "the first page starts the session");
+        let tail = shown.tail.expect("the live page");
+        assert_eq!(tail.updates[0]["content"]["text"], "끝");
+        // Each page is named by where it begins in the record: the filled page
+        // keeps the start it had while it was the live page.
         assert_eq!(
-            shown.tail.expect("the live page").updates[0]["content"]["text"],
-            "끝"
+            (kept.pages[0].start, kept.pages[1].start, tail.start),
+            (0, 100, 600_000)
+        );
+        // And by the record file it was read from, which a replaced file does
+        // not share.
+        assert_eq!(
+            [&kept.pages[0].record, &kept.pages[1].record, &tail.record],
+            ["file-1"; 3]
         );
     }
 
@@ -1895,12 +2405,175 @@ mod tests {
         // Another pane, never seen: no record, and no pane.
         runtime.open_session_thread(ThreadOpenPayload {
             pane_id: "w9:p9".to_owned(),
+            pane_conversation: false,
         });
         let shown = thread(&runtime);
         assert_eq!(
             (shown.failure, shown.pane),
             (Some(ThreadFailure::NoRecord), ThreadPane::Gone)
         );
+    }
+
+    /// What the node answers for a session the agent reported whose file
+    /// is not there (`hide-host`'s `session_refusal`).
+    fn not_written() -> LinkError {
+        LinkError::Refused(hide_node_link::HostError::new(
+            hide_node_link::ErrorCode::NotFound,
+            "session_file_missing",
+        ))
+    }
+
+    /// Mission-109's walk on main efd23d6fff: a new session opened beside
+    /// Desk before its first message read `기록 파일이 없어요`. Its pane still
+    /// runs the session it reported, which writes its file with its first
+    /// message, so the conversation is empty and nothing failed.
+    #[test]
+    fn a_session_that_has_not_written_its_record_yet_is_an_empty_conversation_read_once_it_writes()
+    {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Err(not_written()));
+        open(&mut runtime);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        let shown = thread(&runtime);
+        assert_eq!(
+            (shown.state, shown.failure, shown.pane, shown.connected),
+            (ThreadState::Ready, None, ThreadPane::Same, true)
+        );
+        assert!(history(&runtime).pages.is_empty() && shown.tail.is_none());
+
+        // A second later the thread reads again, no look first: still no file.
+        let now = 1_000_000;
+        node.answer(Err(not_written()));
+        runtime.tick_session_thread(now);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        assert_eq!(
+            (thread(&runtime).state, thread(&runtime).failure),
+            (ThreadState::Ready, None)
+        );
+
+        // The first message writes the file: the next read shows it.
+        node.answer(Ok(page(0, 100, false, vec![said("안녕")])));
+        runtime.tick_session_thread(now + ACTIVITY_EVERY_MS);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        assert_eq!(
+            history(&runtime).pages[0].updates[0]["content"]["text"],
+            "안녕"
+        );
+        assert_eq!(node.looks_left(), 0, "no look while the record was awaited");
+        // Read and drawn, a later refusal leaves what was read on screen.
+        node.answer(Err(not_written()));
+        observe(&mut runtime, "working", 2, "t1", true);
+        assert_eq!(
+            (thread(&runtime).state, thread(&runtime).failure),
+            (ThreadState::Ready, None)
+        );
+    }
+
+    /// Review round 1 of pull request 3099, F3: waiting for the first
+    /// record is not a thread already read, so a real refusal after it
+    /// shows as one.
+    #[test]
+    fn a_refusal_after_waiting_for_the_first_record_says_why() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Err(not_written()));
+        open(&mut runtime);
+        assert_eq!(thread(&runtime).state, ThreadState::Ready);
+
+        // The file appears, and its reader refuses it (another owner's id).
+        node.answer(Err(LinkError::Refused(hide_node_link::HostError::new(
+            hide_node_link::ErrorCode::Io,
+            "label_session_id_mismatch",
+        ))));
+        runtime.tick_session_thread(1_000_000);
+        assert_eq!(node.asked(), vec![ThreadRead::Newest, ThreadRead::Newest]);
+        let shown = thread(&runtime);
+        assert_eq!(
+            (shown.state, shown.failure, shown.pane),
+            (
+                ThreadState::Failed,
+                Some(ThreadFailure::Refused),
+                ThreadPane::Same
+            )
+        );
+    }
+
+    /// A record that should be there, a gone session's a Desk chip kept,
+    /// missing is still a failure the screen says.
+    #[test]
+    fn a_gone_sessions_kept_record_that_is_missing_reads_as_no_record() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        let mut stored = runtime.desk_stored_for_test().clone();
+        stored.keep_named(vec![crate::desk::NamedSession {
+            pane_id: "w1:p7".into(),
+            session: crate::links::ledger::SessionIdentity {
+                device_id: crate::node::TEST_NODE.into(),
+                agent: "claude".into(),
+                session_id: SESSION.into(),
+            },
+            agent_kind: "claude".into(),
+            thread: Some(
+                serde_json::from_value(json!({
+                    "agent": "claude", "account": "default", "reference_kind": "id",
+                    "reference_value": SESSION, "cwd": "/tmp/project",
+                }))
+                .unwrap(),
+            ),
+        }]);
+        runtime.read_desk_store_for_test(stored);
+        node.answer(Err(not_written()));
+        runtime.open_session_thread(ThreadOpenPayload {
+            pane_id: "w1:p7".to_owned(),
+            pane_conversation: false,
+        });
+        assert_eq!(node.asked(), vec![ThreadRead::Newest]);
+        let shown = thread(&runtime);
+        assert_eq!(
+            (shown.state, shown.failure, shown.pane),
+            (
+                ThreadState::Failed,
+                Some(ThreadFailure::NoRecord),
+                ThreadPane::Gone
+            )
+        );
+    }
+
+    /// Review round 2 of pull request 3099, F3: a busy or lost node while
+    /// the first record is awaited draws no page, so the refusal that
+    /// answers once the node is reached again still shows as one.
+    #[test]
+    fn a_refusal_after_a_busy_or_lost_node_while_awaiting_the_first_record_says_why() {
+        let retry = |runtime: &Runtime| runtime.session_thread.open.as_ref().unwrap().retry_at_ms;
+        for lost in [LinkError::Busy, LinkError::NotConnected("gone".to_owned())] {
+            let node = Arc::new(ScriptedNode::default());
+            let mut runtime = runtime(&node);
+            observe(&mut runtime, "idle", 1, "t1", true);
+            node.answer(Err(not_written()));
+            open(&mut runtime);
+            assert_eq!(thread(&runtime).state, ThreadState::Ready);
+
+            // The next read meets a busy node, or none.
+            node.answer(Err(lost));
+            runtime.tick_session_thread(1_000_000);
+            let due = retry(&runtime).expect("a retry is set");
+
+            // Reached again, the node refuses the record that appeared.
+            node.answer(Err(LinkError::Refused(hide_node_link::HostError::new(
+                hide_node_link::ErrorCode::Io,
+                "label_session_id_mismatch",
+            ))));
+            runtime.tick_session_thread(due);
+            assert_eq!(node.asked().len(), 3);
+            let shown = thread(&runtime);
+            assert_eq!(
+                (shown.state, shown.failure, shown.connected),
+                (ThreadState::Failed, Some(ThreadFailure::Refused), true)
+            );
+        }
     }
 
     /// A device's thread is read by that device's node; one the core cannot
@@ -1919,6 +2592,7 @@ mod tests {
         runtime.observe_delivery_laid("mini", &payload, None, None);
         runtime.open_session_thread(ThreadOpenPayload {
             pane_id: "remote:mini:pane:w1:p1".to_owned(),
+            pane_conversation: false,
         });
         let shown = thread(&runtime);
         assert_eq!(shown.machine.as_deref(), Some("mini"));
@@ -1965,6 +2639,7 @@ mod tests {
             request_id: INPUT.to_owned(),
             text: "이거 봐줘".to_owned(),
             paths: vec![file.clone()],
+            bytes: 0,
         });
         let sent = fake.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -2000,6 +2675,7 @@ mod tests {
             request_id: INPUT.to_owned(),
             text: "계속".to_owned(),
             paths: Vec::new(),
+            bytes: 0,
         });
         assert_eq!(fake.calls_of("prompt_agent").len(), 1);
         assert_eq!(
@@ -2347,6 +3023,7 @@ mod tests {
                 request_id: INPUT.to_owned(),
                 text: "계속".to_owned(),
                 paths: Vec::new(),
+                bytes: 0,
             });
         };
         let refusal = |runtime: &Runtime| {
@@ -2409,6 +3086,7 @@ mod tests {
                 request_id: INPUT.to_owned(),
                 text: "계속".to_owned(),
                 paths: Vec::new(),
+                bytes: 0,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -2435,6 +3113,71 @@ mod tests {
         );
     }
 
+    /// Two windows sending in one burst each get their own answer even if
+    /// no snapshot is read between the refusal and the accepted write.
+    #[test]
+    fn every_input_completes_even_when_display_outcomes_coalesce() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        let terminals = Arc::new(GrantingTerminals::default());
+        terminals
+            .hold
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        runtime.set_terminals(Arc::clone(&terminals) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| {
+            assert_eq!(method, "prompt_agent");
+            crate::engine::fake::reply(())
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("ready")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let shared = crate::runtime::tests::SharedRuntime::new(runtime);
+        let (first_tx, first_rx) = std::sync::mpsc::channel();
+        let (second_tx, second_rx) = std::sync::mpsc::channel();
+        let input = |request: &str| ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: request.to_owned(),
+            text: "reply".to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+        };
+        {
+            let mut runtime = shared.lock().unwrap();
+            runtime.worker_context = Some(RuntimeWorkerContext {
+                runtime: shared.weak(),
+                notifier: crate::handle::ChangeNotifier::noop(),
+            });
+            runtime.send_session_thread_input_answered(
+                input(INPUT),
+                Some(Arc::new(move |answer| {
+                    first_tx.send(answer).unwrap();
+                })),
+            );
+        }
+        crate::runtime::tests::wait_for("the first input's permit", || {
+            terminals.held.lock().unwrap().is_some()
+        });
+        shared.lock().unwrap().send_session_thread_input_answered(
+            input("22222222-2222-4222-8222-222222222222"),
+            Some(Arc::new(move |answer| {
+                second_tx.send(answer).unwrap();
+            })),
+        );
+        assert_eq!(
+            second_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Err("in_flight")
+        );
+        terminals.held.lock().unwrap().take().unwrap()(Ok(()));
+        assert_eq!(
+            first_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Ok(ThreadInputState::Sent)
+        );
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1);
+    }
+
     /// An input that arrives after its thread closed, or after another
     /// pane's opened, types nothing and is answered as closed, so the screen
     /// that sent it gets its words back.
@@ -2458,6 +3201,7 @@ mod tests {
             request_id: INPUT.to_owned(),
             text: "계속".to_owned(),
             paths: Vec::new(),
+            bytes: 0,
         });
         assert!(fake.calls_of("prompt_agent").is_empty());
         assert_eq!(
@@ -2470,6 +3214,139 @@ mod tests {
                 Some("closed".to_owned())
             ))
         );
+    }
+
+    /// Words on their way when their thread closes are answered on the
+    /// closed thread section, by their request id (mission-109 review round
+    /// 3).
+    #[test]
+    fn an_input_answered_after_its_thread_closed_reaches_the_closed_thread() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        let terminals = Arc::new(GrantingTerminals::default());
+        terminals
+            .hold
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        runtime.set_terminals(Arc::clone(&terminals) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| {
+            panic!("nothing reaches the engine, asked {method}");
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let shared = crate::runtime::tests::SharedRuntime::new(runtime);
+        {
+            let mut runtime = shared.lock().unwrap();
+            runtime.worker_context = Some(RuntimeWorkerContext {
+                runtime: shared.weak(),
+                notifier: crate::handle::ChangeNotifier::noop(),
+            });
+            runtime.send_session_thread_input(ThreadInputPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: INPUT.to_owned(),
+                text: "계속".to_owned(),
+                paths: Vec::new(),
+                bytes: 0,
+            });
+        }
+        crate::runtime::tests::wait_for("the input's permit ask", || {
+            terminals.held.lock().unwrap().is_some()
+        });
+        shared.lock().unwrap().close_session_thread();
+        let grant = terminals.held.lock().unwrap().take().unwrap();
+        grant(Ok(()));
+        crate::runtime::tests::wait_for("the input's answer", || {
+            thread(&shared.lock().unwrap())
+                .input
+                .is_some_and(|input| input.state != ThreadInputState::Sending)
+        });
+        let runtime = shared.lock().unwrap();
+        assert_eq!(thread(&runtime).state, ThreadState::Closed);
+        assert_eq!(
+            thread(&runtime)
+                .input
+                .map(|input| (input.request_id, input.state, input.reason)),
+            Some((
+                INPUT.to_owned(),
+                ThreadInputState::Refused,
+                Some("closed".to_owned())
+            ))
+        );
+        assert!(fake.calls_of("prompt_agent").is_empty());
+    }
+
+    /// Words on their way when their thread closes and opens again are
+    /// answered through the thread that stands then, by their request id,
+    /// and the answer stays across the next close and open, so the box that
+    /// sent them is never left waiting (mission-109 review round 3).
+    #[test]
+    fn an_input_answered_after_its_thread_closed_and_opened_again_reaches_the_thread_that_stands() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        let terminals = Arc::new(GrantingTerminals::default());
+        terminals
+            .hold
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        runtime.set_terminals(Arc::clone(&terminals) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| {
+            panic!("nothing reaches the engine, asked {method}");
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let shared = crate::runtime::tests::SharedRuntime::new(runtime);
+        {
+            let mut runtime = shared.lock().unwrap();
+            runtime.worker_context = Some(RuntimeWorkerContext {
+                runtime: shared.weak(),
+                notifier: crate::handle::ChangeNotifier::noop(),
+            });
+            runtime.send_session_thread_input(ThreadInputPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: INPUT.to_owned(),
+                text: "계속".to_owned(),
+                paths: Vec::new(),
+                bytes: 0,
+            });
+        }
+        crate::runtime::tests::wait_for("the input's permit ask", || {
+            terminals.held.lock().unwrap().is_some()
+        });
+        {
+            let mut runtime = shared.lock().unwrap();
+            runtime.close_session_thread();
+            node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+            open(&mut runtime);
+            assert_ne!(thread(&runtime).generation, generation);
+        }
+        let grant = terminals.held.lock().unwrap().take().unwrap();
+        grant(Ok(()));
+        let answered = |runtime: &Runtime| {
+            thread(runtime)
+                .input
+                .map(|input| (input.request_id, input.state, input.reason))
+        };
+        let refused = Some((
+            INPUT.to_owned(),
+            ThreadInputState::Refused,
+            Some("closed".to_owned()),
+        ));
+        crate::runtime::tests::wait_for("the input's answer", || {
+            answered(&shared.lock().unwrap()) == refused
+        });
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        let mut runtime = shared.lock().unwrap();
+        runtime.close_session_thread();
+        assert_eq!(answered(&runtime), refused);
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        assert_eq!(answered(&runtime), refused);
     }
 
     /// A device thread's words go to that device's engine, addressed by the
@@ -2518,6 +3395,7 @@ mod tests {
         let pane = "remote:mini:pane:w1:p1";
         runtime.open_session_thread(ThreadOpenPayload {
             pane_id: pane.to_owned(),
+            pane_conversation: false,
         });
         let generation = thread(&runtime).generation;
         runtime.send_session_thread_input(ThreadInputPayload {
@@ -2526,6 +3404,7 @@ mod tests {
             request_id: INPUT.to_owned(),
             text: "계속해".to_owned(),
             paths: Vec::new(),
+            bytes: 0,
         });
         let sent = device.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -2625,6 +3504,77 @@ mod tests {
         );
     }
 
+    /// A doorbell's line names its sender by the title it showed, cut to the
+    /// line's length, which no registration answers to: the sender is the
+    /// one the letter that line rang for was sent by, and a line two
+    /// senders' letters were rung with names neither.
+    #[test]
+    fn a_received_letter_whose_bell_cut_the_senders_title_is_placed_by_the_letter_it_rang_for() {
+        let record = |id: &str, name: &str, pane: &str| -> crate::coordination::AgentRecord {
+            serde_json::from_value(json!({
+                "id": id, "name": name, "machine": "mac", "host_scope": "scope",
+                "native_machine": "mac", "session": format!("{id}-session"), "instance": pane,
+                "terminal_id": null, "pane": pane, "parent": null, "project": null,
+                "actor": {"pane_id": pane, "name": name, "kind": "codex", "device_id": "mac",
+                    "session": format!("{id}-session")},
+                "ended": false
+            }))
+            .unwrap()
+        };
+        let letter = |id: u64, from: &str, line: &str| -> crate::delivery::ledger::Letter {
+            let actor = json!({"pane_id": "w1:p1", "name": "lead", "kind": "claude",
+                "device_id": "mac", "session": "s"});
+            let mut letter: crate::delivery::ledger::Letter = serde_json::from_value(json!({
+                "id": format!("letter-{id}"), "intent": format!("intent-{id}"),
+                "sender": actor, "recipient": actor, "kind": "reply", "body": "b",
+                "state": "delivered", "waiting_answer": false, "reply_to": null,
+                "created_at_unix_ms": id, "finished_at_unix_ms": null,
+                "bell_errors": 0, "bell_sent": true
+            }))
+            .unwrap();
+            letter.from = Some(from.into());
+            letter.bell_line = Some(line.into());
+            letter
+        };
+        let cut = "Reply to letters via hide lette…";
+        let ledger = Ledger {
+            agents: vec![
+                record("agent-5", "m115-rows-review", "w1:p5"),
+                record("agent-6", "other", "w1:p6"),
+            ],
+            letters: vec![
+                letter(1, "agent-5", &format!("🦉 {cut} 답장: 고쳤어요")),
+                letter(
+                    2,
+                    "agent-5",
+                    &format!("🦉 {cut} 답장: 고쳤어요 · hide inbox"),
+                ),
+                letter(3, "agent-5", &format!("🦉 {cut} 보고: 같은 줄")),
+                letter(4, "agent-6", &format!("🦉 {cut} 보고: 같은 줄")),
+            ],
+            ..Default::default()
+        };
+        let received = |summary: &str| {
+            json!({"sessionUpdate": "user_message_chunk",
+                "content": {"type": "text", "text": "🦉"},
+                "_meta": {"hide": {"origin": "letter", "from": cut, "kind": "reply", "summary": summary}}})
+        };
+        let place = ThreadSession {
+            pane_id: "w1:p5".into(),
+            machine: "mac".into(),
+        };
+        let updates = [received("고쳤어요")];
+        assert_eq!(
+            page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
+            BTreeMap::from([(cut.to_owned(), place)])
+        );
+        let updates = [received("같은 줄")];
+        assert_eq!(
+            page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
+            BTreeMap::new()
+        );
+    }
+
     /// A command is read in the shell the session's machine marked on it:
     /// PowerShell's `&` calls the bundled `hide` and `\` separates names,
     /// where a POSIX shell's `&` backgrounds and `\` escapes; an unmarked
@@ -2702,6 +3652,59 @@ mod tests {
         );
     }
 
+    /// A letter's part takes its addressee from the answer its call printed
+    /// (a real one, from a Codex CLI session's record; a send prints the same
+    /// letter): a reply, which names only the letter it answers, and a send
+    /// to a pane id, which the session list does not read. A refused letter
+    /// keeps what its command named.
+    #[test]
+    fn a_letters_part_takes_its_addressee_from_the_answer_it_printed() {
+        let call = |id: &str, title: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title});
+        let answer = |id: &str, text: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+        };
+        let letter = |to: Option<&str>, kind: &str, reply_to: Option<&str>| HideCall::Letter {
+            to: to.map(str::to_owned),
+            body: Some("notes.md 첫 줄은 정확해요.".to_owned()),
+            letter_kind: Some(kind.to_owned()),
+            reply_to: reply_to.map(str::to_owned),
+        };
+        let printed = include_str!("../../tests/fixtures/letter-reply-answer.txt");
+        let refused = "{\"ok\":false,\"reason\":\"letter_not_found\"}";
+        let reply = "hide letter reply letter-7 --intent m:a --body 'notes.md 첫 줄은 정확해요.'";
+        let send = "hide letter send h2:p3 --kind request --intent m:b --body 'notes.md 첫 줄은 정확해요.'";
+        let parts = page_parts(
+            &[
+                call("a", reply),
+                answer("a", printed),
+                call("b", reply),
+                answer("b", refused),
+                call("c", send),
+                answer("c", printed),
+                call("d", send),
+                answer("d", refused),
+            ],
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            parts.get("a"),
+            Some(&letter(Some("agent-1"), "reply", Some("letter-7")))
+        );
+        assert_eq!(
+            parts.get("b"),
+            Some(&letter(None, "reply", Some("letter-7")))
+        );
+        assert_eq!(
+            parts.get("c"),
+            Some(&letter(Some("agent-1"), "request", None))
+        );
+        assert_eq!(
+            parts.get("d"),
+            Some(&letter(Some("h2:p3"), "request", None))
+        );
+    }
+
     /// A View part is found by the id its call's answer named, which may come
     /// on a later page than the call; a refused open keeps the words alone.
     #[test]
@@ -2747,5 +3750,478 @@ mod tests {
             first.get("b"),
             Some(&view("github.com/with-hide/hide/pull/2529/files", None))
         );
+    }
+
+    const SECOND: &str = "5a2d3c4b-6e7f-4a81-9bac-1d2e3f4a5b6c";
+
+    fn send_words(runtime: &mut Runtime, generation: u64, request: &str, text: &str) {
+        runtime.send_session_thread_input(ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: request.to_owned(),
+            text: text.to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+        });
+    }
+
+    fn waiting(runtime: &Runtime) -> Vec<String> {
+        thread(runtime)
+            .queue
+            .map(|queue| queue.lines.into_iter().map(|line| line.text).collect())
+            .unwrap_or_default()
+    }
+
+    /// The engine reports the agent at `status` under `seq`, the session read
+    /// settled and nothing waiting for the operator; the open thread reads
+    /// what it wrote.
+    fn moved(runtime: &mut Runtime, node: &ScriptedNode, status: &str, seq: u64) {
+        node.answer(Ok(page(100, 100 + seq, false, vec![said("…")])));
+        observe(runtime, status, seq, "t1", true);
+        crate::runtime::delivery::tests::read_nothing_waits(
+            runtime.delivery_observations.get_mut("w1:p1").unwrap(),
+        );
+    }
+
+    fn queued_runtime(
+        node: &Arc<ScriptedNode>,
+    ) -> (Runtime, Arc<crate::engine::fake::FakeEngine<'static>>, u64) {
+        let mut runtime = runtime(node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| {
+            assert!(
+                matches!(method, "prompt_agent" | "interrupt_agent"),
+                "{method}"
+            );
+            crate::engine::fake::reply(())
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "working", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        send_words(&mut runtime, generation, INPUT, "테스트도 돌려 줘");
+        send_words(&mut runtime, generation, SECOND, "끝나면 PR 열어 줘");
+        (runtime, fake, generation)
+    }
+
+    /// A queued send and a stop each answer their requester, even when the
+    /// display only retains the last outcome (pane conversation CR-06 and
+    /// desk-queue B1, B10, B12).
+    #[test]
+    fn queued_input_and_interrupt_complete_independently_of_the_display() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, generation) = queued_runtime(&node);
+        let (send_tx, send_rx) = std::sync::mpsc::channel();
+        runtime.send_session_thread_input_answered(
+            ThreadInputPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: INPUT.to_owned(),
+                text: "one more line".to_owned(),
+                paths: Vec::new(),
+                bytes: 0,
+            },
+            Some(Arc::new(move |answer| send_tx.send(answer).unwrap())),
+        );
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        runtime.interrupt_session_thread_answered(
+            crate::runtime::ThreadInterruptPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: SECOND.to_owned(),
+            },
+            Some(Arc::new(move |answer| stop_tx.send(answer).unwrap())),
+        );
+        assert_eq!(thread(&runtime).input.unwrap().request_id, SECOND);
+        assert_eq!(send_rx.try_recv().unwrap(), Ok(ThreadInputState::Queued));
+        assert_eq!(stop_rx.try_recv().unwrap(), Ok(ThreadInputState::Sent));
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        assert_eq!(fake.calls_of("interrupt_agent").len(), 1);
+
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        runtime.interrupt_session_thread_answered(
+            crate::runtime::ThreadInterruptPayload {
+                generation: generation + 1,
+                pane_id: "w1:p1".to_owned(),
+                request_id: INPUT.to_owned(),
+            },
+            Some(Arc::new(move |answer| closed_tx.send(answer).unwrap())),
+        );
+        assert_eq!(closed_rx.try_recv().unwrap(), Err("closed"));
+        assert_eq!(fake.calls_of("interrupt_agent").len(), 1);
+    }
+
+    /// PRD desk-queue B1-B3, B29: words sent while the agent works are typed
+    /// into nothing, wait in the pane's line in order, and go one at a time
+    /// as the agent rests, as a letter's bell is typed; a letter's bell
+    /// waits behind them.
+    #[test]
+    fn words_sent_while_the_agent_works_wait_and_go_one_at_a_time_at_its_rests() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, _) = queued_runtime(&node);
+        assert!(
+            fake.calls_of("prompt_agent").is_empty(),
+            "nothing is typed into a working agent"
+        );
+        assert_eq!(
+            thread(&runtime).input.map(|input| input.state),
+            Some(ThreadInputState::Queued),
+            "the box lets the words go as it does sent ones"
+        );
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘", "끝나면 PR 열어 줘"]);
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Waiting)
+        );
+        assert!(runtime.input_queue_waits("w1:p1"), "a letter's bell waits");
+
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        let sent = fake.calls_of("prompt_agent");
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["text"], "테스트도 돌려 줘");
+        assert_eq!(
+            sent[0]["by"], "Letter",
+            "typed only at rest, as a letter is"
+        );
+        assert_eq!(waiting(&runtime), ["끝나면 PR 열어 줘"]);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(
+            fake.calls_of("prompt_agent").len(),
+            1,
+            "the next waits for the turn the first starts"
+        );
+        assert!(
+            !thread(&runtime).queue.unwrap().stalled,
+            "a line whose turn is coming offers no ▶"
+        );
+
+        moved(&mut runtime, &node, "working", 3);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1, "never into a turn");
+        moved(&mut runtime, &node, "idle", 4);
+        runtime.send_queued_lines(unix_milliseconds());
+        let sent = fake.calls_of("prompt_agent");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["text"], "끝나면 PR 열어 줘");
+        assert!(
+            thread(&runtime).queue.is_none(),
+            "the last line gone, the group goes"
+        );
+        assert!(!runtime.input_queue_waits("w1:p1"));
+    }
+
+    /// PRD desk-queue B10, B14-B16: ■ types the agent's interrupt keys and
+    /// pauses the line, which then goes only by a line's 보내기 (that line
+    /// alone) or 이어 보내기.
+    #[test]
+    fn a_stop_pauses_the_line_until_a_line_is_sent_or_it_resumes() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, generation) = queued_runtime(&node);
+        runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Interrupt(
+            crate::runtime::input_queue::ThreadInterruptPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: INPUT.to_owned(),
+            },
+        ));
+        let keys = fake.calls_of("interrupt_agent");
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        assert_eq!(keys[0]["keys"], json!(["esc"]));
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Paused)
+        );
+
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert!(
+            fake.calls_of("prompt_agent").is_empty(),
+            "a paused line does not go at the rest"
+        );
+        assert!(
+            !runtime.input_queue_waits("w1:p1"),
+            "nor holds a letter back"
+        );
+
+        let second = thread(&runtime).queue.unwrap().lines[1].id;
+        runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Send(
+            serde_json::from_value(json!({"pane_id": "w1:p1", "id": second})).unwrap(),
+        ));
+        let sent = fake.calls_of("prompt_agent");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["text"], "끝나면 PR 열어 줘");
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘"]);
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Paused),
+            "the rest stays paused"
+        );
+
+        moved(&mut runtime, &node, "working", 3);
+        moved(&mut runtime, &node, "idle", 4);
+        runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Resume(
+            serde_json::from_value(json!({"pane_id": "w1:p1"})).unwrap(),
+        ));
+        runtime.send_queued_lines(unix_milliseconds());
+        let sent = fake.calls_of("prompt_agent");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["text"], "테스트도 돌려 줘");
+    }
+
+    /// PRD desk-queue B12, B19, D-23: an agent that asks takes the
+    /// operator's words as its answer at once, and ■ types nothing into it.
+    #[test]
+    fn an_asking_agent_takes_words_now_and_a_stop_types_nothing() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|_, _| crate::engine::fake::reply(()));
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "blocked", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("허용할까요?")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Interrupt(
+            crate::runtime::input_queue::ThreadInterruptPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: SECOND.to_owned(),
+            },
+        ));
+        assert!(fake.calls_of("interrupt_agent").is_empty());
+        assert_eq!(
+            thread(&runtime).input.and_then(|input| input.reason),
+            Some("agent_asking".to_owned())
+        );
+        node.answer(Ok(page(100, 200, false, vec![said("네")])));
+        send_words(&mut runtime, generation, INPUT, "응 허용해");
+        let sent = fake.calls_of("prompt_agent");
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["by"], "Operator");
+        assert!(thread(&runtime).queue.is_none());
+    }
+
+    /// One line waiting behind a working Claude, typed by `respond`'s
+    /// engine, with the runtime's lines kept in `file` when given.
+    fn one_waiting(
+        node: &Arc<ScriptedNode>,
+        file: Option<std::path::PathBuf>,
+        respond: impl FnMut(&'static str, &serde_json::Value) -> crate::engine::fake::Reply
+        + Send
+        + 'static,
+    ) -> (Runtime, Arc<crate::engine::fake::FakeEngine<'static>>, u64) {
+        let mut runtime = runtime(node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        if let Some(file) = file {
+            runtime.install_input_queue(
+                crate::input_queue::InputQueueStore::new(file),
+                crate::input_queue::Queues::default(),
+            );
+        }
+        let fake = crate::engine::fake::FakeEngine::start(respond);
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "working", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        send_words(&mut runtime, generation, INPUT, "테스트도 돌려 줘");
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘"]);
+        (runtime, fake, generation)
+    }
+
+    /// PRD desk-queue D-14, B22: an agent that moved before the words went
+    /// leaves them first in line, waiting, not paused, for the next rest.
+    #[test]
+    fn a_line_the_engine_refuses_stays_first_and_waits() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, _) = one_waiting(&node, None, |method, _| match method {
+            "prompt_agent" => crate::engine::fake::refused("agent_not_ready", "not ready"),
+            _ => crate::engine::fake::reply(()),
+        });
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1, "it was tried");
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘"]);
+        let queue = thread(&runtime).queue.unwrap();
+        assert_eq!(queue.state, crate::model::InputQueueState::Waiting);
+        assert_eq!(queue.lines[0].failure, None);
+    }
+
+    /// PRD desk-queue D-08, B13: a turn the agent's record reports
+    /// interrupted in its terminal pauses the line, and nothing goes at the
+    /// rest it leaves.
+    #[test]
+    fn a_turn_interrupted_in_the_terminal_pauses_the_line() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, _) =
+            one_waiting(&node, None, |_, _| crate::engine::fake::reply(()));
+        moved(&mut runtime, &node, "idle", 2);
+        runtime
+            .delivery_observations
+            .get_mut("w1:p1")
+            .unwrap()
+            .projected
+            .as_mut()
+            .unwrap()
+            .turn
+            .interrupted = true;
+        runtime.send_queued_lines(unix_milliseconds());
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Paused)
+        );
+    }
+
+    /// PRD desk-queue B12, D-24: an agent that turned to a permission
+    /// between the press of ■ and its keys takes none: the engine refuses
+    /// where it types them, the box says the agent asks, and the line is
+    /// neither paused nor held.
+    #[test]
+    fn a_stop_the_engine_finds_asking_types_nothing_and_pauses_nothing() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, generation) = one_waiting(&node, None, |method, _| match method {
+            "interrupt_agent" => crate::engine::fake::refused("agent_blocked", "blocked"),
+            _ => crate::engine::fake::reply(()),
+        });
+        runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Interrupt(
+            crate::runtime::input_queue::ThreadInterruptPayload {
+                generation,
+                pane_id: "w1:p1".to_owned(),
+                request_id: SECOND.to_owned(),
+            },
+        ));
+        assert_eq!(fake.calls_of("interrupt_agent").len(), 1);
+        assert_eq!(
+            thread(&runtime).input.and_then(|input| input.reason),
+            Some("agent_asking".to_owned())
+        );
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Waiting)
+        );
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(
+            fake.calls_of("prompt_agent").len(),
+            1,
+            "the line goes at the next rest as before"
+        );
+    }
+
+    /// PRD desk-queue D-13: the operator's waiting words hold a letter's
+    /// bell at the rest they go at, and never a bell the doorbell lets into
+    /// a turn (five minutes, `--now`).
+    #[test]
+    fn waiting_words_hold_a_bell_at_rest_and_never_one_rung_into_a_turn() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, _, _) = one_waiting(&node, None, |_, _| crate::engine::fake::reply(()));
+        let working = runtime.delivery_observations["w1:p1"].clone();
+        assert!(!runtime.input_queue_holds_bell(&working));
+        moved(&mut runtime, &node, "idle", 2);
+        let resting = runtime.delivery_observations["w1:p1"].clone();
+        assert!(runtime.input_queue_holds_bell(&resting));
+    }
+
+    /// The Conductor's call for R8 (PRD desk-queue D-02): a line that moved
+    /// nothing, found at rest two passes after it landed, offers ▶, and the
+    /// next waits for it.
+    #[test]
+    fn a_line_that_opens_no_turn_offers_resume_and_the_next_waits_for_it() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, fake, _) = queued_runtime(&node);
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1);
+        for _ in 0..2 {
+            moved(&mut runtime, &node, "idle", 2);
+            runtime.send_queued_lines(unix_milliseconds());
+        }
+        assert!(thread(&runtime).queue.unwrap().stalled, "▶ 이어 보내기");
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1, "the next waits");
+        runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Resume(
+            serde_json::from_value(json!({"pane_id": "w1:p1"})).unwrap(),
+        ));
+        runtime.send_queued_lines(unix_milliseconds());
+        let sent = fake.calls_of("prompt_agent");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["text"], "끝나면 PR 열어 줘");
+    }
+
+    /// PRD desk-queue D-14, B21, B23: the file says a line is on its way
+    /// before it is typed, so hided stopping after the engine took it and
+    /// before its answer brings it back paused as uncertain, never typed
+    /// again on its own; a save that fails types nothing.
+    #[test]
+    fn a_line_on_its_way_when_hided_stops_comes_back_uncertain_and_untyped() {
+        let node = Arc::new(ScriptedNode::default());
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("input-queue.json");
+        let (mut runtime, _, _) = one_waiting(&node, Some(file.clone()), |_, _| {
+            crate::engine::fake::reply(())
+        });
+        moved(&mut runtime, &node, "idle", 2);
+        runtime
+            .input_queue
+            .queues
+            .take("w1:p1", None, Some(2))
+            .unwrap();
+        runtime
+            .save_input_queue_written()
+            .unwrap()
+            .wait(std::time::Duration::from_secs(10))
+            .unwrap();
+        drop(runtime);
+
+        let restored = crate::input_queue::InputQueueStore::new(file.clone()).restore();
+        let (mut again, fake, _) = one_waiting(&node, None, |_, _| crate::engine::fake::reply(()));
+        again.install_input_queue(crate::input_queue::InputQueueStore::new(file), restored);
+        moved(&mut again, &node, "idle", 2);
+        again.send_queued_lines(unix_milliseconds());
+        assert!(
+            fake.calls_of("prompt_agent").is_empty(),
+            "never typed again"
+        );
+        let queue = again.input_queue_snapshot("w1:p1").unwrap();
+        assert_eq!(queue.state, crate::model::InputQueueState::Paused);
+        assert_eq!(
+            queue.lines[0].failure,
+            Some(crate::input_queue::Failure::Uncertain)
+        );
+
+        // A file that cannot be written: the line is not typed.
+        let blocked = root.path().join("blocked");
+        std::fs::write(&blocked, b"").unwrap();
+        let (mut runtime, fake, _) =
+            one_waiting(&node, Some(blocked.join("input-queue.json")), |_, _| {
+                crate::engine::fake::reply(())
+            });
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘"]);
+    }
+
+    /// PRD desk-queue B27: a closed pane's line goes with it, and its files
+    /// are no longer held.
+    #[test]
+    fn a_closed_panes_line_and_files_go_with_it() {
+        let node = Arc::new(ScriptedNode::default());
+        let (mut runtime, _, generation) =
+            one_waiting(&node, None, |_, _| crate::engine::fake::reply(()));
+        runtime.send_session_thread_input(ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: SECOND.to_owned(),
+            text: "이 파일도 봐 줘".to_owned(),
+            paths: vec!["/held/notes.md".to_owned()],
+            bytes: 10,
+        });
+        assert_eq!(runtime.input_queue_files_in_use(), ["/held/notes.md"]);
+        runtime.input_queue_follow_panes(&|pane| pane != "w1:p1");
+        assert!(runtime.input_queue_files_in_use().is_empty());
+        assert!(runtime.input_queue_snapshot("w1:p1").is_none());
     }
 }

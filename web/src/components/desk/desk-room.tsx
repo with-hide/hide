@@ -1,4 +1,4 @@
-import { PlusIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, FilesIcon, PanelRightIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -16,25 +16,25 @@ import { FileDropZone } from "./file-drop";
 const EDGE_STEP = 32;
 
 /**
- * The chat column's head: Desk's own mark and name, `＋ 새 대화` (B10; Doop ①) and
- * at its right end `나가기 ✕` (feedback 1 D2), which goes back to the tab in
- * front before Desk (`leaveTo`), as `leaveChord` does.
+ * The chat column's head: Desk's own mark and name, and 한눈에's unfold while it is folded, the `▯|` 한눈에 folds with. Leaving Desk is the
+ * sidebar's Desk row and the recent-tab chord; a new conversation has no entry on screen until one is decided
+ * (operator decision 2026-11-27).
  */
-export function DeskChatHead({ onNewConversation, onLeave, leaveTo = null, leaveChord = null }: { onNewConversation: () => void; onLeave: () => void; leaveTo?: string | null; leaveChord?: string | null }) {
+export function DeskChatHead({ onGlance = null }: { /** 한눈에 is folded with no session beside Desk: this unfolds it. */ onGlance?: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
-  const hint = [t("desk.leave.hint"), leaveTo ? t("desk.leave.to", { place: leaveTo }) : null].filter(Boolean).join(" · ");
   return (
     <>
       <span className="flex flex-1 items-center gap-xs font-semibold text-foreground"><DeskMark />{t("desk.name")}</span>
-      <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-new-conversation="true" onClick={onNewConversation}><PlusIcon />{t("desk.newConversation")}</Button>
-      <Hint label={hint} shortcut={leaveChord ?? undefined}>
-        <Button variant="ghost" size="sm" aria-label={`${t("desk.leave")} · ${hint}`} className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-leave="true" onClick={onLeave}>{t("desk.leave")}<XIcon /></Button>
-      </Hint>
+      {onGlance ? (
+        <Hint label={t("desk.glance.unfold")}>
+          <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.unfold")} data-desk-glance-unfold="true" onClick={onGlance}><PanelRightIcon /></Button>
+        </Hint>
+      ) : null}
     </>
   );
 }
 
-/** Desk's chat column: its head (the name and `＋ 새 대화`), the conversation, and the composer at the foot, all one place to drop files into the composer. `scrollRef` is the conversation's scroller. */
+/** Desk's chat column: its head, the conversation, and the composer at the foot, all one place to drop files into the composer. `scrollRef` is the conversation's scroller. */
 export function DeskChatColumn({ head, children, composer, tray = null, dragging = false, scrollRef }: { head: ReactNode; children: ReactNode; composer: ReactNode; /** The box's files: a file dropped anywhere on the column attaches there (Doop L). */ tray?: ComposerTray | null; /** A drag of files in progress, for review. */ dragging?: boolean; scrollRef?: Ref<HTMLDivElement> }) {
   return (
     <FileDropZone tray={tray} dragging={dragging} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-chat-drop="true">
@@ -152,21 +152,27 @@ function useRoomWidth() {
 /**
  * Desk's room (PRD desk-2-ui D-01, D-05, D-06, D-12, B1, B2, B17, B22-B24;
  * PRD desk-own-desk D-05, B16): Desk's chat in the middle, the session open
- * beside it docked at the right (the chat narrows by its width, keeping its
+ * beside it, or 한눈에 while none is, docked at the right (the chat narrows by its width, keeping its
  * own floor, under which the session floats over it), and Desk's own desk
  * floating at the session's left edge, or at the window's right edge with no
  * session, with its left corners rounded and its shadow; while it shows, the
  * chat and the sidebar dim and a press there hides it. The two edges drag
  * the desk's and the session's widths.
  */
-export function DeskRoom({ chat, session = null, panel = null, expanded = false, widths, onDim, onWidth }: {
+export function DeskRoom({ chat, session = null, glance = false, panel = null, expanded = false, widths, opener = null, openerChord = null, onOpener, onDim, onWidth }: {
   chat: ReactNode;
+  /** What stands at the right: the session beside Desk, or 한눈에 while none is open (`glance`), at the session's width. */
   session?: ReactNode;
+  glance?: boolean;
   panel?: ReactNode;
   /** The desk covers Desk's chat whole (`⤢`, PRD desk-own-desk B40). */
   expanded?: boolean;
   /** The widths the core keeps; null until the operator drags one. */
   widths: { view_width: number | null; session_width: number | null };
+  /** Desk's desk is folded and holds this many tabs: `‹ 뷰 n` stands where it opens (`deskOpener`). */
+  opener?: number | null;
+  openerChord?: string | null;
+  onOpener?: () => void;
   onDim: () => void;
   onWidth: (panel: "view_width" | "session_width", width: number) => void;
 }) {
@@ -179,13 +185,13 @@ export function DeskRoom({ chat, session = null, panel = null, expanded = false,
   // render of the room places the desk's pages again, at most once a frame,
   // and the host is sent nothing when a page's rectangle did not move.
   useLayoutEffect(() => noteShellLayer());
-  const state = panel !== null ? "panel" : session !== null ? "session" : "closed";
+  const state = panel !== null ? "panel" : session !== null ? (glance ? "glance" : "session") : "closed";
   return (
     <div ref={room} className="relative flex min-h-0 min-w-0 flex-1" data-desk-room={state}>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-chat-column="true">{chat}</main>
       {session !== null ? (
         <aside
-          aria-label={t("desk.room.session")}
+          aria-label={glance ? t("desk.glance.title") : t("desk.room.session")}
           className={cn("z-20 flex min-h-0 flex-col border-l border-border bg-background", placed.sessionFloats ? "absolute inset-y-0 right-0 shadow-overlay" : "relative shrink-0")}
           style={{ width: placed.session }}
           data-desk-session-panel={placed.sessionFloats ? "over" : "docked"}
@@ -197,9 +203,10 @@ export function DeskRoom({ chat, session = null, panel = null, expanded = false,
         <>
           {/* The dim covers Desk's chat and the sidebar; the session panel stands above it, bright and usable (B17). */}
           <div aria-hidden="true" className="fixed inset-0 z-10 bg-scrim" data-desk-dim="true" onPointerDown={(event) => { event.preventDefault(); onDim(); }} />
+          {/* Flush with the room's top and foot, so its tab strip lines up with Desk's head and the session's `‹ 한눈에` line. */}
           <section
             aria-label={t("desk.room.tabs")}
-            className="absolute inset-y-xs z-20 flex min-h-0 min-w-0 overflow-hidden rounded-l-lg border border-r-0 border-border bg-background shadow-overlay"
+            className="absolute inset-y-0 z-20 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
             style={placed.panelCovers || expanded ? { left: 0, right: placed.session } : { right: placed.session, width: placed.view }}
             data-desk-tab-panel={session !== null ? "beside_session" : "window_edge"}
             data-desk-expanded={expanded ? "true" : undefined}
@@ -208,6 +215,19 @@ export function DeskRoom({ chat, session = null, panel = null, expanded = false,
           </section>
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
+      ) : null}
+      {opener !== null && panel === null ? (
+        // On the right side's left edge, where Desk's desk opens: the window's right edge with that side folded.
+        <div className="pointer-events-none absolute inset-y-0 z-30 flex items-center" style={{ right: placed.session }} data-desk-opener={opener}>
+          <Hint label={t("desk.glance.openerHint")} shortcut={openerChord ?? undefined} side="left">
+            <Button variant="outline" size="sm" className="pointer-events-auto h-auto gap-xxs rounded-r-none border-r-0 bg-popover px-xxs py-sm text-caption font-normal text-subtle-foreground shadow-raised [text-orientation:upright] [writing-mode:vertical-rl]" aria-label={t("desk.glance.opener", { count: opener })} data-desk-opener-button="true" onClick={onOpener}>
+              <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+              <FilesIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+              {/* Each word stands on its own line of the upright column, so a space takes no line of its own. */}
+              {t("desk.glance.opener", { count: opener }).split(" ").map((word, at) => <span key={at}>{word}</span>)}
+            </Button>
+          </Hint>
+        </div>
       ) : null}
       {session !== null ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
       {guide !== null ? (

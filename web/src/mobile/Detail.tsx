@@ -21,20 +21,26 @@ import { wakeFailureReason, wakingLine } from "../sleep";
 import type { AgentSleep } from "../snapshot";
 import { AgentLead, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
 import { DetailChildrenChip } from "./ListRows";
-import { ActivityLine, Composer, PageHead, StatusStrip } from "./layout";
+import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openPrPage, sendChoice, sendKey, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendReply, setTab, wakeAgent } from "./connection";
+import { PhoneQueueGroup } from "./QueueGroup";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
-import { MessageItem } from "./messages";
+import { PhoneConversationRow, phoneLines } from "./messages";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
+import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
-import { shownFiles, type NamedFile } from "./sentReplies";
-import { removeFile, retryFile, type SentFile } from "./uploads";
+import { shownFiles } from "./sentReplies";
+import { removeFile, retryFile } from "./uploads";
 import {
   MAX_MESSAGES,
+  agentWorking,
   askIdentity,
+  listedAgents,
+  messageCount,
   QUICK_KEYS,
   boxDrawingRow,
   inputFailure,
@@ -183,6 +189,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         about={viewing ? { name: viewing.row.name, kind: viewing.row.kind } : null}
         keys={!showsConversation && tab !== "looks"}
         ask={showsConversation ? (detail?.ask ?? null) : null}
+        working={agent ? agentWorking(agent) : false}
         onComposing={setComposing}
       />
     </main>
@@ -283,7 +290,7 @@ const STRIP_TONE: Partial<Record<PhoneAgent["mark"], string>> = {
 
 /**
  * What the detail shows in place of the terminal while the agent sleeps, in the
- * desktop pane's words (`SleepBody`): Sleeping with Wake agent, Waking…, or the
+ * desktop's words (`SleepCard`): Sleeping with Wake agent, Waking…, or the
  * resume failure with its reason, Retry and Start new session.
  */
 function SleepState({ sleep, agentKey }: { sleep: AgentSleep; agentKey: AgentKey }) {
@@ -414,51 +421,72 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
 
 function ConversationLog({ conversation, agent, ask, running, disabled }: { conversation: Conversation; agent: PhoneAgent | null; ask: PhoneAsk | null; running: Running | null; disabled: boolean }) {
   const { t } = useInterfaceTranslation();
-  const { messages, before } = conversation;
-  // While the agent works, the foot of its conversation says it runs a command, by the clock from when it started (Doop 02), or
-  // that it thinks, counted from its last word or its last change (Doop 09).
-  const lastAt = messages.at(-1)?.at_ms ?? 0;
-  const working = agent?.status_code === "working";
+  const { before } = conversation;
+  const groups = usePhone((s) => s.groups);
+  const agents = useMemo(() => (groups ? listedAgents(groups) : []), [groups]);
+  const { lines, at, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
+  const turns = useMemo(() => conversationTurns(lines), [lines]);
+  // The one working decision the desktop reads too: the row's own, from a computer that sends it.
+  const working = agent ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
-  // An unknown running line claims neither: a command may run among the calls the computer did not keep.
-  const thinkingSince = working && commandSince === null && running?.kind !== "unknown" ? Math.max(lastAt, agent.changed_at_unix_ms ?? 0) || null : null;
-  // The activity line, the ask and its answer are content too: one that appears or grows with no new word, such as a refusal
-  // under the card, still pulls a reader at the bottom down to it.
-  const thinking = thinkingSince !== null || commandSince !== null;
+  // While it works, the owl says what the turn does now, by the clock from when its command began or from its last word or
+  // change (Doop 02, 09); an unknown running line claims neither, since a command may run among the calls the computer did not keep.
+  const lastAt = lines.findLast((line) => line.kind === "agent")?.atMs ?? 0;
+  const since = commandSince ?? (working && running?.kind !== "unknown" ? Math.max(lastAt, agent?.changed_at_unix_ms ?? 0) || null : null);
+  const phase = commandSince !== null ? "other" : conversationPhase(turns.at(-1));
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), as the desktop's thread keeps
+  // it, so an older page that extends a run at its start does not draw that run anew; only the last drawing's keys are kept.
+  const drawnKeys = useRef<ReadonlySet<string>>(new Set());
+  const rows = useMemo(() => carryKeys(conversationRows(turns, { working, open, handed: false, foot: since !== null || ask !== null }), drawnKeys.current), [turns, working, open, since, ask]);
+  useLayoutEffect(() => {
+    drawnKeys.current = new Set(rows.map((row) => row.key));
+  }, [rows]);
   const key = usePhone((s) => s.detail?.key ?? null);
   const answered = usePhone((s) => (key && ask ? s.answers[askIdentity(key, ask)] : undefined)) ?? null;
-  const content = useMemo(() => ({ messages, thinking, ask, answered }), [messages, thinking, ask, answered]);
-  const { scroller, onScroll } = usePinnedScroll(content, messages[0]?.id ?? 0, loadOlder);
+  // The working line, the ask and its answer are content too: one that appears or grows with no new word, such as a refusal
+  // under the card, still pulls a reader at the bottom down to it.
+  const content = useMemo(() => ({ rows, ask, answered }), [rows, ask, answered]);
+  const first = conversation.updates[0]?.id ?? conversation.messages[0]?.id ?? 0;
+  const { scroller, onScroll } = usePinnedScroll(content, first, loadOlder);
   const sent = usePhone((s) => s.sent);
   // The operator's messages that attached files: the files over the bubble, with this phone's thumbnails where it sent them (Doop 09).
   // A message of images alone that this phone did not send, or whose photos it no longer holds, draws nothing.
-  const shown = useMemo(
-    () =>
-      messages.flatMap((message): { message: ConversationMessage; files?: (SentFile | NamedFile)[] }[] => {
-        const attached = key && message.who === "you" ? shownFiles(sent, key, message) : null;
-        if (attached && attached.files.length > 0) return [{ message: { ...message, text: attached.words }, files: attached.files }];
-        return message.who === "you" && message.text.trim().length === 0 ? [] : [{ message }];
-      }),
-    [messages, key, sent],
+  const files = (message: ConversationMessage) => {
+    const attached = key && message.who === "you" ? shownFiles(sent, key, message) : null;
+    if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files };
+    return message.who === "you" && message.text.trim().length === 0 ? null : { message };
+  };
+  const onSession = (name: string) => {
+    const target = keys.get(name);
+    return target ? () => openDetail(target) : null;
+  };
+  const toggle = (id: string) => setOpen((now) => {
+    const next = new Set(now);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  const count = messageCount(conversation);
+  const capped = before !== null && count >= MAX_MESSAGES;
+  const foot = (
+    <>
+      {since !== null ? <WorkingLine phase={phase} since={since} /> : null}
+      {ask ? <AskCard ask={ask} disabled={disabled} /> : null}
+    </>
   );
-  const capped = before !== null && messages.length >= MAX_MESSAGES;
   return (
-    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-conversation={messages.length} onScroll={onScroll}>
+    <div ref={scroller} className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background px-lg py-md" data-phone-conversation={count} onScroll={onScroll}>
       {before !== null ? (
         <p className="pb-md text-center text-body text-muted-foreground" data-phone-older={capped ? "capped" : "more"}>
           {capped ? t("mobile.messageLimit", { limit: MAX_MESSAGES }) : t("mobile.pullOlder")}
         </p>
       ) : null}
-      {messages.length === 0 ? <p className="text-body text-muted-foreground">{t("mobile.noConversation")}</p> : null}
-      <ol aria-label={t("mobile.tab.conversation")} className="flex flex-col gap-md">
-        {shown.map(({ message, files }, index) => (
-          // The time closes each turn: after the operator's message and after the agent's last one.
-          <MessageItem key={message.id} message={message} files={files} timed={shown[index + 1]?.message.who !== message.who} />
+      {lines.length === 0 ? <p className="text-body text-muted-foreground">{t("mobile.noConversation")}</p> : null}
+      <ol aria-label={t("mobile.tab.conversation")} className="flex flex-col">
+        {rows.map((row, index) => (
+          <PhoneConversationRow key={row.key} row={row} timed={row.kind === "text" && rows[index + 1]?.turn !== row.turn} at={at} open={open} onToggle={toggle} onSession={onSession} files={files} foot={foot} />
         ))}
       </ol>
-      {commandSince ? <ActivityLine word={t("mobile.runningCommand")} since={commandSince} clock /> : null}
-      {thinkingSince ? <ActivityLine word={t("mobile.thinking")} since={thinkingSince} /> : null}
-      {ask ? <AskCard ask={ask} disabled={disabled} /> : null}
     </div>
   );
 }
@@ -495,7 +523,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ disabled, about, keys, ask, onComposing }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; onComposing: (composing: boolean) => void }) {
+function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState("");
   const [composing, setComposingHere] = useState(false);
@@ -513,6 +541,9 @@ function ReplyBar({ disabled, about, keys, ask, onComposing }: { disabled: boole
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
   const lines = usePhone((s) => s.answer);
   const agentKey = usePhone((s) => s.detail?.key ?? null);
+  // Replies sent while the agent works wait over the bar, and ■ stops its turn, on a computer that holds them (PRD desk-queue D-11).
+  const queues = usePhone((s) => s.queues);
+  const queue = usePhone((s) => s.detail?.queue ?? null);
   useEffect(
     () =>
       onReplyResult((ok) => {
@@ -545,6 +576,7 @@ function ReplyBar({ disabled, about, keys, ask, onComposing }: { disabled: boole
       </div>
       ) : null}
       <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
+        {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
@@ -570,6 +602,7 @@ function ReplyBar({ disabled, about, keys, ask, onComposing }: { disabled: boole
             onBlur: () => setComposing(false),
           }}
           send={{ "data-phone-send": "true" }}
+          onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
         />
       </div>
       {shown ? (

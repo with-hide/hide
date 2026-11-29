@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { REMOTE_VIEWER_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 import type { HostLog } from "./log";
 import { MAX_SEND_BYTES, pageAddress } from "./remotePage";
 import { HAND_WITHIN_MS } from "../../../web/src/remoteView";
@@ -10,7 +10,7 @@ import { RemoteScreens } from "./remoteScreens";
 
 const ipc = vi.hoisted(() => new Map<string, (event: unknown, value?: unknown) => void>());
 /** What each `new WebContentsView()` gave the host, newest last. */
-const views = vi.hoisted(() => [] as { webContents: { send: (channel: string, value: unknown) => void; loaded: string[]; closed: boolean; handlers: Map<string, (...args: unknown[]) => void> } }[]);
+const views = vi.hoisted(() => [] as { webContents: { send: (channel: string, value: unknown) => void; loaded: string[]; closed: boolean; focused: boolean; handlers: Map<string, (...args: unknown[]) => void>; openHandler: null | ((details: { url: string }) => { action: string }) } }[]);
 /** Each session partition the host asked for, in order. */
 const partitions = vi.hoisted(() => [] as string[]);
 /** What the host sent the shell's own window, in order. */
@@ -58,13 +58,20 @@ vi.mock("electron", () => {
           isDestroyed() {
             return this.closed;
           },
-          isFocused: () => false,
+          focused: false,
+          isFocused() {
+            return this.focused;
+          },
           focus: () => undefined,
+          getZoomFactor: () => 1,
           handlers: new Map<string, (...args: unknown[]) => void>(),
           on(event: string, handler: (...args: unknown[]) => void) {
             this.handlers.set(event, handler);
           },
-          setWindowOpenHandler: () => undefined,
+          openHandler: null as null | ((details: { url: string }) => { action: string }),
+          setWindowOpenHandler(handler: (details: { url: string }) => { action: string }) {
+            this.openHandler = handler;
+          },
         },
       };
       views.push(view);
@@ -324,6 +331,59 @@ describe("an ask of a remote screen", () => {
     expect(answers()).toEqual([{ device: DEVICE, request: "r-1", outcome: "refused", kind: "start_refused" }]);
   });
 
+  // PRD device-connect-iroh D-55: a show with a request is this computer's own work on that machine,
+  // and its window opens it in its own tile unless that machine's page says it shows it.
+  it("passes on a page's answer to a show asked with a request, and answers one that never reached its page", async () => {
+    const screens = screensOn(9, { event: vi.fn() });
+    const show = { op: "show", pane: "guest:mac:pane:w1:p3", request: "s-1" } as const;
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    screens.go({ device: DEVICE, key: KEY, work: show });
+    await loaded(1);
+    const view = views.at(-1)!;
+    expect(handed(view)).toEqual([show]);
+    const done = ipc.get(REMOTE_WORK_DONE_CHANNEL)!;
+    done(fromPage(view), { request: "s-1", outcome: "shown" });
+    done(fromPage(view), { request: "s-1", outcome: "not_listed" });
+    expect(answers()).toEqual([{ device: DEVICE, request: "s-1", outcome: "shown" }]);
+
+    screens.go({ device: DEVICE, key: REPLACEMENT, work: { ...show, request: "s-2" } });
+    screens.go({ device: DEVICE, key: REPLACEMENT, work: { op: "show", pane: "w1:p2" } });
+    expect(answers().slice(1)).toEqual([{ device: DEVICE, request: "s-2", outcome: "not_shown" }]);
+  });
+
+  // A page of an older build answers no show: the host keeps one per machine, the latest, and answers it when the page goes.
+  it("keeps one unanswered show per machine and answers it unconfirmed when the page goes", async () => {
+    const screens = screensOn(9, { event: vi.fn() });
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    await loaded(1);
+    const view = views.at(-1)!;
+    const done = ipc.get(REMOTE_WORK_DONE_CHANNEL)!;
+    for (const request of ["s-1", "s-2", "s-3"]) screens.go({ device: DEVICE, key: KEY, work: { op: "show", pane: "guest:mac:pane:w1:p3", request } });
+    done(fromPage(view), { request: "s-1", outcome: "late" });
+    expect(answers()).toEqual([]);
+    screens.closeAll();
+    expect(answers()).toEqual([{ device: DEVICE, request: "s-3", outcome: "unconfirmed" }]);
+  });
+
+  // D-55: the page says which pane of another machine's work it shows, and only its own top frame is heard.
+  it("tells the window which pane of another machine's work a page shows, from that page only", async () => {
+    const screens = screensOn(9, { event: vi.fn() });
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    await loaded(1);
+    const view = views.at(-1)!;
+    const showing = ipc.get(REMOTE_PAGE_SHOWING_CHANNEL)!;
+    showing({ sender: view.webContents, senderFrame: { parent: null, url: "https://example.com/" } }, { device: "mac", pane: "w1:p3" });
+    showing(fromPage(view), { device: "Not A Device", pane: "w1:p3" });
+    showing(fromPage(view), { device: "mac", pane: "" });
+    showing(fromPage(view), { device: "mac", pane: "w1:p3" });
+    showing(fromPage(view), null);
+    const told = shellSent.filter((sent) => sent.channel === REMOTE_SHOWING_CHANNEL).map((sent) => sent.value);
+    expect(told).toEqual([
+      { device: DEVICE, shown: { device: "mac", pane: "w1:p3" } },
+      { device: DEVICE, shown: null },
+    ]);
+  });
+
   // An agent still coming up is not the end; a page that went takes its
   // made starts with it, logged and unanswered, so none is started twice.
   it("passes on an agent still starting and then its end, and forgets the starts of a page that went", async () => {
@@ -367,5 +427,106 @@ describe("an ask of a remote screen", () => {
     await loaded(1);
     for (let n = 0; n <= 16; n += 1) screens.go({ device: DEVICE, key: KEY, work: start(`r-${n}`) });
     expect(answers()).toEqual([{ device: DEVICE, request: "r-0", outcome: "unconfirmed" }]);
+  });
+});
+
+/** A host whose window holds the keyboard, with the page manager, proxy and storage it hands the screens. */
+function screensWith(now: () => number) {
+  const window = {
+    isDestroyed: () => false,
+    isFocused: () => true,
+    webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }) },
+    contentView: { addChildView: () => undefined, removeChildView: () => undefined },
+  };
+  const browsers = { addRemote: vi.fn(), removeRemote: vi.fn(), closeRemotePages: vi.fn(), viewAdded: vi.fn(), remoteSync: vi.fn(), remoteShown: vi.fn(), remoteHidden: vi.fn(), remoteReset: vi.fn(), remoteInput: vi.fn(), viewFocused: vi.fn() };
+  const egress = { release: vi.fn(), ready: vi.fn(() => false), ensure: vi.fn() };
+  const storage = { keep: vi.fn(), admit: vi.fn(() => "live") };
+  const opened: string[] = [];
+  const log = { event: vi.fn() };
+  const screens = new RemoteScreens({
+    window: () => window as never,
+    daemon: () => ({ origin: "http://127.0.0.1:9", token: "t" }),
+    registry: () => [],
+    background: "#000000",
+    language: () => "ko",
+    log: log as unknown as HostLog,
+    now,
+    browsers: () => browsers as never,
+    egress: egress as never,
+    storage: storage as never,
+    openExternal: (url) => opened.push(url),
+  });
+  screens.listen();
+  return { screens, browsers, egress, storage, opened, log };
+}
+
+describe("a remote screen's pages and links", () => {
+  // The screen's page hands this computer's default browser only a public
+  // web address, right after the operator pressed in the screen while it
+  // shows and holds the keyboard, and one a second; that computer's
+  // loopback, LAN and local names are not this one's.
+  it("opens a public address once after a click or an Enter, and refuses one with no press, a loopback, a private and a .local one, and a second within a second", async () => {
+    let now = 10_000;
+    const { screens, opened, log } = screensWith(() => now);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    const view = views.at(-1)!;
+    loads.shift()!();
+    await until("the page shown", () => shellSent.some((sent) => (sent.value as { state?: string }).state === "shown"));
+    view.webContents.focused = true;
+    const open = (url: string) => view.webContents.openHandler!({ url }).action;
+    const click = () => view.webContents.handlers.get("input-event")!({}, { type: "mouseDown" });
+    const enter = () => view.webContents.handlers.get("before-input-event")!({ preventDefault: () => undefined }, { type: "keyDown", key: "Enter", code: "Enter", isAutoRepeat: false, isComposing: false });
+
+    expect(open("https://example.com/")).toBe("deny");
+    click();
+    expect(open("http://127.0.0.1:3000/")).toBe("deny");
+    expect(open("http://192.168.1.20/")).toBe("deny");
+    expect(open("http://printer.local/")).toBe("deny");
+    expect(open("https://example.com/a")).toBe("deny");
+    expect(opened).toEqual(["https://example.com/a"]);
+    now += 500;
+    click();
+    expect(open("https://example.com/b")).toBe("deny");
+    expect(opened).toHaveLength(1);
+    now += 600;
+    enter();
+    open("https://example.com/c");
+    expect(opened).toEqual(["https://example.com/a", "https://example.com/c"]);
+    now += 2_000;
+    open("https://example.com/d");
+    expect(opened).toHaveLength(2);
+    const reasons = log.event.mock.calls.filter(([name]) => name === "remote.window_refused").map(([, fields]) => (fields as { reason: string }).reason);
+    expect(reasons).toEqual(["no_press", "local_network", "local_network", "local_network", "too_soon", "no_press"]);
+  });
+
+  // Only the screen's own top frame on its own origin places pages.
+  it("hands the page manager a sync from the screen's top frame alone", () => {
+    const { screens, browsers } = screensWith(() => 0);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    const view = views.at(-1)!;
+    const sync = ipc.get(REMOTE_BROWSER_SYNC_CHANNEL)!;
+    sync({ sender: view.webContents, senderFrame: { parent: {}, url: pageAddress(DEVICE) } }, {});
+    sync({ sender: view.webContents, senderFrame: { parent: null, url: "https://elsewhere.example/" } }, {});
+    expect(browsers.remoteSync).not.toHaveBeenCalled();
+    sync(fromPage(view), { displays: [] });
+    expect(browsers.remoteSync).toHaveBeenCalledOnce();
+    expect(browsers.remoteSync.mock.calls[0]![0]).toBe(browsers.addRemote.mock.calls[0]![0]);
+  });
+
+  // A pair that leaves the paired set loses its pages and its proxy, and
+  // its storage is cleared; a key change destroys the earlier key's source.
+  it("closes an unpaired machine's pages and lets go of its proxy, and a key change ends the earlier key's source", () => {
+    const { screens, browsers, egress, storage } = screensWith(() => 0);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    screens.keepPaired("laptop-core", new Set([`${DEVICE}\u0000${KEY}`]));
+    expect(browsers.closeRemotePages).not.toHaveBeenCalled();
+    screens.keepPaired("laptop-core", new Set());
+    expect(browsers.closeRemotePages).toHaveBeenCalledWith(DEVICE, KEY);
+    expect(egress.release).toHaveBeenCalledWith(DEVICE, KEY);
+    expect(storage.keep).toHaveBeenLastCalledWith("laptop-core", new Set());
+    screens.show({ device: DEVICE, key: REPLACEMENT, rect: RECT, name: null, display: null });
+    expect(browsers.removeRemote).toHaveBeenCalledWith(browsers.addRemote.mock.calls[0]![0]);
+    expect(egress.release).toHaveBeenLastCalledWith(DEVICE, KEY);
+    expect(browsers.addRemote).toHaveBeenCalledTimes(2);
   });
 });

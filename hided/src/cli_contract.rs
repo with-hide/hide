@@ -1,7 +1,10 @@
 //! The contract of the commands other tools call (`hide agent`, `ps`,
 //! `request`, `inbox`, `watch`, `mission`, `task`, `automation`, `device`, `phone`, `pane`,
-//! `access`, `skill`, `mcp`, `workspace purpose`, `workspace remove`, `session fold-ask`): each command's words, arguments and options, where its
-//! answer sits in the line it prints, and the JSON Schema of that answer.
+//! `access`, `skill`, `mcp`, `checkout purpose`, `checkout remove`, `browser`, `file`, `diff`,
+//! `view`, `links`, `session`, `memory`): each command's words, arguments and options, where its
+//! answer sits in the line it prints, and the JSON Schema of that answer. The answers of
+//! `browser`, `file`, `diff`, `view`, `links`, `session` (but `fold-ask`) and `memory` are not
+//! in it yet: their commands do not share one shape (`docs/delivery/commands.md`).
 //!
 //! The table below is what the CLI admits: a verb or a flag of these topics
 //! that the table does not name is refused before any parser reads it
@@ -13,6 +16,7 @@
 //! is the committed copy a review sees change.
 
 use hide_core::delivery::{BODY_LIMIT, BUNDLE_LETTERS};
+use hide_shell::retired;
 use serde_json::{Map, Value, json};
 
 /// The document's own format; a caller that reads another refuses it.
@@ -47,7 +51,7 @@ const WAIT_REFUSALS: &[&str] = &[
 const TOPICS: &[&str] = &[
     "agent",
     "ps",
-    "request",
+    "letter",
     "inbox",
     "watch",
     "mission",
@@ -60,6 +64,13 @@ const TOPICS: &[&str] = &[
     "access",
     "skill",
     "mcp",
+    "browser",
+    "file",
+    "diff",
+    "view",
+    "links",
+    "session",
+    "memory",
 ];
 
 /// What a value must be for the command's parser to take it.
@@ -107,6 +118,37 @@ pub enum Input {
     /// A socket address, `ip:port`.
     Address,
     OneOf(&'static [&'static str]),
+    /// An element of a browser page as a snapshot names it: `@N`, or
+    /// `@<tag>:N` in a cross-origin frame.
+    Ref,
+    /// A point of a browser page as `<x>,<y>`, two decimal numbers.
+    Point,
+    /// A finite number, which may be negative or written with an exponent
+    /// (`-1.5`, `1e3`).
+    Number,
+    /// An issue's number above 0, bare or as `#7`.
+    Issue,
+    /// A decimal integer from 0 to 2^32 - 1.
+    Unsigned32,
+    /// Any one word, empty or with line breaks and other control characters;
+    /// one that starts with `--` goes after the command's `--`.
+    Any,
+    /// Any one word but an empty one, line breaks included; one that starts
+    /// with `--` goes after the command's `--`.
+    Filled,
+    /// A Project Memory card: its number, bare or as `m12`.
+    Card,
+    /// A span of whole minutes, hours or days, `30m`, `2h` or `3d`.
+    Period,
+    /// One word, which may start with `-`: a path or a branch name taken as
+    /// written, so admit never reads it as an option.
+    Word,
+    /// Free text: one or more words to the end of the line, any of them
+    /// starting with `--` included, joined by spaces. Only a command's last
+    /// argument.
+    Words,
+    /// Either of two values (`up`, `down` or an `@ref`).
+    Either(&'static Input, &'static Input),
 }
 
 impl Input {
@@ -129,7 +171,25 @@ impl Input {
             LinkOrKey => "link_or_key",
             Address => "address",
             OneOf(_) => "one_of",
+            Ref => "ref",
+            Point => "point",
+            Number => "number",
+            Issue => "issue",
+            Unsigned32 => "unsigned32",
+            Any => "any",
+            Filled => "filled",
+            Card => "card",
+            Period => "period",
+            Word => "word",
+            Words => "words",
+            Either(..) => "either",
         }
+    }
+
+    /// Whether a word that starts with `--` can be this value: admit reads it
+    /// as the argument, not as an unknown option.
+    fn takes_dashes(self) -> bool {
+        matches!(self, Word | Words)
     }
 }
 
@@ -147,6 +207,9 @@ pub struct Opt {
     pub name: &'static str,
     /// None for a switch.
     pub value: Option<Input>,
+    /// How many words the value is: two for `--xy <x> <y>`, one for any
+    /// other option with a value.
+    pub values: usize,
     pub required: bool,
     /// Options this one is refused without.
     pub requires: &'static [&'static str],
@@ -154,6 +217,28 @@ pub struct Opt {
     pub conflicts: &'static [&'static str],
     /// For an option given more than once, at most how many times.
     pub repeats: Option<usize>,
+}
+
+/// What the words after a command's `--` are.
+#[derive(Clone, Copy)]
+pub enum Rest {
+    /// Passed through unread to what the command starts (an agent's own
+    /// arguments, a server's command).
+    Passed(&'static str),
+    /// The command's own arguments, read as written: a value that starts
+    /// with `--` goes after it (`hide browser type <display> -- --x`).
+    Arguments,
+}
+
+impl Rest {
+    fn text(self) -> &'static str {
+        match self {
+            Rest::Passed(text) => text,
+            Rest::Arguments => {
+                "the command's own arguments: after --, a word that starts with -- is an argument"
+            }
+        }
+    }
 }
 
 pub struct Spec {
@@ -167,8 +252,8 @@ pub struct Spec {
     /// forms; empty when it needs none of them in particular.
     pub needs_one_of: &'static [&'static str],
     pub options: &'static [Opt],
-    /// What `--` passes through unread, if the command takes it.
-    pub rest: Option<&'static str>,
+    /// What the words after `--` are, if the command takes it.
+    pub rest: Option<Rest>,
     /// The answer schemas (`answers`) the command can return.
     pub answers: &'static [&'static str],
     /// The failure codes the contract declares for the command's own rule,
@@ -181,6 +266,7 @@ const fn required(name: &'static str, value: Input) -> Opt {
     Opt {
         name,
         value: Some(value),
+        values: 1,
         required: true,
         requires: &[],
         conflicts: &[],
@@ -192,6 +278,7 @@ const fn optional(name: &'static str, value: Input) -> Opt {
     Opt {
         name,
         value: Some(value),
+        values: 1,
         required: false,
         requires: &[],
         conflicts: &[],
@@ -204,6 +291,7 @@ const fn exclusive(name: &'static str, conflicts: &'static [&'static str]) -> Op
     Opt {
         name,
         value: None,
+        values: 0,
         required: false,
         requires: &[],
         conflicts,
@@ -215,6 +303,7 @@ const fn switch(name: &'static str) -> Opt {
     Opt {
         name,
         value: None,
+        values: 0,
         required: false,
         requires: &[],
         conflicts: &[],
@@ -227,6 +316,7 @@ const fn repeated(name: &'static str, value: Input, most: usize) -> Opt {
     Opt {
         name,
         value: Some(value),
+        values: 1,
         required: false,
         requires: &[],
         conflicts: &[],
@@ -239,9 +329,23 @@ const fn cleared(name: &'static str, value: Input, conflicts: &'static [&'static
     Opt {
         name,
         value: Some(value),
+        values: 1,
         required: false,
         requires: &[],
         conflicts,
+        repeats: None,
+    }
+}
+
+/// An option whose value is `count` words (`--xy <x> <y>`).
+const fn several(name: &'static str, value: Input, count: usize) -> Opt {
+    Opt {
+        name,
+        value: Some(value),
+        values: count,
+        required: false,
+        requires: &[],
+        conflicts: &[],
         repeats: None,
     }
 }
@@ -251,6 +355,7 @@ const fn clearing(name: &'static str, conflicts: &'static [&'static str]) -> Opt
     Opt {
         name,
         value: None,
+        values: 0,
         required: false,
         requires: &[],
         conflicts,
@@ -347,8 +452,9 @@ const fn spec(
 }
 
 use Input::{
-    Address, Approval, Body, ChangeRequest, Commit, Deadline, Json, Key, LinkOrKey, OneOf,
-    PasteText, Ratio, Session, Sha256, Span, Text, Unsigned,
+    Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Sha256,
+    Span, Text, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -453,9 +559,9 @@ const CONFIRM_REFUSALS: &[&str] = &[
 /// The options every store command takes.
 const STORE_OPTIONS: &[Opt] = &[optional("--machine", Text), switch("--json")];
 
-/// A switch of one item, for every agent or one (`--agent`).
+/// A switch of one item, for every agent or one kind (`--kind`).
 const STORE_SWITCH: &[Opt] = &[
-    optional("--agent", Text),
+    optional("--kind", Text),
     optional("--machine", Text),
     switch("--json"),
 ];
@@ -467,6 +573,7 @@ const MCP_REACH: &[Opt] = &[
     Opt {
         name: "--url",
         value: Some(Text),
+        values: 1,
         required: false,
         requires: &[],
         conflicts: &["--env", REST],
@@ -475,6 +582,7 @@ const MCP_REACH: &[Opt] = &[
     Opt {
         name: "--sse",
         value: None,
+        values: 0,
         required: false,
         requires: &["--url"],
         conflicts: &["--env", REST],
@@ -483,6 +591,7 @@ const MCP_REACH: &[Opt] = &[
     Opt {
         name: "--header",
         value: Some(Text),
+        values: 1,
         required: false,
         requires: &["--url"],
         conflicts: &["--env", REST],
@@ -491,6 +600,7 @@ const MCP_REACH: &[Opt] = &[
     Opt {
         name: "--env",
         value: Some(Text),
+        values: 1,
         required: false,
         requires: &[],
         conflicts: &["--url", "--sse", "--header"],
@@ -530,11 +640,190 @@ const fn mcp_reach_spec(words: &'static [&'static str]) -> Spec {
         repeats: None,
         needs_one_of: &[],
         options: MCP_REACH,
-        rest: Some("a local server's command and its arguments, which --url replaces"),
+        rest: Some(Rest::Passed(
+            "a local server's command and its arguments, which --url replaces",
+        )),
         answers: &["store_changed"],
         refusals: CONFIRM_REFUSALS,
     }
 }
+
+/// A browser display, by its View id.
+const DISPLAY_ARG: Arg = Arg {
+    name: "display",
+    value: Key,
+    required: true,
+    value_with: None,
+};
+
+const DISPLAY: &[Arg] = &[DISPLAY_ARG];
+
+/// A display and the element a command points at, which `--text` or `--xy`
+/// can name instead.
+const BROWSER_TARGET: &[Arg] = &[
+    DISPLAY_ARG,
+    Arg {
+        name: "target",
+        value: Ref,
+        required: false,
+        value_with: None,
+    },
+];
+
+const UP_DOWN: Input = OneOf(&["up", "down"]);
+const UP_DOWN_OR_REF: Input = Either(&UP_DOWN, &Ref);
+const REF_OR_POINT: Input = Either(&Ref, &Point);
+const SPACE: Input = OneOf(&["css", "image"]);
+
+/// How long an action on a page waits before it reports what changed, or
+/// that it does not look.
+const VERIFY: Opt = Opt {
+    conflicts: &["--no-verify"],
+    ..optional("--verify", Unsigned)
+};
+const NO_VERIFY: Opt = exclusive("--no-verify", &["--verify"]);
+
+/// `--verify 300` on a command that reads a page: its parser took the value
+/// equal to the default and refused every other, so it stays untaught and is
+/// still read (`UNTAUGHT` in the usage test).
+const KEPT_VERIFY: Opt = optional("--verify", OneOf(&["300"]));
+
+const BROWSER_SNAPSHOT: &[Opt] = &[
+    switch("--interactive"),
+    exclusive("--diff", &["--grep"]),
+    Opt {
+        conflicts: &["--diff"],
+        ..optional("--grep", Word)
+    },
+    KEPT_VERIFY,
+];
+
+const BROWSER_CLICK: &[Opt] = &[
+    Opt {
+        conflicts: &["target", "--xy", "--space"],
+        ..optional("--text", Word)
+    },
+    Opt {
+        conflicts: &["target", "--text"],
+        ..several("--xy", Number, 2)
+    },
+    Opt {
+        requires: &["--xy"],
+        conflicts: &["target", "--text"],
+        ..optional("--space", SPACE)
+    },
+    VERIFY,
+    NO_VERIFY,
+];
+
+const BROWSER_HOVER: &[Opt] = &[
+    Opt {
+        conflicts: &["target"],
+        ..several("--xy", Number, 2)
+    },
+    Opt {
+        requires: &["--xy"],
+        conflicts: &["target"],
+        ..optional("--space", SPACE)
+    },
+    VERIFY,
+    NO_VERIFY,
+];
+
+const BROWSER_DRAG: &[Opt] = &[
+    optional("--mode", OneOf(&["auto", "pointer", "html5"])),
+    optional("--space", SPACE),
+    VERIFY,
+    NO_VERIFY,
+];
+
+const BROWSER_WAIT: &[Opt] = &[
+    Opt {
+        conflicts: &["--selector", "--gone"],
+        ..optional("--text", Word)
+    },
+    Opt {
+        conflicts: &["--text"],
+        ..optional("--selector", Word)
+    },
+    Opt {
+        requires: &["--selector"],
+        conflicts: &["--text"],
+        ..switch("--gone")
+    },
+    optional("--timeout", Unsigned),
+    KEPT_VERIFY,
+];
+
+/// A `hide browser` command on one display: `--` ends its options, so a
+/// value that starts with `--` goes after it.
+const fn browser_spec(
+    words: &'static [&'static str],
+    arguments: &'static [Arg],
+    needs_one_of: &'static [&'static str],
+    options: &'static [Opt],
+) -> Spec {
+    Spec {
+        words,
+        arguments,
+        repeats: None,
+        needs_one_of,
+        options,
+        rest: Some(Rest::Arguments),
+        answers: &[],
+        refusals: &[],
+    }
+}
+
+const PATH: &[Arg] = &[Arg {
+    name: "path",
+    value: Text,
+    required: true,
+    value_with: None,
+}];
+
+/// Where `file open` and `diff open` open, and the retry key.
+const VIEW_OPEN: &[Opt] = &[optional("--repo", Text), optional("--request-id", Key)];
+
+const VIEW_ID: &[Arg] = &[Arg {
+    name: "view",
+    value: Key,
+    required: true,
+    value_with: None,
+}];
+
+const CARD_ARG: Arg = Arg {
+    name: "card",
+    value: Card,
+    required: true,
+    value_with: None,
+};
+
+const CARD: &[Arg] = &[CARD_ARG];
+
+const CARD_AND_REASON: &[Arg] = &[
+    CARD_ARG,
+    Arg {
+        name: "reason",
+        value: Words,
+        required: true,
+        value_with: None,
+    },
+];
+
+const WORDS: &[Arg] = &[Arg {
+    name: "words",
+    value: Words,
+    required: true,
+    value_with: None,
+}];
+
+const TEXT: &[Arg] = &[Arg {
+    name: "text",
+    value: Words,
+    required: true,
+    value_with: None,
+}];
 
 pub const COMMANDS: &[Spec] = &[
     // `hide skill` and `hide mcp`: a machine's store, as Settings › Skills
@@ -613,7 +902,7 @@ pub const COMMANDS: &[Spec] = &[
         STORE_REFUSALS,
     ),
     mcp_reach_spec(&["mcp", "add"]),
-    mcp_reach_spec(&["mcp", "update"]),
+    mcp_reach_spec(&["mcp", "edit"]),
     store_spec(
         &["mcp", "on"],
         ITEM,
@@ -968,7 +1257,7 @@ pub const COMMANDS: &[Spec] = &[
             switch("--help"),
             switch("--json"),
         ],
-        rest: Some("the agent's own arguments"),
+        rest: Some(Rest::Passed("the agent's own arguments")),
         answers: &["agent"],
         refusals: &[
             "spawn_busy",
@@ -1000,6 +1289,7 @@ pub const COMMANDS: &[Spec] = &[
             "sender_not_registered",
             "codex_capability_unknown",
             "invalid_brief",
+            "mission_brief_too_long",
             "invalid_agent_name",
             "brief_not_submitted",
             "mission_brief_missing",
@@ -1013,6 +1303,9 @@ pub const COMMANDS: &[Spec] = &[
             "beside_other_checkout",
             "beside_other_machine",
             "beside_needs_agent_pane",
+            "beside_too_narrow",
+            "beside_unmeasured",
+            "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
             "plan_missing",
@@ -1171,7 +1464,9 @@ pub const COMMANDS: &[Spec] = &[
     // A link pairs with the Hide that shared it: the command shows the four
     // words and takes the operator's yes or no at the terminal. An SSH alias
     // whose machine already runs its own Hide is paired over SSH and nothing
-    // is installed there; any other alias registers the core's SSH device.
+    // is installed there; one whose machine runs none and can take one is
+    // added and switched with a Hide started there (`device_switched`); any
+    // other alias, and any with --ssh, registers the core's SSH device.
     Spec {
         words: &["device", "add"],
         arguments: &[Arg {
@@ -1182,9 +1477,14 @@ pub const COMMANDS: &[Spec] = &[
         }],
         repeats: None,
         needs_one_of: &[],
-        options: &[optional("--name", Text), switch("--json")],
+        options: &[optional("--name", Text), switch("--ssh"), switch("--json")],
         rest: None,
-        answers: &["device_added", "device_joined", "device_paired"],
+        answers: &[
+            "device_added",
+            "device_joined",
+            "device_paired",
+            "device_switched",
+        ],
         refusals: &[
             "machine_not_permitted",
             "device_invalid",
@@ -1211,6 +1511,16 @@ pub const COMMANDS: &[Spec] = &[
             "device_own",
             "device_limit",
             "peer_unavailable",
+            "device_not_added",
+            "added_not_connected",
+            "device_unknown",
+            "switch_running",
+            "switch_not_connected",
+            "switch_not_moved",
+            "switch_cut",
+            "ssh_core_not_started",
+            "ssh_mac_from_mac_only",
+            "ssh_mac_signed_out",
         ],
     },
     // Answers, at this terminal, the machines that wait for this machine's
@@ -1494,16 +1804,18 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["device_looked"],
         refusals: &["hide_unavailable", "request_timeout"],
     },
-    // What the PC of a WSL distribution runs in it through wsl.exe: this
-    // command's input and output become the carrier of the connection to
-    // this account's core. It answers nothing: what it writes is the
-    // connection's bytes, and a refusal is the code it ends with.
+    // What the PC of a WSL distribution runs in it through wsl.exe, and a
+    // paired machine over its SSH login with `--ssh`: this command's input
+    // and output become the carrier of the connection to this account's
+    // core. It answers nothing: what it writes is the connection's bytes,
+    // and a refusal is the code it ends with, over SSH also a JSON line on
+    // its error output.
     Spec {
         words: &["device", "carry"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
-        options: &[],
+        options: &[switch("--ssh")],
         rest: None,
         answers: &[],
         refusals: &[
@@ -1511,6 +1823,8 @@ pub const COMMANDS: &[Spec] = &[
             "hide_unavailable",
             "request_timeout",
             "peer_unavailable",
+            "hide_not_running",
+            "ssh_update_there",
         ],
     },
     // What a machine pairing over SSH or wsl.exe runs on its target, with
@@ -1744,6 +2058,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--beside",
                 value: None,
+                values: 0,
                 required: true,
                 requires: &[],
                 conflicts: &[],
@@ -1751,9 +2066,9 @@ pub const COMMANDS: &[Spec] = &[
             },
             switch("--focus"),
         ],
-        rest: Some(
+        rest: Some(Rest::Passed(
             "the command the new pane's shell runs, its words joined by spaces into one line",
-        ),
+        )),
         answers: &["pane_opened"],
         refusals: &[
             "pane_required",
@@ -1761,6 +2076,9 @@ pub const COMMANDS: &[Spec] = &[
             "command_too_long",
             "pane_unavailable",
             "pane_open_unconfirmed",
+            "pane_too_narrow",
+            "pane_unmeasured",
+            "pane_tab_busy",
             "shell_not_ready",
         ],
     },
@@ -1787,7 +2105,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     Spec {
-        words: &["workspace", "purpose"],
+        words: &["checkout", "purpose"],
         arguments: &[Arg {
             name: "text",
             value: Text,
@@ -1810,7 +2128,7 @@ pub const COMMANDS: &[Spec] = &[
     // The delete dialog's removal: --force accepts every loss the deletion
     // gate names, --delete-branch takes the local branch with the folder.
     Spec {
-        words: &["workspace", "remove"],
+        words: &["checkout", "remove"],
         arguments: &[Arg {
             name: "path",
             value: Text,
@@ -1850,7 +2168,7 @@ pub const COMMANDS: &[Spec] = &[
     // `participant_registering` for the seconds the spawn that started the
     // sender takes to register it.
     Spec {
-        words: &["request", "send"],
+        words: &["letter", "send"],
         arguments: TARGET,
         repeats: None,
         needs_one_of: &[],
@@ -1877,14 +2195,14 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     spec(
-        &["request", "reply"],
+        &["letter", "reply"],
         ID,
         &[required("--intent", Key), required("--body", Body)],
         &["letter"],
     ),
-    spec(&["request", "ack"], ID, &[], &["letter"]),
-    spec(&["request", "cancel"], ID, &[], &["letter"]),
-    spec(&["request", "show"], ID, &[], &["letter"]),
+    spec(&["letter", "ack"], ID, &[], &["letter"]),
+    spec(&["letter", "cancel"], ID, &[], &["letter"]),
+    spec(&["letter", "show"], ID, &[], &["letter"]),
     spec(&["inbox"], &[], &[], &["inbox"]),
     spec(
         &["inbox", "--hook"],
@@ -1895,6 +2213,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--tool",
                 value: None,
+                values: 0,
                 required: false,
                 requires: &["--session"],
                 conflicts: &["--turn-end"],
@@ -1903,6 +2222,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--turn-end",
                 value: None,
+                values: 0,
                 required: false,
                 requires: &["--session"],
                 conflicts: &["--tool"],
@@ -1921,7 +2241,7 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["confirmed"],
         refusals: &[],
     },
-    spec(&["inbox", "--ack"], ID, &[], &["acknowledged"]),
+    spec(&["inbox", "ack"], ID, &[], &["acknowledged"]),
     spec(
         &["watch", "start"],
         TARGET,
@@ -1938,6 +2258,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--approval",
                 value: Some(Approval),
+                values: 1,
                 required: false,
                 requires: &["--expected-generation"],
                 conflicts: &[],
@@ -1985,14 +2306,16 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--file",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &[],
-                conflicts: &["--json"],
+                conflicts: &["--inline"],
                 repeats: None,
             },
             Opt {
-                name: "--json",
+                name: "--inline",
                 value: Some(Json),
+                values: 1,
                 required: false,
                 requires: &[],
                 conflicts: &["--file"],
@@ -2013,6 +2336,8 @@ pub const COMMANDS: &[Spec] = &[
             "mission_dependency_line_unknown",
             "mission_dependency_stack_split",
             "mission_merge_order_stack",
+            "mission_paths_unordered",
+            "mission_paths_in_other_mission",
             "mission_criteria_missing",
             "mission_criteria_too_many",
             "mission_steps_invalid",
@@ -2066,6 +2391,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--hold",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--for"],
                 conflicts: &["--no-hold"],
@@ -2074,6 +2400,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--for",
                 value: Some(Span),
+                values: 1,
                 required: false,
                 requires: &["--hold"],
                 conflicts: &["--no-hold"],
@@ -2127,6 +2454,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--pass",
                 value: None,
+                values: 0,
                 required: false,
                 requires: &[],
                 conflicts: &["--fail"],
@@ -2135,6 +2463,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--fail",
                 value: None,
+                values: 0,
                 required: false,
                 requires: &[],
                 conflicts: &["--pass"],
@@ -2187,6 +2516,7 @@ pub const COMMANDS: &[Spec] = &[
             optional("--mission", Key),
             required("--reason", Text),
             optional("--decision", Unsigned),
+            optional("--follow-up", Key),
         ],
         rest: None,
         answers: &["mission"],
@@ -2197,6 +2527,8 @@ pub const COMMANDS: &[Spec] = &[
             "mission_ambiguous",
             "mission_skip_reason_missing",
             "mission_criteria_protected",
+            "mission_skip_follow_up_required",
+            "mission_follow_up_invalid",
         ],
     },
     Spec {
@@ -2239,6 +2571,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--pass",
                 value: None,
+                values: 0,
                 required: false,
                 requires: &["--said"],
                 conflicts: &["--fix", "--show"],
@@ -2247,6 +2580,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--fix",
                 value: None,
+                values: 0,
                 required: false,
                 requires: &["--said"],
                 conflicts: &["--pass", "--show"],
@@ -2258,6 +2592,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--show",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &[],
                 conflicts: &["--pass", "--fix", "--said"],
@@ -2378,12 +2713,13 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             required("--name", Text),
-            required("--task", Body),
+            required("--brief", Body),
             required("--schedule", Text),
             required("--kind", Text),
             Opt {
                 name: "--profile",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--kind"],
                 conflicts: &[],
@@ -2392,6 +2728,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--model",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--kind"],
                 conflicts: &[],
@@ -2400,17 +2737,19 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--effort",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--kind"],
                 conflicts: &[],
                 repeats: None,
             },
-            optional("--folder", Text),
+            optional("--repo", Text),
             Opt {
                 name: "--worktree",
                 value: None,
+                values: 0,
                 required: false,
-                requires: &["--folder"],
+                requires: &["--repo"],
                 conflicts: &[],
                 repeats: None,
             },
@@ -2448,22 +2787,23 @@ pub const COMMANDS: &[Spec] = &[
         repeats: None,
         needs_one_of: &[
             "--name",
-            "--task",
+            "--brief",
             "--schedule",
             "--kind",
-            "--folder",
-            "--own-folder",
+            "--repo",
+            "--no-repo",
             "--worktree",
             "--no-worktree",
         ],
         options: &[
             optional("--name", Text),
-            optional("--task", Body),
+            optional("--brief", Body),
             optional("--schedule", Text),
             optional("--kind", Text),
             Opt {
                 name: "--profile",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--kind"],
                 conflicts: &[],
@@ -2472,6 +2812,7 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--model",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--kind"],
                 conflicts: &[],
@@ -2480,13 +2821,14 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--effort",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &["--kind"],
                 conflicts: &[],
                 repeats: None,
             },
-            cleared("--folder", Text, &["--own-folder"]),
-            clearing("--own-folder", &["--folder"]),
+            cleared("--repo", Text, &["--no-repo"]),
+            clearing("--no-repo", &["--repo"]),
             clearing("--worktree", &["--no-worktree"]),
             clearing("--no-worktree", &["--worktree"]),
         ],
@@ -2584,14 +2926,16 @@ pub const COMMANDS: &[Spec] = &[
             Opt {
                 name: "--file",
                 value: Some(Text),
+                values: 1,
                 required: false,
                 requires: &[],
-                conflicts: &["--json"],
+                conflicts: &["--inline"],
                 repeats: None,
             },
             Opt {
-                name: "--json",
+                name: "--inline",
                 value: Some(Json),
+                values: 1,
                 required: false,
                 requires: &[],
                 conflicts: &["--file"],
@@ -2688,7 +3032,486 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["plan"],
         refusals: &["plan_agent_unknown"],
     },
+    // `browser`, `file`, `diff`, `view`, `links`, `session` and `memory`:
+    // their words, arguments and options only. Their answers do not share one
+    // shape yet, so they name no answer schema and their topics no envelope
+    // (`docs/delivery/commands.md`).
+    spec(
+        &["browser", "open"],
+        &[Arg {
+            name: "url-or-path",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[
+            switch("--wait"),
+            optional("--repo", Text),
+            optional("--request-id", Key),
+        ],
+        &[],
+    ),
+    spec(
+        &["browser", "connect"],
+        &[],
+        &[optional("--display", Key)],
+        &[],
+    ),
+    browser_spec(&["browser", "snapshot"], DISPLAY, &[], BROWSER_SNAPSHOT),
+    browser_spec(
+        &["browser", "click"],
+        BROWSER_TARGET,
+        &["target", "--text", "--xy"],
+        BROWSER_CLICK,
+    ),
+    browser_spec(
+        &["browser", "fill"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "ref",
+                value: Ref,
+                required: true,
+                value_with: None,
+            },
+            Arg {
+                name: "text",
+                value: Any,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[VERIFY, NO_VERIFY],
+    ),
+    browser_spec(
+        &["browser", "type"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "text",
+                value: Filled,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[VERIFY, NO_VERIFY],
+    ),
+    browser_spec(
+        &["browser", "press"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "key",
+                value: Any,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[VERIFY, NO_VERIFY],
+    ),
+    browser_spec(
+        &["browser", "hover"],
+        BROWSER_TARGET,
+        &["target", "--xy"],
+        BROWSER_HOVER,
+    ),
+    browser_spec(
+        &["browser", "drag"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "from",
+                value: REF_OR_POINT,
+                required: true,
+                value_with: None,
+            },
+            Arg {
+                name: "to",
+                value: REF_OR_POINT,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        BROWSER_DRAG,
+    ),
+    browser_spec(
+        &["browser", "scroll"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "target",
+                value: UP_DOWN_OR_REF,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[VERIFY, NO_VERIFY],
+    ),
+    browser_spec(
+        &["browser", "wait"],
+        DISPLAY,
+        &["--text", "--selector"],
+        BROWSER_WAIT,
+    ),
+    browser_spec(
+        &["browser", "screenshot"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "path",
+                value: Filled,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[optional("--ref", Ref), KEPT_VERIFY],
+    ),
+    browser_spec(
+        &["browser", "eval"],
+        &[
+            DISPLAY_ARG,
+            Arg {
+                name: "expression",
+                value: Filled,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[KEPT_VERIFY],
+    ),
+    browser_spec(&["browser", "console"], DISPLAY, &[], &[KEPT_VERIFY]),
+    browser_spec(&["browser", "network"], DISPLAY, &[], &[KEPT_VERIFY]),
+    spec(&["file", "open"], PATH, VIEW_OPEN, &[]),
+    spec(&["diff", "open"], PATH, VIEW_OPEN, &[]),
+    spec(
+        &["view", "list"],
+        &[],
+        &[optional("--session", Session)],
+        &[],
+    ),
+    spec(&["view", "show"], VIEW_ID, &[], &[]),
+    spec(
+        &["view", "select"],
+        VIEW_ID,
+        &[optional("--request-id", Key)],
+        &[],
+    ),
+    spec(
+        &["view", "close"],
+        VIEW_ID,
+        &[optional("--request-id", Key)],
+        &[],
+    ),
+    spec(
+        &["view", "split"],
+        VIEW_ID,
+        &[
+            required("--area", Key),
+            required("--edge", OneOf(&["left", "right", "up", "down"])),
+            optional("--request-id", Key),
+        ],
+        &[],
+    ),
+    spec(
+        &["view", "move"],
+        VIEW_ID,
+        &[
+            required("--area", Key),
+            required("--index", Unsigned),
+            optional("--request-id", Key),
+        ],
+        &[],
+    ),
+    spec(
+        &["links", "pr"],
+        &[Arg {
+            name: "pr",
+            value: ChangeRequest,
+            required: true,
+            value_with: None,
+        }],
+        &[switch("--all-projects")],
+        &[],
+    ),
+    spec(
+        &["links", "issue"],
+        &[Arg {
+            name: "issue",
+            value: Issue,
+            required: true,
+            value_with: None,
+        }],
+        &[switch("--all-projects")],
+        &[],
+    ),
+    spec(
+        &["links", "branch"],
+        &[Arg {
+            name: "branch",
+            value: Key,
+            required: true,
+            value_with: None,
+        }],
+        &[switch("--all-projects")],
+        &[],
+    ),
+    spec(
+        &["links", "session"],
+        &[Arg {
+            name: "session",
+            value: Key,
+            required: true,
+            value_with: None,
+        }],
+        &[switch("--all-projects")],
+        &[],
+    ),
+    spec(
+        &["session", "list"],
+        &[],
+        &[
+            optional("--since", Period),
+            optional("--limit", Unsigned32),
+            switch("--json"),
+        ],
+        &[],
+    ),
+    spec(&["session", "show"], ID, &[switch("--json")], &[]),
+    Spec {
+        words: &["session", "read"],
+        arguments: ID,
+        repeats: None,
+        needs_one_of: &["--request", "--from"],
+        options: &[
+            Opt {
+                conflicts: &["--from"],
+                ..optional("--request", Unsigned32)
+            },
+            Opt {
+                conflicts: &["--request"],
+                ..optional("--from", Unsigned32)
+            },
+            optional("--events", Unsigned32),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[],
+    },
+    spec(&["memory", "show"], CARD, &[], &[]),
+    spec(&["memory", "search"], WORDS, &[], &[]),
+    spec(&["memory", "add"], TEXT, &[], &[]),
+    spec(&["memory", "forget"], CARD, &[], &[]),
+    spec(&["memory", "undo"], CARD, &[], &[]),
+    spec(
+        &["memory", "placed"],
+        &[
+            CARD_ARG,
+            Arg {
+                name: "path",
+                value: Word,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[],
+    ),
+    spec(
+        &["memory", "building"],
+        &[
+            CARD_ARG,
+            Arg {
+                name: "branch",
+                value: Word,
+                required: true,
+                value_with: None,
+            },
+            Arg {
+                name: "path",
+                value: Word,
+                required: true,
+                value_with: None,
+            },
+        ],
+        &[],
+        &[],
+    ),
+    spec(&["memory", "unbuilt"], CARD_AND_REASON, &[], &[]),
+    spec(&["memory", "outdated"], CARD_AND_REASON, &[], &[]),
+    spec(&["memory", "skipped"], CARD_AND_REASON, &[], &[]),
+    spec(&["memory", "stale"], CARD_AND_REASON, &[], &[]),
+    spec(&["memory", "release"], CARD, &[], &[]),
+    spec(&["memory", "recheck"], CARD, &[], &[]),
 ];
+
+/// A topic inside a topic: its next word is the command's verb.
+const SUBTOPICS: &[&[&str]] = &[&["agent", "profile"]];
+
+/// What each verb of the table means, one line each: a command's verb is
+/// the word after its topic (`SUBTOPICS`). A new verb adds its line here,
+/// saying what none of the others says; reach first for `list`, `show`,
+/// `add`, `edit`, `remove` and the pairs (`hided/AGENTS.md`, Shape). The
+/// tests fail on a verb of the table that is not here and on a line no
+/// command uses.
+pub const VERBS: &[(&str, &str)] = &[
+    (
+        "accept-ssh",
+        "between two Hides: take the asking machine's key over SSH",
+    ),
+    ("ack", "mark a letter read"),
+    ("add", "add a thing to the topic's list"),
+    ("address", "set the address a device is reached at"),
+    ("allow", "let a waiting device pair with this one"),
+    ("approve", "approve a plan that waits for review"),
+    ("archive", "close an ended agent's pane and keep its record"),
+    (
+        "ask-human",
+        "ask the operator for a step only a person takes",
+    ),
+    ("assign", "give a watch to an observer"),
+    ("branch", "wait for a branch, or read what links to one"),
+    ("building", "say which branch builds a card's decision"),
+    (
+        "cancel",
+        "withdraw a letter or a wait before it is answered",
+    ),
+    (
+        "carry",
+        "between two Hides: carry a call to the other machine",
+    ),
+    ("catalog", "list what can be started, for choosing"),
+    ("click", "click an element or a point of a page"),
+    ("close", "end a mission with its outcome, or close a View"),
+    ("connect", "attach a page's display for driving"),
+    ("console", "show a page's console messages"),
+    ("create", "create a mission"),
+    ("decide", "put a decision in front of the operator"),
+    ("default", "make a profile the agent's default"),
+    ("defect", "record a defect one node found in another"),
+    ("delay", "say why a mission waits, and until when"),
+    (
+        "drag",
+        "drag from one element or point of a page to another",
+    ),
+    ("drop", "drop a plan"),
+    ("edit", "change fields of a thing"),
+    ("end", "end an agent"),
+    ("eval", "run an expression in a page"),
+    ("fill", "put text in a field of a page"),
+    ("fold-ask", "fold an ask that was answered elsewhere"),
+    ("forget", "forget a card; undo brings it back"),
+    ("gate", "record the operator's word on a node's gate"),
+    (
+        "hover",
+        "move the pointer over an element or a point of a page",
+    ),
+    ("issue", "read what links to an issue"),
+    ("join", "connect a bot with a code"),
+    ("leave", "disconnect a bot"),
+    ("list", "list the topic's things"),
+    (
+        "look-ssh",
+        "between two Hides: read what the other machine has",
+    ),
+    ("mission", "wait for a mission or one of its nodes"),
+    ("move", "move a View to another area"),
+    ("network", "show a page's network requests"),
+    ("node", "change one node or step of a plan"),
+    ("off", "turn a store item off for agents"),
+    ("on", "turn a store item on for agents"),
+    (
+        "open",
+        "open a pane, or a file, a change or a page as a View",
+    ),
+    ("outdated", "say a card's text is outdated"),
+    ("pair", "pair a phone"),
+    ("pause", "stop a thing until it is resumed"),
+    ("placed", "name the repository file a card was put in"),
+    ("plan", "set a mission's plan"),
+    ("pr", "wait for a pull request, or read what links to one"),
+    ("press", "press a key in a page"),
+    ("preview", "read a schedule without saving it"),
+    (
+        "projects-ssh",
+        "between two Hides: list the other machine's projects",
+    ),
+    ("purpose", "set what the checkout is for"),
+    (
+        "read",
+        "read a pane's screen, or a few of a session's raw events",
+    ),
+    ("recheck", "have a card checked again"),
+    ("record", "record a node's finish line"),
+    ("register", "register the agent of a pane"),
+    ("reinstall", "install a profile's agent program again"),
+    ("release", "end the hold a stale report put on a card"),
+    ("remove", "remove a thing from the topic's list"),
+    ("rename", "change a thing's name"),
+    ("reopen", "open a closed mission again"),
+    ("reply", "answer a letter"),
+    ("request", "ask to be let in"),
+    ("resume", "start again what pause stopped"),
+    ("retry", "try a failed connection again now"),
+    ("run", "run an automation now"),
+    ("screenshot", "save a picture of a page or an element"),
+    ("scroll", "scroll a page, or bring an element into view"),
+    ("search", "find things by words"),
+    ("select", "bring a View to the front of its area"),
+    ("send", "send a letter or keys"),
+    ("session", "read what links to a session"),
+    ("set", "set a session's plan"),
+    ("settings", "show a mission's settings"),
+    ("share", "make a link another machine pairs with"),
+    ("show", "show one thing"),
+    ("skip", "skip a node's finish line, with its reason"),
+    ("skipped", "say a card was not processed"),
+    ("sleep", "put an agent to sleep"),
+    (
+        "snapshot",
+        "read a page's elements, one line each with its ref",
+    ),
+    ("spawn", "start an agent"),
+    ("split", "split a View area at an edge"),
+    ("stale", "say what the operator says now contradicts a card"),
+    ("start", "start a thing"),
+    ("status", "show where a bot stands"),
+    ("stop", "stop a watch"),
+    ("switch", "switch a device to another connection"),
+    ("take", "take a mission over as its Conductor"),
+    ("type", "type text into a page"),
+    (
+        "unbuilt",
+        "say a card's decision is not built and nothing builds it",
+    ),
+    ("undo", "step a card back one change"),
+    (
+        "update",
+        "fetch a newer version of the thing; mcp update replaces a server's reach",
+    ),
+    ("wait", "wait until a page shows a text or an element"),
+];
+
+/// The verb of `words`, the words after `hide`: the word after the topic
+/// (`SUBTOPICS`), unless the command is its topic alone or a mode (`inbox
+/// --ack`).
+pub fn verb<'a>(words: &[&'a str]) -> Option<&'a str> {
+    let topic = SUBTOPICS
+        .iter()
+        .find(|topic| words.starts_with(topic))
+        .map_or(1, |topic| topic.len());
+    words
+        .get(topic)
+        .copied()
+        .filter(|word| !word.starts_with('-'))
+}
 
 /// The command `args` (the words after `hide`) name, by its longest words.
 /// Whether `topic` is one whose every command the table names.
@@ -2711,44 +3534,101 @@ fn find(args: &[String]) -> Option<&'static Spec> {
         .max_by_key(|spec| spec.words.len())
 }
 
+/// Why [`admit`] refuses a command line.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A command, or an option of it, that the table does not name.
+    Unknown(String),
+    /// An option the command no longer takes ([`REMOVED`]): the refusal says
+    /// how to run it without, and stands alone.
+    Removed(&'static str),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Unknown(reason) => f.write_str(reason),
+            Refusal::Removed(refusal) => f.write_str(refusal),
+        }
+    }
+}
+
 /// Refuses a command of the contract's topics that the table does not name,
 /// and a flag the table does not give the command, before its parser reads
 /// either. The parser still checks the values.
-pub fn admit(args: &[String]) -> Result<(), String> {
+pub fn admit(args: &[String]) -> Result<(), Refusal> {
     let Some(spec) = find(args) else {
         return match args {
             [topic] if TOPICS.contains(&topic.as_str()) => {
-                Err(format!("hide {topic} needs a subcommand"))
+                Err(Refusal::Unknown(format!("hide {topic} needs a subcommand")))
             }
-            [topic, verb, ..] if TOPICS.contains(&topic.as_str()) => {
-                Err(format!("unknown command: hide {topic} {verb}"))
-            }
+            [topic, verb, ..] if TOPICS.contains(&topic.as_str()) => Err(Refusal::Unknown(
+                format!("unknown command: hide {topic} {verb}"),
+            )),
             _ => Ok(()),
         };
     };
     let mut rest = args[spec.words.len()..].iter();
+    // The argument the next word that is no option would be.
+    let mut position = 0;
     while let Some(arg) = rest.next() {
         if arg == "--" && spec.rest.is_some() {
             break;
         }
-        if !arg.starts_with("--") {
+        let argument = spec.arguments.get(position).or(spec
+            .repeats
+            .and_then(|_| spec.arguments.last())
+            .filter(|_| position >= spec.arguments.len()));
+        // Free text runs to the end of the line, words that look like
+        // options included (`hide memory add --json is text`).
+        if argument.is_some_and(|argument| matches!(argument.value, Words)) {
+            break;
+        }
+        if let Some(option) = arg
+            .starts_with("--")
+            .then(|| spec.options.iter().find(|option| option.name == arg))
+            .flatten()
+        {
+            for _ in 0..option.values {
+                rest.next();
+            }
             continue;
         }
-        let option = spec
-            .options
-            .iter()
-            .find(|option| option.name == arg)
-            .ok_or_else(|| format!("unknown flag for hide {}: {arg}", spec.words.join(" ")))?;
-        if option.value.is_some() {
-            rest.next();
+        if arg.starts_with("--") && !argument.is_some_and(|argument| argument.value.takes_dashes())
+        {
+            return Err(REMOVED
+                .iter()
+                .find(|(words, option, _)| *words == spec.words && option == arg)
+                .map_or_else(
+                    || {
+                        Refusal::Unknown(format!(
+                            "unknown flag for hide {}: {arg}",
+                            spec.words.join(" ")
+                        ))
+                    },
+                    |(_, _, refusal)| Refusal::Removed(refusal),
+                ));
         }
+        position += 1;
     }
     Ok(())
 }
 
+/// Options a command no longer takes, each with the refusal that says how
+/// to run it without: an unknown flag would not. The contract lists none of
+/// them.
+const REMOVED: &[(&[&str], &str, &str)] = &[
+    (&["file", "open"], "--beside", crate::cli::BESIDE_REMOVED),
+    (&["diff", "open"], "--beside", crate::cli::BESIDE_REMOVED),
+    (&["browser", "open"], "--beside", crate::cli::BESIDE_REMOVED),
+];
+
 fn value_json(value: Input) -> Value {
     match value {
         OneOf(values) => json!({"type": value.name(), "values": values}),
+        Either(one, other) => {
+            json!({"type": value.name(), "of": [value_json(*one), value_json(*other)]})
+        }
         _ => json!({"type": value.name()}),
     }
 }
@@ -2783,9 +3663,12 @@ fn command_json(spec: &Spec) -> Value {
             if let Some(most) = option.repeats {
                 value["repeats_at_most"] = json!(most);
             }
+            if option.values > 1 {
+                value["values"] = json!(option.values);
+            }
             value
         }).collect::<Vec<_>>(),
-        "rest": spec.rest,
+        "rest": spec.rest.map(Rest::text),
         "answers": spec.answers,
     });
     if !spec.refusals.is_empty() {
@@ -2797,19 +3680,155 @@ fn command_json(spec: &Spec) -> Value {
     command
 }
 
+/// `spec` as the contract lists it, with the options `table` retired from
+/// it beside its own.
+fn listed(spec: &Spec, table: &retired::Table) -> Value {
+    let mut command = command_json(spec);
+    if hidden(spec) {
+        command["hidden"] = json!(true);
+    }
+    for flags in table
+        .options
+        .iter()
+        .filter(|flags| flags.command == spec.words)
+    {
+        let renamed: Vec<&retired::Flag> = flags.renamed.iter().collect();
+        // A list that names other options by "any of" names the old
+        // spelling too, right before the option it is now.
+        with_retired(command.get_mut("needs_one_of"), &renamed);
+        for option in command["options"].as_array_mut().into_iter().flatten() {
+            with_retired(option.get_mut("conflicts"), &renamed);
+        }
+        // A retired option is listed as the option it is now, under its old
+        // name: what a caller that types the old spelling reads stays as it
+        // was.
+        let options = command["options"]
+            .as_array_mut()
+            .expect("options are a list");
+        for flag in renamed {
+            let mut entry = options
+                .iter()
+                .find(|option| option["name"] == flag.now)
+                .cloned()
+                .unwrap_or_else(|| json!({"value": null, "required": false, "requires": []}));
+            entry["name"] = json!(flag.old);
+            entry["retired_for"] = json!(flag.now);
+            options.push(entry);
+        }
+    }
+    command
+}
+
+/// `names`, a list of option names, with the old spelling of each of
+/// `renamed` right before the option it is now.
+fn with_retired(names: Option<&mut Value>, renamed: &[&retired::Flag]) {
+    if let Some(list) = names.and_then(Value::as_array_mut) {
+        *list = std::mem::take(list)
+            .into_iter()
+            .flat_map(|name| {
+                let old = renamed
+                    .iter()
+                    .find(|flag| name == flag.now)
+                    .map(|flag| json!(flag.old));
+                old.into_iter().chain([name])
+            })
+            .collect();
+    }
+}
+
+/// The contract's commands: each command of the table, followed by each
+/// retired spelling of it (`hide_shell::retired`) as an entry of its own
+/// under its old words, marked with the command it is now. A calling tool
+/// looks a command up by the words it types and refuses a Hide where they
+/// are gone, so a renamed command keeps its entry for good
+/// (`docs/delivery.md`, The contract a calling tool checks). An entry
+/// follows its command, so two branches that each retire one add lines in
+/// two places.
+fn commands(table: &retired::Table) -> Vec<Value> {
+    let mut commands = Vec::new();
+    for spec in COMMANDS {
+        commands.push(listed(spec, table));
+        for old in retired_spellings(spec, table) {
+            let mut command = listed(spec, table);
+            command["command"] = json!(old.join(" "));
+            command["retired_for"] = json!(spec.words.join(" "));
+            commands.push(command);
+        }
+    }
+    commands
+}
+
+/// The old spellings `table` reads as `spec`: by the rows whose words now
+/// start the command most closely, so a topic's row gives no spelling to a
+/// command a longer row renamed (`workspace info` to `checkout show` is not
+/// also `workspace show`), and none that a longer row keeps as it is.
+fn retired_spellings(spec: &Spec, table: &retired::Table) -> Vec<Vec<&'static str>> {
+    let rows: Vec<&retired::Command> = table
+        .commands
+        .iter()
+        .filter(|row| row.old != row.now && spec.words.starts_with(row.now))
+        .collect();
+    let closest = rows.iter().map(|row| row.now.len()).max().unwrap_or(0);
+    rows.into_iter()
+        .filter(|row| row.now.len() == closest)
+        .map(|row| {
+            row.old
+                .iter()
+                .chain(&spec.words[row.now.len()..])
+                .copied()
+                .collect::<Vec<_>>()
+        })
+        .filter(|old| table.current(old.as_slice()) == spec.words)
+        .collect()
+}
+
+/// Where each topic's printed line carries the answer and, when the
+/// command fails (a non-zero exit), the failure's code; a retired topic
+/// word keeps its key beside the one it is now.
+fn envelopes(table: &retired::Table) -> Value {
+    let mut envelopes = json!({
+        "agent": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "ps": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "letter": {"ok": "ok", "answer": "result", "code": "reason"},
+        "inbox": {"ok": "ok", "answer": "result", "code": "reason"},
+        "watch": {"ok": "ok", "answer": "result", "code": "reason"},
+        "mission": {"ok": "ok", "answer": "result", "code": "reason"},
+        "task": {"ok": "ok", "answer": "result", "code": "reason"},
+        "automation": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "device": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "pane": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "workspace": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "checkout": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "access": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "skill": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "mcp": {"ok": "ok", "answer": "value", "code": "error.code"},
+    });
+    let map = envelopes
+        .as_object_mut()
+        .expect("the envelopes are an object");
+    for row in table.commands {
+        if let ([old], [now]) = (row.old, row.now)
+            && old != now
+            && let Some(envelope) = map.get(*now).cloned()
+        {
+            map.insert((*old).to_owned(), envelope);
+        }
+    }
+    envelopes
+}
+
 /// The contract without its digest.
 fn body() -> Value {
     json!({
         "format": FORMAT,
-        "commands": COMMANDS
+        "commands": commands(&retired::TABLE),
+        // The retired-words table's command rows, kept ones included, so a
+        // reader of text (`scripts/check-retired-spellings.py`) reads an old
+        // spelling by the same longest row as the CLI.
+        "retired_words": retired::TABLE
+            .commands
             .iter()
-            .map(|spec| {
-                let mut command = command_json(spec);
-                if hidden(spec) {
-                    command["hidden"] = json!(true);
-                }
-                command
-            })
+            .map(|row| json!({"old": row.old, "now": row.now}))
             .collect::<Vec<_>>(),
         "value_types": {
             "text": "non-empty, no control characters, does not start with --",
@@ -2832,25 +3851,20 @@ fn body() -> Value {
                 hide_core::pane_command::TEXT_LIMIT
             ),
             "one_of": "one of the listed values",
+            "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
+            "point": "a point of a browser page as <x>,<y>, two decimal numbers",
+            "number": "a finite number, which may be negative or written with an exponent, such as -1.5 or 1e3",
+            "issue": "an issue's number above 0, bare or as #7",
+            "unsigned32": "a decimal integer from 0 to 4294967295",
+            "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
+            "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
+            "card": "a Project Memory card: its number above 0, bare or as m12",
+            "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
+            "word": "one word, taken as written even when it starts with -",
+            "words": "free text: one or more words to the end of the line, joined by spaces, any of them starting with -- included",
+            "either": "either of the values listed under of",
         },
-        // Where each topic's printed line carries the answer and, when the
-        // command fails (a non-zero exit), the failure's code.
-        "envelopes": {
-            "agent": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "ps": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "request": {"ok": "ok", "answer": "result", "code": "reason"},
-            "inbox": {"ok": "ok", "answer": "result", "code": "reason"},
-            "watch": {"ok": "ok", "answer": "result", "code": "reason"},
-            "mission": {"ok": "ok", "answer": "result", "code": "reason"},
-            "plan": {"ok": "ok", "answer": "result", "code": "reason"},
-            "automation": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "device": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "pane": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "workspace": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "access": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "skill": {"ok": "ok", "answer": "value", "code": "error.code"},
-            "mcp": {"ok": "ok", "answer": "value", "code": "error.code"},
-        },
+        "envelopes": envelopes(&retired::TABLE),
         // A bot runs the commands above as its connection, in the mode the
         // operator chose; any of them may answer one of these, with its
         // next_action (PRD hide-external-control B20-B23, mission-87).
@@ -3084,7 +4098,9 @@ mod tests {
     use crate::cli::{CommandKind, parse_args};
 
     /// A value the parser takes, and one the value type rules out.
-    fn sample(value: Input) -> (String, String) {
+    /// A value the parser takes, and one the value type rules out when it
+    /// rules one out: any word is a `Word`, and any words `Words`.
+    fn sample(value: Input) -> (String, Option<String>) {
         let (taken, refused) = match value {
             Text => ("some text", "--x"),
             Key => ("k1", "-x"),
@@ -3106,21 +4122,67 @@ mod tests {
             LinkOrKey => ("k1", "-x"),
             Address => ("192.0.2.7:7842", "nowhere"),
             OneOf(values) => (values[0], "other"),
+            Ref => ("@1", "1"),
+            Point => ("10,-20.5", "10"),
+            Number => ("-1.5", "x"),
+            Issue => ("#7", "!7"),
+            Unsigned32 => ("4294967295", "4294967296"),
+            Any => return ("line one\nline two".to_owned(), None),
+            Filled => ("line one\nline two", ""),
+            Card => ("m12", "x12"),
+            Period => ("3d", "3w"),
+            Word => return ("--a-word".to_owned(), None),
+            Words => return ("--json and some words".to_owned(), None),
+            Either(one, _) => return (sample(*one).0, Some("other".to_owned())),
         };
-        (taken.to_owned(), refused.to_owned())
+        (taken.to_owned(), Some(refused.to_owned()))
     }
 
     /// The command line with every argument and option the contract names,
-    /// less `leave_out`, with `refuse`'s value replaced by a refused one.
+    /// less `leave_out` and an argument an option chosen rules out, with
+    /// `refuse`'s value replaced by a refused one.
     fn argv(spec: &Spec, leave_out: &[&str], refuse: Option<&str>, repeat: usize) -> Vec<String> {
+        let refused = |value: Input, name: &str| {
+            sample(value)
+                .1
+                .unwrap_or_else(|| panic!("{name}: {} rules out no value", value.name()))
+        };
+        let mut options = Vec::new();
+        let mut selected = Vec::new();
+        for option in spec.options {
+            // Help exits before delivery and has its own standalone argv.
+            if option.name == "--help"
+                || leave_out.contains(&option.name)
+                || option.conflicts.iter().any(|name| selected.contains(name))
+            {
+                continue;
+            }
+            selected.push(option.name);
+            options.push(option.name.to_owned());
+            if let Some(value) = option.value {
+                for word in 0..option.values {
+                    options.push(if word == 0 && refuse == Some(option.name) {
+                        refused(value, option.name)
+                    } else {
+                        sample(value).0
+                    });
+                }
+            }
+        }
         let mut argv = vec!["hide".to_owned()];
         argv.extend(spec.words.iter().map(|word| (*word).to_owned()));
         for (index, argument) in spec.arguments.iter().enumerate() {
-            let (taken, refused) = sample(argument.value);
+            // An argument an option stands for (`click @ref | --text`).
+            let ruled_out = spec.options.iter().any(|option| {
+                selected.contains(&option.name) && option.conflicts.contains(&argument.name)
+            });
+            if leave_out.contains(&argument.name) || ruled_out {
+                continue;
+            }
             let value = if refuse == Some(argument.name) {
-                refused
+                refused(argument.value, argument.name)
             } else {
-                taken
+                sample(argument.value).0
             };
             let last = index + 1 == spec.arguments.len();
             for copy in 0..if last { repeat } else { 1 } {
@@ -3134,34 +4196,20 @@ mod tests {
                 ));
             }
         }
-        let mut selected = Vec::new();
-        for option in spec.options {
-            // Help exits before delivery and has its own standalone argv.
-            if option.name == "--help"
-                || leave_out.contains(&option.name)
-                || option.conflicts.iter().any(|name| selected.contains(name))
-            {
-                continue;
-            }
-            selected.push(option.name);
-            argv.push(option.name.to_owned());
-            if let Some(value) = option.value {
-                let (taken, refused) = sample(value);
-                argv.push(if refuse == Some(option.name) {
-                    refused
-                } else {
-                    taken
-                });
-            }
-        }
+        argv.extend(options);
         // The words after `--` come unless an option chosen rules them out.
         let rest_ruled_out = selected.iter().any(|name| {
             spec.options
                 .iter()
                 .any(|option| option.name == *name && option.conflicts.contains(&REST))
         });
-        if spec.rest.is_some() && !leave_out.contains(&REST) && !rest_ruled_out {
-            argv.extend(["--".to_owned(), "--model".to_owned()]);
+        match spec.rest {
+            Some(Rest::Passed(_)) if !leave_out.contains(&REST) && !rest_ruled_out => {
+                argv.extend(["--".to_owned(), "--model".to_owned()]);
+            }
+            // Nothing follows: the command's own arguments came before it.
+            Some(Rest::Arguments) => argv.push("--".to_owned()),
+            _ => {}
         }
         argv
     }
@@ -3191,7 +4239,16 @@ mod tests {
                 | CommandKind::Access(_)
                 | CommandKind::Pane(_)
                 | CommandKind::Store(_)
-                | CommandKind::WorkspaceRemove(_))
+                | CommandKind::WorkspaceRemove(_)
+                | CommandKind::BrowserOpen { .. }
+                | CommandKind::BrowserConnect { .. }
+                | CommandKind::BrowserPage(_)
+                | CommandKind::WorkspaceAction { .. }
+                | CommandKind::ViewList { .. }
+                | CommandKind::ViewStatus { .. }
+                | CommandKind::Links(_)
+                | CommandKind::Session(_)
+                | CommandKind::Memory(_))
         )
     }
 
@@ -3239,11 +4296,6 @@ mod tests {
                         );
                         continue;
                     }
-                    let other = spec
-                        .options
-                        .iter()
-                        .find(|other| other.name == *conflict)
-                        .unwrap();
                     // The conflict goes before `--`: after it, every word
                     // is the agent's own, not an option of the command.
                     let mut both = allowed.clone();
@@ -3251,10 +4303,26 @@ mod tests {
                         .iter()
                         .position(|word| word == "--")
                         .unwrap_or(both.len());
-                    both.insert(at, other.name.to_owned());
-                    if let Some(value) = other.value {
-                        both.insert(at + 1, sample(value).0);
-                    }
+                    // An argument the option stands for (`click @ref |
+                    // --text`) comes as its value.
+                    let inserted = match spec.options.iter().find(|other| other.name == *conflict) {
+                        Some(other) => std::iter::once(other.name.to_owned())
+                            .chain(other.value.into_iter().flat_map(|value| {
+                                std::iter::repeat_n(sample(value).0, other.values)
+                            }))
+                            .collect::<Vec<_>>(),
+                        None => {
+                            let argument = spec
+                                .arguments
+                                .iter()
+                                .find(|argument| argument.name == *conflict)
+                                .unwrap_or_else(|| {
+                                    panic!("hide {command}: {conflict} is no option or argument")
+                                });
+                            vec![sample(argument.value).0]
+                        }
+                    };
+                    both.splice(at..at, inserted);
                     assert!(
                         !takes(&both),
                         "hide {command} {} with {conflict}",
@@ -3277,7 +4345,7 @@ mod tests {
                         option.name
                     );
                 }
-                if option.value.is_some() {
+                if option.value.is_some_and(|value| sample(value).1.is_some()) {
                     assert!(
                         !takes(&argv(spec, option.conflicts, Some(option.name), most)),
                         "hide {command} {} refused value",
@@ -3286,8 +4354,18 @@ mod tests {
                 }
             }
             for argument in spec.arguments {
+                if sample(argument.value).1.is_none() {
+                    continue;
+                }
+                // The options that stand for the argument stay out.
+                let standing_for: Vec<&str> = spec
+                    .options
+                    .iter()
+                    .filter(|option| option.conflicts.contains(&argument.name))
+                    .map(|option| option.name)
+                    .collect();
                 assert!(
-                    !takes(&argv(spec, &[], Some(argument.name), most)),
+                    !takes(&argv(spec, &standing_for, Some(argument.name), most)),
                     "hide {command} refused {}",
                     argument.name
                 );
@@ -3307,6 +4385,11 @@ mod tests {
             "text" => "some text".to_owned(),
             "body" => "multi\nline body".to_owned(),
             "paste_text" => "line one\nline two\tend".to_owned(),
+            "unsigned" | "unsigned32" => "1".to_owned(),
+            "ref" => "@1".to_owned(),
+            "number" => "-1.5".to_owned(),
+            "word" => "--a-word".to_owned(),
+            "either" => exported_sample(&value["of"][0]),
             other => panic!("no sample for {other}"),
         }
     }
@@ -3359,7 +4442,10 @@ mod tests {
                 if let Some(option) = options.iter().find(|option| option["name"] == form) {
                     argv.push(form.to_owned());
                     if !option["value"].is_null() {
-                        argv.push(exported_sample(&option["value"]));
+                        // `--xy <x> <y>` takes two.
+                        for _ in 0..option["values"].as_u64().unwrap_or(1) {
+                            argv.push(exported_sample(&option["value"]));
+                        }
                     }
                 } else {
                     let argument = arguments
@@ -3482,14 +4568,28 @@ mod tests {
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut documents = vec![("usage".to_owned(), crate::mission_cli::USAGE.to_owned())];
-        for path in [
-            "assets/mission/help.md",
-            "assets/guide.md",
-            "../docs/delivery.md",
-            "../docs/agent-hooks.md",
-        ] {
+        let mut paths: Vec<String> = ["assets/mission/help.md", "assets/guide.md"]
+            .map(str::to_owned)
+            .to_vec();
+        // A split document is its table of contents and the pieces in its folder.
+        for document in ["delivery", "agent-hooks"] {
+            paths.push(format!("../docs/{document}.md"));
+            let mut pieces: Vec<String> =
+                std::fs::read_dir(root.join(format!("../docs/{document}")))
+                    .unwrap()
+                    .map(|piece| {
+                        format!(
+                            "../docs/{document}/{}",
+                            piece.unwrap().file_name().to_string_lossy()
+                        )
+                    })
+                    .collect();
+            pieces.sort();
+            paths.extend(pieces);
+        }
+        for path in &paths {
             documents.push((
-                path.to_owned(),
+                path.clone(),
                 std::fs::read_to_string(root.join(path)).unwrap(),
             ));
         }
@@ -3682,10 +4782,10 @@ mod tests {
         assert!(admit(&args(&["agent", "resume", "a1"])).is_err());
         assert!(admit(&args(&["watch", "pause", "w1"])).is_err());
         assert!(admit(&args(&["factory", "status"])).is_ok());
-        assert!(admit(&args(&["request", "send", "t", "--wait"])).is_err());
+        assert!(admit(&args(&["letter", "send", "t", "--wait"])).is_err());
         assert!(parse_args(&args(&["hide", "watch", "stop", "w1", "--observer", "o"])).is_err());
         // A value that looks like a flag is a value.
-        assert!(admit(&args(&["request", "send", "t", "--body", "--wait"])).is_ok());
+        assert!(admit(&args(&["letter", "send", "t", "--body", "--wait"])).is_ok());
         // What `--` passes through is the agent's own.
         assert!(admit(&args(&["agent", "spawn", "--", "--model", "x"])).is_ok());
         assert!(
@@ -3701,6 +4801,56 @@ mod tests {
         );
         assert!(admit(&args(&["inbox", "--hook", "--bell"])).is_err());
         assert!(admit(&args(&["inbox", "--prompt-digest", "d"])).is_err());
+        // Free text runs to the end of the line, and a word may start with
+        // dashes where the argument takes any word.
+        assert!(admit(&args(&["memory", "add", "--json", "is", "text"])).is_ok());
+        assert!(admit(&args(&["memory", "stale", "m3", "--reason", "x"])).is_ok());
+        assert!(admit(&args(&["memory", "placed", "m3", "--x"])).is_ok());
+        assert!(admit(&args(&["memory", "show", "--x"])).is_err());
+        // An option's value of two words.
+        assert!(admit(&args(&["browser", "click", "d", "--xy", "1", "--2"])).is_ok());
+        // `--` ends a browser command's options.
+        assert!(admit(&args(&["browser", "type", "d", "--", "--x"])).is_ok());
+        assert!(admit(&args(&["browser", "type", "d", "--x"])).is_err());
+        // An option a command no longer takes says how to run it without.
+        for topic in ["file", "diff", "browser"] {
+            assert_eq!(
+                admit(&args(&[topic, "open", "a.md", "--beside"])),
+                Err(Refusal::Removed(crate::cli::BESIDE_REMOVED)),
+                "{topic}"
+            );
+        }
+    }
+
+    /// The value types of the seven topics hold at the edges of what their
+    /// parsers take: an empty `any` and a `filled` with line breaks, a
+    /// number with an exponent, an issue written `#7`, the largest
+    /// `unsigned32` and one past it.
+    #[test]
+    fn the_seven_topics_value_types_hold_at_their_edges() {
+        let line = |words: &[&str]| hide_line(words);
+        for taken in [
+            &["browser", "fill", "d1", "@2", ""][..],
+            &["browser", "press", "d1", ""],
+            &["browser", "type", "d1", "line one\nline two"],
+            &["browser", "click", "d1", "--xy", "1e3", "-2"],
+            &["links", "issue", "#7"],
+            &["session", "list", "--limit", "4294967295"],
+        ] {
+            assert!(
+                takes(&line(taken)),
+                "{taken:?}: {:?}",
+                parse_args(&line(taken))
+            );
+        }
+        for refused in [
+            &["browser", "type", "d1", ""][..],
+            &["links", "issue", "!7"],
+            &["session", "list", "--limit", "4294967296"],
+            &["session", "read", "s1", "--from", "4294967296"],
+        ] {
+            assert!(!takes(&line(refused)), "{refused:?}");
+        }
     }
 
     /// The verbs one Hide runs on another machine's account are marked
@@ -3739,6 +4889,911 @@ mod tests {
                 device.contains(&(kept, false)),
                 "device {kept} is not listed"
             );
+        }
+    }
+
+    /// The option names that take more than one value type across the
+    /// table, each with why it stays: changing either side changes a value
+    /// type of the contract, which a calling tool matches exactly
+    /// (`docs/delivery.md`, The contract a calling tool checks), so each
+    /// waits for a release that changes the contract's format unless its
+    /// reason says it is by design.
+    const VALUE_TYPE_EXCEPTIONS: &[(&str, &str)] = &[
+        (
+            "--actor",
+            "text on agent end|sleep|archive (any name an agent goes by), key on watch start|assign (an agent id); one type changes the contract",
+        ),
+        (
+            "--brief",
+            "by design: text on agent spawn, whose brief is typed as the first prompt and cannot carry a line break; body on automation add|edit, whose brief is kept and may span lines",
+        ),
+        (
+            "--for",
+            "by design: span (minutes or hours) for a mission's hold and delay, deadline (1h to 30d) for a wait",
+        ),
+        (
+            "--intent",
+            "text on agent spawn, key on letter send|reply; a calling tool (sasu) matches both types",
+        ),
+        (
+            "--key",
+            "by design: a key's name on pane send, the asking machine's public key on device accept-ssh, which another Hide sends",
+        ),
+        (
+            "--kind",
+            "by design: a letter's kind (one_of) on letter send, an agent's kind (text) elsewhere",
+        ),
+        (
+            "--request",
+            "by design: the asking machine's request id (key) on device accept-ssh, which another Hide sends; a request's number (unsigned32) on session read",
+        ),
+        (
+            "--verify",
+            "unsigned on the commands that act on a page; one_of 300 on those that read one, which took only the default (KEPT_VERIFY)",
+        ),
+        (
+            "--status",
+            "by design: a mission node's status (working, done, dropped) and a plan step's, which can also go back to planned",
+        ),
+        (
+            "--name",
+            "key on access request (a bot's name), text elsewhere; one type changes the contract",
+        ),
+    ];
+
+    /// The option names of `commands` that take more than one value type,
+    /// less the `allowed` ones, and an allowed one that no longer does.
+    fn value_type_problems(commands: &[Spec], allowed: &[(&str, &str)]) -> Vec<String> {
+        // `one_of` with other values is another type: `--status` of a
+        // mission node is not a plan step's.
+        let kind = |value: Option<Input>| match value {
+            None => "switch".to_owned(),
+            Some(OneOf(values)) => {
+                let mut values = values.to_vec();
+                values.sort_unstable();
+                format!("one_of[{}]", values.join(","))
+            }
+            Some(value) => value.name().to_owned(),
+        };
+        let mut types: std::collections::BTreeMap<&str, std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for spec in commands {
+            for option in spec.options {
+                types
+                    .entry(option.name)
+                    .or_default()
+                    .insert(kind(option.value));
+            }
+        }
+        let mut problems = Vec::new();
+        for (name, kinds) in &types {
+            if kinds.len() > 1 && !allowed.iter().any(|(allowed, _)| allowed == name) {
+                problems.push(format!(
+                    "{name} takes {kinds:?}; give it one value type or list it with its reason"
+                ));
+            }
+        }
+        for (name, _) in allowed {
+            if types.get(name).is_none_or(|kinds| kinds.len() < 2) {
+                problems.push(format!(
+                    "{name} takes one value type now; drop its exception"
+                ));
+            }
+        }
+        problems
+    }
+
+    /// An option name takes one value type across the table, but for the
+    /// exceptions with their reasons (`hided/AGENTS.md`, Options).
+    #[test]
+    fn an_option_name_takes_one_value_type_across_the_table() {
+        assert_eq!(
+            value_type_problems(COMMANDS, VALUE_TYPE_EXCEPTIONS),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn the_value_type_guard_catches_a_second_type_and_a_stale_exception() {
+        const WRONG: &[Spec] = &[
+            spec(&["x", "add"], &[], &[optional("--depth", Text)], &[]),
+            spec(&["x", "list"], &[], &[optional("--depth", Unsigned)], &[]),
+            spec(&["x", "show"], &[], &[optional("--for", Span)], &[]),
+            spec(
+                &["x", "a"],
+                &[],
+                &[optional("--mode", OneOf(&["a", "b"]))],
+                &[],
+            ),
+            spec(
+                &["x", "b"],
+                &[],
+                &[optional("--mode", OneOf(&["a", "c"]))],
+                &[],
+            ),
+        ];
+        let problems = value_type_problems(WRONG, &[("--for", "two ranges")]).join("\n");
+        assert!(problems.contains("--depth takes"), "{problems}");
+        assert!(problems.contains("--mode takes"), "{problems}");
+        assert!(
+            problems.contains("--for takes one value type now"),
+            "{problems}"
+        );
+    }
+
+    /// The verbs of `commands` with no line in `registry`, and a line no
+    /// command uses.
+    fn verb_problems(commands: &[Spec], registry: &[(&str, &str)]) -> Vec<String> {
+        let used: std::collections::BTreeSet<&str> = commands
+            .iter()
+            .filter_map(|spec| verb(spec.words))
+            .collect();
+        let mut problems = Vec::new();
+        for verb in &used {
+            match registry.iter().find(|(name, _)| name == verb) {
+                None => problems.push(format!(
+                    "hide … {verb} has no line in VERBS; add what it means, or use a verb that is there"
+                )),
+                Some((_, meaning)) if meaning.trim().is_empty() => {
+                    problems.push(format!("{verb} has an empty line in VERBS"))
+                }
+                Some(_) => {}
+            }
+        }
+        for (verb, _) in registry {
+            if !used.contains(verb) {
+                problems.push(format!("no command uses {verb}; drop its line from VERBS"));
+            }
+        }
+        problems
+    }
+
+    /// Every verb of the table has its one line of meaning (`VERBS`).
+    #[test]
+    fn every_verb_of_the_table_is_in_the_registry() {
+        assert_eq!(verb_problems(COMMANDS, VERBS), Vec::<String>::new());
+        assert_eq!(verb(&["agent", "profile", "add"]), Some("add"));
+        assert_eq!(verb(&["agent", "show", "here"]), Some("show"));
+        assert_eq!(verb(&["inbox", "--hook"]), None);
+        assert_eq!(verb(&["ps"]), None);
+    }
+
+    #[test]
+    fn the_verb_guard_catches_a_new_verb_and_an_unused_line() {
+        const WRONG: &[Spec] = &[spec(&["x", "frobnicate"], &[], &[], &[])];
+        let problems = verb_problems(WRONG, &[("list", "list things")]).join("\n");
+        assert!(problems.contains("frobnicate has no line"), "{problems}");
+        assert!(problems.contains("no command uses list"), "{problems}");
+    }
+
+    /// One `hide` line of a usage: the commands its leading words name
+    /// (`ack|cancel|show` names three), the alternatives of the placeholder
+    /// after them (`<id|name|pane|here>`), and the options it shows.
+    struct UsageLine {
+        commands: Vec<Vec<String>>,
+        subjects: Vec<String>,
+        options: std::collections::BTreeSet<String>,
+        text: String,
+    }
+
+    fn usage_lines(text: &str) -> Vec<UsageLine> {
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            let line = line.trim().trim_start_matches("usage: ");
+            let Some(rest) = line.strip_prefix("hide ") else {
+                continue;
+            };
+            let mut commands: Vec<Vec<String>> = vec![Vec::new()];
+            let mut words = rest.split_whitespace().peekable();
+            while let Some(word) = words.peek() {
+                let named = word.split('|').all(|alternative| {
+                    alternative.starts_with(|c: char| c.is_ascii_lowercase())
+                        && alternative
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                });
+                if !named {
+                    break;
+                }
+                commands = commands
+                    .iter()
+                    .flat_map(|command| {
+                        word.split('|').map(move |alternative| {
+                            let mut command = command.clone();
+                            command.push(alternative.to_owned());
+                            command
+                        })
+                    })
+                    .collect();
+                words.next();
+            }
+            let subjects = words
+                .next()
+                .and_then(|word| word.strip_prefix('<'))
+                .and_then(|word| word.strip_suffix('>'))
+                .map(|word| word.split('|').map(str::to_owned).collect())
+                .unwrap_or_default();
+            let options = line
+                .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+                .filter(|word| word.starts_with("--") && word.len() > 2 && *word != "--help")
+                .map(str::to_owned)
+                .collect();
+            lines.push(UsageLine {
+                commands,
+                subjects,
+                options,
+                text: line.to_owned(),
+            });
+        }
+        lines
+    }
+
+    /// Commands the usage leaves out, each with why: a program calls them
+    /// and no person or agent types them.
+    const PROGRAM_ONLY: &[(&str, &str)] = &[(
+        "inbox --confirm",
+        "the prompt hook confirms the letters it showed (hide-agent-hooks/src/hook_request.rs)",
+    )];
+
+    /// Options of the table the usage leaves out, each with why: a spelling
+    /// a parser took by accident, kept so it still runs, and taught nowhere.
+    const UNTAUGHT: &[(&str, &str)] = &[(
+        "--verify",
+        "browser snapshot, wait, screenshot, eval, console and network took --verify 300, the default, and refused every other value",
+    )];
+
+    /// Where the usage and the table disagree, both ways: a command of the
+    /// table that `usage_of` (its `--help`) does not show, with every option
+    /// the table gives it but `--json`, which a command that always prints
+    /// JSON takes too; and a `hide` line of one of `usages` that names a
+    /// command or an option the table does not have. A line of a topic
+    /// outside the table is read only where the table names its command.
+    fn usage_problems(
+        commands: &[Spec],
+        usage_of: &dyn Fn(&Spec) -> String,
+        usages: &[(String, String)],
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        for spec in commands {
+            let name = spec.words.join(" ");
+            if hidden(spec) || PROGRAM_ONLY.iter().any(|(command, _)| *command == name) {
+                continue;
+            }
+            let plain: Vec<&str> = spec
+                .words
+                .iter()
+                .copied()
+                .filter(|word| !word.starts_with('-'))
+                .collect();
+            let modes: Vec<&str> = spec
+                .words
+                .iter()
+                .copied()
+                .filter(|word| word.starts_with('-'))
+                .collect();
+            let text = usage_of(spec);
+            let lines: Vec<UsageLine> = usage_lines(&text)
+                .into_iter()
+                .filter(|line| {
+                    let named = line.commands.iter().any(|command| command == &plain)
+                        || plain.split_last().is_some_and(|(subject, command)| {
+                            line.commands.iter().any(|named| named == command)
+                                && line
+                                    .subjects
+                                    .iter()
+                                    .any(|alternative| alternative == subject)
+                        });
+                    named && modes.iter().all(|mode| line.options.contains(*mode))
+                })
+                .collect();
+            if lines.is_empty() {
+                problems.push(format!("hide {name} is not in its --help:\n{text}"));
+                continue;
+            }
+            for option in spec.options {
+                if option.name == "--help"
+                    || (option.name == "--json" && option.value.is_none())
+                    || (UNTAUGHT.iter().any(|(name, _)| *name == option.name)
+                        && matches!(option.value, Some(OneOf(["300"]))))
+                {
+                    continue;
+                }
+                if !lines.iter().any(|line| line.options.contains(option.name)) {
+                    problems.push(format!("hide {name} {} is not in its --help", option.name));
+                }
+            }
+        }
+        for (topic, text) in usages {
+            for line in usage_lines(text) {
+                for command in &line.commands {
+                    if command.last().is_some_and(|word| word == "help") {
+                        continue;
+                    }
+                    let named: Vec<&Spec> = commands
+                        .iter()
+                        .filter(|spec| {
+                            spec.words
+                                .iter()
+                                .copied()
+                                .filter(|word| !word.starts_with('-'))
+                                .eq(command.iter().map(String::as_str))
+                        })
+                        .collect();
+                    if named.is_empty() {
+                        if command
+                            .first()
+                            .is_some_and(|word| TOPICS.contains(&word.as_str()))
+                        {
+                            problems.push(format!(
+                                "the {topic} usage shows hide {}, which the table does not name: {}",
+                                command.join(" "),
+                                line.text
+                            ));
+                        }
+                        continue;
+                    }
+                    for option in &line.options {
+                        let known = named.iter().any(|spec| {
+                            spec.words.contains(&option.as_str())
+                                || spec
+                                    .options
+                                    .iter()
+                                    .any(|known| known.name == option.as_str())
+                        });
+                        if !known {
+                            problems.push(format!(
+                                "the {topic} usage shows hide {} {option}, which the table does not give it",
+                                command.join(" ")
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        problems
+    }
+
+    /// What `hide <command> --help` prints.
+    fn help_of(spec: &Spec) -> String {
+        let mut line = hide_line(spec.words);
+        line.push("--help".to_owned());
+        match parse_args(&line) {
+            Ok(CommandKind::Usage(text)) => text,
+            Ok(CommandKind::AgentSpawnHelp) => crate::agent_cli::SPAWN_HELP.to_owned(),
+            other => panic!("hide {} --help: {other:?}", spec.words.join(" ")),
+        }
+    }
+
+    /// The usage of each topic a command of the table is under, and of the
+    /// topics inside one.
+    fn topic_usages() -> Vec<(String, String)> {
+        // Every topic a command of the table is under, `checkout` and
+        // `session` among them.
+        let topics: std::collections::BTreeSet<&str> =
+            COMMANDS.iter().map(|spec| spec.words[0]).collect();
+        topics
+            .into_iter()
+            .map(|topic| (topic, None))
+            .chain(SUBTOPICS.iter().map(|words| (words[0], Some(words[1]))))
+            .map(|(topic, verb)| {
+                let text = crate::cli::command_usage(topic, verb)
+                    .unwrap_or_else(|| panic!("hide {topic} has no usage"));
+                (
+                    verb.map_or(topic.to_owned(), |verb| format!("{topic} {verb}")),
+                    text,
+                )
+            })
+            .collect()
+    }
+
+    /// Every topic a command of the table is under is a topic of
+    /// `cli::TOPICS`: the one list the first screen, its `--help` and
+    /// `hide help <topic>` read.
+    #[test]
+    fn every_topic_of_the_table_is_a_help_topic() {
+        for spec in COMMANDS {
+            let topic = spec.words[0];
+            assert!(
+                crate::cli::TOPICS.iter().any(|known| known.word == topic),
+                "hide {topic} is in the contract table and not in cli::TOPICS"
+            );
+        }
+    }
+
+    /// Every command and option of the table is in its topic's `--help`,
+    /// and every `hide` line and option of a usage is in the table
+    /// (`hided/AGENTS.md`, Help).
+    #[test]
+    fn the_usage_and_the_table_name_the_same_commands_and_options() {
+        assert_eq!(
+            usage_problems(COMMANDS, &help_of, &topic_usages()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn the_usage_guard_catches_a_drift_either_way() {
+        const TABLE: &[Spec] = &[
+            spec(&["mission", "list"], &[], &[optional("--since", Span)], &[]),
+            spec(&["mission", "show"], &[], &[], &[]),
+        ];
+        let usage = |_: &Spec| "usage:\n  hide mission list\n  hide mission settings".to_owned();
+        let usages = [(
+            "mission".to_owned(),
+            "hide mission list [--limit <n>]\nhide mission take <id>".to_owned(),
+        )];
+        let problems = usage_problems(TABLE, &usage, &usages).join("\n");
+        for caught in [
+            "hide mission list --since is not in its --help",
+            "hide mission show is not in its --help",
+            "shows hide mission list --limit",
+            "shows hide mission take, which the table does not name",
+        ] {
+            assert!(problems.contains(caught), "{caught} not in:\n{problems}");
+        }
+    }
+
+    /// `hide` and `words`, as a command line.
+    fn hide_line<S: AsRef<str>>(words: &[S]) -> Vec<String> {
+        std::iter::once("hide")
+            .chain(words.iter().map(AsRef::as_ref))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// What is wrong with a retired-words table: an old spelling the parser
+    /// reads otherwise than the command it is now, a retired (command, word)
+    /// a current command uses, an option row whose command, option or
+    /// values the contract table does not have.
+    fn retired_problems(table: &retired::Table) -> Vec<String> {
+        let mut problems = Vec::new();
+        for row in table.commands.iter().filter(|row| row.old != row.now) {
+            let old = row.old.join(" ");
+            if let Some(spec) = COMMANDS.iter().find(|spec| spec.words.starts_with(row.old)) {
+                problems.push(format!(
+                    "retired hide {old} is used by hide {}",
+                    spec.words.join(" ")
+                ));
+            }
+            if let [topic] = row.old
+                && TOPICS.contains(topic)
+            {
+                problems.push(format!("retired hide {old} is a topic of the table"));
+            }
+            let mut lines: Vec<Vec<String>> = COMMANDS
+                .iter()
+                .filter(|spec| spec.words.starts_with(row.now))
+                .map(|spec| argv(spec, &[], None, spec.repeats.unwrap_or(1)))
+                .collect();
+            // A command outside the table is read by its words alone, or
+            // with one subject after them (`session show <id>`), and must
+            // be one: the parser reads both lines through the table, so a
+            // row whose words now name nothing reads the same either way.
+            if lines.is_empty() {
+                let bare = hide_line(row.now);
+                let mut subject = bare.clone();
+                subject.push("probe-1".to_owned());
+                let command = |line: &Vec<String>| {
+                    !matches!(
+                        parse_args(line),
+                        Err(_) | Ok(CommandKind::Open | CommandKind::OpenPath { .. })
+                    )
+                };
+                match [bare, subject].into_iter().find(command) {
+                    Some(now) => lines.push(now),
+                    None => {
+                        problems.push(format!(
+                            "hide {} names no command; the row would read hide {old} as nothing",
+                            row.now.join(" ")
+                        ));
+                        lines.push(hide_line(row.now));
+                    }
+                }
+            }
+            // A topic of the table keeps its retired word's envelope.
+            if let ([old_topic], [now_topic]) = (row.old, row.now)
+                && TOPICS.contains(now_topic)
+            {
+                let envelopes = envelopes(table);
+                if envelopes.get(*old_topic).is_none() || envelopes.get(*now_topic).is_none() {
+                    problems.push(format!(
+                        "the contract's envelopes have no {old_topic} beside {now_topic}"
+                    ));
+                }
+            }
+            for now in lines {
+                let mut then = hide_line(row.old);
+                then.extend_from_slice(&now[1 + row.now.len()..]);
+                if parse_args(&then) != parse_args(&now) {
+                    problems.push(format!(
+                        "{} is not read as {}",
+                        then.join(" "),
+                        now.join(" ")
+                    ));
+                }
+            }
+        }
+        for flags in table.options {
+            let command = flags.command.join(" ");
+            let Some(spec) = COMMANDS.iter().find(|spec| spec.words == flags.command) else {
+                problems.push(format!("hide {command} is no command of the table"));
+                continue;
+            };
+            let valued: std::collections::BTreeSet<&str> = spec
+                .options
+                .iter()
+                .filter(|option| option.value.is_some())
+                .map(|option| option.name)
+                .collect();
+            if valued != flags.valued.iter().copied().collect() {
+                problems.push(format!(
+                    "hide {command} takes a value for {valued:?}, the row says {:?}",
+                    flags.valued
+                ));
+            }
+            for flag in flags.renamed {
+                let Some(now) = spec.options.iter().find(|option| option.name == flag.now) else {
+                    problems.push(format!("hide {command} has no {}", flag.now));
+                    continue;
+                };
+                if now.value.is_some() != (flag.arity > 0) {
+                    problems.push(format!(
+                        "hide {command} {} takes {} values",
+                        flag.old, flag.arity
+                    ));
+                }
+                // The old name stays in the contract as the retired option,
+                // with the value type it had; a current option of the same
+                // name would change that type (`--json <plan>` as `--json`).
+                if spec.options.iter().any(|option| option.name == flag.old) {
+                    problems.push(format!("retired hide {command} {} is used", flag.old));
+                }
+                let now_line = argv(spec, now.conflicts, None, spec.repeats.unwrap_or(1));
+                let mut then = now_line.clone();
+                if let Some(at) = then.iter().position(|word| word == flag.now) {
+                    then[at] = flag.old.to_owned();
+                }
+                if parse_args(&then) != parse_args(&now_line) {
+                    problems.push(format!(
+                        "{} is not read as {}",
+                        then.join(" "),
+                        now_line.join(" ")
+                    ));
+                }
+            }
+        }
+        problems
+    }
+
+    /// Every retired spelling reads as the command it is now, and no
+    /// current command uses one (`hided/AGENTS.md`, Renaming).
+    #[test]
+    fn each_retired_spelling_parses_as_the_command_it_is_now() {
+        assert_eq!(retired_problems(&retired::TABLE), Vec::<String>::new());
+        assert_eq!(
+            parse_args(&hide_line(&["plan", "set", "--json", "{\"nodes\": []}"])),
+            parse_args(&hide_line(&["task", "set", "--inline", "{\"nodes\": []}"]))
+        );
+        assert!(matches!(
+            parse_args(&hide_line(&["plan", "show"])),
+            Ok(CommandKind::Plan(_))
+        ));
+    }
+
+    /// A malformed line of a renamed Workspace command is refused in the
+    /// same form under both spellings: JSON a program reads, not text.
+    #[test]
+    fn a_refused_old_spelling_answers_in_the_form_of_the_command_it_is_now() {
+        for (old, now) in [
+            ("workspace purpose", "checkout purpose"),
+            ("workspace info extra", "checkout show extra"),
+            ("workspace remove", "checkout remove"),
+            ("workspace remove p --bogus", "checkout remove p --bogus"),
+            ("view status", "view show"),
+        ] {
+            let (old, now) = (hide_line(&shell_words(old)), hide_line(&shell_words(now)));
+            assert!(parse_args(&now).is_err(), "{now:?}");
+            assert_eq!(parse_args(&old), parse_args(&now), "{old:?}");
+            assert!(crate::cli::refuses_as_json(&now), "{now:?}");
+            assert!(crate::cli::refuses_as_json(&old), "{old:?}");
+        }
+        for command in retired::TABLE.commands {
+            assert_eq!(
+                crate::cli::refuses_as_json(&hide_line(command.old)),
+                crate::cli::refuses_as_json(&hide_line(command.now)),
+                "{:?}",
+                command.old
+            );
+        }
+    }
+
+    /// An old spelling of the second batch of names (`hided/AGENTS.md`, One
+    /// name per thing) parses as the command it is now, and the rewrite
+    /// leaves an option's value, the words after `--` and a hook's own
+    /// `workspace info --hook` as they are.
+    #[test]
+    fn an_old_spelling_keeps_its_values_the_words_after_dashes_and_the_hooks_command() {
+        let parse = |line: &str| parse_args(&hide_line(&shell_words(line)));
+        let same = |old: &str, now: &str| {
+            let (then, today) = (parse(old), parse(now));
+            assert!(today.is_ok(), "{now}: {today:?}");
+            assert_eq!(then, today, "{old}");
+            format!("{today:?}")
+        };
+        assert!(matches!(
+            parse("workspace info --hook"),
+            Ok(CommandKind::WorkspaceHookInfo)
+        ));
+        assert!(matches!(
+            parse("workspace info"),
+            Ok(CommandKind::WorkspaceInfo)
+        ));
+        assert!(matches!(
+            parse("checkout show"),
+            Ok(CommandKind::WorkspaceInfo)
+        ));
+        same(
+            "workspace purpose 'fix login'",
+            "checkout purpose 'fix login'",
+        );
+        same(
+            "workspace remove ../w --force",
+            "checkout remove ../w --force",
+        );
+        same(
+            "inbox --ack letter-2~0123456789ab",
+            "inbox ack letter-2~0123456789ab",
+        );
+        same("session record agent-7", "session show agent-7");
+        same("view status browser-3", "view show browser-3");
+        same(
+            "skill on archify --agent codex",
+            "skill on archify --kind codex",
+        );
+        same("mcp off github --agent pi", "mcp off github --kind pi");
+        same(
+            "mission plan --json '{\"nodes\": []}'",
+            "mission plan --inline '{\"nodes\": []}'",
+        );
+        same(
+            "plan set --json '{\"nodes\": []}'",
+            "task set --inline '{\"nodes\": []}'",
+        );
+        same(
+            "automation edit a1 --own-folder --task 'Say hi'",
+            "automation edit a1 --no-repo --brief 'Say hi'",
+        );
+        // The value of a retired option that looks like one is its value.
+        let added = same(
+            "automation add --name n --task --folder --schedule 'daily 09:00' --kind claude",
+            "automation add --name n --brief --folder --schedule 'daily 09:00' --kind claude",
+        );
+        assert!(
+            added.contains("task: \"--folder\"") && added.contains("folder: None"),
+            "{added}"
+        );
+        // The words after `--` are the server's.
+        let edited = same(
+            "mcp update fs -- server --agent codex --task t",
+            "mcp edit fs -- server --agent codex --task t",
+        );
+        assert!(
+            edited.contains("\"--agent\", \"codex\", \"--task\""),
+            "{edited}"
+        );
+    }
+
+    /// `line` split as a POSIX shell splits it.
+    fn shell_words(line: &str) -> Vec<String> {
+        hide_shell::shell_line(line, hide_shell::Syntax::Posix)
+            .commands
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+
+    /// The retired-words guard catches a row the parser reads otherwise, a
+    /// retired word a current command uses, and an option row that does
+    /// not match the table.
+    #[test]
+    fn the_retired_words_guard_catches_a_wrong_row() {
+        use retired::{Command, Flag, Flags, Table};
+        const WRONG: Table = Table {
+            commands: &[
+                // Read as `task`, not as `agent`.
+                Command {
+                    old: &["plan"],
+                    now: &["agent"],
+                },
+                // `ps` is a current command.
+                Command {
+                    old: &["ps"],
+                    now: &["task"],
+                },
+                // A misspelt new word names nothing.
+                Command {
+                    old: &["letters"],
+                    now: &["lettr"],
+                },
+                // `wait` has no envelope to keep beside `waits`.
+                Command {
+                    old: &["waits"],
+                    now: &["wait"],
+                },
+            ],
+            options: &[Flags {
+                command: &["task", "node"],
+                valued: &["--status"],
+                renamed: &[Flag {
+                    // `--line` is a current option of `task node`.
+                    old: "--line",
+                    now: "--pr",
+                    arity: 1,
+                    only_with_value: false,
+                }],
+            }],
+        };
+        let problems = retired_problems(&WRONG).join("\n");
+        for caught in [
+            "is not read as hide agent ",
+            "retired hide ps is used by hide ps",
+            "retired hide ps is a topic of the table",
+            "hide task node takes a value for",
+            "retired hide task node --line is used",
+            "is not read as hide task node",
+            "hide lettr names no command",
+            "the contract's envelopes have no waits beside wait",
+        ] {
+            assert!(problems.contains(caught), "{caught} not in:\n{problems}");
+        }
+    }
+
+    /// A retired command keeps its entry, the current one's own under its
+    /// old words and marked with the command it is now, and a retired topic
+    /// word keeps its envelope beside the new one: a calling tool that looks
+    /// a command up by the words it types still finds it.
+    #[test]
+    fn a_retired_command_keeps_its_entry_and_its_envelope() {
+        let document = document();
+        let commands = document["commands"].as_array().unwrap();
+        let entry = |name: &str| {
+            let found: Vec<&Value> = commands
+                .iter()
+                .filter(|command| command["command"] == name)
+                .collect();
+            assert_eq!(found.len(), 1, "{name} is listed {} times", found.len());
+            found[0].clone()
+        };
+        let names: Vec<&str> = commands
+            .iter()
+            .map(|command| command["command"].as_str().unwrap())
+            .collect();
+        for name in [
+            "plan set",
+            "plan node",
+            "plan approve",
+            "plan drop",
+            "plan show",
+            "request send",
+            "request reply",
+            "request show",
+            "request cancel",
+            "request ack",
+        ] {
+            assert!(names.contains(&name), "{name} is not listed");
+        }
+        // A calling tool written against `request` (sasu) finds its
+        // arguments by the names it knows.
+        assert_eq!(entry("request send")["arguments"][0]["name"], "target");
+        assert_eq!(entry("request reply")["arguments"][0]["name"], "id");
+        // Every row's spellings, each right after the command it is now.
+        let mut retired = 0;
+        for spec in COMMANDS {
+            let now = spec.words.join(" ");
+            for old in retired_spellings(spec, &retired::TABLE) {
+                let old = old.join(" ");
+                let mut then = entry(&old);
+                assert_eq!(then["retired_for"], now.as_str());
+                let mut current = entry(&now);
+                assert!(current.get("retired_for").is_none());
+                let follows = names.iter().position(|name| *name == old).unwrap()
+                    > names.iter().position(|name| *name == now).unwrap();
+                assert!(follows, "{old} comes before {now}");
+                for value in [&mut then, &mut current] {
+                    let map = value.as_object_mut().unwrap();
+                    map.remove("command");
+                    map.remove("retired_for");
+                }
+                assert_eq!(then, current, "{old}");
+                retired += 1;
+            }
+        }
+        assert_eq!(retired, names.len() - COMMANDS.len());
+        assert_eq!(
+            document["retired_words"],
+            json!(
+                retired::TABLE
+                    .commands
+                    .iter()
+                    .map(|row| json!({"old": row.old, "now": row.now}))
+                    .collect::<Vec<_>>()
+            )
+        );
+        assert_eq!(
+            document["retired_words"][0],
+            json!({"old": ["plan"], "now": ["task"]})
+        );
+        assert_eq!(document["envelopes"]["plan"], document["envelopes"]["task"]);
+        assert_eq!(document["envelopes"]["task"]["answer"], "result");
+        assert_eq!(
+            document["envelopes"]["request"],
+            document["envelopes"]["letter"]
+        );
+        assert_eq!(document["envelopes"]["letter"]["answer"], "result");
+    }
+
+    /// The forms a later rename writes: an option row lists the old option
+    /// beside the new one with its value and the option it is now, and a
+    /// longer row that keeps an old spelling gives it no retired entry.
+    #[test]
+    fn a_retired_option_and_a_kept_spelling_are_listed_as_the_table_says() {
+        use retired::{Command, Flag, Flags, Table};
+        const TABLE: Table = Table {
+            commands: &[
+                Command {
+                    old: &["plan"],
+                    now: &["task"],
+                },
+                Command {
+                    old: &["plan", "show"],
+                    now: &["plan", "show"],
+                },
+                Command {
+                    old: &["steps"],
+                    now: &["task"],
+                },
+                Command {
+                    old: &["steps", "peek"],
+                    now: &["task", "show"],
+                },
+            ],
+            options: &[Flags {
+                command: &["task", "node"],
+                valued: &["--status", "--line", "--pr", "--file"],
+                renamed: &[Flag {
+                    old: "--state",
+                    now: "--status",
+                    arity: 1,
+                    only_with_value: false,
+                }],
+            }],
+        };
+        let commands = commands(&TABLE);
+        let names: Vec<&str> = commands
+            .iter()
+            .map(|command| command["command"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"plan set") && !names.contains(&"plan show"));
+        // The closest row alone spells `task show`: no `steps show`.
+        assert!(names.contains(&"steps set") && names.contains(&"steps peek"));
+        assert!(!names.contains(&"steps show"));
+        for name in ["task node", "plan node"] {
+            let node = commands
+                .iter()
+                .find(|command| command["command"] == name)
+                .unwrap();
+            let options = node["options"].as_array().unwrap();
+            let status = options
+                .iter()
+                .find(|option| option["name"] == "--status")
+                .unwrap();
+            let state = options
+                .iter()
+                .find(|option| option["name"] == "--state")
+                .unwrap();
+            assert_eq!(state["retired_for"], "--status");
+            assert_eq!(state["value"], status["value"]);
+            assert_eq!(state["required"], false);
         }
     }
 

@@ -14,9 +14,12 @@
 //! operator and keeps no allowance of its own. A new conversation, a restart
 //! or the process's end closes a waiting card as a refusal.
 
+mod glance;
 pub(super) mod jobs;
+mod lists;
 mod named;
 mod opens;
+pub(super) mod thread_cards;
 pub(super) mod views;
 mod worker;
 
@@ -89,18 +92,16 @@ pub(super) struct Desk {
     /// operator's next send, `다시 시작` or a session that opens, rather
     /// than meet the same refusal one after another.
     held: bool,
+    /// What `모두 지우기` took from the waiting line, while `되돌리기` can
+    /// bring it back (PRD desk-queue D-17); never stored.
+    cleared: Option<DeskCleared>,
     /// Agents that refused Desk for their sign-in since their last session
     /// opened: their word reads signed out whatever Hide AI's read of the
     /// login says, since a login file can outlive its sign-in.
     sign_in_refused: BTreeSet<AdapterId>,
-    /// Each agent's commands as its last session listed them, so a new
-    /// conversation's first `/` has a list before its session opens, after
-    /// a restart too (`commands_store`, letter-48626); empty from a
-    /// session's open until the agent sends one, then replaced whole by each
-    /// list it sends; none for an agent that never sent one.
-    commands: crate::desk::CommandLists,
-    /// The file each list the agents send is saved to, off the lock.
-    commands_store: Option<crate::desk::DeskCommandsStore>,
+    /// Why a read ahead of the operator brought no list, by agent, until a
+    /// list comes; never stored, since the next start reads it again.
+    unread: BTreeMap<AdapterId, crate::model::DeskCommandsUnread>,
     /// The session that opened new on a command and has not been told
     /// Desk's guide yet, which goes with its first ordinary message
     /// (`hide_desk::Guide`). It joins `stored.sessions` only once that
@@ -118,6 +119,15 @@ pub(super) struct Desk {
     launched: Vec<String>,
 }
 
+/// What `모두 지우기` took from Desk's waiting line.
+struct DeskCleared {
+    messages: Vec<DeskQueuedMessage>,
+    /// Until when `되돌리기` brings them back.
+    until: u64,
+    /// Why the last `되돌리기` could not (`queue_full`).
+    refused: Option<&'static str>,
+}
+
 /// One of Desk's agents as Hide's catalog says it on the core's own
 /// machine: switched on in its kit (D-79) and whether the operator is signed
 /// in to it (D-81).
@@ -126,6 +136,22 @@ struct CatalogAgent {
     id: AdapterId,
     enabled: bool,
     signed_in: Option<bool>,
+}
+
+/// What of the catalog decides which agents' commands are read and when:
+/// the agents switched on, and those the operator is signed out of.
+fn reading(catalog: &[CatalogAgent]) -> (BTreeSet<AdapterId>, BTreeSet<AdapterId>) {
+    let pick = |keep: fn(&CatalogAgent) -> bool| {
+        catalog
+            .iter()
+            .filter(|agent| keep(agent))
+            .map(|agent| agent.id)
+            .collect()
+    };
+    (
+        pick(|agent| agent.enabled),
+        pick(|agent| agent.signed_in == Some(false)),
+    )
 }
 
 /// Whether Hide AI's read of an agent says the operator is signed in, as
@@ -159,7 +185,8 @@ struct Turn {
     cut: bool,
     started_at_ms: u64,
     first_text_at_ms: Option<u64>,
-    steps: crate::model::DeskSteps,
+    /// What it did so far besides its words, in order, within its caps.
+    lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
     /// The compaction the agent told outside its reply.
@@ -218,6 +245,17 @@ pub(super) enum DeskEvent {
     ViewOpen(views::OpenPayload),
     /// ✕ on a message waiting for the turn before it: it never goes.
     QueuedRemove(QueuedPayload),
+    /// `보내기` on a message of a stopped line, while no reply is being
+    /// written: it goes alone (PRD desk-queue B16).
+    QueuedSend(QueuedPayload),
+    /// `▶ 이어 보내기`: the stopped line waits again (B15).
+    QueuedResume,
+    /// `모두 지우기` (B17).
+    QueuedClear,
+    /// `되돌리기` after `모두 지우기` (B17).
+    QueuedRestore,
+    /// The `/` menu opened on an agent.
+    CommandsCheck(CommandsCheckPayload),
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,6 +271,22 @@ pub(super) struct LanePayload {
     view_width: Option<u32>,
     #[serde(default)]
     session_width: Option<u32>,
+    /// 한눈에 folded (`▯|`) or unfolded.
+    #[serde(default)]
+    glance_folded: Option<bool>,
+    /// The tab 한눈에 shows.
+    #[serde(default)]
+    glance_tab: Option<crate::model::GlanceTab>,
+    /// One of 한눈에's session groups folded or unfolded from its head.
+    #[serde(default)]
+    glance_group: Option<GlanceGroupPayload>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GlanceGroupPayload {
+    group: crate::model::GlanceGroup,
+    folded: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -288,6 +342,13 @@ pub(super) struct InstallPayload {
     agent: AdapterId,
 }
 
+/// `desk_commands_check`: the `/` menu opened on `agent`, in Desk's box or
+/// a session's.
+#[derive(Debug, Deserialize)]
+pub(super) struct CommandsCheckPayload {
+    agent: AdapterId,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct SettingsPayload {
     enabled: Option<bool>,
@@ -307,7 +368,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 15] = [
+    pub(super) const KINDS: [&'static str; 20] = [
         "desk_send",
         "desk_stop",
         "desk_approval",
@@ -323,6 +384,11 @@ impl DeskEvent {
         "desk_lane",
         "desk_view_open",
         "desk_queued_remove",
+        "desk_queued_send",
+        "desk_queued_resume",
+        "desk_queued_clear",
+        "desk_queued_restore",
+        "desk_commands_check",
     ];
 
     pub(super) fn decode(kind: &str, payload: Value) -> Option<Self> {
@@ -345,6 +411,11 @@ impl DeskEvent {
             "desk_lane" => Self::Lane(parse(payload)?),
             "desk_view_open" => Self::ViewOpen(parse(payload)?),
             "desk_queued_remove" => Self::QueuedRemove(parse(payload)?),
+            "desk_queued_send" => Self::QueuedSend(parse(payload)?),
+            "desk_queued_resume" => Self::QueuedResume,
+            "desk_queued_clear" => Self::QueuedClear,
+            "desk_queued_restore" => Self::QueuedRestore,
+            "desk_commands_check" => Self::CommandsCheck(parse(payload)?),
             _ => return None,
         })
     }
@@ -356,18 +427,6 @@ impl Runtime {
         self.desk.store = Some(store);
         self.desk.stored = stored;
         self.compose_desk_sections();
-    }
-
-    /// The command lists the last run kept, read before the lock by the
-    /// caller, and the file the lists sent from now on are saved to.
-    pub(crate) fn install_desk_commands(
-        &mut self,
-        store: crate::desk::DeskCommandsStore,
-        lists: crate::desk::CommandLists,
-    ) {
-        self.desk.commands_store = Some(store);
-        self.desk.commands = lists;
-        self.compose_desk_commands();
     }
 
     /// Starts Desk's worker with what `hided` provides, and looks at the
@@ -386,7 +445,7 @@ impl Runtime {
             Ok(handle) => {
                 // Desk switched off looks at no agent (D-76).
                 if self.desk.stored.settings.enabled {
-                    let _ = handle.orders.send(Order::Check);
+                    let _ = handle.orders.send(self.desk_check(false));
                     self.ask_ai_catalog_read();
                 }
                 self.desk.worker = Some(handle);
@@ -461,6 +520,21 @@ impl Runtime {
             DeskEvent::Lane(payload) => self.desk_lane(payload),
             DeskEvent::ViewOpen(payload) => self.desk_view_open(payload),
             DeskEvent::QueuedRemove(payload) => self.desk_queued_remove(payload.id),
+            DeskEvent::QueuedSend(payload) => self.desk_queued_send(payload.id),
+            DeskEvent::QueuedResume => {
+                let resumed = self.desk.stored.queued_paused;
+                self.desk.stored.queued_paused = false;
+                resumed
+            }
+            DeskEvent::QueuedClear => self.desk_queued_clear(),
+            DeskEvent::QueuedRestore => self.desk_queued_restore(),
+            DeskEvent::CommandsCheck(payload) => {
+                // The `/` menu opened on this agent: the reader looks at
+                // what its list depends on and reads it again only when
+                // that moved, while the menu shows the list it has.
+                self.order(Order::CommandsCheck(payload.agent));
+                false
+            }
         };
         let sent = self.desk_send_queued();
         if changed || sent {
@@ -477,13 +551,18 @@ impl Runtime {
         changed || sent
     }
 
-    /// The widths the operator dragged Desk's panels to (B22, B23). A drag
-    /// that names no width, or one outside what the core keeps, is refused.
+    /// The widths the operator dragged Desk's panels to (B22, B23), whether
+    /// 한눈에 is folded, its tab and its session groups' folds. One that
+    /// names nothing, or a width outside what the core keeps, is refused.
     fn desk_lane(&mut self, payload: LanePayload) -> bool {
         let valid = |width: Option<u32>| {
             width.is_none_or(|width| (1..=crate::model::DESK_LANE_WIDTH_MAX).contains(&width))
         };
-        if payload.view_width.is_none() && payload.session_width.is_none()
+        if payload.view_width.is_none()
+            && payload.session_width.is_none()
+            && payload.glance_folded.is_none()
+            && payload.glance_tab.is_none()
+            && payload.glance_group.is_none()
             || !valid(payload.view_width)
             || !valid(payload.session_width)
         {
@@ -493,6 +572,11 @@ impl Runtime {
         let before = *lane;
         lane.view_width = payload.view_width.or(lane.view_width);
         lane.session_width = payload.session_width.or(lane.session_width);
+        lane.glance_folded = payload.glance_folded.unwrap_or(lane.glance_folded);
+        lane.glance_tab = payload.glance_tab.unwrap_or(lane.glance_tab);
+        if let Some(GlanceGroupPayload { group, folded }) = payload.glance_group {
+            lane.glance_groups.set(group, folded);
+        }
         *lane != before
     }
 
@@ -572,7 +656,7 @@ impl Runtime {
         }
         // A command Desk keeps from this agent never goes: the message
         // stays in the conversation with the notice that says so.
-        if hide_desk::commands::kind(agent, self.desk_commands_of(agent), text)
+        if hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut
         {
             let id = self.desk.stored.conversation.next_id();
@@ -587,8 +671,12 @@ impl Runtime {
             return true;
         }
         // While a reply is being written, or earlier messages still wait,
-        // the message waits its turn with its files (letter-47148).
-        if self.desk.turn.is_some() || !self.desk.stored.queued.is_empty() {
+        // the message waits its turn with its files (letter-47148). A line
+        // stopped with ■ holds nothing back while no reply is being written:
+        // the message goes, and the stopped ones stay (PRD desk-queue D-09).
+        if self.desk.turn.is_some()
+            || (!self.desk.stored.queued.is_empty() && !self.desk.stored.queued_paused)
+        {
             if self.desk.stored.queued.len() >= DESK_QUEUED_MAX {
                 return refused("desk_queued_full");
             }
@@ -622,6 +710,7 @@ impl Runtime {
     /// change of state is missed (`desk_event`, `desk_report`).
     fn desk_send_queued(&mut self) -> bool {
         if self.desk.stored.queued.is_empty()
+            || self.desk.stored.queued_paused
             || !self.desk.stored.settings.enabled
             || self.desk.turn.is_some()
             || self.desk.refusal.is_some()
@@ -731,15 +820,107 @@ impl Runtime {
                 } if Some(*id) == turn => Some(attachments),
                 _ => None,
             });
+        // Once `되돌리기` is no longer offered, its files are let go.
+        let now = crate::links::now_ms();
+        let cleared = self
+            .desk
+            .cleared
+            .iter()
+            .filter(|cleared| now < cleared.until)
+            .flat_map(|cleared| cleared.messages.iter());
         self.desk
             .stored
             .queued
             .iter()
+            .chain(cleared)
             .map(|message| &message.attachments)
             .chain(turn_files)
             .flatten()
             .map(|file| file.path.clone())
             .collect()
+    }
+
+    /// `보내기` on a message of the stopped line: it goes alone, now, while
+    /// nothing else is being written and the agent is ready; the rest stay
+    /// stopped (PRD desk-queue B16).
+    fn desk_queued_send(&mut self, id: u64) -> bool {
+        if !self.desk.stored.queued_paused
+            || self.desk.turn.is_some()
+            || self.desk.refusal.is_some()
+            || self.desk.host.state == Some(DeskHostState::Stopped)
+        {
+            return false;
+        }
+        let Some(agent) = self
+            .desk
+            .stored
+            .selection
+            .agent
+            .filter(|agent| self.desk_agent_state(*agent) == DeskAgentState::Ready)
+        else {
+            return false;
+        };
+        let Some(index) = self
+            .desk
+            .stored
+            .queued
+            .iter()
+            .position(|message| message.id == id)
+        else {
+            return false;
+        };
+        let message = self.desk.stored.queued.remove(index);
+        self.desk.held = false;
+        self.desk_start_turn(
+            agent,
+            Some(message.text.clone()),
+            message.text,
+            message.mentions,
+            message.attachments,
+        );
+        true
+    }
+
+    /// `모두 지우기`: every waiting message leaves the line, and `되돌리기`
+    /// brings them back for `input_queue::UNDO_MS` (PRD desk-queue B17).
+    fn desk_queued_clear(&mut self) -> bool {
+        if self.desk.stored.queued.is_empty() {
+            return false;
+        }
+        let until = crate::links::now_ms() + crate::input_queue::UNDO_MS;
+        self.desk.cleared = Some(DeskCleared {
+            messages: std::mem::take(&mut self.desk.stored.queued),
+            until,
+            refused: None,
+        });
+        self.desk.stored.queued_paused = false;
+        true
+    }
+
+    /// `되돌리기`: the cleared messages come back first, in their order,
+    /// stopped. Refused while the line could not hold them, with nothing
+    /// moved: they stay to be put back once there is room, and the screen
+    /// says why (B17).
+    fn desk_queued_restore(&mut self) -> bool {
+        let Some(cleared) = self.desk.cleared.as_mut() else {
+            return false;
+        };
+        if crate::links::now_ms() >= cleared.until {
+            self.desk.cleared = None;
+            return true;
+        }
+        if cleared.messages.len() + self.desk.stored.queued.len() > DESK_QUEUED_MAX {
+            cleared.refused = Some(crate::input_queue::FULL);
+            return true;
+        }
+        let Some(cleared) = self.desk.cleared.take() else {
+            return false;
+        };
+        let mut queued = cleared.messages;
+        queued.append(&mut self.desk.stored.queued);
+        self.desk.stored.queued = queued;
+        self.desk.stored.queued_paused = true;
+        true
     }
 
     /// ✕ on a queued message: it leaves the line and never goes. Its files
@@ -764,7 +945,7 @@ impl Runtime {
         attachments: Vec<DeskAttachment>,
     ) {
         let files: Vec<String> = attachments.iter().map(|file| file.path.clone()).collect();
-        let kind = hide_desk::commands::kind(agent, self.desk_commands_of(agent), &sent);
+        let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), &sent);
         // A command is the prompt's first words, so its files follow it.
         let sent = match (kind, files.is_empty()) {
             (_, true) => sent,
@@ -802,7 +983,7 @@ impl Runtime {
             cut: false,
             started_at_ms: crate::links::now_ms(),
             first_text_at_ms: None,
-            steps: Default::default(),
+            lines: Default::default(),
             now: None,
             compaction: None,
             kind,
@@ -864,6 +1045,11 @@ impl Runtime {
             self.set_approval(approval.item, DeskApprovalState::Closed, None, None);
         }
         self.order(Order::Cancel);
+        // The operator stopped Desk: the messages waiting behind the turn
+        // stop with it (PRD desk-queue D-10).
+        if !self.desk.stored.queued.is_empty() {
+            self.desk.stored.queued_paused = true;
+        }
         true
     }
 
@@ -955,6 +1141,8 @@ impl Runtime {
         self.desk.stored.conversation.clear();
         // A new conversation starts with nothing of the last one waiting.
         self.desk.stored.queued.clear();
+        self.desk.stored.queued_paused = false;
+        self.desk.cleared = None;
         if let Some(default) = self.desk.stored.settings.default_agent
             && Some(default) != agent
         {
@@ -969,7 +1157,7 @@ impl Runtime {
     fn desk_restart(&mut self) -> bool {
         self.end_desk_process();
         self.forget_stopped();
-        self.order(Order::Check);
+        self.order(self.desk_check(true));
         self.desk.held = false;
         true
     }
@@ -1154,10 +1342,11 @@ impl Runtime {
             self.desk_start_queued();
         }
         if enabled != before.enabled {
+            self.compose_agent_commands();
             if enabled {
                 // Every adapter is installed now, not when it is chosen
                 // (D-80), and the sign-ins are read (D-81).
-                self.order(Order::Check);
+                self.order(self.desk_check(false));
                 self.ask_ai_catalog_read();
                 self.desk_start_queued();
                 self.desk_views_switched(true);
@@ -1237,7 +1426,8 @@ impl Runtime {
         self.desk.stored.selection.agent
     }
 
-    /// Ends the turn: its reply joins the conversation. A command that ends
+    /// Ends the turn: its reply joins the conversation, with the calls,
+    /// thoughts and items it came with in order. A command that ends
     /// as it should without a word, and without a compaction its adapter
     /// tells, still answers: its empty reply is the line that it finished,
     /// whichever agent ran it (letter-48464).
@@ -1248,7 +1438,13 @@ impl Runtime {
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
-        if turn.answer.written() > 0 || turn.compaction.is_some() || finished_command {
+        // A turn that only ran calls keeps them too, so a failed one shows what it did;
+        // one that only came with items leaves them where they stand.
+        if turn.answer.written() > 0
+            || turn.compaction.is_some()
+            || finished_command
+            || turn.lines.worked()
+        {
             let id = self.desk.stored.conversation.next_id();
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
             let text = turn.answer.text().to_owned();
@@ -1267,7 +1463,9 @@ impl Runtime {
                 thought_ms: turn
                     .first_text_at_ms
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
-                steps: turn.steps,
+                lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
+                lines_cut: turn.lines.cut,
+                steps: crate::model::OldSteps,
                 mentions,
                 missions,
                 compaction: turn.compaction,
@@ -1316,6 +1514,7 @@ impl Runtime {
                 if !changed {
                     return false;
                 }
+                self.compose_agent_commands();
             }
             Report::Installing { adapter, asked } => {
                 self.desk
@@ -1373,7 +1572,7 @@ impl Runtime {
                 self.learn_choices(adapter, &choices);
                 // An open session has its list, empty until the agent sends
                 // one: the `/` menu no longer waits for it.
-                self.desk.commands.entry(adapter).or_default();
+                self.agent_commands.lists.entry(adapter).or_default();
                 self.forget_stopped();
                 self.desk.held = false;
                 self.desk.sign_in_refused.remove(&adapter);
@@ -1479,18 +1678,25 @@ impl Runtime {
                 self.compose_desk_live();
                 return true;
             }
-            Report::Steps { tag, steps } => {
-                if let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) {
-                    // A start counts once its spawn answered that it started
-                    // (`desk_spawn_answered`), so a refused one is not told
-                    // as a thread started.
-                    for step in steps {
-                        if step != hide_desk::permission::Step::Start {
-                            turn.steps.count(step);
-                        }
-                    }
+            Report::Call { tag, call } => {
+                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
+                    return false;
+                };
+                if !turn.lines.call(turn.answer.settled(), call) {
+                    return false;
                 }
-                return false;
+                self.compose_desk_live();
+                return true;
+            }
+            Report::Thought { tag, text } => {
+                let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {
+                    return false;
+                };
+                if !turn.lines.thought(turn.answer.settled(), &text) {
+                    return false;
+                }
+                self.compose_desk_live();
+                return true;
             }
             Report::AttachmentsGone { tag } => {
                 // No agent received the message, and sending it again would
@@ -1580,6 +1786,7 @@ impl Runtime {
                     answer: None,
                     refusal: None,
                 });
+                self.desk_mark_item(id);
                 self.desk.approvals.push(Approval {
                     item: id,
                     rpc_id,
@@ -1589,8 +1796,32 @@ impl Runtime {
                 });
                 self.save_desk();
             }
-            Report::Commands { adapter, commands } => {
-                if self.desk.commands.get(&adapter) == Some(&commands.commands) {
+            Report::Unread { adapter, why } => {
+                if self.desk.unread.get(&adapter) == Some(&why) {
+                    return false;
+                }
+                self.desk.unread.insert(adapter, why);
+                self.compose_agent_commands();
+                return true;
+            }
+            Report::Commands {
+                adapter,
+                commands,
+                read,
+            } => {
+                self.desk.unread.remove(&adapter);
+                let marked = match read {
+                    Some(read) => {
+                        self.agent_commands.read_marks.insert(adapter, read.clone()) != Some(read)
+                    }
+                    None => false,
+                };
+                if self.agent_commands.lists.get(&adapter) == Some(&commands.commands) {
+                    // A list read again unchanged keeps when it was read.
+                    if marked {
+                        self.save_agent_commands();
+                    }
+                    self.compose_agent_commands();
                     return false;
                 }
                 if commands.cut > 0 {
@@ -1602,16 +1833,9 @@ impl Runtime {
                         "cut": commands.cut,
                     }));
                 }
-                self.desk.commands.insert(adapter, commands.commands);
-                // The lists the agents sent, not the empty ones an open
-                // stands in with: an agent never heard from still says the
-                // list comes with the first message.
-                if let Some(store) = &self.desk.commands_store {
-                    let mut sent = self.desk.commands.clone();
-                    sent.retain(|_, list| !list.is_empty());
-                    store.save(sent);
-                }
-                self.compose_desk_commands();
+                self.agent_commands.lists.insert(adapter, commands.commands);
+                self.save_agent_commands();
+                self.compose_agent_commands();
                 return true;
             }
             Report::Compacted { tag, compaction } => {
@@ -1722,7 +1946,7 @@ impl Runtime {
         changed
     }
 
-    fn save_desk(&self) {
+    pub(super) fn save_desk(&self) {
         if let Some(store) = &self.desk.store {
             store.save(self.desk.stored.clone());
         }
@@ -1804,13 +2028,21 @@ impl Runtime {
                 queued_max: DESK_QUEUED_MAX,
                 queued_full: desk.stored.queued.len() >= DESK_QUEUED_MAX,
                 queued_held: desk.held && !desk.stored.queued.is_empty(),
+                queued_paused: desk.stored.queued_paused && !desk.stored.queued.is_empty(),
+                queued_cleared: desk.cleared.as_ref().map(|cleared| {
+                    crate::model::InputQueueCleared {
+                        count: cleared.messages.len(),
+                        until_unix_ms: cleared.until,
+                        refused: cleared.refused,
+                    }
+                }),
             },
             approvals_waiting: desk.approvals.len(),
             settings: desk.stored.settings,
             lane: desk.stored.lane,
         }));
         // The section is composed once the worker stands.
-        self.compose_desk_commands();
+        self.compose_agent_commands();
     }
 
     /// Desk's agents as the catalog says them now, in its order.
@@ -1833,8 +2065,40 @@ impl Runtime {
     /// This machine's kit or Hide AI's read of its agents moved: the bar is
     /// composed again when what it says of Desk's agents moved.
     pub(in crate::runtime) fn desk_catalog_moved(&mut self) {
-        if self.desk.worker.is_some() && self.desk_catalog() != self.desk.catalog {
-            self.compose_desk();
+        if self.desk.worker.is_none() {
+            return;
+        }
+        let catalog = self.desk_catalog();
+        if catalog == self.desk.catalog {
+            return;
+        }
+        // An agent switched on or off, or signed in or out, is looked at
+        // again: the reader reads only the agents switched on, and a sign-in
+        // reads again a list its sign-out left unread.
+        let moved = reading(&catalog) != reading(&self.desk.catalog);
+        self.compose_desk();
+        self.compose_agent_commands();
+        if moved && self.desk.stored.settings.enabled {
+            let (on, signed_out) = reading(&catalog);
+            self.order(Order::Lists {
+                marks: self.agent_commands.read_marks.clone(),
+                on: on.into_iter().collect(),
+                signed_out: signed_out.into_iter().collect(),
+            });
+        }
+    }
+
+    /// The look at every agent Desk orders: with the last reads ahead, the
+    /// agents switched on, whose commands are read, and those the operator
+    /// is signed out of (`desk/lists.rs`); `retry` when the operator asked
+    /// for it, so a failed read is tried once more.
+    fn desk_check(&self, retry: bool) -> Order {
+        let (on, signed_out) = reading(&self.desk_catalog());
+        Order::Check {
+            marks: self.agent_commands.read_marks.clone(),
+            on: on.into_iter().collect(),
+            signed_out: signed_out.into_iter().collect(),
+            retry,
         }
     }
 
@@ -1860,29 +2124,46 @@ impl Runtime {
         self.compose_desk_mentions();
     }
 
-    /// The commands `agent` listed last, while hided runs; none before it
-    /// sent a list.
-    fn desk_commands_of(&self, agent: AdapterId) -> &[hide_desk::commands::Command] {
-        self.desk.commands.get(&agent).map_or(&[], Vec::as_slice)
+    /// Why each of Desk's agents with no list has none: Desk is off, the
+    /// agent is switched off in Settings › Agents or not in place on this
+    /// machine, its read is under way or waits, or the read's own answer.
+    pub(super) fn desk_commands_unread(
+        &self,
+    ) -> BTreeMap<AdapterId, crate::model::DeskCommandsUnread> {
+        use crate::model::DeskCommandsUnread as Why;
+        let enabled = self.desk.stored.settings.enabled;
+        AdapterId::all()
+            .filter(|agent| !self.agent_commands.lists.contains_key(agent))
+            .map(|agent| {
+                let why = if !enabled {
+                    Why::DeskOff
+                } else {
+                    match self.desk_agent_state(agent) {
+                        DeskAgentState::Off => Why::AgentOff,
+                        DeskAgentState::CliMissing => Why::NotInstalled,
+                        DeskAgentState::NodeMissing | DeskAgentState::InstallFailed => Why::Failed,
+                        DeskAgentState::Ready => self
+                            .desk
+                            .unread
+                            .get(&agent)
+                            .copied()
+                            .unwrap_or(Why::Reading),
+                        DeskAgentState::Checking | DeskAgentState::Preparing => Why::Reading,
+                    }
+                };
+                (agent, why)
+            })
+            .collect()
     }
 
-    /// The `desk_commands` section, every agent's last list, sent again
-    /// only when a list moved.
-    fn compose_desk_commands(&mut self) {
-        if self.desk.worker.is_none() {
-            return;
+    /// The conversation's item `id` came while a turn ran: its reply keeps
+    /// where (`DeskTurnLine::Item`), so the screen draws it there among the
+    /// turn's words and calls rather than above them.
+    pub(in crate::runtime) fn desk_mark_item(&mut self, id: u64) {
+        if let Some(turn) = self.desk.turn.as_mut() {
+            turn.lines.item(turn.answer.settled(), id);
+            self.compose_desk_live();
         }
-        if self
-            .snapshot
-            .desk_commands
-            .as_deref()
-            .is_some_and(|shown| shown.lists == self.desk.commands)
-        {
-            return;
-        }
-        self.snapshot.desk_commands = Some(Arc::new(crate::model::DeskCommandsSnapshot {
-            lists: self.desk.commands.clone(),
-        }));
     }
 
     fn compose_desk_live(&mut self) {
@@ -1894,6 +2175,10 @@ impl Runtime {
             text: turn.map(|turn| turn.answer.text().to_owned()),
             started_at_ms: turn.map(|turn| turn.started_at_ms),
             step: turn.and_then(|turn| turn.now),
+            lines: turn
+                .map(|turn| turn.lines.lines.clone())
+                .unwrap_or_default(),
+            lines_cut: turn.map_or(0, |turn| turn.lines.cut),
             mentions: turn
                 .map(|turn| session_chips(&turn.answer))
                 .unwrap_or_default(),
@@ -1961,6 +2246,12 @@ impl Runtime {
     /// Desk installed and on, its process not running a session.
     pub(in crate::runtime) fn close_test_desk(&mut self) {
         self.desk.host.open = false;
+    }
+
+    /// What Desk keeps across starts, for a test that writes it as an older
+    /// build left it.
+    pub(in crate::runtime) fn test_desk_stored(&mut self) -> &mut Stored {
+        &mut self.desk.stored
     }
 }
 
@@ -2687,6 +2978,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         runtime.desk.stored.settings.enabled = false;
+        // The fixture's own look, from switching its agents on.
+        while received.try_recv().is_ok() {}
         for (kind, payload) in [
             ("desk_select", json!({"agent": "claude"})),
             ("desk_send", json!({"text": "start something"})),
@@ -2701,7 +2994,7 @@ mod tests {
             "desk_settings_set",
             json!({"enabled": true})
         ));
-        assert!(matches!(received.try_recv(), Ok(Order::Check)));
+        assert!(matches!(received.try_recv(), Ok(Order::Check { .. })));
         assert!(runtime.snapshot.desk.as_ref().unwrap().settings.enabled);
         assert!(event(
             &mut runtime,
@@ -2828,14 +3121,49 @@ mod tests {
             step: Some(hide_desk::permission::Step::Letter),
         });
         assert_eq!(step(&runtime), Some(crate::model::DeskStepKind::Letters));
-        runtime.desk_report(Report::Steps {
+        // The turn's calls and thoughts join it where they came among its
+        // words; a call that moves is replaced where it stands.
+        let call = |status: &str| {
+            crate::desk::kept_call(
+                &json!({"toolCallId": "t1", "title": "Bash", "kind": "execute", "status": status,
+                    "rawInput": {"command": "hide letter send agent-7 --body hi"}}),
+                1,
+            )
+        };
+        assert!(runtime.desk_report(Report::Call {
             tag: send.tag,
-            steps: vec![
-                hide_desk::permission::Step::Sessions,
-                hide_desk::permission::Step::Sessions,
-                hide_desk::permission::Step::Letter,
-            ],
-        });
+            call: call("in_progress"),
+        }));
+        assert!(!runtime.desk_report(Report::Call {
+            tag: send.tag + 1,
+            call: call("completed"),
+        }));
+        let live_lines =
+            |runtime: &Runtime| runtime.snapshot.desk_live.as_ref().unwrap().lines.clone();
+        let said = "two sessions in @mission(mission-63 결제 흐름 정리 (11-25)).".len();
+        assert_eq!(
+            *live_lines(&runtime),
+            [crate::model::DeskTurnLine::Tool {
+                at: said,
+                call: call("in_progress")
+            }]
+        );
+        assert!(runtime.desk_report(Report::Call {
+            tag: send.tag,
+            call: call("completed"),
+        }));
+        assert!(!runtime.desk_report(Report::Call {
+            tag: send.tag,
+            call: call("completed"),
+        }));
+        assert!(runtime.desk_report(Report::Thought {
+            tag: send.tag,
+            text: "check ".into(),
+        }));
+        assert!(runtime.desk_report(Report::Thought {
+            tag: send.tag,
+            text: "it".into(),
+        }));
         runtime.desk_report(Report::TurnEnded {
             tag: send.tag,
             outcome: TurnOutcome::Done,
@@ -2847,7 +3175,7 @@ mod tests {
             text,
             state: DeskReplyState::Done,
             thought_ms,
-            steps,
+            lines,
             missions,
             ..
         }) = desk.conversation.items.last()
@@ -2866,7 +3194,20 @@ mod tests {
             }]
         );
         assert!(thought_ms.is_some());
-        assert_eq!((steps.sessions, steps.letters), (2, 1));
+        let said = text.len();
+        assert_eq!(
+            lines,
+            &[
+                crate::model::DeskTurnLine::Tool {
+                    at: said,
+                    call: call("completed")
+                },
+                crate::model::DeskTurnLine::Thought {
+                    at: said,
+                    text: "check it".into()
+                },
+            ]
+        );
         let live = runtime.snapshot.desk_live.as_ref().unwrap();
         assert_eq!((live.text.as_deref(), live.step), (None, None));
     }
@@ -3012,7 +3353,7 @@ mod tests {
         assert!(
             received
                 .try_iter()
-                .any(|order| matches!(order, Order::Check))
+                .any(|order| matches!(order, Order::Check { .. }))
         );
         // `다시 받기` installs the one agent, as the operator's own ask.
         event(&mut runtime, "desk_install", json!({"agent": "codex"}));
@@ -3445,6 +3786,16 @@ mod tests {
             .collect()
     }
 
+    fn paused(runtime: &Runtime) -> bool {
+        runtime
+            .snapshot
+            .desk
+            .as_ref()
+            .unwrap()
+            .conversation
+            .queued_paused
+    }
+
     fn no_send(received: &Receiver<Order>) {
         assert!(
             !received
@@ -3455,9 +3806,10 @@ mod tests {
     }
 
     /// letter-47148: a message sent while a reply is being written waits in
-    /// line, shown apart from the conversation; ✕ takes one out, `중지`
-    /// stops only the turn, and each goes, in order, when the turn before
-    /// it ends; past eight the next is refused and the composer keeps it.
+    /// line, shown apart from the conversation; ✕ takes one out, each goes,
+    /// in order, when the turn before it ends, ■ pauses the line until
+    /// `보내기` or `▶ 이어 보내기`; past eight the next is refused and the
+    /// composer keeps it.
     #[test]
     fn a_message_sent_during_a_reply_waits_and_goes_when_the_turn_before_it_ends() {
         let root = tempfile::tempdir().unwrap();
@@ -3489,21 +3841,52 @@ mod tests {
             json!({"id": waiting[1].0})
         ));
 
+        // ■ stops the turn and pauses the line behind it (PRD desk-queue
+        // D-10, B31): nothing goes when the stopped turn ends.
         assert!(event(&mut runtime, "desk_stop", json!({})));
         runtime.desk_report(Report::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Cancelled,
         });
-        let two = sent(&received);
-        assert_eq!(two.text, "two");
-        runtime.desk_report(Report::TurnEnded {
-            tag: two.tag,
-            outcome: TurnOutcome::Done,
-        });
+        no_send(&received);
+        assert!(paused(&runtime));
+
+        // `보내기` sends that one message alone; the rest stay paused (B16),
+        // and it is refused while that turn is under way.
+        assert!(event(
+            &mut runtime,
+            "desk_queued_send",
+            json!({"id": waiting[2].0})
+        ));
         let four = sent(&received);
         assert_eq!(four.text, "four");
+        assert!(!event(
+            &mut runtime,
+            "desk_queued_send",
+            json!({"id": waiting[0].0})
+        ));
+        runtime.desk_report(Report::TurnEnded {
+            tag: four.tag,
+            outcome: TurnOutcome::Done,
+        });
+        no_send(&received);
+        assert_eq!(queued(&runtime), [waiting[0].clone()]);
+        assert!(paused(&runtime));
+
+        // `모두 지우기` empties the line; `되돌리기` brings it back paused (B17).
+        assert!(event(&mut runtime, "desk_queued_clear", json!({})));
+        assert!(queued(&runtime).is_empty());
+        assert!(event(&mut runtime, "desk_queued_restore", json!({})));
+        assert_eq!(queued(&runtime), [waiting[0].clone()]);
+        assert!(paused(&runtime));
+        no_send(&received);
+
+        // `▶ 이어 보내기` lets the line go again.
+        assert!(event(&mut runtime, "desk_queued_resume", json!({})));
+        assert_eq!(sent(&received).text, "two");
         assert!(queued(&runtime).is_empty());
 
+        // While "two" is being answered, the line fills to its cap.
         for index in 0..DESK_QUEUED_MAX {
             assert!(event(
                 &mut runtime,
@@ -3517,6 +3900,51 @@ mod tests {
             json!({"text": "one too many"})
         ));
         assert_eq!(queued(&runtime).len(), DESK_QUEUED_MAX);
+    }
+
+    /// PRD desk-queue B17: `되돌리기` while the line could not hold what was
+    /// cleared moves nothing: it stays, the screen says the line is full,
+    /// and it comes back once there is room.
+    #[test]
+    fn a_restore_desk_cannot_hold_keeps_what_was_cleared_until_there_is_room() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, _) = talking(root.path());
+        for index in 0..DESK_QUEUED_MAX {
+            assert!(event(
+                &mut runtime,
+                "desk_send",
+                json!({"text": format!("old {index}")})
+            ));
+        }
+        assert!(event(&mut runtime, "desk_queued_clear", json!({})));
+        assert!(event(&mut runtime, "desk_send", json!({"text": "new"})));
+        assert!(event(&mut runtime, "desk_queued_restore", json!({})));
+        let cleared = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .unwrap()
+                .conversation
+                .queued_cleared
+                .clone()
+        };
+        let refused = cleared(&runtime).unwrap();
+        assert_eq!(
+            (refused.count, refused.refused),
+            (DESK_QUEUED_MAX, Some(crate::input_queue::FULL))
+        );
+        assert_eq!(queued(&runtime).len(), 1);
+        let new = queued(&runtime)[0].0;
+        assert!(event(
+            &mut runtime,
+            "desk_queued_remove",
+            json!({"id": new})
+        ));
+        assert!(event(&mut runtime, "desk_queued_restore", json!({})));
+        assert_eq!(queued(&runtime).len(), DESK_QUEUED_MAX);
+        assert_eq!(queued(&runtime)[0].1, "old 0");
+        assert!(cleared(&runtime).is_none());
     }
 
     /// A queued message is kept with Desk's store, so after hided starts
@@ -3940,7 +4368,11 @@ mod tests {
         assert!(event(&mut runtime, "desk_restart", json!({})));
         let orders: Vec<Order> = received.try_iter().collect();
         assert!(orders.iter().any(|order| matches!(order, Order::End)));
-        assert!(orders.iter().any(|order| matches!(order, Order::Check)));
+        assert!(
+            orders
+                .iter()
+                .any(|order| matches!(order, Order::Check { .. }))
+        );
         let closed = items(&runtime).into_iter().find(|item| item.id() == card);
         assert!(matches!(
             closed,
@@ -4053,12 +4485,116 @@ mod tests {
         let expected = crate::model::DeskLane {
             view_width: Some(720),
             session_width: Some(480),
+            ..Default::default()
         };
         assert_eq!(lane(&runtime), expected);
         assert_eq!(
             runtime.desk.stored.lane, expected,
             "the store saves what the room shows"
         );
+    }
+
+    #[test]
+    fn folding_glance_is_kept_with_the_widths_and_leaves_them_as_they_were() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = runtime(root.path());
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"session_width": 480})
+        ));
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_folded": true})
+        ));
+        assert!(!event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_folded": true})
+        ));
+        let folded = crate::model::DeskLane {
+            session_width: Some(480),
+            glance_folded: true,
+            ..Default::default()
+        };
+        assert_eq!(lane(&runtime), folded);
+        assert_eq!(runtime.desk.stored.lane, folded);
+        let read =
+            crate::desk::decode_for_test(&crate::desk::encode_for_test(&runtime.desk.stored))
+                .unwrap();
+        assert!(read.lane.glance_folded, "a restart keeps it folded");
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_folded": false})
+        ));
+        assert!(!lane(&runtime).glance_folded);
+    }
+
+    /// Operator decision 2026-11-27 (plan B): 한눈에's tab and its session
+    /// groups' folds are the core's, kept with the widths, the same in every
+    /// window and after a restart; 끝남 starts folded.
+    #[test]
+    fn glances_tab_and_group_folds_are_kept_with_the_lane_and_survive_a_restart() {
+        use crate::model::{GlanceFolds, GlanceTab};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _) = runtime(root.path());
+        assert_eq!(
+            lane(&runtime).glance_groups,
+            GlanceFolds {
+                turn: false,
+                working: false,
+                ended: true
+            },
+            "끝남 starts folded"
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_tab": "files"})
+        ));
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_group": {"group": "ended", "folded": false}})
+        ));
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_group": {"group": "turn", "folded": true}})
+        ));
+        assert!(!event(
+            &mut runtime,
+            "desk_lane",
+            json!({"glance_group": {"group": "turn", "folded": true}})
+        ));
+        let kept = crate::model::DeskLane {
+            glance_tab: GlanceTab::Files,
+            glance_groups: GlanceFolds {
+                turn: true,
+                working: false,
+                ended: false,
+            },
+            ..Default::default()
+        };
+        assert_eq!(lane(&runtime), kept);
+        let read =
+            crate::desk::decode_for_test(&crate::desk::encode_for_test(&runtime.desk.stored))
+                .unwrap();
+        assert_eq!(read.lane, kept, "a restart keeps the tab and the folds");
+        // A tab or group this build does not know, or a fold with no side, is no event.
+        for payload in [
+            json!({"glance_tab": "threads"}),
+            json!({"glance_group": {"group": "later", "folded": true}}),
+            json!({"glance_group": {"group": "turn"}}),
+        ] {
+            assert!(
+                DeskEvent::decode("desk_lane", payload.clone()).is_none(),
+                "{payload}"
+            );
+        }
+        assert_eq!(lane(&runtime), kept);
     }
 
     #[test]
@@ -4094,6 +4630,7 @@ mod tests {
         runtime.desk_report(Report::Commands {
             adapter,
             commands: hide_desk::commands::read(adapter, &update),
+            read: None,
         });
     }
 
@@ -4179,12 +4716,12 @@ mod tests {
     #[test]
     fn an_agent_s_last_list_is_listed_again_after_a_restart() {
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("state/desk/commands.json");
+        let path = root.path().join("state/agent-commands.json");
         let start = |root: &std::path::Path| {
             let (mut runtime, received) = runtime(root);
-            let store = crate::desk::DeskCommandsStore::new(path.clone());
+            let store = crate::agent_commands::AgentCommandsStore::new(path.clone());
             let lists = store.restore();
-            runtime.install_desk_commands(store, lists);
+            runtime.install_agent_commands(store, lists);
             event(&mut runtime, "desk_select", json!({"agent": "claude"}));
             (runtime, received)
         };
@@ -4196,15 +4733,202 @@ mod tests {
         drop(runtime);
         let (mut runtime, _received) = start(root.path());
         assert_eq!(slash(&runtime).1, ["/compact", "/context"]);
-        let saved = crate::desk::DeskCommandsStore::new(path.clone()).restore();
+        let saved = crate::agent_commands::AgentCommandsStore::new(path.clone()).restore();
         assert_eq!(
-            saved.keys().copied().collect::<Vec<_>>(),
+            saved.lists.keys().copied().collect::<Vec<_>>(),
             [AdapterId::CLAUDE]
         );
         listed(&mut runtime, AdapterId::CLAUDE, &["review"]);
         drop(runtime);
         let (runtime, _received) = start(root.path());
         assert_eq!(slash(&runtime).1, ["/review"]);
+    }
+
+    fn read_ahead(runtime: &mut Runtime, adapter: AdapterId, names: &[&str], facts: &str) {
+        let update = json!({"sessionUpdate": "available_commands_update", "availableCommands":
+            names.iter().map(|name| json!({"name": name, "description": format!("{name} it")})).collect::<Vec<_>>()});
+        runtime.desk_report(Report::Commands {
+            adapter,
+            commands: hide_desk::commands::read(adapter, &update),
+            read: Some(crate::agent_commands::ReadMark::of(facts, 1_000)),
+        });
+    }
+
+    fn unread(runtime: &Runtime, adapter: AdapterId) -> Option<crate::model::DeskCommandsUnread> {
+        runtime
+            .snapshot
+            .desk_commands
+            .as_ref()
+            .expect("desk_commands")
+            .unread
+            .get(&adapter)
+            .copied()
+    }
+
+    /// mission-106 command-lists: an agent Desk never talked to has its list
+    /// once Hide read it ahead, and each other agent says why it has none:
+    /// read under way, the agent's sign-in, not installed, no list sent, or
+    /// Desk off.
+    #[test]
+    fn an_agent_desk_never_opened_has_its_list_read_ahead_or_says_why_not() {
+        use crate::model::DeskCommandsUnread as Why;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        // Every agent in place is read, none yet answered.
+        for agent in AdapterId::all() {
+            assert_eq!(unread(&runtime, agent), Some(Why::Reading), "{agent:?}");
+        }
+        read_ahead(
+            &mut runtime,
+            AdapterId::GROK,
+            &["compact", "memory"],
+            "grok v1",
+        );
+        let section = runtime.snapshot.desk_commands.as_ref().unwrap();
+        assert_eq!(
+            section.lists[&AdapterId::GROK]
+                .iter()
+                .map(|command| command.name.as_str())
+                .collect::<Vec<_>>(),
+            ["/compact", "/memory"]
+        );
+        assert_eq!(unread(&runtime, AdapterId::GROK), None);
+
+        for why in [Why::SignIn, Why::NoList] {
+            runtime.desk_report(Report::Unread {
+                adapter: AdapterId::OMP,
+                why,
+            });
+            assert_eq!(unread(&runtime, AdapterId::OMP), Some(why));
+        }
+        runtime.desk_report(Report::Availability(vec![(
+            AdapterId::ANTIGRAVITY,
+            DeskAgentState::CliMissing,
+            Some("agy".into()),
+        )]));
+        assert_eq!(
+            unread(&runtime, AdapterId::ANTIGRAVITY),
+            Some(Why::NotInstalled)
+        );
+
+        // A list the agent's own Desk session sends answers its read too.
+        listed(&mut runtime, AdapterId::OMP, &["session"]);
+        assert_eq!(unread(&runtime, AdapterId::OMP), None);
+
+        // An agent switched off in Settings › Agents is never started to be
+        // read; switched on again, the next look reads it.
+        let all: Vec<&str> = AdapterId::all().map(|agent| agent.catalog().id).collect();
+        let without_pi: Vec<&str> = all.iter().copied().filter(|id| *id != "pi").collect();
+        while received.try_recv().is_ok() {}
+        kit_on(&mut runtime, &without_pi);
+        assert_eq!(unread(&runtime, AdapterId::PI), Some(Why::AgentOff));
+        // The look that says so takes Pi out of what the reader reads.
+        let on = std::iter::from_fn(|| received.try_recv().ok())
+            .find_map(|order| match order {
+                Order::Lists { on, .. } => Some(on),
+                _ => None,
+            })
+            .expect("a look once Pi is switched off");
+        assert!(!on.contains(&AdapterId::PI) && on.contains(&AdapterId::OMP));
+        kit_on(&mut runtime, &all);
+        assert_eq!(unread(&runtime, AdapterId::PI), Some(Why::Reading));
+        let on = std::iter::from_fn(|| received.try_recv().ok())
+            .find_map(|order| match order {
+                Order::Lists { on, .. } => Some(on),
+                _ => None,
+            })
+            .expect("a look once Pi is switched on");
+        assert!(on.contains(&AdapterId::PI));
+
+        event(&mut runtime, "desk_settings_set", json!({"enabled": false}));
+        assert_eq!(unread(&runtime, AdapterId::CLAUDE), Some(Why::DeskOff));
+        // A list read before still shows with Desk off.
+        assert!(
+            runtime
+                .snapshot
+                .desk_commands
+                .as_ref()
+                .unwrap()
+                .lists
+                .contains_key(&AdapterId::GROK)
+        );
+    }
+
+    /// Opening the `/` menu on an agent asks the worker to look at what its
+    /// list depends on, and changes nothing on the screen.
+    #[test]
+    fn a_slash_menu_opening_asks_the_worker_to_check_its_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        while received.try_recv().is_ok() {}
+        assert!(!event(
+            &mut runtime,
+            "desk_commands_check",
+            json!({"agent": "grok"})
+        ));
+        assert!(matches!(
+            received.try_recv(),
+            Ok(Order::CommandsCheck(AdapterId::GROK))
+        ));
+        assert!(DeskEvent::decode("desk_commands_check", json!({"agent": "nobody"})).is_none());
+    }
+
+    /// A list read ahead is kept with what it depended on across a restart,
+    /// and the next look hands that to the reader, so an unchanged agent is
+    /// not started again; reading it again unchanged keeps the newer mark.
+    #[test]
+    fn a_list_read_ahead_and_its_mark_outlive_a_restart_and_reach_the_next_look() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("state/agent-commands.json");
+        let start = |root: &std::path::Path| {
+            let (mut runtime, received) = runtime(root);
+            let store = crate::agent_commands::AgentCommandsStore::new(path.clone());
+            let saved = store.restore();
+            runtime.install_agent_commands(store, saved);
+            (runtime, received)
+        };
+        let (mut runtime, _received) = start(root.path());
+        read_ahead(
+            &mut runtime,
+            AdapterId::OPENCODE,
+            &["init", "review"],
+            "opencode 2.0.29",
+        );
+        drop(runtime);
+        let (mut runtime, received) = start(root.path());
+        assert_eq!(
+            runtime.snapshot.desk_commands.as_ref().unwrap().lists[&AdapterId::OPENCODE].len(),
+            2
+        );
+        while received.try_recv().is_ok() {}
+        event(&mut runtime, "desk_restart", json!({}));
+        let marks = std::iter::from_fn(|| received.try_recv().ok())
+            .find_map(|order| match order {
+                Order::Check { marks, retry, .. } => {
+                    assert!(retry, "`다시 시작` tries a failed read once more");
+                    Some(marks)
+                }
+                _ => None,
+            })
+            .expect("a look");
+        assert_eq!(
+            marks[&AdapterId::OPENCODE],
+            crate::agent_commands::ReadMark::of("opencode 2.0.29", 1_000)
+        );
+
+        // The same list read again under a new version keeps the new mark.
+        read_ahead(
+            &mut runtime,
+            AdapterId::OPENCODE,
+            &["init", "review"],
+            "opencode 2.0.30",
+        );
+        drop(runtime);
+        let saved = crate::agent_commands::AgentCommandsStore::new(path).restore();
+        assert_eq!(
+            saved.read[&AdapterId::OPENCODE],
+            crate::agent_commands::ReadMark::of("opencode 2.0.30", 1_000)
+        );
     }
 
     /// A message whose first word is a command the agent listed goes as

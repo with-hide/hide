@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use hide_agent_adapter::composer::{Miss, Verdict};
+use hide_agent_adapter::composer::{Miss, PANE_FLOOR_COLUMNS, Verdict};
 use hide_agent_adapter::{ADAPTERS, AgentId};
 
 fn screen(name: &str) -> String {
@@ -85,6 +85,71 @@ fn every_supported_agent_reads_typed_pasted_and_erased_composers() {
     }
 }
 
+/// Every declared composer at the pane floor's width, captured on 2026-11-27
+/// from the installed agents (Claude Code 2.1.332, Codex 0.172.0, Grok
+/// 1.0.92, OpenCode 2.0.29, Pi 1.0.4, omp 18.7.0 and Antigravity 1.5.18)
+/// in a private 40-row terminal with a Hide pane's `TERM` and `COLORTERM`:
+/// the composer at rest, then `hello 안녕하세요` typed into it. The account
+/// and folder names are replaced.
+#[test]
+fn every_declared_composer_reads_empty_and_typed_at_the_pane_floor() {
+    let cases = [
+        (AgentId::ClaudeCode, "claude"),
+        (AgentId::Codex, "codex"),
+        (AgentId::Grok, "grok"),
+        (AgentId::OpenCode, "opencode"),
+        (AgentId::Pi, "pi"),
+        (AgentId::Omp, "omp"),
+        (AgentId::Antigravity, "agy"),
+    ];
+    assert_eq!(
+        cases.len(),
+        ADAPTERS.len(),
+        "every supported agent has captures"
+    );
+    for (agent, prefix) in cases {
+        let composer = agent.adapter().composer.supported().unwrap();
+        let name = |step: &str| format!("{prefix}-{PANE_FLOOR_COLUMNS}-columns-{step}");
+        assert_eq!(
+            composer.judge(&screen(&name("0-empty"))),
+            Verdict::Empty,
+            "{}",
+            name("0-empty")
+        );
+        assert_eq!(
+            composer.judge(&screen(&name("1-typed"))),
+            Verdict::Holds,
+            "{}",
+            name("1-typed")
+        );
+    }
+}
+
+/// Under 27 columns Codex 0.172.0 cuts its dim placeholder at the pane's
+/// edge, at a word at 18 columns (`Ask Codex to do`) and inside one at 24
+/// and 26 (`… anyth`, `… anythin`): each reads empty. The same words typed
+/// are drawn in the default pen and hold text, and so does typed text
+/// followed by a dim rest of the placeholder.
+#[test]
+fn codex_reads_its_cut_placeholder_as_empty_and_typed_words_as_text() {
+    let codex = AgentId::Codex.adapter().composer.supported().unwrap();
+    for name in [
+        "codex-18-columns-0-empty",
+        "codex-24-columns-0-empty",
+        "codex-26-columns-0-empty",
+    ] {
+        assert_eq!(codex.explain(&screen(name)), Ok(()), "{name}");
+    }
+    assert_eq!(
+        codex.explain(&screen("codex-18-columns-2-typed-placeholder")),
+        Err(Miss::PlaceholderStyle)
+    );
+    let typed_then_dim = "\x1b[1m›\x1b[0m Ask\x1b[2m Codex to do\x1b[0m\n";
+    assert_eq!(codex.explain(typed_then_dim), Err(Miss::PlaceholderStyle));
+    let other_then_dim = "\x1b[1m›\x1b[0m hello\x1b[2m Ask Codex\x1b[0m\n";
+    assert_eq!(codex.explain(other_then_dim), Err(Miss::NotPlaceholder));
+}
+
 /// Grok 1.0.52 under Herdr 0.9.5 at 119 columns on 2026-10-22, after a turn
 /// ended: its predicted next prompt stands in the empty composer as italic
 /// ghost text (`suggest`), and a console Grok takes for Windows' legacy one
@@ -111,6 +176,52 @@ fn grok_reads_its_suggestion_as_empty_on_either_console() {
             assert_eq!(grok.judge(&screen(&name)), want, "{name}");
         }
     }
+}
+
+/// Claude Code 2.1.332 in a private 80-column, 40-row terminal with a Hide
+/// pane's `TERM` and `COLORTERM` on 2026-11-29, after a turn ended
+/// (with-hide/hide#3144): the next prompt it suggests, `CI 결과 알려줘`, put
+/// through the path its own guesses take (`prompt.suggest`), stands dim in
+/// the empty composer for Tab to take. Typing replaces it, erasing back to
+/// nothing brings it back, what is left of a word partly erased and a paste
+/// mark are drawn plain, and so is the suggestion once Tab took it.
+#[test]
+fn claude_reads_its_suggestion_as_empty_and_anything_typed_or_taken_as_text() {
+    use Verdict::{Empty, Holds};
+    let claude = AgentId::ClaudeCode.adapter().composer.supported().unwrap();
+    for (step, want) in [
+        ("0-suggested", Empty),
+        ("1-typed", Holds),
+        ("2-erased", Empty),
+        ("3-partly-erased", Holds),
+        ("4-pasted", Holds),
+        ("5-cleared", Empty),
+        ("6-taken", Holds),
+    ] {
+        let name = format!("claude-2.1.332-suggest-{step}");
+        assert_eq!(claude.judge(&screen(&name)), want, "{name}");
+    }
+    let pasted = screen("claude-2.1.332-suggest-4-pasted");
+    assert!(claude.holds(&pasted, "line one\nline two\nline three\nline four\n"));
+    let taken = screen("claude-2.1.332-suggest-6-taken");
+    assert!(claude.holds(&taken, "CI 결과 알려줘"));
+}
+
+/// omp 19.2.1 in the agent journey's pane at 80 columns on Linux on
+/// 2026-11-28 (hand run 46094104848), after its last turn ended: the next
+/// prompt it predicts stands in the empty composer as ghost text in its
+/// theme's `dim` colour, (107,114,128) in the default theme, with no SGR
+/// attribute. A theme may paint typed text that colour (`colors.text`), so
+/// the same cells can be a draft: both hold text, never empty.
+#[test]
+fn omp_reads_its_predicted_prompt_and_a_draft_in_the_same_colour_as_text() {
+    let omp = AgentId::Omp.adapter().composer.supported().unwrap();
+    let predicted = screen("omp-19.2.1-predicted");
+    assert_eq!(omp.judge(&predicted), Verdict::Holds);
+    let ghost = "\x1b[38;2;107;114;128mJOURNEY-FB3D0CB2";
+    assert!(predicted.contains(ghost));
+    let themed_draft = predicted.replace(ghost, "\x1b[38;2;107;114;128mhello there");
+    assert_eq!(omp.judge(&themed_draft), Verdict::Holds);
 }
 
 /// Claude Code 2.1.314 under Herdr 0.9.5 at 60 columns on 2026-10-30. A

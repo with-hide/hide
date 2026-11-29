@@ -4,7 +4,7 @@ import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
 import { agentWithProfile, markWords } from "./agentRow";
-import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MoonIcon, TerminalSquareIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageSquareIcon, TerminalSquareIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOutsidePressSurface } from "./components/ui/layer";
 import type { Actions } from "./actions";
@@ -21,6 +21,8 @@ import { LookButton, StatusMark } from "./components/status-mark";
 import { Separator } from "./components/ui/separator";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
+import { PaneConversation } from "./PaneConversation";
+import { useUiStore } from "./ui";
 import { PaneDeskReturn } from "./DeskScreen";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
@@ -35,7 +37,8 @@ import { chordLabel, commandLabel } from "./shortcutLabels";
 import { keySystem } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
 import { modChord, TERMINAL_COPY, TERMINAL_PASTE } from "./shortcuts";
-import { wakeFailureReason, wakingLine } from "./sleep";
+import { conversationSleep } from "./sleep";
+import { SleepCard } from "./components/sleep-card";
 import type { AgentSleep, AgentStatusCode, PaneRow, RowMark, TerminalPane } from "./snapshot";
 import { PaneNoticeBody } from "./PaneNotice";
 import { caughtUp } from "./operatorFocus";
@@ -104,51 +107,8 @@ function terminalMenuChords(): TerminalMenuContext["chords"] {
  * talking to, so the terminal stays hidden until the agent is back.
  */
 function SleepBody({ paneId, sleep, actions }: { paneId: string; sleep: AgentSleep; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const now = Date.now();
-  return (
-    <div
-      className="absolute inset-0 flex flex-col items-center justify-center gap-sm bg-card px-lg text-center"
-      data-pane-sleep={sleep.state}
-    >
-      {sleep.state === "sleeping" ? (
-        <>
-          <MoonIcon className="size-(--size-icon-lg) text-muted-foreground" aria-hidden="true" />
-          <p className="text-subhead text-foreground">{t("panes.sleep.sleeping")}</p>
-          {sleep.progress ? <p className="max-w-full truncate text-caption text-muted-foreground">{sleep.progress}</p> : null}
-          <Button variant="secondary" size="sm" className="mt-xs" data-agent-wake={paneId} onClick={() => actions.wakeAgent(paneId)}>
-            {t("panes.sleep.wake")}
-          </Button>
-        </>
-      ) : sleep.state === "waking" ? (
-        <>
-          <MoonIcon className="size-(--size-icon-lg) text-muted-foreground" aria-hidden="true" />
-          <p className="text-subhead text-foreground" role="status">
-            {t("panes.sleep.waking")}
-          </p>
-          <p className="text-caption text-muted-foreground">{wakingLine(sleep, now, t)}</p>
-        </>
-      ) : (
-        <>
-          <CircleAlertIcon className="size-(--size-icon-lg) text-destructive" aria-hidden="true" />
-          <p className="text-subhead text-foreground">{t("panes.sleep.resumeFailed")}</p>
-          {sleep.reason ? (
-            <p className="max-w-full text-caption text-muted-foreground" role="alert">
-              {wakeFailureReason(sleep, t)}
-            </p>
-          ) : null}
-          <div className="mt-xs flex items-center gap-sm">
-            <Button size="sm" variant="secondary" data-agent-wake-retry={paneId} onClick={() => actions.wakeAgent(paneId)}>
-              {t("common.retry")}
-            </Button>
-            <Button size="sm" variant="outline" data-agent-wake-fresh={paneId} onClick={() => actions.wakeAgent(paneId, true)}>
-              {t("panes.sleep.newSession")}
-            </Button>
-          </div>
-        </>
-      )}
-    </div>
-  );
+  const view = conversationSleep(paneId, { row: { sleep } }, actions);
+  return view ? <div className="absolute inset-0 flex items-center justify-center bg-card px-lg"><SleepCard paneId={paneId} view={view} className="max-w-full" /></div> : null;
 }
 
 export const PaneView = memo(function PaneView({
@@ -223,6 +183,10 @@ export const PaneView = memo(function PaneView({
   const dispatch = actions.dispatch;
   const title = paneTitle(pane);
   const recordAgent = agentsByPane(usePaneAgents()).get(paneId);
+  const selected = useUiStore((s) => s.paneConversation?.paneId === paneId);
+  const onScreen = useUiStore((s) => s.screen?.kind === "workspace" && !s.overviewOpen);
+  const conversation = selected && onScreen;
+  const conversationChord = useShellStore((s) => commandLabel("desk_terminal", s.rest?.ui_state));
   // The logo's name, with the profile its badge marks (PRD agent-profiles B17).
   const agentName = agentKind ? agentWithProfile(t, { agent_kind: agentKind, profile: recordAgent?.profile, tool: recordAgent?.tool }) : "";
   const look = markSymbol === "look" ? recordAgent?.look ?? null : null;
@@ -239,6 +203,7 @@ export const PaneView = memo(function PaneView({
   // A dropped file or a pasted image stages through hided and reaches the
   // terminal as the core's own `terminal_attachment` (B14).
   const drop = (event: React.DragEvent) => {
+    if (conversation) { event.preventDefault(); event.stopPropagation(); return; }
     // A sidebar agent row types its reference, for this agent to address it.
     const agent = agentDrag.current;
     if (agent) {
@@ -339,7 +304,7 @@ export const PaneView = memo(function PaneView({
     // A View's chip asked for focus mode on that View, which takes the keys itself (`viewFocusRequest`).
     if (entryKeys === "desk") return;
     focusTerminal(paneId);
-  }, [paneId, focused, snapshotIncludesLastClick, keysStayOnDesk, entryInput, entryKeys]);
+  }, [paneId, focused, snapshotIncludesLastClick, keysStayOnDesk, entryInput, entryKeys, conversation]);
 
   // Every paste into the pane is the shell's, before xterm's textarea sees it
   // (the listener runs in the capture phase): an image as an attachment, and
@@ -488,6 +453,13 @@ export const PaneView = memo(function PaneView({
         {/* The zoom shows only on the pane that holds the keyboard or is pointed at, so it leads the right side: the controls
             always drawn stay at its end, and the place it keeps while hidden reads as the title's own margin (B20). */}
         {!zoomed && paneCount > 1 ? <Hint label={t("panes.menu.zoom")}><Button variant="ghost" size="icon-sm" className={`shrink-0 text-subtle-foreground hover:bg-accent ${tools} pane-head-narrow:hidden`} aria-label={t("panes.menu.zoom")} data-pane-zoom="false" disabled={moving} onClick={() => actions.toggleZoom(paneId)}><Maximize2Icon aria-hidden="true" /></Button></Hint> : null}
+        {recordAgent?.thread_capability && recordAgent.thread_capability !== "none" ? (
+          <Hint label={t(recordAgent.thread_capability === "pending" ? "panes.conversation.pending" : "panes.conversation.show")} shortcut={conversationChord || undefined}>
+            <Button variant={selected ? "tint" : "ghost"} size="sm" className="shrink-0 px-xs text-caption aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
+              <MessageSquareIcon aria-hidden="true" /><span className="pane-head-narrow:hidden">{t("panes.conversation.label")}</span>
+            </Button>
+          </Hint>
+        ) : null}
         <PaneDeskReturn paneId={paneId} actions={actions} />
         {agentKind ? <PaneHeadChildren paneId={paneId} actions={actions} /> : null}
         <PaneConnectionChip pane={pane} agentKind={agentKind} actions={actions} local={local} />
@@ -581,6 +553,7 @@ export const PaneView = memo(function PaneView({
             {caption.text}
           </button>
         ) : null}
+        {conversation ? <div tabIndex={-1} className="absolute inset-0 z-10 flex min-h-0 min-w-0 bg-background" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)}><PaneConversation paneId={paneId} actions={actions} /></div> : null}
       </div>
       {input ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 border-2 border-primary" data-pane-focus-outline="true" />

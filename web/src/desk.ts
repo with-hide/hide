@@ -11,7 +11,7 @@
 import { sentenceIn } from "./markdownPlain";
 import type { AgentRow, DeskAgent, DeskAgentState, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
 
-export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskSteps } from "./snapshot";
+export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine } from "./snapshot";
 
 export type DeskSelection = DeskSection["selection"];
 
@@ -83,16 +83,50 @@ function rowSession(row: AgentRow): DeskSessionRef {
 }
 
 /**
- * The job states that end a job: no pane is coming for it, until a failed or
- * cancelled one is started again. Desk's room passes over such a job for the
- * turn's next session, and its card is dimmed, all but a failed one, whose
- * failure and `다시` are the operator's to act on.
+ * The job states that end a job for Desk: no pane is coming for it, until a
+ * failed or cancelled one is started again, or its tab left Desk. Desk's room
+ * passes over such a job for the turn's next session, and its card is dimmed
+ * while its agent is not at work or asking (`jobDimmed`).
  */
 export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["failed", "cancelled", "closed", "moved_out", "archived"]);
 
-/** Whether a job card is dimmed: an ended job's, but a failed one's (see `ENDED_JOB_STATES`). */
-export function jobDimmed(state: DeskJob["state"]): boolean {
-  return ENDED_JOB_STATES.has(state) && state !== "failed";
+/**
+ * Whether a job's agent is at work as Desk counts it: its row says it works,
+ * whatever the job's place (moved out of Desk's group included). A job with
+ * no row read says nothing of its agent; the place it holds is the core's.
+ */
+export function jobWorking(job: DeskJob): boolean {
+  return job.activity === "working";
+}
+
+/** Where a session stands in 한눈에: waiting on the operator, at work, or idle (its agent done or asleep, or its job ended with nothing at work), shown as 끝남. */
+export type GlanceGroup = "turn" | "working" | "idle";
+
+export function glanceGroup(job: DeskJob): GlanceGroup {
+  if (job.activity === "asking") return "turn";
+  if (job.state === "queued" || job.state === "starting" || jobWorking(job)) return "working";
+  return "idle";
+}
+
+const GLANCE_ORDER: Readonly<Record<GlanceGroup, number>> = { turn: 0, working: 1, idle: 2 };
+
+/**
+ * 한눈에's sessions as cards (`desk_jobs.glance.sessions`, newest first): 내
+ * 차례 first, then at work, then ended, each newest first; a pane with no
+ * card is left out.
+ */
+export function glanceSessions(panes: readonly string[], cards: readonly DeskJob[]): DeskJob[] {
+  const byPane = new Map(cards.filter((card) => card.pane_id !== null).map((card) => [card.pane_id!, card]));
+  const listed = panes.flatMap((pane) => {
+    const card = byPane.get(pane);
+    return card ? [card] : [];
+  });
+  return listed.map((card, at) => ({ card, at })).sort((a, b) => GLANCE_ORDER[glanceGroup(a.card)] - GLANCE_ORDER[glanceGroup(b.card)] || a.at - b.at).map(({ card }) => card);
+}
+
+/** Whether a job card is dimmed: an ended job's, but a failed one's (see `ENDED_JOB_STATES`) and one whose agent still works or asks. */
+export function jobDimmed(job: DeskJob): boolean {
+  return ENDED_JOB_STATES.has(job.state) && job.state !== "failed" && job.activity !== "working" && job.activity !== "asking";
 }
 
 /**
@@ -157,7 +191,8 @@ export function recordCard(record: DeskRecord): DeskJob {
     agent_kind: record.agent_kind,
     project: { workspace_id: null, label: project ? lastName(project) : "" },
     location: { kind: "checkout", label: folder },
-    state: "done",
+    state: "closed",
+    activity: "done",
     queue_position: null,
     now: record.line,
     plan: null,
@@ -271,11 +306,35 @@ export type AcpContentBlock =
   | { type: "resource_link"; uri: string; name: string };
 
 /**
- * Hide's own marks under `_meta.hide`: a message's origin and a letter's
- * sender as written, a cut text or image, and when a call or its result was
- * written (Unix milliseconds).
+ * Hide's own marks under `_meta.hide`: a message's origin, a letter's sender as written, its kind (one of
+ * `LETTER_KINDS`, from its envelope or the doorbell's line) and, for a doorbell's line, the letter's first line it
+ * names; a cut text or image; when a call or its result was written (Unix milliseconds); what an agent's own question
+ * call asks (`question`, each question with the id its record gave it, if any) and, on its result, the operator's
+ * answer to each question in order (`answers`), or, for a call an earlier page asked, each answer keyed as its record
+ * named it (`answered`: by the question's id, its words, its place, or as the one answer of a call that asked one).
  */
-export type AcpMeta = { hide?: { origin?: "letter" | "interrupted"; from?: string; truncated?: boolean; at_ms?: number } } | null;
+export type AcpMeta = {
+  hide?: {
+    origin?: "letter" | "interrupted";
+    from?: string;
+    kind?: string;
+    summary?: string;
+    truncated?: boolean;
+    at_ms?: number;
+    question?: { text: string; choices: string[]; id?: string }[];
+    answers?: (string | null)[];
+    answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
+  };
+} | null;
+
+/** A letter's kind, as `hide letter send --kind` types it and its envelope or doorbell line names it. */
+export const LETTER_KINDS = ["request", "reply", "report", "progress", "block", "watch"] as const;
+export type LetterKind = (typeof LETTER_KINDS)[number];
+
+/** A kind as a record or a command wrote it, or null for one this build does not know. */
+export function letterKindOf(value: unknown): LetterKind | null {
+  return (LETTER_KINDS as readonly unknown[]).includes(value) ? (value as LetterKind) : null;
+}
 
 /** ACP `ToolCallContent`. */
 export type AcpToolCallContent =
@@ -319,28 +378,54 @@ export type AcpSessionUpdate =
  * opened output, a mission's chip. wire gap: who reads a call into a part
  * (the threads node, from the call's `rawInput` command) and its fields.
  */
-export type ThreadHidePart =
+export type ThreadHidePart = (
   | { kind: "plan"; plan: PlanView }
   /** A new session this one handed work to. */
   | { kind: "spawn"; session: DeskSessionRef }
-  /** A letter this session sent or got, with the other session and its first line. */
-  | { kind: "letter"; direction: "sent" | "received"; peer: DeskSessionRef; body: string }
+  /** A letter this session sent, to the other session, with its whole body and its kind. */
+  | { kind: "letter"; peer: DeskSessionRef | null; body: string; letterKind: LetterKind | null }
   | { kind: "view"; output: DeskOutput; view_id: string | null }
   | { kind: "mission"; mission: DeskMission }
-  | { kind: "pr"; number: number; state: PrState };
+) & {
+  /**
+   * Where the part leads, by what names it in Hide rather than how it is
+   * drawn: a session by its pane, else the agent id the record wrote; a View
+   * by its id, else the target typed; a mission by its id. A new session, a
+   * View or a mission one turn reaches again is one part
+   * (`conversationTurns`); every letter is its own.
+   */
+  target: string;
+};
 
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
-  /** `peer` is a letter's sender, when the record names it. */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null }
+  /**
+   * `peer` is a letter's sender, when the record names it; `letterKind` its kind, and `summary` the first line a
+   * doorbell's line names (the line itself is `text`).
+   */
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time). */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null }
   | { kind: "thought"; id: string; message: string | null; text: string }
-  /** `startedAtMs` is when the session made the call, when its record says. */
-  | { kind: "tool"; id: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null }
+  /**
+   * `at` is the call's lasting place in its record, as a message line's `id` is (a call id alone repeats in a record
+   * replaced at the same path); `startedAtMs` is when the session made the call, when its record says;
+   * `subject` is what it worked on, read from its input or its first place
+   * (a search's term, a file's path), whatever the agent's title says.
+   */
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
-  /** `command` is what the session typed, when the call carries it. */
-  | { kind: "hide"; id: string; part: ThreadHidePart; command: string | null };
+  /**
+   * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`, OpenCode's
+   * `question`, Antigravity's `ask_question`, any call its reader marked `_meta.hide.question`): each question with its
+   * choices and, once the operator answered, the answer; `status` is the call's.
+   */
+  | { kind: "question"; id: string; at: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }
+  /** `command` is what the session typed, when the call carries it; `at` is the call's lasting place, as a tool line's. */
+  | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null };
+
+/** One question of a question call, as the question line draws it. */
+export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
 
 export type ThreadReadFailure = "no_record" | "refused";
 
@@ -355,6 +440,38 @@ function commandOf(raw: unknown): string | null {
   return null;
 }
 
+/** The input words that name what a call works on, in the order a reader trusts them: a term before a place. */
+const SUBJECT_KEYS = ["pattern", "query", "q", "regex", "glob", "url", "path", "file_path", "filepath", "searchpath", "directorypath", "searchdirectory", "directory"];
+
+/**
+ * What a call works on, from the input its reader kept (a search's term, a
+ * file's or a page's address), else its first place: every agent's reader
+ * hands one or the other, some only the tool's name as its title.
+ */
+function subjectOf(raw: unknown, locations: AcpToolCallFields["locations"]): string | null {
+  if (typeof raw === "object" && raw !== null) {
+    const fields = new Map(Object.entries(raw).map(([key, value]) => [key.toLowerCase(), value]));
+    for (const key of SUBJECT_KEYS) {
+      const value = fields.get(key);
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  return locations?.[0]?.path ?? null;
+}
+
+const FILE_KINDS: ReadonlySet<AcpToolKind> = new Set(["read", "edit", "delete"]);
+
+/**
+ * A call in one line: a shell call as its command, a call on a file as the file (mockup v3 section 4: the kind's mark
+ * already says read or edit), any other as its title followed by what it worked on when the title does not already
+ * say it (`grep needle` where the reader titled it `grep`).
+ */
+export function callName(line: Extract<ThreadLine, { kind: "tool" }>): string {
+  if (line.toolKind === "execute" && line.input) return line.input;
+  if (FILE_KINDS.has(line.toolKind) && line.subject) return line.subject;
+  return line.subject && !line.title.includes(line.subject) ? `${line.title} ${line.subject}`.trim() : line.title;
+}
+
 function textOf(block: AcpContentBlock): string {
   return block.type === "text" ? block.text : "";
 }
@@ -367,11 +484,30 @@ const nameOnly = (name: string): DeskSessionRef => ({ name, mark: null, agent_ki
  * message id joined (chunks with no message id join each other), a call's
  * updates folded into the call (an update's content replaces the call's, as
  * ACP says), and a call the reader turned into a Hide part drawn as that part
- * instead (B26). `session` names a letter's sender as its chip draws it.
+ * instead (B26). `session` names a letter's sender as its chip draws it, and
+ * `ids` each update by a name a page read in above does not move
+ * (`threadConversation`), so a message line keeps its id as the record grows.
  */
-export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonly<Record<string, ThreadHidePart>> = {}, session: (name: string) => DeskSessionRef = nameOnly): ThreadLine[] {
+export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonly<Record<string, ThreadHidePart>> = {}, session: (name: string) => DeskSessionRef = nameOnly, ids: readonly string[] = []): ThreadLine[] {
   const lines: ThreadLine[] = [];
   const calls = new Map<string, Extract<ThreadLine, { kind: "tool" }>>();
+  const questions = new Map<string, Extract<ThreadLine, { kind: "question" }>>();
+  // Each question call's questions' ids as its record gave them, to find the one an answer names by id.
+  const askedIds = new Map<string, (string | null)[]>();
+  const answer = (line: Extract<ThreadLine, { kind: "question" }>, fields: AcpToolCallFields) => {
+    if (fields.status !== undefined) line.status = fields.status;
+    const answers = fields._meta?.hide?.answers;
+    if (answers) line.questions = line.questions.map((question, at) => ({ ...question, answer: answers[at] ?? question.answer }));
+    // Answers a later page read for this call come keyed; one that names no question leaves every answer as it was.
+    const answered = fields._meta?.hide?.answered;
+    const ids = askedIds.get(line.id) ?? [];
+    if (answered) {
+      line.questions = line.questions.map((question, at) => {
+        const hit = answered.find((one) => (one.id !== undefined ? one.id === ids[at] : one.text !== undefined ? one.text === question.text : one.only ? line.questions.length === 1 : one.index === at));
+        return hit ? { ...question, answer: hit.answer } : question;
+      });
+    }
+  };
   // A letter's sender as the record wrote it, so its chunks join by who wrote them, not by how the chip names them.
   const senders = new Map<ThreadLine, string | null>();
   const fold = (line: Extract<ThreadLine, { kind: "tool" }>, fields: AcpToolCallFields) => {
@@ -379,6 +515,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     if (fields.kind !== undefined) line.toolKind = fields.kind;
     if (fields.status !== undefined) line.status = fields.status;
     if (fields.rawInput !== undefined) line.input = commandOf(fields.rawInput);
+    if (fields.rawInput !== undefined || fields.locations !== undefined) line.subject = subjectOf(fields.rawInput, fields.locations) ?? line.subject;
     if (fields.content !== undefined) {
       line.diffs = fields.content.filter((item): item is Extract<AcpToolCallContent, { type: "diff" }> => item.type === "diff");
       const blocks = fields.content.flatMap((item) => (item.type === "content" ? [item.content] : []));
@@ -388,7 +525,8 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     }
   };
   updates.forEach((update, index) => {
-    const id = `u${index}`;
+    // A message line is named by its first update: its lasting name where the caller has one, else its place.
+    const id = `u${ids[index] ?? index}`;
     const last = lines.at(-1);
     const message = "messageId" in update ? (update.messageId ?? null) : null;
     switch (update.sessionUpdate) {
@@ -399,7 +537,8 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           last.text += textOf(update.content);
           if (update.content.type === "image") last.images.push(update.content);
         } else {
-          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from) };
+          const hide = update._meta?.hide;
+          const line: ThreadLine = { kind: "user", id, message, text: textOf(update.content), images: update.content.type === "image" ? [update.content] : [], origin, peer: from === null ? null : session(from), letterKind: letterKindOf(hide?.kind), summary: hide?.summary ?? null };
           senders.set(line, from);
           lines.push(line);
         }
@@ -419,16 +558,28 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
       case "tool_call": {
         const part = parts[update.toolCallId];
         if (part) {
-          lines.push({ kind: "hide", id: update.toolCallId, part, command: commandOf(update.rawInput) });
+          // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).
+          lines.push({ kind: "hide", id: update.toolCallId, at: id, part, command: commandOf(update.rawInput) ?? (update.title || null) });
           return;
         }
-        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, title: update.title, toolKind: "other", status: "pending", input: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null };
+        const asked = update._meta?.hide?.question;
+        if (asked?.length) {
+          const line: Extract<ThreadLine, { kind: "question" }> = { kind: "question", id: update.toolCallId, at: id, questions: asked.map((question) => ({ text: question.text, choices: question.choices, answer: null })), status: "pending" };
+          askedIds.set(update.toolCallId, asked.map((question) => question.id ?? null));
+          answer(line, update);
+          questions.set(update.toolCallId, line);
+          lines.push(line);
+          return;
+        }
+        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null };
         fold(line, update);
         calls.set(update.toolCallId, line);
         lines.push(line);
         return;
       }
       case "tool_call_update": {
+        const asked = questions.get(update.toolCallId);
+        if (asked) answer(asked, update);
         const line = calls.get(update.toolCallId);
         if (line) fold(line, update);
         return;
@@ -466,7 +617,7 @@ export function outputKindOf(kind: SessionViewKind): DeskOutputKind | null {
 
 /** The sessions Desk started that ask the operator: the sidebar Desk row's warning mark (PRD desk-2-ui B46). */
 export function askingCount(jobs: readonly DeskJob[]): number {
-  return jobs.filter((job) => job.state === "asking").length;
+  return jobs.filter((job) => job.activity === "asking").length;
 }
 
 /**
@@ -498,7 +649,7 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
 
 /**
  * What the working line says an agent does now (feedback 1 c3): a short word
- * from a closed set, Desk's steps by the names `DeskSteps` counts them, and a
+ * from a closed set, Desk's by what its newest call does (`DeskStepKind`), and a
  * session's by its newest line.
  */
 export type WorkingPhase = "thinking" | "answering" | "editing" | DeskStepKind;
@@ -519,31 +670,6 @@ export function deskPhase(step: DeskStepKind | null | undefined, text: string | 
   return step ?? (text ? "answering" : "thinking");
 }
 
-/** A session's running turn as the working line says it, from its newest line: its words, else its newest call or Hide part. */
-export function threadPhase(turn: ThreadTurn | undefined): WorkingPhase {
-  if (!turn) return "thinking";
-  if (turn.answer.length > 0) return "answering";
-  const last = turn.work.at(-1);
-  if (last?.kind === "tool") {
-    switch (last.toolKind) {
-      case "read":
-      case "search":
-      case "fetch":
-        return "files";
-      case "edit":
-      case "delete":
-      case "move":
-        return "editing";
-      case "execute":
-        return "other";
-      default:
-        return "thinking";
-    }
-  }
-  if (last?.kind === "hide") return last.part.kind === "letter" ? "letters" : last.part.kind === "spawn" ? "starts" : "sessions";
-  return "thinking";
-}
-
 /** A mission mention as a Desk answer's text holds it. */
 export const markedMission = (mission: DeskMissionMention) => `@mission(${mission.id} ${mission.title})`;
 
@@ -552,11 +678,6 @@ export const markedMention = (mention: DeskMention) => `@${mention.kind}(${menti
 
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
-
-/** A Desk message's words as the operator reads them, each held mention said by its name: what `복사` puts on the clipboard. */
-export function namedText(text: string, mentions: readonly DeskMention[]): string {
-  return mentions.reduce((words, mention) => words.split(markedMention(mention)).join(namedMention(mention)), text);
-}
 
 /** An agent Desk cannot be given (B4, D-79): one Settings › Agents switched off. One not ready or not signed in can be picked and says so (B6). */
 export function agentPickable(agent: DeskAgent): boolean {
@@ -572,64 +693,13 @@ export function deskAgentWord(agent: DeskAgent): DeskAgentWord | null {
   return agent.signed_in ? "signed_in" : "signed_out";
 }
 
-/** One turn of a thread (B25): the words that started it, the work, the answer, and the parts the work made. */
-export type ThreadTurn = {
-  key: string;
-  /** The message that began the turn; the first turn may have none. */
-  user: Extract<ThreadLine, { kind: "user" }> | null;
-  /** The work before the answer: thoughts, calls, plans and every Hide part. */
-  work: ThreadLine[];
-  /** The agent's words after its last piece of work. */
-  answer: Extract<ThreadLine, { kind: "agent" }>[];
-  /** The Hide parts the work made that lead somewhere: they stay in view while the work is folded (B26). */
-  parts: Extract<ThreadLine, { kind: "hide" }>[];
-  files: number;
-  commands: number;
-};
+/** A turn as a question Hide found looks in it: every piece of the agent's words, in order (`ConversationTurn`). */
+type WordsOfTurn = { texts: readonly Extract<ThreadLine, { kind: "agent" }>[] };
 
-/**
- * A thread's lines as turns (B25): each message starts one, and its work
- * folds into one line, `파일 n · 명령 m`, above the answer. A new session, a
- * letter, an output, a mission or a PR it made stays in view under the
- * folded line; a plan change does not.
- */
-export function threadTurns(lines: readonly ThreadLine[]): ThreadTurn[] {
-  const turns: ThreadTurn[] = [];
-  let open: { user: ThreadTurn["user"]; body: ThreadLine[]; key: string } | null = null;
-  const close = () => {
-    if (!open) return;
-    let lastWork = open.body.length - 1;
-    while (lastWork >= 0 && open.body[lastWork]!.kind === "agent") lastWork -= 1;
-    const work = open.body.slice(0, lastWork + 1);
-    const answer = open.body.slice(lastWork + 1) as Extract<ThreadLine, { kind: "agent" }>[];
-    const tools = work.filter((line): line is Extract<ThreadLine, { kind: "tool" }> => line.kind === "tool");
-    turns.push({
-      key: open.key,
-      user: open.user,
-      work,
-      answer,
-      parts: work.filter((line): line is Extract<ThreadLine, { kind: "hide" }> => line.kind === "hide" && line.part.kind !== "plan"),
-      files: tools.filter((line) => line.toolKind === "edit" || line.toolKind === "delete" || line.toolKind === "move").length,
-      commands: tools.filter((line) => line.toolKind === "execute").length,
-    });
-  };
-  for (const line of lines) {
-    if (line.kind === "user") {
-      close();
-      open = { user: line, body: [], key: line.id };
-      continue;
-    }
-    open ??= { user: null, body: [], key: line.id };
-    open.body.push(line);
-  }
-  close();
-  return turns;
-}
-
-/** The answer lines written no later than `atUnixMs`, newest first, the later in the conversation first among lines of one time. */
-function answersBy(turns: readonly ThreadTurn[], atUnixMs: number): Extract<ThreadLine, { kind: "agent" }>[] {
+/** The agent's words written no later than `atUnixMs`, newest first, the later in the conversation first among lines of one time. */
+function answersBy(turns: readonly WordsOfTurn[], atUnixMs: number): Extract<ThreadLine, { kind: "agent" }>[] {
   return turns
-    .flatMap((turn) => turn.answer)
+    .flatMap((turn) => turn.texts)
     .filter((line) => line.atMs !== null && line.atMs <= atUnixMs)
     .reverse()
     .sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0));
@@ -647,8 +717,9 @@ export type AskSentence = { from: number; to: number };
  * (the agent started a new record, or the record was cut short), a row a
  * press does nothing on.
  *
- * Time decides whether the message is there: the answer lines written no
- * later than the question was found (`_meta.hide.at_ms`). The agent's own
+ * Time decides whether the message is there: the agent's words written no
+ * later than the question was found (`_meta.hide.at_ms`), every piece of
+ * them, since none is folded away. The agent's own
  * sentence only decides what of it to light: the newest of them that holds
  * the sentence, lit at the sentence, since the core checked it against the
  * turn's answer messages together; when none holds it as the core read it (a
@@ -656,7 +727,7 @@ export type AskSentence = { from: number; to: number };
  * lit whole. A question kept before its sentence was goes to the newest of
  * them with nothing lit.
  */
-export function askPlace(turns: readonly ThreadTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
+export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
   | { state: "unknown" | "gone" } {
   const answers = answersBy(turns, ask.at_unix_ms);

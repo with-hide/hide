@@ -17,7 +17,10 @@ tests, a fixture at the top of the file):
   run with `vitest run --retry=0` once per iteration (Vitest has no
   `--repeat-each`). The package is the file's
   top folder, and a file the package's Vitest config does not collect is not
-  selected.
+  selected. A file runs on Linux unless its tests all declare another system
+  (`describe.runIf(process.platform === "win32")`), so Linux lists none:
+  it then runs on `UNITS_ELSEWHERE`, in a units leg of its own that lists it
+  there and chooses its repeat from that count.
 * Rust: a module of a crate's `tests/it` binary added or modified (`foo.rs`,
   `foo/mod.rs` or `foo/bar.rs`); every test of that module and its children,
   picked with nextest's `test(/^module::/)`. A deleted file has none left.
@@ -34,20 +37,52 @@ tests, a fixture at the top of the file):
   reads the declarations the way rustc does; a file whose tests sit nowhere
   it can name is not selected, because the diff cannot say what they are.
 
-The budget is one number for the whole pull request: `BUDGET` test runs. Each
-test runs `repeats(N)` times, N being the tests that will run, counted by the
-tools that run them (`playwright test --list`, `vitest list`,
-`cargo nextest list`), of every kind:
-`clamp(floor(BUDGET / N), MIN_REPEAT, MAX_REPEAT)`. A pull request that
-changes more than `BUDGET / MIN_REPEAT` tests runs over the budget, because a
-repeat below three shows too little.
+Two budgets, because a web test costs seconds and a unit or Rust test does not:
+
+* Web specs: `WEB_BUDGET_SECONDS` recorded test-seconds for the pull request,
+  read from the Linux suite's duration table (`WEB_TABLE`, the one
+  `scripts/e2e-shard.py` deals the web shards by; a test it does not know
+  weighs the table's median, as there). One pass is the summed seconds of the
+  tests `playwright test --list` names, and each test runs
+  `clamp(floor(WEB_BUDGET_SECONDS / one pass), MIN_REPEAT, MAX_REPEAT)` times.
+  The specs run on as many shards of `web-e2e.yml` as keep each one at
+  `WEB_SHARD_SECONDS` of planned test time or less, at most `WEB_MAX_SHARDS`,
+  dealt by `e2e-shard.py split`; when even `MIN_REPEAT` passes exceed the
+  budget they run `MIN_REPEAT` times anyway, on at most
+  `WEB_OVER_BUDGET_MAX_SHARDS` shards (`web_plan`).
+* Rust modules and the unit test files repeated on Linux: `BUDGET` test runs
+  together. Each test runs `repeats(N)` times, N being those Rust and unit
+  tests that will run, counted by the tools that run them (`vitest list`,
+  `cargo nextest list`): `clamp(floor(BUDGET / N), MIN_REPEAT, MAX_REPEAT)`.
+  A pull request that changes more than `BUDGET / MIN_REPEAT` of them runs
+  over the budget, because a repeat below three shows too little. The unit
+  test files of the `UNITS_ELSEWHERE` leg, which Linux cannot count, have a
+  `BUDGET` of their own, counted on that leg's runner the same way, so a pull
+  request with both legs aims at twice `BUDGET`, and either leg goes over its
+  own as the shared one does when the floor of `MIN_REPEAT` wins.
+
+A known flaky test, one an open `quarantine` issue tracks, is left out of a
+pull request's Rust repeat when the pull request does not change the file that
+declares it: a module above it or a shared helper selected it, and the `rust`
+lane still runs it with its one retry. A change to its own file, its fix
+included, repeats it with no retry like any other test
+(`leave_out_known_flaky`). A web spec or unit test file is selected only by a
+change to itself, so each of its tests is always repeated.
+
+The count job's listing builds the changed crates' tests once; it packs each
+target it listed into a nextest archive with the same cargo arguments
+(`rust_archive`), so cargo only packs what it built, and the Rust leg runs
+that archive rather than building the tests again. A hand run names its own
+repeat, counts nothing and runs on one web shard, its Rust leg building and its
+units leg listing on the system it asked for.
 
 `select` is what `scripts/ci-plan.py` calls; the subcommands are what
-`repeat.yml` calls.
+`repeat.yml` and `web-e2e.yml` call.
 """
 import argparse
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -61,8 +96,23 @@ ROOT = Path(__file__).resolve().parent.parent
 _RUST_SCAN = importlib.util.spec_from_file_location("rust_scan", Path(__file__).resolve().parent / "rust_scan.py")
 rust_scan = importlib.util.module_from_spec(_RUST_SCAN)
 _RUST_SCAN.loader.exec_module(rust_scan)
+_E2E_SHARD = importlib.util.spec_from_file_location("e2e_shard", Path(__file__).resolve().parent / "e2e-shard.py")
+e2e_shard = importlib.util.module_from_spec(_E2E_SHARD)
+_E2E_SHARD.loader.exec_module(e2e_shard)
+# The `quarantine` issues and how one is matched to a test: the flaky report
+# files them, and the repeat lane reads them with the same matcher.
+_FLAKY_REPORT = importlib.util.spec_from_file_location("ci_flaky_report", Path(__file__).resolve().parent / "ci-flaky-report.py")
+flaky_report = importlib.util.module_from_spec(_FLAKY_REPORT)
+_FLAKY_REPORT.loader.exec_module(flaky_report)
 
 BUDGET = 200
+# The web specs' budget, in the recorded seconds of one test run each.
+WEB_BUDGET_SECONDS = 2400
+WEB_SHARD_SECONDS = 600
+WEB_MAX_SHARDS = 4
+WEB_OVER_BUDGET_MAX_SHARDS = 6
+# The Linux suite's table, which a pull request's web repeat runs against.
+WEB_TABLE = "web/e2e/shard-durations.json"
 MIN_REPEAT = 3
 MAX_REPEAT = 10
 # A hand run names its own repeat; this is the most it may ask for, so a typo
@@ -88,9 +138,28 @@ UNIT_TEST = re.compile(r"^(?P<package>web|desktop|mobile)/(?P<file>.+\.(?:test\.
 
 PACKAGE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 MODULE = re.compile(r"^(?:\*|[a-z0-9_]+(?:::[a-z0-9_]+)*)$")
+# A nextest test name: its module path and its function.
+TEST_NAME = re.compile(r"[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*")
+# A nextest binary id: the package for its library, `<package>::it` for its
+# `tests/it` binary, `<package>::bin/<name>` for one of its programs.
+BINARY_ID = re.compile(r"[a-z0-9][a-z0-9_-]*(?:::it|::bin/[A-Za-z0-9_-]+)?")
+# The filterset a Rust plan entry runs: the selected modules, the known flaky
+# tests left out of them, both, or neither (the whole target). A test left out
+# is named with its binary, because a `bin` entry runs every program of the
+# package and two of them can hold a test of the same name.
+MODULES_FILTER = r"test\(/\^\([a-z0-9_:|]+\)::/\)"
+LEFT_OUT_TEST = r"\(binary_id\(=[a-z0-9_:/-]+\) and test\(=[A-Za-z0-9_:]+\)\)"
+LEFT_OUT_FILTER = rf"not \({LEFT_OUT_TEST}(?: \| {LEFT_OUT_TEST})*\)"
+PLAN_FILTER = re.compile(rf"(?:{MODULES_FILTER})?|(?:{MODULES_FILTER} and )?{LEFT_OUT_FILTER}")
 SPEC_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.spec\.ts$")
 
 RUNNERS = {"linux": "ubuntu-latest", "macos": "macos-15", "windows": "windows-latest"}
+# Where a pull request repeats a unit test file that runs no test on Linux: a
+# file whose tests all declare another system (Vitest's
+# `describe.runIf(process.platform === "win32")`) is skipped by Linux `checks`, and
+# Windows is the one other system whose `windows check` runs the packages'
+# Vitest suites in a pull request.
+UNITS_ELSEWHERE = "windows"
 REPORT_BYTES = 16 * 1024 * 1024
 REPORT_FILES = 128
 
@@ -102,41 +171,146 @@ def count_value(value):
     return int(value)
 
 
-def choose(event, web, rust, named, web_count, rust_count, units=None, units_count=""):
+def choose(event, web, rust, named, planned, rust_count, units=None, units_count="", units_elsewhere=None, runner="linux",
+           rust_left_out=0):
     """One explicit run decision for every leg of the lane.
 
     The legs are the Playwright specs (`web`), the Rust tests (`rust`) and the
-    packages' Vitest unit test files (`units`). A hand run names its own
-    repeat and counts nothing; a pull request runs `count` first and this
-    decides from what the runners listed.
+    packages' Vitest unit test files (`units`), one units leg per system. A
+    hand run names its own repeat, counts nothing and runs its specs on one
+    shard and its unit files on the system it asked for; a pull request runs
+    `count` first and this decides from what the runners listed: the web
+    specs from `planned`, what `web_plan` made of their seconds budget, and
+    the unit and Rust tests from their count (`repeat`, the run-count budget
+    they share). A pull request's unit files that list no test on Linux
+    (`units_elsewhere`) are their own leg on `UNITS_ELSEWHERE`, which lists
+    them and chooses their repeat from that count (`repeat` 0 in the leg),
+    since Linux cannot count them. Selected files that leave no test to run
+    fail, unless every Rust test they reached is a known flaky one left out
+    (`rust_left_out`, `leave_out_known_flaky`): then the Rust leg does not run.
     """
     units = [] if units is None else units
+    units_elsewhere = [] if units_elsewhere is None else units_elsewhere
     selected = {"web": bool(web), "rust": bool(rust), "units": bool(units)}
     if event == "workflow_dispatch":
-        times = count_value(named)
-        if not 1 <= times <= DISPATCH_MAX_REPEAT or not any(selected.values()):
+        named = count_value(named)
+        if not 1 <= named <= DISPATCH_MAX_REPEAT or not any(selected.values()):
             raise ValueError("a hand run needs named tests and a repeat from 1 to 100")
+        web_times, web_shards, web_parts = (named, 1, 1) if selected["web"] else (0, 0, 0)
+        times = named if selected["rust"] or selected["units"] else 0
+        legs = [{"os": runner, "runner": RUNNERS[runner], "files": units, "repeat": named}] if units else []
     else:
-        counts = {}
-        for kind, raw in (("web", web_count), ("rust", rust_count), ("units", units_count)):
-            counts[kind] = count_value(raw) if selected[kind] else 0
-            if selected[kind] and counts[kind] == 0:
+        if selected["web"] and not planned:
+            raise ValueError("selected web files listed no tests")
+        web_times, web_shards, web_parts = ((planned["repeat"], planned["shards"], planned["parts"])
+                                            if selected["web"] else (0, 0, 0))
+        if not set(units_elsewhere) <= set(units):
+            raise ValueError(f"files to repeat elsewhere that were not selected: {sorted(set(units_elsewhere) - set(units))}")
+        linux = [path for path in units if path not in units_elsewhere]
+        counts = {"rust": count_value(rust_count) if selected["rust"] else 0,
+                  "units": count_value(units_count) if linux else 0}
+        for kind, chosen in (("rust", selected["rust"]), ("units", bool(linux))):
+            if chosen and counts[kind] == 0:
+                if kind == "rust" and count_value(rust_left_out):
+                    selected["rust"] = False
+                    continue
                 raise ValueError(f"selected {kind} files listed no tests")
         times = repeats(sum(counts.values()))
+        legs = ([{"os": "linux", "runner": RUNNERS["linux"], "files": linux, "repeat": times}] if linux else []) + (
+            [{"os": UNITS_ELSEWHERE, "runner": RUNNERS[UNITS_ELSEWHERE], "files": sorted(units_elsewhere), "repeat": 0}]
+            if units_elsewhere else [])
     return {
         "run-web": str(selected["web"]).lower(),
         "run-rust": str(selected["rust"]).lower(),
         "run-units": str(selected["units"]).lower(),
         "repeat": times,
+        "web-repeat": web_times,
+        "web-shards": web_shards,
+        "web-parts": web_parts,
+        "units-legs": json.dumps(legs, separators=(",", ":")),
     }
 
 
+def web_plan(listing, table):
+    """How a pull request's changed web specs repeat, and on how many shards.
+
+    `listing` is `playwright test --list --reporter=list` of the specs and
+    `table` the Linux suite's duration table. Each test weighs what
+    `e2e-shard.py` weighs it, so a test the table lacks counts at the table's
+    median there and here.
+
+    A shard runs one group of the tests, dealt by `e2e-shard.py split` as
+    `web-e2e.yml` deals them, for one part of the repeat: `groups` x `parts`
+    shards, so one test heavier than a shard's share runs its repeats on
+    several runners. The plan is the fewest shards whose heaviest plans
+    `WEB_SHARD_SECONDS` or less, cutting the repeat only where dealing the
+    tests alone needs more shards; when no count within the cap gets there, it
+    is the one whose heaviest is lightest.
+    """
+    try:
+        tests = e2e_shard.listed_tests(listing)
+    except e2e_shard.Refused as error:
+        raise ValueError(f"the web listing: {error}")
+    total = listed_tests(listing)
+    if len(tests) != total:
+        raise ValueError(f"the Playwright list totals {total} tests but names {len(tests)}")
+    one_pass = sum(e2e_shard.weights(tests, table).values())
+    if one_pass > 0:
+        times = max(MIN_REPEAT, min(MAX_REPEAT, math.floor(WEB_BUDGET_SECONDS / one_pass)))
+    else:
+        # Tests the Linux lane only skips cost it nothing.
+        times = MAX_REPEAT
+    most = WEB_MAX_SHARDS if one_pass * times <= WEB_BUDGET_SECONDS else WEB_OVER_BUDGET_MAX_SHARDS
+    candidates = []
+    # No more groups than tests and no more parts than repeats: a shard with
+    # no test or no run would prove nothing.
+    for groups in range(1, min(most, len(tests)) + 1):
+        heaviest_pass = max(e2e_shard.split(tests, table, groups)[1])
+        for parts in range(1, min(most // groups, times) + 1):
+            heaviest = heaviest_pass * math.ceil(times / parts)
+            fits = heaviest <= WEB_SHARD_SECONDS
+            shards = groups * parts
+            candidates.append(((0, shards, parts, heaviest) if fits else (1, heaviest, shards, parts), groups, parts, heaviest))
+    _, groups, parts, heaviest = min(candidates)
+    return {"tests": len(tests), "seconds": round(one_pass, 1), "repeat": times, "shards": groups * parts,
+            "parts": parts, "heaviest": round(heaviest, 1)}
+
+
+def shard_share(shard, shards, parts, times):
+    """What one shard of a web repeat runs: `(group, groups, repeat)`.
+
+    The shards are `groups` x `parts`; shard `shard` (one-based) runs test
+    group `(shard - 1) % groups + 1` of `groups` for its part of the `times`
+    repeats, the first `times % parts` parts taking one more, so every group
+    runs `times` times across its parts.
+    """
+    if not (1 <= parts <= shards and shards % parts == 0 and 1 <= shard <= shards and parts <= times):
+        raise ValueError(f"no share of a repeat of {times} in {parts} parts for shard {shard}/{shards}")
+    groups = shards // parts
+    part = (shard - 1) // groups
+    return (shard - 1) % groups + 1, groups, times // parts + (part < times % parts)
+
+
+def total_completed(paths, shards):
+    """The completed runs of a sharded web repeat: one count per shard, each read from that shard's own report."""
+    if len(paths) != shards:
+        raise ValueError(f"{len(paths)} shard counts for a repeat on {shards} shards")
+    counts = [count_value(Path(path).read_text(encoding="utf-8").strip()) for path in paths]
+    if 0 in counts:
+        raise ValueError("a repeat shard completed zero tests")
+    return sum(counts)
+
+
 def verdict(needs):
-    """A selected repeat leg must succeed and report completed test runs."""
+    """A selected repeat leg must succeed and report completed test runs, each units leg its own."""
     if needs["count"]["result"] != "success":
         raise ValueError("choosing the repeat did not succeed")
     outputs = needs["count"]["outputs"]
-    times = count_value(outputs["repeat"])
+    # The web specs repeat by their seconds budget, the Rust tests and the
+    # counted units leg by their shared count.
+    times = {"web": count_value(outputs["web-repeat"])}
+    times["rust"] = count_value(outputs["repeat"])
+    legs = json.loads(outputs["units-legs"])
     for kind in ("web", "rust", "units"):
         selected = outputs[f"run-{kind}"]
         if selected not in ("true", "false"):
@@ -145,11 +319,26 @@ def verdict(needs):
         expected = "success" if selected == "true" else "skipped"
         if job["result"] != expected:
             raise ValueError(f"{kind}: expected {expected}, got {job['result']}")
-        if selected == "true":
+        if selected == "true" and kind != "units":
             completed = count_value(job["outputs"].get("completed", ""))
-            if times == 0 or completed == 0 or completed % times:
-                raise ValueError(f"{kind}: {completed} completed test runs do not prove {times} repeats")
-    if (times > 0) != any(outputs[f"run-{kind}"] == "true" for kind in ("web", "rust", "units")):
+            if times[kind] == 0 or completed == 0 or completed % times[kind]:
+                raise ValueError(f"{kind}: {completed} completed test runs do not prove {times[kind]} repeats")
+    if (outputs["run-units"] == "true") != bool(legs):
+        raise ValueError("the units legs and run decision disagree")
+    # Each units leg reports its own completed runs and the repeat it ran: the
+    # one the count chose, or, for a leg the count could not list, the one it
+    # chose from its own listing (`repeat` 0).
+    for leg in legs:
+        system = leg["os"]
+        completed = count_value(needs["units"]["outputs"].get(f"completed-{system}", ""))
+        ran = count_value(needs["units"]["outputs"].get(f"repeat-{system}", ""))
+        if leg["repeat"] and ran != leg["repeat"]:
+            raise ValueError(f"units on {system}: ran {ran} repeats, not the {leg['repeat']} chosen")
+        if ran == 0 or completed == 0 or completed % ran:
+            raise ValueError(f"units on {system}: {completed} completed test runs do not prove {ran} repeats")
+    if (times["web"] > 0) != (outputs["run-web"] == "true"):
+        raise ValueError("the web repeat and run decisions disagree")
+    if (times["rust"] > 0) != (outputs["run-rust"] == "true" or any(leg["repeat"] for leg in legs)):
         raise ValueError("the repeat and run decisions disagree")
 
 
@@ -257,21 +446,27 @@ def select(entries, crate_dirs, targets=None):
     file declares (`rust_sources`). `targets` maps each crate directory to the
     source targets `cargo metadata` reports; without it, a caller that has no
     crate graph gets the `tests/it` modules and the unit test files only.
+    `rust_files` are the changed files that selected them, before a module
+    is folded into its parent: a known flaky test declared in one of them is
+    repeated, not left out (`leave_out_known_flaky`).
     """
     web = sorted({name for status, name in entries if status in ("A", "M") and WEB_SPEC.match(name)})
     units = sorted({name for status, name in entries if status in ("A", "M") and UNIT_TEST.match(name)})
     modules = set()
     sources = set()
+    files = set()
     for status, name in entries:
         if status not in ("A", "M"):
             continue
         found = rust_module(name, crate_dirs)
         if found:
             modules.add((found["package"], found["module"]))
+            files.add(name)
         crate = name.partition("/")[0]
         if targets and crate in targets:
             for source in changed_source(name, crate_dirs[crate], targets[crate]):
                 sources.add((source["package"], source["test"], source["module"]))
+                files.add(name)
     # The whole binary runs every module, and `foo` runs `foo::bar`, so neither is run twice.
     wholes = {package for package, module in modules if module == WHOLE}
     rust = [
@@ -287,7 +482,7 @@ def select(entries, crate_dirs, targets=None):
         if not any(module.startswith(other + "::") for other_package, other_test, other in sources
                    if (other_package, other_test) == (package, test))
     ]
-    return {"web": web, "units": units, "rust": rust, "rust_sources": rust_sources}
+    return {"web": web, "units": units, "rust": rust, "rust_sources": rust_sources, "rust_files": sorted(files)}
 
 
 def nextest_listed(text):
@@ -307,16 +502,21 @@ def nextest_counted(text):
     nextest marks ignored, which a listing without `--run-ignored` includes
     and the run then skips.
     """
+    matched = nextest_matched(text)
+    return len(matched), sum(1 for _, _, case in matched if case.get("ignored"))
+
+
+def nextest_matched(text):
+    """`(binary id, name, case)` of each test a `cargo nextest list --message-format json` matched."""
     suites = json.loads(text).get("rust-suites")
     if not isinstance(suites, dict):
         raise ValueError("the nextest list has no rust-suites")
-    matched = [
-        case
-        for suite in suites.values()
-        for case in suite.get("testcases", {}).values()
+    return [
+        (binary, name, case)
+        for binary, suite in suites.items()
+        for name, case in suite.get("testcases", {}).items()
         if case.get("filter-match", {}).get("status") == "matches"
     ]
-    return len(matched), sum(1 for case in matched if case.get("ignored"))
 
 
 def listed_tests(text):
@@ -367,37 +567,68 @@ def unit_path(name):
     return path
 
 
-def units_plan(units, lister):
-    """What the units job runs, from the tests the package lists for each file.
+def units_plan(units, lister, system, elsewhere=None):
+    """What a units leg runs on `system`, from the tests each file lists there.
 
-    `lister(package, files)` answers how many tests Vitest would run. A file
-    that lists no test fails here, so N is what runs and never an estimate.
+    `lister(package, files)` answers, for each file, how many tests Vitest
+    would run on this runner; a test a file declares for another system
+    (`describe.runIf(process.platform === "win32")`) is not among them. Answers
+    `(plan, moved)`: the plan of the files that list tests here, and the files
+    that list none, which go to the `elsewhere` system when one is given (a
+    pull request's count on Linux) and fail otherwise, so N is what runs and
+    never an estimate, and a file runs where its tests do.
     """
-    plan = []
+    plan, moved = [], []
     for package in sorted({UNIT_TEST.match(path)["package"] for path in units}):
         files = sorted(path for path in units if UNIT_TEST.match(path)["package"] == package)
-        tests = lister(package, files)
-        if tests == 0:
-            raise ValueError(f"{package} files listed no tests: {', '.join(files)}")
-        plan.append({"package": package, "files": files, "tests": tests})
-    return plan
+        counts = lister(package, files)
+        listed = [path for path in files if counts[path]]
+        moved += [path for path in files if not counts[path]]
+        if listed:
+            plan.append({"package": package, "files": listed, "tests": sum(counts[path] for path in listed)})
+    if moved and not elsewhere:
+        raise ValueError(f"these files list no test on {system}: {', '.join(moved)}")
+    return plan, moved
 
 
 def units_lister(package, files):
-    """The tests `vitest list` says the package would run for these files.
+    """How many tests `vitest list` says the package would run of each file.
 
     The file filters are the ones the package's own Vitest matches, so they
     are spelled from the package's folder: `desktop/src/main/env.test.ts` is
     `src/main/env.test.ts` to a run in `desktop/`, and a path from the
     repository root matches nothing there (measured: it listed 0 tests, which
-    would have made every units run fail its count).
+    would have made every units run fail its count). A filter is a substring,
+    so the listing can hold another file's tests; each test is counted for the
+    file Vitest names, and only the selected files are answered.
     """
     relative = [PurePosixPath(path).relative_to(package).as_posix() for path in files]
     with tempfile.TemporaryDirectory() as directory:
         listed = Path(directory) / "listed.json"
-        command = ["pnpm", "--dir", package, "exec", "vitest", "list", *relative, f"--json={listed}"]
+        # Looked up first, because on Windows `pnpm` is a `.cmd` that
+        # `subprocess` finds only by its full name.
+        pnpm = shutil.which("pnpm")
+        if not pnpm:
+            raise ValueError("pnpm is not on PATH, so no unit test can be listed")
+        command = [pnpm, "--dir", package, "exec", "vitest", "list", *relative, f"--json={listed}"]
         subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)
-        return len(json.loads(listed.read_text(encoding="utf-8")))
+        tests = json.loads(listed.read_text(encoding="utf-8"))
+    return listed_per_file(tests, files)
+
+
+def listed_per_file(tests, files):
+    """The tests of `vitest list --json` counted for each of `files`.
+
+    Vitest names a test's file by its absolute path, with `/` between names
+    on every system; the count is keyed by the path from the repository root.
+    """
+    root = ROOT.resolve()
+    counts = {path: 0 for path in files}
+    for test in tests:
+        path = Path(test["file"]).resolve()
+        if path.is_relative_to(root) and path.relative_to(root).as_posix() in counts:
+            counts[path.relative_to(root).as_posix()] += 1
+    return counts
 
 
 def rust_entry(item):
@@ -429,14 +660,14 @@ def rust_entry(item):
 
 def declared_modules(package):
     """Every module name one crate's `src` files and test-gated blocks declare."""
-    tree = module_tree(crate_targets(package))
+    tree = module_tree([(kind, path) for kind, path, _ in crate_targets(package)])
     return {entry["module"] for entry in tree.values() if entry["module"]} | {
         inline for entry in tree.values() for inline in entry["inline_tests"]
     }
 
 
 def crate_targets(package):
-    """The `(target, path)` pairs `cargo metadata` reports for one crate's `src`."""
+    """The `(kind, path, name)` of each target `cargo metadata` reports for one crate's `src`."""
     metadata = subprocess.run(
         [bash(), "scripts/verify-cargo.sh", "metadata", "--format-version", "1", "--no-deps"],
         cwd=ROOT, check=True, capture_output=True, text=True,
@@ -444,7 +675,7 @@ def crate_targets(package):
     for entry in json.loads(metadata.stdout)["packages"]:
         if entry["name"] == package:
             return [
-                ("lib" if "lib" in target["kind"] else "bin", target["src_path"])
+                ("lib" if "lib" in target["kind"] else "bin", target["src_path"], target["name"])
                 for target in entry["targets"]
                 if "lib" in target["kind"] or "bin" in target["kind"]
             ]
@@ -529,6 +760,157 @@ def plan_run_ignored(plan, lister=None):
     return decided
 
 
+def leave_out_known_flaky(plan, issues, changed, names, lister, declared_in):
+    """A pull request's Rust plan without the known flaky tests it reached only through another file.
+
+    A test is known flaky when one of `issues`, the open `quarantine` issues,
+    tracks it: `ci-flaky-report.py`'s own `tracking`, under the name that
+    script files a nextest test by (`nextest_name`), so the lane and the
+    report never disagree on which issue is whose. Such a test is repeated
+    with no retry when `changed`, the pull request's changed Rust files
+    (`select`'s `rust_files`), holds the file that declares it
+    (`declared_in`): any change to its own file, its fix included. Otherwise a
+    module above it or a shared helper reached it, and it is left out; the
+    `rust` lane still runs it with its one retry, so a test the change breaks
+    outright still fails the pull request there.
+
+    `names(package, test, filterset)` answers the `(binary id, name)` of each
+    test the filterset runs, and the binary id goes with the test to its file
+    and to the filterset, since a `bin` entry's programs can share a test name.
+    `lister` is `rust_plan`'s and counts the entry again under the filterset
+    that leaves the tests out, which also proves nextest reads it; an entry
+    left with no test is dropped. `known_flaky_plan` refuses an entry that
+    listed none before anything was left out, so a dropped entry is always one
+    its known flaky tests emptied.
+
+    Answers `(plan, left_out, repeated)`, the last two lists of `{test, issue}`.
+    """
+    kept, left_out, repeated = [], [], []
+    for entry in plan:
+        leave = []
+        for binary, name in names(entry["package"], entry["test"], entry["filter"]):
+            test = {"file": None, "name": flaky_report.nextest_name(binary, name)}
+            issue = flaky_report.tracking(issues, test)
+            if issue is None:
+                continue
+            known = {"test": test["name"], "issue": issue["number"]}
+            if declared_in(entry["package"], binary, name) in changed:
+                repeated.append(known)
+            else:
+                leave.append((binary, name))
+                left_out.append(known)
+        if not leave:
+            kept.append(entry)
+            continue
+        expression = left_out_filter(entry["filter"], leave)
+        tests = lister(entry["package"], entry["test"], expression, "")[0]
+        if tests:
+            kept.append({**entry, "filter": expression, "tests": tests})
+    return kept, left_out, repeated
+
+
+def left_out_filter(expression, tests):
+    """A target's filterset with these `(binary id, name)` tests of it taken out.
+
+    An empty `expression` is the whole target.
+    """
+    for binary, name in tests:
+        if not BINARY_ID.fullmatch(binary) or not TEST_NAME.fullmatch(name):
+            raise ValueError(f"not a nextest test: {binary!r} {name!r}")
+    left = "not (" + " | ".join(f"(binary_id(={binary}) and test(={name}))" for binary, name in sorted(tests)) + ")"
+    return f"{expression} and {left}" if expression else left
+
+
+def declaring_file(package, binary, name):
+    """The repository path of the file that declares one test of a package.
+
+    `binary` is the nextest binary id the test was listed under, so the test
+    is looked up in its own binary's files: `hided::it` is the crate's
+    `tests/it` binary, `hided` its library, and `hided::bin/hide` one of its
+    programs, never another program that has a module of the same name.
+    A test's name is its module path and its function, and its file is the
+    deepest of those modules that has a file of its own, as
+    `scripts/rust_scan.py` reads the declarations (`#[path]` included): a
+    test in a `mod x { ... }` block belongs to the file that holds the block,
+    and one of `pairing::remote_view` to `tests/it/pairing/remote_view.rs`,
+    not to `tests/it/pairing.rs`.
+    """
+    if binary == f"{package}::it":
+        roots = [("it", str(ROOT / package / "tests/it/main.rs"))]
+    else:
+        kind, program = ("lib", None) if binary == package else ("bin", binary.removeprefix(f"{package}::bin/"))
+        roots = [(target, path) for target, path, target_name in crate_targets(package)
+                 if target == kind and program in (None, target_name)]
+    if len(roots) != 1:
+        raise ValueError(f"{package} has no one target for the binary {binary} to find {name} in")
+    files = {}
+    for path, entry in module_tree(roots).items():
+        files.setdefault(entry["module"], path)
+    module = name.rpartition("::")[0]
+    while module and module not in files:
+        module = module.rpartition("::")[0]
+    if module not in files:
+        raise ValueError(f"no file of {package}'s {test} target declares {name}")
+    return files[module].relative_to(ROOT).as_posix()
+
+
+def known_flaky_plan(plan, changed, read, names, lister, declared_in):
+    """A pull request's Rust plan after the known flaky tests are left out, and what the run says of them.
+
+    Answers `(plan, left_out, summary lines, unread)`. `read` answers the open
+    `quarantine` issues (`known_flaky_issues`); when it cannot, nothing is
+    left out, so the lane is as strict as it was without them, and `unread`
+    is the reason, for a warning and the summary: a known flaky test that
+    then fails the lane is not a silence.
+    """
+    # A target that lists no test of its own fails the lane, as it did before
+    # any test was left out; only one its known flaky tests emptied is dropped.
+    for entry in plan:
+        if not entry["tests"]:
+            raise ValueError(f"selected rust files listed no tests: {entry['package']}'s {entry['test']} target"
+                             + (f" under {entry['filter']}" if entry["filter"] else ""))
+    issues, unread = read()
+    if issues is None:
+        reason = flaky_report.clean(unread)
+        return plan, [], ["### Known flaky tests", "",
+                          f"The open `quarantine` issues could not be read ({reason}), so no known flaky test was left out.",
+                          ""], reason
+    plan, left_out, repeated = leave_out_known_flaky(plan, issues, changed, names, lister, declared_in)
+    lines = known_flaky_summary(left_out, repeated, issues)
+    if not plan:
+        lines += ["Every selected Rust test is a known flaky test left out, so the Rust leg does not run.", ""]
+    return plan, left_out, lines, ""
+
+
+def known_flaky_issues(call=None):
+    """The open `quarantine` issues, or `(None, why)` when GitHub could not be read.
+
+    The reader is the flaky report's own (`open_issues`, every page or a
+    refusal), so an incomplete listing is a failure here too, never a shorter
+    list.
+    """
+    try:
+        return flaky_report.open_issues(flaky_report.ISSUE_REPOSITORY, call or flaky_report.gh), ""
+    except (RuntimeError, ValueError, KeyError, TypeError) as error:
+        return None, str(error) or type(error).__name__
+
+
+def known_flaky_summary(left_out, repeated, issues):
+    """The job summary's account of the known flaky tests, as Markdown lines."""
+    issue = lambda known: f"`{known['test']}` ({flaky_report.ISSUE_REPOSITORY}#{known['issue']})"
+    lines = ["### Known flaky tests", ""]
+    if not left_out and not repeated:
+        return lines + [f"None of the selected Rust tests is tracked by one of the {len(issues)} open `quarantine` issues.", ""]
+    if left_out:
+        lines += ["Left out of this repeat: an open `quarantine` issue tracks each, and this pull request does not change "
+                  "the file that declares it. The `rust` lane still runs it, with its one retry.", ""]
+        lines += [f"- {issue(known)}" for known in left_out] + [""]
+    if repeated:
+        lines += ["Repeated with no retry, because this pull request changes the file that declares it:", ""]
+        lines += [f"- {issue(known)}" for known in repeated] + [""]
+    return lines
+
+
 def bash():
     """The bash on PATH, and on Windows the Git Bash beside the checkout's own tools.
 
@@ -554,8 +936,17 @@ def nextest_lister(package, test, expression, run_ignored=""):
     `ignored-only`; only the last two are passed, so the ordinary listing
     stays the one nextest makes by itself.
     """
-    command = [bash(), "scripts/verify-cargo.sh", "nextest-list", "--profile", "ci", "-p", package]
-    command += ["--test", "it"] if test == "it" else [f"--{test}s"] if test == "bin" else ["--lib"]
+    return nextest_counted(nextest_list(package, test, expression, run_ignored))
+
+
+def nextest_names(package, test, expression):
+    """The `(binary id, name)` of each test one target of the package would run."""
+    return [(binary, name) for binary, name, _ in nextest_matched(nextest_list(package, test, expression))]
+
+
+def nextest_list(package, test, expression, run_ignored=""):
+    """`cargo nextest list --message-format json` of one target of the package (`nextest_lister`)."""
+    command = [bash(), "scripts/verify-cargo.sh", "nextest-list", "--profile", "ci", *nextest_target(package, test)]
     if expression:
         command += ["-E", expression]
     if run_ignored:
@@ -573,7 +964,55 @@ def nextest_lister(package, test, expression, run_ignored=""):
             f"{listed.returncode} ({subprocess.list2cmdline(command)}):\n"
             f"stdout:\n{tail(listed.stdout)}\nstderr:\n{tail(listed.stderr)}"
         )
-    return nextest_counted(listed.stdout)
+    return listed.stdout
+
+
+def nextest_target(package, test):
+    """The cargo arguments that pick one target of a package: `it` is the
+    crate's `tests/it` binary, and `lib` and `bin` its library and programs.
+
+    The listing and the archive both use these, so the archive asks cargo for
+    exactly the tests the listing built and cargo only packs them.
+    """
+    return ["-p", package, *(["--test", "it"] if test == "it" else ["--bins"] if test == "bin" else ["--lib"])]
+
+
+def archive_name(entry):
+    """The file one Rust plan entry's tests are packed into."""
+    return f"{entry['package']}-{entry['test']}.tar.zst"
+
+
+def plan_entry(entry):
+    """A Rust plan entry the jobs may read, or a refusal."""
+    if (not PACKAGE.match(entry["package"]) or entry.get("test") not in ("it", "lib", "bin")
+            or not PLAN_FILTER.fullmatch(entry["filter"])
+            or entry.get("run_ignored", "") not in ("", "ignored-only")):
+        raise ValueError(f"not a Rust plan entry: {entry!r}")
+    return entry
+
+
+def rust_archive(plan, directory, packer):
+    """Pack each target of a pull request's plan into its own nextest archive.
+
+    `packer(path, arguments)` runs `cargo nextest archive` with the cargo
+    arguments the listing used, so it finds the listed tests built. One archive
+    per target, because an archive run takes no `-p` or target flag: the
+    archive holds that target's tests and nothing else, and the filterset picks
+    the modules. A plan asks for no ignored test (`rust_plan`); one that did
+    would need the holder built, which the Rust leg cannot do without a
+    compiler, so it is refused here.
+    """
+    for entry in plan:
+        plan_entry(entry)
+        if entry.get("run_ignored"):
+            raise ValueError(f"a pull request's plan asks for no ignored test: {entry!r}")
+        packer(Path(directory) / archive_name(entry), nextest_target(entry["package"], entry["test"]))
+
+
+def nextest_packer(path, arguments):
+    """`cargo nextest archive` into `path`, its output in the job's log."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([bash(), "scripts/verify-cargo.sh", "nextest-archive", str(path), *arguments], cwd=ROOT, check=True)
 
 
 def resolve(event, web, rust, repeat, runner, units=""):
@@ -601,11 +1040,10 @@ def resolve(event, web, rust, repeat, runner, units=""):
         # (no `run_ignored` yet; `plan_run_ignored`).
         plan = [{"package": package, "test": test, "filter": expression}
                 for package, test, expression in nextest_filters(modules)]
-        # The unit files are listed even for a hand run: the units job runs the
-        # files the count found in each package, and only Vitest can say which
-        # ones its config collects.
+        # The unit files are listed by the units leg, on the system asked for:
+        # a file's tests may declare that system, and Linux would list none.
         return {"web": specs, "units": unit_files, "rust": modules, "runner": runner,
-                "repeat": int(repeat), "counted": False, "units_counted": bool(unit_files), "plan": plan}
+                "repeat": int(repeat), "counted": False, "units_counted": False, "plan": plan}
     specs = json.loads(web or "[]")
     unit_files = json.loads(units or "[]")
     modules = json.loads(rust or "[]")
@@ -661,16 +1099,23 @@ def main():
     resolve_parser.add_argument("--rust", default="")
     resolve_parser.add_argument("--repeat", default="")
     resolve_parser.add_argument("--runner", default="linux")
-    sub.add_parser("count-listed", help="count the tests of `playwright test --list` output on stdin")
     pattern_parser = sub.add_parser("spec-patterns", help="one Playwright file filter per line for each spec")
     pattern_parser.add_argument("specs", nargs="+")
     sub.add_parser("count-nextest", help="count the tests of `cargo nextest list --message-format json` output on stdin")
     plan_parser = sub.add_parser("rust-plan", help="list the selected modules' tests and write the Rust job's plan")
     plan_parser.add_argument("--rust", required=True, help="the JSON list of modules")
-    lines_parser = sub.add_parser("plan-lines", help="one `package test filterset run_ignored` line per target of a Rust plan, fields split by UNIT_SEPARATOR")
+    plan_parser.add_argument("--files", required=True, help="the JSON list of changed Rust files that selected them")
+    archive_parser = sub.add_parser("rust-archive", help="pack each target of a Rust plan into its own nextest archive")
+    archive_parser.add_argument("--plan", required=True, help="the JSON plan")
+    archive_parser.add_argument("--dir", required=True, type=Path, help="where the archives are written")
+    lines_parser = sub.add_parser("plan-lines", help="one `package test filterset run_ignored archive` line per target of a Rust plan, fields split by UNIT_SEPARATOR")
     lines_parser.add_argument("--plan", required=True, help="the JSON plan")
-    units_parser = sub.add_parser("units-plan", help="list the selected unit test files' tests and write the units job's plan")
+    units_parser = sub.add_parser("units-plan", help="list the selected unit test files' tests on this runner and write a units plan")
     units_parser.add_argument("--units", required=True, help="the JSON list of unit test paths")
+    units_parser.add_argument("--system", required=True, choices=sorted(RUNNERS), help="the system this runner is")
+    units_parser.add_argument("--elsewhere", choices=[UNITS_ELSEWHERE],
+                              help="a pull request's count: the system a file that lists no test here goes to")
+    units_parser.add_argument("--repeat", help="a units leg: the repeat the count chose, or 0 to choose it from this listing")
     units_lines = sub.add_parser("units-lines", help="one `package<TAB>file` line per file of a units plan")
     units_lines.add_argument("--plan", required=True, help="the JSON plan")
     choose_parser = sub.add_parser("choose", help="write an explicit run decision for every repeat leg")
@@ -679,31 +1124,61 @@ def main():
     choose_parser.add_argument("--units", default="[]")
     choose_parser.add_argument("--rust", required=True)
     choose_parser.add_argument("--repeat", default="")
-    choose_parser.add_argument("--web-count", default="")
+    choose_parser.add_argument("--web-list", default="", help="a pull request's `playwright test --list` output of its specs")
+    choose_parser.add_argument("--table", default=WEB_TABLE, help="the duration table the web shards are dealt by")
     choose_parser.add_argument("--units-count", default="")
+    choose_parser.add_argument("--units-elsewhere", default="[]", help="the unit files the count found no test of on Linux")
+    choose_parser.add_argument("--runner", default="linux", choices=sorted(RUNNERS), help="a hand run's system")
     choose_parser.add_argument("--rust-count", default="")
+    choose_parser.add_argument("--rust-left-out", default="0", help="how many known flaky Rust tests the plan left out")
     sub.add_parser("verdict", help="fail unless every chosen repeat leg completed tests (NEEDS JSON)")
+    share_parser = sub.add_parser("shard-share", help="print `group/groups repeat` for one shard of a web repeat")
+    share_parser.add_argument("--shard", required=True, help="CURRENT/TOTAL, one-based")
+    share_parser.add_argument("--parts", required=True, type=int)
+    share_parser.add_argument("--repeat", required=True)
+    total_parser = sub.add_parser("total", help="sum the completed runs each shard of a web repeat kept")
+    total_parser.add_argument("--shards", required=True, type=int)
+    total_parser.add_argument("counts", nargs="*", help="one file per shard holding its completed runs")
     report_parser = sub.add_parser("report", help="report completed runs from Playwright JSON or a JUnit report")
     reports = report_parser.add_mutually_exclusive_group(required=True)
     reports.add_argument("--playwright")
     reports.add_argument("--junit", nargs="+")
+    report_parser.add_argument("--leg", choices=sorted(RUNNERS), help="a units leg's system, which names its output")
     args = parser.parse_args()
 
     try:
         if args.command == "choose":
-            decision = choose(args.event, args.web, json.loads(args.rust), args.repeat, args.web_count, args.rust_count,
-                              json.loads(args.units), args.units_count)
+            plan = None
+            if args.web_list:
+                plan = web_plan(Path(args.web_list).read_text(encoding="utf-8"), e2e_shard.read_table(args.table))
+            decision = choose(args.event, args.web, json.loads(args.rust), args.repeat, plan, args.rust_count,
+                              json.loads(args.units), args.units_count, json.loads(args.units_elsewhere), args.runner,
+                              rust_left_out=args.rust_left_out or "0")
             write_outputs(decision)
             if os.environ.get("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                    summary.write(f"Tests counted: web={args.web_count or 'not counted'}, "
-                                  f"units={args.units_count or 'not counted'}, Rust={args.rust_count or 'not counted'}.\n")
+                    web = (f"{plan['tests']} ({plan['seconds']} s a pass, the heaviest of {plan['shards']} shards "
+                           f"in {plan['parts']} repeat parts {plan['heaviest']} s)") if plan else "not counted"
+                    summary.write(f"Tests counted: web={web}, "
+                                  f"units={args.units_count or 'not counted'}, Rust={args.rust_count or 'not counted'}; "
+                                  f"unit files listed on {UNITS_ELSEWHERE}: {args.units_elsewhere}.\n")
                     summary.write(f"Repeat decision: {json.dumps(decision)}\n")
+        elif args.command == "shard-share":
+            found = re.fullmatch(r"([0-9]+)/([0-9]+)", args.shard)
+            if not found:
+                raise ValueError(f"expected CURRENT/TOTAL, got {args.shard!r}")
+            group, groups, times = shard_share(int(found[1]), int(found[2]), args.parts, count_value(args.repeat))
+            print(f"{group}/{groups} {times}")
+        elif args.command == "total":
+            write_outputs({"completed": total_completed(args.counts, args.shards)})
+        elif args.command == "rust-archive":
+            rust_archive(json.loads(args.plan), args.dir, nextest_packer)
+            write_outputs({"rust-archived": "true"})
         elif args.command == "verdict":
             verdict(json.loads(os.environ["NEEDS"]))
             print("Every chosen repeat leg completed its tests.")
         elif args.command == "report":
-            write_outputs({"completed": completed_runs(args.playwright, args.junit)})
+            write_outputs({f"completed-{args.leg}" if args.leg else "completed": completed_runs(args.playwright, args.junit)})
         elif args.command == "resolve":
             work = resolve(args.event, args.web, args.rust, args.repeat, args.runner, args.units)
             write_outputs({
@@ -720,11 +1195,28 @@ def main():
                 "rust-plan": json.dumps(work["plan"], separators=(",", ":")),
             })
         elif args.command == "rust-plan":
-            plan = rust_plan(json.loads(args.rust), nextest_lister)
-            write_outputs({"rust-plan": json.dumps(plan, separators=(",", ":")), "rust-count": sum(entry["tests"] for entry in plan)})
+            # Only a pull request's plan is counted here; a hand run names its
+            # modules and leaves out nothing, which is how a fix is shown.
+            plan, left_out, lines, unread = known_flaky_plan(
+                rust_plan(json.loads(args.rust), nextest_lister), set(json.loads(args.files)),
+                known_flaky_issues, nextest_names, nextest_lister, declaring_file)
+            if unread:
+                print(f"::warning title={flaky_report.escape_property('Known flaky tests not read')}::"
+                      f"{flaky_report.escape_data(unread)}")
+            flaky_report.summary(lines)
+            write_outputs({"rust-plan": json.dumps(plan, separators=(",", ":")), "rust-count": sum(entry["tests"] for entry in plan),
+                           "rust-left-out": len(left_out)})
         elif args.command == "units-plan":
-            plan = units_plan(json.loads(args.units), units_lister)
-            write_outputs({"units-plan": json.dumps(plan, separators=(",", ":")), "units-count": sum(entry["tests"] for entry in plan)})
+            plan, moved = units_plan(json.loads(args.units), units_lister, args.system, args.elsewhere)
+            count = sum(entry["tests"] for entry in plan)
+            written = {"units-plan": json.dumps(plan, separators=(",", ":")), "units-count": count}
+            if args.elsewhere:
+                written["units-elsewhere"] = json.dumps(moved, separators=(",", ":"))
+            if args.repeat is not None:
+                # A leg the count could not list chooses its repeat from what it
+                # lists here; the leg's job names the output by its system.
+                written["repeat"] = written[f"repeat-{args.system}"] = count_value(args.repeat) or repeats(count)
+            write_outputs(written)
         elif args.command == "units-lines":
             lines = []
             for entry in json.loads(args.plan):
@@ -738,18 +1230,12 @@ def main():
         elif args.command == "plan-lines":
             lines = []
             for entry in plan_run_ignored(json.loads(args.plan)):
-                if (not PACKAGE.match(entry["package"]) or entry.get("test") not in ("it", "lib", "bin")
-                        or not re.fullmatch(r"(?:test\(/\^\([a-z0-9_:|]+\)::/\))?", entry["filter"])):
-                    raise ValueError(f"not a Rust plan entry: {entry!r}")
-                run_ignored = entry.get("run_ignored", "")
-                if run_ignored not in ("", "ignored-only"):
-                    raise ValueError(f"not a Rust plan entry: {entry!r}")
-                lines.append(UNIT_SEPARATOR.join((entry["package"], entry["test"], entry["filter"], run_ignored)))
+                plan_entry(entry)
+                lines.append(UNIT_SEPARATOR.join((entry["package"], entry["test"], entry["filter"],
+                                                  entry.get("run_ignored", ""), archive_name(entry))))
             write_lines(lines)
         elif args.command == "count-nextest":
             print(nextest_listed(sys.stdin.read()))
-        elif args.command == "count-listed":
-            print(listed_tests(sys.stdin.read()))
         elif args.command == "spec-patterns":
             for path in args.specs:
                 print(spec_pattern(path))

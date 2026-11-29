@@ -49,7 +49,7 @@ pub enum CommandKind {
         id: String,
         actor: Option<String>,
     },
-    /// `hide workspace remove <path> [--delete-branch] [--force]`.
+    /// `hide checkout remove <path> [--delete-branch] [--force]`.
     WorkspaceRemove(crate::worktree_cli::RemoveCli),
     /// `hide agent archive <id> [--actor <id>]`.
     AgentArchive {
@@ -70,7 +70,7 @@ pub enum CommandKind {
     /// `hide access request|status|leave|list`: an external tool's own
     /// connection.
     Access(crate::access_cli::AccessCli),
-    /// `hide pane …`, `hide agent read` and `hide workspace purpose`.
+    /// `hide pane …`, `hide agent read` and `hide checkout purpose`.
     Pane(crate::pane_cli::PaneCli),
     Help,
     AgentSpawnHelp,
@@ -125,8 +125,9 @@ pub enum CommandKind {
     BrowserPage(crate::browser_page::Command),
     /// `hide browser help`: the agent guide for the page commands.
     BrowserHelp,
-    /// `hide guide`: the agent's guide to Hide (`crate::guide`).
-    Guide,
+    /// `hide guide [<topic>]`: the agent's guide to Hide (`crate::guide`),
+    /// or the one section a topic names, as it prints.
+    Guide(Option<String>),
     /// `hide issue help`: the guide for reporting a bug in Hide itself.
     IssueHelp,
     WorkspaceBootstrap,
@@ -167,26 +168,60 @@ pub enum CommandKind {
     Memory(hide_core::memory_command::MemoryCommand),
 }
 
-const LINKS_USAGE: &str = "usage: hide links pr <number | #number | !number | address> | issue <number> | branch <name> | session <id> [--all-projects]";
+const LINKS_USAGE: &str = "hide links pr <number|#number|!number|address> [--all-projects]\nhide links issue <number> [--all-projects]\nhide links branch <name> [--all-projects]\nhide links session <id> [--all-projects]";
 
-const MEMORY_USAGE: &str = "usage: hide memory show <card> | search <words> | add <text> | forget <card> | undo <card> | placed <card> <path> | building <card> <branch> <path> | unbuilt <card> <reason> | outdated <card> <reason> | skipped <card> <reason> | stale <card> <reason> | release <card> | recheck <card>";
+const MEMORY_USAGE: &str = "hide memory show|forget|undo|release|recheck <card>\nhide memory search <words>\nhide memory add <text>\nhide memory placed <card> <path>\nhide memory building <card> <branch> <path>\nhide memory unbuilt|outdated|skipped|stale <card> <reason>";
 
-const BROWSER_USAGE: &str = "usage: hide browser open <url-or-path> [--wait] [--repo <folder>] [--request-id <id>] | connect [--display <id>] | help | <command> <display> ... (see hide browser help)";
+/// `hide browser`'s own commands; the page commands' lines follow them
+/// ([`browser_usage`]).
+const BROWSER_USAGE: &str = "hide browser open <url-or-path> [--wait] [--repo <path>] [--request-id <id>]\nhide browser connect [--display <id>]\nhide browser help";
+
+/// Every `hide browser` command's line: its own, then each page command's.
+fn browser_usage() -> String {
+    std::iter::once(BROWSER_USAGE)
+        .chain(
+            crate::browser_page::VERBS
+                .iter()
+                .map(|verb| crate::browser_page::line(verb)),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// What an open with the `--beside` it no longer takes answers (PRD
 /// unseen-agent-views D-24, B27): an agent's open is always a tab of the
 /// active View area, and only the operator splits the areas.
-const BESIDE_REMOVED: &str = "open no longer takes --beside: run the same command again without --beside; the View opens as a tab of the active View area of your tab's Views";
+pub(crate) const BESIDE_REMOVED: &str = "open no longer takes --beside: run the same command again without --beside; the View opens as a tab of the active View area of your tab's Views";
 
-const FILE_USAGE: &str = "usage: hide file open <path> [--repo <folder>] [--request-id <id>]";
+/// `hide checkout …`: the checkout the caller's pane works in. A hook's
+/// own `hide workspace …` commands are not listed.
+const CHECKOUT_USAGE: &str = "hide checkout show\nhide checkout purpose <text>\nhide checkout remove <path> [--delete-branch] [--force]";
 
-const DIFF_USAGE: &str = "usage: hide diff open <path> [--repo <folder>] [--request-id <id>]";
+const FILE_USAGE: &str = "hide file open <path> [--repo <path>] [--request-id <id>]";
+
+const DIFF_USAGE: &str = "hide diff open <path> [--repo <path>] [--request-id <id>]";
 
 const OPEN_USAGE: &str = "usage: hide [open] [<path>]";
 
 const IMPORT_USAGE: &str = "usage: hide import herdr [--yes]";
 
-const VIEW_USAGE: &str = "usage: hide view list [--session <id|here>] | status <view-id> | select <view-id> [--request-id <id>] | close <view-id> [--request-id <id>] | split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>] | move <view-id> --area <area-id> --index <n> [--request-id <id>]";
+const VIEW_USAGE: &str = "hide view list [--session <id|here>]\nhide view show <view-id>\nhide view select|close <view-id> [--request-id <id>]\nhide view split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>]\nhide view move <view-id> --area <area-id> --index <n> [--request-id <id>]";
+
+/// What `hide open --help` says past its line.
+const OPEN_NOTE: &str = "A command's name wins over a folder of the same name: hide status is the command, hide ./status opens the folder status.\nOn a connected device, hide <path> works in a Hide pane there or in a plain ssh shell as the account Hide connects with, and brings Hide's window to that device's folder.";
+
+/// What the help of `file`, `diff`, `view` and `browser` says past their
+/// lines.
+const SCREEN_NOTE: &str = "These commands act on the operator's screen: they need Hide's window open and a pane or shell inside a registered checkout, and never start Hide.";
+
+/// What `hide links --help` says past its line.
+const LINKS_NOTE: &str = "These commands need only a pane or shell inside a registered checkout and a running Hide, and read the project it is in unless --all-projects is given.";
+
+/// What `hide session --help` says past its lines.
+const SESSION_NOTE: &str = "These commands need a pane or shell inside a registered checkout and a running Hide, and read the sessions of the project it is in and of the connected devices' checkouts of its repository, as each checkout's origin names it (Desk, and a bot outside every checkout, read every project): list to scan one line per session, show to read one as its session record shows it, read for a few raw events around one request.";
+
+/// What `hide memory --help` says past its line.
+const MEMORY_NOTE: &str = "These commands read, add to and forget from the Project Memory of the project the pane or shell is in, which Hide keeps for the projects of its own device and of every linked device with a Memory reader.\nrelease ends a hold that an agent's stale report put on a card.\nrecheck has a card checked again, out of every hook until the check ends; an agent may ask only for a card its conversation was given. Run in a Hide shell pane with no agent, it also lets that card's text be reported stale once more.";
 
 /// A topic's command lines as a wrong command or `--help` prints them: one
 /// `usage:` line, then each form indented under it.
@@ -219,94 +254,331 @@ fn wrong(reason: String, lines: &str) -> String {
     }
 }
 
+/// Admits `args`, the words after `hide`, by the contract table
+/// (`cli_contract::admit`): a refusal is printed with the topic's `lines`,
+/// but for an option the command no longer takes, whose refusal says how to
+/// run it without and stands alone.
+fn admitted(args: &[String], lines: &str) -> Result<(), String> {
+    crate::cli_contract::admit(args).map_err(|refusal| match refusal {
+        crate::cli_contract::Refusal::Removed(refusal) => refusal.to_owned(),
+        crate::cli_contract::Refusal::Unknown(reason) => format!("{reason}\n{}", usage(lines)),
+    })
+}
+
+/// What `hide access --help` says of a bot before it points at the guide.
+const ACCESS_NOTE: &str = "A tool outside Hide's panes runs these on the machine where Hide's core runs; once the operator approves it as a bot, it runs Hide's commands as its connection: in its own space, only on the agents and missions it started, or Full, as the operator.";
+
 /// Where `hide access --help` sends a bot for what each mode may do; the
 /// guide holds `access_cli::USAGE` itself, so the pointer is added here.
 const ACCESS_GUIDE_POINTER: &str = "What a bot may do in each mode: hide guide, section Bots.";
 
-/// The usage `hide <topic> … --help` prints, for every command a person or
-/// an agent types.
-fn topic_usage(topic: &str) -> Option<String> {
-    Some(match topic {
-        "request" | "inbox" | "watch" => usage(crate::delivery_cli::USAGE),
-        "agent" => usage(crate::agent_cli::USAGE),
-        "ps" => usage(crate::ps_cli::USAGE),
-        "skill" => usage(crate::store_cli::SKILL_USAGE),
-        "mcp" => usage(crate::store_cli::MCP_USAGE),
-        "device" => usage(crate::device_cli::USAGE),
-        "phone" => usage(crate::phone_cli::USAGE),
-        "access" => usage(&format!(
-            "{}\n{ACCESS_GUIDE_POINTER}",
-            crate::access_cli::USAGE
-        )),
-        "mission" => usage(crate::mission_cli::USAGE),
-        "task" => usage(crate::plan_cli::USAGE),
-        "wait" => usage(crate::wait_cli::USAGE),
-        "automation" => usage(crate::automation_cli::USAGE),
-        "links" => LINKS_USAGE.to_owned(),
-        "session" => usage(crate::session_cli::USAGE),
-        "memory" => MEMORY_USAGE.to_owned(),
-        "browser" => BROWSER_USAGE.to_owned(),
-        "file" => FILE_USAGE.to_owned(),
-        "diff" => DIFF_USAGE.to_owned(),
-        "view" => VIEW_USAGE.to_owned(),
-        "pane" => usage(crate::pane_cli::USAGE),
-        "workspace" => usage(
-            "hide workspace info\nhide workspace purpose <text>\nhide workspace remove <path> [--delete-branch] [--force]",
-        ),
-        "status" => "usage: hide status [--json]".to_owned(),
-        "import" => IMPORT_USAGE.to_owned(),
-        "stop" => "usage: hide stop".to_owned(),
-        "always-on" => crate::always_on::cli::USAGE.to_owned(),
-        "open" => OPEN_USAGE.to_owned(),
-        "version" => "usage: hide version [--json]".to_owned(),
-        "guide" => "usage: hide guide".to_owned(),
-        "issue" => usage(crate::issue_cli::USAGE),
-        "contract" => "usage: hide contract --json".to_owned(),
-        _ => return None,
-    })
+/// The usage `hide <topic> <verb> … --help` prints: the one of the parser
+/// that reads the command, which for `agent profile` is not the `agent`
+/// topic's own.
+pub(crate) fn command_usage(topic: &str, verb: Option<&str>) -> Option<String> {
+    match (topic, verb) {
+        ("agent", Some("profile")) => Some(usage(crate::profile_cli::USAGE)),
+        // `workspace` stays the word of a hook's own commands only
+        // (`hided/AGENTS.md`, One name per thing); a person who asks for its
+        // help is shown the topic it became.
+        ("workspace", Some("--help" | "-h")) => topic_usage("checkout"),
+        _ => topic_usage(topic),
+    }
 }
 
-/// `hide --help`: the commands a person types, then the ones an agent in a
-/// Hide pane uses. The host's and the hooks' own commands (`connect`,
-/// `serve`, `dev`, `runtime prepare`, `workspace bootstrap`,
-/// `workspace memory`) are not listed.
-fn help_text() -> String {
-    let indent =
-        |lines: &str| -> String { lines.lines().map(|line| format!("  {line}\n")).collect() };
-    let mut text = String::from(
-        "usage: hide [command]\n\nFor you\n  hide                      open Hide\n  hide <path>, hide .       open a folder as a project in Hide, adding it if it is not one yet\n  hide status [--json]      show whether Hide is running\n  hide stop                 stop Hide's background service\n  hide version [--json]     show this build's version\n\nFor agents in a Hide pane\n  hide guide                the agent guide to everything below\n  hide issue help           how to report a bug in Hide itself\n  hide contract --json      the commands tools call, as JSON\n",
-    );
-    for lines in [
-        crate::delivery_cli::USAGE,
-        crate::agent_cli::USAGE,
-        crate::ps_cli::USAGE,
-        crate::store_cli::SKILL_USAGE,
-        crate::store_cli::MCP_USAGE,
-        crate::device_cli::USAGE,
-        crate::phone_cli::USAGE,
-        crate::mission_cli::USAGE,
-        crate::plan_cli::USAGE,
-        crate::wait_cli::USAGE,
-        crate::automation_cli::USAGE,
-        crate::pane_cli::USAGE,
-        "hide workspace info",
-        FILE_USAGE.trim_start_matches("usage: "),
-        DIFF_USAGE.trim_start_matches("usage: "),
-        "hide browser open <url-or-path> [--wait] [--request-id <id>]\nhide browser connect [--display <id>]\nhide browser snapshot|click|fill|type|press|hover|drag|scroll|wait|screenshot|eval|console|network <display> ...\nhide browser help",
-        "hide view list [--session <id|here>]\nhide view status <view-id>\nhide view select <view-id> [--request-id <id>]\nhide view close <view-id> [--request-id <id>]\nhide view split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>]\nhide view move <view-id> --area <area-id> --index <n> [--request-id <id>]",
-        LINKS_USAGE.trim_start_matches("usage: "),
-        crate::session_cli::USAGE,
-        MEMORY_USAGE.trim_start_matches("usage: "),
-    ] {
-        text.push_str(&indent(lines));
+/// The usage `hide <topic> … --help` prints, for every topic of [`TOPICS`].
+fn topic_usage(word: &str) -> Option<String> {
+    TOPICS
+        .iter()
+        .find(|topic| topic.word == word)
+        .map(|topic| (topic.usage)())
+}
+
+/// Where `hide --help` shows a topic.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Shown {
+    /// A row of the screen: the topic's group, then what it is for.
+    Row(&'static str, &'static str),
+    /// Named by the screen's first or last lines (`hide [open] [<path>]`,
+    /// `hide guide`).
+    Around,
+    /// Left off the screen, for the reason given: no person or agent types
+    /// it in their work.
+    Off(&'static str),
+}
+
+/// A word that starts a command a person or an agent types, and what
+/// `hide --help`, `hide <topic> --help` and `hide help <topic>` print for
+/// it. A hook's and the host's own commands (`workspace`, `connect`,
+/// `serve`, `dev`, `runtime`, `restart`) are not topics.
+pub(crate) struct Topic {
+    pub(crate) word: &'static str,
+    pub(crate) shown: Shown,
+    usage: fn() -> String,
+}
+
+/// Every topic, in the order `hide --help` lists them: the one list the
+/// first screen, `hide <topic> --help`, `hide help <topic>` and the guide's
+/// test of what an agent is taught read. A change of the first screen's
+/// wording or grouping is an edit of this list (`hided/AGENTS.md`, Help).
+pub(crate) const TOPICS: &[Topic] = &[
+    Topic {
+        word: "agent",
+        shown: Shown::Row(
+            "Agents",
+            "spawn, list, show, read and end agents; their profiles",
+        ),
+        usage: || usage(crate::agent_cli::USAGE),
+    },
+    Topic {
+        word: "ps",
+        shown: Shown::Row("Agents", "the panes and agents running now, as a tree"),
+        usage: || usage(crate::ps_cli::USAGE),
+    },
+    Topic {
+        word: "pane",
+        shown: Shown::Row(
+            "Agents",
+            "read a pane's screen, type into it, open one beside",
+        ),
+        usage: || usage(crate::pane_cli::USAGE),
+    },
+    Topic {
+        word: "letter",
+        shown: Shown::Row(
+            "Letters",
+            "send another agent a letter, answer one, show one",
+        ),
+        usage: || usage(crate::delivery_cli::LETTER_USAGE),
+    },
+    Topic {
+        word: "inbox",
+        shown: Shown::Row("Letters", "the letters that came to you"),
+        usage: || usage(crate::delivery_cli::INBOX_USAGE),
+    },
+    Topic {
+        word: "watch",
+        shown: Shown::Row("Waiting", "watch an agent and be told when it goes quiet"),
+        usage: || usage(crate::delivery_cli::WATCH_USAGE),
+    },
+    Topic {
+        word: "wait",
+        shown: Shown::Row(
+            "Waiting",
+            "wake when a pull request, a branch or a mission moves",
+        ),
+        usage: || usage(crate::wait_cli::USAGE),
+    },
+    Topic {
+        word: "mission",
+        shown: Shown::Row(
+            "Missions",
+            "plan and run agents that carry pull requests together",
+        ),
+        usage: || {
+            format!(
+                "{}\nHow a Conductor runs a mission: hide mission help.",
+                usage(crate::mission_cli::USAGE)
+            )
+        },
+    },
+    Topic {
+        word: "task",
+        shown: Shown::Row("Missions", "your own plan's steps, drawn beside your pane"),
+        usage: || {
+            format!(
+                "{}\nHow to keep your own plan: hide task help.",
+                usage(crate::plan_cli::USAGE)
+            )
+        },
+    },
+    Topic {
+        word: "automation",
+        shown: Shown::Row("Missions", "agents that start on a schedule"),
+        usage: || {
+            format!(
+                "{}\nHow to schedule an agent: hide automation help.",
+                usage(crate::automation_cli::USAGE)
+            )
+        },
+    },
+    Topic {
+        word: "checkout",
+        shown: Shown::Row(
+            "Project",
+            "this pane's checkout: show, name its purpose, remove",
+        ),
+        usage: || usage(CHECKOUT_USAGE),
+    },
+    Topic {
+        word: "session",
+        shown: Shown::Row("Project", "this project's past sessions: list, show, read"),
+        usage: || format!("{}\n{SESSION_NOTE}", usage(crate::session_cli::USAGE)),
+    },
+    Topic {
+        word: "memory",
+        shown: Shown::Row(
+            "Project",
+            "Project Memory: what agents learned in this project",
+        ),
+        usage: || format!("{}\n{MEMORY_NOTE}", usage(MEMORY_USAGE)),
+    },
+    Topic {
+        word: "links",
+        shown: Shown::Row(
+            "Project",
+            "what links to a pull request, issue, branch or session",
+        ),
+        usage: || format!("{}\n{LINKS_NOTE}", usage(LINKS_USAGE)),
+    },
+    Topic {
+        word: "file",
+        shown: Shown::Row("Views", "open a file beside the pane, in Hide's window"),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(FILE_USAGE)),
+    },
+    Topic {
+        word: "diff",
+        shown: Shown::Row("Views", "open a change beside the pane"),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(DIFF_USAGE)),
+    },
+    Topic {
+        word: "view",
+        shown: Shown::Row(
+            "Views",
+            "list, select, split, move and close the open Views",
+        ),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(VIEW_USAGE)),
+    },
+    Topic {
+        word: "browser",
+        shown: Shown::Row(
+            "Views",
+            "open a page beside the pane, then read or drive it",
+        ),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(&browser_usage())),
+    },
+    Topic {
+        word: "device",
+        shown: Shown::Row("Devices", "connect the machines this Hide works on"),
+        usage: || usage(crate::device_cli::USAGE),
+    },
+    Topic {
+        word: "phone",
+        shown: Shown::Row(
+            "Devices",
+            "pair a phone with this computer, list and remove them",
+        ),
+        usage: || usage(crate::phone_cli::USAGE),
+    },
+    Topic {
+        word: "access",
+        shown: Shown::Row("Bots", "connect a tool outside Hide's panes as a bot"),
+        usage: || {
+            usage(&format!(
+                "{}\n{ACCESS_NOTE}\n{ACCESS_GUIDE_POINTER}",
+                crate::access_cli::USAGE
+            ))
+        },
+    },
+    Topic {
+        word: "skill",
+        shown: Shown::Row("Tools", "the skills Hide gives every agent"),
+        usage: || usage(crate::store_cli::SKILL_USAGE),
+    },
+    Topic {
+        word: "mcp",
+        shown: Shown::Row("Tools", "the MCP servers Hide gives every agent"),
+        usage: || usage(crate::store_cli::MCP_USAGE),
+    },
+    Topic {
+        word: "status",
+        shown: Shown::Row("Hide", "whether Hide is running"),
+        usage: || "usage: hide status [--json]".to_owned(),
+    },
+    Topic {
+        word: "stop",
+        shown: Shown::Row("Hide", "stop Hide's background service"),
+        usage: || "usage: hide stop".to_owned(),
+    },
+    Topic {
+        word: "version",
+        shown: Shown::Row("Hide", "this build's version"),
+        usage: || "usage: hide version [--json]".to_owned(),
+    },
+    Topic {
+        word: "guide",
+        shown: Shown::Around,
+        usage: || crate::guide::USAGE.to_owned(),
+    },
+    Topic {
+        word: "issue",
+        shown: Shown::Row("Hide", "how to report a bug in Hide itself"),
+        usage: || usage(crate::issue_cli::USAGE),
+    },
+    Topic {
+        word: "contract",
+        shown: Shown::Row("Hide", "the commands tools call, as JSON"),
+        usage: || "usage: hide contract --json".to_owned(),
+    },
+    Topic {
+        word: "open",
+        shown: Shown::Around,
+        usage: || format!("{OPEN_USAGE}\n{OPEN_NOTE}"),
+    },
+    Topic {
+        word: "import",
+        shown: Shown::Off("a person's one-time move from the engine Hide ran before"),
+        usage: || IMPORT_USAGE.to_owned(),
+    },
+    Topic {
+        word: "always-on",
+        shown: Shown::Off(
+            "the desktop host and a pairing call it; docs/INSTALL.md gives the one line a person types, at uninstall",
+        ),
+        usage: || crate::always_on::cli::USAGE.to_owned(),
+    },
+];
+
+/// The first screen's lines above its topics.
+const SCREEN_TOP: &str = "usage: hide [open] [<path>]       open Hide, or a folder in it as a project\n       hide <topic> [<verb>] ...  run one of a topic's commands\n\n";
+
+/// The first screen's lines below its topics.
+const SCREEN_END: &str = "\nA topic's commands: hide <topic> --help, or hide help <topic>.\nThe guide to working in Hide: hide guide, or one part: hide guide <part>.\nA folder named like a topic: hide ./<name>, or hide open <name>.\n";
+
+/// `hide --help`, `hide help` and `hide -h`: one screen of the topics by
+/// group, each with what it is for; a topic's commands are its own
+/// `--help`.
+pub(crate) fn help_text() -> String {
+    let mut text = String::from(SCREEN_TOP);
+    let mut last = "";
+    for topic in TOPICS {
+        let Shown::Row(group, line) = topic.shown else {
+            continue;
+        };
+        let label = if group == last { "" } else { group };
+        last = group;
+        text.push_str(&format!("{label:<11}{:<12}{line}\n", topic.word));
     }
-    text.push_str("\nFor a tool outside Hide's panes, on the machine where Hide's core runs\n");
-    text.push_str(&indent(crate::access_cli::USAGE));
-    text.push_str("  Once the operator approves it as a bot, it runs the commands above as its connection: in its own space, only on the agents and missions it started, or Full, as the operator. hide guide, section Bots, says what each mode may do.\n");
-    text.push_str(
-        "\nA command's name wins over a folder of the same name: hide status is the command, hide ./status opens the folder status.\nOn a connected device, hide <path> works in a Hide pane there or in a plain ssh shell as the account Hide connects with, and brings Hide's window to that device's folder.\n\nCommands that act on the operator's screen (workspace, file, diff, view, browser) need Hide's window open and a pane or shell inside a registered checkout.\nThey never start Hide.\nhide links needs only that pane or shell and a running Hide, and reads the project it is in unless --all-projects is given.\nhide session needs the same and reads the sessions of the project it is in and of the connected devices' checkouts of its repository, as each checkout's origin names it (Desk, and a bot outside every checkout, read every project): list to scan one line per session, record to read one as its session record shows it, read for a few raw events around one request.\nhide memory reads, adds to and forgets from that project's Project Memory, which Hide keeps for the projects of its own device and of every linked device with a Memory reader.\nhide memory release ends a hold that an agent's stale report put on a card.\nhide memory recheck has a card checked again, out of every hook until the check ends; an agent may ask only for a card its conversation was given.\nRun in a Hide shell pane with no agent, it also lets that card's text be reported stale once more.\n",
-    );
+    text.push_str(SCREEN_END);
     text
+}
+
+/// `hide help <topic> …`: what `hide <topic> … --help` prints, read by the
+/// same parser, so the two never differ; a line that names no topic is
+/// refused with where the topics are.
+fn help_of(words: &[String]) -> Result<CommandKind, String> {
+    let line: Vec<String> = std::iter::once("hide")
+        .chain(words.iter().map(String::as_str))
+        .chain(std::iter::once("--help"))
+        .map(str::to_owned)
+        .collect();
+    match parse_args(&line) {
+        Ok(kind @ (CommandKind::Usage(_) | CommandKind::AgentSpawnHelp)) => Ok(kind),
+        _ => Err(format!(
+            "unknown topic: hide help {} (run hide --help for the topics)",
+            words.join(" ")
+        )),
+    }
 }
 
 /// The version this build reports: `HIDE_VERSION` when it was built (a
@@ -344,44 +616,60 @@ pub const RELEASE: hide_node::ssh::host::ReleaseIdentity = hide_node::ssh::host:
     order: ORDER,
 };
 
+/// Whether a line `parse_args` refuses is answered as JSON on stdout
+/// (`invalid_arguments` with the usage as its next action) rather than as
+/// text on stderr: the Workspace commands, which a program reads. The topic
+/// is read after the retired-words table, so an old spelling answers in the
+/// form of the command it is now.
+pub fn refuses_as_json(args: &[String]) -> bool {
+    let words = hide_shell::retired::current(args.get(1..).unwrap_or_default());
+    matches!(
+        words.first().map(String::as_str),
+        Some("checkout" | "workspace" | "file" | "diff" | "view" | "browser")
+    )
+}
+
 pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
-    // `hide plan` is what `hide task` was called: a session started under
-    // the old `hide-plan` skill still types it, so it is read as `hide task`
-    // and no table lists it. Drop this once the oldest build that updates in
-    // place writes the `hide-task` skill (`hide_kit::agents::RETIRED_SKILLS`).
-    let renamed: Vec<String>;
-    let args = if args.get(1).map(String::as_str) == Some("plan") {
-        let mut words = args.to_vec();
-        words[1] = "task".to_owned();
-        renamed = words;
-        renamed.as_slice()
-    } else {
-        args
-    };
-    // `--help` or `-h` ending any command asks for that command's usage; the
-    // guides of `agent spawn`, `mission` and `task` answer it themselves.
+    // A retired spelling (`hide plan` for `hide task`) is read as the
+    // command it is now before anything else reads a word: the one table
+    // every reader of a `hide` command shares (`hide_shell::retired`).
+    let renamed: Vec<String> = args
+        .first()
+        .cloned()
+        .into_iter()
+        .chain(hide_shell::retired::current(
+            args.get(1..).unwrap_or_default(),
+        ))
+        .collect();
+    let args = renamed.as_slice();
+    // `--help` or `-h` ending any command asks for that command's usage;
+    // the guide of `agent spawn` answers it itself, and a topic's guide is
+    // its `help` verb (`hide mission help`).
     if let (Some(topic), Some("--help" | "-h")) = (
         args.get(1).map(String::as_str),
         args.last().filter(|_| args.len() > 2).map(String::as_str),
-    ) && !(args[2..] == ["spawn", "--help"]
-        || (matches!(topic, "mission" | "task" | "automation") && args.len() == 3))
-        && let Some(text) = topic_usage(topic)
+    ) && args[2..] != ["spawn", "--help"]
+        && let Some(text) = command_usage(topic, args.get(2).map(String::as_str))
     {
         return Ok(CommandKind::Usage(text));
     }
     let mut iter = args.iter().skip(1);
     match iter.next().map(String::as_str) {
         Some("help" | "--help" | "-h") if iter.next().is_none() => Ok(CommandKind::Help),
-        Some("help") => Err("usage: hide --help".to_owned()),
+        // `hide help <topic> …` is `hide <topic> … --help`, read once.
+        Some("help") => help_of(&args[2..]),
         Some("--version") if iter.next().is_none() => Ok(CommandKind::Version { json: false }),
         Some("version") => match (iter.next().map(String::as_str), iter.next()) {
             (None, _) => Ok(CommandKind::Version { json: false }),
             (Some("--json"), None) => Ok(CommandKind::Version { json: true }),
             _ => Err("usage: hide version [--json]".to_owned()),
         },
-        Some("guide") => match iter.next() {
-            None => Ok(CommandKind::Guide),
-            Some(_) => Err("usage: hide guide".to_owned()),
+        Some("guide") => match (iter.next(), iter.next()) {
+            (None, _) => Ok(CommandKind::Guide(None)),
+            (Some(topic), None) => crate::guide::section(topic)
+                .map(|section| CommandKind::Guide(Some(section)))
+                .ok_or_else(|| crate::guide::unknown_topic(topic)),
+            _ => Err(crate::guide::USAGE.to_owned()),
         },
         Some("issue") => match (iter.next().map(String::as_str), iter.next()) {
             (Some("help" | "--help"), None) => Ok(CommandKind::IssueHelp),
@@ -458,10 +746,18 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
         }
         Some("agent") if args.get(2).map(String::as_str) == Some("read") => {
             crate::cli_contract::admit(&args[1..])
-                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::pane_cli::USAGE)))?;
+                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::agent_cli::USAGE)))?;
+            // The pane module reads it and names its own lines as the
+            // reason; the command is the agent topic's.
             crate::pane_cli::parse_agent_read(&args[3..])
                 .map(CommandKind::Pane)
-                .map_err(|reason| wrong(reason, crate::pane_cli::USAGE))
+                .map_err(|reason| {
+                    wrong_agent(if reason == crate::pane_cli::USAGE {
+                        crate::agent_cli::USAGE.to_owned()
+                    } else {
+                        reason
+                    })
+                })
         }
         Some("pane") => {
             crate::cli_contract::admit(&args[1..])
@@ -479,11 +775,17 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
         }
         Some(topic @ ("skill" | "mcp")) => {
             let (kind, usage_text) = if topic == "skill" {
-                (hide_kit::store::ItemKind::Skill, crate::store_cli::SKILL_USAGE)
+                (
+                    hide_kit::store::ItemKind::Skill,
+                    crate::store_cli::SKILL_USAGE,
+                )
             } else {
                 (hide_kit::store::ItemKind::Mcp, crate::store_cli::MCP_USAGE)
             };
-            if matches!(args.get(2).map(String::as_str), None | Some("help" | "--help")) {
+            if matches!(
+                args.get(2).map(String::as_str),
+                None | Some("help" | "--help")
+            ) {
                 println!("{usage_text}");
                 std::process::exit(0);
             }
@@ -534,9 +836,8 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             crate::automation_cli::parse(&args[2..]).map(CommandKind::Automation)
         }
         Some("automation") => {
-            crate::cli_contract::admit(&args[1..]).map_err(|refusal| {
-                format!("{refusal}\n{}", usage(crate::automation_cli::USAGE))
-            })?;
+            crate::cli_contract::admit(&args[1..])
+                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::automation_cli::USAGE)))?;
             crate::automation_cli::parse(&args[2..])
                 .map(CommandKind::Automation)
                 .map_err(|reason| wrong(reason, crate::automation_cli::USAGE))
@@ -582,56 +883,90 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Access)
                 .map_err(|reason| wrong(reason, crate::access_cli::USAGE))
         }
-        Some(topic @ ("request" | "inbox" | "watch")) => {
+        Some(topic @ ("letter" | "inbox" | "watch")) => {
+            let lines = crate::delivery_cli::usage(topic);
             crate::cli_contract::admit(&args[1..])
-                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::delivery_cli::USAGE)))?;
+                .map_err(|refusal| format!("{refusal}\n{}", usage(lines)))?;
             crate::delivery_cli::parse(topic, iter)
                 .map(CommandKind::Delivery)
-                .map_err(|reason| wrong(reason, crate::delivery_cli::USAGE))
+                .map_err(|reason| wrong(reason, lines))
         }
-        Some("browser") => parse_browser(iter),
+        Some("browser") if args.get(2).map(String::as_str) == Some("help") => match args.get(3) {
+            None => Ok(CommandKind::BrowserHelp),
+            Some(_) => Err(usage(&browser_usage())),
+        },
+        Some("browser") => {
+            admitted(&args[1..], &browser_usage())?;
+            parse_browser(iter)
+        }
+        // A hook's own commands; `workspace info`, `purpose` and `remove`
+        // are read as `checkout` by the retired-words table.
         Some("workspace") => match iter.next().map(String::as_str) {
             Some("memory") => {
                 let words: Vec<&str> = iter.map(String::as_str).collect();
                 parse_workspace_memory(&words)
             }
             Some("bootstrap") if iter.next().is_none() => Ok(CommandKind::WorkspaceBootstrap),
-            Some("purpose") => {
-                crate::cli_contract::admit(&args[1..])
-                    .map_err(|refusal| format!("{refusal}\n{}", usage(crate::pane_cli::USAGE)))?;
-                crate::pane_cli::parse_purpose(&args[3..])
-                    .map(CommandKind::Pane)
-                    .map_err(|reason| wrong(reason, crate::pane_cli::USAGE))
-            }
-            Some("remove") => {
-                crate::cli_contract::admit(&args[1..]).map_err(|refusal| {
-                    format!("{refusal}\n{}", usage(crate::worktree_cli::USAGE))
-                })?;
-                crate::worktree_cli::parse(&args[3..])
-                    .map(CommandKind::WorkspaceRemove)
-                    .map_err(|reason| wrong(reason, crate::worktree_cli::USAGE))
-            }
             Some("status") => match (iter.next().map(String::as_str), iter.next()) {
                 (Some("--hook"), None) => Ok(CommandKind::StatusHook),
                 _ => Err("usage: hide workspace status --hook < report".to_owned()),
             },
             Some("info") => match (iter.next().map(String::as_str), iter.next()) {
-                (None, None) => Ok(CommandKind::WorkspaceInfo),
                 (Some("--hook"), None) => Ok(CommandKind::WorkspaceHookInfo),
-                _ => Err("usage: hide workspace info [--hook]".to_owned()),
+                _ => Err(usage(CHECKOUT_USAGE)),
             },
-            _ => Err(
-                "usage: hide workspace info | purpose <text> | remove <path> [--delete-branch] [--force]"
-                    .to_owned(),
-            ),
+            _ => Err(usage(CHECKOUT_USAGE)),
         },
-        Some("file") => parse_open(iter, true),
-        Some("diff") => parse_open(iter, false),
-        Some("view") => parse_view(iter),
-        Some("links") => parse_links(iter),
+        Some("checkout") => match iter.next().map(String::as_str) {
+            Some("show") => match iter.next() {
+                None => Ok(CommandKind::WorkspaceInfo),
+                Some(_) => Err(usage(CHECKOUT_USAGE)),
+            },
+            Some("purpose") => {
+                crate::cli_contract::admit(&args[1..])
+                    .map_err(|refusal| format!("{refusal}\n{}", usage(CHECKOUT_USAGE)))?;
+                crate::pane_cli::parse_purpose(&args[3..])
+                    .map(CommandKind::Pane)
+                    .map_err(|reason| wrong(reason, crate::pane_cli::PURPOSE_USAGE))
+            }
+            Some("remove") => {
+                crate::cli_contract::admit(&args[1..])
+                    .map_err(|refusal| format!("{refusal}\n{}", usage(CHECKOUT_USAGE)))?;
+                crate::worktree_cli::parse(&args[3..])
+                    .map(CommandKind::WorkspaceRemove)
+                    .map_err(|reason| wrong(reason, crate::worktree_cli::USAGE))
+            }
+            _ => Err(usage(CHECKOUT_USAGE)),
+        },
+        Some(topic @ ("file" | "diff")) => {
+            let lines = if topic == "file" {
+                FILE_USAGE
+            } else {
+                DIFF_USAGE
+            };
+            admitted(&args[1..], lines)?;
+            parse_open(iter, topic == "file").map_err(|reason| wrong(reason, lines))
+        }
+        Some("view") => {
+            admitted(&args[1..], VIEW_USAGE)?;
+            parse_view(iter).map_err(|reason| wrong(reason, VIEW_USAGE))
+        }
+        Some("links") => {
+            // `--all-projects` is read wherever it stands, before the
+            // target's words too; the table reads it after them.
+            let mut words: Vec<String> = args[1..]
+                .iter()
+                .filter(|word| *word != "--all-projects")
+                .cloned()
+                .collect();
+            if words.len() + 1 < args.len() {
+                words.push("--all-projects".to_owned());
+            }
+            admitted(&words, LINKS_USAGE)?;
+            parse_links(iter).map_err(|reason| wrong(reason, LINKS_USAGE))
+        }
         Some("session") if args.get(2).map(String::as_str) == Some("fold-ask") => {
-            crate::cli_contract::admit(&args[1..])
-                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::session_cli::USAGE)))?;
+            admitted(&args[1..], crate::session_cli::USAGE)?;
             let args = args[3..]
                 .iter()
                 .filter(|arg| *arg != "--json")
@@ -641,10 +976,16 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(|(id, reason)| CommandKind::FoldAsk { id, reason })
                 .map_err(|reason| wrong(reason, crate::session_cli::USAGE))
         }
-        Some("session") => crate::session_cli::parse(iter)
-            .map(CommandKind::Session)
-            .map_err(|reason| wrong(reason, crate::session_cli::USAGE)),
-        Some("memory") => parse_memory(iter),
+        Some("session") => {
+            admitted(&args[1..], crate::session_cli::USAGE)?;
+            crate::session_cli::parse(iter)
+                .map(CommandKind::Session)
+                .map_err(|reason| wrong(reason, crate::session_cli::USAGE))
+        }
+        Some("memory") => {
+            admitted(&args[1..], MEMORY_USAGE)?;
+            parse_memory(iter).map_err(|reason| wrong(reason, MEMORY_USAGE))
+        }
         // Every command's name is matched above, so a word that names none
         // is a folder (`hide ./status` reaches a folder named like one).
         Some(path) if !path.is_empty() && !path.starts_with('-') && iter.next().is_none() => {
@@ -653,7 +994,7 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             })
         }
         Some(other) => Err(format!(
-            "unknown command: hide {other} (run hide --help for the commands)"
+            "unknown command: hide {other} (run hide --help for the topics)"
         )),
     }
 }
@@ -794,7 +1135,6 @@ fn parse_open<'a>(
     let (mut request_id, mut repo) = (None, None);
     while let Some(option) = iter.next() {
         match option.as_str() {
-            "--beside" => return Err(BESIDE_REMOVED.to_owned()),
             "--request-id" if request_id.is_none() => {
                 request_id = Some(
                     iter.next()
@@ -835,7 +1175,7 @@ fn parse_view<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<CommandK
             _ => Err(usage.to_owned()),
         };
     }
-    if verb == "status" {
+    if verb == "show" {
         return match (iter.next(), iter.next()) {
             (Some(view_id), None) if !view_id.is_empty() && !view_id.starts_with('-') => {
                 Ok(CommandKind::ViewStatus {
@@ -913,13 +1253,8 @@ fn folder_value(value: Option<&String>) -> Option<String> {
 }
 
 fn parse_browser<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<CommandKind, String> {
+    let refused = || usage(&browser_usage());
     let verb = iter.next().map(String::as_str);
-    if verb == Some("help") {
-        return match iter.next() {
-            None => Ok(CommandKind::BrowserHelp),
-            Some(_) => Err(BROWSER_USAGE.to_owned()),
-        };
-    }
     if let Some(verb) = verb.filter(|verb| crate::browser_page::VERBS.contains(verb)) {
         return crate::browser_page::parse(verb, iter).map(CommandKind::BrowserPage);
     }
@@ -929,34 +1264,33 @@ fn parse_browser<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comma
             (Some("--display"), Some(id), None) if !id.is_empty() && !id.starts_with('-') => {
                 Some(id.clone())
             }
-            _ => return Err(BROWSER_USAGE.to_owned()),
+            _ => return Err(refused()),
         };
         return Ok(CommandKind::BrowserConnect { display_id });
     }
     if verb != Some("open") {
-        return Err(BROWSER_USAGE.to_owned());
+        return Err(refused());
     }
     let (mut target, mut wait, mut request_id, mut repo) = (None, false, None, None);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--beside" => return Err(BESIDE_REMOVED.to_owned()),
             "--wait" if !wait => wait = true,
             "--repo" if repo.is_none() => {
-                repo = Some(folder_value(iter.next()).ok_or(BROWSER_USAGE)?);
+                repo = Some(folder_value(iter.next()).ok_or_else(refused)?);
             }
             "--request-id" if request_id.is_none() => {
                 request_id = Some(
                     iter.next()
                         .filter(|id| !id.is_empty() && !id.starts_with('-'))
-                        .ok_or(BROWSER_USAGE)?
+                        .ok_or_else(refused)?
                         .clone(),
                 )
             }
             _ if target.is_none() && !arg.starts_with('-') => target = Some(arg.clone()),
-            _ => return Err(BROWSER_USAGE.to_owned()),
+            _ => return Err(refused()),
         }
     }
-    let target = target.ok_or_else(|| BROWSER_USAGE.to_owned())?;
+    let target = target.ok_or_else(refused)?;
     Ok(CommandKind::BrowserOpen {
         target,
         wait,
@@ -1020,8 +1354,11 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         print!("{}", crate::browser_page::HELP);
         return Ok(());
     }
-    if kind == CommandKind::Guide {
-        print!("{}", crate::guide::text());
+    if let CommandKind::Guide(section) = &kind {
+        match section {
+            Some(section) => print!("{section}"),
+            None => print!("{}", crate::guide::text()),
+        }
         return Ok(());
     }
     if kind == CommandKind::IssueHelp {
@@ -1111,7 +1448,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         | CommandKind::AgentSpawnHelp
         | CommandKind::Usage(_)
         | CommandKind::BrowserHelp
-        | CommandKind::Guide
+        | CommandKind::Guide(_)
         | CommandKind::IssueHelp
         | CommandKind::Version { .. }
         | CommandKind::Contract => unreachable!("handled above"),
@@ -1890,33 +2227,37 @@ fn workspace_query_options(
     display_id: Option<&str>,
     report: bool,
 ) -> Result<serde_json::Value, String> {
-    let mut credential = match crate::workspace_cli::Credential::acquire(env) {
-        Ok(credential) => credential,
-        Err(reason) => {
-            return query_refusal(&reason, bootstrap_next_action(&reason), report);
+    workspace_query_answer(env, query, display_id).map_err(|refusal| {
+        if report {
+            println!("{refusal}");
         }
-    };
+        refusal["reason"]
+            .as_str()
+            .unwrap_or("workspace_request_failed")
+            .to_owned()
+    })
+}
+
+/// A query's answer, or its refusal with the reason and the next step it
+/// gives: hided's own answer, or this CLI's when hided was not reached.
+fn workspace_query_answer(
+    env: &Env,
+    query: &str,
+    display_id: Option<&str>,
+) -> Result<serde_json::Value, serde_json::Value> {
+    let refusal = |reason: &str, next_action: &str| serde_json::json!({"ok":false,"reason":reason,"next_action":next_action});
+    let mut credential = crate::workspace_cli::Credential::acquire(env)
+        .map_err(|reason| refusal(&reason, bootstrap_next_action(&reason)))?;
     let requested = if query == "browser_connect" {
         crate::workspace_cli::browser_connect(&mut credential, display_id)
     } else {
         crate::workspace_cli::request(&mut credential, query)
     };
-    let answer = match requested {
-        Ok(answer) => answer,
-        Err(reason) => {
-            return query_refusal(&reason, request_next_action(&reason), report);
-        }
-    };
+    let answer = requested.map_err(|reason| refusal(&reason, request_next_action(&reason)))?;
     if answer["ok"] == true {
         Ok(answer)
     } else {
-        if report {
-            println!("{answer}");
-        }
-        Err(answer["reason"]
-            .as_str()
-            .unwrap_or("workspace_request_failed")
-            .to_owned())
+        Err(answer)
     }
 }
 
@@ -1963,6 +2304,64 @@ fn view_status(env: &Env, view_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What `hide browser open` says about driving the page it opened when
+/// `browser connect` handed no capability URLs (`refusal`, hided's answer),
+/// after waiting for the window to make the page (`page_made`): hided's own
+/// reason and next step, which is the step for `hide browser connect`, except
+/// in three cases. A window on another machine hands no URLs of its loopback
+/// (`browser_control_elsewhere`), and Hide's page commands drive the page.
+/// With no desktop window here (`browser_unsupported`, which hided answers
+/// before it asks any window), or one that does not answer for a page it has
+/// made (`browser_control_unavailable`), the caller connects once it is back,
+/// rather than opening the page again, which would reload it.
+fn open_control(display_id: &str, refusal: &serde_json::Value) -> serde_json::Value {
+    let reason = refusal["reason"]
+        .as_str()
+        .unwrap_or("workspace_request_failed");
+    let connect = format!("Run hide browser connect --display {display_id}");
+    let next_action = match reason {
+        "browser_control_elsewhere" => {
+            format!("Run hide browser snapshot {display_id} and the other page commands")
+        }
+        "browser_unsupported" | "browser_control_unavailable" => {
+            format!("{connect} after the desktop window reconnects")
+        }
+        _ => refusal["next_action"]
+            .as_str()
+            .map_or(connect, str::to_owned),
+    };
+    serde_json::json!({"state":"unavailable","reason":reason,"next_action":next_action})
+}
+
+/// How long an open waits for the desktop window to make its page before it
+/// reads the window as not answering. A window makes it in about a tenth of
+/// a second.
+const PAGE_MADE_WITHIN: Duration = Duration::from_secs(3);
+
+/// Whether the window has made `load` of `display_id`'s page: the core reads
+/// a page `pending` until the window reports it. False when it stays pending,
+/// a newer load replaced it, or its state cannot be read.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
+fn page_made(env: &Env, display_id: &str, load: u64) -> bool {
+    let deadline = std::time::Instant::now() + PAGE_MADE_WITHIN;
+    loop {
+        let Ok(status) = view_status_value(env, display_id, false) else {
+            return false;
+        };
+        let page = &status["view"]["page"];
+        if page["load"].as_u64() != Some(load) {
+            return false;
+        }
+        if page["state"] != "pending" {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn browser_open(
     env: &Env,
@@ -1993,28 +2392,29 @@ fn browser_open(
         .as_str()
         .ok_or("invalid_response")?
         .to_owned();
-    match browser_connect_value(env, Some(&display_id), false) {
+    let load = answer["result"]["load"]
+        .as_u64()
+        .ok_or("invalid_response")?;
+    let mut connected = workspace_query_answer(env, "browser_connect", Some(&display_id));
+    // A desktop window answers unavailable until it has made the page, which
+    // it says by reporting the page; the open asks once more after that.
+    if connected
+        .as_ref()
+        .is_err_and(|refusal| refusal["reason"] == "browser_control_unavailable")
+        && page_made(env, &display_id, load)
+    {
+        connected = workspace_query_answer(env, "browser_connect", Some(&display_id));
+    }
+    match connected {
         Ok(connection) => {
             for key in ["cdp_http_url", "browser_ws_url"] {
                 answer["result"][key] = connection["result"][key].clone();
             }
         }
-        Err(reason) => {
-            // Opening already applied. Endpoint discovery cannot recast it as
-            // a failed action and tempt a caller to create the page again.
-            let next_action = if reason == "browser_control_elsewhere" {
-                // The only window showing it is on another machine: its
-                // endpoints are that machine's loopback, its page commands
-                // reach it through Hide.
-                format!("Run hide browser snapshot {display_id} and the other page commands")
-            } else {
-                format!(
-                    "Run hide browser connect --display {display_id} after the desktop window reconnects"
-                )
-            };
-            answer["result"]["browser_control"] = serde_json::json!({
-                "state":"unavailable","reason":reason,"next_action":next_action
-            });
+        // Opening already applied. Endpoint discovery cannot recast it as a
+        // failed action and tempt a caller to create the page again.
+        Err(refusal) => {
+            answer["result"]["browser_control"] = open_control(&display_id, &refusal);
         }
     }
     if !wait {
@@ -2024,9 +2424,6 @@ fn browser_open(
     let view_id = answer["result"]["view_id"]
         .as_str()
         .ok_or("invalid_response")?;
-    let requested_load = answer["result"]["load"]
-        .as_u64()
-        .ok_or("invalid_response")?;
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         let status = match view_status_value(env, view_id, false) {
@@ -2034,16 +2431,16 @@ fn browser_open(
             Err(reason) => {
                 println!(
                     "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view status {view_id} or retry the same request ID")})
+                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
                 );
                 return Err("page_status_unavailable".to_owned());
             }
         };
         let page = &status["view"]["page"];
-        if page["load"].as_u64() != Some(requested_load) {
+        if page["load"].as_u64() != Some(load) {
             println!(
                 "{}",
-                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view status or open the page again with a new request ID"})
+                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"})
             );
             return Err("page_superseded".to_owned());
         }
@@ -2065,7 +2462,7 @@ fn browser_open(
             Some("disconnected" | "unsupported") => {
                 println!(
                     "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view status again"})
+                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"})
                 );
                 return Err("page_unavailable".to_owned());
             }
@@ -2080,7 +2477,7 @@ fn browser_open(
             _ => {
                 println!(
                     "{}",
-                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view status {view_id} or retry the same request ID")})
+                    serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
                 );
                 return Err("page_status_unavailable".to_owned());
             }
@@ -2088,7 +2485,7 @@ fn browser_open(
         if std::time::Instant::now() >= deadline {
             println!(
                 "{}",
-                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view status {view_id} or retry the same request ID")})
+                serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")})
             );
             return Err("page_wait_timeout".to_owned());
         }
@@ -3569,8 +3966,81 @@ fn open_browser(state: &DaemonState, health: &serde_json::Value) -> Result<(), S
 }
 
 #[cfg(test)]
+#[path = "cli_forms_tests.rs"]
+mod forms_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `hide browser open` tells the caller about driving the page it
+    /// opened when discovery handed no capability URLs: the page commands
+    /// for a window on another machine, hided's own reason and step for a
+    /// refused caller, and a connect once the window is back when none is
+    /// attached or it does not answer.
+    #[test]
+    fn an_opened_page_s_control_says_why_and_what_drives_it() {
+        let refused = |(reason, next_action): (&str, &str)| serde_json::json!({"ok": false, "reason": reason, "next_action": next_action});
+        let control = |reason: &str, next_action: &str| serde_json::json!({"state": "unavailable", "reason": reason, "next_action": next_action});
+
+        // The window is on another machine: the page commands drive it.
+        assert_eq!(
+            open_control(
+                "v1",
+                &refused((
+                    "browser_control_elsewhere",
+                    "Use hide browser page commands, which reach that window through Hide"
+                ))
+            ),
+            control(
+                "browser_control_elsewhere",
+                "Run hide browser snapshot v1 and the other page commands"
+            )
+        );
+        // A refused caller hears hided's reason and next step unchanged.
+        for refusal in [
+            crate::browser_control::FILE_PAGE_PANE_ONLY,
+            crate::browser_control::OUTSIDE_PAGE_NOT_OPENED,
+            crate::browser_control::FILE_PAGE_ELSEWHERE,
+            (
+                "browser_control_ambiguous",
+                "Keep one desktop window attached to this daemon and retry",
+            ),
+        ] {
+            assert_eq!(
+                open_control("v1", &refused(refusal)),
+                control(refusal.0, refusal.1)
+            );
+        }
+        // No desktop window here, or one that does not answer for the page
+        // it made: connect once it is back, never open again.
+        for refusal in [
+            ("browser_unsupported", "Open the Hide desktop app and retry"),
+            (
+                "browser_control_unavailable",
+                "Reconnect the Hide desktop app and retry",
+            ),
+        ] {
+            assert_eq!(
+                open_control("v1", &refused(refusal)),
+                control(
+                    refusal.0,
+                    "Run hide browser connect --display v1 after the desktop window reconnects"
+                )
+            );
+        }
+        // A refusal that names no step still gets one.
+        assert_eq!(
+            open_control(
+                "v1",
+                &serde_json::json!({"ok": false, "reason": "browser_control_busy"})
+            ),
+            control(
+                "browser_control_busy",
+                "Run hide browser connect --display v1"
+            )
+        );
+    }
 
     /// The address is decided from the health the daemon answered when it
     /// was found: a daemon that does not answer a second request still gets
@@ -4027,10 +4497,68 @@ mod tests {
                 CommandKind::Usage(usage(crate::agent_cli::USAGE))
             );
         }
+        // A command another parser reads answers with that parser's usage.
+        for line in [
+            &["hide", "agent", "profile", "--help"][..],
+            &["hide", "agent", "profile", "add", "--help"],
+        ] {
+            assert_eq!(
+                parse(line).unwrap(),
+                CommandKind::Usage(usage(crate::profile_cli::USAGE))
+            );
+        }
+        // `agent read` is the agent topic's, though the pane module reads it.
+        assert_eq!(
+            parse(&["hide", "agent", "read", "--help"]).unwrap(),
+            CommandKind::Usage(usage(crate::agent_cli::USAGE))
+        );
+        assert!(
+            parse(&["hide", "agent", "read"])
+                .unwrap_err()
+                .ends_with(&usage(crate::agent_cli::USAGE))
+        );
         let error = parse(&["hide", "agent", "spawn", "--no-watch"]).unwrap_err();
         assert!(error.starts_with(
             "unknown flag for hide agent spawn: --no-watch\nusage:\n  hide agent register"
         ));
+    }
+
+    /// `hide guide` alone is the whole guide, `hide guide <topic>` the one
+    /// section it names, and a topic no section is named by is refused with
+    /// the list of topics.
+    #[test]
+    fn hide_guide_prints_the_whole_guide_or_one_topic() {
+        let parse = |words: &[&str]| {
+            let args: Vec<String> = ["hide", "guide"]
+                .iter()
+                .chain(words)
+                .map(|word| (*word).to_owned())
+                .collect();
+            parse_args(&args)
+        };
+        assert_eq!(parse(&[]).unwrap(), CommandKind::Guide(None));
+        assert_eq!(
+            parse(&["letters"]).unwrap(),
+            CommandKind::Guide(crate::guide::section("letters"))
+        );
+        assert!(
+            crate::guide::section("letters")
+                .unwrap()
+                .starts_with("## Letters\n")
+        );
+        let refused = parse(&["nothing-like-it"]).unwrap_err();
+        assert!(
+            refused.contains("the topics are what-the-operator-asks,"),
+            "{refused}"
+        );
+        assert_eq!(
+            parse(&["letters", "agents"]).unwrap_err(),
+            crate::guide::USAGE
+        );
+        assert_eq!(
+            parse(&["--help"]).unwrap(),
+            CommandKind::Usage(crate::guide::USAGE.to_owned())
+        );
     }
 
     /// `hide access --help` sends a bot to the guide's section on what each
@@ -4066,14 +4594,21 @@ mod tests {
                 usage(crate::device_cli::USAGE),
             ),
             (
+                &["hide", "letter", "send", "--help"][..],
+                usage(crate::delivery_cli::LETTER_USAGE),
+            ),
+            (
                 &["hide", "request", "send", "--help"][..],
-                usage(crate::delivery_cli::USAGE),
+                usage(crate::delivery_cli::LETTER_USAGE),
             ),
             (
                 &["hide", "mission", "create", "--help"][..],
-                usage(crate::mission_cli::USAGE),
+                command_usage("mission", None).unwrap(),
             ),
-            (&["hide", "links", "--help"][..], LINKS_USAGE.to_owned()),
+            (
+                &["hide", "links", "--help"][..],
+                format!("{}\n{LINKS_NOTE}", usage(LINKS_USAGE)),
+            ),
             (
                 &["hide", "status", "--help"][..],
                 "usage: hide status [--json]".to_owned(),
@@ -4081,8 +4616,15 @@ mod tests {
         ] {
             assert_eq!(parse(args).unwrap(), CommandKind::Usage(lines), "{args:?}");
         }
+        // A topic's `--help` is its commands, and its `help` verb its guide.
+        for topic in ["mission", "task", "automation"] {
+            let CommandKind::Usage(text) = parse(&["hide", topic, "--help"]).unwrap() else {
+                panic!("hide {topic} --help prints its usage");
+            };
+            assert!(text.ends_with(&format!("hide {topic} help.")), "{text}");
+        }
         assert_eq!(
-            parse(&["hide", "mission", "--help"]).unwrap(),
+            parse(&["hide", "mission", "help"]).unwrap(),
             CommandKind::Mission(crate::mission_cli::MissionCli::Help)
         );
         assert_eq!(
@@ -4099,30 +4641,216 @@ mod tests {
         );
         assert_eq!(
             parse(&["hide", "--foo"]).unwrap_err(),
-            "unknown command: hide --foo (run hide --help for the commands)"
+            "unknown command: hide --foo (run hide --help for the topics)"
         );
         assert_eq!(
             parse(&["hide", "foo", "bar"]).unwrap_err(),
-            "unknown command: hide foo (run hide --help for the commands)"
+            "unknown command: hide foo (run hide --help for the topics)"
         );
         assert_eq!(
             parse(&["hide", "help", "extra"]).unwrap_err(),
-            "usage: hide --help"
+            "unknown topic: hide help extra (run hide --help for the topics)"
         );
         assert!(
             parse(&["hide", "ps", "--every"])
                 .unwrap_err()
                 .starts_with("unknown flag for hide ps: --every\nusage:\n  hide ps")
         );
-        let help = help_text();
-        assert!(help.starts_with("usage: hide [command]\n\nFor you\n"));
-        assert_eq!(help.matches("hide agent catalog").count(), 1);
+    }
+
+    fn hide_args(words: &[&str]) -> Vec<String> {
+        std::iter::once("hide")
+            .chain(words.iter().copied())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// `hide --help` is one screen of 80 columns and 40 lines: the topics
+    /// by group, each once, and no command's syntax (`hided/AGENTS.md`,
+    /// Help).
+    #[test]
+    fn the_first_screen_is_the_topics_by_group_on_one_screen() {
+        let screen = help_text();
+        assert!(screen.lines().count() <= 40, "{screen}");
         assert!(
-            !help.contains("hide serve")
-                && !help.contains("hide connect")
-                && !help.contains("renderer")
+            screen.lines().all(|line| line.chars().count() <= 80),
+            "{screen}"
         );
-        assert!(help.lines().all(|line| line.len() <= 400), "{help}");
+        for words in [&["--help"][..], &["help"], &["-h"]] {
+            assert_eq!(parse_args(&hide_args(words)).unwrap(), CommandKind::Help);
+        }
+        // A row is its group's name on the group's first row, the topic's
+        // word, then what it is for.
+        let rows: Vec<&str> = screen
+            .strip_prefix(SCREEN_TOP)
+            .and_then(|rest| rest.strip_suffix(SCREEN_END))
+            .expect("the topics stand between the screen's first and last lines")
+            .lines()
+            .map(|line| line[11..].split_whitespace().next().unwrap_or_default())
+            .collect();
+        let mut groups: Vec<&str> = Vec::new();
+        for topic in TOPICS {
+            match topic.shown {
+                Shown::Row(group, line) => {
+                    assert_eq!(
+                        rows.iter().filter(|word| **word == topic.word).count(),
+                        1,
+                        "hide {} is not on the first screen once:\n{screen}",
+                        topic.word
+                    );
+                    assert!(screen.contains(line));
+                    if groups.last() != Some(&group) {
+                        assert!(!groups.contains(&group), "group {group} is split");
+                        groups.push(group);
+                    }
+                }
+                Shown::Around => assert!(
+                    screen.contains(&format!("hide {}", topic.word))
+                        || screen.contains(&format!("hide [{}]", topic.word)),
+                    "hide {} is not named on the first screen",
+                    topic.word
+                ),
+                Shown::Off(why) => {
+                    assert!(!why.is_empty());
+                    assert!(
+                        !rows.contains(&topic.word),
+                        "{} is off the screen",
+                        topic.word
+                    );
+                }
+            }
+        }
+        // No command syntax past `hide [open] [<path>]`: the one option on
+        // it is `--help`, and every row is a topic's.
+        assert_eq!(
+            screen.matches("--").count(),
+            screen.matches("--help").count()
+        );
+        assert_eq!(
+            rows.len(),
+            TOPICS
+                .iter()
+                .filter(|topic| matches!(topic.shown, Shown::Row(..)))
+                .count()
+        );
+        assert!(!screen.contains("hide serve") && !screen.contains("hide connect"));
+    }
+
+    /// No two topics share a word (the contract table's topics are held to
+    /// [`TOPICS`] by `every_topic_of_the_table_is_a_help_topic`).
+    #[test]
+    fn no_two_topics_share_a_word() {
+        let mut words: Vec<&str> = TOPICS.iter().map(|topic| topic.word).collect();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), TOPICS.len());
+    }
+
+    /// `hide <topic> --help` prints that topic's commands and no other
+    /// topic's: every `hide` line of a topic's usage starts with its word.
+    #[test]
+    fn a_topics_help_names_only_its_own_commands() {
+        for topic in TOPICS {
+            let text = command_usage(topic.word, None).unwrap();
+            for line in text.lines() {
+                let line = line.trim().trim_start_matches("usage: ");
+                let Some(rest) = line.strip_prefix("hide ") else {
+                    continue;
+                };
+                let word = rest.split_whitespace().next().unwrap_or_default();
+                assert_eq!(
+                    word.trim_matches(['[', ']']),
+                    topic.word,
+                    "hide {} --help shows another topic's line: {line}",
+                    topic.word
+                );
+            }
+        }
+        // The three letter topics were one text.
+        for (topic, other) in [
+            ("letter", "hide inbox"),
+            ("inbox", "hide watch"),
+            ("watch", "hide letter"),
+        ] {
+            assert!(
+                !command_usage(topic, None).unwrap().contains(other),
+                "{topic}"
+            );
+        }
+        assert!(!command_usage("pane", None).unwrap().contains("hide agent"));
+        assert!(
+            command_usage("agent", None)
+                .unwrap()
+                .contains("hide agent read <agent>")
+        );
+        // The browser's page commands are named, not folded into `<command>`.
+        let browser = command_usage("browser", None).unwrap();
+        for verb in crate::browser_page::VERBS {
+            assert!(
+                browser
+                    .split(|c: char| c == '|' || c.is_whitespace())
+                    .any(|word| word == *verb),
+                "hide browser --help does not name {verb}"
+            );
+        }
+    }
+
+    /// `hide help <topic>` prints exactly what `hide <topic> --help` does,
+    /// for every topic and for `agent spawn`, whose `--help` is its guide;
+    /// a retired topic word prints the help of the topic it is now, and a
+    /// word that names no topic is refused with where the topics are.
+    #[test]
+    fn hide_help_topic_is_the_topics_help() {
+        let parse = |words: &[&str]| parse_args(&hide_args(words));
+        for topic in TOPICS {
+            let help = parse(&["help", topic.word]).unwrap();
+            assert_eq!(
+                help,
+                parse(&[topic.word, "--help"]).unwrap(),
+                "{}",
+                topic.word
+            );
+            assert!(
+                matches!(help, CommandKind::Usage(_)),
+                "hide help {}: {help:?}",
+                topic.word
+            );
+        }
+        assert_eq!(
+            parse(&["help", "mission", "node"]).unwrap(),
+            parse(&["mission", "node", "--help"]).unwrap()
+        );
+        assert_eq!(
+            parse(&["help", "agent", "spawn"]).unwrap(),
+            CommandKind::AgentSpawnHelp
+        );
+        assert_eq!(
+            parse(&["help", "agent", "profile"]).unwrap(),
+            parse(&["agent", "profile", "--help"]).unwrap()
+        );
+        for (old, now) in [
+            ("request", "letter"),
+            ("workspace", "checkout"),
+            ("plan", "task"),
+        ] {
+            let help = parse(&[now, "--help"]).unwrap();
+            assert_eq!(parse(&[old, "--help"]).unwrap(), help, "hide {old} --help");
+            assert_eq!(parse(&["help", old]).unwrap(), help, "hide help {old}");
+        }
+        for unknown in [
+            &["nothing-like-it"][..],
+            &["connect"],
+            &["serve"],
+            &["./status"],
+        ] {
+            assert_eq!(
+                parse(&[&["help"][..], unknown].concat()).unwrap_err(),
+                format!(
+                    "unknown topic: hide help {} (run hide --help for the topics)",
+                    unknown.join(" ")
+                )
+            );
+        }
     }
 
     #[test]
@@ -4420,7 +5148,11 @@ mod tests {
                 "hide", "browser", "open", "a", "--pane", "p1", "--pane", "p2",
             ],
         ] {
-            assert_eq!(parse(bad), Err(BROWSER_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(&browser_usage()))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
     }
 
@@ -4518,7 +5250,11 @@ mod tests {
             &["hide", "memory", "release"],
             &["hide", "memory", "release", "m1", "m2"],
         ] {
-            assert_eq!(parse(bad), Err(MEMORY_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(MEMORY_USAGE))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
     }
 
@@ -4700,7 +5436,7 @@ mod tests {
         for refused in ["%12", "!0", "!x", "https://gitlab.com/acme/app/-/issues/3"] {
             assert_eq!(
                 parse(&["hide", "links", "pr", refused]),
-                Err(LINKS_USAGE.to_owned()),
+                Err(usage(LINKS_USAGE)),
                 "{refused}"
             );
         }
@@ -4736,7 +5472,11 @@ mod tests {
                 "--all-projects",
             ],
         ] {
-            assert_eq!(parse(bad), Err(LINKS_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(LINKS_USAGE))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
     }
 
@@ -4802,7 +5542,11 @@ mod tests {
             &["hide", "view", "list", "--session", "a", "b"],
             &["hide", "view", "list", "--all"],
         ] {
-            assert_eq!(parse(bad), Err(VIEW_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(VIEW_USAGE))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
         let view = serde_json::json!({"openers": [
             {"name": "A", "provider": "codex", "session": "native-a", "pane_id": "w1:p1", "here": false},
@@ -4903,7 +5647,11 @@ mod tests {
             parse(&["hide", "open", "--json"]).unwrap_err(),
             "usage: hide [open] [<path>]"
         );
-        assert!(help_text().contains("hide ./status opens the folder status"));
+        assert!(
+            command_usage("open", None)
+                .unwrap()
+                .contains("hide ./status opens the folder status")
+        );
     }
 
     /// A plain shell on a device asks its core over the device's link even

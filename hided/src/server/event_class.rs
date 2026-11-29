@@ -28,6 +28,24 @@ pub(crate) enum Client {
     Tool,
 }
 
+impl Client {
+    /// Where a choice of the operator's look this connection sends is made
+    /// (`docs/status-model.md`, Hide owns the read axis): a window of this
+    /// machine chooses here; another machine's view, `viewer` by its key,
+    /// chooses in that view, which counts only while that machine shows it;
+    /// and a tool chooses nowhere, so what it moves stays where the operator
+    /// last chose. A focus an agent's command on this machine sends after the
+    /// operator chose in a view, and left it, so never makes that choice
+    /// count again.
+    pub(crate) fn look_screen(self, viewer: Option<String>) -> Option<hide_core::LookScreen> {
+        match self {
+            Self::Window { .. } => Some(hide_core::LookScreen::Own),
+            Self::Remote => viewer.map(hide_core::LookScreen::View),
+            Self::Tool => None,
+        }
+    }
+}
+
 /// Which connections may send a kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Class {
@@ -215,6 +233,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("create_worktree", Screen),
     ("deliver_letters_now", Screen),
     ("desk_approval", Screen),
+    ("desk_commands_check", Screen),
     ("desk_install", Screen),
     ("desk_job_cancel", Screen),
     ("desk_job_read", Screen),
@@ -222,7 +241,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_lane", Screen),
     ("desk_new_conversation", Screen),
     ("desk_output_seen", Screen),
+    ("desk_queued_clear", Screen),
     ("desk_queued_remove", Screen),
+    ("desk_queued_restore", Screen),
+    ("desk_queued_resume", Screen),
+    ("desk_queued_send", Screen),
     ("desk_restart", Screen),
     ("desk_select", Screen),
     ("desk_send", Screen),
@@ -286,6 +309,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("importable_projects", Screen),
     ("inactive_checkouts_toggle", Screen),
     ("inactive_projects_toggle", Screen),
+    ("input_queue_clear", Screen),
+    ("input_queue_remove", Screen),
+    ("input_queue_restore", Screen),
+    ("input_queue_resume", Screen),
+    ("input_queue_send", Screen),
     ("interface_language_set", Screen),
     ("issue_detail_request", Screen),
     ("issue_set_open", Screen),
@@ -374,6 +402,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("register_device", Local),
     ("remote_control", Local),
     ("remote_file_list", Screen),
+    // Which machines show their view of this one now (`remote_screen`).
+    ("remote_views", Daemon),
     ("remove_device", Local),
     ("remove_workspace", Screen),
     ("remove_worktree", Screen),
@@ -397,6 +427,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("session_snapshot", Screen),
     ("session_thread_close", Screen),
     ("session_thread_input", Screen),
+    ("session_thread_interrupt", Screen),
     ("session_thread_older", Screen),
     ("session_thread_open", Screen),
     ("session_thread_switch", Screen),
@@ -445,6 +476,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("view_layout", Screen),
     ("wake_sleeping_session", Screen),
     ("window_focus", OwnWindow),
+    ("window_screen", OwnWindow),
     ("workspace_pin_set", Screen),
     ("workspace_view", Screen),
     ("worktree_name_suggest", Screen),
@@ -607,6 +639,7 @@ mod tests {
             "open_external",
             "reveal_path",
             "window_focus",
+            "window_screen",
             "product_analytics_connected",
             "desktop_activity",
         ] {
@@ -632,6 +665,24 @@ mod tests {
     }
 
     #[test]
+    fn a_window_chooses_here_a_view_in_its_machine_s_view_and_a_tool_nowhere() {
+        let key = "ab".repeat(32);
+        assert_eq!(
+            Client::Window { desktop: true }.look_screen(None),
+            Some(hide_core::LookScreen::Own)
+        );
+        assert_eq!(
+            Client::Window { desktop: false }.look_screen(None),
+            Some(hide_core::LookScreen::Own)
+        );
+        assert_eq!(
+            Client::Remote.look_screen(Some(key.clone())),
+            Some(hide_core::LookScreen::View(key))
+        );
+        assert_eq!(Client::Tool.look_screen(None), None);
+    }
+
+    #[test]
     fn what_the_daemon_sends_no_client_may() {
         for client in [
             Client::Window { desktop: true },
@@ -644,6 +695,9 @@ mod tests {
                 "device_switch",
                 "guest_panes",
                 "peer_work",
+                // A view never says which machines show this one: a page
+                // that did could keep its own look counting after it closed.
+                "remote_views",
             ] {
                 assert_eq!(admit(kind, client), Err(Refused::NotHere), "{kind}");
             }
@@ -653,5 +707,6 @@ mod tests {
             Err(Refused::NotHere)
         );
         assert_eq!(admit("window_focus", Client::Tool), Err(Refused::NotHere));
+        assert_eq!(admit("window_screen", Client::Tool), Err(Refused::NotHere));
     }
 }

@@ -2087,7 +2087,7 @@ impl Runtime {
                 .is_some_and(|admission| admission.node_worker)
                 && let Some(text) = brief.as_mut()
             {
-                self.brief_round_line(&actor, intent, text, earlier);
+                self.brief_round_line(&actor, intent, text, earlier)?;
             }
             *pick = picked.map(|request| crate::coordination::Picked(Box::new(request)));
         }
@@ -2908,6 +2908,12 @@ impl Runtime {
         if !current.actor.same_identity(recipient) {
             return Err(Hold::Session);
         }
+        // The operator's own words that wait for this rest go before it; a
+        // bell the doorbell lets into a turn (five minutes, `--now`) rings
+        // as it did (PRD desk-queue D-13).
+        if self.input_queue_holds_bell(current) {
+            return Err(Hold::Queued);
+        }
         crate::delivery::doorbell::judge(current, patience, now)?;
         Ok(current.clone())
     }
@@ -2967,6 +2973,9 @@ impl Runtime {
     ) -> Result<(), crate::delivery::doorbell::Hold> {
         use crate::delivery::doorbell::Hold;
         let current = self.delivery_pane_unmoved(observed)?;
+        if self.input_queue_holds_bell(current) {
+            return Err(Hold::Queued);
+        }
         let now = unix_milliseconds();
         let letter = self
             .delivery_ledger
@@ -5389,7 +5398,7 @@ pub(crate) mod tests {
     /// Every pane an answer hands a caller is taken back as written
     /// (with-hide/hide#3037): for this machine's agent and for a device's
     /// agent, the address each is handed for the core's `w1:p2` and for the
-    /// device's `w1:p2` reaches that pane in `hide request send` (which
+    /// device's `w1:p2` reaches that pane in `hide letter send` (which
     /// hands the same address back), `hide agent read` and `hide pane read`;
     /// `hide agent show`'s reading is `coordination`'s
     /// `show_reads_back_the_address_each_caller_is_handed`, since this

@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use hide_peer::limits;
-use hide_peer::transport::{PeerConn, PeerTransport, RelayState, TransportError};
+use hide_peer::transport::{DialBound, PeerConn, PeerTransport, RelayState, TransportError};
 use hide_peer_protocol::addr::rank_self_discovered;
 use hide_peer_protocol::{ALPN, Candidate, CloseCode, PathKind, PeerAddr, PeerKey};
 use iroh::endpoint::{
@@ -262,6 +262,11 @@ fn to_endpoint_addr(to: &PeerAddr) -> Result<EndpointAddr, TransportError> {
         .map_err(|error| unreachable(format!("not a key iroh can dial: {error}")))?;
     let mut addrs = Vec::with_capacity(to.candidates.len());
     for candidate in &to.candidates {
+        // An SSH alias is this machine's carrier's (`hide_peer::pipe`), not
+        // an address of the endpoint's.
+        if matches!(candidate, Candidate::Ssh(_)) {
+            continue;
+        }
         addrs.push(match candidate {
             Candidate::Ip(address) => TransportAddr::Ip(*address),
             Candidate::Relay(url) => TransportAddr::Relay(
@@ -275,6 +280,7 @@ fn to_endpoint_addr(to: &PeerAddr) -> Result<EndpointAddr, TransportError> {
                     "a WSL distribution is reached through wsl.exe".to_owned(),
                 ));
             }
+            Candidate::Ssh(_) => unreachable!("skipped above"),
         });
     }
     Ok(EndpointAddr::from_parts(id, addrs))
@@ -298,7 +304,7 @@ impl PeerTransport for IrohTransport {
         found
     }
 
-    async fn dial(&self, to: &PeerAddr) -> Result<IrohConn, TransportError> {
+    async fn dial(&self, to: &PeerAddr, _bound: DialBound) -> Result<IrohConn, TransportError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(TransportError::Closed);
         }
@@ -445,6 +451,16 @@ impl PeerConn for IrohConn {
             .find(|path| path.is_selected())
             .map(|path| path.remote_addr().clone());
         kind_of(selected.as_ref())
+    }
+
+    /// The path of the address iroh selected; none before it selected one,
+    /// where [`PeerConn::path`] reads direct.
+    fn chosen_path(&self) -> Option<PathKind> {
+        self.conn
+            .paths()
+            .iter()
+            .find(|path| path.is_selected())
+            .map(|path| kind_of(Some(&path.remote_addr().clone())))
     }
 
     async fn path_changed(&self, from: PathKind) -> PathKind {
@@ -615,6 +631,8 @@ mod tests {
             vec![
                 Candidate::Ip("192.168.0.9:4433".parse().unwrap()),
                 Candidate::Relay("https://relay.example./".into()),
+                // The SSH carrier's, never the endpoint's.
+                Candidate::Ssh("studio".into()),
             ],
         );
         let addr = to_endpoint_addr(&to).unwrap();

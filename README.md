@@ -211,12 +211,12 @@ hide installs a skill and hooks into each agent, so an agent can do from its pan
 ```sh
 hide agent spawn --parent here --name export-csv --intent export-csv --kind codex \
   --repo ~/billing-app --branch feat/export-csv --brief "Export invoices as CSV"   # a worker it watches
-hide request send <agent> --intent review --body "Check #431 before I merge"   # a letter to another agent
+hide letter send <agent> --intent review --body "Check #431 before I merge"   # a letter to another agent
 hide mission help                                                     # plan and run a set of pull requests
 hide device add workbox                                               # another machine, by SSH alias
 ```
 
-`hide guide` prints how an agent works inside hide, and `hide --help` lists every command.
+`hide guide` prints how an agent works inside hide, `hide --help` lists the command topics on one screen, and `hide <topic> --help` (or `hide help <topic>`) prints one topic's commands.
 
 ## Install
 

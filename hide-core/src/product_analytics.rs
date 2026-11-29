@@ -12,6 +12,11 @@ pub enum Event {
     DeviceConnected {
         outcome: DeviceOutcome,
         platform: DevicePlatform,
+        /// The path a paired machine's connection came up on, sent with a
+        /// ready outcome of that machine's device only;
+        /// none for an SSH or WSL helper device, whose link is its own, and
+        /// for every failure.
+        path: Option<DevicePath>,
     },
     /// A mission's plan was started (Planning to Running), with its size.
     MissionStarted {
@@ -106,6 +111,8 @@ pub enum AutomationTrigger {
 /// an event of its own ([`MEASURES`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feature {
+    /// A pane conversation opened in place.
+    PaneConversation,
     /// Focus mode turned on.
     Focus,
     /// A skill or MCP server added, changed, switched or removed, from
@@ -124,7 +131,8 @@ pub enum Feature {
 }
 
 impl Feature {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
+        Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
         Self::HidesPaired,
@@ -135,6 +143,7 @@ impl Feature {
 
     fn name(self) -> &'static str {
         match self {
+            Self::PaneConversation => "pane_conversation",
             Self::Focus => "focus",
             Self::SkillsMcp => "skills_mcp",
             Self::HidesPaired => "hides_paired",
@@ -147,7 +156,8 @@ impl Feature {
 
 /// What a What's new highlight may name as its `measure` in
 /// `web/src/releases.json`: an event's name, or `hide_feature_used:` and a
-/// feature's name. A test holds every highlight from 1.2.11 on to this list.
+/// feature's name. `scripts/check-shell-structure.py` reads this list as text
+/// and holds every highlight from 1.2.11 on to it.
 pub fn measures() -> Vec<String> {
     let mut measures: Vec<String> = [
         "hide_agent_started",
@@ -210,6 +220,8 @@ pub struct ActiveDays {
     phone_answer: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     phone_attachments: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pane_conversation: Option<u64>,
 }
 
 impl ActiveDays {
@@ -227,6 +239,7 @@ impl ActiveDays {
             Daily::Feature(Feature::Gitlab) => &mut self.gitlab,
             Daily::Feature(Feature::PhoneAnswer) => &mut self.phone_answer,
             Daily::Feature(Feature::PhoneAttachments) => &mut self.phone_attachments,
+            Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
         };
         if *recorded == Some(day) {
             return false;
@@ -290,6 +303,7 @@ pub enum PracticeChapter {
     Gitlab,
     Answer,
     Attachments,
+    Conversation,
 }
 
 impl PracticeChapter {
@@ -307,6 +321,7 @@ impl PracticeChapter {
             "gitlab" => Self::Gitlab,
             "answer" => Self::Answer,
             "attachments" => Self::Attachments,
+            "conversation" => Self::Conversation,
             _ => return None,
         })
     }
@@ -377,6 +392,40 @@ pub enum DevicePlatform {
     Unknown,
 }
 
+/// The path a paired machine's connection takes, as the `path` property
+/// names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevicePath {
+    Direct,
+    Tailscale,
+    Ssh,
+    Relay,
+    Local,
+}
+
+impl DevicePath {
+    pub(crate) fn of(path: crate::peer_machines::PeerPath) -> Self {
+        use crate::peer_machines::PeerPath;
+        match path {
+            PeerPath::Direct => Self::Direct,
+            PeerPath::Tailscale => Self::Tailscale,
+            PeerPath::Ssh => Self::Ssh,
+            PeerPath::Relay => Self::Relay,
+            PeerPath::Local => Self::Local,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Tailscale => "tailscale",
+            Self::Ssh => "ssh",
+            Self::Relay => "relay",
+            Self::Local => "local",
+        }
+    }
+}
+
 impl DevicePlatform {
     pub(crate) fn of(os: &str, arch: &str) -> Self {
         match (os, arch) {
@@ -427,8 +476,12 @@ impl Event {
                 }
                 properties
             }
-            Self::DeviceConnected { outcome, platform } => {
-                let mut properties = Vec::with_capacity(4);
+            Self::DeviceConnected {
+                outcome,
+                platform,
+                path,
+            } => {
+                let mut properties = Vec::with_capacity(5);
                 match outcome {
                     DeviceOutcome::Ready => properties.push(("outcome", "ready")),
                     DeviceOutcome::Failed(failure) => {
@@ -453,6 +506,11 @@ impl Event {
                         DevicePlatform::Unknown => "unknown",
                     },
                 ));
+                // A paired machine's ready device says the path it came up
+                // on; a helper device and a failure say none.
+                if let (DeviceOutcome::Ready, Some(path)) = (outcome, path) {
+                    properties.push(("path", path.name()));
+                }
                 properties
             }
             Self::MissionStarted { nodes } => vec![(
@@ -488,6 +546,7 @@ impl Event {
                         PracticeChapter::Gitlab => "gitlab",
                         PracticeChapter::Answer => "answer",
                         PracticeChapter::Attachments => "attachments",
+                        PracticeChapter::Conversation => "conversation",
                     },
                 ),
                 (
@@ -680,76 +739,6 @@ mod tests {
         assert!(days.first_of_day(desktop, midnight - 1));
     }
 
-    fn web_file(path: &str) -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../web/src")
-            .join(path)
-    }
-
-    /// Every practice chapter the window offers sends `hide_practice`: a
-    /// chapter added under `web/src/practice/chapters/` without its name
-    /// here would count nothing (CONTRIBUTING.md, A main feature brings its
-    /// practice, its scene and its measure).
-    #[test]
-    fn every_practice_chapter_is_named() {
-        let mut ids = Vec::new();
-        for entry in std::fs::read_dir(web_file("practice/chapters")).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if !name.ends_with(".ts") || name.ends_with(".test.ts") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
-            let id = text
-                .lines()
-                .find_map(|line| line.strip_prefix("  id: \""))
-                .and_then(|rest| rest.split('"').next())
-                .unwrap_or_else(|| panic!("{name} names no chapter id"));
-            ids.push(id.to_owned());
-        }
-        assert!(ids.len() >= 8, "{ids:?}");
-        for id in ids {
-            assert!(
-                PracticeChapter::of(&id).is_some(),
-                "practice chapter `{id}` has no name in PracticeChapter::of"
-            );
-        }
-    }
-
-    /// Every main feature the What's new window shows from 1.2.11 on names
-    /// how its use is counted (`measure`), and the measure is one this build
-    /// sends, so a main feature cannot ship without one.
-    #[test]
-    fn every_highlight_names_a_measure_this_build_sends() {
-        let text = std::fs::read_to_string(web_file("releases.json")).unwrap();
-        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let measures = measures();
-        let version = |text: &str| -> Vec<u32> {
-            text.split('.').map(|part| part.parse().unwrap()).collect()
-        };
-        let mut checked = 0;
-        for entry in file["versions"].as_array().unwrap() {
-            let name = entry["version"].as_str().unwrap();
-            if version(name) < vec![1, 2, 11] {
-                continue;
-            }
-            for highlight in entry["highlights"].as_array().unwrap() {
-                let measure = highlight["measure"].as_str().unwrap_or_else(|| {
-                    panic!(
-                        "a {name} highlight ({}) names no `measure`",
-                        highlight["drawing"]
-                    )
-                });
-                assert!(
-                    measures.iter().any(|known| known == measure),
-                    "{name}: `{measure}` is not a measure this build sends: {measures:?}"
-                );
-                checked += 1;
-            }
-        }
-        assert!(checked > 0);
-    }
-
     /// The wire spells how a bot came in and its mode, and nothing else of
     /// the bot.
     #[test]
@@ -766,6 +755,46 @@ mod tests {
         );
     }
 
+    /// A paired machine's ready device names the path its connection came
+    /// up on; a helper device names none, and no failure names a path.
+    #[test]
+    fn a_ready_paired_machine_says_its_path_and_a_helper_device_says_none() {
+        let ready = |path| {
+            Event::DeviceConnected {
+                outcome: DeviceOutcome::Ready,
+                platform: DevicePlatform::MacosAarch64,
+                path,
+            }
+            .properties()
+        };
+        assert_eq!(
+            ready(Some(DevicePath::Ssh)),
+            [
+                ("outcome", "ready"),
+                ("platform", "macos-aarch64"),
+                ("path", "ssh")
+            ]
+        );
+        assert_eq!(
+            ready(None),
+            [("outcome", "ready"), ("platform", "macos-aarch64")]
+        );
+        for path in [
+            DevicePath::Direct,
+            DevicePath::Tailscale,
+            DevicePath::Relay,
+            DevicePath::Local,
+        ] {
+            assert!(ready(Some(path)).iter().any(|(name, _)| *name == "path"));
+        }
+        let failed = Event::DeviceConnected {
+            outcome: DeviceOutcome::Failed(DeviceFailure::KitFailed),
+            platform: DevicePlatform::Unknown,
+            path: Some(DevicePath::Ssh),
+        };
+        assert!(!failed.properties().iter().any(|(name, _)| *name == "path"));
+    }
+
     #[test]
     fn a_device_failure_names_its_class_and_never_its_text() {
         let event = Event::DeviceConnected {
@@ -773,6 +802,7 @@ mod tests {
                 hide_node_link::device::SshProblem::Unreachable,
             )),
             platform: DevicePlatform::Unknown,
+            path: None,
         };
         assert_eq!(
             event.properties(),
@@ -799,6 +829,7 @@ mod tests {
             let event = Event::DeviceConnected {
                 outcome: DeviceOutcome::Failed(DeviceFailure::Install(stop)),
                 platform: DevicePlatform::Unknown,
+                path: None,
             };
             assert_eq!(
                 event.properties(),
@@ -840,6 +871,7 @@ mod tests {
             let event = Event::DeviceConnected {
                 outcome: DeviceOutcome::Failed(DeviceFailure::Unsupported(cause)),
                 platform: DevicePlatform::Unknown,
+                path: None,
             };
             assert_eq!(
                 event.properties(),
@@ -869,6 +901,7 @@ mod tests {
             let event = Event::DeviceConnected {
                 outcome: DeviceOutcome::Failed(DeviceFailure::Ssh(problem)),
                 platform: DevicePlatform::Unknown,
+                path: None,
             };
             assert!(
                 event.properties().contains(&("failure", name)),

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
     DESK_CAP_MAX, DeskCarried, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection,
-    DeskSettings,
+    DeskSettings, DeskTurnLine,
 };
 
 pub use hide_desk::AdapterId;
@@ -76,6 +76,278 @@ pub(crate) const MAX_CARRIED_BYTES: usize = 64 * 1024;
 /// One reply's text; the rest of a longer reply is cut.
 pub(crate) const MAX_REPLY_BYTES: usize = 256 * 1024;
 
+/// Lines one turn keeps besides its words (`DeskItem::Reply::lines`): a Desk
+/// turn reads and hands off, so a few dozen calls is a long one, and a
+/// hundred keeps any ordinary turn whole; past it the oldest go first and
+/// the turn counts them (`lines_cut`), so its gray line says so.
+pub(crate) const MAX_TURN_LINES: usize = 100;
+/// The bytes one turn's lines hold, which the reply being written resends
+/// with each chunk (`desk_live`); past it the oldest go first.
+pub(crate) const MAX_TURN_LINE_BYTES: usize = 128 * 1024;
+/// Lines the whole conversation keeps besides its words, and their bytes:
+/// apart from the text cap, so a turn's calls never push the conversation's
+/// words out; past either the oldest turn's oldest lines go first, its
+/// words staying.
+pub(crate) const MAX_RECORD_LINES: usize = 1000;
+pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
+/// A letter Desk sent, as its band opens to it; a longer one is cut with `…`.
+pub(crate) const MAX_LETTER_BYTES: usize = 4 * 1024;
+/// One thought's words; a longer thought is cut with `…`.
+pub(crate) const MAX_THOUGHT_BYTES: usize = 2 * 1024;
+/// One line at most, whatever its kind, so the turn's byte cap always has a
+/// line it can drop and never keeps one larger than itself: a kept call is
+/// built to fit (its parts below add up under it), a thought is cut shorter,
+/// and a line read from a saved record past it is dropped and counted.
+pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+/// A call's title, its inputs together and its place; longer ones are cut
+/// with `…`.
+const MAX_CALL_TEXT_BYTES: usize = 2 * 1024;
+/// A call's id, kind and status: short words an agent never makes long.
+const MAX_CALL_WORD_BYTES: usize = 256;
+/// The file changes a call keeps whole, their old and new text together, for
+/// the `+n −m` its line counts; a change past what is left keeps only its
+/// path, in the call's places.
+const MAX_CALL_DIFF_BYTES: usize = 8 * 1024;
+
+/// The inputs a call keeps, the ones a line names it by (`subjectOf` and
+/// `commandOf` in `web/src/desk.ts`): a command, a term, a place.
+const CALL_INPUTS: [&str; 14] = [
+    "command",
+    "cmd",
+    "pattern",
+    "query",
+    "q",
+    "regex",
+    "glob",
+    "url",
+    "path",
+    "file_path",
+    "filepath",
+    "searchpath",
+    "directorypath",
+    "directory",
+];
+
+/// `text` cut on a character at `max` bytes, ending with `…` when cut.
+pub(crate) fn cut_text(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
+}
+
+/// A tool call as a turn's line keeps it (`DeskTurnLine::Tool`): the ACP
+/// `tool_call` a session's thread holds, its updates merged, with only what
+/// its line shows (its id, title, kind and status, the inputs that name it,
+/// its first place and the files it changed) and each cut, so one line costs
+/// a few KiB at most. What came out of it is not kept: an opened run shows
+/// one head line per call, and the output stays in the agent's own record. `at_ms` is when the turn first saw
+/// it, which a running command's clock counts from.
+pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Value {
+    use serde_json::{Map, Value, json};
+    let text = |key: &str| call.get(key).and_then(Value::as_str);
+    let mut kept = Map::new();
+    kept.insert("sessionUpdate".into(), json!("tool_call"));
+    kept.insert(
+        "toolCallId".into(),
+        json!(cut_text(
+            text("toolCallId").unwrap_or_default(),
+            MAX_CALL_WORD_BYTES
+        )),
+    );
+    kept.insert(
+        "title".into(),
+        json!(cut_text(
+            text("title").unwrap_or_default(),
+            MAX_CALL_TEXT_BYTES
+        )),
+    );
+    for key in ["kind", "status"] {
+        if let Some(value) = text(key) {
+            kept.insert(key.into(), json!(cut_text(value, MAX_CALL_WORD_BYTES)));
+        }
+    }
+    match call.get("rawInput") {
+        Some(Value::String(input)) => {
+            kept.insert(
+                "rawInput".into(),
+                json!(cut_text(input, MAX_CALL_TEXT_BYTES)),
+            );
+        }
+        Some(Value::Object(input)) => {
+            // The inputs share one budget, in the order the call holds them.
+            let mut left = MAX_CALL_TEXT_BYTES;
+            let mut inputs = Map::new();
+            for (key, value) in input {
+                if left == 0 {
+                    break;
+                }
+                if !CALL_INPUTS.contains(&key.to_lowercase().as_str()) {
+                    continue;
+                }
+                let value = match value {
+                    Value::String(value) => value.clone(),
+                    // Codex's `command` is the words of the line, as an array.
+                    Value::Array(words) => words
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => continue,
+                };
+                let value = cut_text(&value, left);
+                left = left.saturating_sub(key.len() + value.len());
+                inputs.insert(key.clone(), Value::String(value));
+            }
+            if !inputs.is_empty() {
+                kept.insert("rawInput".into(), Value::Object(inputs));
+            }
+        }
+        _ => {}
+    }
+    if let Some(first) = call
+        .get("locations")
+        .and_then(Value::as_array)
+        .and_then(|places| places.first())
+        .and_then(|place| place.get("path"))
+        .and_then(Value::as_str)
+    {
+        kept.insert(
+            "locations".into(),
+            json!([{ "path": cut_text(first, MAX_CALL_TEXT_BYTES) }]),
+        );
+    }
+    // The changes share one budget: each that still fits is kept whole.
+    let mut left = MAX_CALL_DIFF_BYTES;
+    let content: Vec<Value> = call
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("diff"))
+        .filter_map(|item| {
+            let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
+            let (path, old, new) = (text("path"), text("oldText"), text("newText"));
+            // Its own fields count too, so empty changes cannot pile up.
+            let size = 32 + path.len() + old.len() + new.len();
+            (size <= left).then(|| {
+                left -= size;
+                json!({"type": "diff", "path": path, "oldText": old, "newText": new})
+            })
+        })
+        .collect();
+    if !content.is_empty() {
+        kept.insert("content".into(), Value::Array(content));
+    }
+    kept.insert("_meta".into(), json!({"hide": {"at_ms": at_ms}}));
+    Value::Object(kept)
+}
+
+/// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
+/// [`MAX_TURN_LINE_BYTES`]: past either the oldest goes first and is
+/// counted in `cut`.
+#[derive(Debug, Default)]
+pub(crate) struct TurnLines {
+    pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
+    pub cut: u32,
+    bytes: usize,
+}
+
+impl TurnLines {
+    /// The call `call` (already [`kept_call`]) the turn made or moved, at
+    /// `at` in its words: a new one joins the end, one it holds is replaced
+    /// where it stands. Answers whether anything changed.
+    pub(crate) fn call(&mut self, at: usize, call: serde_json::Value) -> bool {
+        let id = call.get("toolCallId").cloned();
+        let lines = std::sync::Arc::make_mut(&mut self.lines);
+        if let Some(held) = lines.iter_mut().find(|line| {
+            matches!(line, DeskTurnLine::Tool { call: held, .. } if held.get("toolCallId") == id.as_ref())
+        }) {
+            let DeskTurnLine::Tool { call: held, .. } = held else {
+                unreachable!("found as a tool line");
+            };
+            // The time it was first seen stays, so its clock does not restart.
+            let mut call = call;
+            if let Some(meta) = held.get("_meta").cloned() {
+                call["_meta"] = meta;
+            }
+            if *held == call {
+                return false;
+            }
+            self.bytes = self.bytes - crate::model::desk_value_bytes(held) + crate::model::desk_value_bytes(&call);
+            *held = call;
+        } else {
+            self.push(DeskTurnLine::Tool { at, call });
+        }
+        self.trim();
+        true
+    }
+
+    /// A piece of a thought at `at`: it joins the thought just before it
+    /// when no words or call came between, else starts one.
+    pub(crate) fn thought(&mut self, at: usize, piece: &str) -> bool {
+        if piece.is_empty() {
+            return false;
+        }
+        let lines = std::sync::Arc::make_mut(&mut self.lines);
+        if let Some(DeskTurnLine::Thought { at: held, text }) = lines.last_mut()
+            && *held == at
+        {
+            if text.len() >= MAX_THOUGHT_BYTES {
+                return false;
+            }
+            let before = text.len();
+            *text = cut_text(&format!("{text}{piece}"), MAX_THOUGHT_BYTES);
+            self.bytes += text.len() - before;
+        } else {
+            self.push(DeskTurnLine::Thought {
+                at,
+                text: cut_text(piece, MAX_THOUGHT_BYTES),
+            });
+        }
+        self.trim();
+        true
+    }
+
+    /// Whether the turn made a call or showed a thought, not only came with
+    /// the conversation's items.
+    pub(crate) fn worked(&self) -> bool {
+        self.lines
+            .iter()
+            .any(|line| !matches!(line, DeskTurnLine::Item { .. }))
+    }
+
+    /// The conversation's item `id` came at `at`.
+    pub(crate) fn item(&mut self, at: usize, id: u64) {
+        self.push(DeskTurnLine::Item { at, id });
+        self.trim();
+    }
+
+    fn push(&mut self, line: DeskTurnLine) {
+        self.bytes += line.bytes();
+        std::sync::Arc::make_mut(&mut self.lines).push(line);
+    }
+
+    fn trim(&mut self) {
+        let lines = std::sync::Arc::make_mut(&mut self.lines);
+        let mut drop = 0;
+        while lines.len() - drop > MAX_TURN_LINES
+            || (self.bytes > MAX_TURN_LINE_BYTES && lines.len() - drop > 1)
+        {
+            self.bytes -= lines[drop].bytes();
+            drop += 1;
+        }
+        if drop > 0 {
+            lines.drain(..drop);
+            self.cut = self.cut.saturating_add(drop as u32);
+        }
+    }
+}
+
 /// The conversation as Desk keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
@@ -97,7 +369,7 @@ impl Conversation {
         self.trim();
     }
 
-    fn trim(&mut self) {
+    pub(crate) fn trim(&mut self) {
         let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
         let mut cut = 0;
         while self.items.len() - cut > MAX_ITEMS
@@ -109,6 +381,62 @@ impl Conversation {
         if cut > 0 {
             self.items.drain(..cut);
             self.dropped += cut as u64;
+        }
+        self.trim_lines();
+    }
+
+    /// Keeps the replies' lines within the turn's caps and the record's
+    /// ([`MAX_TURN_LINES`], [`MAX_RECORD_LINES`] and their bytes): past one,
+    /// the oldest reply's oldest lines go first, each counted in its
+    /// `lines_cut`, while every reply keeps its words.
+    fn trim_lines(&mut self) {
+        let mut count = 0;
+        let mut bytes = 0;
+        for item in &mut self.items {
+            if let DeskItem::Reply {
+                lines, lines_cut, ..
+            } = item
+            {
+                // A line past the one-line cap (a record from before it) is
+                // dropped wherever it stands.
+                let before = lines.len();
+                lines.retain(|line| line.bytes() <= MAX_LINE_BYTES);
+                *lines_cut = lines_cut.saturating_add((before - lines.len()) as u32);
+                let mut turn_bytes: usize = lines.iter().map(DeskTurnLine::bytes).sum();
+                let mut drop = 0;
+                while lines.len() - drop > MAX_TURN_LINES
+                    || (turn_bytes > MAX_TURN_LINE_BYTES && lines.len() - drop > 1)
+                {
+                    turn_bytes -= lines[drop].bytes();
+                    drop += 1;
+                }
+                if drop > 0 {
+                    lines.drain(..drop);
+                    *lines_cut = lines_cut.saturating_add(drop as u32);
+                }
+                count += lines.len();
+                bytes += turn_bytes;
+            }
+        }
+        for item in &mut self.items {
+            if count <= MAX_RECORD_LINES && bytes <= MAX_RECORD_LINE_BYTES {
+                return;
+            }
+            let DeskItem::Reply {
+                lines, lines_cut, ..
+            } = item
+            else {
+                continue;
+            };
+            let mut drop = 0;
+            while drop < lines.len() && (count > MAX_RECORD_LINES || bytes > MAX_RECORD_LINE_BYTES)
+            {
+                bytes -= lines[drop].bytes();
+                count -= 1;
+                drop += 1;
+            }
+            lines.drain(..drop);
+            *lines_cut = lines_cut.saturating_add(drop as u32);
         }
     }
 
@@ -202,6 +530,10 @@ pub(crate) struct Stored {
     /// older Hide reads past the key.
     #[serde(default)]
     pub queued: Vec<crate::model::DeskQueuedMessage>,
+    /// The waiting messages stopped with Desk's ■ (`멈춤`, PRD desk-queue
+    /// D-10): none goes until the operator sends one or resumes the line.
+    #[serde(default)]
+    pub queued_paused: bool,
     /// The sessions the conversation's chips name, by pane, the one named
     /// least recently first, so a chip whose pane is gone still reads its
     /// session's record and thread (feedback 2, frame K). An older Hide
@@ -225,6 +557,66 @@ pub(crate) struct Stored {
         deserialize_with = "views_leniently"
     )]
     pub views: crate::view_layout::Layout,
+    /// The sessions 한눈에 lists at Desk's right: the
+    /// ones Desk started and the ones the operator opened beside Desk, by
+    /// pane, the oldest first, at most [`MAX_GLANCE_SESSIONS`]. Each entry is
+    /// read on its own (`glance_leniently`), and an older Hide reads past the
+    /// key.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "glance_leniently"
+    )]
+    pub glance: Vec<GlanceSession>,
+}
+
+/// The sessions [`Stored::glance`] keeps; past it the oldest goes
+/// (engineering principle 15).
+pub(crate) const MAX_GLANCE_SESSIONS: usize = 32;
+
+/// A session 한눈에 lists: its pane, and when Desk started it or the operator
+/// last opened it beside Desk.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct GlanceSession {
+    pub pane_id: String,
+    pub at_ms: u64,
+}
+
+/// Reads each kept 한눈에 session on its own, as [`named_leniently`] does,
+/// then holds the list to its order, one entry a pane, and its cap.
+fn glance_leniently<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<GlanceSession>, D::Error> {
+    let entries = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries,
+        _ => {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk_store.glance_unreadable",
+            }));
+            return Ok(Vec::new());
+        }
+    };
+    let total = entries.len();
+    let mut glance: Vec<GlanceSession> = entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value::<GlanceSession>(entry).ok())
+        .filter(|entry| !entry.pane_id.is_empty() && entry.pane_id.len() <= 1024)
+        .collect();
+    if glance.len() < total {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk", "kind": "desk_store.glance_dropped",
+            "dropped": total - glance.len(),
+        }));
+    }
+    let mut settled = Vec::with_capacity(glance.len());
+    glance.sort_by_key(|entry| entry.at_ms);
+    for entry in glance {
+        settled.retain(|kept: &GlanceSession| kept.pane_id != entry.pane_id);
+        settled.push(entry);
+    }
+    let excess = settled.len().saturating_sub(MAX_GLANCE_SESSIONS);
+    settled.drain(..excess);
+    Ok(settled)
 }
 
 fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
@@ -380,6 +772,64 @@ impl Stored {
         self.named.drain(..excess);
         changed
     }
+
+    /// Keeps `pane` among 한눈에's sessions as of `at_ms`: one kept already
+    /// moves to a later `at_ms` and stays at an earlier one, the list stays
+    /// oldest first, and past [`MAX_GLANCE_SESSIONS`] the oldest goes, so a
+    /// session older than every one of a full list is not taken and the same
+    /// sessions asked again never churn the store. Whether it changed.
+    pub(crate) fn keep_glance(&mut self, pane: &str, at_ms: u64) -> bool {
+        if let Some(at) = self.glance.iter().position(|kept| kept.pane_id == pane) {
+            if self.glance[at].at_ms >= at_ms {
+                return false;
+            }
+            self.glance.remove(at);
+        } else if self.glance.len() >= MAX_GLANCE_SESSIONS
+            && self
+                .glance
+                .first()
+                .is_some_and(|oldest| oldest.at_ms >= at_ms)
+        {
+            return false;
+        }
+        let index = self.glance.partition_point(|kept| kept.at_ms <= at_ms);
+        self.glance.insert(
+            index,
+            GlanceSession {
+                pane_id: pane.to_owned(),
+                at_ms,
+            },
+        );
+        let excess = self.glance.len().saturating_sub(MAX_GLANCE_SESSIONS);
+        for dropped in self.glance.drain(..excess) {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk_store",
+                "kind": "desk_store.glance_oldest_dropped",
+                "pane": dropped.pane_id,
+            }));
+        }
+        true
+    }
+
+    /// With 한눈에's list full, the oldest kept session that `ended` says has
+    /// ended goes, so the next one kept never pushes out a session at work
+    /// while an ended one keeps its place (engineering principle 15).
+    /// Whether one went.
+    pub(crate) fn glance_room(&mut self, ended: impl Fn(&str) -> bool) -> bool {
+        if self.glance.len() < MAX_GLANCE_SESSIONS {
+            return false;
+        }
+        let Some(at) = self.glance.iter().position(|kept| ended(&kept.pane_id)) else {
+            return false;
+        };
+        let dropped = self.glance.remove(at);
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk_store",
+            "kind": "desk_store.glance_ended_dropped",
+            "pane": dropped.pane_id,
+        }));
+        true
+    }
 }
 
 /// Spawns the queue holds; one past it is refused `desk_queue_full`.
@@ -470,8 +920,16 @@ pub(crate) enum QueuedState {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct JobMark {
     pub intent: String,
-    /// Its tab was put in the reserved Desk group once; leaving it after that
-    /// is the operator's move (B37).
+    /// The pane `grouped`, `moved_out` and `glanced` are about. A start that
+    /// failed and was started again runs in a new pane, in a tab Desk has not
+    /// placed and a session 한눈에 does not list, so a new pane starts the
+    /// three over. Absent in a mark an older Hide saved, which is taken as
+    /// about the pane the job holds now. A device's pane id spells the device
+    /// (`DESK_MACHINE_FIELDS`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    /// Its pane's tab was put in the reserved Desk group once; leaving it
+    /// after that is the operator's move (B37).
     pub grouped: bool,
     pub moved_out: bool,
     pub closed: bool,
@@ -481,6 +939,10 @@ pub(crate) struct JobMark {
     pub watched: bool,
     /// The operator saw it since it ended.
     pub read: bool,
+    /// It was put among 한눈에's sessions once, when a refresh first found
+    /// its pane; one pushed out of that list after it is not put back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub glanced: bool,
     pub changed_at_ms: u64,
 }
 
@@ -575,115 +1037,6 @@ pub(crate) fn encode_for_test(stored: &Stored) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn decode_for_test(bytes: &[u8]) -> Result<Stored, String> {
     decode(bytes)
-}
-
-/// Each agent's last command list, by agent.
-pub(crate) type CommandLists =
-    std::collections::BTreeMap<AdapterId, Vec<hide_desk::commands::Command>>;
-
-const COMMANDS_SCHEMA_VERSION: u32 = 1;
-/// Every agent at `MAX_COMMANDS` of the longest commands is under 1 MiB;
-/// twice that leaves room for the framing.
-const COMMANDS_READ_CAP: u64 = 2 * 1024 * 1024;
-
-fn encode_commands(lists: &CommandLists) -> Result<Vec<u8>, String> {
-    let agents: serde_json::Map<String, serde_json::Value> = lists
-        .iter()
-        .map(|(adapter, list)| {
-            (
-                adapter.as_str().to_owned(),
-                hide_desk::commands::saved(list),
-            )
-        })
-        .collect();
-    serde_json::to_vec(
-        &serde_json::json!({"schema_version": COMMANDS_SCHEMA_VERSION, "agents": agents}),
-    )
-    .map_err(|error| format!("could not be encoded: {error}"))
-}
-
-/// The lists in `bytes`, read leniently: an agent this build does not know
-/// or a list that is no list is left out with a diagnostic, an entry that is
-/// no command is skipped, and the rest is kept.
-fn decode_commands(bytes: &[u8]) -> Result<CommandLists, String> {
-    let file: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
-    let version = file
-        .get("schema_version")
-        .and_then(serde_json::Value::as_u64);
-    if version != Some(u64::from(COMMANDS_SCHEMA_VERSION)) {
-        return Err(format!(
-            "has schema version {version:?}, expected {COMMANDS_SCHEMA_VERSION}"
-        ));
-    }
-    let mut lists = CommandLists::new();
-    for (name, entries) in file
-        .get("agents")
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        let (Some(adapter), true) = (AdapterId::parse(name), entries.is_array()) else {
-            crate::diagnostic!(serde_json::json!({
-                "component": "desk",
-                "kind": "desk_commands.agent_skipped",
-                "agent": name.chars().take(64).collect::<String>(),
-            }));
-            continue;
-        };
-        let read = hide_desk::commands::read_saved(adapter, entries);
-        if !read.commands.is_empty() {
-            lists.insert(adapter, read.commands);
-        }
-    }
-    Ok(lists)
-}
-
-/// Each agent's last command list (`hide_kit::layout::desk_commands`), so a
-/// restart lists them before a session opens; written off the lock.
-pub(crate) struct DeskCommandsStore {
-    path: PathBuf,
-    file: LatestFile<CommandLists>,
-}
-
-impl DeskCommandsStore {
-    pub(crate) fn new(path: PathBuf) -> Self {
-        Self {
-            file: LatestFile::new(
-                path.clone(),
-                "hide-desk-commands-save",
-                "desk",
-                "desk_commands",
-                encode_commands,
-            ),
-            path,
-        }
-    }
-
-    /// The lists the last run kept, read before the runtime lock is taken.
-    /// A missing file is none; a file that cannot be read is none too, and
-    /// the log says why.
-    pub(crate) fn restore(&self) -> CommandLists {
-        match read_capped(&self.path, COMMANDS_READ_CAP)
-            .and_then(|bytes| bytes.map(|bytes| decode_commands(&bytes)).transpose())
-        {
-            Ok(lists) => lists.unwrap_or_default(),
-            Err(message) => {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "desk",
-                    "kind": "desk_commands.restore_failed",
-                    "message": message,
-                }));
-                CommandLists::new()
-            }
-        }
-    }
-
-    /// Queues `lists` to replace the file; only the newest of a burst is
-    /// written.
-    pub(crate) fn save(&self, lists: CommandLists) {
-        self.file.save(lists);
-    }
 }
 
 /// Desk's file (`hide_kit::layout::desk_store`), written off the lock.
@@ -851,12 +1204,18 @@ mod tests {
 
     /// The fields of Desk's store that name a machine, which the node-id
     /// migration does not map yet (with-hide/hide issue 3044): a View's
-    /// checkout's machine, a named session's machine and a queued spawn's
-    /// machine. A new field that names a machine fails here, so it reaches
-    /// that issue's list instead of a renamed device unnoticed.
+    /// checkout's machine and the machine of the agent that opened it (Desk's
+    /// own agent's is the core's node), a 한눈에 session on a connected device
+    /// and the pane a job's mark is about (each pane id spells the device), a
+    /// named session's machine and a queued spawn's machine. A new field that names a machine fails here,
+    /// so it reaches that issue's list instead of a renamed device unnoticed.
     const DESK_MACHINE_FIELDS: &[&str] = &[
+        "/glance/*/pane_id",
+        "/marks/*/pane",
         "/named/*/session/device_id",
         "/queue/*/command/machine",
+        "/views/root/area/displays/*/opener/device_id",
+        "/views/root/area/displays/*/openers/*/device_id",
         "/views/root/area/displays/*/origin/device_id",
     ];
 
@@ -873,7 +1232,26 @@ mod tests {
             .views
             .new_display("/p/a.md", DisplayKind::File, None, false);
         file.origin = Some(origin.clone());
+        file.opened_by(
+            crate::view_feedback::Opener {
+                device_id: "d".into(),
+                terminal_id: crate::workspace_control::DESK_CALLER.into(),
+                session: None,
+                resume: None,
+                resume_path: None,
+                provider: "codex".into(),
+                name: "Desk".into(),
+                profile: None,
+            },
+            1,
+        );
         stored.views.append(&area, file).unwrap();
+        stored.keep_glance("remote:d:pane:p2", 1);
+        stored.marks.push(JobMark {
+            intent: "desk:2".into(),
+            pane: Some("remote:d:pane:p3".into()),
+            ..JobMark::default()
+        });
         let mut page = stored
             .views
             .new_browser_display("http://localhost:5173/", 1);
@@ -937,6 +1315,10 @@ mod tests {
                         walk(item, format!("{at}/*"), found);
                     }
                 }
+                // A connected device's pane id spells its machine.
+                serde_json::Value::String(text) if text.starts_with("remote:") => {
+                    found.insert(at);
+                }
                 _ => {}
             }
         }
@@ -950,6 +1332,49 @@ mod tests {
         );
     }
 
+    /// A job's mark naming its device's pane, as this build saves it, over
+    /// every folder a release wrote: the start's migrations leave it as it
+    /// was, a second start writes nothing, and Desk reads the same pane back.
+    /// No release writes `marks[].pane` yet, so this build's own code writes
+    /// it (docs/TESTING.md, Upgrading a released state folder).
+    #[test]
+    fn a_marks_device_pane_over_a_released_state_folder_is_the_same_at_the_next_start() {
+        use crate::node_migration::upgrade_tests::{fixtures, second_start, started};
+        let folders = fixtures();
+        assert!(!folders.is_empty(), "no released state folder was found");
+        let pane = "remote:de510000000000000000000000000002:pane:p1";
+        for folder in folders {
+            let tag = folder.file_name().unwrap().to_string_lossy().into_owned();
+            let state = started(&folder);
+            let path = hide_kit::layout::desk_store(state.path());
+            let mut stored = DeskStore::new(path.clone()).restore();
+            stored.marks.push(JobMark {
+                intent: "release-state-desk-job".into(),
+                pane: Some(pane.into()),
+                grouped: true,
+                glanced: true,
+                ..JobMark::default()
+            });
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+
+            assert_eq!(second_start(state.path()), Vec::<String>::new(), "{tag}");
+            let read = DeskStore::new(path).restore();
+            let mark = read
+                .marks
+                .iter()
+                .find(|mark| mark.intent == "release-state-desk-job")
+                .unwrap_or_else(|| panic!("{tag}: the mark is read"));
+            assert_eq!(mark.pane.as_deref(), Some(pane), "{tag}");
+            assert!(mark.grouped && mark.glanced, "{tag}");
+        }
+    }
+
     fn user(id: u64, text: &str) -> DeskItem {
         DeskItem::User {
             id,
@@ -958,41 +1383,6 @@ mod tests {
             mentions: Vec::<DeskMention>::new(),
             attachments: Vec::new(),
         }
-    }
-
-    /// A saved command file is read leniently: an agent this build does
-    /// not know, a list that is no list and an entry that is no command are
-    /// left out, the rest kept; a broken file is no lists at all.
-    #[test]
-    fn a_saved_command_file_keeps_what_it_can_read() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("commands.json");
-        let store = DeskCommandsStore::new(path.clone());
-        std::fs::write(&path, serde_json::to_vec(&serde_json::json!({
-            "schema_version": 1,
-            "agents": {
-                "claude": [{"name": "/compact", "description": "c", "input": {"hint": "[focus]"}}, 5, {"name": ""}],
-                "nobody": [{"name": "/x", "description": "x"}],
-                "pi": "not a list",
-            },
-        })).unwrap()).unwrap();
-        let lists = store.restore();
-        assert_eq!(
-            lists.keys().copied().collect::<Vec<_>>(),
-            [AdapterId::CLAUDE]
-        );
-        assert_eq!(
-            lists[&AdapterId::CLAUDE],
-            [hide_desk::commands::Command {
-                name: "/compact".into(),
-                description: "c".into(),
-                hint: Some("[focus]".into()),
-            }]
-        );
-        std::fs::write(&path, b"{ not json").unwrap();
-        assert!(store.restore().is_empty());
-        std::fs::write(&path, br#"{"schema_version": 9, "agents": {}}"#).unwrap();
-        assert!(store.restore().is_empty());
     }
 
     #[test]
@@ -1019,6 +1409,305 @@ mod tests {
         assert_eq!(conversation.items[0].id(), 3);
     }
 
+    fn call(id: usize) -> serde_json::Value {
+        kept_call(
+            &serde_json::json!({"toolCallId": format!("c{id}"), "title": "Bash", "kind": "execute",
+                "status": "completed", "rawInput": {"command": format!("hide agent show agent-{id}")}}),
+            1,
+        )
+    }
+
+    fn reply(id: u64, lines: Vec<DeskTurnLine>) -> DeskItem {
+        DeskItem::Reply {
+            id,
+            agent: AdapterId::CLAUDE,
+            text: "done".into(),
+            at_ms: 0,
+            state: DeskReplyState::Done,
+            thought_ms: None,
+            lines,
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            compaction: None,
+        }
+    }
+
+    fn call_ids(lines: &[DeskTurnLine]) -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| match line {
+                DeskTurnLine::Tool { call, .. } => call["toolCallId"].as_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// c2, engineering principle 15: one turn keeps its newest
+    /// `MAX_TURN_LINES` lines; past it the oldest go first and the turn
+    /// counts them, so its gray line can say some were dropped.
+    #[test]
+    fn a_turn_past_its_line_cap_drops_its_oldest_lines_and_counts_them() {
+        let mut turn = TurnLines::default();
+        for id in 0..MAX_TURN_LINES + 5 {
+            assert!(turn.call(id, call(id)));
+        }
+        assert_eq!(turn.lines.len(), MAX_TURN_LINES);
+        assert_eq!(turn.cut, 5);
+        assert_eq!(call_ids(&turn.lines)[0], "c5", "the oldest went first");
+        assert_eq!(
+            call_ids(&turn.lines).last().unwrap(),
+            &format!("c{}", MAX_TURN_LINES + 4)
+        );
+
+        // A call it still holds that moves is replaced where it stands and drops nothing.
+        let mut moved = call(50);
+        moved["status"] = "failed".into();
+        assert!(turn.call(999, moved));
+        assert_eq!((turn.lines.len(), turn.cut), (MAX_TURN_LINES, 5));
+        assert!(
+            matches!(&turn.lines[45], DeskTurnLine::Tool { at: 50, call } if call["status"] == "failed")
+        );
+
+        // Bytes cap too: a few large calls push the oldest out.
+        let mut heavy = TurnLines::default();
+        let big = |id: usize| {
+            kept_call(
+                &serde_json::json!({"toolCallId": format!("b{id}"), "title": "x".repeat(4000),
+                    "content": [{"type": "content", "content": {"type": "text", "text": "y".repeat(4000)}}],
+                    "rawInput": {"command": "z".repeat(4000)}}),
+                1,
+            )
+        };
+        for id in 0..60 {
+            heavy.call(id, big(id));
+        }
+        let bytes: usize = heavy.lines.iter().map(DeskTurnLine::bytes).sum();
+        assert!(bytes <= MAX_TURN_LINE_BYTES, "{bytes}");
+        assert_eq!(heavy.cut as usize + heavy.lines.len(), 60);
+        assert!(heavy.cut > 0);
+    }
+
+    /// c2: the whole record keeps at most `MAX_RECORD_LINES` lines; past it
+    /// the oldest reply's oldest lines go first, counted in its
+    /// `lines_cut`, and every reply keeps its words.
+    #[test]
+    fn the_record_past_its_line_cap_drops_the_oldest_turn_s_lines_first() {
+        let mut conversation = Conversation::default();
+        let turns = MAX_RECORD_LINES / MAX_TURN_LINES;
+        for turn in 0..=turns {
+            let lines = (0..MAX_TURN_LINES)
+                .map(|at| DeskTurnLine::Tool {
+                    at,
+                    call: call(turn * 1000 + at),
+                })
+                .collect();
+            conversation.push(reply(turn as u64, lines));
+        }
+        let kept: Vec<(usize, u32)> = conversation
+            .items
+            .iter()
+            .map(|item| match item {
+                DeskItem::Reply {
+                    lines,
+                    lines_cut,
+                    text,
+                    ..
+                } => {
+                    assert_eq!(text, "done", "the words stay");
+                    (lines.len(), *lines_cut)
+                }
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(kept.len(), turns + 1, "no reply goes");
+        assert_eq!(kept[0], (0, MAX_TURN_LINES as u32));
+        assert!(kept[1..].iter().all(|turn| *turn == (MAX_TURN_LINES, 0)));
+    }
+
+    /// A reply a build before turn lines kept (`steps` counts, no `lines`)
+    /// still reads, with no lines; and a reply with lines is read past by a
+    /// reader that knows only the fields that build had.
+    #[test]
+    fn a_reply_kept_before_turn_lines_reads_and_an_older_reader_reads_past_them() {
+        let mut stored = Stored::default();
+        stored.conversation.push(reply(
+            1,
+            vec![DeskTurnLine::Tool {
+                at: 0,
+                call: call(1),
+            }],
+        ));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        let item = &mut value["conversation"]["items"][0];
+        assert_eq!(item["lines"][0]["kind"], "tool");
+
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct OlderReply {
+            id: u64,
+            text: String,
+            #[serde(default)]
+            thought_ms: Option<u64>,
+        }
+        let older: OlderReply =
+            serde_json::from_value(item.clone()).expect("an older reader reads past the lines");
+        assert_eq!(older.text, "done");
+
+        let object = item.as_object_mut().unwrap();
+        object.remove("lines");
+        object.insert(
+            "steps".into(),
+            serde_json::json!({"sessions": 2, "files": 0, "letters": 1, "starts": 0, "other": 3}),
+        );
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the older store reads");
+        assert!(matches!(
+            &read.conversation.items[0],
+            DeskItem::Reply { text, lines, lines_cut: 0, .. } if text == "done" && lines.is_empty()
+        ));
+    }
+
+    /// A call keeps only what its line shows, each piece cut.
+    #[test]
+    fn a_kept_call_holds_what_its_line_shows_and_cuts_the_rest() {
+        let kept = kept_call(
+            &serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "title": "Read",
+            "kind": "read", "status": "completed",
+            "rawInput": {"file_path": "/p/a.md", "limit": 20, "huge": "x".repeat(10_000)},
+            "locations": [{"path": "/p/a.md"}, {"path": "/p/b.md"}],
+            "content": [
+                {"type": "content", "content": {"type": "text", "text": "y".repeat(5000)}},
+                {"type": "diff", "path": "/p/a.md", "oldText": "a", "newText": "b"},
+                {"type": "diff", "path": "/p/big.md", "newText": "z".repeat(MAX_CALL_DIFF_BYTES + 1)}
+            ]}),
+            42,
+        );
+        assert_eq!(kept["sessionUpdate"], "tool_call");
+        assert_eq!(
+            kept["rawInput"],
+            serde_json::json!({"file_path": "/p/a.md"})
+        );
+        assert_eq!(kept["locations"], serde_json::json!([{"path": "/p/a.md"}]));
+        let content = kept["content"].as_array().unwrap();
+        // What came out is not kept, and the large diff keeps only its place.
+        assert_eq!(content.len(), 1);
+        assert_eq!(content[0]["path"], "/p/a.md");
+        assert_eq!(kept["_meta"]["hide"]["at_ms"], 42);
+    }
+
+    #[test]
+    fn a_kept_call_stays_within_one_line_however_large_the_call_is() {
+        let long = "x".repeat(100_000);
+        let inputs: serde_json::Map<String, serde_json::Value> = CALL_INPUTS
+            .iter()
+            .map(|key| (key.to_string(), serde_json::json!(long)))
+            .collect();
+        let diffs: Vec<serde_json::Value> = (0..2000)
+            .map(|at| {
+                if at % 2 == 0 {
+                    serde_json::json!({"type": "diff", "path": "", "newText": ""})
+                } else {
+                    serde_json::json!({"type": "diff", "path": format!("/p/{at}"), "oldText": "a".repeat(2000), "newText": "b".repeat(2000)})
+                }
+            })
+            .collect();
+        let call = serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": long, "title": long,
+            "kind": long, "status": long, "rawInput": inputs, "locations": [{"path": long}], "content": diffs});
+        let line = DeskTurnLine::Tool {
+            at: 0,
+            call: kept_call(&call, 7),
+        };
+        assert!(line.bytes() <= MAX_LINE_BYTES, "{} bytes", line.bytes());
+        // So one turn of such calls keeps as many as its byte cap holds, and
+        // never one larger than the cap.
+        let mut turn = TurnLines::default();
+        for at in 0..20 {
+            let mut call = call.clone();
+            call["toolCallId"] = serde_json::json!(format!("t{at}"));
+            turn.call(0, kept_call(&call, 7));
+        }
+        assert!(turn.lines.iter().map(DeskTurnLine::bytes).sum::<usize>() <= MAX_TURN_LINE_BYTES);
+        assert!(turn.cut > 0);
+    }
+
+    /// A screen loaded before `lines` reads `steps[kind]` on every reply and
+    /// is not reloaded when the core is replaced (review round 1 of pull
+    /// request 3190, R4): the reply still carries the counts, as zeros.
+    #[test]
+    fn a_reply_still_carries_zero_step_counts_for_a_screen_from_before_its_lines() {
+        let mut conversation = Conversation::default();
+        conversation.push(DeskItem::Reply {
+            id: 1,
+            agent: AdapterId::CLAUDE,
+            text: "done".into(),
+            at_ms: 0,
+            state: DeskReplyState::Done,
+            thought_ms: Some(8_000),
+            lines: vec![DeskTurnLine::Thought {
+                at: 0,
+                text: "look".into(),
+            }],
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            compaction: None,
+        });
+        let sent = serde_json::to_value(&conversation.items[0]).unwrap();
+        assert_eq!(
+            sent["steps"],
+            serde_json::json!({"sessions": 0, "files": 0, "letters": 0, "starts": 0, "other": 0})
+        );
+        // Read back, it is the same reply.
+        let read: DeskItem = serde_json::from_value(sent).unwrap();
+        assert_eq!(read, conversation.items[0]);
+    }
+
+    #[test]
+    fn a_saved_line_past_the_one_line_cap_is_dropped_and_counted() {
+        let mut conversation = Conversation::default();
+        conversation.items.push(DeskItem::Reply {
+            id: 1,
+            agent: AdapterId::CLAUDE,
+            text: "done".into(),
+            at_ms: 0,
+            state: DeskReplyState::Done,
+            thought_ms: None,
+            lines: vec![
+                DeskTurnLine::Thought {
+                    at: 0,
+                    text: "x".repeat(MAX_LINE_BYTES + 1),
+                },
+                DeskTurnLine::Thought {
+                    at: 0,
+                    text: "kept".into(),
+                },
+            ],
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            compaction: None,
+        });
+        conversation.trim();
+        let DeskItem::Reply {
+            lines, lines_cut, ..
+        } = &conversation.items[0]
+        else {
+            panic!("a reply");
+        };
+        assert_eq!(
+            lines,
+            &vec![DeskTurnLine::Thought {
+                at: 0,
+                text: "kept".into()
+            }]
+        );
+        assert_eq!(*lines_cut, 1);
+    }
+
     #[test]
     fn a_switch_carries_the_newest_messages_within_its_cap() {
         let mut conversation = Conversation::default();
@@ -1031,7 +1720,9 @@ mod tests {
             at_ms: 0,
             state: DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
             compaction: None,
@@ -1263,6 +1954,7 @@ mod tests {
             lane: crate::model::DeskLane {
                 view_width: Some(720),
                 session_width: Some(480),
+                ..Default::default()
             },
             ..Stored::default()
         };
@@ -1282,6 +1974,90 @@ mod tests {
         file["panel_widths"] = serde_json::json!({"view_width": 0, "session_width": 99_999});
         let restored = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
         assert_eq!(restored.lane, crate::model::DeskLane::default());
+    }
+
+    /// 한눈에's tab and group folds are read field by field: a value a later
+    /// Hide wrote (a third tab, a fold that is no bool) is that field's
+    /// default, and the widths and the rest of the store read as they were.
+    #[test]
+    fn a_glance_field_this_build_cannot_read_is_its_default_and_the_rest_of_the_lane_stays() {
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        file["panel_widths"] = serde_json::json!({
+            "view_width": 720, "session_width": null, "glance_folded": true,
+            "glance_tab": "threads",
+            "glance_groups": {"turn": "yes", "working": true, "ended": false, "later": true},
+        });
+        let restored = decode(&serde_json::to_vec(&file).unwrap()).expect("the store reads");
+        assert_eq!(
+            restored.lane,
+            crate::model::DeskLane {
+                view_width: Some(720),
+                session_width: None,
+                glance_folded: true,
+                glance_tab: crate::model::GlanceTab::Sessions,
+                glance_groups: crate::model::GlanceFolds {
+                    turn: false,
+                    working: true,
+                    ended: false,
+                },
+            }
+        );
+        assert_eq!(
+            restored.conversation.items.len(),
+            1,
+            "the conversation stays"
+        );
+        file["panel_widths"]["glance_groups"] = serde_json::json!(["ended"]);
+        let restored = decode(&serde_json::to_vec(&file).unwrap()).expect("the store reads");
+        assert_eq!(
+            restored.lane.glance_groups,
+            crate::model::GlanceFolds::default()
+        );
+    }
+
+    /// An 끝남 fold that is missing or unreadable starts folded, as 끝남
+    /// does, never `bool`'s false, while the folds written as bools and the
+    /// rest of the lane and the store read as they were.
+    #[test]
+    fn a_missing_or_unreadable_ended_fold_starts_folded_and_the_written_folds_stay() {
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        for ended in [
+            None,
+            Some(serde_json::json!("later")),
+            Some(serde_json::Value::Null),
+        ] {
+            let mut groups = serde_json::json!({"turn": true, "working": true});
+            if let Some(ended) = ended.clone() {
+                groups["ended"] = ended;
+            }
+            file["panel_widths"] = serde_json::json!({
+                "view_width": 640, "session_width": null,
+                "glance_tab": "files", "glance_groups": groups,
+            });
+            let restored = decode(&serde_json::to_vec(&file).unwrap()).expect("the store reads");
+            assert_eq!(
+                restored.lane,
+                crate::model::DeskLane {
+                    view_width: Some(640),
+                    session_width: None,
+                    glance_folded: false,
+                    glance_tab: crate::model::GlanceTab::Files,
+                    glance_groups: crate::model::GlanceFolds {
+                        turn: true,
+                        working: true,
+                        ended: true,
+                    },
+                },
+                "ended {ended:?}"
+            );
+            assert_eq!(restored.conversation.items.len(), 1, "ended {ended:?}");
+        }
     }
 
     /// B29: a store Desk 1차 wrote, its lane pinned with sixteen kept tabs,
@@ -1500,9 +2276,120 @@ mod restart_tests {
         );
     }
 
+    /// A full list makes room by its oldest ended session, not by its
+    /// oldest one; with room left, or none ended, nothing goes.
+    #[test]
+    fn a_full_glance_lets_its_oldest_ended_session_go_first() {
+        let mut stored = Stored::default();
+        for at in 1..MAX_GLANCE_SESSIONS as u64 {
+            stored.keep_glance(&format!("p{at}"), at);
+        }
+        assert!(!stored.glance_room(|_| true), "room is left");
+        stored.keep_glance("p32", 32);
+        assert!(!stored.glance_room(|_| false), "none ended");
+        assert!(stored.glance_room(|pane| pane == "p7" || pane == "p20"));
+        assert_eq!(stored.glance.len(), MAX_GLANCE_SESSIONS - 1);
+        assert!(!stored.glance.iter().any(|kept| kept.pane_id == "p7"));
+        assert!(stored.glance.iter().any(|kept| kept.pane_id == "p20"));
+        assert_eq!(stored.glance[0].pane_id, "p1", "the oldest shown stays");
+    }
+
     /// A later Hide may keep a session with an agent or a field this build
     /// does not know: that entry goes alone, and the conversation, the
     /// queue and the settings a downgrade keeps are read (B29).
+    /// 한눈에's sessions: a session asked again moves to its newest time, the
+    /// list keeps the newest 32 in order, one older than a full list is not
+    /// taken, and the same sessions asked again change nothing to save.
+    #[test]
+    fn glance_keeps_the_newest_thirty_two_sessions_in_order_without_churn() {
+        let mut stored = Stored::default();
+        let panes = |stored: &Stored| -> Vec<String> {
+            stored
+                .glance
+                .iter()
+                .map(|kept| kept.pane_id.clone())
+                .collect()
+        };
+        for at in 1..=40u64 {
+            assert!(stored.keep_glance(&format!("p{at}"), at * 10));
+        }
+        assert_eq!(stored.glance.len(), MAX_GLANCE_SESSIONS);
+        assert_eq!(stored.glance[0].pane_id, "p9", "the oldest eight went");
+        assert_eq!(stored.glance.last().unwrap().pane_id, "p40");
+        let before = panes(&stored);
+        // A session older than every kept one, as Desk's oldest jobs are on
+        // each refresh, is not taken and drops nothing.
+        assert!(!stored.keep_glance("p1", 10));
+        assert_eq!(panes(&stored), before);
+        // Asked again at the same or an earlier time, nothing moves.
+        assert!(!stored.keep_glance("p20", 200));
+        assert!(!stored.keep_glance("p20", 5));
+        // Opened beside Desk again later, it is the newest.
+        assert!(stored.keep_glance("p20", 1_000));
+        assert_eq!(stored.glance.last().unwrap().pane_id, "p20");
+        assert_eq!(stored.glance.len(), MAX_GLANCE_SESSIONS);
+        // A session started between two kept ones stands between them.
+        assert!(stored.keep_glance("between", 155));
+        let at = panes(&stored);
+        let between = at.iter().position(|pane| pane == "between").unwrap();
+        assert_eq!(
+            (at[between - 1].as_str(), at[between + 1].as_str()),
+            ("p15", "p16")
+        );
+        assert_eq!(
+            decode(&encode(&stored).unwrap()).unwrap().glance,
+            stored.glance
+        );
+    }
+
+    /// A restart reads each 한눈에 entry on its own: one a later build wrote
+    /// in a shape this one cannot read goes alone, a pane twice is kept once
+    /// at its newest, and past the cap the oldest go; a list that does not
+    /// read at all leaves the rest of Desk's store as it was.
+    #[test]
+    fn glance_is_read_back_entry_by_entry_in_order_and_within_its_cap() {
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&encode(&Stored::default()).unwrap()).unwrap();
+        let mut entries: Vec<serde_json::Value> = (0..40u64)
+            .map(|at| serde_json::json!({"pane_id": format!("p{at}"), "at_ms": at}))
+            .collect();
+        entries.push(serde_json::json!({"pane_id": "p5", "at_ms": 100}));
+        entries.push(serde_json::json!({"pane": "later shape"}));
+        entries.push(serde_json::json!({"pane_id": "", "at_ms": 101}));
+        entries.reverse();
+        file["glance"] = serde_json::Value::Array(entries);
+        let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+        assert_eq!(read.glance.len(), MAX_GLANCE_SESSIONS);
+        assert_eq!(read.glance.last().unwrap().pane_id, "p5");
+        assert_eq!(read.glance[0].pane_id, "p9");
+        assert!(
+            read.glance
+                .windows(2)
+                .all(|pair| pair[0].at_ms <= pair[1].at_ms)
+        );
+        assert_eq!(
+            read.glance
+                .iter()
+                .filter(|kept| kept.pane_id == "p5")
+                .count(),
+            1
+        );
+
+        file["glance"] = "a shape a later Hide chose".into();
+        let mut kept = Stored::default();
+        kept.conversation.push(DeskItem::User {
+            id: 1,
+            text: "kept".into(),
+            at_ms: 0,
+            mentions: Vec::new(),
+            attachments: Vec::new(),
+        });
+        file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
+        let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
+        assert!(read.glance.is_empty());
+        assert_eq!(read.conversation.items.len(), 1);
+    }
+
     #[test]
     fn a_named_session_this_build_cannot_read_is_dropped_and_the_rest_of_desk_is_restored() {
         let mut stored = Stored::default();

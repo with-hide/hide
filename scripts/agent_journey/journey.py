@@ -1,7 +1,7 @@
 """One agent's journey on the candidate: spawn, reply, letter, sleep and wake, resume.
 
 Each step asks the product to act the way an operator or a parent agent does
-(`hide agent spawn`, `hide request send`, the daemon's Sleep, Wake and terminal
+(`hide agent spawn`, `hide letter send`, the daemon's Sleep, Wake and terminal
 input) and judges only what Hide then reports. A step that cannot run settles
 its cell with the reason; nothing here types into a screen it read, but the
 composer cell, which reads the pane's screen only to judge it.
@@ -14,13 +14,18 @@ import secrets
 import sqlite3
 import time
 
+from agent_live_check.process_table import snapshot
 from agent_live_check.processes import Cancelled, ProcessError
 from agent_live_check.protection import write_private
 from agent_live_check.system import git, same_path
 
 from . import (cells, composer, failure, fork, hook_records, kit, memory, provider_limit, scene, stop_observer, title,
                usage)
+from .controller import ControllerUnavailable
 from .requests import model_requests
+
+# The most a failed cell keeps of what the pane's hooks recorded (hook_records.pane_record).
+HOOK_RECORD_BYTES = 32 * 1024
 
 SPAWN_SECONDS = 150
 TURN_SECONDS = 180
@@ -249,6 +254,32 @@ class Journey:
         write_private(path, failure.scrub(text).encode())
         return path.name
 
+    def hook_record(self, name, pane=None):
+        """What the candidate's hooks kept of the pane the cell measured
+        (hook_records.pane_record), kept only for a failed cell under the
+        failed cells' budget (failure.py)."""
+        text = hook_records.pane_record(self.runtime, pane or self.pane,
+                                        min(HOOK_RECORD_BYTES, self.failure_logs.allowance()))
+        if text is None:
+            return None
+        path = self.run / f"{self.name}-{name}-hooks.json"
+        path.unlink(missing_ok=True)
+        write_private(path, text.encode())
+        self.failure_logs.spend(len(text.encode()))
+        return path.name
+
+    def kept(self, name, kind, keep):
+        """A failed cell's evidence file, or a note that it could not be
+        kept, naming the file and the error's code only: a failure to keep
+        one piece of evidence never takes the next one, or the cell's own
+        verdict and reason, with it. A cancel still ends the run."""
+        try:
+            return keep()
+        except Cancelled:
+            raise
+        except Exception as error:
+            return f"{self.name}-{name}-{kind} not kept: {hook_records.unread(error)}"
+
     def daemon_log(self, name):
         """What hided wrote while the running step ran, kept only for a
         failed cell, at its failure (failure.py)."""
@@ -275,8 +306,10 @@ class Journey:
             cells.settle_agent(self.table, self.id, refused)
             return False
         if status == cells.FAIL:
-            screen = self.capture(name, pane)
-            evidence = ", ".join(value for value in (evidence, screen, self.daemon_log(name)) if value) or None
+            kept = (self.kept(name, "pane.txt", lambda: self.capture(name, pane)),
+                    self.kept(name, "hooks.json", lambda: self.hook_record(name, pane)),
+                    self.kept(name, "hided.log", lambda: self.daemon_log(name)))
+            evidence = ", ".join(value for value in (evidence, *kept) if value) or None
         cells.settle(self.table, self.id, name, status, reason, evidence)
         return status == cells.PASS
 
@@ -397,7 +430,10 @@ class Journey:
 
     def step(self, name, *args):
         """Runs one step; a transport failure or a bound it reached fails the
-        step's open cell with that reason, and cancellation stops the run."""
+        step's open cell with that reason, and cancellation stops the run. A
+        cell the controller refused, because an earlier command's processes
+        were never confirmed ended, is not measured, naming that command: the
+        cell that ran it already failed, and this one never ran."""
         self.provider_mark = self.mark_provider()
         # The step's times, in the report whatever its cells read.
         times = {"step": name, "started_ms": failure.now_ms()}
@@ -411,7 +447,10 @@ class Journey:
         except ProcessError as error:
             for cell in self.STEP_CELLS.get(name, (name,)):
                 if self.table[self.id][cell]["status"] == cells.PENDING:
-                    self.settle(cell, (cells.FAIL, str(error)))
+                    if isinstance(error, ControllerUnavailable):
+                        cells.settle(self.table, self.id, cell, cells.NOT_MEASURED, str(error))
+                    else:
+                        self.settle(cell, (cells.FAIL, str(error)))
                     break
         finally:
             times["ended_ms"] = failure.now_ms()
@@ -487,7 +526,8 @@ class Journey:
         # The first start hands Hide's brief to the agent, which its own
         # record has to confirm: as the start's prompt argument where the
         # agent declares that, as long as a start carries, and typed
-        # otherwise; the untrusted start keeps the agent's prompt argument.
+        # otherwise; the untrusted start keeps the agent's prompt argument
+        # where Hide launches one and types it where Hide does.
         launched = self.own_rungs and self.launches()
         sent = long_brief(first) if launched else brief(first)
         args, answer, attempts = self.spawn("journey-" + self.name, self.repository, self.branch, worktree,
@@ -603,12 +643,12 @@ class Journey:
         value = token()
         since = self.daemon.mark(self.pane)
         log = self.log_mark()
-        sent = self.controller.hide(["request", "send", self.agent, "--intent", "journey-letter-" + self.name,
+        sent = self.controller.hide(["letter", "send", self.agent, "--intent", "journey-letter-" + self.name,
                                      "--kind", "report", "--body", LETTER_BODY + value])
         record = {"form": form, "token": value, "sent": sent, "shown": []}
         self.record["letter"] = record
         if sent.get("ok") is not True:
-            self.settle("letter", (cells.FAIL, "hide request send refused: " + ": ".join(filter(None, cells.refusal(sent)))),
+            self.settle("letter", (cells.FAIL, "hide letter send refused: " + ": ".join(filter(None, cells.refusal(sent)))),
                         self.evidence("letter", record))
             return
         letter = sent["result"]["id"]
@@ -686,9 +726,9 @@ class Journey:
                 raise Cancelled("run_cancelled")
 
     def send_now(self, intent, value, record):
-        """`hide request send --now` of a letter whose second line is `value`;
+        """`hide letter send --now` of a letter whose second line is `value`;
         the letter's id, or None with the cell's failure settled."""
-        sent = self.controller.hide(["request", "send", self.agent, "--intent", intent, "--kind", "report",
+        sent = self.controller.hide(["letter", "send", self.agent, "--intent", intent, "--kind", "report",
                                      "--now", "--body", LETTER_BODY + value])
         record["sent"] = sent
         if sent.get("ok") is not True:
@@ -731,7 +771,7 @@ class Journey:
         log = self.log_mark()
         letter = self.send_now("journey-letter-busy-" + self.id, value, record)
         if letter is None:
-            self.settle("letter_busy", (cells.FAIL, "hide request send refused: "
+            self.settle("letter_busy", (cells.FAIL, "hide letter send refused: "
                                         + ": ".join(filter(None, cells.refusal(record["sent"])))),
                         self.evidence("letter_busy", record))
             return
@@ -773,11 +813,11 @@ class Journey:
                     self.evidence("letter", record))
 
     def shown(self, letter, record, done, seconds):
-        """`hide request show` until `done(result)` or `seconds` pass; the last answer."""
+        """`hide letter show` until `done(result)` or `seconds` pass; the last answer."""
         end = time.monotonic() + seconds
         shown = {}
         while time.monotonic() < end:
-            answer = self.controller.hide(["request", "show", letter])
+            answer = self.controller.hide(["letter", "show", letter])
             shown = answer.get("result") or {}
             record["shown"].append({key: shown.get(key) for key in (
                 "state", "bell_line", "hook_confirmed", "bell_attempts", "bell_turn", "tool_handovers")})
@@ -1078,8 +1118,15 @@ class Journey:
             return
         value = token()
         worktree = self.runtime.probe / "worktrees-untrusted" / self.id
+        # The prompt reaches the agent as Hide's own first input does: the
+        # agent's prompt argument where its ladder starts with it, typed
+        # where Hide never launches one. OpenCode 2.4.2 started cold sends a
+        # `--prompt` before its configuration names the model, to its own
+        # hosted one (hand run 46094104848, Linux and macOS alike), the race
+        # its declaration types around.
+        typed = self.own_rungs and not self.launches()
         args, answer, attempts = self.spawn("journey-untrusted-" + self.id, repository, "journey-untrusted-" + self.id,
-                                            worktree, prompt(value))
+                                            worktree, prompt(value), brief=typed)
         record = {"argv": ["hide", *args], "answers": attempts}
         self.record["start_untrusted"] = record
         spawned = self.spawn_verdict(answer)
@@ -1141,20 +1188,26 @@ class Journey:
             shell = self.runtime.shell_pid(pane)
         except (ProcessError, KeyError, TypeError, ValueError) as error:
             return {"error": str(error)[:200]}
+        parents = {}
         if os.name == "nt":
             argv = ["powershell.exe", "-NoProfile", "-Command",
                     "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f "
                     "$_.ProcessId, $_.ParentProcessId, $_.Name }"]
+            code, out, err = self.runtime.owner.run(argv, env={**self.runtime.env}, check=False, seconds=15)
+            if code:
+                return {"shell_pid": shell, "error": (err.strip() or f"exit {code}")[:200]}
+            for line in out.splitlines():
+                fields = line.split(None, 2)
+                if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+                    parents[int(fields[0])] = (int(fields[1]), os.path.basename(fields[2].strip()))
         else:
-            argv = ["ps", "-A", "-o", "pid=,ppid=,comm="]
-        code, out, err = self.runtime.owner.run(argv, env={**self.runtime.env}, check=False, seconds=15)
-        if code:
-            return {"shell_pid": shell, "error": (err.strip() or f"exit {code}")[:200]}
-        parents = {}
-        for line in out.splitlines():
-            fields = line.split(None, 2)
-            if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
-                parents[int(fields[0])] = (int(fields[1]), os.path.basename(fields[2].strip()))
+            # The process table the guardians read, not ps: ps is set-user-ID
+            # on macOS, so no guardian can own it as its command.
+            try:
+                table = snapshot()
+            except RuntimeError as error:
+                return {"shell_pid": shell, "error": str(error)[:200]}
+            parents = {pid: (process.parent, process.name) for pid, process in table.items()}
         below, queue = [], [shell]
         while queue and len(below) < 64:
             parent = queue.pop(0)

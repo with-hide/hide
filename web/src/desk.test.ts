@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, namedText, outputKindOf, threadPhase, type ThreadTurn, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, threadTurns, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { glanceSessions, agentPickable, approvalButtons, askPlace, askingCount, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
 import type { AgentRow, DeskRecord } from "./snapshot";
+import { conversationTurns } from "./components/conversation/rows";
 
-const job = (id: string, state: DeskJob["state"], extra: Partial<DeskJob> = {}): DeskJob => ({
+/** A card by its place, or by what its agent does while it is open. */
+type Shown = DeskJob["state"] | NonNullable<DeskJob["activity"]>;
+const ACTIVITIES: readonly string[] = ["working", "asking", "done", "sleeping"];
+const placed = (shown: Shown): Pick<DeskJob, "state" | "activity"> => (ACTIVITIES.includes(shown) ? { state: "open", activity: shown as DeskJob["activity"] } : { state: shown as DeskJob["state"], activity: null });
+const job = (id: string, shown: Shown, extra: Partial<DeskJob> = {}): DeskJob => ({
   id, agent_id: null, pane_id: `pane-${id}`, title: id, agent_kind: "claude", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "w" },
-  state, queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
+  ...placed(shown), queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
   reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
   ...extra,
 });
@@ -52,9 +57,9 @@ describe("a thread's lines (B25, B26)", () => {
     const peer = { name: "worker", mark: "going" as const, agent_kind: "codex" };
     const lines = threadLines(
       [{ sessionUpdate: "tool_call", toolCallId: "h", title: "Bash", kind: "execute", rawInput: { command: "hide request send worker --intent retry" } }, { sessionUpdate: "tool_call_update", toolCallId: "h", status: "completed" }],
-      { h: { kind: "letter", direction: "sent", peer, body: "다시 올려줘" } },
+      { h: { kind: "letter", peer, body: "다시 올려줘", letterKind: null, target: "letter:worker" } },
     );
-    expect(lines).toEqual([{ kind: "hide", id: "h", part: { kind: "letter", direction: "sent", peer, body: "다시 올려줘" }, command: "hide request send worker --intent retry" }]);
+    expect(lines).toEqual([{ kind: "hide", id: "h", at: "u0", part: { kind: "letter", peer, body: "다시 올려줘", letterKind: null, target: "letter:worker" }, command: "hide request send worker --intent retry" }]);
   });
 
   it("starts a new line where one speaker's message ends and the next begins", () => {
@@ -80,17 +85,6 @@ describe("what the working line says (feedback 1 c3)", () => {
     expect(deskPhase(null, "찾아보겠습니다.")).toBe("answering");
     expect(deskPhase(undefined, null)).toBe("thinking");
   });
-
-  it("says a session's newest line: its words, its call's kind, a Hide part, or thinking", () => {
-    const turn = (work: ThreadTurn["work"], answer: ThreadTurn["answer"] = []): ThreadTurn => ({ key: "t", user: null, work, answer, parts: [], files: 0, commands: 0 });
-    const tool = (toolKind: "read" | "edit" | "execute" | "think") => ({ kind: "tool" as const, id: toolKind, title: toolKind, toolKind, status: "in_progress" as const, input: null, output: null, diffs: [], images: [], startedAtMs: null });
-    expect(threadPhase(undefined)).toBe("thinking");
-    expect(threadPhase(turn([tool("read")]))).toBe("files");
-    expect(threadPhase(turn([tool("edit")]))).toBe("editing");
-    expect(threadPhase(turn([tool("execute")]))).toBe("other");
-    expect(threadPhase(turn([tool("think")]))).toBe("thinking");
-    expect(threadPhase(turn([tool("read")], [{ kind: "agent", id: "a", message: null, text: "다 읽었어요", atMs: null }]))).toBe("answering");
-  });
 });
 
 describe("a Desk message's mentions (B18)", () => {
@@ -99,30 +93,6 @@ describe("a Desk message's mentions (B18)", () => {
     const session = { kind: "session" as const, id: "agent-7", name: "mention 버튼 정리" };
     const parts = mentionParts("@project(~/work/my app my app) 정리하고 @session(agent-7 mention 버튼 정리)에 알려줘 @me", [project, session], markedMention);
     expect(parts).toEqual([project, " 정리하고 ", session, "에 알려줘 @me"]);
-  });
-});
-
-describe("a thread's turns (B25, B26)", () => {
-  it("starts a turn at each message, folds the work before the answer into counts, and keeps the parts that lead somewhere", () => {
-    const peer = { name: "worker", mark: "going" as const, agent_kind: "codex" };
-    const lines = threadLines(
-      [
-        text("user_message_chunk", "고쳐줘"),
-        text("agent_message_chunk", "볼게요"),
-        { sessionUpdate: "tool_call", toolCallId: "e", title: "a.ts", kind: "edit", status: "completed" },
-        { sessionUpdate: "tool_call", toolCallId: "x", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "pnpm test" } },
-        { sessionUpdate: "tool_call", toolCallId: "p", title: "Bash", kind: "execute", rawInput: { command: "hide task set" } },
-        { sessionUpdate: "tool_call", toolCallId: "l", title: "Bash", kind: "execute", rawInput: { command: "hide request send worker" } },
-        text("agent_message_chunk", "고쳤어요"),
-        text("user_message_chunk", "고마워"),
-      ],
-      { p: { kind: "plan", plan: {} as never }, l: { kind: "letter", direction: "sent", peer, body: "봐줘" } },
-    );
-    const turns = threadTurns(lines);
-    expect(turns.map((turn) => turn.user?.text)).toEqual(["고쳐줘", "고마워"]);
-    expect(turns[0]).toMatchObject({ files: 1, commands: 1, answer: [{ text: "고쳤어요" }], parts: [{ id: "l" }] });
-    expect(turns[0]!.work.map((line) => line.id)).toEqual([lines[1]!.id, "e", "x", "p", "l"]);
-    expect(turns[1]).toMatchObject({ work: [], answer: [], parts: [] });
   });
 });
 
@@ -155,7 +125,7 @@ describe("where a question Hide found was asked (Doop N3 가)", () => {
     text("user_message_chunk", "응"),
     answer("끝났어요.", 3_000),
   ]);
-  const turns = threadTurns(lines);
+  const turns = conversationTurns(lines);
   const read = { olderLeft: false, settled: true };
 
   it("is the newest answer by the time it was found that holds the question's sentence, and where in it", () => {
@@ -173,7 +143,7 @@ describe("where a question Hide found was asked (Doop N3 가)", () => {
     // A reader that wrote the message a little differently: the message is there, so the question goes to it.
     const place = askPlace(turns, { at_unix_ms: 2_500, quote: "본인 확인을 직접 해 주실 수 있나요?" }, read);
     expect(place.state === "found" ? [place.line.text, place.line.text.slice(place.sentence!.from, place.sentence!.to)] : place.state).toEqual(["본인 확인은 직접 해 줄 수 있어?", "본인 확인은 직접 해 줄 수 있어?"]);
-    const padded = threadTurns(threadLines([text("user_message_chunk", "해줘"), answer("\n다크도 찍을까요\n", 1_000)]));
+    const padded = conversationTurns(threadLines([text("user_message_chunk", "해줘"), answer("\n다크도 찍을까요\n", 1_000)]));
     const whole = askPlace(padded, { at_unix_ms: 1_500, quote: "다크도 찍을까요?" }, read);
     expect(whole.state === "found" ? whole.line.text.slice(whole.sentence!.from, whole.sentence!.to) : whole.state).toBe("다크도 찍을까요");
     // No answer written by the time it was found: gone, whatever its sentence.
@@ -193,7 +163,7 @@ describe("where a question Hide found was asked (Doop N3 가)", () => {
 
   it("is not known while pages before remain or the record is being read, and gone once every page is read without it", () => {
     expect(askPlace(turns, { at_unix_ms: 500 }, read).state).toBe("gone");
-    expect(askPlace(threadTurns(threadLines([text("user_message_chunk", "해줘"), answer("할까요?", null)])), { at_unix_ms: 9_000 }, read).state).toBe("gone");
+    expect(askPlace(conversationTurns(threadLines([text("user_message_chunk", "해줘"), answer("할까요?", null)])), { at_unix_ms: 9_000 }, read).state).toBe("gone");
     expect(askPlace(turns, { at_unix_ms: 500 }, { olderLeft: true, settled: true }).state).toBe("unknown");
     expect(askPlace(turns, { at_unix_ms: 500 }, { olderLeft: false, settled: false }).state).toBe("unknown");
   });
@@ -264,7 +234,7 @@ describe("a chip's session (D-86, B50)", () => {
     };
     const facts = sessionFacts(rows, cards, { name: "m349", mark: "done", agent_kind: "claude", pane_id: "w1:gone" }, { records: [record], moved: [] });
     expect([facts?.listed, facts?.name, facts?.mark, facts?.agent_kind, facts?.since, facts?.record]).toEqual([false, "1.3.0 후보 빌드 만들기", null, "claude", 900, record]);
-    expect(facts?.card).toMatchObject({ title: "1.3.0 후보 빌드 만들기", state: "done", now: "서명까지 확인했어요", pull_requests: [{ number: 2930, state: "merged" }], project: { label: "herdr-ide" }, location: { label: "release-1.3.0-rc9" } });
+    expect(facts?.card).toMatchObject({ title: "1.3.0 후보 빌드 만들기", state: "closed", activity: "done", now: "서명까지 확인했어요", pull_requests: [{ number: 2930, state: "merged" }], project: { label: "herdr-ide" }, location: { label: "release-1.3.0-rc9" } });
     // Another pane's record is not this one's.
     expect(sessionFacts(rows, cards, { name: "m350", mark: null, agent_kind: null, pane_id: "w1:other" }, { records: [record], moved: [] })?.record).toBeNull();
   });
@@ -288,15 +258,6 @@ describe("a chip's session (D-86, B50)", () => {
   });
 });
 
-describe("namedText", () => {
-  it("says each held mention by its name, as the operator reads the message", () => {
-    const fixer = { kind: "session" as const, id: "w1:p3", name: "fixer" };
-    const repo = { kind: "project" as const, id: "/Users/me/repo", name: "repo name" };
-    const text = `${markedMention(fixer)} 결과를 ${markedMention(repo)}에 정리해 줘, ${markedMention(fixer)}`;
-    expect(namedText(text, [fixer, repo])).toBe("@fixer 결과를 @repo name에 정리해 줘, @fixer");
-  });
-});
-
 describe("holdsFoot", () => {
   it("keeps the foot when the browser nudges the view down while the content grows below it", () => {
     // Scroll anchoring moved 3065 to 3066 as a reply grew by 314 px; the resize that pins the foot comes after.
@@ -316,9 +277,21 @@ describe("holdsFoot", () => {
 
 // The audit's 사소 3: one set of ended job states for Desk's room and its job card.
 describe("an ended job", () => {
-  it("is every state no pane comes for, and its card is dimmed unless it failed", () => {
+  it("is every state no pane comes for, and its card is dimmed unless it failed or its agent still works or asks", () => {
     expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "failed", "moved_out"]);
     const states = ["queued", "starting", "working", "asking", "done", "sleeping", "failed", "cancelled", "closed", "moved_out", "archived"] as const;
-    expect(states.filter(jobDimmed)).toEqual(["cancelled", "closed", "moved_out", "archived"]);
+    expect(states.filter((state) => jobDimmed(job(state, state)))).toEqual(["cancelled", "closed", "moved_out", "archived"]);
+    // Moved out of Desk's group, a session goes on: dimmed only once its agent rests.
+    const moved = (activity: DeskJob["activity"]) => jobDimmed(job("m", "moved_out", { activity }));
+    expect([moved("working"), moved("asking"), moved("done"), moved(null)]).toEqual([false, false, true, true]);
+  });
+});
+
+describe("glanceSessions", () => {
+  // 한눈에: 내 차례 first, then at work, then ended, each newest first as the core lists them; a pane with no card is left out.
+  it("orders 한눈에's sessions by whose turn it is, keeping the core's newest-first order inside each group", () => {
+    const cards = [job("a", "done", { pane_id: "p1" }), job("b", "working", { pane_id: "p2" }), job("c", "asking", { pane_id: "p3" }), job("d", "starting", { pane_id: "p4" }), job("e", "sleeping", { pane_id: "p5" })];
+    const order = glanceSessions(["p5", "p4", "p3", "gone", "p2", "p1"], cards).map((card) => card.pane_id);
+    expect(order).toEqual(["p3", "p4", "p2", "p5", "p1"]);
   });
 });

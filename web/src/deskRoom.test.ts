@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, DESK_ROOM_CLOSED, deskShown, followFrom, followMoved, hideDesk, namesView, newSessionBeside, openSession, outputNamed, panelPlace, roomWidths, showDesk, toggleExpanded, toggleExplorer, type DeskRoomWindow, type NewSessionFollow } from "./deskRoom";
-import type { DeskItem, DeskJob, DeskOutput } from "./snapshot";
+import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, followFrom, followMoved, hideDesk, leaveRoom, namesView, newSessionBeside, openSession, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, type DeskRoomWindow, type NewSessionFollow } from "./deskRoom";
+import type { DeskItem, DeskJob, DeskMoved, DeskOutput } from "./snapshot";
 
 // Expected answers are PRD desk-2-ui D-05, D-15, B16-B26 and PRD
 // desk-own-desk D-02, D-03, D-05, D-14, D-16, B6, B9, B13, B16, B18,
@@ -21,22 +21,43 @@ describe("Desk's room", () => {
     expect(openSession(room, "p2")).toEqual({ ...room, session: "p2", explorer: false });
   });
 
-  it("asks for the input box once per 답하기", () => {
-    const once = openSession(DESK_ROOM_CLOSED, "p1", { answer: true });
-    expect(openSession(once, "p1", { answer: true }).answer).toBe(2);
-    expect(openSession(once, "p1").answer).toBe(1);
+  // Mission-109's walk on main: a 답하기 on a card whose session was not open gave no keyboard (regression of pull request 3076).
+  it("names the session a 답하기 was pressed for until that session's box takes it, and lets it go on any other open", () => {
+    const pressed = openSession(DESK_ROOM_CLOSED, "p1", { answer: true });
+    expect(pressed).toMatchObject({ session: "p1", answer: "p1" });
+    expect(takeAnswer(pressed, "p2")).toBe(pressed);
+    expect(takeAnswer(pressed, "p1").answer).toBeNull();
+    // Pressed again while open, it asks again.
+    expect(openSession(takeAnswer(pressed, "p1"), "p1", { answer: true }).answer).toBe("p1");
+    // Another session opened, the same one opened for another reason, or the session closed: nothing is left to take.
+    expect(openSession(pressed, "p2").answer).toBeNull();
+    expect(openSession(pressed, "p1").answer).toBeNull();
+    expect(closeSession(pressed).answer).toBeNull();
+    expect(leaveRoom(pressed).answer).toBeNull();
+    // Its pane gone and the session resumed in another: the press ends, and the resumed pane takes nothing (review F1).
+    expect(followMoved(pressed, [{ pane_id: "p1", live_pane_id: "p9" } satisfies DeskMoved])).toMatchObject({ session: "p9", answer: null });
+    // Another pane moving leaves the press where it is.
+    expect(followMoved(pressed, [{ pane_id: "p2", live_pane_id: "p9" } satisfies DeskMoved]).answer).toBe("p1");
   });
 
   it("hides the desk alone on ✕, Escape or the dim, and keeps it with the session panel's ✕ (B13, B18)", () => {
     const room = toggleExpanded(showDesk(openSession(DESK_ROOM_CLOSED, "p1")));
     expect(hideDesk(room)).toEqual({ ...room, desk: false, expanded: false });
-    expect(closeSession(room)).toEqual({ ...room, session: null, closed: "p1" });
+    expect(closeSession(room)).toEqual({ ...room, session: null });
     expect(hideDesk(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
   });
 
-  it("keeps the session just closed when ✕ is pressed with none open", () => {
+  it("leaves the room as it is when ✕ is pressed with no session open", () => {
     const closed = closeSession(openSession(DESK_ROOM_CLOSED, "p1"));
     expect(closeSession(closed)).toBe(closed);
+  });
+
+  // Operator request 2026-11-27 (mission-109): ⌃⇥ away from Desk and back finds the session still beside Desk.
+  it("keeps the session beside Desk when the room is left, folding only the desk, its ⤢ and its Explorer", () => {
+    const room = toggleExplorer(toggleExpanded(showDesk(openSession(DESK_ROOM_CLOSED, "p1", { answer: true }))), 2);
+    expect(leaveRoom(room)).toEqual({ ...DESK_ROOM_CLOSED, session: "p1" });
+    const bare = openSession(DESK_ROOM_CLOSED, "p1");
+    expect(leaveRoom(bare)).toBe(bare);
   });
 
   it("draws the desk only while it shows and holds a tab or the Explorer's column, so its last tab closing closes it (B6)", () => {
@@ -162,9 +183,9 @@ describe("the output a session's own line names (B27)", () => {
 // mission brief: a session a Desk turn starts opens beside Desk when the
 // right side is empty, only the turn's first, and a handed letter opens nothing.
 describe("a session a Desk turn starts (frame J)", () => {
-  const card = (id: string, pane: string | null, state: DeskJob["state"] = "working"): DeskJob => ({
+  const card = (id: string, pane: string | null, state: DeskJob["state"] = "open"): DeskJob => ({
     id, agent_id: null, pane_id: pane, title: id, agent_kind: "codex", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "w" },
-    state, queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
+    state, activity: state === "open" ? "working" : null, queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
     reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [],
   });
   const user = (id: number): DeskItem => ({ kind: "user", id, text: "fix it", at_ms: 0, mentions: [] });
@@ -239,14 +260,34 @@ describe("a session a Desk turn starts (frame J)", () => {
 
 // The review's S1: once a gone session runs again in another pane, the room itself is that pane, so every action of the panel reaches it.
 describe("the room after a gone session runs again", () => {
-  it("moves the open session and the one ⌘E reopens to the live pane, and keeps the desk", () => {
+  it("moves the open session to the live pane, and keeps the desk", () => {
     const moved = [{ pane_id: "w1:p9", live_pane_id: "w1:p20" }];
-    const room: DeskRoomWindow = { ...DESK_ROOM_CLOSED, session: "w1:p9", desk: true, explorer: true, answer: 2 };
-    expect(followMoved(room, moved)).toEqual({ ...room, session: "w1:p20" });
-    expect(followMoved({ ...DESK_ROOM_CLOSED, closed: "w1:p9" }, moved).closed).toBe("w1:p20");
+    const room: DeskRoomWindow = { ...DESK_ROOM_CLOSED, session: "w1:p9", desk: true, explorer: true, answer: "w1:p9" };
+    expect(followMoved(room, moved)).toEqual({ ...room, session: "w1:p20", answer: null });
     // Another pane, or no pair, leaves the very same room.
-    const other: DeskRoomWindow = { ...DESK_ROOM_CLOSED, session: "w1:p3", desk: true, closed: "w1:p4" };
+    const other: DeskRoomWindow = { ...DESK_ROOM_CLOSED, session: "w1:p3", desk: true };
     expect(followMoved(other, moved)).toBe(other);
     expect(followMoved(room, [])).toBe(room);
+  });
+});
+
+describe("rightSide", () => {
+  it("is the session beside Desk, else 한눈에 unless folded, else nothing", () => {
+    expect(rightSide(openSession(DESK_ROOM_CLOSED, "p1"), true)).toBe("session");
+    expect(rightSide(DESK_ROOM_CLOSED, false)).toBe("glance");
+    expect(rightSide(closeSession(openSession(DESK_ROOM_CLOSED, "p1")), false)).toBe("glance");
+    expect(rightSide(DESK_ROOM_CLOSED, true)).toBeNull();
+  });
+});
+
+describe("deskOpener", () => {
+  it("counts the desk's tabs while it is folded and holds some, and stands nowhere while it shows or is empty", () => {
+    const beside = openSession(DESK_ROOM_CLOSED, "p1");
+    expect(deskOpener(DESK_ROOM_CLOSED, 3)).toBe(3);
+    expect(deskOpener(beside, 1)).toBe(1);
+    expect(deskOpener(showDesk(beside), 2)).toBeNull();
+    expect(deskOpener(DESK_ROOM_CLOSED, 0)).toBeNull();
+    // A desk shown only for the Explorer's column holds no tab: nothing to open.
+    expect(deskOpener(toggleExplorer(beside, 0), 0)).toBeNull();
   });
 });

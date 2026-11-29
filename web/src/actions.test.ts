@@ -9,6 +9,7 @@ import { overviewDeviceOf } from "./overviewTasks";
 import { frontTool } from "./toolCells";
 import { workspaceKey } from "./viewLayout";
 import type { DispatchFn } from "./ws";
+import { SHOW_ANSWER_MS } from "./remoteView";
 import { FindBar } from "./Overlays";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { Checkout, SnapshotRest } from "./snapshot";
@@ -137,6 +138,88 @@ describe("which pages the keyboard follows", () => {
     actions.openBrowser("https://b.test/", workspace, undefined, "page-1");
     expect(requestIds()).toEqual([undefined, undefined]);
     expect(useUiStore.getState().viewFocusRequest).toBeNull();
+  });
+});
+
+// In another computer's screen a ⌘-click or Open in default browser on that
+// computer's loopback, LAN or local name would reach nothing: the showing
+// window's default browser opens only public addresses. Such a link opens
+// as a page in the Workspace in front, which reaches it through that
+// computer (docs/BROWSER_DISPLAYS.md, A page in another computer's screen).
+describe("a link of another computer's screen", () => {
+  it("opens that computer's local address as a page in front, and a public one in the default browser", () => {
+    const saved = useShellStore.getState();
+    const savedUi = useUiStore.getState();
+    const opened = vi.fn();
+    vi.stubGlobal("hideRemote", { bridge: 1, socket: {}, clipboardWrite: async () => true, onMenuCommand: () => {}, onVisible: () => {} });
+    vi.spyOn(window, "open").mockImplementation((...args) => { opened(...args); return null; });
+    try {
+      useShellStore.setState({ rest: { workspace_view: { device_id: "mini", path: "/web", layout: null } } as never });
+      useUiStore.setState({ screen: { kind: "workspace" } as never });
+      const sent: Parameters<DispatchFn>[0][] = [];
+      const actions = createActions((event) => { sent.push(event); return true; });
+      for (const url of ["http://localhost:5173/", "http://192.168.0.4:8080/", "http://printer.local/"]) actions.openLink(url, true);
+      expect(sent.filter((event) => event.kind === "browser_open").map((event) => (event.payload as { url: string; workspace: unknown }).url)).toEqual(["http://localhost:5173/", "http://192.168.0.4:8080/", "http://printer.local/"]);
+      expect(opened).not.toHaveBeenCalled();
+      actions.openLink("https://github.com/with-hide/hide", true);
+      expect(opened).toHaveBeenCalledExactlyOnceWith("https://github.com/with-hide/hide", "_blank", "noopener,noreferrer");
+    } finally {
+      useShellStore.setState(saved, true);
+      useUiStore.setState(savedUi, true);
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+// A ⌘-click (Ctrl off macOS) on an SSH device's `localhost` in its pane opens
+// a page in the Workspace in front, whose loopback page reaches the device
+// through its link, never this machine's default browser, which would read
+// `localhost` as this machine's. The device's LAN and local names have no
+// way through the device yet (#3086), so they keep the default browser, as
+// a public link of the device's pane and a link of this machine's own pane
+// do.
+describe("a link of an SSH device's pane", () => {
+  it("opens the device's loopback as a page in front, and its LAN, a public or this machine's link in the default browser", () => {
+    const saved = useShellStore.getState();
+    const savedUi = useUiStore.getState();
+    const opened = vi.fn();
+    vi.spyOn(window, "open").mockImplementation((...args) => { opened(...args); return null; });
+    try {
+      const device = { session: { agents: [], workspaces: [{ checkouts: [{ tabs: [{ panes: [{ id: "w2:p1", device_id: "devbox" }] }] }] }] } };
+      useShellStore.setState({ rest: { workspace_view: { device_id: "devbox", path: "/srv/web", layout: null }, status: { remote: [device] } } as never });
+      useUiStore.setState({ screen: { kind: "workspace" } as never });
+      const sent: Parameters<DispatchFn>[0][] = [];
+      const actions = createActions((event) => { sent.push(event); return true; });
+      for (const url of ["http://localhost:5173/", "http://127.0.0.1:8080/x", "http://[::1]:3000/"]) actions.openLink(url, true, "w2:p1");
+      const pages = sent.filter((event) => event.kind === "browser_open").map((event) => event.payload as { url: string; workspace: { device_id: string }; opener_pane?: string });
+      expect(pages.map((page) => [page.url, page.workspace.device_id, page.opener_pane])).toEqual([
+        ["http://localhost:5173/", "devbox", "w2:p1"],
+        ["http://127.0.0.1:8080/x", "devbox", "w2:p1"],
+        ["http://[::1]:3000/", "devbox", "w2:p1"],
+      ]);
+      expect(opened).not.toHaveBeenCalled();
+      for (const url of ["http://192.168.0.4:8080/", "http://printer.local/", "https://github.com/with-hide/hide"]) actions.openLink(url, true, "w2:p1");
+      actions.openLink("http://localhost:5173/", true, "w1:p1");
+      expect(opened.mock.calls.map(([url]) => url)).toEqual(["http://192.168.0.4:8080/", "http://printer.local/", "https://github.com/with-hide/hide", "http://localhost:5173/"]);
+      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(3);
+
+      // In Desk's room a page of its desk opened from here would load this
+      // machine's loopback, and on another screen there is no Workspace to
+      // show one: the link opens nothing, never this machine's default
+      // browser.
+      useShellStore.setState({ rest: { workspace_view: { device_id: "devbox", path: "/srv/web", layout: null }, desk_view: { device_id: "mac", path: "hide:desk", layout: null }, status: { remote: [device] } } as never });
+      for (const screen of ["desk", "missions"]) {
+        useUiStore.setState({ screen: { kind: screen } as never });
+        for (const external of [true, false]) actions.openLink("http://localhost:5173/", external, "w2:p1");
+      }
+      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(3);
+      expect(opened).toHaveBeenCalledTimes(4);
+    } finally {
+      useShellStore.setState(saved, true);
+      useUiStore.setState(savedUi, true);
+      vi.restoreAllMocks();
+    }
   });
 });
 
@@ -385,7 +468,23 @@ describe("input after a confirmed View close", () => {
     } finally { stopKeyboard(); noteDrawnViews(null); window.hideHost = previousHost; remove(); }
   });
 
-  it("leaves Desk's menu command and room shut while Desk is off, and tells the host when it turns on (D-76)", async () => {
+  it("toggles the pane owning the composer while the last core focus still names another pane", async () => {
+    const { remove, actions } = await setup();
+    useUiStore.setState({ screen: { kind: "workspace" } });
+    useShellStore.setState({ focusedPaneId: "w1:p2", agents: [
+      { pane_id: "w1:p1", thread_capability: "ready", thread_identity: "one" },
+      { pane_id: "w1:p2", thread_capability: "ready", thread_identity: "two" },
+    ] as never });
+    noteKeyboardOwner({ kind: "pane", workspace: workspace.path, paneId: "w1:p1" });
+    try {
+      actions.deskTerminal();
+      expect(useUiStore.getState().paneConversation).toEqual({ paneId: "w1:p1", session: "one" });
+      actions.deskTerminal();
+      expect(useUiStore.getState().paneConversation).toBeNull();
+    } finally { noteKeyboardOwner({ kind: "none" }); remove(); }
+  });
+
+  it("toggles a ready pane with Desk off or on, without returning it to Desk", async () => {
     const { remove, actions } = await setup();
     const { installKeyboard } = await import("./keyboard");
     let command: (id: string) => void = () => {};
@@ -394,19 +493,27 @@ describe("input after a confirmed View close", () => {
     Object.assign(window, { hideHost: { kind: "electron", platform: "darwin", onCommand: (listener: typeof command) => { command = listener; return () => {}; }, reportBindings: vi.fn(), reportLanguage: vi.fn(), reportDesk } });
     const desk = (enabled: boolean) => ({ settings: { enabled, default_agent: null, location: "desk", cap: 8 } }) as never;
     useUiStore.setState({ screen: { kind: "workspace" } });
-    // The pane in front is a Desk thread, so ⌘J would open Desk were it on.
-    useShellStore.setState({ desk: desk(false), deskJobs: { jobs: [{ id: "job-1", pane_id: "w1:p1" }], workers: [] } as never, focusedPaneId: "w1:p1" });
+    // Even a pane opened from Desk uses the general in-place conversation command.
+    useShellStore.setState({ agents: [{ pane_id: "w1:p1", thread_capability: "ready", thread_identity: "session-one" }] as never, desk: desk(false), deskJobs: { jobs: [{ id: "job-1", pane_id: "w1:p1" }], workers: [] } as never, focusedPaneId: "w1:p1" });
     const stopKeyboard = installKeyboard(actions);
     try {
       expect(reportDesk).toHaveBeenLastCalledWith(false);
       command("desk_terminal");
+      expect(useUiStore.getState().paneConversation).toEqual({ paneId: "w1:p1", session: "session-one" });
       actions.openDesk();
       expect(useUiStore.getState().screen).toEqual({ kind: "workspace" });
 
       useShellStore.setState({ desk: desk(true) });
       expect(reportDesk).toHaveBeenLastCalledWith(true);
       command("desk_terminal");
-      expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+      expect(useUiStore.getState().paneConversation).toBeNull();
+      expect(useUiStore.getState().screen).toEqual({ kind: "workspace" });
+      useShellStore.setState({ agents: [{ pane_id: "w1:p1", thread_capability: "pending" }] as never });
+      command("desk_terminal");
+      expect(useUiStore.getState().paneConversation).toBeNull();
+      useShellStore.setState({ agents: [] });
+      command("desk_terminal");
+      expect(useUiStore.getState().paneConversation).toBeNull();
     } finally { stopKeyboard(); window.hideHost = previousHost; remove(); }
   });
 
@@ -579,5 +686,279 @@ describe("a pane command pressed without pointing at a pane", () => {
 
   it.each<KeyboardOwner>([{ kind: "none" }, { kind: "pane", workspace: "c", paneId: "elsewhere" }])("acts on the core's focused pane with the keyboard on no pane of the tab on screen ($kind)", (owner) => {
     expect(pressed(owner)).toEqual([["toggle_zoom", "left"], ["create_pane", "/fixture/left"]]);
+  });
+});
+
+// The mirror of remote-look on this machine (docs/status-model.md, Hide owns the read axis): a look chosen here counts
+// only while a window of this machine shows its own screen, so the window tells which one it shows. The action that
+// changes it tells it after its own events, on the same socket, so the core never reads a look the action passes through.
+describe("which machine's screen this window shows", () => {
+  const mini = "mini-machine";
+  const live = (remoteScreen: string | null) => {
+    useShellStore.setState({
+      connection: "live",
+      rest: {
+        navigator: {
+          focused_device_id: "core",
+          devices: [{ id: "core", kind: "local" }, { id: "ssh-box", kind: "remote" }],
+          workspaces: [],
+          tools: [],
+          peers: [{ key: "k".repeat(64), device_id: mini, name: "mini", opens: "open" }],
+        },
+        status: { remote: [] },
+      } as never,
+    });
+    useUiStore.setState({ screen: { kind: "main" }, remoteScreen } as never);
+  };
+  const told = (sent: Parameters<DispatchFn>[0][]) => sent.map((event) => event.kind === "window_screen" ? `screen:${(event.payload as { screen: string }).screen}` : event.kind);
+  afterEach(() => {
+    window.hideHost = undefined;
+    useUiStore.setState({ remoteScreen: null });
+  });
+
+  it("brings the device a tile chose forward before it says this machine's screen shows again", () => {
+    live(mini);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.noteWindowScreen();
+    actions.focusDevice("ssh-box");
+    expect(told(sent)).toEqual(["screen:computer", "focus_device", "screen:own"]);
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+
+    // The device already in front sends no focus, and the screen is told once.
+    sent.length = 0;
+    actions.showScreen(mini);
+    actions.focusDevice("core");
+    actions.focusDevice("core");
+    expect(told(sent)).toEqual(["screen:computer", "screen:own"]);
+  });
+
+  it("says another computer's screen when its tile or its work shows it, and this machine's again from a tool's tile", () => {
+    live(null);
+    const go = vi.fn();
+    window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: () => () => {} } } as never;
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.noteWindowScreen();
+    actions.selectComputer(mini);
+    expect(useUiStore.getState().remoteScreen).toBe(mini);
+    actions.focusTool("tool-connection");
+    expect(actions.openComputerWork(mini, { op: "show", pane: "p" })).toBe("handed");
+    expect(go).toHaveBeenCalledOnce();
+    expect(told(sent)).toEqual(["screen:own", "screen:computer", "screen:own", "screen:computer"]);
+  });
+
+  it("tells after the action's own events, however the action ends", () => {
+    live(mini);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.noteWindowScreen();
+    expect(() => actions.showScreen(null, () => {
+      actions.openAgent("w1:p1");
+      throw new Error("the open failed");
+    })).toThrow("the open failed");
+    expect(told(sent)).toEqual(["screen:computer", "focus_pane", "screen:own"]);
+  });
+
+  it("opens this machine's agent on this machine's own screen when it is asked for from another computer's", () => {
+    live(mini);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.noteWindowScreen();
+    actions.openAgent("w1:p1");
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+    actions.openAgent("w1:p1");
+    expect(told(sent)).toEqual(["screen:computer", "focus_pane", "screen:own", "focus_pane"]);
+  });
+
+  it("tells a new connection first, then only what changes, and nothing while none is live", () => {
+    live(mini);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    // Before the connection's first report a change is the report's to tell.
+    actions.focusDevice("core");
+    expect(told(sent)).toEqual([]);
+    actions.showScreen(mini);
+    actions.noteWindowScreen();
+    actions.showScreen(mini);
+    useShellStore.setState({ connection: "connecting" } as never);
+    actions.noteWindowScreen();
+    useShellStore.setState({ connection: "live" } as never);
+    actions.showScreen(mini);
+    actions.noteWindowScreen();
+    expect(told(sent)).toEqual(["screen:computer", "screen:computer"]);
+  });
+});
+
+// PRD device-connect-iroh D-55: this computer's work that runs on a paired machine opens in that
+// machine's tile, on the guest pane its screen reads and types into; where that screen cannot be
+// drawn or does not answer, it opens in this computer's tile as before.
+describe("this computer's work that runs on a paired machine", () => {
+  const mini = "mini-machine";
+  const KEY = "k".repeat(64);
+  const PANE = `remote:${mini}:pane:w1:p3`;
+  const live = (peer: Record<string, unknown> = {}) => {
+    useShellStore.setState({
+      connection: "live",
+      rest: {
+        navigator: {
+          focused_device_id: "core",
+          devices: [{ id: "core", kind: "local" }, { id: mini, kind: "remote", peer_key: KEY }],
+          workspaces: [],
+          tools: [],
+          peers: [{ key: KEY, device_id: mini, name: "mini", opens: "active", connected: true, ...peer }],
+        },
+        status: { remote: [{ target_id: mini, state: "connected", session: { agents: [{ pane_id: PANE, device_id: mini, device_pane_id: "w1:p3" }], workspaces: [], pane_layouts: [] } }] },
+      } as never,
+    });
+    useUiStore.setState({ screen: { kind: "main" }, remoteScreen: null } as never);
+  };
+  const desktop = (over: Record<string, unknown> = {}) => {
+    const go = vi.fn();
+    let answer: ((result: { request: string; outcome: string; device: string }) => void) | null = null;
+    window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: (listener: typeof answer) => ((answer = listener), () => (answer = null)), showAnswers: true, ...over } } as never;
+    return { go, answer: (outcome: string) => answer?.({ request: (go.mock.lastCall![0] as { work: { request: string } }).work.request, outcome, device: mini }) };
+  };
+  const opens = (sent: Parameters<DispatchFn>[0][]) => sent.filter((event) => event.kind !== "window_screen").map((event) => event.kind);
+  afterEach(() => {
+    window.hideHost = undefined;
+    useUiStore.setState({ remoteScreen: null });
+    vi.useRealTimers();
+  });
+
+  it("opens in that machine's tile on its guest pane, and nothing opens here", () => {
+    live();
+    const { go } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    expect(go).toHaveBeenCalledWith({ device: mini, key: KEY, work: { op: "show", pane: "guest:core:pane:w1:p3", request: expect.any(String) } });
+    expect(useUiStore.getState().remoteScreen).toBe(mini);
+    expect(opens(sent)).toEqual([]);
+  });
+
+  it("opens here once that machine's screen says it lists no such pane", () => {
+    live();
+    const { answer } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    answer("shown");
+    expect(useUiStore.getState().remoteScreen).toBe(mini);
+    expect(opens(sent)).toEqual([]);
+
+    actions.openAgent(PANE);
+    answer("not_listed");
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+    expect(opens(sent)).not.toEqual([]);
+  });
+
+  it("opens here when a screen of an older build there answers nothing in time", () => {
+    vi.useFakeTimers();
+    live();
+    desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    vi.advanceTimersByTime(SHOW_ANSWER_MS);
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+    expect(opens(sent)).not.toEqual([]);
+  });
+
+  it("leaves the operator where they went when the answer comes after they left that tile", () => {
+    live();
+    const { answer } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    actions.showScreen("other-machine");
+    answer("not_listed");
+    expect(useUiStore.getState().remoteScreen).toBe("other-machine");
+    expect(opens(sent)).toEqual([]);
+  });
+
+  it("follows no earlier show once that machine's tile is asked for something else", () => {
+    vi.useFakeTimers();
+    live();
+    const { go } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    actions.openComputerAgent(mini, "w2:p1");
+    vi.advanceTimersByTime(SHOW_ANSWER_MS);
+    expect(go).toHaveBeenCalledTimes(2);
+    expect(useUiStore.getState().remoteScreen).toBe(mini);
+    expect(opens(sent)).toEqual([]);
+  });
+
+  it.each(["paused", "confirming"])("opens here at once while that machine's screen cannot show (%s)", (opens_) => {
+    live({ opens: opens_ });
+    const { go } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    expect(go).not.toHaveBeenCalled();
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+    expect(opens(sent)).not.toEqual([]);
+  });
+
+  it("opens here at once while that machine is not connected", () => {
+    live({ connected: false });
+    const { go } = desktop();
+    const actions = createActions(() => true);
+    actions.openAgent(PANE);
+    expect(go).not.toHaveBeenCalled();
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+  });
+
+  // The page there says which pane it shows; this window tells its core its own pane shown there, so the core reads it as looked at.
+  it("tells the core this computer's pane that machine's screen shows, and no pane once it shows another", () => {
+    live();
+    desktop();
+    useShellStore.setState({ rest: { ...useShellStore.getState().rest, navigator: { ...useShellStore.getState().rest!.navigator, devices: [{ id: "core", kind: "local" }, { id: mini, kind: "remote", peer_key: KEY }] } } as never });
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.noteWindowScreen();
+    actions.openAgent(PANE);
+    actions.noteRemoteShowing(mini, { device: "core", pane: "w1:p3" });
+    actions.noteRemoteShowing(mini, { device: "core", pane: "w1:p3" });
+    actions.noteRemoteShowing(mini, null);
+    const screens = sent.filter((event) => event.kind === "window_screen").map((event) => event.payload);
+    expect(screens).toEqual([{ screen: "own" }, { screen: "computer" }, { screen: "computer", shown_there: PANE }, { screen: "computer" }]);
+  });
+
+  it("opens it in that machine's tile from a child chip or a Return, as every open of it does", () => {
+    live();
+    const { go } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.followRelation("w1:p1", PANE, "worker");
+    expect(go).toHaveBeenCalledWith(expect.objectContaining({ device: mini, work: expect.objectContaining({ pane: "guest:core:pane:w1:p3" }) }));
+    expect(useUiStore.getState().remoteScreen).toBe(mini);
+    expect(opens(sent)).toEqual([]);
+  });
+
+  it.each([
+    ["a browser tab", null],
+    ["an older desktop app", { showAnswers: undefined }],
+  ])("opens in this computer's tile from %s", (_where, over) => {
+    live();
+    const handed = over === null ? null : desktop(over);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE);
+    expect(handed?.go ?? null).toSatisfy((go: ReturnType<typeof vi.fn> | null) => go === null || go.mock.calls.length === 0);
+    expect(useUiStore.getState().remoteScreen).toBeNull();
+    expect(opens(sent)).not.toEqual([]);
+  });
+
+  it("opens its Views in this computer's tile, from the pane head's eye", () => {
+    live();
+    const { go } = desktop();
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    actions.openAgent(PANE, { view_id: "v1" } as never);
+    expect(go).not.toHaveBeenCalled();
+    expect(opens(sent)).not.toEqual([]);
   });
 });

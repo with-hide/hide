@@ -9,10 +9,10 @@ import { createActions } from "../actions";
 import { ThreadPanel } from "../components/desk/thread-panel";
 import { SessionHead } from "../components/desk/desk-session";
 import { TooltipProvider } from "../components/ui/tooltip";
-import type { DeskJob, DeskMention } from "../desk";
+import type { DeskJob } from "../desk";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
-import type { AgentRow, SessionThreadSection, SnapshotRest, ThreadPage } from "../snapshot";
+import type { AgentRow, AgentSleep, SessionThreadSection, SnapshotRest, ThreadPage } from "../snapshot";
 import { useShellStore } from "../store";
 import { storyJobs } from "./deskSceneData";
 import { missionFixture } from "./MissionScene";
@@ -20,10 +20,23 @@ import { planFixture } from "./PlanScene";
 
 export const DESK_THREAD_SCENES = [
   { state: "live", label: "Thread from the store: Hide's parts, a letter each way, a running command (B25, B26, D-75)" },
+  { state: "rows", label: "Thread from the store: the agent's words always, the tools between them as gray lines with a failure, a letter each way by kind, a reply, and a question with its answer (mockup v3 sections 2, 4, 5)" },
   { state: "asking", label: "Thread from the store: code blocks, and the questions Hide found above the box (Doop B4, N)" },
   { state: "failed", label: "Thread from the store: a record it cannot read (B27)" },
   { state: "held", label: "Thread from the store: its pane runs another session (B29)" },
+  { state: "queued", label: "Thread from the store: words sent while the agent works wait over the box, ■ in send's place (PRD desk-queue B1, B10)" },
+  { state: "paused", label: "Thread from the store: the waiting line paused, a line Hide could not confirm (PRD desk-queue B14, B23)" },
+  { state: "sleeping", label: "Thread from the store: asleep, dimmed with the sleep card in its middle and no box (operator decision 2026-11-28, A-1)" },
+  { state: "waking", label: "Thread from the store: waking, how old the resumed conversation is" },
+  { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
 ] as const;
+
+/** What the agent row says of its sleep in each sleeping scene. */
+const SLEEPS: Partial<Record<SceneState, AgentSleep>> = {
+  sleeping: { state: "sleeping", since_unix_ms: Date.now() - 5 * 60 * 60_000, progress: "e2e 기다리는 방식 바꾸는 중" },
+  waking: { state: "waking", since_unix_ms: Date.now() - 5 * 60 * 60_000 },
+  "wake-failed": { state: "failed", since_unix_ms: Date.now() - 5 * 60 * 60_000, reason: "agent_wake.not_resumed" },
+};
 
 type SceneState = (typeof DESK_THREAD_SCENES)[number]["state"];
 
@@ -38,26 +51,40 @@ const ASKS = [
 /** The answer the questions were asked in: code in a line, a one-line block and a block of several lines, one too long for the column (Doop N 1 가). */
 const ASKED_IN = "라이트 캡처를 찍었어요. 세션은 `hide agent ps`로 볼 수 있어요.\n\n```\nopen https://play.google.com/console\n```\n\n```bash\npnpm --dir web install\npnpm --dir web build\nhide agent list --json | jq -r '.value.items[] | select(.runtime == \"running\") | .name + \" \" + .project'\n```\n\n다크 모드도 찍을까요?";
 
-const row = (pane_id: string, identity_label: string, mark: AgentRow["mark"], agent_kind: string) => ({ pane_id, identity_label, mark, agent_kind }) as AgentRow;
+const row = (pane_id: string, identity_label: string, mark: AgentRow["mark"], agent_kind: string) => ({ pane_id, identity_label, mark, agent_kind, state: { working: mark === "going", asking: mark === "turn" } }) as AgentRow;
 const said = (text: string) => ({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 const asked = (text: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
 const shell = (toolCallId: string, command: string, status: "completed" | "in_progress", extra: Record<string, unknown> = {}) => ({ sessionUpdate: "tool_call", toolCallId, kind: "execute", title: command, status, rawInput: { command }, ...extra });
+const edit = (toolCallId: string, path: string, oldText: string, newText: string, status: "completed" | "in_progress") => ({ sessionUpdate: "tool_call", toolCallId, kind: "edit", title: `Edit ${path}`, status, content: [{ type: "diff", path, oldText, newText }] });
 
-/** The Conductor's live page: Hide's parts, a letter each way and a command still running. */
+/**
+ * The Conductor's live page: a finished turn that looked at its mission four
+ * times among Hide's other parts (one chip), a letter each way, and a turn
+ * still at work whose newest call is an edit.
+ */
 function conductorPage(now: number, mission: string): ThreadPage {
   return {
-    updates: [
+    record: "r1", start: 0, updates: [
       asked("Desk 1차를 미션으로 돌려줘"),
       said("계획을 올리고 @1a-desk-room에 첫 층을 맡길게요."),
       shell("p1", "hide task set --file plan.json", "completed"),
       shell("s1", "hide agent spawn --parent here --name 1b-thread", "completed"),
-      shell("l1", "hide request send agent-1a --intent desk:review --body '리뷰 지적 2개 반영해서 다시 올려줘'", "completed"),
+      shell("l1", "hide letter send agent-1a --intent desk:review --body '리뷰 지적 2개 반영해서 다시 올려줘'", "completed"),
       shell("v1", "hide file open shots/thread-dark.png", "completed"),
       shell("m1", `hide mission show --mission ${mission}`, "completed"),
+      shell("m2", `hide mission node add --mission ${mission} --key lane`, "completed"),
       shell("p2", "hide task node ui --status done", "completed"),
+      shell("m3", `hide mission show --mission ${mission}`, "completed"),
+      shell("m4", `hide mission record --mission ${mission} ui c1 --pass`, "completed"),
+      said("1b에 스레드를 맡겼고 미션에 lane 노드를 더했어요."),
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "반영했어요. CI 기다리는 중\n실패하면 다시 알릴게요." }, _meta: { hide: { origin: "letter", from: "1a-desk-room" } } },
-      said("CI가 끝나면 lane 노드를 띄울게요. 지금 캡처를 다시 찍어요."),
-      shell("r1", "node scripts/capture-gallery.mjs --theme dark", "in_progress", { _meta: { hide: { at_ms: now - 12_000 } } }),
+      said("CI가 끝나면 lane 노드를 띄울게요. 먼저 칩을 고쳐요."),
+      shell("r0", "rg -n \"mission\" web/src/threadView.ts", "completed"),
+      { sessionUpdate: "tool_call", toolCallId: "rd", kind: "read", title: "Read web/src/components/desk/thread-view.tsx", status: "completed" },
+      shell("m5", `hide mission show --mission ${mission}`, "completed"),
+      edit("e1", "web/src/desk.ts", "  const work = open.body.slice(0, lastWork + 1);", "  const written = open.body.slice(0, lastWork + 1);\n  const work = onePerTarget(written);", "completed"),
+      shell("r1", "node scripts/capture-gallery.mjs --theme dark\n  --scene desk-thread", "completed", { _meta: { hide: { at_ms: now - 12_000 } } }),
+      edit("e2", "web/src/components/desk/thread-view.tsx", "a\nb\nc", "a2\nb2\nc2", "in_progress"),
     ],
     parts: {
       p1: { kind: "plan" },
@@ -65,7 +92,11 @@ function conductorPage(now: number, mission: string): ThreadPage {
       l1: { kind: "letter", to: "agent-1a", body: "리뷰 지적 2개 반영해서 다시 올려줘" },
       v1: { kind: "view", view: "file", target: "shots/thread-dark.png" },
       m1: { kind: "mission", mission },
+      m2: { kind: "mission", mission },
       p2: { kind: "plan" },
+      m3: { kind: "mission", mission },
+      m4: { kind: "mission", mission },
+      m5: { kind: "mission", mission },
     },
     sessions: {
       "agent-1a": { pane_id: "w1:1a", machine: "mac" },
@@ -75,8 +106,41 @@ function conductorPage(now: number, mission: string): ThreadPage {
   };
 }
 
+/**
+ * A finished session read from its record: words between runs of tools, one run with a failed command and an edit,
+ * a request sent and its reply received as bands, the session's own reply to a letter it was sent, and the agent's
+ * question with the operator's answer under it. A delivered letter is its body alone, as the reader sends it with the
+ * envelope's header taken off; the reply's addressee is the one its answer named, as the core hands it in `to`.
+ */
+function rowsPage(): ThreadPage {
+  const letter = (text: string, from: string, kind: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { origin: "letter", from, kind } } });
+  return {
+    record: "r1", start: 0, updates: [
+      asked("파리크라상 교육 자료를 어떻게 구성할지 계획을 세워 줘."),
+      said("근거는 다 모았어요. 계획 문서를 쓸게요."),
+      { sessionUpdate: "tool_call", toolCallId: "rd", kind: "read", title: "Read presentation/AGENTS.md", status: "completed" },
+      shell("g1", "grep -E \"^#{1,3} \" 09-05-modakbul-intermediate/slides.md", "completed"),
+      { ...shell("a1", "aside repl --account u2 \"await page.goto(...)\"", "completed"), status: "failed" },
+      edit("e1", "parikrasang-plan.md", "", "# 파리크라상 교육 계획\n\n1. 입문반", "completed"),
+      said("구성안 초안을 썼어요. 리뷰를 맡길게요."),
+      shell("l1", "hide letter send agent-1a --kind request --intent plan:review --body '실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.'", "completed"),
+      letter("1) 이후로 지우기 코드가 든 테스트는 HOME=$(mktemp -d)로만 돌렸어요.\n2) 실행 부분 맨 앞에도 같은 확인을 넣었어요.", "1a-desk-room", "reply"),
+      said("작업자의 기록을 받았고, 제가 코드를 직접 확인했어요."),
+      shell("r1", "hide letter reply letter-41 --intent plan:thanks --body '확인했어요. 고마워요.'", "completed"),
+      { sessionUpdate: "tool_call", toolCallId: "q1", kind: "other", title: "AskUserQuestion", status: "completed", _meta: { hide: { question: [{ text: "계획 문서를 어디에 둘까요?", choices: ["presentation/", "프로젝트 맨 위"] }] } } },
+      { sessionUpdate: "tool_call_update", toolCallId: "q1", status: "completed", _meta: { hide: { answers: ["presentation/"] } } },
+      said("presentation/ 에 두었어요."),
+    ],
+    parts: {
+      l1: { kind: "letter", to: "agent-1a", body: "실행 부분 맨 앞에서도 전용 계정 확인을 해 주세요.", letter_kind: "request" },
+      r1: { kind: "letter", to: "agent-1a", body: "확인했어요. 고마워요.", letter_kind: "reply", reply_to: "letter-41" },
+    },
+    sessions: { "agent-1a": { pane_id: "w1:1a", machine: "mac" }, "1a-desk-room": { pane_id: "w1:1a", machine: "mac" } },
+  };
+}
+
 function thread(pane: string, page: ThreadPage | null, extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
-  return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, choice: {}, ...extra };
+  return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, ...extra };
 }
 
 export function DeskThreadScene({ params }: { params: URLSearchParams }) {
@@ -92,16 +156,31 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   // The job counts the plan the store holds for its pane, so the head's plan chip and the plan part agree.
   const job: DeskJob = useMemo(() => {
     const base = state === "asking" ? jobs.gallery! : jobs.conductor!;
-    return { ...base, plan: { done: plan.progress.done, total: plan.progress.total } };
+    // A sleeping session's card reads asleep: no turn of it is running.
+    return { ...base, ...(state in SLEEPS ? { activity: "sleeping" as const, mark: "asleep" as const } : {}), plan: { done: plan.progress.done, total: plan.progress.total } };
   }, [jobs, plan, state]);
 
   useLayoutEffect(() => {
-    const rows = [row("w1:1a", "1a Desk 방", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), row(job.pane_id!, job.title, job.mark ?? "going", job.agent_kind)];
+    const sleep = SLEEPS[state] ?? null;
+    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" ? "done" : (job.mark ?? "going"), job.agent_kind);
+    const rows = [row("w1:1a", "1a Desk 방", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
-      asking: thread(job.pane_id!, { updates: [asked("gallery 캡처를 라이트·다크로 찍어서 나란히 비교해줘"), shell("c1", "node scripts/capture-gallery.mjs --theme light", "completed"), { ...said(ASKED_IN), _meta: { hide: { at_ms: Date.now() - 10 * 60_000 } } }], parts: {}, sessions: {} }),
+      rows: thread(job.pane_id!, rowsPage()),
+      asking: thread(job.pane_id!, { record: "r1", start: 0, updates: [asked("gallery 캡처를 라이트·다크로 찍어서 나란히 비교해줘"), shell("c1", "node scripts/capture-gallery.mjs --theme light", "completed"), { ...said(ASKED_IN), _meta: { hide: { at_ms: Date.now() - 10 * 60_000 } } }], parts: {}, sessions: {} }),
       failed: thread(job.pane_id!, null, { state: "failed", failure: "no_record" }),
       held: thread(job.pane_id!, conductorPage(now, missions.mission.id), { pane: "changed" }),
+      queued: thread(job.pane_id!, conductorPage(now, missions.mission.id), { queue: { state: "waiting", max: 8, full: false, lines: [
+        { id: 1, text: "테스트도 같이 돌려 줘", files: [], sending: false },
+        { id: 2, text: "끝나면 PR 열어 주고, 본문에 라이트와 다크 캡처를 나란히 넣어 줘. 캡처는 갤러리에서 찍은 걸로 쓰고 크기는 패널만 잘라 줘.", files: ["thread-dark.png"], sending: false },
+      ] } }),
+      paused: thread(job.pane_id!, conductorPage(now, missions.mission.id), { queue: { state: "paused", max: 8, full: false, lines: [
+        { id: 1, text: "테스트도 같이 돌려 줘", files: [], sending: false, failure: "uncertain" },
+        { id: 2, text: "끝나면 PR 열어 줘", files: [], sending: false },
+      ] } }),
+      sleeping: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
+      waking: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
+      "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -112,12 +191,11 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
   }, [job, missions, now, plan, state, theme, params]);
 
-  const mentions: DeskMention[] = [{ kind: "session", id: "w1:1a", name: "1a-desk-room", mark: "done", agent_kind: "codex" }];
   return (
     <TooltipProvider>
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} mentions={mentions} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={false} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} onClose={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

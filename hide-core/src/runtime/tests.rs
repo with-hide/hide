@@ -51,6 +51,7 @@ mod closed_registrations;
 #[path = "tests/control_order.rs"]
 mod control_order;
 mod core_letters;
+mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
 mod desk_views;
@@ -144,6 +145,8 @@ mod operator_focus;
 mod overview_graph;
 #[path = "tests/own_devices.rs"]
 mod own_devices;
+#[path = "tests/own_screen.rs"]
+mod own_screen;
 mod pane_geometry;
 pub(super) mod pane_move;
 #[path = "tests/phone_viewing.rs"]
@@ -170,6 +173,8 @@ mod recent_checkouts;
 mod recent_places;
 #[path = "tests/remote_spawn.rs"]
 mod remote_spawn;
+#[path = "tests/remote_views.rs"]
+mod remote_views;
 #[path = "tests/repository_clone.rs"]
 mod repository_clone;
 #[path = "tests/session_archive.rs"]
@@ -427,6 +432,28 @@ impl hide_node_link::terminal::TerminalRoutes for RecordedTerminals {
 }
 
 /// Gives `runtime` recorded terminal routes.
+/// A window that drew `pane`'s tab `canvas_px` wide and measured it, cells
+/// of 8 px 8 px in from each side, at the pane's text scale and the core's
+/// terminal font: what a window reports with every grid (`terminal_resize`'s
+/// `floor`), and what a split or resize in a tab on screen is judged by
+/// (`pane_floor`).
+pub(super) fn window_measured(runtime: &mut Runtime, pane: &str, canvas_px: f64) {
+    let ui = &runtime.snapshot.ui_state;
+    let scale = ui
+        .pane_text_scales
+        .get(pane)
+        .copied()
+        .unwrap_or(crate::model::DEFAULT_PANE_TEXT_SCALE);
+    let report = serde_json::from_value(serde_json::json!({
+        "cell_px": 8.0, "canvas_px": canvas_px, "inset_px": 8.0, "base_cell_px": 8.0,
+        "scale": scale, "font_size": ui.terminal_font_size,
+        "font_family": ui.terminal_font_family,
+    }))
+    .expect("a window's measure");
+    runtime.floor_reports.note(pane, Some(report));
+    runtime.refresh_pane_floor();
+}
+
 pub(super) fn record_terminals(runtime: &mut Runtime) -> Arc<RecordedTerminals> {
     let terminals = Arc::new(RecordedTerminals::default());
     runtime.set_terminals(Arc::clone(&terminals) as _);
@@ -1482,51 +1509,6 @@ fn split_workspace_payload(
         "layouts": layouts
     }))
     .expect("split session payload")
-}
-
-/// Every source file of a shell in this repository, with its path relative
-/// to the repository, for the structure tests that keep a defect the core
-/// once fixed from coming back on the other side of the wire.
-fn shell_sources(relative_root: &str, extensions: &[&str]) -> Vec<(String, String)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(relative_root);
-    let mut files = Vec::new();
-    let mut pending = vec![root.clone()];
-    while let Some(directory) = pending.pop() {
-        for entry in std::fs::read_dir(&directory)
-            .unwrap_or_else(|_| panic!("{} is readable", directory.display()))
-        {
-            let path = entry.expect("a source entry").path();
-            if path.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default();
-            let extension = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default();
-            if !extensions.contains(&extension) || name.contains(".test.") {
-                continue;
-            }
-            let relative = path.strip_prefix(&root).expect("under the root");
-            files.push((
-                format!("{relative_root}/{}", relative.display()),
-                std::fs::read_to_string(&path).expect("a readable source"),
-            ));
-        }
-    }
-    files.sort();
-    files
-}
-
-/// The web shell's sources, tests excluded.
-fn web_sources() -> Vec<(String, String)> {
-    shell_sources("web/src", &["ts", "tsx"])
 }
 
 /// Two registered checkouts with the first focused, so a reveal into the

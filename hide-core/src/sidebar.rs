@@ -780,6 +780,7 @@ pub(crate) fn provider_name(kind: Option<&str>) -> String {
 }
 
 pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSnapshot, String> {
+    let thread_capability = crate::runtime::ThreadReference::capability(&agent);
     let pane_id = non_empty(agent.pane_id.as_deref().or(agent.id.as_deref()))
         .map(str::to_owned)
         .ok_or_else(|| "session agent is missing a pane id".to_owned())?;
@@ -828,7 +829,10 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         })
     });
     let identity_label = title.unwrap_or_else(|| provider_name(agent.agent.as_deref()));
+    let thread_identity = crate::runtime::ThreadReference::identity(&agent);
     let projected = SidebarAgentSnapshot {
+        thread_capability,
+        thread_identity,
         device_id: Default::default(),
         device_pane_id: Default::default(),
         telemetry_stale: agent.telemetry_stale,
@@ -1739,7 +1743,8 @@ mod tests {
             axes("working", Some(HookTurn::Idle)),
             (stopped, false, false)
         );
-        // A hook that reported the turn answers the engine's blocked prompt too.
+        // A hook that reports waits and reported the turn answers the
+        // engine's blocked prompt too.
         assert_eq!(
             axes("blocked", Some(HookTurn::Working)),
             (working, false, false)
@@ -1747,6 +1752,89 @@ mod tests {
         assert_eq!(axes("done", None), (stopped, true, false));
         assert_eq!(axes("working", None), (working, false, false));
         assert!(axes("blocked", None).2);
+    }
+
+    /// A hook whose dialect reports no wait (agy, Grok, Pi, omp) keeps its
+    /// working turn while its agent's question or permission is on the
+    /// screen: the screen's blocked prompt holds the row, and the agent's own
+    /// question its session read holds is a question. A hook that reports
+    /// waits (Claude Code, Codex, OpenCode) still answers the screen.
+    #[test]
+    fn a_hook_that_reports_no_waits_leaves_the_wait_to_the_screen_and_the_session() {
+        use hide_node_link::panes::HookTurn;
+        let agent = |kind: &str, engine_status: &str| {
+            let mut agent = payload(json!([{
+                "pane_id":"p", "agent":kind, "agent_status":engine_status, "state_change_seq":3
+            }]))
+            .agents
+            .remove(0);
+            agent.hook = Some(HookTurn::Working);
+            agent
+        };
+        for kind in ["agy", "grok", "pi", "omp"] {
+            let waiting = agent(kind, "blocked");
+            assert_eq!(agent_demand(&waiting), AgentDemand::Approval, "{kind}");
+            assert_eq!(agent_activity(&waiting), AgentActivity::Working, "{kind}");
+            // Choice-like output while the agent works is no wait unless
+            // its screen rules read the screen blocked.
+            assert_eq!(
+                agent_demand(&agent(kind, "working")),
+                AgentDemand::None,
+                "{kind}"
+            );
+        }
+        for kind in ["claude", "codex", "opencode"] {
+            assert_eq!(
+                agent_demand(&agent(kind, "blocked")),
+                AgentDemand::None,
+                "{kind}"
+            );
+        }
+        let mut asking = agent("agy", "blocked");
+        asking.facts = Some(crate::request_view::RowFacts {
+            user_turn: Some(hide_session::turns::UserTurnFact {
+                kind: hide_session::turns::UserTurnKind::Question,
+                content: None,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(agent_demand(&asking), AgentDemand::Question);
+    }
+
+    /// A Codex turn that ends in a plain-text question rests once its `Stop`
+    /// reports it done, whatever its screen still reads, and asks only what
+    /// Hide AI read from its answer.
+    #[test]
+    fn a_codex_turn_that_ends_asking_in_plain_text_rests_whatever_the_screen_reads() {
+        use hide_node_link::panes::HookTurn;
+        for engine_status in ["working", "idle", "done"] {
+            let mut agent = payload(json!([{
+                "pane_id":"p", "agent":"codex", "agent_status":engine_status, "state_change_seq":3
+            }]))
+            .agents
+            .remove(0);
+            agent.hook = Some(HookTurn::Done);
+            assert_eq!(
+                agent_activity(&agent),
+                AgentActivity::Stopped,
+                "{engine_status}"
+            );
+            assert_eq!(agent_demand(&agent), AgentDemand::None, "{engine_status}");
+            agent.label = Some(AgentLabel {
+                question: true,
+                ..Default::default()
+            });
+            assert_eq!(
+                agent_activity(&agent),
+                AgentActivity::Stopped,
+                "{engine_status}"
+            );
+            assert_eq!(
+                agent_demand(&agent),
+                AgentDemand::Question,
+                "{engine_status}"
+            );
+        }
     }
 
     /// AC10. Closing a pane needs confirmation for running work or unresolved
@@ -1834,62 +1922,6 @@ mod tests {
                 "status check: {demand:?} {activity:?} unread={unread} blocked={blocked}"
             );
         }
-    }
-
-    /// AC10. The shell keeps no list of agent state names of its own.
-    ///
-    /// Five copies of that vocabulary had drifted apart, which is how the pet
-    /// dashboard and the sidebar came to disagree about whether a finished
-    /// agent needs attention. The shell now reads the values derived here, so
-    /// two marks of the old vocabulary are refused: the retired
-    /// `unseen_completion` anywhere at all, and any literal array that lists
-    /// both `blocked` and `question`, which only the retired state arrays did.
-    #[test]
-    fn axes_no_state_name_array_remains_in_the_shell() {
-        let shell = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../web/src")
-            .canonicalize()
-            .expect("the shell sits beside the core");
-        let mut offenders = Vec::new();
-        let mut scanned = 0_usize;
-        let mut stack = vec![shell];
-        while let Some(entry) = stack.pop() {
-            if entry.is_dir() {
-                for child in std::fs::read_dir(&entry).expect("readable directory") {
-                    stack.push(child.expect("readable entry").path());
-                }
-                continue;
-            }
-            if !matches!(
-                entry.extension().and_then(|value| value.to_str()),
-                Some("ts" | "tsx")
-            ) {
-                continue;
-            }
-            scanned += 1;
-            let text = std::fs::read_to_string(&entry).expect("readable source");
-            if text.contains("unseen_completion") {
-                offenders.push(format!(
-                    "{}: the retired unseen_completion state",
-                    entry.display()
-                ));
-            }
-            let mut rest = text.as_str();
-            while let Some(open) = rest.find('[') {
-                let after = &rest[open + 1..];
-                let Some(close) = after.find(']') else { break };
-                let span = &after[..close];
-                if span.contains("\"blocked\"") && span.contains("\"question\"") {
-                    offenders.push(format!("{}: a literal agent state array", entry.display()));
-                }
-                rest = &after[close + 1..];
-            }
-        }
-        assert!(scanned > 0, "no shell sources were scanned");
-        assert!(
-            offenders.is_empty(),
-            "the shell still keeps its own agent state vocabulary: {offenders:#?}"
-        );
     }
 
     /// AC10. No view builds a label out of an axis value, so nothing

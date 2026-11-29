@@ -339,6 +339,7 @@ function WrittenAnswer({ mission, connected }: { mission: PhoneMission; connecte
           onChange={(value) => setMissionDraft(mission.id, value)}
           onSubmit={() => { if (text && !blocked) answerMission(mission, { text }, text); }}
           placeholder={t("mobile.mission.replyPlaceholder")}
+          ring
           disabled={view.closed || !connected}
           sendDisabled={blocked || text.length === 0}
           input={{ maxLength: ANSWER_LIMIT, "aria-label": t("mission.banner.input"), "data-phone-answer-input": "true" }}

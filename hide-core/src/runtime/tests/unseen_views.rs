@@ -3,17 +3,18 @@
 //! delegated child's open does to its ancestors. Each test drives the
 //! runtime's own opens, events and reads, and reads the rows it publishes.
 
+use super::super::unseen_views::FocusScreen;
 use super::*;
 use crate::agent_state::RowMark;
 use crate::view_layout::DisplayKind;
 use crate::workspace_control::Action;
 use serde_json::json;
 
-const CHECKOUT: &str = "/checkouts/fixture";
+pub(super) const CHECKOUT: &str = "/checkouts/fixture";
 /// The fixture's one Agent tab, which holds both panes.
 const TAB: &str = "tab";
 
-fn key() -> (String, String) {
+pub(super) fn key() -> (String, String) {
     (crate::node::TEST_NODE.into(), CHECKOUT.into())
 }
 
@@ -37,7 +38,7 @@ fn agent(pane: &str, session: &str) -> crate::model::SidebarAgentSnapshot {
 /// a working Codex agent in its own terminal, in the one front checkout,
 /// with the Files lane open, a window holding the keyboard and the operator
 /// in neither pane. With `child`, `recipient` is `sender`'s delegated child.
-fn fixture(child: bool) -> (tempfile::TempDir, Arc<Mutex<Runtime>>) {
+pub(super) fn fixture(child: bool) -> (tempfile::TempDir, Arc<Mutex<Runtime>>) {
     let root = tempfile::tempdir().unwrap();
     let (runtime, _, _, _) = crate::runtime::delivery::tests::fixture(root.path());
     {
@@ -62,7 +63,7 @@ fn fixture(child: bool) -> (tempfile::TempDir, Arc<Mutex<Runtime>>) {
         let entry = store.views.entry(crate::node::TEST_NODE, CHECKOUT);
         entry.open = true;
         entry.tray_entry(TAB).shown = true;
-        guard.set_window_focused(true);
+        guard.set_window_focus(Some(FocusScreen::Workspace));
         guard.refresh_agent_lineage();
         guard.refresh_pane_read_state();
     }
@@ -71,7 +72,7 @@ fn fixture(child: bool) -> (tempfile::TempDir, Arc<Mutex<Runtime>>) {
 
 /// The operator's keyboard on `pane`, or on no pane, as the strip settles
 /// it before the next frame.
-fn keyboard(runtime: &mut Runtime, pane: Option<&str>) {
+pub(super) fn keyboard(runtime: &mut Runtime, pane: Option<&str>) {
     runtime.snapshot.terminal.pane_id = pane.map(str::to_owned);
     runtime.set_operator_focus(pane.map(str::to_owned));
     runtime.refresh_pane_read_state();
@@ -83,7 +84,7 @@ fn keyboard(runtime: &mut Runtime, pane: Option<&str>) {
 /// operator watches the caller, else on no desk (PRD lane-desk-pair-view
 /// B1), a View that already shows the file taken where it is (D-20), and
 /// marked by its caller.
-fn open(runtime: &mut Runtime, caller: &str, path: &str) -> String {
+pub(super) fn open(runtime: &mut Runtime, caller: &str, path: &str) -> String {
     let key = key();
     let place = runtime.control_place(&key, caller);
     let watched = place != crate::workspace_views::Place::Shelf;
@@ -129,7 +130,7 @@ fn unseen(runtime: &Runtime, view: &str) -> bool {
         .is_some_and(|display| display.unseen.is_some())
 }
 
-/// `hide view status <view>` or a `hide browser` read from `caller`'s pane,
+/// `hide view show <view>` or a `hide browser` read from `caller`'s pane,
 /// as the CLI reports it after the read (`Action::Read`).
 fn read(runtime: &mut Runtime, caller: &str, view: &str) {
     let expected = runtime
@@ -231,7 +232,7 @@ fn a_view_stays_unseen_while_no_window_holds_the_keyboard_or_the_lane_shows_some
     let mut guard = runtime.lock().unwrap();
     keyboard(&mut guard, Some("recipient"));
     // B6: the window lost the keyboard; the View is in front all the same.
-    guard.set_window_focused(false);
+    guard.set_window_focus(None);
     let view = open(&mut guard, "recipient", "src/login.ts");
     assert!(unseen(&guard, &view));
     // The operator is at its pane, so the row is read and the View waits as
@@ -246,7 +247,7 @@ fn a_view_stays_unseen_while_no_window_holds_the_keyboard_or_the_lane_shows_some
             tray.shown = false;
         }
     }
-    guard.set_window_focused(true);
+    guard.set_window_focus(Some(FocusScreen::Workspace));
     guard.sync_workspace_view();
     assert!(unseen(&guard, &view));
     // Back on the documents, with a window holding the keyboard, it is seen.
@@ -260,11 +261,36 @@ fn a_view_stays_unseen_while_no_window_holds_the_keyboard_or_the_lane_shows_some
     assert!(!unseen(&guard, &view));
 }
 
+/// A window showing another computer's screen draws no View of this
+/// machine (`window_screen`): while no window of this machine shows its own
+/// screen a View in front stays unseen, even with a window naming the
+/// Workspace, as the shell does before it says it came back, and showing
+/// this machine's screen again sees it.
+#[test]
+fn a_view_stays_unseen_while_the_window_shows_another_computer() {
+    use super::super::look::WindowScreen;
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("recipient"));
+    guard.set_window_screen(WindowScreen::Computer, Vec::new());
+    let view = open(&mut guard, "recipient", "src/login.ts");
+    assert!(unseen(&guard, &view), "opened while another computer shows");
+    guard.set_window_focus(None);
+    guard.set_window_focus(Some(FocusScreen::Workspace));
+    guard.sync_workspace_view();
+    assert!(unseen(&guard, &view), "a window naming the Workspace first");
+    assert!(guard.set_window_screen(WindowScreen::Own, Vec::new()));
+    assert!(
+        !unseen(&guard, &view),
+        "seen once this machine's screen shows"
+    );
+}
+
 #[test]
 fn a_view_in_an_area_that_is_not_active_stays_unseen() {
     let (_root, runtime) = fixture(false);
     let mut guard = runtime.lock().unwrap();
-    guard.set_window_focused(false);
+    guard.set_window_focus(None);
     keyboard(&mut guard, Some("recipient"));
     let first = open(&mut guard, "recipient", "src/a.ts");
     let second = open(&mut guard, "recipient", "src/b.ts");
@@ -283,7 +309,7 @@ fn a_view_in_an_area_that_is_not_active_stays_unseen() {
             layout.focus_area(&area, stamp).map(|changed| ((), changed))
         })
         .unwrap();
-    guard.set_window_focused(true);
+    guard.set_window_focus(Some(FocusScreen::Workspace));
     keyboard(&mut guard, Some("recipient"));
     // B7: shown in an area that is not the active one is not looked at.
     assert!(unseen(&guard, &first));
@@ -303,10 +329,10 @@ fn several_unseen_views_name_the_newest_and_count_down_as_each_is_seen() {
     assert_eq!((look.count, look.view_id.as_str()), (3, c.as_str()));
     // The keyboard reaches their pane while the window is away, so only
     // the View brought forward below is looked at.
-    guard.set_window_focused(false);
+    guard.set_window_focus(None);
     keyboard(&mut guard, Some("recipient"));
     look_at(&mut guard, &a);
-    guard.set_window_focused(true);
+    guard.set_window_focus(Some(FocusScreen::Workspace));
     let look = row(&guard, "recipient").look.clone().unwrap();
     assert_eq!((look.count, look.view_id.as_str()), (2, c.as_str()));
     look_at(&mut guard, &c);
@@ -774,10 +800,10 @@ fn a_restart_keeps_an_unseen_view_unseen_and_a_seen_one_seen() {
     keyboard(&mut guard, Some("sender"));
     let unread = open(&mut guard, "recipient", "src/a.ts");
     let read = open(&mut guard, "recipient", "src/b.ts");
-    guard.set_window_focused(false);
+    guard.set_window_focus(None);
     keyboard(&mut guard, Some("recipient"));
     look_at(&mut guard, &read);
-    guard.set_window_focused(true);
+    guard.set_window_focus(Some(FocusScreen::Workspace));
     assert!(unseen(&guard, &unread) && !unseen(&guard, &read));
     keyboard(&mut guard, Some("sender"));
 
@@ -1108,6 +1134,10 @@ fn an_agents_open_of_an_outside_file_is_tracked_as_its_open_by_grant_alone() {
         .find(|row| row.view_id == view)
         .unwrap();
     assert_eq!((listed.kind, listed.target.as_str()), ("external", ""));
+    // hided reads the grant the window loads the page by; `hide view list`
+    // never prints it.
+    assert_eq!(listed.grant.as_deref(), Some(grant.as_str()));
+    assert!(!serde_json::to_string(&listed).unwrap().contains(&grant));
     assert!(listed.unseen && !listed.operator);
     assert_eq!(listed.openers.len(), 1);
     assert_eq!(

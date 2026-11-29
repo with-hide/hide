@@ -16,6 +16,7 @@ import type { ViewCommentAnchor } from "./snapshot";
 import { browserCommentKey, closeBrowserNote, noteBrowserComment, openBrowserNote, resetBrowserComments, type PagePlace } from "./viewFeedback";
 import { BridgeSocket, HIDDEN_CLOSE, remoteBridge } from "./remoteView";
 import { refuseCallsOf } from "./windowCall";
+import { loseThreadInputConnection, receiveThreadInputResult } from "./sessionDraftSends";
 
 export type DispatchFn = (event: {
   schema_version: number;
@@ -67,7 +68,7 @@ async function readHealth(): Promise<Health | null> {
   }
 }
 
-export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBinary: (bytes: Uint8Array) => void; close: () => void; drop: () => void } {
+export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBinary: (bytes: Uint8Array) => void; open: () => boolean; close: () => void; drop: () => void } {
   let socket: WebSocket | null = null;
   let closed = false;
   let backoff = BACKOFF_START_MS;
@@ -135,6 +136,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   };
 
   const clearSocketState = () => {
+    loseThreadInputConnection();
     clearPending("socket_closed");
     refuseWaitingAutomationCalls();
     refuseWaitingAccessCalls();
@@ -173,6 +175,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
           schema_version: 2,
           snapshot_format: "semantic-rest-v1",
           client_kind: hostKind() === "electron" ? "desktop" : "web",
+          // Another computer's screen whose window draws this machine's
+          // browser displays says so, so an agent here may open one with no
+          // desktop window of this machine (docs/BROWSER_DISPLAYS.md).
+          ...(bridge?.browser ? { draws_pages: true } : {}),
           have_revision: revision,
           have_core: revisionCore ?? undefined,
           // A client with no cursor names none and has its kept terminals
@@ -255,6 +261,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         else if (answer.on && answer.open) openBrowserNote(key, { kind: "open", commentId: answer.open.id, at: answer.open.at });
         // The page left the document its place was picked on.
         else if (answer.dropped) closeBrowserNote(key);
+        return;
+      }
+      if (frame.type === "thread_input_result") {
+        receiveThreadInputResult(frame.payload as unknown as NonNullable<import("./snapshot").SessionThreadSection["input"]>);
         return;
       }
       if (frame.type === "attachment_refused") {
@@ -371,6 +381,13 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   return {
     dispatch,
     sendBinary,
+    /**
+     * Whether the socket is open now, so an event dispatched is sent. Another
+     * computer's view whose tile the desktop hid reads `live` with its socket
+     * closed until the tile shows again, and an event sent before it reopens
+     * is dropped (`dispatch`).
+     */
+    open: () => socket?.readyState === WebSocket.OPEN,
     /** Closes the socket as a server drop would, so the reconnect path can be exercised (probe seam). */
     drop: () => socket?.close(),
     close: () => {

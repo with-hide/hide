@@ -127,13 +127,30 @@ pub(super) struct RequestViewPayload {
     pub(super) observing: bool,
 }
 
-/// Whether any window holding the keyboard draws the Workspace screen, as
-/// the daemon sums every window's report; sent only when that changes (PRD
-/// unseen-agent-views D-07).
+/// Whether a window holds the keyboard, and the screen it draws, as the
+/// daemon sums every window's report (the window that took the keyboard
+/// last); sent only when that changes (PRD unseen-agent-views D-07; 한눈에
+/// for Desk's desk). A report that names no screen is the Workspace's.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WindowFocusPayload {
     pub(super) focused: bool,
+    #[serde(default)]
+    pub(super) screen: super::unseen_views::FocusScreen,
+}
+
+/// What this machine's windows show, as the daemon sums every window's
+/// report: its own screen in one window at least, or another computer's in
+/// every window that reports; sent only when that changes, and released with
+/// a window's connection (`look.rs`, `WindowScreen`). `shown_there` is every
+/// pane of this machine's that a paired machine's screen shows in one of
+/// them (D-55), by the core's pane id; absent reads as none.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WindowScreenPayload {
+    pub(super) screen: super::look::WindowScreen,
+    #[serde(default)]
+    pub(super) shown_there: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -434,6 +451,15 @@ pub(super) struct HumanTurnDonePayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
+}
+
+/// Every paired machine whose view of this one shows now, by its key; hided
+/// sends the whole list each time a view is seated or ends, so a repeat
+/// converges (`look.rs`, `LookScreen::View`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RemoteViewsPayload {
+    pub(super) machines: Vec<String>,
 }
 
 /// Fork agent from the pane menu: where the fork goes, chosen at the press,
@@ -1756,6 +1782,10 @@ pub(super) struct TerminalResizePayload {
     pub(super) pane_id: String,
     pub(super) cols: u16,
     pub(super) rows: u16,
+    /// What the window measured with the grid, which the pane floor judges
+    /// by; none from a page that does not measure.
+    #[serde(default)]
+    pub(super) floor: Option<super::pane_floor::FloorReport>,
 }
 
 pub(super) enum Event {
@@ -1947,6 +1977,7 @@ pub(super) enum Event {
     FirstRunBack(FirstRunBackPayload),
     HerdrImport(HerdrImportPayload),
     Desk(super::desk::DeskEvent),
+    InputQueue(super::input_queue::QueueEvent),
     Access(super::access::AccessEvent),
     Automation(crate::automations::Call),
     FirstRunDraft(FirstRunDraftPayload),
@@ -2005,8 +2036,10 @@ pub(super) enum Event {
     OverviewRefresh(OverviewRefreshPayload),
     OverviewOpenResult(PaneTargetPayload),
     PhoneViewing(PhoneViewingPayload),
+    RemoteViews(RemoteViewsPayload),
     RequestView(RequestViewPayload),
     WindowFocus(WindowFocusPayload),
+    WindowScreen(WindowScreenPayload),
     /// The card's refresh button, opening the delete confirmation, and a
     /// completed worktree removal. All three say "read again now" about a
     /// different set of readers, and none needs a target: the card is always
@@ -2410,8 +2443,10 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "overview_refresh" => decode!(OverviewRefreshPayload, OverviewRefresh),
         "overview_open_result" => decode!(PaneTargetPayload, OverviewOpenResult),
         "phone_viewing" => decode!(PhoneViewingPayload, PhoneViewing),
+        "remote_views" => decode!(RemoteViewsPayload, RemoteViews),
         "request_view" => decode!(RequestViewPayload, RequestView),
         "window_focus" => decode!(WindowFocusPayload, WindowFocus),
+        "window_screen" => decode!(WindowScreenPayload, WindowScreen),
         "cleanup_review" => decode!(CleanupReviewPayload, CleanupReview),
         "cleanup_confirm" => decode!(CleanupConfirmPayload, CleanupConfirm),
         "cleanup_dismiss" => Ok(Event::CleanupDismiss),
@@ -2453,6 +2488,11 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         desk if super::desk::DeskEvent::KINDS.contains(&desk) => {
             super::desk::DeskEvent::decode(desk, payload)
                 .map(Event::Desk)
+                .ok_or_else(|| invalid_payload(&kind))
+        }
+        queue if super::input_queue::QueueEvent::KINDS.contains(&queue) => {
+            super::input_queue::QueueEvent::decode(queue, payload)
+                .map(Event::InputQueue)
                 .ok_or_else(|| invalid_payload(&kind))
         }
         "external_grants" => decode!(ExternalGrantsPayload, ExternalGrants),
@@ -2738,6 +2778,10 @@ impl Runtime {
             // Nothing drawn changes; the coordinator reads it on its next wake.
             Event::UiAttached(payload) => {
                 let attached = payload.attached && !self.ui_attached;
+                if payload.attached != self.ui_attached {
+                    // What an earlier window measured is not the next one's.
+                    self.floor_reports.clear();
+                }
                 self.ui_attached = payload.attached;
                 if attached {
                     self.session_thread_screen_attached();
@@ -3537,6 +3581,12 @@ impl Runtime {
                     return true;
                 }
                 let direction = payload.direction;
+                if direction == crate::live::PaneSplitDirection::Right
+                    && let Err(refusal) = self.split_right_floor(&pane_id)
+                {
+                    self.set_error(refusal.event_code(), refusal.message(), false);
+                    return true;
+                }
                 let action = PaneControlAction::Split {
                     pane_id: pane_id.clone(),
                     direction,
@@ -3690,6 +3740,14 @@ impl Runtime {
                     );
                     return true;
                 }
+                // A fork to the side splits the pane right, judged as Split
+                // right is (`pane_floor`).
+                if matches!(payload.placement, crate::fork::ForkPlacement::Side)
+                    && let Err(refusal) = self.split_right_floor(&pane_id)
+                {
+                    self.set_error(refusal.event_code(), refusal.message(), false);
+                    return true;
+                }
                 // A choice the agent does not take is refused before any pane
                 // is made for the fork.
                 let launch = self.launch_choice_of(agent);
@@ -3738,6 +3796,7 @@ impl Runtime {
                         // where they are now, and the fork does not take it.
                         issued_serial: self.control_lane.issued_serial(),
                         origin: payload.origin,
+                        screen: self.look.pressed_on(),
                         tab_id: None,
                         pane_id: None,
                         tab_label: tab_label.clone(),
@@ -4200,7 +4259,10 @@ impl Runtime {
                 if previous != Some(size) {
                     self.send_terminal_size(&payload.pane_id);
                 }
-                false
+                // The floor's answers are drawn from what the window measured,
+                // so a report that moves them is published.
+                self.floor_reports.note(&payload.pane_id, payload.floor)
+                    && self.refresh_pane_floor()
             }
             Event::PaneFind(payload) => {
                 if payload.term.is_empty() {
@@ -4341,11 +4403,17 @@ impl Runtime {
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
             Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
+            Event::RemoteViews(payload) => self.set_remote_views(payload.machines),
             Event::RequestView(payload) => {
                 self.observe_request_view(payload.observing, std::time::Instant::now());
                 false
             }
-            Event::WindowFocus(payload) => self.set_window_focused(payload.focused),
+            Event::WindowFocus(payload) => {
+                self.set_window_focus(payload.focused.then_some(payload.screen))
+            }
+            Event::WindowScreen(payload) => {
+                self.set_window_screen(payload.screen, payload.shown_there)
+            }
             Event::OverviewRefresh(payload) => {
                 let project = self
                     .snapshot
@@ -4511,6 +4579,7 @@ impl Runtime {
             Event::FirstRunBack(payload) => self.back_first_run(payload.from),
             Event::HerdrImport(payload) => self.herdr_import_action(payload.action, payload.device),
             Event::Desk(event) => self.desk_event(event),
+            Event::InputQueue(event) => self.input_queue_event(event),
             Event::Access(event) => self.access_event(event),
             Event::Automation(call) => self.automation_event(call),
             Event::FirstRunDraft(payload) => self.update_first_run_draft(payload),

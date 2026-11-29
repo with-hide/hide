@@ -71,9 +71,14 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
             | "mission_dependency_line_unknown"
             | "mission_dependency_stack_split"
             | "mission_merge_order_stack"
+            | "mission_paths_unordered"
+            | "mission_paths_in_other_mission"
             | "mission_steps_invalid"
             | "mission_criteria_unmet"
             | "mission_criteria_protected"
+            | "mission_skip_follow_up_required"
+            | "mission_brief_too_long"
+            | "mission_follow_up_invalid"
             | "mission_checkers_invalid"
             | "mission_checker_is_worker"
             | "mission_checker_unknown"
@@ -416,11 +421,13 @@ pub const END_ANSWER_WAIT: std::time::Duration = hide_node_link::link_panes::END
 
 /// How long a spawn waits for the pass it asked of its child's machine's
 /// kit before it makes anything (`runtime::start_hook`). A pass asks Codex
-/// to trust Hide's hooks, which is bounded at 19 s
-/// (`hide_agent_hooks::codex_trust`), and reads each agent once; a kit that
-/// is still busy past this, waiting on another kit's account lock or on a
-/// slow device, has the spawn refused so the same command asks again,
-/// rather than held for the 90 s that lock allows. The `hide` CLI's spawn
+/// to trust Hide's hooks and reads its features, each a start of Codex that
+/// answers in well under a second once it runs and may take up to
+/// `hide_ai::CODEX_START_TIMEOUT` on a busy machine, and reads each agent
+/// once; a kit that is still busy past this, on a Codex that does not
+/// answer, two slow starts together, another kit's account lock or a slow
+/// device, has the spawn refused so the same command asks again, rather
+/// than held for the 90 s that lock allows. The `hide` CLI's spawn
 /// exchange adds it to its own wait, so this refusal arrives before the
 /// exchange gives up.
 pub const HOOK_PASS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -1224,7 +1231,7 @@ impl AgentRecord {
 
     /// The name this agent has on the wire and in the ledger: the name it
     /// registered under, else its registration id, which is stable and which
-    /// `hide request send` and `--parent` already resolve. Never a pane id and
+    /// `hide letter send` and `--parent` already resolve. Never a pane id and
     /// never a title, so a letter's envelope names its sender the way the
     /// label worker later names that sender's work (`wire_name`).
     pub fn wire_name(&self) -> &str {
@@ -1557,7 +1564,7 @@ pub fn archive_next_action(code: &str) -> &'static str {
 /// The id `hide agent show` and `--parent` take for the caller itself.
 pub const HERE: &str = "here";
 
-/// The recipient `hide request send` takes for the sender's own parent; it
+/// The recipient `hide letter send` takes for the sender's own parent; it
 /// wins over an agent that registered under the same name.
 pub const PARENT: &str = "parent";
 

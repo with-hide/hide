@@ -36,6 +36,10 @@
     {
       "name": "busy",
       "number": 8
+    },
+    {
+      "name": "probe",
+      "number": 9
     }
   ],
   "core": {
@@ -214,7 +218,13 @@
       "id_chars": 16,
       "max_bytes": 536870912,
       "max_files": 64,
-      "max_path_bytes": 255
+      "max_path_bytes": 255,
+      "node_programs": [
+        "hided",
+        "hide",
+        "hide-agent-hooks",
+        "hide-holder"
+      ]
     },
     "build_file_fields": [
       "executable",
@@ -246,7 +256,7 @@
   },
   "guest": {
     "folder": {
-      "builds_kept": 2,
+      "builds_kept": 6,
       "guests": "g",
       "host_side": "h",
       "install_side": "i",
@@ -340,18 +350,27 @@
     }
   },
   "hello": {
-    "capabilities": [],
+    "capabilities": [
+      "ssh_path"
+    ],
     "fields": [
       "build",
       "capabilities",
       "contract",
       "device",
+      "dial",
       "framing",
       "link",
       "name",
+      "replaces",
+      "supersedes",
       "update"
     ],
     "frames": {
+      "beat": {
+        "fields": [],
+        "since": 1
+      },
       "grant": {
         "fields": [
           "generation",

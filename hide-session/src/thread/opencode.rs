@@ -2,7 +2,9 @@
 //! where it is, the read lock and the proof that a session is the root one
 //! of this checkout). 1.x writes a `message` row per message and a `part`
 //! row per piece of it; 2.x writes one `session_message` row per message,
-//! the pieces inside its data. Both are drawn by the same piece reader;
+//! the pieces inside its data until 2.4, which writes an assistant's pieces
+//! as `session_part` rows and reads them back ahead of any the message still
+//! holds itself (`crate::opencode::v2`). All are drawn by the same piece reader;
 //! titles and kinds follow OpenCode's own ACP server (`opencode acp`, D-04).
 //!
 //! A page is a run of whole messages, newest first, within the page's byte
@@ -14,15 +16,16 @@ use hide_agent_adapter::HookDialect;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
-use super::build::{Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
 use super::{THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor, ThreadPage, ThreadRead};
 use crate::opencode::{Owner, Schema, prove, sql_refusal, with_read};
 use crate::{ReadRefusal, SessionReadScope};
 
 /// The most messages one page holds, whatever their size.
 const MESSAGES_PER_PAGE: u64 = 200;
-/// The most pieces one 1.x message is read with; past it the rest are
-/// counted as `part_capacity`.
+/// The most pieces one message kept in rows (a 1.x `part`, a 2.4
+/// `session_part`) is read with; past it the rest are counted as
+/// `part_capacity`.
 const PARTS_PER_MESSAGE: i64 = 256;
 
 /// One message as its row holds it, before it is drawn.
@@ -30,7 +33,8 @@ struct Message {
     id: String,
     /// The message's data, `None` when it is past the page cap.
     data: Option<Value>,
-    /// 1.x: the message's pieces, each `None` past the page cap.
+    /// The message's pieces kept in rows of their own (1.x, and a 2.4
+    /// assistant's), each `None` past the page cap.
     parts: Vec<Option<Value>>,
     bytes: u64,
 }
@@ -40,16 +44,8 @@ pub(super) fn read(
     scope: &SessionReadScope,
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
-    let incarnation = format!("opencode:{}", scope.id);
-    let stale = match read {
-        ThreadRead::Newest => false,
-        ThreadRead::Before(cursor) | ThreadRead::From(cursor) => cursor.incarnation != incarnation,
-    };
-    if stale {
-        return Err(ReadRefusal::from("thread_cursor_stale"));
-    }
     with_read(accounts, |connection, schema| {
-        prove(
+        let proven = prove(
             connection,
             schema,
             &scope.id,
@@ -57,6 +53,17 @@ pub(super) fn read(
                 cwd: Some(&scope.cwd),
             },
         )?;
+        let cursor = |position| -> Result<ThreadCursor, ReadRefusal> {
+            Ok(ThreadCursor {
+                position,
+                incarnation: incarnation(connection, schema, &scope.id, proven.created, position)?,
+            })
+        };
+        if let ThreadRead::Before(given) | ThreadRead::From(given) = read
+            && cursor(given.position)? != *given
+        {
+            return Err(ReadRefusal::from("thread_cursor_stale"));
+        }
         let (start, messages, more) = match read {
             ThreadRead::Newest => {
                 let (start, messages) = page(connection, schema, &scope.id, None)?;
@@ -83,11 +90,7 @@ pub(super) fn read(
         if thread.nothing_readable() {
             return Err(ReadRefusal::from("thread_records_unreadable"));
         }
-        let cursor = |position| ThreadCursor {
-            position,
-            incarnation: incarnation.clone(),
-        };
-        Ok(super::page_of(thread, cursor(start), cursor(end), more))
+        Ok(super::page_of(thread, cursor(start)?, cursor(end)?, more))
     })?
 }
 
@@ -115,10 +118,8 @@ fn page_from(
     }
     messages.truncate(kept);
     let next = start + kept as u64;
-    if schema == Schema::V1 {
-        for message in &mut messages {
-            message.parts = parts(connection, &message.id)?;
-        }
+    for message in &mut messages {
+        message.parts = parts(connection, schema, &message.id)?;
     }
     Ok((messages, next < total))
 }
@@ -148,19 +149,39 @@ fn page(
     }
     let start = window + kept as u64;
     messages.drain(..kept);
-    if schema == Schema::V1 {
-        for message in &mut messages {
-            message.parts = parts(connection, &message.id)?;
-        }
+    for message in &mut messages {
+        message.parts = parts(connection, schema, &message.id)?;
     }
     Ok((start, messages))
+}
+
+/// Which session and which past a position belongs to: the session, when it
+/// was created, and the message just before the position. A session replaced
+/// under the same id, or rewound past the position (an OpenCode revert drops
+/// the newest messages and writes new ones in their place), gives another, so
+/// a cursor taken before is refused rather than read from a stranger's index.
+fn incarnation(
+    connection: &Connection,
+    schema: Schema,
+    session: &str,
+    created: u64,
+    position: u64,
+) -> Result<String, ReadRefusal> {
+    let before = match position.checked_sub(1) {
+        None => String::new(),
+        Some(index) => rows(connection, schema, session, index, position)?
+            .pop()
+            .map(|message| message.id)
+            .ok_or(ReadRefusal::from("thread_cursor_stale"))?,
+    };
+    Ok(format!("opencode:{session}:{created}:{before}"))
 }
 
 /// How many messages the session holds.
 fn count(connection: &Connection, schema: Schema, session: &str) -> Result<u64, ReadRefusal> {
     let count = match schema {
         Schema::V1 => "SELECT count(*) FROM message WHERE session_id = ?1",
-        Schema::V2 => "SELECT count(*) FROM session_message WHERE session_id = ?1",
+        Schema::V2 { .. } => "SELECT count(*) FROM session_message WHERE session_id = ?1",
     };
     Ok(connection
         .query_row(count, params![session], |row| row.get::<_, i64>(0))
@@ -184,9 +205,15 @@ fn rows(
              + (SELECT coalesce(sum(length(data)), 0) FROM part WHERE part.message_id = message.id) \
              FROM message WHERE session_id = ?1 ORDER BY time_created, id LIMIT ?3 OFFSET ?4"
         }
-        Schema::V2 => {
+        Schema::V2 { parts: false } => {
             "SELECT id, CASE WHEN length(data) <= ?2 THEN json_set(data, '$.type', type) END, \
              length(data) FROM session_message WHERE session_id = ?1 ORDER BY seq LIMIT ?3 OFFSET ?4"
+        }
+        Schema::V2 { parts: true } => {
+            "SELECT id, CASE WHEN length(data) <= ?2 THEN json_set(data, '$.type', type) END, \
+             length(data) + (SELECT coalesce(sum(length(data)), 0) FROM session_part \
+             WHERE session_part.message_id = message.id) \
+             FROM session_message AS message WHERE session_id = ?1 ORDER BY seq LIMIT ?3 OFFSET ?4"
         }
     };
     let mut statement = connection
@@ -216,12 +243,27 @@ fn rows(
         .map_err(|error| sql_refusal(&error))
 }
 
-fn parts(connection: &Connection, message: &str) -> Result<Vec<Option<Value>>, ReadRefusal> {
-    let mut statement = connection
-        .prepare(
+/// The pieces of `message` kept in rows of their own, in OpenCode's order:
+/// none for a 2.x database without `session_part`, and none for a message
+/// with no part rows.
+fn parts(
+    connection: &Connection,
+    schema: Schema,
+    message: &str,
+) -> Result<Vec<Option<Value>>, ReadRefusal> {
+    let parts = match schema {
+        Schema::V1 => {
             "SELECT CASE WHEN length(data) <= ?2 THEN data END FROM part \
-             WHERE message_id = ?1 ORDER BY id LIMIT ?3",
-        )
+             WHERE message_id = ?1 ORDER BY id LIMIT ?3"
+        }
+        Schema::V2 { parts: true } => {
+            "SELECT CASE WHEN length(data) <= ?2 THEN data END FROM session_part \
+             WHERE message_id = ?1 ORDER BY ordinal LIMIT ?3"
+        }
+        Schema::V2 { parts: false } => return Ok(Vec::new()),
+    };
+    let mut statement = connection
+        .prepare(parts)
         .map_err(|error| sql_refusal(&error))?;
     statement
         .query_map(
@@ -251,18 +293,9 @@ fn draw(message: &Message, schema: Schema, thread: &mut Thread) {
                 thread.unreadable("opencode_message_shape");
                 return;
             }
-            if message.parts.len() as i64 > PARTS_PER_MESSAGE {
-                thread.skip("part_capacity");
-            }
-            let user = role == Some("user");
-            for part in message.parts.iter().take(PARTS_PER_MESSAGE as usize) {
-                match part {
-                    Some(part) => piece(id, part, user, thread),
-                    None => thread.skip("line_capacity"),
-                }
-            }
+            pieces(id, &message.parts, role == Some("user"), thread);
         }
-        Schema::V2 => match data["type"].as_str() {
+        Schema::V2 { .. } => match data["type"].as_str() {
             Some("user") => {
                 let mut parts = Vec::new();
                 if let Some(text) = data["text"].as_str() {
@@ -282,15 +315,35 @@ fn draw(message: &Message, schema: Schema, thread: &mut Thread) {
                 };
                 thread.user(id, origin, parts);
             }
+            // OpenCode reads an assistant as its part rows followed by its
+            // own `content`, which an older build may still write after the
+            // split (`SessionHistory.withParts`).
             Some("assistant") => match data["content"].as_array() {
-                Some(content) => content
-                    .iter()
-                    .for_each(|item| piece(id, item, false, thread)),
+                Some(content) => {
+                    pieces(id, &message.parts, false, thread);
+                    content
+                        .iter()
+                        .for_each(|item| piece(id, item, false, thread));
+                }
+                None if !message.parts.is_empty() => pieces(id, &message.parts, false, thread),
                 None => thread.unreadable("opencode_message_shape"),
             },
             // Turn ends, compactions and the like are not conversation.
             _ => {}
         },
+    }
+}
+
+/// The pieces of a message kept in rows, up to [`PARTS_PER_MESSAGE`].
+fn pieces(id: Option<&str>, parts: &[Option<Value>], user: bool, thread: &mut Thread) {
+    if parts.len() as i64 > PARTS_PER_MESSAGE {
+        thread.skip("part_capacity");
+    }
+    for part in parts.iter().take(PARTS_PER_MESSAGE as usize) {
+        match part {
+            Some(part) => piece(id, part, user, thread),
+            None => thread.skip("line_capacity"),
+        }
     }
 }
 
@@ -443,6 +496,19 @@ fn tool(piece: &Value, thread: &mut Thread) {
                 .filter_map(file)
                 .collect(),
             diffs: Vec::new(),
+            // A `question` call keeps the operator's picks by question.
+            answers: state["metadata"]["answers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(at, answer)| {
+                    Some((
+                        AnswerKey::Index(at),
+                        crate::turns::native::answer_text(answer)?,
+                    ))
+                })
+                .collect(),
         },
     );
     thread.at(message_at);

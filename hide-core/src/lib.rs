@@ -21,6 +21,7 @@ mod code_host;
 pub use code_host::{
     ChangeRequestPlace, WrittenChangeRequest, change_request_name, written_change_request,
 };
+mod agent_commands;
 mod codex_launch;
 mod composer_checks;
 mod composer_store;
@@ -41,6 +42,7 @@ mod fetch;
 mod files;
 pub use files::{FileRoots, inode_text};
 pub use fork::AGENT_NAME_LIMIT;
+pub use input_queue::{FILES_FULL as QUEUE_FILES_FULL, FULL as QUEUE_FULL, InterruptStep};
 mod agent_groups;
 mod agent_layout;
 pub mod find;
@@ -55,6 +57,7 @@ pub mod guest_panes;
 mod handle;
 pub mod herdr_import;
 pub mod input_gate;
+mod input_queue;
 pub mod issues;
 mod kit;
 mod labels;
@@ -124,10 +127,11 @@ mod worktrees;
 mod zoneinfo;
 
 pub use handle::{Core, ExecAsk, PreparedChanges};
+pub use model::ThreadSession;
 pub use model::{
     ChangedFileStatus, LookChange, LookView, LookViews, RemoteFileListSnapshot,
     RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections, RightPanelSection,
-    SnapshotDeltaWire,
+    SnapshotDeltaWire, ThreadInputState,
 };
 pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,
@@ -136,5 +140,7 @@ pub use model::{
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;
 pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVia};
+pub use runtime::look::LookScreen;
 pub use runtime::serialize_snapshot_delta;
+pub use runtime::thread_page_parts;
 pub use view_layout::{DisplayKind, ExternalFile};

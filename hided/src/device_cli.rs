@@ -23,7 +23,7 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 /// Every verb a person types, which `hide --help` and the agent guide list.
-pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device switch <device> [--install] [--json]";
+pub const USAGE: &str = "hide device list [--json]\nhide device share [--json]\nhide device add <link or ssh alias> [--name <name>] [--ssh] [--json]\nhide device allow [--json]\nhide device pause <device> [--outgoing|--incoming|--both] [--json]\nhide device resume <device> [--outgoing|--incoming|--both] [--json]\nhide device remove <device> [--outgoing|--incoming|--both] [--json]\nhide device request <device> [--json]\nhide device update <device> [--json]\nhide device address <device> <ip:port> [--json]\nhide device rename <device> <name> [--json]\nhide device retry <device> [--wait] [--json]\nhide device switch <device> [--install] [--json]";
 
 /// How long `retry --wait` waits for an attempt to connect, reach the
 /// operator's turn or fail: past ssh connecting and a first install of
@@ -41,6 +41,11 @@ const SWITCH_BOUND: Duration = Duration::from_secs(
         + crate::pairing::SWITCH_CONNECTS_WITHIN.as_secs()
         + 30,
 );
+
+/// How long `add` waits for a machine it connects as a server: its first
+/// connection as a helper device, then its switch.
+const ADD_SERVER_BOUND: Duration =
+    Duration::from_secs(crate::pairing::ADDED_CONNECTS_WITHIN.as_secs() + SWITCH_BOUND.as_secs());
 
 /// How long `projects-ssh` works: under what the machine that runs it over
 /// SSH waits for (`pairing_ssh::PROJECTS_WITHIN`).
@@ -72,8 +77,12 @@ impl Direction {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Verb {
-    /// The core's own: the list, and adding an SSH device.
+    /// The core's own: the list, and adding an SSH device, connected as a
+    /// server when its machine can be.
     Core(DeviceCommand),
+    /// `add <ssh alias> --ssh`: the core's SSH device alone, whatever runs
+    /// on its machine; nothing is looked at there.
+    AddOverSsh(DeviceCommand),
     Share,
     Join {
         link: String,
@@ -149,8 +158,12 @@ pub enum Verb {
     /// What the PC of a WSL distribution runs in it through `wsl.exe` to
     /// reach its core (D-27): this command's input and output become the
     /// carrier of the connection between the two; not a command a person
-    /// types.
-    Carry,
+    /// types. With `--ssh`, what a paired machine runs here over its SSH
+    /// login: it never starts a core, and carries only to a
+    /// daemon that answers it carries over SSH.
+    Carry {
+        ssh: bool,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -168,6 +181,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
     let directed = matches!(verb, Some("pause" | "resume" | "remove"));
     let mut json = false;
     let mut wait = false;
+    let mut ssh = false;
     let mut wsl = false;
     let mut install = false;
     let mut helper = None;
@@ -188,6 +202,10 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
             }
             "--install" if verb == Some("switch") && !install => {
                 install = true;
+                continue;
+            }
+            "--ssh" if matches!(verb, Some("carry" | "add")) && !ssh => {
+                ssh = true;
                 continue;
             }
             "--wsl" if accept && !wsl => {
@@ -239,15 +257,22 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
         (Some("allow"), []) => Verb::Allow,
         (Some("add"), [link]) if link.starts_with(LINK_PREFIX) => {
             // A name is the SSH device's; a link's machine says its own.
-            if name.is_some() || link.len() > hide_peer::limits::MAX_LINK_BYTES {
+            if name.is_some() || ssh || link.len() > hide_peer::limits::MAX_LINK_BYTES {
                 return Err(USAGE.to_owned());
             }
             Verb::Join { link: link.clone() }
         }
-        (Some("add"), [alias]) => Verb::Core(DeviceCommand::Add {
-            ssh_alias: alias.clone(),
-            name,
-        }),
+        (Some("add"), [alias]) => {
+            let command = DeviceCommand::Add {
+                ssh_alias: alias.clone(),
+                name,
+                host_consent: false,
+            };
+            match ssh {
+                true => Verb::AddOverSsh(command),
+                false => Verb::Core(command),
+            }
+        }
         (Some("pause"), [device]) => Verb::Pause {
             device: named(device)?,
             direction,
@@ -293,7 +318,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
             install,
         },
         (Some("look-ssh"), []) if name.is_none() => Verb::LookSsh,
-        (Some("carry"), []) if name.is_none() && !json => Verb::Carry,
+        (Some("carry"), []) if name.is_none() && !json => Verb::Carry { ssh },
         (Some("accept-ssh"), []) => match (request, key, device, name) {
             (Some(request), Some(key), Some(device), Some(name)) => Verb::AcceptSsh {
                 request,
@@ -311,7 +336,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
         }
         _ => return Err(USAGE.to_owned()),
     };
-    if let Verb::Core(command) = &verb
+    if let Verb::Core(command) | Verb::AddOverSsh(command) = &verb
         && !command.valid()
     {
         return Err(USAGE.to_owned());
@@ -322,8 +347,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<DeviceCli
 pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
     // A carrier's output is the connection's bytes: nothing else is ever
     // printed there, and a refusal is the code this command ends with.
-    if cli.verb == Verb::Carry {
-        return carry(env);
+    if let Verb::Carry { ssh } = cli.verb {
+        return carry(env, ssh);
     }
     let (code, message, device) = match answer(env, cli) {
         Ok(Printed::Done) => return Ok(()),
@@ -381,6 +406,7 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
             add_alias(env, command, ssh_alias, cli.wait)
         }
         Verb::Core(command) => core(env, command, cli.wait),
+        Verb::AddOverSsh(command) => core(env, command, cli.wait),
         Verb::Share => share(env, cli.json),
         Verb::Join { link } => join(env, link, cli.json),
         Verb::Allow => allow(env),
@@ -505,30 +531,11 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
         Verb::Switch { device, install } => {
             operators(env)?;
             let ask = json!({"verb":"switch","device":device,"install":install});
-            let mut answer = crate::workspace_cli::pairing_ask_within(env, ask, SWITCH_BOUND)
+            let answer = crate::workspace_cli::pairing_ask_within(env, ask, SWITCH_BOUND)
                 .map_err(Refused::Unreachable)?;
-            if answer["ok"] != true {
-                let code = answer["reason"]
-                    .as_str()
-                    .unwrap_or("device_unavailable")
-                    .to_owned();
-                let message = answer["next_action"].as_str().unwrap_or(&code).to_owned();
-                return Err(Refused::Answer { code, message });
-            }
-            if let Some(fields) = answer.as_object_mut() {
-                fields.remove("ok");
-            }
-            let lines = match answer["switch"].as_str() {
-                Some("left") => left_line(device, &answer["condition"]),
-                Some("held") => held_line(device, &answer),
-                Some("install_needed") => format!(
-                    "{device} runs no Hide of its own. Run hide device switch {device} --install to start one there from this machine's Hide program, which is already installed in that account, or install Hide there yourself and run the switch again.\n"
-                ),
-                _ => switched_lines(device, &answer["condition"]),
-            };
-            Ok(Printed::Value(answer, lines))
+            switched(device, answer)
         }
-        Verb::Carry => unreachable!("run answers it before anything is printed"),
+        Verb::Carry { .. } => unreachable!("run answers it before anything is printed"),
         Verb::LookSsh => {
             // Read by the machine that ran it, never by a person.
             let look = |core: bool, runs: bool| {
@@ -664,19 +671,38 @@ fn add_projects(env: &Env, projects: &[String], over: Instant) -> usize {
 /// first, as a login starts it: a distribution with no systemd has nothing
 /// else that does, so its core lives while the distribution runs. An
 /// account that never ran a core is left as it is.
-fn carry(env: &Env) -> Result<(), String> {
+///
+/// Over SSH (`ssh`) it starts nothing: a background dial never
+/// starts Hide on another machine, so a core that does not run ends it
+/// with `hide_not_running`. It carries only to a daemon that answers it
+/// carries over SSH, so every SSH connection's two ends are of a build that
+/// knows the SSH path; any other answer ends it with `ssh_update_there`
+/// before a byte is carried. A refusal is one JSON line on the error output,
+/// which the dialing machine reads.
+fn carry(env: &Env, ssh: bool) -> Result<(), String> {
+    match carried(env, ssh) {
+        Err(code) if ssh => {
+            eprintln!("{}", json!({ "ok": false, "reason": code }));
+            std::process::exit(3);
+        }
+        carried => carried,
+    }
+}
+
+fn carried(env: &Env, ssh: bool) -> Result<(), String> {
     use std::io::Read as _;
     if env.pane_id.is_some() || env.access.is_some() {
         return Err("device_from_pane".to_owned());
     }
     use crate::workspace_cli::NoCarrier;
-    let stream = match crate::workspace_cli::carrier(env) {
+    let stream = match crate::workspace_cli::carrier(env, ssh) {
         Ok(stream) => stream,
+        Err(NoCarrier::NoDaemon(_)) if ssh => return Err("hide_not_running".to_owned()),
         Err(NoCarrier::NoDaemon(_))
             if hide_kit::layout::daemon_lock(&env.state_dir).exists()
                 && crate::cli::core_started(env) =>
         {
-            crate::workspace_cli::carrier(env).map_err(NoCarrier::code)?
+            crate::workspace_cli::carrier(env, false).map_err(NoCarrier::code)?
         }
         Err(refused) => return Err(refused.code()),
     };
@@ -755,14 +781,17 @@ fn operators(env: &Env) -> Result<(), Refused> {
     Ok(())
 }
 
-/// Adds a machine by its SSH alias (B7). One whose own Hide runs is paired
-/// over SSH, which installs nothing there; any other is the core's SSH
-/// device, as before, with a line when its Hide could pair once it is
-/// updated or running. A command the daemon refuses to look for (a pane's)
-/// goes to the core unchanged. An alias one of this computer's devices is
-/// dialed by is neither looked at nor added again: its look would be
-/// answered by the helper this computer runs there, and what puts Hide there
-/// is that device's switch (with-hide/hide#3007).
+/// Adds a machine by its SSH alias (B7) the way Add device does (operator
+/// decision 2026-11-28): one whose own Hide runs is paired over SSH, which
+/// installs nothing there; one that runs none and can take one is added
+/// and switched with a Hide started there (`add_server`); any other is the
+/// core's SSH device, with the one line of why it is not connected as a
+/// server. `--ssh` adds over SSH alone and never comes here. A command the
+/// daemon refuses to look for (a pane's) goes to the core unchanged. An
+/// alias one of this computer's devices is dialed by is neither looked at
+/// nor added again: its look would be answered by the helper this computer
+/// runs there, and what puts Hide there is that device's switch
+/// (with-hide/hide#3007).
 fn add_alias(
     env: &Env,
     command: &DeviceCommand,
@@ -778,42 +807,117 @@ fn add_alias(
     } else {
         None
     };
-    match looked
-        .as_ref()
-        .and_then(|looked| looked["looked"]["state"].as_str())
-    {
-        Some("ready") => {
-            let mut value = pairing(env, json!({"verb":"pair_ssh","alias":alias}))?;
+    match alias_way(alias, looked.as_ref()) {
+        AliasWay::Pair => {
+            let answer =
+                crate::workspace_cli::pairing_ask(env, json!({"verb":"pair_ssh","alias":alias}))
+                    .map_err(Refused::Unreachable)?;
+            // A machine paired already: the refusal says what became of the
+            // alias.
+            if answer["reason"] == "device_already_connected"
+                && let Some(ssh) = answer["ssh"].as_str()
+            {
+                return Err(Refused::Answer {
+                    code: "device_already_connected".to_owned(),
+                    message: alias_line(alias, ssh).trim_end().to_owned(),
+                });
+            }
+            let mut value = answered(answer)?;
             value["paired"] = json!("ssh");
             let name = value["name"].as_str().unwrap_or(alias).to_owned();
+            let restart = looked
+                .as_ref()
+                .map_or("", |looked| restart_line(&looked["condition"]));
             return Ok(Printed::Value(
                 value,
                 format!(
-                    "{alias} already runs Hide: connected to {name}, and nothing was installed there. hide device list shows it.\n"
+                    "{alias} already runs Hide: connected to {name}, and nothing was installed there. hide device list shows it.\n{restart}"
                 ),
             ));
         }
-        Some("update_there") => eprintln!(
-            "Hide on {alias} is too old to connect as a Hide: update it there to connect that way. Adding it as an SSH device."
-        ),
-        Some("refused") => eprintln!(
-            "Hide on {alias} refused the request that came over SSH (this machine's diagnostic log names its reason): connecting as a Hide needs it to answer. Adding it as an SSH device."
-        ),
-        Some("not_running") => eprintln!(
-            "Hide is installed on {alias} and is not running: log in there and open Hide to connect as a Hide. Adding it as an SSH device."
-        ),
-        _ => {}
+        AliasWay::Server => {
+            let name = match command {
+                DeviceCommand::Add { name, .. } => name.clone(),
+                _ => None,
+            };
+            eprintln!(
+                "{alias} runs no Hide of its own: adding it and starting Hide there, which takes a few minutes. hide device add {alias} --ssh uses it over SSH alone instead."
+            );
+            let ask = json!({"verb":"add_server","alias":alias,"name":name});
+            let answer = crate::workspace_cli::pairing_ask_within(env, ask, ADD_SERVER_BOUND)
+                .map_err(Refused::Unreachable)?;
+            return switched(alias, answer);
+        }
+        AliasWay::OverSsh(Some(line)) => eprintln!("{line} Adding it as an SSH device."),
+        AliasWay::OverSsh(None) => {}
     }
-    // The line says how an SSH device becomes its machine's own Hide: only
-    // when the operator asks for it.
+    // Nothing was read there: the line says how an SSH device becomes its
+    // machine's own Hide, only when the operator asks for it.
     match core(env, command, wait)? {
-        Printed::Value(value, lines) => Ok(Printed::Value(
+        Printed::Value(value, lines) if looked.is_none() => Ok(Printed::Value(
             value,
             format!(
                 "{lines}{alias} is used over SSH. To connect the two as Hides, so it works without this computer, run hide device switch {alias} --install once it is connected.\n"
             ),
         )),
         printed => Ok(printed),
+    }
+}
+
+/// How `hide device add <alias>` adds a Host, by what the daemon's look at
+/// it answered (none when it was not asked, from a Hide pane): pairs with the
+/// Hide it runs, starts one there as a server, or adds it over SSH with the
+/// line of why it is not a server (none when nothing was read).
+#[derive(Debug, PartialEq, Eq)]
+enum AliasWay {
+    Pair,
+    Server,
+    OverSsh(Option<String>),
+}
+
+fn alias_way(alias: &str, looked: Option<&Value>) -> AliasWay {
+    let state = looked.and_then(|looked| looked["looked"]["state"].as_str());
+    let leaves = looked.and_then(|looked| looked["leaves"].as_str());
+    let line = match (state, leaves) {
+        (Some("ready"), _) => return AliasWay::Pair,
+        (Some("absent"), None) => return AliasWay::Server,
+        (Some("absent"), Some(code)) => leaves_line(alias, code),
+        (Some("update_there"), _) => format!(
+            "Hide on {alias} is too old to connect as a Hide: update it there to connect that way."
+        ),
+        (Some("refused"), _) => format!(
+            "Hide on {alias} refused the request that came over SSH (this machine's diagnostic log names its reason): connecting as a Hide needs it to answer."
+        ),
+        (Some("not_running"), _) => format!(
+            "Hide is installed on {alias} and is not running: log in there and open Hide to connect as a Hide."
+        ),
+        (Some("not_reached"), _) => format!(
+            "SSH could not sign in to {alias} without asking (a password, a passphrase or a key's touch) or did not reach it, so it cannot be connected as a server."
+        ),
+        _ => return AliasWay::OverSsh(None),
+    };
+    AliasWay::OverSsh(Some(line))
+}
+
+/// Why a machine with no Hide of its own is not connected as a server, by
+/// the code its look answered (`pairing_ssh::HostLook::leaves`).
+fn leaves_line(alias: &str, code: &str) -> String {
+    match code {
+        "windows" => format!(
+            "{alias} runs Windows, which is not connected as a server yet: to use it as one, install Hide on that PC and connect the two by a link it shares."
+        ),
+        "no_systemd" => format!(
+            "{alias} has no systemd, so nothing would start its Hide again: it cannot be connected as a server."
+        ),
+        "ssh_mac_from_mac_only" => format!(
+            "A Mac takes a Hide only from a Mac: install Hide on {alias} and connect the two by a link it shares."
+        ),
+        "ssh_not_reached" => {
+            format!("SSH did not answer which system {alias} runs, so no Hide is started there.")
+        }
+        _ => format!(
+            "{alias} runs a system Hide is not started on, so it cannot be connected as a server."
+        ),
     }
 }
 
@@ -843,7 +947,11 @@ fn dialed_by(env: &Env, alias: &str) -> Option<Value> {
 
 /// One ask of this machine's daemon about pairing.
 fn pairing(env: &Env, ask: Value) -> Result<Value, Refused> {
-    let mut answer = crate::workspace_cli::pairing_ask(env, ask).map_err(Refused::Unreachable)?;
+    answered(crate::workspace_cli::pairing_ask(env, ask).map_err(Refused::Unreachable)?)
+}
+
+/// A pairing's answer as a value, or its refusal.
+fn answered(mut answer: Value) -> Result<Value, Refused> {
     if answer["ok"] == true {
         if let Some(fields) = answer.as_object_mut() {
             fields.remove("ok");
@@ -856,6 +964,33 @@ fn pairing(env: &Env, ask: Value) -> Result<Value, Refused> {
         .to_owned();
     let message = answer["next_action"].as_str().unwrap_or(&code).to_owned();
     Err(Refused::Answer { code, message })
+}
+
+/// What adding `alias` to a machine this computer is paired with already did
+/// with the alias: recorded once a carrier over it proved that
+/// machine's key, and otherwise why not.
+fn alias_line(alias: &str, ssh: &str) -> String {
+    match ssh {
+        "recorded" => format!(
+            "{alias} reaches a computer this one is already connected to: from now on they connect over SSH through {alias} when no direct path opens.\n"
+        ),
+        "not_proved" => format!(
+            "{alias} reaches a computer that did not prove it is the one this computer is connected to: nothing was recorded.\n"
+        ),
+        "check_timed_out" => format!(
+            "The computer {alias} reaches did not answer the check in time: nothing was recorded. Run hide device add {alias} again.\n"
+        ),
+        "update_there" => format!(
+            "Hide on {alias} is too old to connect over SSH: update it there and run hide device add {alias} again.\n"
+        ),
+        "hide_absent" => format!(
+            "{alias} has no hide command where Hide links it: open Hide there once and run hide device add {alias} again.\n"
+        ),
+        "hide_not_running" => format!(
+            "Hide is not running on {alias}: open it there and run hide device add {alias} again.\n"
+        ),
+        other => format!("{alias} is already connected; the SSH check answered {other}.\n"),
+    }
 }
 
 /// A yes or no the operator types at this terminal. Anything but a yes,
@@ -1253,6 +1388,32 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
 /// (operator decision 2026-11-24): the rule every switch passes, said
 /// to the one who asked at a terminal. `condition` is what the machine
 /// said (`pairing_ssh::Condition::payload`).
+/// A switch's answer, of `hide device switch` or of an `add` that connects
+/// its machine as a server, for the one who asked: how it ended, or why it
+/// did not start.
+fn switched(device: &str, mut answer: Value) -> Result<Printed, Refused> {
+    if answer["ok"] != true {
+        let code = answer["reason"]
+            .as_str()
+            .unwrap_or("device_unavailable")
+            .to_owned();
+        let message = answer["next_action"].as_str().unwrap_or(&code).to_owned();
+        return Err(Refused::Answer { code, message });
+    }
+    if let Some(fields) = answer.as_object_mut() {
+        fields.remove("ok");
+    }
+    let lines = match answer["switch"].as_str() {
+        Some("left") => left_line(device, &answer["condition"]),
+        Some("held") => held_line(device, &answer),
+        Some("install_needed") => format!(
+            "{device} runs no Hide of its own. Run hide device switch {device} --install to start one there from this machine's Hide program, which is already installed in that account, or install Hide there yourself and run the switch again.\n"
+        ),
+        _ => switched_lines(device, &answer["condition"]),
+    };
+    Ok(Printed::Value(answer, lines))
+}
+
 fn left_line(device: &str, condition: &Value) -> String {
     let stays = format!("{device} is not switched and is used as before");
     let then = format!("then run hide device switch {device} again");
@@ -1281,13 +1442,22 @@ fn left_line(device: &str, condition: &Value) -> String {
 /// that does not log its account in by itself connects again after a
 /// restart only once someone logs in there.
 fn switched_lines(device: &str, condition: &Value) -> String {
-    let switched =
-        format!("Switched {device} to the Hide on its machine. Its running terminals carry on.\n");
+    format!(
+        "Switched {device} to the Hide on its machine. Its running terminals carry on.\n{}",
+        restart_line(condition)
+    )
+}
+
+/// The line a server connection goes on with when its machine said it
+/// (`pairing_ssh::Condition::payload`): a Mac that does not log its account
+/// in by itself connects again after a restart only once someone logs in
+/// there. Empty for any other machine.
+fn restart_line(condition: &Value) -> &'static str {
     match condition["kind"].as_str() {
-        Some("auto_login_off") => format!(
-            "{switched}Automatic login is off on that Mac: after it restarts, log in there once and it connects again.\n"
-        ),
-        _ => switched,
+        Some("auto_login_off") => {
+            "Automatic login is off on that Mac: after it restarts, log in there once and it connects again.\n"
+        }
+        _ => "",
     }
 }
 
@@ -1306,22 +1476,30 @@ fn held_line(device: &str, answer: &Value) -> String {
 }
 
 /// A paired machine: who opens whom, whether the two are connected, and the
-/// path the connection takes now in one word (D-86).
+/// path the connection takes now in one word (D-86). A relayed one whose SSH
+/// route waits for the operator says why, as its row does.
 fn peer_line(peer: &Value) -> String {
     let text = |key: &str| peer[key].as_str().unwrap_or_default();
-    let mut line = format!(
-        "{}  {}  {}\n",
-        text("id"),
-        text("name"),
-        match (peer["connected"] == true, text("path")) {
-            (true, "direct") => "connected · direct",
-            (true, "tailscale") => "connected · Tailscale",
-            (true, "relay") => "connected · relay",
-            // A WSL distribution and its PC: one machine, no path to name.
-            (true, _) => "connected",
-            (false, _) => "not connected",
-        },
-    );
+    let name = text("name");
+    let parked = match peer["ssh"]["blocked"].as_str() {
+        Some("sign_in") => " · SSH: sign in needed".to_owned(),
+        Some("check_host_key") => " · SSH: check the server key".to_owned(),
+        Some("reopen_hide") => " · SSH: open Hide again".to_owned(),
+        Some("update_there") => format!(" · SSH: update {name}"),
+        Some("retry") => " · SSH: retry".to_owned(),
+        Some("not_saved") => " · SSH: could not save, retry".to_owned(),
+        _ => String::new(),
+    };
+    let state = match (peer["connected"] == true, text("path")) {
+        (true, "direct") => "connected · direct".to_owned(),
+        (true, "tailscale") => "connected · Tailscale".to_owned(),
+        (true, "ssh") => "connected · SSH".to_owned(),
+        (true, "relay") => format!("connected · relay{parked}"),
+        // A WSL distribution and its PC: one machine, no path to name.
+        (true, _) => "connected".to_owned(),
+        (false, _) => "not connected".to_owned(),
+    };
+    let mut line = format!("{}  {name}  {state}\n", text("id"));
     if let Some(opens) = peer["opens"].as_str() {
         line.push_str(&format!(
             "  this machine opens it: {}\n",
@@ -1457,6 +1635,38 @@ mod tests {
             first(peer(false, Value::Null)),
             "m1  Mac mini  not connected"
         );
+        assert_eq!(
+            first(peer(true, json!("ssh"))),
+            "m1  Mac mini  connected · SSH"
+        );
+    }
+
+    /// A relayed machine whose SSH route waits for the operator says why,
+    /// naming the machine and never the alias.
+    #[test]
+    fn a_relayed_machine_says_why_its_ssh_route_waits() {
+        let first = |blocked: &str| {
+            let peer = json!({"id": "m1", "name": "Mac mini", "connected": true, "path": "relay", "ssh": {"blocked": blocked}});
+            peer_line(&peer).lines().next().unwrap().to_owned()
+        };
+        for (blocked, said) in [
+            ("sign_in", "SSH: sign in needed"),
+            ("check_host_key", "SSH: check the server key"),
+            ("reopen_hide", "SSH: open Hide again"),
+            ("update_there", "SSH: update Mac mini"),
+            ("retry", "SSH: retry"),
+            ("not_saved", "SSH: could not save, retry"),
+        ] {
+            assert_eq!(
+                first(blocked),
+                format!("m1  Mac mini  connected · relay · {said}")
+            );
+        }
+        let direct = json!({"id": "m1", "name": "Mac mini", "connected": true, "path": "direct", "ssh": {"blocked": "retry"}});
+        assert_eq!(
+            peer_line(&direct).lines().next().unwrap(),
+            "m1  Mac mini  connected · direct"
+        );
     }
 
     /// `projects-ssh` takes each folder the asking machine had registered
@@ -1507,10 +1717,27 @@ mod tests {
     /// takes no word, and no `--json` that would promise an answer line.
     #[test]
     fn carry_takes_nothing_and_answers_no_json() {
-        assert_eq!(parse_words(&["carry"]).unwrap().verb, Verb::Carry);
+        assert_eq!(
+            parse_words(&["carry"]).unwrap().verb,
+            Verb::Carry { ssh: false }
+        );
         assert!(parse_words(&["carry", "Ubuntu"]).is_err());
         assert!(parse_words(&["carry", "--json"]).is_err());
         assert!(parse_words(&["carry", "--wait"]).is_err());
+    }
+
+    /// `carry --ssh` takes its one flag once and nothing else, and no other
+    /// verb takes it.
+    #[test]
+    fn carry_over_ssh_takes_one_flag() {
+        assert_eq!(
+            parse_words(&["carry", "--ssh"]).unwrap().verb,
+            Verb::Carry { ssh: true }
+        );
+        assert!(parse_words(&["carry", "--ssh", "--ssh"]).is_err());
+        assert!(parse_words(&["carry", "--ssh", "--json"]).is_err());
+        assert!(parse_words(&["carry", "--ssh", "studio"]).is_err());
+        assert!(parse_words(&["list", "--ssh"]).is_err());
     }
 
     #[test]
@@ -1560,6 +1787,9 @@ mod tests {
         assert!(parse_words(&["rename", "win", "a", "b"]).is_err());
     }
 
+    /// An alias is added with an optional name; with `--ssh` it is the
+    /// core's SSH device alone, whatever its machine runs (operator
+    /// decision 2026-11-28), and a link takes no `--ssh`.
     #[test]
     fn add_takes_an_alias_with_an_optional_name() {
         assert_eq!(
@@ -1568,6 +1798,7 @@ mod tests {
                 verb: Verb::Core(DeviceCommand::Add {
                     ssh_alias: "studio".into(),
                     name: Some("Studio".into()),
+                    host_consent: false,
                 }),
                 json: false,
                 wait: false,
@@ -1578,6 +1809,44 @@ mod tests {
         assert!(parse_words(&["add", "a", "--name"]).is_err());
         assert!(parse_words(&["list", "--name", "x"]).is_err());
         assert!(parse_words(&["add", "studio", "--socket", "/x"]).is_err());
+        assert_eq!(
+            parse_words(&["add", "studio", "--ssh"]).map(|cli| cli.verb),
+            Ok(Verb::AddOverSsh(DeviceCommand::Add {
+                ssh_alias: "studio".into(),
+                name: None,
+                host_consent: false,
+            }))
+        );
+        assert!(parse_words(&["add", "hide://pair#x", "--ssh"]).is_err());
+        assert!(parse_words(&["add", "studio", "--ssh", "--ssh"]).is_err());
+        assert!(parse_words(&["list", "--ssh"]).is_err());
+    }
+
+    /// The default of `hide device add <alias>` (operator decision
+    /// 2026-11-28): a Host whose look found no Hide and nothing the switch
+    /// rule leaves is added as a server, one running Hide is paired, any
+    /// other is added over SSH with the line of why, and one not looked at
+    /// (from a Hide pane) is added over SSH as before.
+    #[test]
+    fn an_alias_is_added_as_a_server_only_when_its_look_found_a_machine_that_takes_hide() {
+        let look = |state: &str, leaves: Option<&str>| json!({"alias": "box", "looked": {"state": state}, "system": "linux", "leaves": leaves});
+        assert_eq!(
+            alias_way("box", Some(&look("absent", None))),
+            AliasWay::Server
+        );
+        assert_eq!(alias_way("box", Some(&look("ready", None))), AliasWay::Pair);
+        assert_eq!(alias_way("box", None), AliasWay::OverSsh(None));
+        assert_eq!(
+            alias_way("box", Some(&look("absent", Some("windows")))),
+            AliasWay::OverSsh(Some(leaves_line("box", "windows")))
+        );
+        for state in ["not_reached", "update_there", "refused", "not_running"] {
+            let way = alias_way("box", Some(&look(state, None)));
+            assert!(
+                matches!(&way, AliasWay::OverSsh(Some(line)) if line.contains("box")),
+                "{state}: {way:?}"
+            );
+        }
     }
 
     /// The operator's decision of 2026-11-24: a device that moved to its
@@ -1699,6 +1968,7 @@ mod tests {
             );
         }
 
+        assert_eq!(restart_line(&Value::Null), "");
         let switched =
             "Switched studio to the Hide on its machine. Its running terminals carry on.\n";
         assert_eq!(

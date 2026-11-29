@@ -19,6 +19,14 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Restore active support with hooks Hide installs and measured context and title contracts.",
 };
 
+/// What Cursor's chat store keeps of a step besides an answer's text: its
+/// kind alone, so its thread holds the requests and the answers.
+const CURSOR_STEP_KIND_ONLY: CapabilityAbsence = CapabilityAbsence {
+    reason: "Cursor's chat store keeps a tool step's and a thought's kind and none of its input, output, image or change.",
+    evidence: "hide-session/tests/fixtures/thread/cursor-2026.10.01/login.json",
+    would_change: "Cursor records a tool step's call and result in its chat store, or a pinned Cursor build writes them elsewhere.",
+};
+
 /// A retired agent is never rung, so it has no screen to declare.
 const RETIRED_SCENES: scene::SceneDeclaration = {
     const GONE: Capability<scene::SceneCase> = Support::Unsupported(RETIRED_CONTEXT_ABSENCE);
@@ -310,6 +318,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Dim,
+                cut: false,
             }],
             // Claude Code counts a paste's line breaks: twelve lines show `+11
             // lines` (`tests/fixtures/composer/claude-3-pasted.ansi`).
@@ -417,6 +426,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "Ask Codex to do anything",
                 style: Style::Dim,
+                cut: true,
             }],
             // Codex shows a paste as its text.
             pasted: None,
@@ -529,6 +539,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Italic,
+                cut: false,
             }],
             // (`tests/fixtures/composer/grok-3-pasted.ansi`)
             pasted: Some(PasteMark {
@@ -646,6 +657,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "Ask anything…",
                 style: Style::Rgb(128, 128, 128),
+                cut: false,
             }],
             // (`tests/fixtures/composer/opencode-3-pasted.ansi`; a 18-line brief
             // showed `~18 lines` on Windows, agent journey run 41951563729)
@@ -872,9 +884,14 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             marker: &["╰─"],
             trailer: 0,
             under: None,
+            // The next prompt omp 19 predicts after a turn is ghost text in
+            // its theme's `dim` colour with no SGR attribute, and a theme may
+            // give typed text that colour, so a prediction holds text
+            // (`tests/fixtures/composer/omp-19.2.1-predicted.ansi`).
             empty: &[Placeholder {
                 text: "⇧⇥ to change thinking effort",
                 style: Style::Any,
+                cut: false,
             }],
             // omp marks a paste with its number alone (`📄 #1`), which no count ties to the text.
             pasted: None,
@@ -1007,6 +1024,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             empty: &[Placeholder {
                 text: "",
                 style: Style::Palette(8),
+                cut: false,
             }],
             // (`tests/fixtures/composer/agy-3-pasted.ansi`)
             pasted: Some(PasteMark {
@@ -1100,10 +1118,13 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
     resume: None,
     conversation: Some(SessionFormat::Cursor),
     titles: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
-    thread: Support::Unsupported(CapabilityAbsence {
-        reason: "Cursor is retired from active support; its records are read for search and Memory only.",
-        evidence: "docs/agent-hooks.md",
-        would_change: "Restore active support with a pinned Cursor transcript sample and a thread converter.",
+    thread: Support::Supported(ThreadReading {
+        format: SessionFormat::Cursor,
+        absent: &[
+            (ThreadPart::Image, CURSOR_STEP_KIND_ONLY),
+            (ThreadPart::FileChange, CURSOR_STEP_KIND_ONLY),
+            (ThreadPart::CommandOutput, CURSOR_STEP_KIND_ONLY),
+        ],
     }),
     composer: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),
     input: TYPED_ONLY,

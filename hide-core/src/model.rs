@@ -103,6 +103,9 @@ pub struct Snapshot {
     /// mark a switch in progress, and the geometry drawn is always one the
     /// engine has already applied.
     pub pane_layouts: Vec<PaneLayoutSnapshot>,
+    /// What the pane floor says of the tabs on screen (`runtime::pane_floor`):
+    /// the panes a split right is refused for, and each tab's least width.
+    pub pane_floor: PaneFloorSnapshot,
     pub terminal: TerminalSnapshot,
     pub editor: EditorSnapshot,
     pub sessions: SessionsSnapshot,
@@ -187,6 +190,11 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_optional_shared")]
     pub desk_mentions: Option<Arc<DeskMentionsSnapshot>>,
+    /// The cards of the sessions the open session conversation names, its
+    /// own section so a card's change never resends a page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_optional_shared")]
+    pub session_cards: Option<Arc<SessionCardsSnapshot>>,
     /// Desk's `/` menu, the agent's own commands, its own section for the
     /// same reason.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2149,6 +2157,15 @@ impl<T> PartialEq for Derived<T> {
 
 impl<T> Eq for Derived<T> {}
 
+/// Whether the pane's agent has a conversation reader and a usable session reference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadCapability {
+    None,
+    Pending,
+    Ready,
+}
+
 /// An agent's state on four independent lifecycle axes, plus the values the shell draws
 /// from them.
 ///
@@ -2160,6 +2177,11 @@ impl<T> Eq for Derived<T> {}
 /// rule 4).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SidebarAgentSnapshot {
+    /// From the session reader boundary, for this machine and connected devices alike.
+    pub thread_capability: ThreadCapability,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_identity: Option<String>,
+
     /// The machine the row's pane is on (the core's own node id, or a
     /// device's) and the id that machine gives the pane (`w1:p2`), read from
     /// `pane_id` by the one address owner (`crate::address`) before every
@@ -3887,6 +3909,30 @@ pub struct OperatorFocusAck {
 pub enum PaneLayoutDirection {
     Right,
     Down,
+}
+
+/// The pane floor's answers for the tabs on screen (`docs/UI_BEHAVIOR.md`,
+/// The pane floor), judged in the core alone (`runtime::pane_floor`) and
+/// only drawn by the web shell: the terminal menu's Split right and the pane
+/// menu's Fork agent to the side read `split_right`, and Agent Views' minimum
+/// beside a standing desk reads `min_width_px`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PaneFloorSnapshot {
+    /// Each pane a split right is refused for, by its id, with why.
+    pub split_right: BTreeMap<String, PaneFloorRefusal>,
+    /// Each tab on screen, by its id, with the least width in CSS pixels its
+    /// panes need for each to keep the floor: one pane's while it is zoomed.
+    pub min_width_px: BTreeMap<String, f64>,
+}
+
+/// Why a width-changing operation is refused by the pane floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneFloorRefusal {
+    /// A pane would hold fewer columns than the floor.
+    TooNarrow,
+    /// The window drawing the tab has not reported its size yet.
+    Unmeasured,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -9039,6 +9085,7 @@ impl Snapshot {
                 operator_focus: Vec::new(),
             },
             pane_layouts: Vec::new(),
+            pane_floor: PaneFloorSnapshot::default(),
             terminal: TerminalSnapshot {
                 headers: BTreeMap::new(),
                 pane_id: None,
@@ -9123,6 +9170,7 @@ impl Snapshot {
             desk_live: None,
             desk_jobs: None,
             desk_mentions: None,
+            session_cards: None,
             desk_commands: None,
             access: None,
             automations: None,
@@ -9185,6 +9233,7 @@ pub struct SnapshotDeltaPayload {
     pub desk_live: Option<Arc<DeskLiveSnapshot>>,
     pub desk_jobs: Option<Arc<DeskJobsSnapshot>>,
     pub desk_mentions: Option<Arc<DeskMentionsSnapshot>>,
+    pub session_cards: Option<Arc<SessionCardsSnapshot>>,
     pub desk_commands: Option<Arc<DeskCommandsSnapshot>>,
     pub access: Option<Arc<AccessSnapshot>>,
     pub automations: Option<Arc<crate::automations::AutomationsSnapshot>>,
@@ -9247,6 +9296,8 @@ pub struct SnapshotDeltaWire<'a> {
     pub desk_jobs: Option<&'a DeskJobsSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desk_mentions: Option<&'a DeskMentionsSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_cards: Option<&'a SessionCardsSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desk_commands: Option<&'a DeskCommandsSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9313,6 +9364,7 @@ impl<'a> SnapshotDeltaWire<'a> {
             desk_live: payload.desk_live.as_deref(),
             desk_jobs: payload.desk_jobs.as_deref(),
             desk_mentions: payload.desk_mentions.as_deref(),
+            session_cards: payload.session_cards.as_deref(),
             desk_commands: payload.desk_commands.as_deref(),
             access: payload.access.as_deref(),
             automations: payload.automations.as_deref(),
@@ -12069,18 +12121,26 @@ mod wire_enum_tests {
             &[
                 DeskJobState::Queued,
                 DeskJobState::Starting,
-                DeskJobState::Working,
-                DeskJobState::Asking,
-                DeskJobState::Done,
+                DeskJobState::Open,
                 DeskJobState::Failed,
                 DeskJobState::Cancelled,
                 DeskJobState::Closed,
                 DeskJobState::MovedOut,
-                DeskJobState::Sleeping,
                 DeskJobState::Archived,
             ],
         );
         checked.insert("desk_job_state");
+        assert_wire(
+            &contract,
+            "desk_job_activity",
+            &[
+                DeskJobActivity::Working,
+                DeskJobActivity::Asking,
+                DeskJobActivity::Done,
+                DeskJobActivity::Sleeping,
+            ],
+        );
+        checked.insert("desk_job_activity");
         assert_wire(
             &contract,
             "desk_ask_kind",
@@ -12137,6 +12197,18 @@ mod wire_enum_tests {
             &[DeskJobLocationKind::Checkout, DeskJobLocationKind::Worktree],
         );
         checked.insert("desk_job_location");
+        let capabilities = [
+            ThreadCapability::None,
+            ThreadCapability::Pending,
+            ThreadCapability::Ready,
+        ];
+        for capability in capabilities {
+            match capability {
+                ThreadCapability::None | ThreadCapability::Pending | ThreadCapability::Ready => {}
+            }
+        }
+        assert_wire(&contract, "thread_capability", &capabilities);
+        checked.insert("thread_capability");
         let thread_states = [
             ThreadState::Closed,
             ThreadState::Loading,
@@ -12188,15 +12260,43 @@ mod wire_enum_tests {
         let thread_inputs = [
             ThreadInputState::Sending,
             ThreadInputState::Sent,
+            ThreadInputState::Queued,
             ThreadInputState::Refused,
         ];
         for variant in thread_inputs {
             match variant {
-                ThreadInputState::Sending | ThreadInputState::Sent | ThreadInputState::Refused => {}
+                ThreadInputState::Sending
+                | ThreadInputState::Sent
+                | ThreadInputState::Queued
+                | ThreadInputState::Refused => {}
             }
         }
         assert_wire(&contract, "session_thread_input_state", &thread_inputs);
         checked.insert("session_thread_input_state");
+        let queue_states = [InputQueueState::Waiting, InputQueueState::Paused];
+        for variant in queue_states {
+            match variant {
+                InputQueueState::Waiting | InputQueueState::Paused => {}
+            }
+        }
+        assert_wire(&contract, "input_queue_state", &queue_states);
+        checked.insert("input_queue_state");
+        let queue_failures = [
+            crate::input_queue::Failure::Uncertain,
+            crate::input_queue::Failure::DeviceUnreachable,
+            crate::input_queue::Failure::FileMissing,
+            crate::input_queue::Failure::Refused,
+        ];
+        for variant in queue_failures {
+            match variant {
+                crate::input_queue::Failure::Uncertain
+                | crate::input_queue::Failure::DeviceUnreachable
+                | crate::input_queue::Failure::FileMissing
+                | crate::input_queue::Failure::Refused => {}
+            }
+        }
+        assert_wire(&contract, "input_queue_failure", &queue_failures);
+        checked.insert("input_queue_failure");
         let hide_parts = [
             hide_session::thread::HideCall::Plan,
             hide_session::thread::HideCall::Spawn {
@@ -12205,8 +12305,10 @@ mod wire_enum_tests {
                 agent_id: None,
             },
             hide_session::thread::HideCall::Letter {
-                to: String::new(),
+                to: None,
                 body: None,
+                letter_kind: None,
+                reply_to: None,
             },
             hide_session::thread::HideCall::View {
                 view: hide_session::thread::ViewKind::File,
@@ -12333,7 +12435,9 @@ mod wire_enum_tests {
         checked.insert("automation_weekday");
 
         {
-            use crate::peer_machines::{PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerUpdate};
+            use crate::peer_machines::{
+                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
+            };
             let opens = [
                 PeerOpens::Confirming,
                 PeerOpens::Active,
@@ -12369,14 +12473,40 @@ mod wire_enum_tests {
                 PeerPath::Tailscale,
                 PeerPath::Relay,
                 PeerPath::Local,
+                PeerPath::Ssh,
             ];
             for variant in paths {
                 match variant {
-                    PeerPath::Direct | PeerPath::Tailscale | PeerPath::Relay | PeerPath::Local => {}
+                    PeerPath::Direct
+                    | PeerPath::Tailscale
+                    | PeerPath::Relay
+                    | PeerPath::Local
+                    | PeerPath::Ssh => {}
                 }
             }
             assert_wire(&contract, "peer_path", &paths);
             checked.insert("peer_path");
+
+            let blocked = [
+                PeerSshBlocked::SignIn,
+                PeerSshBlocked::CheckHostKey,
+                PeerSshBlocked::ReopenHide,
+                PeerSshBlocked::UpdateThere,
+                PeerSshBlocked::Retry,
+                PeerSshBlocked::NotSaved,
+            ];
+            for variant in blocked {
+                match variant {
+                    PeerSshBlocked::SignIn
+                    | PeerSshBlocked::CheckHostKey
+                    | PeerSshBlocked::ReopenHide
+                    | PeerSshBlocked::UpdateThere
+                    | PeerSshBlocked::Retry
+                    | PeerSshBlocked::NotSaved => {}
+                }
+            }
+            assert_wire(&contract, "peer_ssh_blocked", &blocked);
+            checked.insert("peer_ssh_blocked");
 
             let reasons = [PeerReason::RelayUnreachable, PeerReason::RelayMonthlyLimit];
             for variant in reasons {

@@ -1,6 +1,6 @@
 //! The commands an agent uses instead of the engine's own (PRD engine-bundle-1
 //! D-5, D-13): `hide pane read`, `hide agent read`, `hide pane send`,
-//! `hide pane open --beside` and `hide workspace purpose`.
+//! `hide pane open --beside` and `hide checkout purpose`.
 //!
 //! The daemon admits the caller through its pane proof, the runtime resolves
 //! the pane and the engine under its lock (`Runtime::prepare_pane_command`),
@@ -78,7 +78,7 @@ pub enum PaneCommand {
     /// `hide pane open --beside [--focus] -- <command>`: the words after
     /// `--`, joined by spaces into the line the new pane's shell runs.
     Open { command: String, focus: bool },
-    /// `hide workspace purpose <text>`: an empty text clears the purpose.
+    /// `hide checkout purpose <text>`: an empty text clears the purpose.
     Purpose {
         text: String,
         /// The root of the Git checkout the command ran in, spelled as its
@@ -205,7 +205,7 @@ pub fn next_action(code: &str) -> Option<&'static str> {
             "This pane's program is not known to take a paste as one; send one line at a time, with --key enter between lines only if each line should be submitted"
         }
         "pane_asleep" => {
-            "The agent in that pane is asleep or waking; send it a letter with hide request send instead"
+            "The agent in that pane is asleep or waking; send it a letter with hide letter send instead"
         }
         "composer_not_empty" => {
             "Someone typed into the agent's input box and its text may be a person's draft; nothing was sent. Read the pane with hide pane read, and send again once the box is empty or submitted"
@@ -245,15 +245,22 @@ pub fn next_action(code: &str) -> Option<&'static str> {
             "Name the agent by its registration id or its pane, both shown by hide ps"
         }
         "pane_required" => "Run the command in a pane of Hide",
-        "caller_context_changed" => {
-            "Run hide workspace info and retry from the checkout you are in"
-        }
+        "caller_context_changed" => "Run hide checkout show and retry from the checkout you are in",
         "purpose_no_workspace" => "Open the checkout in Hide and retry",
         "purpose_checkout_unlisted" => {
             "Hide lists this folder in no checkout of your pane's project yet; retry once its row shows in the sidebar, or run the command from a pane opened in it"
         }
         "pane_open_unconfirmed" => {
             "Run hide ps to see whether the pane opened before you open another"
+        }
+        "pane_too_narrow" => {
+            "Your pane is too narrow to split: each side would be under the narrowest pane an agent's input box reads in, so nothing was opened; ask the operator to widen it, or run the command in a pane of its own"
+        }
+        "pane_unmeasured" => {
+            "The panes of your tab are not drawn yet, so nothing was opened; run the same command again in a moment"
+        }
+        "pane_tab_busy" => {
+            "Your tab is still busy with the splits and moves ahead of this one, so nothing was opened; run the same command again in a moment"
         }
         "shell_not_ready" => {
             "The pane opened but its shell did not take the command; type it with hide pane send <pane> <command> --enter"
@@ -298,7 +305,7 @@ pub struct PaneOpened {
     pub focused: bool,
 }
 
-/// `hide workspace purpose`: the purpose the checkout now shows.
+/// `hide checkout purpose`: the purpose the checkout now shows.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PurposeSet {
     /// The folder of the checkout that shows it.
@@ -349,9 +356,13 @@ pub(crate) enum Step {
         text: Option<String>,
         enter: bool,
     },
-    /// A read another machine's core answers (`Runtime::core_pane_forward`).
+    /// A read or a send another machine's core answers
+    /// (`Runtime::core_pane_forward`).
     Core(Box<crate::core_calls::Forward>),
     Open {
+        /// The caller's pane as the core names it, whose tab's line the
+        /// split waits its turn in (`runtime::BesideTurn`).
+        pane: String,
         caller: String,
         cwd: String,
         command: String,
@@ -488,11 +499,15 @@ impl Prepared {
                 }
             }
             Step::Open {
+                pane,
                 caller,
                 cwd,
                 command,
                 focus,
             } => {
+                let turn = crate::runtime::BesideTurn::take(&runtime, &pane)
+                    .map_err(|refusal| refusal.code("pane_"))?;
+                turn.confirm().map_err(|refusal| refusal.code("pane_"))?;
                 let raw = engine
                     .split_beside(wait, &caller, Some(&cwd), Default::default())
                     .map_err(|error| {
@@ -503,6 +518,9 @@ impl Prepared {
                         };
                         failed("open", &caller, &error, unknown)
                     })?;
+                // Drawn and holding the tab's line until the engine's layout
+                // lists it, in the step that lets the turn go.
+                turn.finish(Some((pane.as_str(), raw.as_str())));
                 crate::diagnostic!(
                     json!({"component":"pane_command","kind":"pane_command.opened",
                     "pane_id":caller,"created":raw,"focus":focus})
@@ -956,6 +974,9 @@ mod tests {
             "target_ambiguous",
             "pane_required",
             "pane_open_unconfirmed",
+            "pane_too_narrow",
+            "pane_unmeasured",
+            "pane_tab_busy",
             "shell_not_ready",
             "nothing_to_send",
             "text_invalid",

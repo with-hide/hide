@@ -4,7 +4,7 @@
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
 
-import { ArrowUpIcon, ChevronLeftIcon, TerminalIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronLeftIcon, SquareIcon, TerminalIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Elapsed, useRunningClock } from "../components/elapsed";
 import { Button } from "../components/ui/button";
@@ -12,6 +12,7 @@ import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { WorkingOwl } from "../WorkingOwl";
 
 /** The column a row's second line starts in: under the title, after the lead column. */
 export const ROW_INSET = "pl-[calc(var(--size-agent-mark)+var(--spacing-sm))]";
@@ -101,12 +102,14 @@ export function StatusStrip({ lead, word, tone, line, since }: { lead?: ReactNod
 }
 
 /**
- * What the agent does now, at the foot of its conversation, its time counted on the phone: `생각 중 · 4초` (Doop 09), or with
- * `clock` a command's line, the terminal mark and a running clock, `>_ 명령 실행 중 · 0:42` (Doop 02).
+ * What the agent does now, at the foot of its conversation, after Hide's small owl looking about (`WorkingOwl`), its time
+ * counted on the phone: `생각 중 · 4초` (Doop 09), or with `clock` a command's line, the terminal mark and a running clock,
+ * `>_ 명령 실행 중 · 0:42` (Doop 02).
  */
 export function ActivityLine({ word, since, clock = false, time }: { word: string; since: number; clock?: boolean; time?: string }) {
   return (
     <p className="flex items-center gap-xs pt-xs text-body" data-phone-activity={word}>
+      <WorkingOwl />
       {clock ? <TerminalIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-agent-working opacity-(--opacity-secondary)" /> : null}
       <span className="text-agent-working opacity-(--opacity-secondary)">{word}</span>
       <span aria-hidden="true" className="text-muted-foreground">·</span>
@@ -127,9 +130,10 @@ const COMPOSER_LINES = 4;
 /**
  * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end. With `lines` it takes new
  * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box.
- * `input` and `send` carry each screen's own name, limit and test marks.
+ * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
+ * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, lead, input, send }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, input, send, onStop }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -137,17 +141,21 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   disabled: boolean;
   sendDisabled: boolean;
   lines?: boolean;
+  /** Focus lights the frame's border and ring, as `Input` draws them; off, the frame keeps one quiet border in focus. */
+  ring?: boolean;
   /** What stands before the field inside its frame, such as the reply bar's `+` (Doop 08). */
   lead?: ReactNode;
   input?: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "placeholder" | "disabled"> & DataProps;
   send?: DataProps;
+  /** ■ beside send while the agent works (PRD desk-queue B33); send then puts the words in the waiting line (B32). */
+  onStop?: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const tall = useGrowingField(lines ? value : null);
   const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
-    // The rounded frame is the field: it takes the field's focus ring and its over-limit mark, as `Input` draws them on its own border.
-    <form className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs focus-within:border-ring focus-within:ring-1 focus-within:ring-ring has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", tall.grown ? "items-end rounded-xl" : "rounded-full", lead ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "items-end rounded-xl" : "rounded-full", lead ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
       {lines ? (
         <Textarea
@@ -176,6 +184,11 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
           className={cn(field, "h-(--size-touch-target)")}
         />
       )}
+      {onStop ? (
+        <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
+          <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
+        </Button>
+      ) : null}
       <Button {...send} variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
         <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
       </Button>

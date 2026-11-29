@@ -3,7 +3,7 @@
 use crate::env::Env;
 use hide_core::{coordination::Command, delivery::Command as Delivery};
 use std::collections::BTreeMap;
-pub const USAGE: &str = "hide agent register [--check] [--machine <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live] [--machine <device id>]\nhide agent show <id|name|pane|here>\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--machine <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--machine <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
+pub const USAGE: &str = "hide agent register [--check] [--machine <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live] [--machine <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--machine <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--machine <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
 
 pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--machine <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
 
@@ -63,7 +63,7 @@ Use delegation for work you will collect and report, and handoff for independent
 Responsibility cannot be changed after spawn; reusing an intent with another mode is refused.
 
 Start the agent on a connected device with --machine <device id>, from the machine that runs Hide:
-  The id is the device_id `hide workspace info` shows and the machine `hide agent list` shows for agents there.
+  The id is the device_id `hide checkout show` shows and the machine `hide agent list` shows for agents there.
   --repo and --path are then paths on that device. Your own id, or no --machine, starts the agent here.
   An agent running on a device cannot use --machine: it is refused with machine_not_permitted.
   A device id that is unknown or not connected, a repository missing on the device or an agent not installed there is refused before anything is created.
@@ -741,7 +741,7 @@ mod tests {
         assert!(
             SPAWN_HELP.starts_with("hide agent spawn [--parent <here|id>] [--machine <device id>]")
         );
-        assert!(SPAWN_HELP.contains("`hide workspace info`"));
+        assert!(SPAWN_HELP.contains("`hide checkout show`"));
         assert!(SPAWN_HELP.contains("`hide agent list`"));
     }
 

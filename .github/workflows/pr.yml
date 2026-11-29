@@ -157,6 +157,11 @@ jobs:
       repeat-web: ${{ steps.plan.outputs.repeat-web }}
       repeat-units: ${{ steps.plan.outputs.repeat-units }}
       repeat-rust: ${{ steps.plan.outputs.repeat-rust }}
+      # The changed Rust files that selected those modules (a JSON list of
+      # paths): a known flaky test declared in one is repeated, and one only
+      # a parent module or helper reached is left out (docs/TESTING.md, "The
+      # repeat lane").
+      repeat-rust-files: ${{ steps.plan.outputs.repeat-rust-files }}
       # Whether this run takes a macOS runner: `true` for main's push run, the
       # nightly and a pull request that changes a macOS path
       # (`scripts/ci-plan.py`, MACOS_PATHS); otherwise the plan leaves the
@@ -262,6 +267,9 @@ jobs:
           python3 scripts/check-device-kits-single-source.py
           bash scripts/check-agent-folders.sh
           python3 scripts/check-herdr-names.py
+          python3 scripts/check-docs.py
+          python3 scripts/check-retired-spellings.py
+          python3 scripts/check-shell-structure.py
 
       # Reads the pull request's body, which no merge group carries, so a merge
       # group's `policy` leaves it out.
@@ -547,12 +555,16 @@ jobs:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.lanes), 'repeat')
     uses: ./.github/workflows/repeat.yml
+    # `issues: read`: the lane reads the open `quarantine` issues to leave out
+    # the known flaky tests the pull request did not change.
     permissions:
       contents: read
+      issues: read
     with:
       web: ${{ needs.plan.outputs.repeat-web }}
       units: ${{ needs.plan.outputs.repeat-units }}
       rust: ${{ needs.plan.outputs.repeat-rust }}
+      rust-files: ${{ needs.plan.outputs.repeat-rust-files }}
 
   # The OS contract's Linux and Windows legs (see os-contract.yml), for any
   # change to what differs by system; its Windows leg only when `plan` says
@@ -745,8 +757,9 @@ jobs:
       include-macos: ${{ needs.plan.outputs.macos == 'true' }}
       macos-compile-runner: ${{ needs.plan.outputs.self-hosted-macos }}
       web-typechecked: ${{ contains(fromJSON(needs.plan.outputs.lanes), 'checks') }}
-      # A pull request checks the package, not the optimizer; main's push run
-      # and the nightly build what ships and save the release dependency set.
+      # A pull request checks the package, not the optimizer, and reads the
+      # quick dependency set `package-cache.yml` saves on main; the nightly, a
+      # candidate and a release build what ships from the release set.
       quick-build: ${{ github.event_name == 'pull_request' }}
 
   # A merge queue group's Rust check: formatting and Clippy over the whole
@@ -833,6 +846,7 @@ jobs:
             scripts/ci-plan.py
             scripts/ci-repeat.py
             scripts/rust_scan.py
+            scripts/e2e-shard.py
             scripts/ci-flaky-report.py
           sparse-checkout-cone-mode: false
       - name: Every planned lane succeeded and every other lane was skipped

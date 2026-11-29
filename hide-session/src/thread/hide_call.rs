@@ -20,9 +20,22 @@ pub enum HideCall {
         intent: Option<String>,
         agent_id: Option<String>,
     },
-    /// `hide request send <to>`: a letter, with its body when it was written
-    /// on the command line.
-    Letter { to: String, body: Option<String> },
+    /// `hide letter send <to>`: a letter, with its body when it was written
+    /// on the command line, its `--kind` as typed (`request`, `report`,
+    /// `progress`, `block`; `letter_kind`, since `kind` names the part) and
+    /// the letter it answers (`--reply-to`). `hide letter reply <id>` is a
+    /// letter of kind `reply` to the letter `<id>`: the command names no
+    /// addressee (`to` is none). The answer either call printed names the
+    /// agent the letter went to (`letter_addressee`), which takes the place
+    /// of the word the command was given, a pane id or a name alike.
+    Letter {
+        to: Option<String>,
+        body: Option<String>,
+        #[serde(default)]
+        letter_kind: Option<String>,
+        #[serde(default)]
+        reply_to: Option<String>,
+    },
     /// `hide browser|file|diff open <target>`: a View the session opened,
     /// by the target as typed, and the View id its answer named when the
     /// call printed one (`opened_view`), which is how the View is found;
@@ -80,6 +93,22 @@ pub fn spawned_agent(output: &str) -> Option<String> {
     })
 }
 
+/// The addressee a `hide letter send` or `hide letter reply` call's output
+/// names: the `to` of the letter its `workspace_result` printed, the agent
+/// the letter went to; a refused letter names none.
+pub fn letter_addressee(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let answer = serde_json::from_str::<Value>(line.trim()).ok()?;
+        if answer["ok"] != true {
+            return None;
+        }
+        answer["result"]["to"]
+            .as_str()
+            .filter(|to| !to.is_empty())
+            .map(str::to_owned)
+    })
+}
+
 /// The View a `hide browser|file|diff open` call's output names: the
 /// `view_id` of the `workspace_result` it printed, or of a `--wait`
 /// refusal that came after the View was placed (`applied`), whose View
@@ -107,20 +136,29 @@ fn program_words(words: &[String], syntax: Syntax) -> Option<&[String]> {
 }
 
 fn read(args: &[String]) -> Option<HideCall> {
+    // A session file keeps the spelling the command had when it ran.
+    let args = hide_shell::retired::current(args);
     let (verb, rest) = args.split_first()?;
     let sub = rest.first().map(String::as_str);
     let tail = rest.get(1..).unwrap_or_default();
     match (verb.as_str(), sub) {
-        // `plan` is the name `task` had; a session file still holds it.
-        ("task" | "plan", Some("set" | "node" | "approve" | "drop")) => Some(HideCall::Plan),
+        ("task", Some("set" | "node" | "approve" | "drop")) => Some(HideCall::Plan),
         ("agent", Some("spawn")) => Some(HideCall::Spawn {
             name: option(tail, "--name"),
             intent: option(tail, "--intent"),
             agent_id: None,
         }),
-        ("request", Some("send")) => Some(HideCall::Letter {
-            to: positional(tail, &["--intent", "--body", "--kind", "--reply-to"])?.to_owned(),
+        ("letter", Some("send")) => Some(HideCall::Letter {
+            to: Some(positional(tail, &["--intent", "--body", "--kind", "--reply-to"])?.to_owned()),
             body: option(tail, "--body"),
+            letter_kind: option(tail, "--kind"),
+            reply_to: option(tail, "--reply-to"),
+        }),
+        ("letter", Some("reply")) => Some(HideCall::Letter {
+            to: None,
+            body: option(tail, "--body"),
+            letter_kind: Some("reply".to_owned()),
+            reply_to: Some(positional(tail, &["--intent", "--body"])?.to_owned()),
         }),
         ("browser" | "file" | "diff", Some("open")) => Some(HideCall::View {
             view: match verb.as_str() {
@@ -172,10 +210,12 @@ fn positional<'a>(args: &'a [String], valued: &[&str]) -> Option<&'a str> {
 mod tests {
     use super::*;
 
-    fn letter(to: &str, body: Option<&str>) -> HideCall {
+    fn letter(to: &str, body: Option<&str>, kind: Option<&str>) -> HideCall {
         HideCall::Letter {
-            to: to.to_owned(),
+            to: Some(to.to_owned()),
             body: body.map(str::to_owned),
+            letter_kind: kind.map(str::to_owned),
+            reply_to: None,
         }
     }
 
@@ -199,8 +239,34 @@ mod tests {
                 }),
             ),
             (
+                "hide letter send agent-7 --kind report --intent m:a --body \"끝났어요\"",
+                Some(letter("agent-7", Some("끝났어요"), Some("report"))),
+            ),
+            // The spelling letters had before `hide letter`, which session
+            // files keep for good.
+            (
                 "hide request send agent-7 --kind report --intent m:a --body \"끝났어요\"",
-                Some(letter("agent-7", Some("끝났어요"))),
+                Some(letter("agent-7", Some("끝났어요"), Some("report"))),
+            ),
+            ("hide letter show letter-3", None),
+            (
+                "hide letter send agent-7 --kind=request --reply-to letter-5 --intent m:a --body ok",
+                Some(HideCall::Letter {
+                    to: Some("agent-7".to_owned()),
+                    body: Some("ok".to_owned()),
+                    letter_kind: Some("request".to_owned()),
+                    reply_to: Some("letter-5".to_owned()),
+                }),
+            ),
+            // A reply names the letter it answers, not its addressee.
+            (
+                "hide letter reply letter-9 --intent m:a --body \"고쳤어요\"",
+                Some(HideCall::Letter {
+                    to: None,
+                    body: Some("고쳤어요".to_owned()),
+                    letter_kind: Some("reply".to_owned()),
+                    reply_to: Some("letter-9".to_owned()),
+                }),
             ),
             (
                 "hide browser open --wait http://localhost:5173",
@@ -237,16 +303,43 @@ mod tests {
         }
     }
 
+    /// Every retired spelling of the one table (`hide_shell::retired`) is
+    /// read as the command it is now: a session file keeps the spelling a
+    /// call ran with for good.
+    #[test]
+    fn a_retired_spelling_is_read_as_the_command_it_is_now() {
+        let tails = [
+            "set --json '{}'",
+            "node core --status done",
+            "approve",
+            "show",
+            "send agent-7 --intent m:a --body hi",
+            "spawn --name review --intent m:review",
+            "open docs/mock.png",
+        ];
+        let mut read = 0;
+        for row in hide_shell::retired::TABLE.commands {
+            for tail in tails {
+                let now = format!("hide {} {tail}", row.now.join(" "));
+                let old = format!("hide {} {tail}", row.old.join(" "));
+                let expected = hide_call(&now, Syntax::Posix);
+                read += usize::from(expected.is_some());
+                assert_eq!(hide_call(&old, Syntax::Posix), expected, "{old}");
+            }
+        }
+        assert!(read > 0, "no retired spelling names a call a thread draws");
+    }
+
     /// Hide's guidance tells an agent to run the bundled `hide` by its path
     /// with its capability before it; a compound line's first `hide` counts.
     #[test]
     fn a_hide_command_is_found_behind_its_capability_path_and_in_a_list() {
         assert_eq!(
             hide_call(
-                "HIDE_CAP_REF='/Users/me/.hide/state/pane-capabilities/a.json' '/Applications/hide.app/Contents/Resources/hide' request send agent-18238 --kind progress --intent m:t --body \"계획\"",
+                "HIDE_CAP_REF='/Users/me/.hide/state/pane-capabilities/a.json' '/Applications/hide.app/Contents/Resources/hide' letter send agent-18238 --kind progress --intent m:t --body \"계획\"",
                 Syntax::Posix
             ),
-            Some(letter("agent-18238", Some("계획")))
+            Some(letter("agent-18238", Some("계획"), Some("progress")))
         );
         assert_eq!(
             hide_call(
@@ -260,7 +353,7 @@ mod tests {
                 "hide request send --body=hi --intent k agent-3",
                 Syntax::Posix
             ),
-            Some(letter("agent-3", Some("hi")))
+            Some(letter("agent-3", Some("hi"), None))
         );
         // PowerShell runs the bundled `hide` with `&`, and `\` is no escape.
         assert_eq!(

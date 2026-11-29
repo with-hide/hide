@@ -22,6 +22,15 @@ pub const MAX_FILES: usize = 64;
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// The most bytes of a file's path.
 pub const MAX_PATH: usize = 255;
+/// The programs a build carries for a host to place it and run its node,
+/// by their names without a system's suffix (`.exe` on Windows): the node,
+/// the `hide` its panes run, the hooks its agents report through and the
+/// holder each pane runs in. A host holds a guest's build to this list and
+/// not to its own release's kit, which a later release may grow, so an
+/// older guest's build stays one it runs; a release whose host needs
+/// another program from every build raises the link version. Every
+/// device kit carries them (`contracts/device-kits.json`).
+pub const NODE_PROGRAMS: [&str; 4] = ["hided", "hide", "hide-agent-hooks", "hide-holder"];
 
 /// A message of a `file` stream. The first one says what the stream
 /// carries; a host drops a stream whose first message it does not know.

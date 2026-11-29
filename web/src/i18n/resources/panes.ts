@@ -4,6 +4,12 @@ import type { Catalog, Catalogs } from "../schema";
 // Attachment caps come from the existing attachment constants at the call site.
 
 export const panesEnglish = {
+  "panes.conversation.label": "Conversation",
+  "panes.conversation.show": "View conversation",
+  "panes.conversation.pending": "Finding the session",
+  "panes.conversation.reclaim": "View here again",
+  "panes.conversation.onePlace": "Conversation is shown in one place at a time",
+
   "panes.restore.failed": "Could not restore this terminal",
   "panes.restore.explanation": "The terminal could not start after restoration. Check its folder, then close this pane and open a new terminal.",
   "panes.restore.close": "Close pane",
@@ -19,6 +25,7 @@ export const panesEnglish = {
   "panes.transport.remoteEnded": "ended",
   "panes.transport.remoteUnavailable": "unavailable",
   "panes.sleep.sleeping": "Sleeping",
+  "panes.sleep.cardSleeping": "Sleeping",
   "panes.sleep.wake": "Wake agent",
   "panes.sleep.waking": "Waking…",
   "panes.sleep.captionWaking": "waking…",
@@ -79,6 +86,8 @@ export const panesEnglish = {
   "panes.menu.zoom": "Zoom pane",
   "panes.menu.pairZoom": "Focus mode keeps the tab's zoom as it is",
   "panes.menu.onlyPane": "This pane is the only one in its tab",
+  "panes.menu.splitTooNarrow": "Too narrow to split: an agent's input box would not fit beside it",
+  "panes.menu.splitUnmeasured": "The panes are not drawn yet; try again in a moment",
   "panes.menu.pair": "Focus mode",
   "panes.menu.pairOff": "Back to the usual view",
   "panes.pair.strip": "Focus mode",
@@ -249,6 +258,12 @@ export const panesEnglish = {
 } as const;
 
 const ko = {
+  "panes.conversation.label": "대화",
+  "panes.conversation.show": "대화로 보기",
+  "panes.conversation.pending": "세션을 찾는 중",
+  "panes.conversation.reclaim": "여기서 다시 보기",
+  "panes.conversation.onePlace": "대화는 한 곳에서만 보여요",
+
   "panes.transport.disconnected": "연결 안 됨",
   "panes.transport.released": "연결 해제됨 · 클릭하여 연결",
   "panes.transport.ended": "종료됨 · 클릭하여 다시 시작",
@@ -264,6 +279,7 @@ const ko = {
   "panes.restore.explanation": "복구 후 터미널을 시작하지 못했어요. 폴더를 확인하고 이 터미널을 닫은 뒤 새 터미널을 여세요.",
   "panes.restore.close": "터미널 닫기",
   "panes.sleep.sleeping": "재움",
+  "panes.sleep.cardSleeping": "잠든 중",
   "panes.sleep.wake": "에이전트 깨우기",
   "panes.sleep.waking": "깨우는 중…",
   "panes.sleep.captionWaking": "깨우는 중…",
@@ -324,6 +340,8 @@ const ko = {
   "panes.menu.zoom": "터미널 확대",
   "panes.menu.pairZoom": "집중 모드에서는 확대하지 않아요",
   "panes.menu.onlyPane": "이 탭에는 터미널이 하나뿐이에요",
+  "panes.menu.splitTooNarrow": "나누면 너무 좁아져 에이전트 입력칸을 읽을 수 없어요",
+  "panes.menu.splitUnmeasured": "칸이 아직 그려지지 않았어요. 잠시 뒤 다시 해 주세요",
   "panes.menu.pair": "집중 모드",
   "panes.menu.pairOff": "원래 화면으로",
   "panes.pair.strip": "집중 모드",
@@ -494,6 +512,12 @@ const ko = {
 } satisfies Catalog<typeof panesEnglish>;
 
 const zhCN = {
+  "panes.conversation.label": "对话",
+  "panes.conversation.show": "查看对话",
+  "panes.conversation.pending": "正在查找会话",
+  "panes.conversation.reclaim": "在这里重新查看",
+  "panes.conversation.onePlace": "对话一次只能在一处显示",
+
   "panes.transport.disconnected": "已断开连接",
   "panes.transport.released": "已释放连接 · 点击连接",
   "panes.transport.ended": "已结束 · 点击重启",
@@ -509,6 +533,7 @@ const zhCN = {
   "panes.restore.explanation": "恢复后无法启动终端。请检查文件夹，然后关闭此窗格并打开新终端。",
   "panes.restore.close": "关闭窗格",
   "panes.sleep.sleeping": "休眠中",
+  "panes.sleep.cardSleeping": "休眠中",
   "panes.sleep.wake": "唤醒智能体",
   "panes.sleep.waking": "正在唤醒…",
   "panes.sleep.captionWaking": "正在唤醒…",
@@ -569,6 +594,8 @@ const zhCN = {
   "panes.menu.zoom": "放大窗格",
   "panes.menu.pairZoom": "专注模式下不放大窗格",
   "panes.menu.onlyPane": "此窗格是标签页中唯一的窗格",
+  "panes.menu.splitTooNarrow": "太窄，无法拆分：拆分后放不下智能体的输入框",
+  "panes.menu.splitUnmeasured": "窗格尚未绘制，请稍后再试",
   "panes.menu.pair": "专注模式",
   "panes.menu.pairOff": "回到原来的布局",
   "panes.pair.strip": "专注模式",
@@ -739,6 +766,12 @@ const zhCN = {
 } satisfies Catalog<typeof panesEnglish>;
 
 const ja = {
+  "panes.conversation.label": "会話",
+  "panes.conversation.show": "会話を表示",
+  "panes.conversation.pending": "セッションを検索中",
+  "panes.conversation.reclaim": "ここでもう一度表示",
+  "panes.conversation.onePlace": "会話は一か所に表示されます",
+
   "panes.transport.disconnected": "切断されています",
   "panes.transport.released": "接続解除済み · クリックして接続",
   "panes.transport.ended": "終了済み · クリックして再起動",
@@ -751,6 +784,7 @@ const ja = {
   "panes.transport.remoteEnded": "終了済み",
   "panes.transport.remoteUnavailable": "利用できません",
   "panes.sleep.sleeping": "スリープ中",
+  "panes.sleep.cardSleeping": "スリープ中",
   "panes.restore.failed": "ターミナルを復元できませんでした",
   "panes.restore.explanation": "復元後にターミナルを起動できませんでした。フォルダーを確認してから、このペインを閉じて新しいターミナルを開いてください。",
   "panes.restore.close": "ペインを閉じる",
@@ -814,6 +848,8 @@ const ja = {
   "panes.menu.zoom": "ペインを拡大",
   "panes.menu.pairZoom": "集中モード中は拡大しません",
   "panes.menu.onlyPane": "このタブにはペインが1つしかありません",
+  "panes.menu.splitTooNarrow": "狭すぎて分割できません：エージェントの入力欄が収まりません",
+  "panes.menu.splitUnmeasured": "ペインがまだ描画されていません。少し待ってからもう一度お試しください",
   "panes.menu.pair": "集中モード",
   "panes.menu.pairOff": "元の表示に戻す",
   "panes.pair.strip": "集中モード",

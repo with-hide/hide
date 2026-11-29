@@ -36,8 +36,9 @@ from . import scene
 from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
-from .local import (ROUTES, TRUST, allow_one_shot_references, claude_config, claude_session_folders,
+from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
                     disable_hide_ai, opencode_model, operator_trust, route, wrapper)
+from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
 
 KIT_SECONDS = 90
@@ -97,6 +98,12 @@ def refuse(reason):
     raise ProtectionError(reason)
 
 
+def require_new_report_folder(run, runs):
+    """The report folder is this run's own: one that exists is another run's or a caller's, never reused."""
+    if run.exists() or run.is_symlink() or not beneath(run, runs):
+        refuse("report_directory_must_be_new_and_local_only")
+
+
 def leftover_copies(checkout, run):
     """Login copies an uncatchable kill left in earlier runs: named, never reused."""
     found = []
@@ -136,8 +143,8 @@ def measured_clone(runtime, checkout, commit):
     worktrees never reach the operator's repository and go with the probe."""
     path = runtime.home / "projects/measured"
     private_directory(path.parent)
-    git(runtime, ["clone", "-q", "--shared", "--no-checkout", str(checkout), str(path)], runtime.home)
-    git(runtime, ["checkout", "-q", "-B", "main", commit], path)
+    git(runtime, ["clone", "-q", "--shared", "--no-checkout", str(checkout), str(path)], runtime.home, tree_write=True)
+    git(runtime, ["checkout", "-q", "-B", "main", commit], path, tree_write=True)
     return path.resolve()
 
 
@@ -205,9 +212,9 @@ def provider_keys(runtime, kind, names, environment=None):
     return {name: folder / name for name in variables}, None
 
 
-def git(runtime, args, cwd):
+def git(runtime, args, cwd, tree_write=False):
     env = {**runtime.env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
-    runtime.owner.run([git_program(), *args], env=env, cwd=cwd)
+    runtime.owner.run([git_program(), *args], env=env, cwd=cwd, tree_write=tree_write)
 
 
 def repository(runtime, name):
@@ -280,17 +287,16 @@ def wait_kit(daemon, ids):
     return daemon.wait(report, KIT_SECONDS, "the kit to install each agent's hook")["failed"]
 
 
-def prepare_local(runtime, report, table, rows, measured, operator, root, fake, services):
+def prepare_local(runtime, report, table, rows, measured, operator, root, fake, services, fake_key, dedicated=False):
     """Local mode's guard, write sandbox and each agent's route; the agents
     ready to measure. With `fake` (each agent's fake model URL) no login is
-    read or copied: each agent's private folder points it at the fake."""
+    read or copied: each agent's private folder points it at the fake, with
+    the key the run's fake models take (`fake_key`). On the journey account
+    (`dedicated`, account.py) each login copy goes back to the account after
+    the run, so no refresh window refuses one, and no reading of a login's
+    files refuses an agent: whether it is signed in is its CLI's answer."""
     run, owner = runtime.run, runtime.owner
     report["agents"].extend({"id": key} for key in measured)
-    for key in measured:
-        unmeasured = ROUTES[rows[key]["agent_cli"]].get("unmeasured")
-        if unmeasured:
-            cells.settle_agent(table, key, unmeasured)
-    measured = [key for key in measured if "unmeasured" not in ROUTES[rows[key]["agent_cli"]]]
     kinds = [rows[key]["agent_cli"] for key in measured]
     known = list(dict.fromkeys(operator / rel for kind in kinds for rel in ROUTES[kind]["known"]))
     roots = list(dict.fromkeys(operator / rel for kind in kinds for rel in ROUTES[kind]["roots"]))
@@ -314,12 +320,14 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
         if not executables[key]:
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue
-        extra = fake_lane.configure(kind, runtime.home, fake[key], root, local=True) if fake else None
+        extra = fake_lane.configure(kind, runtime.home, fake[key], root, local=True, key=fake_key) if fake else None
         keys = {}
         if extra is not None:
             agent["fake_env"] = sorted(extra)
         elif kind == "claude":
             claude_config(runtime.home, root)
+        elif kind == "agy":
+            agy_home(runtime.home, operator)
         elif kind == "opencode":
             keys, refusal = provider_keys(runtime, kind, opencode_model(operator, runtime.home / opencode_service.CONFIG))
             agent["key_env"] = sorted(keys)
@@ -351,20 +359,27 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             recipe = {"id": key, "overlay": {"env": {}, "copies": entry["copies"], "settings": [],
                                              "provenance": entry["provenance"]}}
             try:
+                write_backs = [WriteBack(operator / source, private / name) for source, name in entry["copies"]
+                               if source not in entry.get("not_written_back", ())] if dedicated else []
                 agent["private_configuration"] = prepare_overlay(recipe, runtime.probe, operator, owner=owner,
                                                                  env=clean_env(), root=private)["copies"]
+                runtime.write_backs.extend(write_backs)
+                runtime.kept_login_paths.extend(entry.private for entry in write_backs)
             except CredentialSnapshotUnavailable as error:
                 # Another process has the login open; it is never ended for the journey.
                 agent["login"] = (f"{kind}'s login is open in another process ({error}); close that {kind} "
                                   "yourself, then rerun; the journey never ends another session's agent")
+                agent["login_in_use"] = True
                 cells.settle_agent(table, key, agent["login"])
                 continue
 
         def status(args, launch=launch, environment=environment):
             code, output, _ = owner.run([str(launch), *args], env=environment, check=False)
             return code, output
-        # A copy must outlast what is left of the run, whose deadline ends every process in it.
-        refusal = entry["login"](private, status, owner.deadline - time.monotonic())
+        # A copy must outlast what is left of the run, whose deadline ends every process in it. On the
+        # journey account the agent's own CLI has already said whether it is signed in (daily.py), so a
+        # reading of its files, which can be wrong, never keeps it from being measured.
+        refusal = None if dedicated else entry["login"](private, status, owner.deadline - time.monotonic())
         if refusal:
             agent["login"] = refusal
             cells.settle_agent(table, key, refusal)
@@ -404,7 +419,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
     legacy_ready = []
     if fallback:
         legacy_sandbox, guard, legacy_ready = prepare_local(runtime, report, table, rows, fallback, operator,
-                                                           root, urls, services)
+                                                           root, urls, services, fake_key)
         runtime.journey_sandboxes = [legacy_sandbox, sandbox]
         runtime.sandbox = sandbox
         for key in fallback:
@@ -543,6 +558,7 @@ def main(argv=None):
     if args.fake_model and args.fixture_bin:
         refuse("fake_model_or_fixture_bin: the stand-ins answer for themselves")
     fake = args.fake_model
+    dedicated = local and not fake and journey_account()
     if not local and not fake and not args.fixture_bin:
         # CI signs no agent in (operator decision, 2026-10-27); local mode
         # measures the operator's logins on the Mac.
@@ -587,8 +603,7 @@ def main(argv=None):
     slug = ("agent-journey-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
             + "-" + os.urandom(3).hex())
     run = (args.run_dir or checkout / "agents/runs" / slug).absolute()
-    if run.exists() or run.is_symlink() or not beneath(run, checkout / "agents/runs"):
-        refuse("report_directory_must_be_new_and_local_only")
+    require_new_report_folder(run, checkout / "agents/runs")
     commit = measured_source(checkout)
     run_id = slug.removeprefix("agent-journey-") if not args.run_dir else run.name
     excluded = cells.excluded_agents(fake)
@@ -601,6 +616,7 @@ def main(argv=None):
               **({"fixture_limits": ci.FIXTURE_LIMITS} if fixture_bin else {}),
               **({"fake_model": True, "fake_model_limits": fake_lane.LIMITS} if fake else {}),
               "leftover_copies": leftover_copies(checkout, run), "measured_commit": commit, "created": [],
+              "journey_account": dedicated,
               "cleanup": {"confirmed": False}, "failures": []}
     report["agents"].extend({"id": key, "excluded": excluded[key]} for key in selected if key in excluded)
     for key, reason in unmeasured.items():
@@ -652,7 +668,8 @@ def main(argv=None):
         if local and fake:
             sandbox, guard, ready = prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, services, fake_key)
         elif local:
-            sandbox, guard, ready = prepare_local(runtime, report, table, rows, measured, operator, root, urls, services)
+            sandbox, guard, ready = prepare_local(runtime, report, table, rows, measured, operator, root, urls, services,
+                                                  fake_key, dedicated)
         else:
             sandbox, ready = None, prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, urls,
                                               services, diagnostics)
@@ -856,6 +873,9 @@ def main(argv=None):
                 report["configuration"] = {"failures": [{"reason": str(error)}]}
         if local and not fake:
             check_operator_trust(report, operator, run, "after")
+        if dedicated and runtime:
+            # After the configuration check read the account's files as the run left them.
+            report["logins_written_back"] = write_back(runtime.write_backs, runtime.kept_logins)
         if watch:
             try:
                 report["operator_watch"] = watch.compare()

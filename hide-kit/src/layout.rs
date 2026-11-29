@@ -308,10 +308,14 @@ pub fn desk_store(state_dir: &Path) -> PathBuf {
     desk_dir(state_dir).join("desk.json")
 }
 
-/// Each Desk agent's last command list, so `/` lists it before a session
-/// opens after a restart; its owner is the core's Desk.
+/// Legacy command lists, read only when the agent-owned file is missing.
 pub fn desk_commands(state_dir: &Path) -> PathBuf {
     desk_dir(state_dir).join("commands.json")
+}
+
+/// Each agent's saved commands, shared by every conversation input.
+pub fn agent_commands(state_dir: &Path) -> PathBuf {
+    state_dir.join("agent-commands.json")
 }
 
 /// The ACP adapters Desk installs from their pinned locks, one folder per
@@ -434,6 +438,26 @@ pub const DESK_ATTACHMENTS: &str = "desk-attachments";
 
 pub fn desk_attachments(state_dir: &Path) -> PathBuf {
     state_dir.join(DESK_ATTACHMENTS)
+}
+
+/// The operator's words that wait for a pane's agent to rest, by pane (PRD
+/// desk-queue D-12); its owner is the core's `input_queue`.
+pub const INPUT_QUEUE: &str = "input-queue.json";
+
+pub fn input_queue(state_dir: &Path) -> PathBuf {
+    state_dir.join(INPUT_QUEUE)
+}
+
+/// The files a session's input or a phone's reply attached, moved here from
+/// `SCREEN_ATTACHMENTS` when they are sent, so the paths of words that wait
+/// for the agent's rest outlive a restart and the staging folder's eviction
+/// (PRD desk-queue D-12). Bounded by count and bytes, the oldest going
+/// first but never one a waiting line still names; its owner is `hided`'s
+/// `attachments`.
+pub const INPUT_ATTACHMENTS: &str = "input-attachments";
+
+pub fn input_attachments(state_dir: &Path) -> PathBuf {
+    state_dir.join(INPUT_ATTACHMENTS)
 }
 
 /// Files the operator attached to a terminal of this machine's panes from a

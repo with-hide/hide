@@ -9,6 +9,7 @@
 
 use hide_desk::AdapterId;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The section: absent until Desk is installed in the daemon.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -52,12 +53,156 @@ pub struct DeskLane {
     /// Desk's desk's width: its left edge.
     pub view_width: Option<u32>,
     /// The session panel's width: the edge between it and Desk's desk.
+    /// 한눈에 takes the same width, standing where the session panel does.
     pub session_width: Option<u32>,
+    /// 한눈에 is folded (`▯|`), so Desk's chat takes the room's width while
+    /// no session is open beside it.
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub glance_folded: bool,
+    /// The tab 한눈에 shows, `sessions` or `files`; written only for `files`.
+    #[serde(
+        skip_serializing_if = "GlanceTab::is_sessions",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub glance_tab: GlanceTab,
+    /// Which of 한눈에's session groups are folded; written only once one
+    /// differs from how they start (끝남 folded, the others open).
+    #[serde(
+        skip_serializing_if = "GlanceFolds::is_initial",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub glance_groups: GlanceFolds,
+}
+
+/// 한눈에's two tabs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlanceTab {
+    #[default]
+    Sessions,
+    Files,
+}
+
+impl GlanceTab {
+    fn is_sessions(&self) -> bool {
+        *self == Self::Sessions
+    }
+}
+
+/// 한눈에's session groups, each with its fold on its head.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlanceGroup {
+    /// 내 차례: the sessions asking the operator.
+    Turn,
+    /// 일하는 중.
+    Working,
+    /// 끝남.
+    Ended,
+}
+
+/// Whether each of 한눈에's session groups is folded. Each is read on its
+/// own (`Deserialize` below), so one a later Hide wrote in another shape
+/// starts as it would.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct GlanceFolds {
+    pub turn: bool,
+    pub working: bool,
+    pub ended: bool,
+}
+
+impl<'de> Deserialize<'de> for GlanceFolds {
+    /// Each group's fold is read on its own: one that is missing or is no
+    /// bool keeps that group's start ([`GlanceFolds::default`], 끝남 folded),
+    /// never `bool`'s false, and the groups written as bools keep their
+    /// values; an unreadable one is one diagnostic line.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut folds = Self::default();
+        let Some(written) = value.as_object() else {
+            crate::diagnostic!(serde_json::json!({
+                "component": "desk", "kind": "desk_store.lane_field_unreadable",
+                "field": "glance_groups",
+            }));
+            return Ok(folds);
+        };
+        for (key, slot) in [
+            ("turn", &mut folds.turn),
+            ("working", &mut folds.working),
+            ("ended", &mut folds.ended),
+        ] {
+            match written.get(key) {
+                None => {}
+                Some(serde_json::Value::Bool(folded)) => *slot = *folded,
+                Some(_) => crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk_store.lane_field_unreadable",
+                    "field": format!("glance_groups.{key}"),
+                })),
+            }
+        }
+        Ok(folds)
+    }
+}
+
+impl Default for GlanceFolds {
+    /// 끝남 starts folded; the others open.
+    fn default() -> Self {
+        Self {
+            turn: false,
+            working: false,
+            ended: true,
+        }
+    }
+}
+
+impl GlanceFolds {
+    fn is_initial(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Folds or unfolds `group`.
+    pub fn set(&mut self, group: GlanceGroup, folded: bool) {
+        match group {
+            GlanceGroup::Turn => self.turn = folded,
+            GlanceGroup::Working => self.working = folded,
+            GlanceGroup::Ended => self.ended = folded,
+        }
+    }
+}
+
+/// Reads one field of the lane on its own: a value this build cannot read
+/// (a later Hide's tab, a wrong type) is the field's default and one
+/// diagnostic line, and the rest of Desk's store reads as it was.
+fn lane_field_leniently<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_else(|error| {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk", "kind": "desk_store.lane_field_unreadable",
+            "error": error.to_string(),
+        }));
+        T::default()
+    }))
 }
 
 /// The widest a stored panel width may be; a wider one is refused
 /// `desk_lane_width_invalid`, as is zero.
 pub const DESK_LANE_WIDTH_MAX: u32 = 8192;
+
+/// The `session_cards` section: the sessions the open session conversation
+/// names, newest first and at most 32, as Desk's cards read from their
+/// sidebar rows, so a name in a tab's conversation opens the same card on a
+/// rest as one in Desk's, Desk on or off.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SessionCardsSnapshot {
+    pub cards: Vec<DeskJobSnapshot>,
+}
 
 /// The `desk_jobs` section: the sessions Desk started and the ones waiting
 /// in its queue, newest first (B20-B24, B36-B39).
@@ -70,7 +215,8 @@ pub struct DeskJobsSnapshot {
     /// is drawn in the chat.
     pub workers: Vec<DeskJobSnapshot>,
     /// The other sessions the newest lines of the conversation name (a
-    /// reply's chips, a letter's line), as cards of their own read from
+    /// reply's chips, a letter's line), the one open beside Desk and
+    /// 한눈에's, as cards of their own read from
     /// their sidebar rows, so a chip's hover card and its thread show what
     /// the row shows (D-86); none is drawn in the chat or listed in Threads.
     pub named: Vec<DeskJobSnapshot>,
@@ -84,6 +230,34 @@ pub struct DeskJobsSnapshot {
     /// `이어서 하기` resumed): a chip naming the gone pane is the live
     /// session's, drawn from its row and opening it, and has no record.
     pub moved: Vec<DeskMovedSnapshot>,
+    /// 한눈에 at Desk's right.
+    pub glance: DeskGlanceSnapshot,
+}
+
+/// 한눈에: the sessions Desk started and the ones the operator opened beside
+/// Desk, and the Views they and Desk's own agent opened.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DeskGlanceSnapshot {
+    /// The sessions by pane, the newest first, at most 32 (Desk's store
+    /// keeps them, `Stored::glance`); each has its card in `jobs`, `workers`
+    /// or `named`, and one with none (its pane gone, no job of Desk's) is
+    /// left out.
+    pub sessions: Vec<String>,
+    /// The Views those sessions and Desk's agent opened, read from each
+    /// View's own record (its openers and whether it was looked at): those
+    /// not looked at first, then the newest first, at most 32.
+    pub files: Vec<DeskGlanceFile>,
+    /// How many more such Views there are than `files` holds.
+    pub files_more: usize,
+}
+
+/// One View 한눈에 lists, with the session that opened it last.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskGlanceFile {
+    #[serde(flatten)]
+    pub output: DeskJobOutput,
+    /// The pane of the session that opened it; none for Desk's own agent.
+    pub pane_id: Option<String>,
 }
 
 /// A chip's gone pane and the pane its session runs in now.
@@ -133,7 +307,13 @@ pub struct DeskJobSnapshot {
     pub agent_kind: String,
     pub project: DeskJobProject,
     pub location: DeskJobLocation,
+    /// Where the job stands for Desk; what its agent does is `activity`.
     pub state: DeskJobState,
+    /// What its agent does now, read only from its session's sidebar row
+    /// (the value the row's mark and the terminal's status show); absent
+    /// while it has no row (queued, starting, closed, archived, or a row not
+    /// read yet).
+    pub activity: Option<DeskJobActivity>,
     /// Its place in the queue, from 1, while `queued`.
     pub queue_position: Option<usize>,
     /// What the session does now: its pane's second line.
@@ -263,23 +443,53 @@ pub enum DeskMissionTurn {
     Attention,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// Where a job stands for Desk: in its queue, starting, open, or ended for
+/// Desk by a failure, a cancel, the operator's close or move, or the archive.
+/// What its agent does is [`DeskJobActivity`], a separate fact.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobState {
     Queued,
+    /// Desk started it and its session's row is not read yet.
     Starting,
-    Working,
-    Asking,
-    Done,
+    /// Its session is open where Desk follows it.
+    Open,
     Failed,
     Cancelled,
     /// The operator closed its tab (B38).
     Closed,
-    /// The operator moved its tab out of the reserved Desk group (B37).
+    /// The operator moved its tab out of the reserved Desk group (B37); its
+    /// session goes on, and `activity` still says what it does.
     MovedOut,
+    Archived,
+}
+
+/// What a job's agent does, as its session's sidebar row reads it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskJobActivity {
+    Working,
+    /// Its turn is the operator's: a question, an approval or an error.
+    Asking,
+    Done,
     /// Hide put it to sleep (`hide agent sleep`); a letter wakes it.
     Sleeping,
-    Archived,
+}
+
+impl DeskJobActivity {
+    /// What the agent of `row` does, from the row's own state: the fields its
+    /// mark and the session's conversation read (`RowState`).
+    pub fn of(row: &super::SidebarAgentSnapshot) -> Self {
+        if row.sleep.is_some() {
+            Self::Sleeping
+        } else if row.state.asking {
+            Self::Asking
+        } else if row.state.working {
+            Self::Working
+        } else {
+            Self::Done
+        }
+    }
 }
 
 /// What an asking job waits on the operator for (D-75).
@@ -295,10 +505,21 @@ pub enum DeskAskKind {
     Blocked,
 }
 
-impl DeskJobState {
-    /// Whether the job holds one of Desk's places (B21, B22, B37, B38).
-    pub fn holds_place(self) -> bool {
-        matches!(self, Self::Starting | Self::Working | Self::Asking)
+impl DeskJobSnapshot {
+    /// Whether the job holds one of Desk's places (B21, B22, B37, B38): it
+    /// starts, or it is open and its agent has not come to rest (done or
+    /// asleep), a device's session whose row is not there while the device
+    /// is not connected included. The place is the job's, not a reading of
+    /// what its agent does.
+    pub fn holds_place(&self) -> bool {
+        match self.state {
+            DeskJobState::Starting => true,
+            DeskJobState::Open => !matches!(
+                self.activity,
+                Some(DeskJobActivity::Done | DeskJobActivity::Sleeping)
+            ),
+            _ => false,
+        }
     }
 }
 
@@ -386,11 +607,39 @@ impl DeskJobFailure {
 /// a session's input its session's agent's (docs/ARCHITECTURE.md, Desk's
 /// commands). A list is the agent's last session's, saved in
 /// `desk/commands.json` across a restart, so a new conversation's first `/`
-/// has it before its session opens. An agent is absent until it has ever
-/// sent a list, and its list empty while its open session has sent none.
+/// has it before its session opens, and Hide reads each agent's list ahead
+/// of the operator, so an agent Desk never talked to has one too. An agent
+/// is absent until it has ever sent a list, with why in `unread`, and its
+/// list empty while its open session has sent none.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct DeskCommandsSnapshot {
     pub lists: std::collections::BTreeMap<AdapterId, Vec<hide_desk::commands::Command>>,
+    /// Why each of Desk's agents absent from `lists` has no list yet, which
+    /// the `/` menu says in its one line; Hide reads every agent's list
+    /// ahead of the operator (`runtime/desk/lists.rs`).
+    pub unread: std::collections::BTreeMap<AdapterId, DeskCommandsUnread>,
+}
+
+/// Why an agent has no command list yet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskCommandsUnread {
+    /// Hide is reading it, or will once the agent is in place.
+    Reading,
+    /// The agent refused to open a session until the operator signs in.
+    SignIn,
+    /// The agent's program is not on this machine.
+    NotInstalled,
+    /// The agent is switched off in Settings › Agents, so Hide starts it
+    /// for nothing.
+    AgentOff,
+    /// The agent opened a session and sent no list.
+    NoList,
+    /// Its adapter could not be prepared, or its process did not answer;
+    /// why is in the diagnostic log.
+    Failed,
+    /// Desk is switched off, and Hide reads lists only while it is on.
+    DeskOff,
 }
 
 /// A compaction the agent told outside its reply (OpenCode's), shown as the
@@ -537,6 +786,12 @@ pub struct DeskConversationSnapshot {
     /// its head (a sign-in, a session that did not open), so nothing goes
     /// until `다시 시작` or a new message.
     pub queued_held: bool,
+    /// The line stopped with ■ (`멈춤`, PRD desk-queue D-10): nothing goes
+    /// until a message's `보내기` or `▶ 이어 보내기`.
+    pub queued_paused: bool,
+    /// What `모두 지우기` took, while `되돌리기` can bring it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queued_cleared: Option<crate::model::InputQueueCleared>,
 }
 
 /// A message waiting for the turn before it to end (desk.md: "while a reply
@@ -581,9 +836,19 @@ pub enum DeskItem {
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
-        /// What the agent did in the turn, folded into one line.
-        #[serde(default)]
-        steps: DeskSteps,
+        /// What the agent did in the turn besides its words, in the order it
+        /// came: its tool calls, its thoughts and the conversation's own items
+        /// that came while it ran (mockup v3 section 8). A reply kept before
+        /// they were has none, and an older build reads past them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<DeskTurnLine>,
+        /// How many of the turn's oldest lines a cap dropped
+        /// (`crate::desk::MAX_TURN_LINES`, `crate::desk::MAX_RECORD_LINES`).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        lines_cut: u32,
+        /// Written for a screen from before `lines`, read by nothing now.
+        #[serde(default, skip_deserializing)]
+        steps: OldSteps,
         /// The sessions the reply names as `@session(<id> <name>)`, each a
         /// chip.
         #[serde(default)]
@@ -622,6 +887,10 @@ pub enum DeskItem {
         /// The letter's first line.
         #[serde(default)]
         line: String,
+        /// The whole letter, cut at `crate::desk::MAX_LETTER_BYTES`, which
+        /// its band opens to; empty on one kept before it was.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        body: String,
         #[serde(default)]
         letter_id: Option<String>,
         /// The recipient's runtime took the letter in (`읽음`).
@@ -760,8 +1029,15 @@ impl DeskItem {
                 agent_id,
                 project,
                 line,
+                body,
                 ..
-            } => name.len() + agent_id.len() + project.as_ref().map_or(0, String::len) + line.len(),
+            } => {
+                name.len()
+                    + agent_id.len()
+                    + project.as_ref().map_or(0, String::len)
+                    + line.len()
+                    + body.len()
+            }
             Self::Job { job_id, .. } => job_id.len(),
             Self::Switch { .. } => 0,
         }
@@ -972,9 +1248,14 @@ pub struct DeskLiveSnapshot {
     /// When the turn being answered started, for `생각 중 · 3초`.
     pub started_at_ms: Option<u64>,
     /// What the turn's newest tool call does while the agent has written
-    /// nothing since it, named as `DeskSteps` counts it: the line under the
-    /// reply says it until the turn ends.
+    /// nothing since it: the working line says it until the turn ends.
     pub step: Option<DeskStepKind>,
+    /// What the turn did so far besides its words, as its reply will keep
+    /// them (`DeskItem::Reply::lines`): the running call is the one the
+    /// working line shows under the owl.
+    pub lines: Arc<Vec<DeskTurnLine>>,
+    /// How many of the turn's oldest lines its cap dropped so far.
+    pub lines_cut: u32,
     /// The sessions the text names so far, each read once its token
     /// closes, so its chip shows while the rest is still written.
     pub mentions: Vec<DeskSessionChip>,
@@ -982,7 +1263,8 @@ pub struct DeskLiveSnapshot {
     pub missions: Vec<DeskMissionMention>,
 }
 
-/// One of `DeskSteps`' kinds, by the name its count has there.
+/// What Desk's agent does with its newest tool call, in the working line's
+/// words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskStepKind {
@@ -1006,27 +1288,79 @@ impl From<hide_desk::permission::Step> for DeskStepKind {
     }
 }
 
-/// What Desk's agent did in a turn, counted from its tool calls.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskSteps {
-    /// `hide` commands that read sessions, letters and plans.
-    pub sessions: u32,
-    pub files: u32,
-    pub letters: u32,
-    pub starts: u32,
-    pub other: u32,
+/// One thing Desk's agent did in a turn besides its words, in the order it
+/// came (mockup v3 section 8), with where in the reply's words it came
+/// (`at`, the bytes of `text` written before it): the screen cuts the words
+/// there and folds the calls between them as a session's thread folds its
+/// own (`conversationTurns` in `web/src/components/conversation/rows.ts`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeskTurnLine {
+    /// A tool call in the shape a session's thread keeps it: an ACP
+    /// `tool_call` update with every update of it merged in, cut to what a
+    /// line shows (`crate::desk::kept_call`).
+    Tool { at: usize, call: serde_json::Value },
+    /// A thought the agent showed, its pieces joined and cut at
+    /// `crate::desk::MAX_THOUGHT_BYTES`.
+    Thought { at: usize, text: String },
+    /// The conversation's item `id` came here, while the turn ran: a
+    /// session Desk started, a letter it sent, a card it asked.
+    Item { at: usize, id: u64 },
 }
 
-impl DeskSteps {
-    pub(crate) fn count(&mut self, step: hide_desk::permission::Step) {
-        use hide_desk::permission::Step;
-        let slot = match step {
-            Step::Sessions => &mut self.sessions,
-            Step::Files => &mut self.files,
-            Step::Letter => &mut self.letters,
-            Step::Start => &mut self.starts,
-            Step::Other => &mut self.other,
-        };
-        *slot = slot.saturating_add(1);
+impl DeskTurnLine {
+    pub fn at(&self) -> usize {
+        match self {
+            Self::Tool { at, .. } | Self::Thought { at, .. } | Self::Item { at, .. } => *at,
+        }
     }
+
+    /// The bytes it holds, counted against the turn's and the record's line
+    /// caps.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::Tool { call, .. } => desk_value_bytes(call),
+            Self::Thought { text, .. } => text.len(),
+            Self::Item { .. } => 0,
+        }
+    }
+}
+
+/// The text a JSON value holds: its keys and strings, each number and
+/// literal counted as eight bytes.
+pub(crate) fn desk_value_bytes(value: &serde_json::Value) -> usize {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(desk_value_bytes).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| key.len() + desk_value_bytes(value))
+            .sum(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+    }
+}
+
+/// The step counts a reply carried before its `lines`, written as zeros
+/// (`{"sessions":0,…}`) on the wire and in the record, and never read back.
+/// A screen loaded before `lines` came is not reloaded when the core is
+/// replaced, and it reads `steps[kind]` on every reply (`DeskReplySteps`,
+/// removed in mission-115), so without it that screen throws on Desk's first
+/// reply. Remove it once no such screen can still be open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OldSteps;
+
+impl Serialize for OldSteps {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(5))?;
+        for kind in ["sessions", "files", "letters", "starts", "other"] {
+            map.serialize_entry(kind, &0)?;
+        }
+        map.end()
+    }
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }

@@ -12,7 +12,7 @@ use super::super::Runtime;
 use crate::coordination::{Command as AgentCommand, SPAWN_BUSY};
 use crate::delivery::{Actor, Command, HIDE_DESK_ROLE};
 use crate::desk::{MAX_QUEUE, QueuedJob, QueuedState};
-use crate::model::{DeskJobState, SidebarAgentSnapshot};
+use crate::model::{DeskJobActivity, DeskJobState, SidebarAgentSnapshot};
 
 impl Runtime {
     fn desk_actor(&self) -> Actor {
@@ -217,6 +217,7 @@ impl Runtime {
                     project: self.desk_pane_project(&observed.actor.pane_id),
                     letter_kind: kind.clone(),
                     line: first_line(body),
+                    body: crate::desk::cut_text(body, crate::desk::MAX_LETTER_BYTES),
                     letter_id: None,
                     read: false,
                     agent_kind: Some(observed.actor.kind.clone()),
@@ -295,8 +296,6 @@ impl Runtime {
             if queued {
                 *result = Ok(queued_answer(&intent, 1));
             }
-        } else if let Some(turn) = self.desk.turn.as_mut() {
-            turn.steps.count(hide_desk::permission::Step::Start);
         }
         self.desk_line(crate::model::DeskItem::Job {
             id: 0,
@@ -345,6 +344,7 @@ impl Runtime {
             _ => return false,
         }
         self.desk.stored.conversation.push(line);
+        self.desk_mark_item(id);
         self.save_desk();
         self.compose_desk();
         true
@@ -634,29 +634,29 @@ pub(crate) const MAX_CARDS: usize = 64;
 
 /// The places the cards' jobs hold.
 fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
-    cards.iter().filter(|card| card.state.holds_place()).count()
+    cards.iter().filter(|card| card.holds_place()).count()
 }
 
 /// What every card reads, gathered once per build of the cards rather than
 /// once per card.
-struct CardIndex<'a> {
+pub(super) struct CardIndex<'a> {
     /// Registration ids the session archive holds.
     archived: HashSet<&'a str>,
-    rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
+    pub(super) rows: HashMap<&'a str, &'a SidebarAgentSnapshot>,
     /// Devices whose link is connected.
     connected: HashSet<&'a str>,
     plans: HashMap<&'a str, &'a crate::plans::PlanView>,
     /// The missions each pane conducts.
     missions: HashMap<&'a str, Vec<&'a crate::runtime::missions::MissionView>>,
     /// Every open View that is a 결과물 (B30), with the checkout whose list holds it.
-    displays: Vec<(
+    pub(super) displays: Vec<(
         super::super::workspace_view::WorkspaceKey,
         &'a crate::view_layout::Display,
     )>,
 }
 
 impl Runtime {
-    fn desk_card_index(&self) -> CardIndex<'_> {
+    pub(super) fn desk_card_index(&self) -> CardIndex<'_> {
         let mut missions: HashMap<&str, Vec<_>> = HashMap::new();
         for mission in &self.snapshot.missions.items {
             missions
@@ -712,7 +712,7 @@ impl Runtime {
     /// Desk's jobs as cards, newest first: the queue's, then the newest
     /// [`MAX_CARDS`] of the ledger's, before the section's cap.
     fn desk_cards(&self, index: &CardIndex<'_>) -> Vec<crate::model::DeskJobSnapshot> {
-        use crate::model::{AgentStatusCode, DeskJobFailure, DeskJobReason, DeskJobSnapshot};
+        use crate::model::{DeskJobFailure, DeskJobReason, DeskJobSnapshot};
         let mut cards: Vec<DeskJobSnapshot> = Vec::new();
         let ledger = self.delivery_state().ok();
         let spawns = self.desk_spawns();
@@ -761,17 +761,13 @@ impl Runtime {
                 .filter(|spawn| spawn.machine.is_none())
                 .and_then(|spawn| spawn.pane.as_deref())
                 .filter(|pane| !self.desk_pane_closed(pane));
-            let following = opened
+            let activity = opened
                 .and_then(|pane| index.rows.get(pane))
-                .and_then(|row| match row.status_code {
-                    AgentStatusCode::Question
-                    | AgentStatusCode::Approval
-                    | AgentStatusCode::Error => Some(DeskJobState::Asking),
-                    AgentStatusCode::Done | AgentStatusCode::Idle | AgentStatusCode::Stopped => {
-                        None
-                    }
-                    _ => Some(DeskJobState::Working),
-                });
+                .map(|row| DeskJobActivity::of(row));
+            let following = matches!(
+                activity,
+                Some(DeskJobActivity::Working | DeskJobActivity::Asking)
+            );
             let (state, reason) = match job.state {
                 QueuedState::Waiting => {
                     position += 1;
@@ -790,7 +786,11 @@ impl Runtime {
                 }
                 QueuedState::Failed => (DeskJobState::Failed, Some(DeskJobReason::SpawnFailed)),
             };
-            let (state, reason) = following.map_or((state, reason), |state| (state, None));
+            let (state, reason) = if following {
+                (DeskJobState::Open, None)
+            } else {
+                (state, reason)
+            };
             let AgentCommand::Spawn {
                 name,
                 kind,
@@ -814,6 +814,7 @@ impl Runtime {
                 job.queued_at_ms,
             );
             card.state = state;
+            card.activity = activity;
             card.reason = reason;
             card.failure = (state == DeskJobState::Failed)
                 .then(|| job.code.as_deref().map(DeskJobFailure::of))
@@ -873,6 +874,7 @@ impl Runtime {
                 label: branch.to_owned(),
             },
             state: DeskJobState::Starting,
+            activity: None,
             queue_position: None,
             now: None,
             plan: None,
@@ -943,29 +945,28 @@ impl Runtime {
             .child
             .as_deref()
             .is_some_and(|child| index.archived.contains(child));
+        card.activity = row.map(DeskJobActivity::of);
         card.state = if archived {
             DeskJobState::Archived
         } else if mark.is_some_and(|mark| mark.closed) {
             DeskJobState::Closed
         } else if mark.is_some_and(|mark| mark.moved_out) {
             DeskJobState::MovedOut
-        } else if row.is_some_and(|row| row.sleep.is_some()) {
-            DeskJobState::Sleeping
         } else if !spawn.completed {
             DeskJobState::Starting
-        } else if card.disconnected {
-            DeskJobState::Working
-        } else if let Some(row) = row {
-            row_state(row)
-        } else if registration.is_none_or(|registration| registration.ended) {
-            card.reason = Some(if card.disconnected {
-                DeskJobReason::DeviceDisconnected
+        } else if row.is_none() && !card.disconnected {
+            if registration.is_none_or(|registration| registration.ended) {
+                card.reason = Some(DeskJobReason::Exited);
+                DeskJobState::Failed
             } else {
-                DeskJobReason::Exited
-            });
-            DeskJobState::Failed
+                // Its agent registered and its row is not read yet: still
+                // starting for Desk, which says nothing of what it does.
+                DeskJobState::Starting
+            }
         } else {
-            DeskJobState::Working
+            // A device that is not connected keeps the job open with no
+            // row to say what its agent does.
+            DeskJobState::Open
         };
         if let Some(row) = row {
             self.desk_card_from_row(&mut card, row, index);
@@ -1012,9 +1013,9 @@ impl Runtime {
             (None, AgentStatusCode::Error) => DeskAskKind::Blocked,
             (None, _) => DeskAskKind::Question,
         };
-        card.ask = (card.state == DeskJobState::Asking).then_some(ask);
+        card.ask = (card.activity == Some(DeskJobActivity::Asking)).then_some(ask);
         card.now = row.detail.clone();
-        card.question = (card.state == DeskJobState::Asking)
+        card.question = (card.activity == Some(DeskJobActivity::Asking))
             .then(|| {
                 row.state
                     .ask
@@ -1023,7 +1024,7 @@ impl Runtime {
                     .or_else(|| row.expected_reply.clone())
             })
             .flatten();
-        card.summary = (card.state == DeskJobState::Done)
+        card.summary = (card.activity == Some(DeskJobActivity::Done))
             .then(|| {
                 row.request
                     .as_ref()
@@ -1059,21 +1060,7 @@ impl Runtime {
         card.outputs_more = more;
         card.outputs = opened
             .into_iter()
-            .map(|((device, checkout), display)| {
-                let page = display.kind == crate::view_layout::DisplayKind::Browser;
-                crate::model::DeskJobOutput {
-                    id: display.id.clone(),
-                    kind: output_kind(display),
-                    label: super::super::view_areas::display_label(display),
-                    thumb: None,
-                    seen: display.unseen.is_none(),
-                    pr_state: None,
-                    device_id: Some(device.clone()),
-                    checkout: Some(checkout.clone()),
-                    path: (!page && !display.path.is_empty()).then(|| display.path.clone()),
-                    url: display.url.clone().filter(|_| page),
-                }
-            })
+            .map(|(key, display)| view_output(key, display))
             .chain(pulls.iter().map(|pull| crate::model::DeskJobOutput {
                 id: pull.url.clone(),
                 kind: crate::model::DeskOutputKind::Pr,
@@ -1090,8 +1077,8 @@ impl Runtime {
     }
 
     /// The sessions the followed conversation names (a reply's chips, a
-    /// letter's line, the operator's `@` chips) and the one whose thread the
-    /// lane holds, that no card of `shown` is, each a card of its own read
+    /// letter's line, the operator's `@` chips), the one whose thread the
+    /// lane holds and 한눈에's, that no card of `shown` is, each a card of its own read
     /// from its sidebar row (D-86, D-87), so a chip's hover card and the
     /// thread any press opens read the same facts as Desk's own. A session
     /// the sidebar no longer lists has none: its chip is dimmed. The
@@ -1160,12 +1147,23 @@ impl Runtime {
         {
             named.push(self.desk_row_card(row, index));
         }
+        // 한눈에's sessions that no card above is, so each of its rows reads
+        // the session's card as a chip does.
+        for kept in self.desk.stored.glance.iter().rev() {
+            let pane = kept.pane_id.as_str();
+            if carded.contains(pane) || !seen.insert(pane) {
+                continue;
+            }
+            if let Some(row) = index.rows.get(pane) {
+                named.push(self.desk_row_card(row, index));
+            }
+        }
         named
     }
 
     /// A card of a session Desk did not start, from its sidebar row: its
     /// project and checkout are where its pane is, its id its pane's.
-    fn desk_row_card(
+    pub(super) fn desk_row_card(
         &self,
         row: &SidebarAgentSnapshot,
         index: &CardIndex<'_>,
@@ -1227,30 +1225,11 @@ impl Runtime {
         };
         card.pane_id = Some(row.pane_id.clone());
         card.disconnected = machine.is_some_and(|machine| !index.connected.contains(machine));
-        card.state = if row.sleep.is_some() {
-            DeskJobState::Sleeping
-        } else if card.disconnected {
-            DeskJobState::Working
-        } else {
-            row_state(row)
-        };
+        card.state = DeskJobState::Open;
+        card.activity = Some(DeskJobActivity::of(row));
         self.desk_card_from_row(&mut card, row, index);
         desk_card_from_pane(&mut card, &row.pane_id, index);
         card
-    }
-}
-
-/// A card's state from its session's row as the sidebar reads it.
-fn row_state(row: &SidebarAgentSnapshot) -> DeskJobState {
-    use crate::model::AgentStatusCode;
-    match row.status_code {
-        AgentStatusCode::Question | AgentStatusCode::Approval | AgentStatusCode::Error => {
-            DeskJobState::Asking
-        }
-        AgentStatusCode::Done | AgentStatusCode::Idle | AgentStatusCode::Stopped => {
-            DeskJobState::Done
-        }
-        _ => DeskJobState::Working,
     }
 }
 
@@ -1329,7 +1308,7 @@ impl Runtime {
     /// most; a row whose parent fell past the cap goes with it.
     pub(super) fn desk_mentions(&self) -> crate::model::DeskMentionsSnapshot {
         use crate::model::{DeskMentionProject, DeskMentionSession};
-        let rows = &self.snapshot.navigator.agents;
+        let rows: Vec<_> = self.agent_rows().collect();
         let listed: HashSet<&str> = rows.iter().map(|row| row.pane_id.as_str()).collect();
         let roots: HashSet<&str> = rows
             .iter()
@@ -1339,6 +1318,7 @@ impl Runtime {
             .collect();
         let mut kept: Vec<&SidebarAgentSnapshot> = rows
             .iter()
+            .copied()
             .filter(|row| {
                 let root = row
                     .lineage_path_pane_ids
@@ -1363,6 +1343,14 @@ impl Runtime {
             .navigator
             .workspaces
             .iter()
+            .chain(
+                self.snapshot
+                    .status
+                    .remote
+                    .iter()
+                    .filter_map(|remote| remote.session.as_ref())
+                    .flat_map(|session| &session.workspaces),
+            )
             .flat_map(|workspace| &workspace.checkouts)
             .flat_map(|checkout| {
                 checkout
@@ -1466,6 +1454,27 @@ impl Runtime {
 /// Outputs one card lists; a session that opened more shows its newest.
 const MAX_OUTPUTS: usize = 32;
 
+/// A View as a card's 결과물 and 한눈에's file row: what it shows, whether it
+/// was looked at, and the device and checkout whose list holds it.
+pub(super) fn view_output(
+    (device, checkout): &super::super::workspace_view::WorkspaceKey,
+    display: &crate::view_layout::Display,
+) -> crate::model::DeskJobOutput {
+    let page = display.kind == crate::view_layout::DisplayKind::Browser;
+    crate::model::DeskJobOutput {
+        id: display.id.clone(),
+        kind: output_kind(display),
+        label: super::super::view_areas::display_label(display),
+        thumb: None,
+        seen: display.unseen.is_none(),
+        pr_state: None,
+        device_id: Some(device.clone()),
+        checkout: Some(checkout.clone()),
+        path: (!page && !display.path.is_empty()).then(|| display.path.clone()),
+        url: display.url.clone().filter(|_| page),
+    }
+}
+
 /// A session's opened Views as its card lists them: newest first, then cut,
 /// so a session that opened more than the list holds shows its newest and
 /// says the rest are left out (PRD desk-own-desk D-18, engineering principle
@@ -1511,6 +1520,7 @@ impl Runtime {
     /// section is sent again only when a card moved.
     pub(in crate::runtime) fn refresh_desk_jobs(&mut self) {
         if self.desk.worker.is_none() {
+            self.compose_desk_mentions();
             return;
         }
         let mut marked = false;
@@ -1534,9 +1544,29 @@ impl Runtime {
             else {
                 continue;
             };
+            // Every session Desk started is one of 한눈에's.
             let mark = self.desk_mark(&spawn.intent).cloned().unwrap_or_default();
             let mut next = mark.clone();
             next.intent.clone_from(&spawn.intent);
+            // What the mark says of its placement and of 한눈에 is about one
+            // pane: a start retried in a new pane is placed and listed again.
+            // A mark saved before it named its pane is about the pane there
+            // now.
+            if next.pane.as_deref() != Some(pane.as_str()) {
+                if next.pane.is_some() {
+                    next.grouped = false;
+                    next.moved_out = false;
+                    next.glanced = false;
+                }
+                next.pane = Some(pane.clone());
+            }
+            // Put among 한눈에's sessions once, when its pane is first found;
+            // one pushed out after it stays out, so a refresh never churns
+            // a full list.
+            if !next.glanced {
+                marked |= self.keep_desk_glance(&pane, spawn.reserved_at_unix_ms);
+                next.glanced = true;
+            }
             // A tab the operator closed and opened again (세션 복구하기,
             // ⇧⌘T) comes back to its place in the group and is Desk's again.
             if !mark.closed && self.desk_pane_closed(&pane) {
@@ -1556,11 +1586,12 @@ impl Runtime {
                 next.joined = true;
             }
             if spawn.machine.is_none() && !next.closed && !next.moved_out {
-                // Placed once, from whatever group its tab opened in; out of
-                // the group after that is the operator's move.
+                // Its pane's tab is placed once, from whatever group it
+                // opened in; out of the group after that is the operator's
+                // move.
                 match self.desk_tab_group(&pane) {
                     Some((_, _, Some(true))) => next.grouped = true,
-                    Some((path, tab, _)) if !mark.grouped => {
+                    Some((path, tab, _)) if !next.grouped => {
                         next.grouped = self.desk_place_in_group(&path, &tab);
                     }
                     Some(_) => next.moved_out = true,
@@ -1614,8 +1645,16 @@ impl Runtime {
             &index,
             &moved,
         );
+        let glance = self.desk_glance(&[&cards, &workers, &named], &index);
         let records = self.desk_records(&moved);
-        self.publish_desk_jobs(cards, workers, named, records, moved_snapshot(&moved));
+        self.publish_desk_jobs(
+            cards,
+            workers,
+            named,
+            records,
+            moved_snapshot(&moved),
+            glance,
+        );
         self.compose_desk_mentions();
         if letters_read || self.desk_chips_moved(&moved) {
             self.compose_desk_moved(Some(&moved));
@@ -1637,8 +1676,16 @@ impl Runtime {
             &index,
             &moved,
         );
+        let glance = self.desk_glance(&[&jobs, &workers, &named], &index);
         let records = self.desk_records(&moved);
-        self.publish_desk_jobs(jobs, workers, named, records, moved_snapshot(&moved));
+        self.publish_desk_jobs(
+            jobs,
+            workers,
+            named,
+            records,
+            moved_snapshot(&moved),
+            glance,
+        );
     }
 
     /// The cards of the workers `jobs` conduct: each worker pane's spawn,
@@ -1690,6 +1737,7 @@ impl Runtime {
         named: Vec<crate::model::DeskJobSnapshot>,
         records: Vec<crate::model::DeskRecordSnapshot>,
         moved: Vec<crate::model::DeskMovedSnapshot>,
+        glance: crate::model::DeskGlanceSnapshot,
     ) {
         if self.snapshot.desk_jobs.as_ref().is_some_and(|section| {
             section.jobs == jobs
@@ -1697,6 +1745,7 @@ impl Runtime {
                 && section.named == named
                 && section.records == records
                 && section.moved == moved
+                && section.glance == glance
         }) {
             return;
         }
@@ -1706,12 +1755,13 @@ impl Runtime {
             named,
             records,
             moved,
+            glance,
         }));
     }
 
     /// The `desk_mentions` section, sent again when the `@` menu moved.
     pub(in crate::runtime) fn compose_desk_mentions(&mut self) {
-        if self.desk.worker.is_none() {
+        if self.desk.worker.is_none() && !self.session_thread_is_open() {
             return;
         }
         let mentions = self.desk_mentions();
@@ -2097,7 +2147,8 @@ mod tests {
     fn a_spawn_past_the_cap_waits_in_order_and_cancel_moves_the_rest_up() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), 2, &["a", "b"]);
-        assert_eq!(card(&runtime, "a").state, DeskJobState::Working);
+        // Registered with no row read yet: starting, and holding its place.
+        assert_eq!(card(&runtime, "a").state, DeskJobState::Starting);
         assert_eq!(runtime.desk_places_taken(), 2);
 
         let answer = admit(&mut runtime, "c").expect("queued");
@@ -2444,6 +2495,7 @@ mod tests {
             project: None,
             letter_kind: "request".into(),
             line: first_line("check it\nmore"),
+            body: String::new(),
             letter_id: Some(letter.id.clone()),
             read: false,
             agent_kind: None,
@@ -2491,6 +2543,7 @@ mod tests {
             project: None,
             letter_kind: "request".into(),
             line: "check it".into(),
+            body: String::new(),
             letter_id: None,
             read: false,
             agent_kind: Some("claude".into()),
@@ -2504,7 +2557,9 @@ mod tests {
             at_ms: 0,
             state: crate::model::DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions: vec![crate::model::DeskSessionChip {
                 pane_id: "p3".into(),
                 name: "fixer".into(),
@@ -2581,7 +2636,9 @@ mod tests {
             at_ms: 0,
             state: crate::model::DeskReplyState::Done,
             thought_ms: None,
-            steps: Default::default(),
+            lines: Vec::new(),
+            lines_cut: 0,
+            steps: crate::model::OldSteps,
             mentions,
             missions: Vec::new(),
             compaction: None,
@@ -2608,13 +2665,36 @@ mod tests {
             .iter()
             .find(|card| card.pane_id.as_deref() == Some("p7"))
             .unwrap();
-        assert_eq!(asking.state, DeskJobState::Asking);
+        assert_eq!(
+            (asking.state, asking.activity),
+            (DeskJobState::Open, Some(DeskJobActivity::Asking))
+        );
         assert_eq!(asking.mark, Some(row("p7", "blocked").mark));
         assert!(section.jobs.is_empty() && section.workers.is_empty());
     }
 
+    /// 한눈에 lists every session Desk started, newest first, kept in Desk's
+    /// store once, so a refresh that finds them again saves nothing.
     #[test]
-    fn a_session_no_job_is_has_a_card_while_its_thread_is_open_and_none_after() {
+    fn every_session_desk_started_is_one_of_glances_newest_first() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 4, &["one", "two"]);
+        runtime.start_test_desk();
+        runtime.snapshot.navigator.agents = vec![row("p0", "working"), row("p1", "done")];
+        runtime.refresh_desk_jobs();
+        let kept = runtime.desk.stored.glance.clone();
+        let mut panes: Vec<&str> = kept.iter().map(|kept| kept.pane_id.as_str()).collect();
+        let section = runtime.snapshot.desk_jobs.as_ref().unwrap();
+        panes.reverse();
+        assert_eq!(section.glance.sessions, panes, "newest first");
+        panes.sort_unstable();
+        assert_eq!(panes, ["p0", "p1"]);
+        runtime.refresh_desk_jobs();
+        assert_eq!(runtime.desk.stored.glance, kept);
+    }
+
+    #[test]
+    fn a_glance_session_has_a_card_while_its_row_stands() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), 2, &[]);
         runtime.start_test_desk();
@@ -2636,14 +2716,182 @@ mod tests {
         assert!(
             runtime.open_session_thread(crate::runtime::session_thread::ThreadOpenPayload {
                 pane_id: "p9".into(),
+                pane_conversation: false,
             })
         );
         assert_eq!(named(&runtime), ["p9"]);
         let section = runtime.snapshot.desk_jobs.as_ref().unwrap();
         assert!(section.jobs.is_empty() && section.workers.is_empty());
 
+        // Closed, it stays one of 한눈에's, whose row reads its card.
         assert!(runtime.close_session_thread());
+        assert_eq!(named(&runtime), ["p9"]);
+        let listed = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk_jobs
+                .as_ref()
+                .unwrap()
+                .glance
+                .sessions
+                .clone()
+        };
+        assert_eq!(listed(&runtime), ["p9"]);
+        // Its tab closed, the row is gone and so is it from 한눈에, though
+        // the store still keeps it until newer sessions push it out.
+        runtime.snapshot.navigator.agents.clear();
+        runtime.compose_desk_jobs();
         assert!(named(&runtime).is_empty());
+        assert!(listed(&runtime).is_empty());
+        assert_eq!(runtime.desk.stored.glance.len(), 1);
+    }
+
+    /// More sessions of Desk's than 한눈에 keeps: the first refresh keeps
+    /// the newest 32, and a refresh after it, with nothing changed, changes
+    /// nothing in Desk's store, so nothing goes to save and no session is
+    /// pushed out.
+    #[test]
+    fn a_refresh_with_more_desk_sessions_than_glance_keeps_changes_nothing_again() {
+        let root = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..34).map(|at| format!("b{at}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut runtime = desk(root.path(), 4, &names);
+        runtime.start_test_desk();
+        runtime.snapshot.navigator.agents =
+            (0..34).map(|at| row(&format!("p{at}"), "done")).collect();
+        runtime.refresh_desk_jobs();
+        assert_eq!(
+            runtime.desk.stored.glance.len(),
+            crate::desk::MAX_GLANCE_SESSIONS
+        );
+        let stored = runtime.desk.stored.clone();
+        for _ in 0..3 {
+            runtime.refresh_desk_jobs();
+            assert_eq!(runtime.desk.stored, stored, "a refresh changed the store");
+        }
+    }
+
+    /// A session Desk just started is one of 한눈에's when its pane first
+    /// shows, even when the list is full and a session opened since its
+    /// start is newer: the oldest ended one makes room for it.
+    #[test]
+    fn a_desk_session_first_seen_after_a_newer_open_joins_a_full_glance() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 2, &["b0"]);
+        runtime.start_test_desk();
+        let reserved = runtime.desk_spawns()[0].reserved_at_unix_ms;
+        assert!(reserved > 0, "the fixture's clock starts past zero");
+        let max = crate::desk::MAX_GLANCE_SESSIONS as u64;
+        // One kept before Desk reserved its spawn, the rest opened beside
+        // Desk after it, the newest last.
+        runtime.desk.stored.keep_glance("q1", reserved - 1);
+        for at in 2..max {
+            runtime
+                .desk
+                .stored
+                .keep_glance(&format!("q{at}"), reserved + at);
+        }
+        runtime.desk.stored.keep_glance("newer", reserved + 1_000);
+        runtime.snapshot.navigator.agents = vec![row("p0", "working")];
+
+        runtime.refresh_desk_jobs();
+        let kept: Vec<&str> = runtime
+            .desk
+            .stored
+            .glance
+            .iter()
+            .map(|kept| kept.pane_id.as_str())
+            .collect();
+        assert_eq!(kept.len(), max as usize);
+        assert!(kept.contains(&"p0"), "{kept:?}");
+        assert!(!kept.contains(&"q1"), "the oldest ended one made room");
+        assert_eq!(kept.last(), Some(&"newer"));
+    }
+
+    /// A session on a connected device, opened beside Desk, is one of
+    /// 한눈에's as this machine's is: its row is the device's.
+    #[test]
+    fn a_device_session_opened_beside_desk_is_kept_in_glance() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 2, &[]);
+        runtime.start_test_desk();
+        let pane = "remote:device-1:pane:p5";
+        runtime
+            .snapshot
+            .status
+            .remote
+            .push(crate::model::RemoteStatusSnapshot {
+                target_id: "device-1".into(),
+                state: "connected".into(),
+                message: None,
+                session: Some(crate::model::RemoteSessionSnapshot {
+                    workspaces: Vec::new(),
+                    agents: vec![row(pane, "working")],
+                    active_tab_ids: Default::default(),
+                    focused_workspace_id: None,
+                    focused_checkout_id: None,
+                    focused_tab_id: None,
+                    focused_pane_id: None,
+                    pane_layouts: Vec::new(),
+                    pane_hook_tokens: Default::default(),
+                    issue_tokens: Default::default(),
+                    issue_links: Default::default(),
+                }),
+                files: crate::model::RemoteFileListSnapshot::idle(),
+                catalog: Default::default(),
+                unreachable_since_unix_ms: None,
+            });
+        assert!(runtime.desk_glance_opened(pane));
+        assert_eq!(runtime.desk.stored.glance[0].pane_id, pane);
+        // B7/B20: the general session menu also includes a device's rows.
+        assert_eq!(runtime.desk_mentions().sessions[0].id, pane);
+    }
+
+    /// 한눈에's cap lets an ended session go before one at work (engineering
+    /// principle 15): with 32 kept, alternately working and done, the next
+    /// one opened beside Desk takes the oldest done one's place, and the
+    /// oldest working one stays.
+    #[test]
+    fn a_full_glance_makes_room_with_its_oldest_ended_session() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 2, &[]);
+        runtime.start_test_desk();
+        let max = crate::desk::MAX_GLANCE_SESSIONS;
+        runtime.snapshot.navigator.agents = (0..=max)
+            .map(|at| {
+                row(
+                    &format!("p{at}"),
+                    if at % 2 == 0 { "working" } else { "done" },
+                )
+            })
+            .collect();
+        let open = |runtime: &mut Runtime, pane: &str| {
+            assert!(runtime.open_session_thread(
+                crate::runtime::session_thread::ThreadOpenPayload {
+                    pane_id: pane.into(),
+                    pane_conversation: false,
+                }
+            ));
+            assert!(runtime.close_session_thread());
+        };
+        for at in 0..max {
+            open(&mut runtime, &format!("p{at}"));
+        }
+        runtime.compose_desk_jobs();
+        assert_eq!(runtime.desk.stored.glance.len(), max);
+
+        open(&mut runtime, &format!("p{max}"));
+        let kept: Vec<&str> = runtime
+            .desk
+            .stored
+            .glance
+            .iter()
+            .map(|kept| kept.pane_id.as_str())
+            .collect();
+        assert_eq!(kept.len(), max);
+        assert!(kept.contains(&"p0"), "the oldest working one stays");
+        assert!(!kept.contains(&"p1"), "the oldest done one went");
+        assert_eq!(kept.last(), Some(&format!("p{max}").as_str()));
     }
 
     #[test]
@@ -2676,10 +2924,13 @@ mod tests {
         assert_eq!(told.load(Ordering::SeqCst), 1);
     }
 
+    /// Mockup v3 section 8: a session Desk started, or a start that was
+    /// refused, stands in its turn where it came among the turn's calls and
+    /// words, so the screen draws it there and not above the turn.
     #[test]
-    fn a_turn_tells_the_sessions_it_started_and_not_a_start_that_was_refused() {
+    fn a_turn_s_reply_keeps_where_each_session_it_started_came() {
         use super::super::{DeskEvent, Order, Report, TurnOutcome};
-        use hide_desk::permission::Step;
+        use crate::model::DeskTurnLine;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::super::tests::runtime(root.path());
         for (kind, payload) in [
@@ -2694,37 +2945,56 @@ mod tests {
                 _ => None,
             })
             .expect("a Send order");
-        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
-        runtime.desk_spawn_answered(
-            spawn_command("b", None),
-            &mut Err("parent_unavailable".into()),
+        let call = crate::desk::kept_call(
+            &json!({"toolCallId": "t1", "title": "Bash", "kind": "execute", "status": "completed",
+                "rawInput": {"command": "hide agent spawn --intent a"}}),
+            1,
         );
+        runtime.desk_report(Report::Call {
+            tag,
+            call: call.clone(),
+        });
+        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
         runtime.desk_report(Report::Text {
             tag,
             text: "one started".into(),
         });
-        runtime.desk_report(Report::Steps {
-            tag,
-            steps: vec![Step::Start, Step::Start, Step::Sessions],
-        });
+        runtime.desk_spawn_answered(
+            spawn_command("b", None),
+            &mut Err("parent_unavailable".into()),
+        );
         runtime.desk_report(Report::TurnEnded {
             tag,
             outcome: TurnOutcome::Done,
         });
 
-        let steps = runtime
-            .desk
-            .stored
-            .conversation
-            .items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                DeskItem::Reply { steps, .. } => Some(*steps),
-                _ => None,
-            })
-            .expect("the turn's reply");
-        assert_eq!((steps.starts, steps.sessions), (1, 1));
+        let items = &runtime.desk.stored.conversation.items;
+        let card = |intent: &str| {
+            items
+                .iter()
+                .find_map(|item| match item {
+                    DeskItem::Job { id, job_id } if job_id == intent => Some(*id),
+                    _ => None,
+                })
+                .expect("its card")
+        };
+        let Some(DeskItem::Reply { lines, .. }) = items.last() else {
+            panic!("the turn's reply comes last");
+        };
+        assert_eq!(
+            lines,
+            &[
+                DeskTurnLine::Tool { at: 0, call },
+                DeskTurnLine::Item {
+                    at: 0,
+                    id: card("intent-a")
+                },
+                DeskTurnLine::Item {
+                    at: "one started".len(),
+                    id: card("intent-b")
+                },
+            ]
+        );
     }
 
     #[test]
@@ -2856,6 +3126,7 @@ mod tests {
             project: Some("herdr-ide".into()),
             letter_kind: "request".into(),
             line: "check the dark capture".into(),
+            body: String::new(),
             letter_id: None,
             read: false,
             agent_kind: None,

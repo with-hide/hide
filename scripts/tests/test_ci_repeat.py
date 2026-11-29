@@ -28,7 +28,7 @@ def entries(*paths, status="M"):
 
 
 class Budget(unittest.TestCase):
-    """200 test runs for the whole pull request, 3 to 10 repeats of each test."""
+    """200 runs of the unit and Rust tests of a pull request, 3 to 10 repeats of each test."""
 
     def test_the_repeat_is_the_budget_over_the_changed_tests_between_three_and_ten(self):
         for changed, expected in [(1, 10), (5, 10), (20, 10), (21, 9), (50, 4), (66, 3), (67, 3), (100, 3), (101, 3), (1000, 3)]:
@@ -45,7 +45,7 @@ class Budget(unittest.TestCase):
         self.assertEqual(len(found["web"]), 1)
         self.assertEqual(repeat.repeats(12), 10)
         self.assertEqual(12 * repeat.repeats(12), 120)
-        # Web and Rust tests share the one budget: 3 web + 47 Rust tests are 50 tests, 4 runs each.
+        # Unit and Rust tests share the one budget: 3 unit + 47 Rust tests are 50 tests, 4 runs each.
         self.assertEqual(repeat.repeats(3 + 47), 4)
         # A selected helper module lists no test, so it adds nothing: 20 web tests and a helper are N = 20.
         self.assertEqual(repeat.repeats(20 + 0), 10)
@@ -62,6 +62,125 @@ class Budget(unittest.TestCase):
                 self.assertLessEqual(changed * repeat.repeats(changed), repeat.BUDGET)
 
 
+def listing(*tests):
+    """`playwright test --list --reporter=list` output naming these `file › title` tests."""
+    lines = [f"  {test.split(' › ')[0]}:1:1 › {test.split(' › ', 1)[1]}" for test in tests]
+    files = len({test.split(" › ")[0] for test in tests})
+    return "Listing tests:\n" + "".join(f"{line}\n" for line in lines) + f"Total: {len(tests)} tests in {files} files\n"
+
+
+class WebBudget(unittest.TestCase):
+    """2400 recorded test-seconds of web specs, on shards of 600 s or less.
+
+    The expected numbers are worked by hand from the contract: repeat =
+    clamp(floor(2400 / one pass), 3, 10); shards = the fewest that keep each at
+    600 s or less, at most 4, or at most 6 when even 3 repeats exceed 2400.
+    """
+
+    def plan(self, table, *tests):
+        return repeat.web_plan(listing(*(tests or table)), table)
+
+    def test_the_repeat_is_the_seconds_budget_over_one_pass_between_three_and_ten(self):
+        for seconds, expected in [(10, 10), (240, 10), (241, 9), (600, 4), (800, 3), (801, 3), (5000, 3)]:
+            with self.subTest(seconds=seconds):
+                self.assertEqual(self.plan({"a.spec.ts › one": seconds})["repeat"], expected)
+
+    def test_one_pass_is_every_listed_test_and_a_test_the_table_lacks_weighs_its_median(self):
+        # The table's median is 20 s (10, 20, 30): `new` counts 20, as
+        # `e2e-shard.py` deals it, so one pass is 10 + 30 + 20 = 60 s.
+        table = {"a.spec.ts › one": 10, "a.spec.ts › two": 30, "b.spec.ts › other": 20}
+        plan = self.plan(table, "a.spec.ts › one", "a.spec.ts › two", "a.spec.ts › new")
+        self.assertEqual((plan["tests"], plan["seconds"], plan["repeat"]), (3, 60.0, 10))
+        self.assertEqual(repeat.e2e_shard.weights(["a.spec.ts › new"], table), {"a.spec.ts › new": 20.0})
+
+    def test_a_spec_under_600_s_of_repeats_runs_on_one_shard(self):
+        plan = self.plan({"a.spec.ts › one": 6.6})
+        self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 1, 1, 66.0))
+
+    def test_the_shards_are_as_many_as_keep_each_at_600_s(self):
+        # 8 tests of 30 s: one pass 240 s, 10 repeats, 2400 s: four groups of
+        # two tests each plan 600 s, so four shards; three would plan 900.
+        table = {f"a.spec.ts › t{index}": 30 for index in range(8)}
+        plan = self.plan(table)
+        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (10, 4, 600.0))
+        # Half the seconds fits in two shards.
+        table = {f"a.spec.ts › t{index}": 15 for index in range(8)}
+        self.assertEqual((self.plan(table)["shards"], self.plan(table)["heaviest"]), (2, 600.0))
+
+    def test_one_test_heavier_than_a_shard_repeats_on_several(self):
+        # 150 s x 10 = 1500 s: no dealing of one test splits it, so the ten
+        # repeats are cut into 4 + 3 + 3 on three shards.
+        plan = self.plan({"a.spec.ts › slow": 150})
+        self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 3, 3, 600.0))
+        self.assertEqual([repeat.shard_share(shard, 3, 3, 10) for shard in (1, 2, 3)],
+                         [(1, 1, 4), (1, 1, 3), (1, 1, 3)])
+
+    def test_within_the_budget_the_shards_stop_at_four(self):
+        # 2 tests of 240 s: one pass 480 s, 5 repeats, 2400 s; within the
+        # budget, at most four shards of 600 s each.
+        table = {"a.spec.ts › one": 240, "a.spec.ts › two": 240}
+        plan = self.plan(table)
+        self.assertEqual((plan["repeat"], plan["shards"]), (5, 4))
+        self.assertLessEqual(plan["heaviest"], 720.0)
+
+    def test_three_repeats_over_the_budget_run_anyway_on_at_most_six_shards(self):
+        # 30 tests of 50 s: one pass 1500 s, 3 x 1500 = 4500 s over 2400: still
+        # three repeats, and six shards plan 750 s each, the most there may be.
+        table = {f"a.spec.ts › t{index:02}": 50 for index in range(30)}
+        plan = self.plan(table)
+        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (3, 6, 750.0))
+        # Over the budget yet under 600 s a shard at five: five, not six.
+        table = {f"a.spec.ts › t{index:02}": 40 for index in range(25)}
+        plan = self.plan(table)
+        self.assertEqual((plan["repeat"], plan["shards"], plan["heaviest"]), (3, 5, 600.0))
+
+    def test_every_shard_holds_a_test_and_a_run_and_every_group_runs_every_repeat(self):
+        for seconds in ([1], [100], [700], [50] * 30, [5, 90, 200], [600, 1, 1]):
+            table = {f"a.spec.ts › t{index:02}": value for index, value in enumerate(seconds)}
+            plan = self.plan(table)
+            with self.subTest(seconds=seconds, plan=plan):
+                groups = plan["shards"] // plan["parts"]
+                self.assertEqual(plan["shards"] % plan["parts"], 0)
+                self.assertLessEqual(groups, len(table))
+                self.assertLessEqual(plan["parts"], plan["repeat"])
+                shares = [repeat.shard_share(shard, plan["shards"], plan["parts"], plan["repeat"])
+                          for shard in range(1, plan["shards"] + 1)]
+                for group in range(1, groups + 1):
+                    self.assertEqual(sum(times for found, _, times in shares if found == group), plan["repeat"])
+                    self.assertTrue(all(times >= 1 for _, _, times in shares))
+
+    def test_tests_the_linux_lane_only_skips_repeat_the_most(self):
+        self.assertEqual(self.plan({"a.spec.ts › skipped": 0})["repeat"], 10)
+
+    def test_a_listing_that_names_no_test_or_disagrees_with_its_total_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "names no test"):
+            repeat.web_plan("Listing tests:\nTotal: 0 tests in 0 files\n", {"a.spec.ts › one": 1})
+        with self.assertRaisesRegex(ValueError, "totals 3 tests but names 1"):
+            repeat.web_plan("Listing tests:\n  a.spec.ts:1:1 › one\nTotal: 3 tests in 1 file\n", {})
+
+    def test_a_shard_outside_its_repeat_has_no_share(self):
+        for shard, shards, parts, times in ((0, 2, 1, 10), (3, 2, 1, 10), (1, 4, 3, 10), (1, 3, 3, 2), (1, 2, 0, 10)):
+            with self.subTest(shard=shard, shards=shards, parts=parts, times=times), self.assertRaises(ValueError):
+                repeat.shard_share(shard, shards, parts, times)
+
+    def test_the_total_is_one_count_from_every_shard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            for index, count in enumerate((40, 30, 30), 1):
+                paths.append(Path(directory) / f"{index}.txt")
+                paths[-1].write_text(f"{count}\n", encoding="utf-8")
+            self.assertEqual(repeat.total_completed(paths, 3), 100)
+            for wrong in (2, 4):
+                with self.subTest(shards=wrong), self.assertRaisesRegex(ValueError, "shard counts"):
+                    repeat.total_completed(paths, wrong)
+            paths[0].write_text("0\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "zero"):
+                repeat.total_completed(paths, 3)
+            paths[0].write_text("\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                repeat.total_completed(paths, 3)
+
+
 class Detection(unittest.TestCase):
     """The tests a diff adds or changes."""
 
@@ -69,7 +188,7 @@ class Detection(unittest.TestCase):
         for status in ("A", "M"):
             with self.subTest(status=status):
                 found = repeat.select([(status, "web/e2e/s3.spec.ts")], CRATE_DIRS)
-                self.assertEqual(found, {"web": ["web/e2e/s3.spec.ts"], "units": [], "rust": [], "rust_sources": []})
+                self.assertEqual(found, {"web": ["web/e2e/s3.spec.ts"], "units": [], "rust": [], "rust_sources": [], "rust_files": []})
 
     def test_a_deleted_spec_a_helper_a_desktop_spec_and_a_nested_file_are_not(self):
         found = repeat.select([
@@ -80,7 +199,7 @@ class Detection(unittest.TestCase):
             ("M", "desktop/e2e/attach.spec.ts"),
             ("M", "web/src/App.tsx"),
         ], CRATE_DIRS)
-        self.assertEqual(found, {"web": [], "units": [], "rust": [], "rust_sources": []})
+        self.assertEqual(found, {"web": [], "units": [], "rust": [], "rust_sources": [], "rust_files": []})
 
     def test_an_added_or_modified_unit_test_file_is_a_changed_test(self):
         for status in ("A", "M"):
@@ -309,16 +428,35 @@ class UnitFiles(unittest.TestCase):
 
         def lister(package, files):
             asked.append((package, files))
-            return 4
+            return {path: 4 for path in files}
 
-        plan = repeat.units_plan(["web/src/searchDetail.test.ts", "desktop/src/main/env.test.ts"], lister)
+        plan, moved = repeat.units_plan(["web/src/searchDetail.test.ts", "desktop/src/main/env.test.ts"], lister, "linux")
         self.assertEqual(asked, [("desktop", ["desktop/src/main/env.test.ts"]), ("web", ["web/src/searchDetail.test.ts"])])
         self.assertEqual(plan, [{"package": "desktop", "files": ["desktop/src/main/env.test.ts"], "tests": 4},
                                 {"package": "web", "files": ["web/src/searchDetail.test.ts"], "tests": 4}])
+        self.assertEqual(moved, [])
 
-    def test_a_file_that_lists_no_test_fails_the_count(self):
-        with self.assertRaises(ValueError):
-            repeat.units_plan(["web/src/searchDetail.test.ts"], lambda package, files: 0)
+    def test_a_file_that_lists_no_test_fails_a_leg_and_names_its_system(self):
+        with self.assertRaisesRegex(ValueError, "list no test on windows: web/src/searchDetail.test.ts"):
+            repeat.units_plan(["web/src/searchDetail.test.ts"], lambda package, files: {path: 0 for path in files}, "windows")
+
+    def test_a_pull_requests_count_moves_a_file_linux_lists_no_test_of_to_windows(self):
+        # A file whose tests all declare Windows (`describe.runIf(process.platform
+        # === "win32")`) lists none on Linux, which completed zero runs of it
+        # (#3150); the count keeps its Linux files and hands that one on.
+        counts = {"desktop/e2e/windows-processes.unit.ts": 0, "desktop/src/main/env.test.ts": 5, "web/e2e/windows-sockets.unit.ts": 0}
+        plan, moved = repeat.units_plan(sorted(counts), lambda package, files: {path: counts[path] for path in files}, "linux",
+                                        repeat.UNITS_ELSEWHERE)
+        self.assertEqual(plan, [{"package": "desktop", "files": ["desktop/src/main/env.test.ts"], "tests": 5}])
+        self.assertEqual(moved, ["desktop/e2e/windows-processes.unit.ts", "web/e2e/windows-sockets.unit.ts"])
+
+    def test_a_test_counts_for_the_file_vitest_names_and_only_a_selected_one(self):
+        # A filter is a substring, so `env.test.ts` also lists `myenv.test.ts`.
+        selected = ["desktop/src/main/env.test.ts", "desktop/e2e/windows-processes.unit.ts"]
+        tests = [{"name": name, "file": (repeat.ROOT / path).as_posix()} for name, path in (
+            ("a", "desktop/src/main/env.test.ts"), ("b", "desktop/src/main/env.test.ts"), ("c", "desktop/src/main/myenv.test.ts"))]
+        self.assertEqual(repeat.listed_per_file(tests, selected),
+                         {"desktop/src/main/env.test.ts": 2, "desktop/e2e/windows-processes.unit.ts": 0})
 
 
 class Nextest(unittest.TestCase):
@@ -385,6 +523,239 @@ class RustIgnoredAndHolder(unittest.TestCase):
               "tests": 8, "run_ignored": ""}],
         )
 
+def quarantine(number, test, first_seen="45930821967"):
+    """An open `quarantine` issue as `ci-flaky-report.py` files one for a nextest test (#3064's body)."""
+    return {
+        "number": number,
+        "body": (
+            f"<!-- flaky-run:{first_seen}:1 -->\n"
+            "CI found this test flaky: it failed, then passed on the one retry in the same job, so the run passed.\n\n"
+            f"- Test: `{test}`\n- System: Linux\n"
+            f"- First seen: https://github.com/with-hide/hide/actions/runs/{first_seen} "
+            "(pull request with-hide/hide#3062, commit e88cccfd351c)\n- Expires: 2026-12-04\n\n"
+            "First attempt's failure:\n\n```\nassertion `left == right` failed\n  left: String(\"ready\")\n"
+            " right: \"paused_there\"\n```\n\n"
+            "Fix the cause or delete the test by the expiry date; a flaky test is not left running.\n"
+        ),
+    }
+
+
+REMOTE_VIEW = "pairing::remote_view::a_screen_page_request_comes_from_a_port_the_host_dialed"
+CORE_LETTERS = "pairing::core_letters::agents_of_two_paired_hides_write_read_and_report_across"
+# The open issues of 2026-11-29 that name `hided::it` tests under `pairing`,
+# one of another module, and a library test filed under the same crate.
+ISSUES = [
+    quarantine(3064, f"hided::it {REMOTE_VIEW}"),
+    quarantine(2864, f"hided::it {CORE_LETTERS}"),
+    quarantine(2853, "hided::it remote_delivery::connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pending"),
+    quarantine(3075, "hided screen_net::tests::a_head_is_reserved_before_it_is_written_and_one_past_the_budget_writes_nothing"),
+]
+def left(*names, binary="hided::it"):
+    """The filterset term that leaves out these tests of one binary."""
+    return "not (" + " | ".join(f"(binary_id(={binary}) and test(={name}))" for name in names) + ")"
+
+
+# What `cargo nextest list` names for `test(/^(pairing)::/)` in `hided`'s `it` binary.
+PAIRING = [("hided::it", name) for name in (
+    "pairing::a_paired_core_reports_its_peer", REMOTE_VIEW, "pairing::remote_view::a_view_closes_with_its_link",
+    CORE_LETTERS, "pairing::moved_core::a_core_moved_keeps_its_work",
+)]
+
+
+class KnownFlaky(unittest.TestCase):
+    """A test an open `quarantine` issue tracks is left out of a pull request's
+    repeat when only a module above it or a helper reached it; a change to its
+    own file repeats it with no retry (with-hide/hide#3169)."""
+
+    def plan(self, entry, names, changed, issues=ISSUES):
+        listed = []
+
+        def lister(package, test, expression, run_ignored=""):
+            listed.append(expression)
+            return (len(names) - expression.count("test(="), 0)
+
+        found = repeat.leave_out_known_flaky(
+            [entry], issues, set(changed), lambda package, test, expression: names, lister, repeat.declaring_file)
+        return found, listed
+
+    def test_a_known_flaky_test_reached_only_through_its_parent_module_is_left_out(self):
+        # with-hide/hide#3159 changed one call in `pairing.rs`; its repeat ran
+        # `pairing::remote_view` too and failed on #3064's test.
+        entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing)::/)", "tests": 5, "run_ignored": ""}
+        (plan, left_out, repeated), listed = self.plan(entry, PAIRING, ["hided/tests/it/pairing.rs"])
+        expression = f"test(/^(pairing)::/) and {left(CORE_LETTERS, REMOTE_VIEW)}"
+        self.assertEqual(plan, [{**entry, "filter": expression, "tests": 3}])
+        self.assertEqual(left_out, [{"test": f"hided::it {REMOTE_VIEW}", "issue": 3064},
+                                    {"test": f"hided::it {CORE_LETTERS}", "issue": 2864}])
+        self.assertEqual(repeated, [])
+        # Counted again under the filterset that runs, which nextest must read.
+        self.assertEqual(listed, [expression])
+        self.assertIs(repeat.plan_entry(plan[0]), plan[0])
+
+    def test_a_change_to_the_known_flaky_tests_own_file_repeats_it_with_no_retry(self):
+        # The fix of #3064 changes `remote_view.rs`; a change to `pairing.rs`
+        # beside it folds the selection into `pairing`, and the test still runs.
+        entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing)::/)", "tests": 5, "run_ignored": ""}
+        changed = ["hided/tests/it/pairing.rs", "hided/tests/it/pairing/remote_view.rs"]
+        (plan, left_out, repeated), _ = self.plan(entry, PAIRING, changed)
+        self.assertEqual(repeated, [{"test": f"hided::it {REMOTE_VIEW}", "issue": 3064}])
+        self.assertEqual(left_out, [{"test": f"hided::it {CORE_LETTERS}", "issue": 2864}])
+        self.assertEqual(plan[0]["filter"], f"test(/^(pairing)::/) and {left(CORE_LETTERS)}")
+        # The selection that reaches the lane is folded, but its files are not.
+        found = repeat.select(entries(*changed), CRATE_DIRS)
+        self.assertEqual((found["rust"], found["rust_files"]), ([{"package": "hided", "module": "pairing"}], changed))
+
+    def test_a_helper_that_runs_the_whole_binary_leaves_out_every_known_flaky_test_it_reached(self):
+        names = PAIRING + [("hided::it", "remote_delivery::connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pending"),
+                           ("hided::it", "handshake::a_change_in_a_watched_checkout_is_announced")]
+        entry = {"package": "hided", "test": "it", "filter": "", "tests": len(names), "run_ignored": ""}
+        (plan, left_out, _), _ = self.plan(entry, names, ["hided/tests/it/support/mod.rs"])
+        self.assertEqual([known["issue"] for known in left_out], [3064, 2864, 2853])
+        self.assertTrue(plan[0]["filter"].startswith("not ((binary_id(=hided::it) and test(=pairing::core_letters::"))
+        self.assertEqual(plan[0]["tests"], len(names) - 3)
+
+    def test_only_the_issues_own_test_is_known_flaky(self):
+        # The flaky report's matcher: a filed issue names its test whole, so a
+        # sibling that starts the same way, or the same name in another binary,
+        # is not it; a hand-written issue is about the test it names whole, and
+        # not about a shorter sibling whose name its quote begins with.
+        names = [("hided::it", REMOTE_VIEW + "_twice"), ("hided", REMOTE_VIEW),
+                 ("hided::it", "handshake::a_seat"), ("hided::it", "handshake::a_seat_twice")]
+        hand = {"number": 3001, "body": "`hided::it handshake::a_seat_twice` fails one run in five on Windows."}
+        entry = {"package": "hided", "test": "it", "filter": "", "tests": 4, "run_ignored": ""}
+        (plan, left_out, _), _ = self.plan(entry, names, [], issues=ISSUES + [hand])
+        self.assertEqual(left_out, [{"test": "hided::it handshake::a_seat_twice", "issue": 3001}])
+        self.assertEqual(plan[0]["filter"], left("handshake::a_seat_twice"))
+
+    def test_a_program_leaves_out_only_its_own_test_when_another_program_has_one_of_the_same_name(self):
+        # A `bin` entry runs every program of `hided`, and both may hold
+        # `tests::works`; #3002 tracks the one in `hide`, and the pull request
+        # changed `hided`'s own file, which is not the tracked test's file.
+        names = [("hided::bin/hide", "tests::works"), ("hided::bin/hided", "tests::works"), ("hided::bin/hided", "tests::other")]
+        entry = {"package": "hided", "test": "bin", "filter": "", "tests": 3, "run_ignored": ""}
+        issues = [quarantine(3002, "hided::bin/hide tests::works")]
+        (plan, left_out, repeated), _ = self.plan(entry, names, ["hided/src/bin/hided.rs"], issues=issues)
+        self.assertEqual(left_out, [{"test": "hided::bin/hide tests::works", "issue": 3002}])
+        self.assertEqual(plan, [{**entry, "filter": left("tests::works", binary="hided::bin/hide"), "tests": 2}])
+        # A change to `hide`'s own file repeats it.
+        (plan, left_out, repeated), _ = self.plan(entry, names, ["hided/src/bin/hide.rs"], issues=issues)
+        self.assertEqual((plan, left_out, repeated), ([entry], [], [{"test": "hided::bin/hide tests::works", "issue": 3002}]))
+
+    def test_a_target_that_lists_no_test_of_its_own_is_refused_beside_one_left_out(self):
+        empty = {"package": "hide-core", "test": "lib", "filter": "test(/^(runtime::tests)::/)", "tests": 0, "run_ignored": ""}
+        flaky = {"package": "hided", "test": "it", "filter": "test(/^(pairing::remote_view)::/)", "tests": 1, "run_ignored": ""}
+        names = lambda package, test, expression: [("hided::it", REMOTE_VIEW)] if package == "hided" else []
+        for read in (lambda: (ISSUES, ""), lambda: (None, "HTTP 403")):
+            with self.subTest(read=read), self.assertRaisesRegex(
+                    ValueError, r"selected rust files listed no tests: hide-core's lib target under test\(/\^\(runtime::tests\)::/\)"):
+                repeat.known_flaky_plan([empty, flaky], {"hided/tests/it/pairing.rs"}, read, names,
+                                        lambda *args: (0, 0), repeat.declaring_file)
+
+    def test_a_target_left_with_no_test_drops_out_and_the_rust_leg_does_not_run(self):
+        entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing::remote_view)::/)", "tests": 1, "run_ignored": ""}
+        (plan, left_out, _), _ = self.plan(entry, [("hided::it", REMOTE_VIEW)], ["hided/tests/it/pairing.rs"])
+        self.assertEqual((plan, len(left_out)), ([], 1))
+        selection = [{"package": "hided", "module": "pairing"}]
+        decision = repeat.choose("pull_request", [], selection, "", None, "0", [], "", rust_left_out="1")
+        self.assertEqual((decision["run-rust"], decision["repeat"]), ("false", 0))
+        # With nothing left out, a selection that lists no test is still refused,
+        # and a left-out Rust test never excuses unit files that list none.
+        with self.assertRaises(ValueError):
+            repeat.choose("pull_request", [], selection, "", None, "0", [], "", rust_left_out="0")
+        with self.assertRaisesRegex(ValueError, "selected units files listed no tests"):
+            repeat.choose("pull_request", [], selection, "", None, "0", ["web/src/a.test.ts"], "0", rust_left_out="1")
+
+    def test_a_test_belongs_to_the_deepest_module_of_its_name_that_has_a_file(self):
+        self.assertEqual(repeat.declaring_file("hided", "hided::it", REMOTE_VIEW), "hided/tests/it/pairing/remote_view.rs")
+        self.assertEqual(repeat.declaring_file("hided", "hided::it", "pairing::a_paired_core_reports_its_peer"), "hided/tests/it/pairing.rs")
+        # A `mod windows { ... }` block is part of the file that holds it.
+        self.assertEqual(repeat.declaring_file("hided", "hided::it", "agent_exec::windows::a_break_ends_the_group"),
+                         "hided/tests/it/agent_exec.rs")
+        # A library test module behind `#[path = "screen_net_tests.rs"]`.
+        self.assertEqual(repeat.declaring_file("hided", "hided", "screen_net::tests::a_head_is_reserved"), "hided/src/screen_net_tests.rs")
+        self.assertEqual(repeat.declaring_file("hide-core", "hide-core", "runtime::tests::desk_views::an_open_with_nothing_to_close"),
+                         "hide-core/src/runtime/tests/desk_views.rs")
+        # Each program of `hided` is read from its own file, not the first one's.
+        self.assertEqual(repeat.declaring_file("hided", "hided::bin/hide", "tests::works"), "hided/src/bin/hide.rs")
+        self.assertEqual(repeat.declaring_file("hided", "hided::bin/hided", "tests::works"), "hided/src/bin/hided.rs")
+        with self.assertRaises(ValueError):
+            repeat.declaring_file("hided", "hided::bin/nope", "tests::works")
+
+    def test_when_github_cannot_be_read_nothing_is_left_out_and_the_run_says_why(self):
+        entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing)::/)", "tests": 5, "run_ignored": ""}
+
+        def refused(args, body=None, raw=False):
+            raise RuntimeError("gh api repos/with-hide/hide/issues?labels=quarantine&state=open&per_page=100&page=1: HTTP 403")
+
+        def endless(args, body=None, raw=False):
+            return [{"number": n, "body": ""} for n in range(100)]
+
+        for call in (refused, endless):
+            with self.subTest(call=call.__name__):
+                plan, left_out, lines, unread = repeat.known_flaky_plan(
+                    [entry], set(), lambda: repeat.known_flaky_issues(call), None, None, None)
+                self.assertEqual((plan, left_out), ([entry], []))
+                self.assertTrue(unread)
+                self.assertIn(f"could not be read ({unread}), so no known flaky test was left out", "\n".join(lines))
+
+    def test_the_issues_read_are_every_open_quarantine_issue_and_no_pull_request(self):
+        asked = []
+
+        def call(args, body=None, raw=False):
+            asked.append(args[0])
+            return [ISSUES[0], {"number": 7, "body": "", "pull_request": {}}]
+
+        issues, unread = repeat.known_flaky_issues(call)
+        self.assertEqual((issues, unread), ([ISSUES[0]], ""))
+        self.assertEqual(asked, ["repos/with-hide/hide/issues?labels=quarantine&state=open&per_page=100&page=1"])
+
+    def test_the_summary_names_each_known_flaky_test_and_its_issue(self):
+        entry = {"package": "hided", "test": "it", "filter": "test(/^(pairing)::/)", "tests": 5, "run_ignored": ""}
+        changed = {"hided/tests/it/pairing.rs", "hided/tests/it/pairing/remote_view.rs"}
+        _, _, lines, unread = repeat.known_flaky_plan(
+            [entry], changed, lambda: (ISSUES, ""), lambda *args: PAIRING,
+            lambda package, test, expression, run_ignored="": (4, 0), repeat.declaring_file)
+        text = "\n".join(lines)
+        self.assertEqual(unread, "")
+        self.assertIn("Left out of this repeat", text)
+        self.assertIn(f"- `hided::it {CORE_LETTERS}` (with-hide/hide#2864)", text)
+        self.assertIn(f"- `hided::it {REMOTE_VIEW}` (with-hide/hide#3064)", text.split("Repeated with no retry")[1])
+        _, _, lines, _ = repeat.known_flaky_plan(
+            [entry], changed, lambda: (ISSUES, ""), lambda *args: [("hided::it", "pairing::a_seat")], None, None)
+        self.assertIn("None of the selected Rust tests is tracked by one of the 4 open `quarantine` issues.", lines)
+
+    def test_a_name_nextest_could_misread_never_reaches_the_filterset(self):
+        for binary, name in (("hided::it", "pairing::a test"), ("hided::it", "pairing::a)|test(=b"), ("hided::it", ""),
+                             ("hided::it) | test(=x", "a::b"), ("hided::bin/a b", "a::b")):
+            with self.subTest(binary=binary, name=name), self.assertRaises(ValueError):
+                repeat.left_out_filter("", [(binary, name)])
+        self.assertEqual(repeat.left_out_filter("", [("hided::it", "b::x"), ("hided", "a::y")]),
+                         "not ((binary_id(=hided) and test(=a::y)) | (binary_id(=hided::it) and test(=b::x)))")
+        for bad in ("not ((binary_id(=hided) and test(=a::y))) and test(/^(a)::/)",
+                    "test(/^(a)::/) or not ((binary_id(=hided) and test(=a::y)))",
+                    "not (test(=a::y))", "not test(=a::y)"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                repeat.plan_entry({"package": "hided", "test": "it", "filter": bad, "run_ignored": ""})
+
+    def test_a_hand_run_reads_no_issue_and_a_pull_request_reads_them_with_its_own_token(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        self.assertEqual(jobs["count"]["permissions"], {"contents": "read", "issues": "read"})
+        steps = {step.get("id") or step.get("name"): step for step in jobs["count"]["steps"]}
+        count = steps["rust-count"]
+        # Only a pull request's selection is counted: a hand run never reaches this step.
+        self.assertEqual(count["if"], "steps.resolve.outputs.rust-count-needed == 'true'")
+        self.assertEqual(count["env"]["GH_TOKEN"], "${{ github.token }}")
+        self.assertIn('--files "${FILES:-[]}"', count["run"])
+        # Nothing to pack when every selected test was left out.
+        for name in ("rust-archive", "Keep the Rust tests for the Rust job"):
+            self.assertIn("steps.rust-count.outputs.rust-count != '0'", steps[name]["if"])
+        self.assertIn('--rust-left-out "${RUST_LEFT_OUT:-0}"', steps["repeat"]["run"])
+        pr = yaml.safe_load((ROOT / ".github/workflows/pr.yml").read_text())["jobs"]
+        self.assertEqual(pr["repeat"]["with"]["rust-files"], "${{ needs.plan.outputs.repeat-rust-files }}")
+        self.assertEqual(pr["plan"]["outputs"]["repeat-rust-files"], "${{ steps.plan.outputs.repeat-rust-files }}")
+
+
 class Resolve(unittest.TestCase):
     """What a pull request's call and a hand run each hand the lane."""
 
@@ -440,26 +811,47 @@ class Command(unittest.TestCase):
         return result, dict(line.split("=", 1) for line in written.splitlines())
 
     def test_hand_and_pr_decisions_always_write_both_run_flags(self):
-        for event, web, rust, extra, expected in [
-            ("workflow_dispatch", "web/e2e/s3.spec.ts", "[]", ["--repeat", "10"], ("true", "false", "10")),
-            ("workflow_dispatch", "", '[{"package":"hided","module":"seat"}]', ["--repeat", "3"], ("false", "true", "3")),
-            ("pull_request", "web/e2e/s3.spec.ts", "[]", ["--web-count", "50"], ("true", "false", "4")),
-            ("pull_request", "web/e2e/s3.spec.ts", '[{"package":"hided","module":"seat"}]',
-             ["--web-count", "3", "--rust-count", "47"], ("true", "true", "4")),
-            ("pull_request", "", "[]", [], ("false", "false", "0")),
-        ]:
-            with self.subTest(event=event, expected=expected):
-                result, outputs = self.run_script("choose", "--event", event, "--web", web, "--rust", rust, *extra)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual((outputs["run-web"], outputs["run-rust"], outputs["repeat"]), expected)
+        with tempfile.TemporaryDirectory() as directory:
+            # One test of 150 s: 10 repeats on 3 shards; 8 of 30 s: 10 on 4.
+            table = Path(directory) / "durations.json"
+            table.write_text(json.dumps({"s3.spec.ts › slow": 150, **{f"s3.spec.ts › t{i}": 30 for i in range(8)}}))
+            slow, many = Path(directory) / "slow.txt", Path(directory) / "many.txt"
+            slow.write_text(listing("s3.spec.ts › slow"), encoding="utf-8")
+            many.write_text(listing(*(f"s3.spec.ts › t{i}" for i in range(8))), encoding="utf-8")
+            web_only = ["--table", str(table), "--web-list"]
+            for event, web, rust, extra, expected in [
+                ("workflow_dispatch", "web/e2e/s3.spec.ts", "[]", ["--repeat", "10"], ("true", "false", "0", "10", "1", "1")),
+                ("workflow_dispatch", "", '[{"package":"hided","module":"seat"}]', ["--repeat", "3"],
+                 ("false", "true", "3", "0", "0", "0")),
+                ("pull_request", "web/e2e/s3.spec.ts", "[]", [*web_only, str(slow)], ("true", "false", "0", "10", "3", "3")),
+                # The web specs are planned by their seconds and the Rust
+                # tests by their count, each with its own repeat.
+                ("pull_request", "web/e2e/s3.spec.ts", '[{"package":"hided","module":"seat"}]',
+                 [*web_only, str(many), "--rust-count", "47"], ("true", "true", "4", "10", "4", "1")),
+                ("pull_request", "", "[]", [], ("false", "false", "0", "0", "0", "0")),
+            ]:
+                with self.subTest(event=event, expected=expected):
+                    result, outputs = self.run_script("choose", "--event", event, "--web", web, "--rust", rust, *extra)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual((outputs["run-web"], outputs["run-rust"], outputs["repeat"], outputs["web-repeat"],
+                                      outputs["web-shards"], outputs["web-parts"]), expected)
 
     def test_a_pr_selection_needs_a_real_positive_count(self):
-        for kind, selection in (("web", "web/e2e/s3.spec.ts"), ("units", '["web/src/searchDetail.test.ts"]'),
+        with tempfile.TemporaryDirectory() as directory:
+            empty = Path(directory) / "list.txt"
+            empty.write_text("Listing tests:\nTotal: 0 tests in 0 files\n", encoding="utf-8")
+            for arguments in ([], ["--web-list", str(empty)], ["--web-list", str(Path(directory) / "missing.txt")]):
+                with self.subTest(web=arguments):
+                    result, outputs = self.run_script("choose", "--event", "pull_request", "--web", "web/e2e/s3.spec.ts",
+                                                      "--rust", "[]", *arguments)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(outputs, {})
+        for kind, selection in (("units", '["web/src/searchDetail.test.ts"]'),
                                 ("rust", '[{"package":"hided","test":"lib","module":"seat"}]')):
             for count in ("", "0", "-1"):
                 with self.subTest(kind=kind, count=count):
                     result, outputs = self.run_script(
-                        "choose", "--event", "pull_request", "--web", selection if kind == "web" else "",
+                        "choose", "--event", "pull_request", "--web", "",
                         "--units", selection if kind == "units" else "[]",
                         "--rust", selection if kind == "rust" else "[]", f"--{kind}-count", count,
                     )
@@ -467,7 +859,8 @@ class Command(unittest.TestCase):
                     self.assertEqual(outputs, {})
 
     def test_the_workflow_verdict_exits_nonzero_for_a_successful_zero_run(self):
-        needs = {"count": {"result": "success", "outputs": {"run-web": "true", "run-units": "false", "run-rust": "false", "repeat": "10"}},
+        needs = {"count": {"result": "success", "outputs": {"run-web": "true", "run-units": "false", "run-rust": "false",
+                                                            "repeat": "0", "web-repeat": "10", "units-legs": "[]"}},
                  "web": {"result": "success", "outputs": {"completed": "0"}}, "units": {"result": "skipped"},
                  "rust": {"result": "skipped"}}
         result, _ = self.run_script("verdict", needs=needs)
@@ -488,10 +881,11 @@ class Command(unittest.TestCase):
         self.assertEqual(outputs["web"], "web/e2e/s3.spec.ts")
         self.assertEqual(json.loads(outputs["units"]), ["web/src/searchDetail.test.ts"])
         self.assertEqual(json.loads(outputs["rust"]), [{"package": "hided", "test": "it", "module": "handshake"}])
-        # A hand run counts no tests, but its unit files are still listed:
-        # the units job runs what the count found in each package.
+        # A hand run counts no tests, and its unit files are listed by the
+        # units leg on the system asked for, where their tests may be the
+        # only ones that run.
         self.assertEqual((outputs["repeat"], outputs["counted"], outputs["web-count-needed"], outputs["units-count-needed"],
-                          outputs["rust-count-needed"]), ("10", "false", "false", "true", "false"))
+                          outputs["rust-count-needed"]), ("10", "false", "false", "false", "false"))
 
     def test_a_pull_request_resolves_with_its_rust_count_and_no_repeat_yet(self):
         rust = json.dumps([{"package": "hided", "test": "lib", "module": "handshake"}], separators=(",", ":"))
@@ -502,10 +896,10 @@ class Command(unittest.TestCase):
         self.assertEqual((outputs["web-count-needed"], outputs["units-count-needed"], outputs["rust-count-needed"]),
                          ("true", "true", "true"))
 
-    def test_a_hand_run_lists_its_unit_files_and_a_run_without_them_counts_nothing(self):
+    def test_a_hand_run_names_its_unit_files_and_the_count_lists_none_of_them(self):
         _, outputs = self.run_script("resolve", "--event", "workflow_dispatch", "--units", "web/src/searchDetail.test.ts",
                                     "--repeat", "3")
-        self.assertEqual((outputs["units"], outputs["units-count-needed"]), ('["web/src/searchDetail.test.ts"]', "true"))
+        self.assertEqual((outputs["units"], outputs["units-count-needed"]), ('["web/src/searchDetail.test.ts"]', "false"))
         _, outputs = self.run_script("resolve", "--event", "workflow_dispatch", "--web", "s3.spec.ts", "--repeat", "3")
         self.assertEqual((outputs["units"], outputs["units-count-needed"]), ("[]", "false"))
 
@@ -516,8 +910,6 @@ class Command(unittest.TestCase):
         self.assertEqual(outputs, {})
 
     def test_the_commands_the_jobs_pipe_through(self):
-        result, _ = self.run_script("count-listed", stdin="Listing tests:\n  a\nTotal: 4 tests in 1 file\n")
-        self.assertEqual(result.stdout.strip(), "4")
         result, _ = self.run_script("count-nextest", stdin=json.dumps(NEXTEST_LIST))
         self.assertEqual(result.stdout.strip(), "3")
         result, _ = self.run_script("spec-patterns", "web/e2e/s3.spec.ts")
@@ -528,7 +920,12 @@ class Command(unittest.TestCase):
                            {"package": "hide-platform", "test": "lib", "filter": "", "tests": 9, "run_ignored": "ignored-only"}])
         result, _ = self.run_script("plan-lines", "--plan", plan)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertEqual(result.stdout, "hided\x1fit\x1ftest(/^(seat)::/)\x1f\nhide-platform\x1flib\x1f\x1fignored-only\n")
+        self.assertEqual(result.stdout, "hided\x1fit\x1ftest(/^(seat)::/)\x1f\x1fhided-it.tar.zst\n"
+                                        "hide-platform\x1flib\x1f\x1fignored-only\x1fhide-platform-lib.tar.zst\n")
+        result, outputs = self.run_script("shard-share", "--shard", "2/3", "--parts", "3", "--repeat", "10")
+        self.assertEqual((result.returncode, result.stdout), (0, "1/1 3\n"))
+        result, _ = self.run_script("shard-share", "--shard", "2/3", "--parts", "2", "--repeat", "10")
+        self.assertEqual(result.returncode, 1)
         units = json.dumps([{"package": "web", "files": ["web/src/a.test.ts"], "tests": 2},
                             {"package": "desktop", "files": ["desktop/src/main/env.test.ts"], "tests": 5}])
         result, _ = self.run_script("units-lines", "--plan", units)
@@ -540,7 +937,7 @@ class Command(unittest.TestCase):
         plan = json.dumps([{"package": "hided", "test": "it", "filter": "test(/^(seat)::/)", "tests": 1, "run_ignored": "ignored-only"}])
         result, _ = self.run_script("plan-lines", "--plan", plan)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertEqual(result.stdout, "hided\x1fit\x1ftest(/^(seat)::/)\x1fignored-only\n")
+        self.assertEqual(result.stdout, "hided\x1fit\x1ftest(/^(seat)::/)\x1fignored-only\x1fhided-it.tar.zst\n")
         self.assertNotIn("\r", result.stdout)
 
     def test_the_rust_job_reads_an_empty_filterset_as_its_own_field(self):
@@ -549,11 +946,11 @@ class Command(unittest.TestCase):
         plan = json.dumps([{"package": "hide-platform", "test": "lib", "filter": "", "tests": 9, "run_ignored": "ignored-only"}])
         result, _ = self.run_script("plan-lines", "--plan", plan)
         read = subprocess.run(
-            ["bash", "-c", "while IFS=$'\\x1f' read -r package test expression run_ignored; do "
-                           "printf '%s|%s|%s|%s\\n' \"$package\" \"$test\" \"$expression\" \"$run_ignored\"; done"],
+            ["bash", "-c", "while IFS=$'\\x1f' read -r package test expression run_ignored archive; do "
+                           "printf '%s|%s|%s|%s|%s\\n' \"$package\" \"$test\" \"$expression\" \"$run_ignored\" \"$archive\"; done"],
             input=result.stdout, text=True, capture_output=True, check=True,
         )
-        self.assertEqual(read.stdout, "hide-platform|lib||ignored-only\n")
+        self.assertEqual(read.stdout, "hide-platform|lib||ignored-only|hide-platform-lib.tar.zst\n")
 
 
 class Verdict(unittest.TestCase):
@@ -563,12 +960,15 @@ class Verdict(unittest.TestCase):
         selected = {"web": kind == "web", "units": kind == "units", "rust": kind == "rust"}
         decision = repeat.choose(event, "web/e2e/s3.spec.ts" if selected["web"] else "",
                                  [{"package": "hided", "test": "lib", "module": "seat"}] if selected["rust"] else [],
-                                 "3", "100", "100",
-                                 ["web/src/searchDetail.test.ts"] if selected["units"] else [], "100")
+                                 "3", {"tests": 10, "seconds": 900.0, "repeat": 3, "shards": 2, "parts": 1, "heaviest": 600.0},
+                                 "100", ["web/src/searchDetail.test.ts"] if selected["units"] else [], "100")
+        # A units leg names its outputs by its system and says the repeat it ran.
+        outputs = ({f"completed-{leg['os']}": completed, f"repeat-{leg['os']}": str(leg["repeat"])}
+                   for leg in json.loads(decision["units-legs"])) if kind == "units" else [{"completed": completed}]
         return {"count": {"result": "success", "outputs": decision},
                 "web": {"result": "skipped", "outputs": {}}, "units": {"result": "skipped", "outputs": {}},
                 "rust": {"result": "skipped", "outputs": {}},
-                kind: {"result": result, "outputs": {"completed": completed}}}
+                kind: {"result": result, "outputs": {key: value for leg in outputs for key, value in leg.items()}}}
 
     def test_a_hand_run_and_a_pr_require_actual_runs_of_each_chosen_kind(self):
         for event in ("workflow_dispatch", "pull_request"):
@@ -582,8 +982,44 @@ class Verdict(unittest.TestCase):
                         with self.subTest(outcome=outcome), self.assertRaises(ValueError):
                             repeat.verdict(self.needs(event, kind, result=outcome))
 
+    def test_a_pull_request_runs_a_file_linux_lists_no_test_of_on_windows_at_the_repeat_listed_there(self):
+        linux, windows = "desktop/src/main/env.test.ts", "desktop/e2e/windows-processes.unit.ts"
+        decision = repeat.choose("pull_request", "", [], "", None, "", [linux, windows], "5", [windows])
+        self.assertEqual(json.loads(decision["units-legs"]), [
+            {"os": "linux", "runner": "ubuntu-latest", "files": [linux], "repeat": 10},
+            {"os": "windows", "runner": "windows-latest", "files": [windows], "repeat": 0}])
+
+        def needs(**units):
+            outputs = {"completed-linux": "50", "repeat-linux": "10", "completed-windows": "20", "repeat-windows": "10", **units}
+            return {"count": {"result": "success", "outputs": decision}, "web": {"result": "skipped"},
+                    "rust": {"result": "skipped"},
+                    "units": {"result": "success", "outputs": {key: value for key, value in outputs.items() if value is not None}}}
+
+        repeat.verdict(needs())
+        # The Windows leg is held to the repeat it chose, the Linux leg to the count's.
+        for units in ({"completed-windows": "0"}, {"completed-windows": None}, {"completed-windows": "15"},
+                      {"repeat-windows": "0"}, {"repeat-windows": None}, {"repeat-linux": "5", "completed-linux": "25"}):
+            with self.subTest(units=units), self.assertRaises(ValueError):
+                repeat.verdict(needs(**units))
+        # Windows files alone: no Linux leg, and no shared repeat.
+        alone = repeat.choose("pull_request", "", [], "", None, "", [windows], "0", [windows])
+        self.assertEqual((alone["repeat"], alone["run-units"], len(json.loads(alone["units-legs"]))), (0, "true", 1))
+        repeat.verdict({"count": {"result": "success", "outputs": alone}, "web": {"result": "skipped"}, "rust": {"result": "skipped"},
+                        "units": {"result": "success", "outputs": {"completed-windows": "20", "repeat-windows": "10"}}})
+
+    def test_files_moved_elsewhere_must_be_selected_and_a_linux_file_must_list_tests(self):
+        for units, count, elsewhere in ((["web/src/a.test.ts"], "3", ["web/src/b.test.ts"]),
+                                        (["web/src/a.test.ts", "web/src/b.test.ts"], "0", ["web/src/b.test.ts"])):
+            with self.subTest(units=units, count=count), self.assertRaises(ValueError):
+                repeat.choose("pull_request", "", [], "", None, "", units, count, elsewhere)
+
+    def test_a_hand_runs_unit_files_are_one_leg_on_the_system_it_asked_for(self):
+        decision = repeat.choose("workflow_dispatch", "", [], "7", None, "", ["web/e2e/windows-sockets.unit.ts"], "", None, "windows")
+        self.assertEqual(json.loads(decision["units-legs"]),
+                         [{"os": "windows", "runner": "windows-latest", "files": ["web/e2e/windows-sockets.unit.ts"], "repeat": 7}])
+
     def test_missing_decisions_failed_count_and_missing_jobs_fail_closed(self):
-        for field in ("run-web", "run-units", "run-rust", "repeat"):
+        for field in ("run-web", "run-units", "run-rust", "repeat", "web-repeat", "units-legs"):
             needs = self.needs("workflow_dispatch", "web")
             del needs["count"]["outputs"][field]
             with self.subTest(field=field), self.assertRaises((ValueError, KeyError)):
@@ -597,13 +1033,31 @@ class Verdict(unittest.TestCase):
             repeat.verdict(needs)
 
     def test_only_a_pr_with_nothing_chosen_may_skip_every_leg(self):
-        decision = repeat.choose("pull_request", "", [], "", "", "")
+        decision = repeat.choose("pull_request", "", [], "", None, "")
         needs = {"count": {"result": "success", "outputs": decision},
                  "web": {"result": "skipped"}, "units": {"result": "skipped"}, "rust": {"result": "skipped"}}
         repeat.verdict(needs)
-        decision["repeat"] = "10"
-        with self.assertRaises(ValueError):
-            repeat.verdict(needs)
+        for field in ("repeat", "web-repeat"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                repeat.verdict({**needs, "count": {"result": "success", "outputs": {**decision, field: "10"}}})
+
+    def test_each_leg_is_proved_against_its_own_repeat(self):
+        # The web specs repeat 3 times and the Rust tests 4: 30 web runs prove
+        # the web leg and not the Rust one, and 40 Rust runs the reverse.
+        decision = repeat.choose("pull_request", "web/e2e/s3.spec.ts", [{"package": "hided", "test": "lib", "module": "seat"}],
+                                 "", {"tests": 10, "seconds": 900.0, "repeat": 3, "shards": 2, "parts": 1, "heaviest": 600.0},
+                                 "50")
+        self.assertEqual((decision["web-repeat"], decision["repeat"]), (3, 4))
+
+        def needs(web, rust):
+            return {"count": {"result": "success", "outputs": decision}, "units": {"result": "skipped"},
+                    "web": {"result": "success", "outputs": {"completed": web}},
+                    "rust": {"result": "success", "outputs": {"completed": rust}}}
+
+        repeat.verdict(needs("30", "200"))
+        for web, rust in (("40", "200"), ("30", "30")):
+            with self.subTest(web=web, rust=rust), self.assertRaises(ValueError):
+                repeat.verdict(needs(web, rust))
 
     def test_the_required_verify_aggregate_receives_a_failed_repeat_lane(self):
         lanes = {"lanes": '["repeat"]'}
@@ -641,6 +1095,13 @@ class Reports(unittest.TestCase):
                     for index in range(3)
                 ) + '</testsuites>', encoding="utf-8")
             self.assertEqual(repeat.completed_runs(None, paths), 6)
+            # A units leg's count is named by its system, so the legs of one
+            # matrix job do not overwrite each other's.
+            with tempfile.TemporaryDirectory() as outputs:
+                written = Path(outputs) / "output"
+                subprocess.run([sys.executable, str(SCRIPT), "report", "--junit", *map(str, paths), "--leg", "windows"],
+                               check=True, capture_output=True, env={**os.environ, "GITHUB_OUTPUT": str(written)})
+                self.assertEqual(written.read_text(encoding="utf-8"), "completed-windows=6\n")
             paths[0].write_text('<testsuites><testsuite><testcase><skipped/></testcase></testsuite></testsuites>', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "zero tests"):
                 repeat.completed_runs(None, paths[:1])
@@ -948,3 +1409,120 @@ class RustLegRuns(unittest.TestCase):
         self.assertIn('[bash(), "scripts/verify-cargo.sh"', source)
         # The helper is the repository's own answer to that trap.
         self.assertIn("shutil.which", source)
+
+
+class RustArchive(unittest.TestCase):
+    """A pull request's Rust tests are built once: the listing builds them, the
+    archive packs what it built, and the Rust leg runs the archive."""
+
+    PLAN = [{"package": "hided", "test": "it", "filter": "test(/^(seat)::/)", "tests": 3, "run_ignored": ""},
+            {"package": "hide-kit", "test": "lib", "filter": "", "tests": 9, "run_ignored": ""},
+            {"package": "hide-agent-hooks", "test": "bin", "filter": "", "tests": 2, "run_ignored": ""}]
+
+    def cargo_arguments(self, command):
+        """What a `verify-cargo.sh` call hands cargo to pick the tests it builds."""
+        arguments = command[command.index("scripts/verify-cargo.sh") + 2:]
+        if command[command.index("scripts/verify-cargo.sh") + 1] == "nextest-archive":
+            arguments = arguments[1:]
+        picked, skip = [], False
+        for index, argument in enumerate(arguments):
+            if skip:
+                skip = False
+            elif argument in ("--profile", "-E", "--message-format", "--run-ignored"):
+                skip = True
+            else:
+                picked.append(argument)
+        return picked
+
+    def test_each_target_is_packed_with_the_cargo_arguments_that_listed_it(self):
+        # Same arguments, same build: cargo finds the listed tests fresh and
+        # only packs them, so no test compiles twice.
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(NEXTEST_LIST), stderr="")
+
+        original = repeat.subprocess.run
+        repeat.subprocess.run = run
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                for entry in self.PLAN:
+                    repeat.nextest_lister(entry["package"], entry["test"], entry["filter"])
+                repeat.rust_archive(self.PLAN, directory, repeat.nextest_packer)
+                packed = [Path(command[command.index("nextest-archive") + 1]) for command in calls[3:]]
+                self.assertEqual([path.parent for path in packed], [Path(directory)] * 3)
+        finally:
+            repeat.subprocess.run = original
+        listed, archived = calls[:3], calls[3:]
+        self.assertEqual([self.cargo_arguments(command) for command in listed],
+                         [self.cargo_arguments(command) for command in archived])
+        self.assertEqual([self.cargo_arguments(command) for command in archived],
+                         [["-p", "hided", "--test", "it"], ["-p", "hide-kit", "--lib"], ["-p", "hide-agent-hooks", "--bins"]])
+        self.assertEqual([path.name for path in packed], ["hided-it.tar.zst", "hide-kit-lib.tar.zst", "hide-agent-hooks-bin.tar.zst"])
+
+    def test_a_plan_that_asks_for_an_ignored_test_or_is_malformed_packs_nothing(self):
+        for entry in ({**self.PLAN[0], "run_ignored": "ignored-only"}, {**self.PLAN[0], "test": "doc"},
+                      {**self.PLAN[0], "filter": "all()"}):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                repeat.rust_archive([entry], "unused", lambda *args: self.fail("packed"))
+
+    def workflow(self):
+        import yaml
+        return yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+
+    def test_the_count_job_keeps_the_archives_it_packed_after_the_listing(self):
+        steps = self.workflow()["count"]["steps"]
+        names = [step.get("id") or step.get("name") for step in steps]
+        self.assertLess(names.index("rust-count"), names.index("rust-archive"))
+        kept = next(step for step in steps if step.get("uses", "").startswith("actions/upload-artifact"))
+        self.assertEqual(kept["with"]["name"], "rust-repeat-tests")
+        self.assertEqual(self.workflow()["count"]["outputs"]["rust-archived"],
+                         "${{ steps.rust-archive.outputs.rust-archived || 'false' }}")
+
+    def test_a_pull_requests_rust_leg_runs_the_archive_and_builds_nothing(self):
+        steps = self.workflow()["rust"]["steps"]
+        archived = "needs.count.outputs.rust-archived == 'true'"
+        # The caches a build reads are a hand run's alone.
+        for action in ("./.github/actions/rust-cache", "./.github/actions/vt-cache"):
+            step = next(step for step in steps if step.get("uses") == action)
+            self.assertEqual(step["if"], "needs.count.outputs.rust-archived != 'true'")
+        fetched = next(step for step in steps if step.get("uses", "").startswith("actions/download-artifact"))
+        self.assertEqual((fetched["if"], fetched["with"]["name"]), (archived, "rust-repeat-tests"))
+        run = next(step for step in steps if "plan-lines" in (step.get("run") or ""))
+        self.assertEqual(run["env"]["ARCHIVED"], "${{ needs.count.outputs.rust-archived }}")
+        script = run["run"]
+        self.assertIn('target=(--archive-file "$RUNNER_TEMP/rust-repeat/$archive")', script)
+        # An archive run takes no package flag: `-p` is only in the build branch.
+        archive_branch = script[script.index('if [ "$ARCHIVED" = true ]'):script.index("else", script.index('if [ "$ARCHIVED" = true ]'))]
+        self.assertNotIn("-p", archive_branch.replace("--archive-file", ""))
+
+
+class WebLegShards(unittest.TestCase):
+    """The web leg runs on `web-e2e.yml`'s shards with the count job's plan."""
+
+    def test_the_web_leg_takes_the_planned_shards_parts_and_repeat(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        web = jobs["web"]["with"]
+        self.assertEqual(jobs["web"]["uses"], "./.github/workflows/web-e2e.yml")
+        self.assertEqual(web["shards"], "${{ fromJSON(needs.count.outputs.web-shards) }}")
+        self.assertEqual(web["repeat-parts"], "${{ fromJSON(needs.count.outputs.web-parts) }}")
+        self.assertEqual(web["repeat"], "${{ needs.count.outputs.web-repeat }}")
+        choose = next(step for step in jobs["count"]["steps"] if step.get("id") == "repeat")
+        self.assertIn('--web-list "$WEB_LIST"', choose["run"])
+
+    def test_the_lanes_completed_runs_are_every_shards_summed(self):
+        import yaml
+        # PyYAML reads the key `on` as true.
+        lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())
+        self.assertEqual(lane[True]["workflow_call"]["outputs"]["completed"]["value"],
+                         "${{ jobs.repeat-total.outputs.completed }}")
+        total = lane["jobs"]["repeat-total"]
+        self.assertEqual(total["needs"], "e2e")
+        self.assertIn('total --shards "$SHARDS"', total["steps"][-1]["run"])
+        kept = next(step for step in lane["jobs"]["e2e"]["steps"] if step.get("name") == "Keep this shard's completed repeat runs")
+        self.assertEqual(kept["with"]["name"], "repeat-completed-${{ inputs.lane }}-${{ matrix.shard }}")
+        fetched = next(step for step in total["steps"] if step.get("uses", "").startswith("actions/download-artifact"))
+        self.assertEqual(fetched["with"]["pattern"], "repeat-completed-${{ inputs.lane }}-*")
+

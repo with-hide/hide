@@ -131,6 +131,11 @@ HISTORY_PREFIX = "ci-test-history-"
 # Jobs that only report on the others: this job, and `verify`'s gate, which
 # fails whenever a lane it waits for did and so names no failure of its own.
 REPORT_JOBS = ("nightly report", "verify / verify")
+# The agent canary's jobs in the nightly: a cell only an agent's latest
+# release fails is the vendor's, kept in that agent's `agent-canary` issue
+# (scripts/agent-canary-record.py), and one the pins fail too is filed from
+# `agent journey`, so the report reads none of them.
+CANARY_JOBS = "agent canary "
 # Full nightly runs moved these duplicate calls under verify. Keep old issue
 # keys and green history attached to the identical suite, including build
 # failures; OS-only dispatch still uses the former job names. The Rust lane's
@@ -201,6 +206,17 @@ def nextest_error(node):
     return (node.text or "").strip() or node.get("message") or node.get("type") or ""
 
 
+def nextest_name(binary, test):
+    """A nextest test as an issue names it: its binary id, which nextest's
+    JUnit report writes as the classname (`hided::it`, `hided` for a library),
+    then its name (`pairing::remote_view::a_test`).
+
+    The repeat lane names each test it lists this way, so one `quarantine`
+    issue tracks a test in both (`scripts/ci-repeat.py`, "leave_out_known_flaky").
+    """
+    return f"{binary} {test}"
+
+
 def nextest_flaky(root):
     found = []
     for case in root.iter("testcase"):
@@ -208,7 +224,7 @@ def nextest_flaky(root):
         if flake is None:
             flake = case.find("flakyError")
         if flake is not None:
-            found.append({"file": None, "name": f"{case.get('classname')} {case.get('name')}", "error": nextest_error(flake)})
+            found.append({"file": None, "name": nextest_name(case.get("classname"), case.get("name")), "error": nextest_error(flake)})
     return found
 
 
@@ -228,7 +244,7 @@ def nextest_failed(root):
             # The crate's folder: nextest names a test by crate and binary, not file.
             "file": classname.split("::")[0] or None,
             "line": None,
-            "name": f"{classname} {case.get('name')}",
+            "name": nextest_name(classname, case.get("name")),
             "error": error,
         })
     return found
@@ -275,18 +291,26 @@ def tracks(issue, test):
 
     An issue this script filed names its test whole, so only that exact file
     and name match: a renamed test, or a sibling that starts the same way,
-    opens an issue of its own. A hand-written issue quotes a title cut short
-    ("Agent tabs shrink in stages..."), so it matches by the file and the
-    start of the name.
+    opens an issue of its own. A hand-written issue about a web test quotes a
+    title cut short ("Agent tabs shrink in stages..."), so it matches by the
+    file and the start of the name. One about a nextest test, which has no
+    file, matches only where it names the test whole, its binary id and its
+    path: `a_test` is not the test an issue quoting `a_test_twice` is about.
     """
     body = issue.get("body") or ""
     filed = FILED_TEST.search(body)
     if filed:
         return filed.groups() == ((test["file"], test["name"]) if test["file"] else (test["name"], None))
-    if test["file"] and test["file"] not in body:
+    if not test["file"]:
+        return re.search(rf"(?<![\w:-]){re.escape(test['name'])}(?![\w:])", body) is not None
+    if test["file"] not in body:
         return False
-    name = test["name"] if not test["file"] else test["name"].split(" > ")[-1][:MATCH_PREFIX]
-    return name in body
+    return test["name"].split(" > ")[-1][:MATCH_PREFIX] in body
+
+
+def tracking(issues, test):
+    """The first of these issues that tracks the test (`tracks`), or None."""
+    return next((issue for issue in issues if tracks(issue, test)), None)
 
 
 def run_facts(env):
@@ -393,7 +417,7 @@ def report(tests, system, env, call=gh, today=None, issues=ISSUE_REPOSITORY):
     lines = [f"### Flaky tests ({system})", ""]
     for test in tests[:MAX_PER_RUN]:
         facts = {**facts, "sha": test.get("tested_sha", env.get("GITHUB_SHA", "unknown")[:12])}
-        issue = next((item for item in tracked if tracks(item, test)), None)
+        issue = tracking(tracked, test)
         if issue is None:
             created = call([f"repos/{issues}/issues", "--input", "-"], new_issue(test, system, facts, today))
             tracked.append({**created, "body": created.get("body") or new_issue(test, system, facts, today)["body"]})
@@ -828,6 +852,7 @@ class Nightly:
             jobs = listing(self.call, f"repos/{self.repo}/actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
             self.jobs_of[(run_id, attempt)] = [
                 job for job in jobs if job.get("status") == "completed" and job["name"] not in REPORT_JOBS
+                and not job["name"].startswith(CANARY_JOBS)
             ]
         return self.jobs_of[(run_id, attempt)]
 

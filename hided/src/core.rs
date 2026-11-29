@@ -177,6 +177,9 @@ enum Command {
     },
     Automation {
         call: hide_core::automations::Call,
+        /// The screen a window's or a view's call was sent from; none for a
+        /// tool's or a phone's (`hide_core::Core::automation_from`).
+        screen: Option<hide_core::LookScreen>,
         reply: Sender<Result<serde_json::Value, String>>,
     },
     AutomationsOn {
@@ -229,6 +232,9 @@ enum Command {
     },
     Dispatch {
         event: Vec<u8>,
+        /// The screen a client's event was sent from; none for the
+        /// daemon's own (`hide_core::Core::dispatch_bytes_from`).
+        screen: Option<hide_core::LookScreen>,
         reply: Sender<Result<(), String>>,
     },
     DeviceChannel {
@@ -244,6 +250,30 @@ enum Command {
     },
     DeskFilesInUse {
         reply: Sender<Vec<String>>,
+    },
+    InputFilesInUse {
+        reply: Sender<Vec<String>>,
+    },
+    InputWaits {
+        pane_id: String,
+        reply: Sender<bool>,
+    },
+    InputQueue {
+        pane_id: String,
+        reply: Sender<Option<serde_json::Value>>,
+    },
+    QueueInput {
+        pane_id: String,
+        text: String,
+        paths: Vec<String>,
+        bytes: u64,
+        stage_id: String,
+        reply: Sender<Result<u64, String>>,
+    },
+    Interrupt {
+        pane_id: String,
+        step: hide_core::InterruptStep,
+        reply: Sender<Result<Vec<String>, String>>,
     },
     DeviceEngine {
         device_id: String,
@@ -267,6 +297,13 @@ enum Command {
     PaneAccount {
         pane_id: String,
         reply: Sender<Option<hide_agent_adapter::AccountKey>>,
+    },
+    /// Where the sessions a page of a thread names run, for a phone's
+    /// conversation.
+    ThreadSessions {
+        updates: Vec<serde_json::Value>,
+        parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        reply: Sender<std::collections::BTreeMap<String, hide_core::ThreadSession>>,
     },
     /// A checkout's change-list read, prepared under the lock; the Git read
     /// runs where the caller runs it, never on the owner thread.
@@ -323,6 +360,8 @@ enum Command {
     Session(SessionAsk),
     MemoryScope {
         context: Context,
+        /// The pane the hook runs in, as it names itself.
+        pane: String,
         /// The pane and the prompt's session, when the hook asks at a prompt.
         asks: Option<(String, String)>,
         /// The pane and the session it starts, when the hook starts one.
@@ -578,7 +617,7 @@ impl CoreHandle {
         result.recv().map_err(|_| "memory_unavailable".to_owned())?
     }
 
-    /// Admits a `hide pane`, `hide agent read` or `hide workspace purpose`
+    /// Admits a `hide pane`, `hide agent read` or `hide checkout purpose`
     /// caller on the owner thread; the command's engine calls run on the
     /// caller's blocking task.
     pub fn prepare_pane(
@@ -601,7 +640,7 @@ impl CoreHandle {
         result.recv().map_err(|_| "pane_unavailable".to_owned())?
     }
 
-    /// `hide workspace remove`: starts the removal on the owner thread,
+    /// `hide checkout remove`: starts the removal on the owner thread,
     /// then reads its record there again on each change the core announces,
     /// until it ends. The wait runs on the caller's blocking task, which is
     /// inside the daemon's runtime, and holds no lock between reads; a
@@ -960,9 +999,24 @@ impl CoreHandle {
         &self,
         call: hide_core::automations::Call,
     ) -> Result<serde_json::Value, String> {
+        self.automation_from(call, None)
+    }
+
+    /// The automation screen's call, sent from `screen`: a focus it moves,
+    /// such as giving the run's pane back, is chosen there, so one made in
+    /// another machine's view counts only while that view shows.
+    pub fn automation_from(
+        &self,
+        call: hide_core::automations::Call,
+        screen: Option<hide_core::LookScreen>,
+    ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
-            .send(Command::Automation { call, reply })
+            .send(Command::Automation {
+                call,
+                screen,
+                reply,
+            })
             .map_err(|_| "automations_unavailable".to_owned())?;
         result
             .recv()
@@ -1228,10 +1282,40 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped the input gate reply".to_owned())
     }
 
+    /// Dispatches an event that is no screen's choice: the daemon's own, or
+    /// a client's that moves no part of the operator's look.
     pub fn dispatch(&self, event: Vec<u8>) -> Result<(), String> {
+        self.dispatch_from(event, None)
+    }
+
+    /// The thread's input completion goes to its caller even when snapshots
+    /// coalesce. The same core input worker performs the write.
+    pub fn send_thread_input(
+        &self,
+        kind: String,
+        payload: serde_json::Value,
+        reply: impl Fn(Result<hide_core::ThreadInputState, &'static str>) + Send + Sync + 'static,
+    ) -> Result<(), String> {
+        self.on_owner(move |core| core.send_thread_input(&kind, payload, reply))
+    }
+
+    /// Dispatches a client's event sent from `screen`: whatever it chooses
+    /// of the operator's look is chosen there, so a choice made in another
+    /// machine's view counts only while that machine shows it; with none (a
+    /// tool's), what it moves stays where the operator last chose
+    /// (`event_class::Client::look_screen`).
+    pub fn dispatch_from(
+        &self,
+        event: Vec<u8>,
+        screen: Option<hide_core::LookScreen>,
+    ) -> Result<(), String> {
         let (reply, rx) = mpsc::channel();
         self.commands
-            .send(Command::Dispatch { event, reply })
+            .send(Command::Dispatch {
+                event,
+                screen,
+                reply,
+            })
             .map_err(|_| "core owner thread is gone".to_owned())?;
         rx.recv()
             .map_err(|_| "core owner thread dropped dispatch reply".to_owned())?
@@ -1272,6 +1356,85 @@ impl CoreHandle {
             .map_err(|_| "core owner thread is gone".to_owned())?;
         rx.recv()
             .map_err(|_| "core owner thread dropped desk-files reply".to_owned())
+    }
+
+    /// The files the operator's waiting words name; see
+    /// `Core::input_files_in_use`.
+    pub fn input_files_in_use(&self) -> Result<Vec<String>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::InputFilesInUse { reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped input-files reply".to_owned())
+    }
+
+    /// Whether words to `pane_id` wait now; see `Core::input_waits`.
+    pub fn input_waits(&self, pane_id: &str) -> Result<bool, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::InputWaits {
+                pane_id: pane_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped input-waits reply".to_owned())
+    }
+
+    /// `pane_id`'s waiting words; see `Core::input_queue`.
+    pub fn input_queue(&self, pane_id: &str) -> Result<Option<serde_json::Value>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::InputQueue {
+                pane_id: pane_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped input-queue reply".to_owned())
+    }
+
+    /// Holds words in `pane_id`'s line; see `Core::queue_input`.
+    pub fn queue_input(
+        &self,
+        pane_id: &str,
+        text: String,
+        paths: Vec<String>,
+        bytes: u64,
+        stage_id: String,
+    ) -> Result<u64, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::QueueInput {
+                pane_id: pane_id.to_owned(),
+                text,
+                paths,
+                bytes,
+                stage_id,
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped queue-input reply".to_owned())?
+    }
+
+    /// A step of ■ in `pane_id`; see `Core::interrupt`.
+    pub fn interrupt(
+        &self,
+        pane_id: &str,
+        step: hide_core::InterruptStep,
+    ) -> Result<Vec<String>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::Interrupt {
+                pane_id: pane_id.to_owned(),
+                step,
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped interrupt reply".to_owned())?
     }
 
     pub fn workspace_remote_routes(&self) -> Result<Vec<hide_core::WorkspaceRemoteRoute>, String> {
@@ -1318,6 +1481,28 @@ impl CoreHandle {
             })
             .ok()?;
         rx.recv().ok().flatten()
+    }
+
+    /// Where the sessions a page of a thread names run; see
+    /// `Core::thread_sessions`. Empty when the owner thread is gone.
+    pub fn thread_sessions(
+        &self,
+        updates: Vec<serde_json::Value>,
+        parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    ) -> std::collections::BTreeMap<String, hide_core::ThreadSession> {
+        let (reply, rx) = mpsc::channel();
+        if self
+            .commands
+            .send(Command::ThreadSessions {
+                updates,
+                parts,
+                reply,
+            })
+            .is_err()
+        {
+            return std::collections::BTreeMap::new();
+        }
+        rx.recv().unwrap_or_default()
     }
 
     /// The prepared change-list read of a checkout; see
@@ -1500,12 +1685,14 @@ impl CoreHandle {
     /// caller's blocking task. The owner's answer is waited for until the
     /// hook's `deadline` at most, the one its node call and store read share.
     /// What a hook's answer is read from, in one trip to the owner thread:
-    /// Memory's scope, at a prompt the session's open questions' (`asks`
-    /// names the pane and the session the hook names) and at a session start
-    /// the Project's other sessions' (`brief`, the same pair).
+    /// Memory's scope for the hook in `pane`, at a prompt the session's open
+    /// questions' (`asks` names the pane and the session the hook names) and
+    /// at a session start the Project's other sessions' (`brief`, the same
+    /// pair).
     pub fn hook_scope(
         &self,
         context: &Context,
+        pane: &str,
         asks: Option<(String, String)>,
         brief: Option<(String, String)>,
         deadline: std::time::Instant,
@@ -1516,6 +1703,7 @@ impl CoreHandle {
             .commands
             .send(Command::MemoryScope {
                 context: context.clone(),
+                pane: pane.to_owned(),
                 asks,
                 brief,
                 reply,
@@ -2021,8 +2209,12 @@ fn owner_loop(
             Command::Access { call, reply } => {
                 let _ = reply.send(core.access(call));
             }
-            Command::Automation { call, reply } => {
-                let _ = reply.send(core.automation(call));
+            Command::Automation {
+                call,
+                screen,
+                reply,
+            } => {
+                let _ = reply.send(core.automation_from(call, screen));
             }
             Command::AutomationsOn { reply } => {
                 let _ = reply.send(core.automations_on());
@@ -2126,8 +2318,15 @@ fn owner_loop(
                 _held_roots = held;
                 let _ = reply.send(Ok(()));
             }
-            Command::Dispatch { event, reply } => {
-                let _ = core.dispatch_bytes(&event);
+            Command::Dispatch {
+                event,
+                screen,
+                reply,
+            } => {
+                let _ = match screen {
+                    Some(screen) => core.dispatch_bytes_from(&event, screen),
+                    None => core.dispatch_bytes(&event),
+                };
                 let _ = reply.send(Ok(()));
             }
             Command::DeviceChannel { device_id, reply } => {
@@ -2138,6 +2337,32 @@ fn owner_loop(
             }
             Command::DeskFilesInUse { reply } => {
                 let _ = reply.send(core.desk_files_in_use());
+            }
+            Command::InputFilesInUse { reply } => {
+                let _ = reply.send(core.input_files_in_use());
+            }
+            Command::InputWaits { pane_id, reply } => {
+                let _ = reply.send(core.input_waits(&pane_id));
+            }
+            Command::InputQueue { pane_id, reply } => {
+                let _ = reply.send(core.input_queue(&pane_id));
+            }
+            Command::QueueInput {
+                pane_id,
+                text,
+                paths,
+                bytes,
+                stage_id,
+                reply,
+            } => {
+                let _ = reply.send(core.queue_input(&pane_id, text, paths, bytes, stage_id));
+            }
+            Command::Interrupt {
+                pane_id,
+                step,
+                reply,
+            } => {
+                let _ = reply.send(core.interrupt(&pane_id, step));
             }
             Command::WorkspaceRemoteRoutes { reply } => {
                 let _ = reply.send(core.workspace_remote_routes());
@@ -2156,6 +2381,13 @@ fn owner_loop(
             }
             Command::PaneAccount { pane_id, reply } => {
                 let _ = reply.send(core.pane_account(&pane_id));
+            }
+            Command::ThreadSessions {
+                updates,
+                parts,
+                reply,
+            } => {
+                let _ = reply.send(core.thread_sessions(&updates, &parts));
             }
             Command::CheckoutChanges {
                 device_id,
@@ -2233,6 +2465,7 @@ fn owner_loop(
             },
             Command::MemoryScope {
                 context,
+                pane,
                 asks,
                 brief,
                 reply,
@@ -2242,7 +2475,7 @@ fn owner_loop(
                 });
                 let brief =
                     brief.and_then(|(pane, session)| core.brief_scope(&context, &pane, &session));
-                let _ = reply.send((core.memory_scope(&context), give, brief));
+                let _ = reply.send((core.memory_scope(&context, &pane), give, brief));
             }
             Command::FoldAsk {
                 device_id,

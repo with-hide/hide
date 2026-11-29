@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, CircleAlertIcon, EllipsisIcon, FolderIcon, MoonIcon, SquareTerminalIcon, WaypointsIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, EllipsisIcon, FolderIcon, MoonIcon, SquareTerminalIcon, WaypointsIcon } from "lucide-react";
 import { useMemo, useRef, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import type { DeskJob, DeskPullRequest } from "../../desk";
@@ -14,8 +14,7 @@ import { DeviceChip } from "../device-chip";
 import { Elapsed } from "../elapsed";
 import { AncestorPath, usePaneMenu } from "../../PaneRelations";
 import { useNoticeFloor } from "../../noticeFloor";
-import { wakeFailureReason, wakingLine } from "../../sleep";
-import type { AgentRow, AgentSleep, PaneRow } from "../../snapshot";
+import type { AgentRow, PaneRow } from "../../snapshot";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { PrMark } from "../pr-mark";
@@ -31,7 +30,8 @@ import { StatusMark } from "../status-mark";
  * session as the pane head draws it: its status, its agent, its ancestors
  * (each opening that session beside Desk), its work name as the sidebar row
  * names it, the children chip on a parent, then ↗ to its own tab, `파일` and `터미널` as icons
- * (the terminal hidden while it sleeps), the pane's menu and `✕`. A quiet
+ * (the terminal hidden while it sleeps) and the pane's menu; `‹ 한눈에` above
+ * it closes it (`GlanceCrumb`), so it has no `✕` of its own. A quiet
  * second line stands only when there is something to know: the machine when
  * it is another device (this machine is never named), a device that is not
  * connected, the mission it conducts as the app's mission chip and its name,
@@ -39,11 +39,11 @@ import { StatusMark } from "../status-mark";
  * pane's plan chip. What it made and its PRs are on the shelf below.
  *
  * A session whose pane is gone, opened from its record (`ended`, feedback 2,
- * frame K), reads `끝남` after its title and keeps only `✕`: it has no pane,
+ * frame K), reads `끝남` after its title and keeps nothing more: it has no pane,
  * terminal, files or menu; its second line names its machine and its pull
  * requests, which no shelf lists for it.
  */
-export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, explorerOpen, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab, onClose }: {
+export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, explorerOpen, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: {
   paneId: string;
   /** The session's work name, kept by the panel when its row and card are gone. */
   title: string;
@@ -66,7 +66,6 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
   onTerminal: () => void;
   /** ↗, `원래 화면에서 보기` in its hint (feedback 1 D2): the session's own tab, its terminal with the sidebar and files, as a sidebar row's ⌘-click (Ctrl on Windows and Linux) opens it; Desk leaves the front. */
   onOwnTab: () => void;
-  onClose: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const conducts = usePaneMission(paneId);
@@ -80,7 +79,7 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
   const pulls = ended?.pulls ?? [];
   const known = machine !== null || disconnected || conducts !== null || works !== null || plan !== null || pulls.length > 0;
   const tool = "text-muted-foreground";
-  // A session with no pane has nothing but its record to show and its `✕`.
+  // A session with no pane has nothing but its record to show.
   const live = ended === null;
   return (
     <header className="flex shrink-0 flex-col gap-xxs border-b border-border px-md py-xs text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")}>
@@ -111,9 +110,6 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
           </Hint>
         )}
         {pane && !sleeping ? <SessionPaneMenu pane={pane} title={title} actions={deskActions} /> : null}
-        <Hint label={t("desk.room.closeSession")}>
-          <Button variant="ghost" size="icon-sm" className={tool} aria-label={t("desk.room.closeSession")} data-desk-session-close="true" onClick={onClose}><XIcon /></Button>
-        </Hint>
       </div>
       {known ? (
         <div className="flex min-w-0 items-center gap-xs pl-(--size-control-sm) text-caption text-muted-foreground" data-desk-session-meta="true">
@@ -162,37 +158,6 @@ export function SessionAskCard({ onWrite, ...card }: Parameters<typeof AskCardVi
           <Button variant="text" size="inline" className="text-caption text-subtle-foreground" data-desk-question-write="true" onClick={onWrite}>{t("desk.room.writeOwn")}</Button>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * Where the input box stood while the session sleeps (PRD desk-2-ui D-28,
- * B43): the sleeping session row's moon, its name and `에이전트 깨우기`, as
- * the sidebar's sleeping row and the sleeping pane offer it. An agent asleep
- * in its pane (`sleep`) says what its pane says (`SleepBody`, `sleep.ts`):
- * a wake under way and how old the conversation is, or a wake that failed,
- * its reason, `다시 시도` and `새 세션 시작`. A session whose sleep closed its
- * pane has no `sleep`; `state` is its phase. `onWake` is null while nothing
- * can wake it.
- */
-export function SessionSleepingFoot({ title, sleep, state, onWake, onFresh }: { title: string; sleep: AgentSleep | null; state: string; onWake: (() => void) | null; onFresh: (() => void) | null }) {
-  const { t } = useInterfaceTranslation();
-  // A notice in the window's corner stands above the foot, as above the input box it replaces.
-  const foot = useRef<HTMLDivElement>(null);
-  useNoticeFloor(foot);
-  const failed = sleep?.state === "failed";
-  const reason = failed ? wakeFailureReason(sleep, t) : null;
-  return (
-    <div ref={foot} className="flex min-w-0 shrink-0 flex-col gap-xxs border-t border-border px-md py-sm text-body" data-desk-session-sleeping={sleep?.state ?? state}>
-      <div className="flex min-w-0 items-center gap-xs">
-        {failed ? <CircleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-destructive" /> : <MoonIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
-        <span className="min-w-0 flex-1 truncate text-subtle-foreground">{failed ? t("panes.sleep.resumeFailed") : title}</span>
-        {sleep?.state === "waking" ? <span role="status" className="shrink-0 text-caption text-muted-foreground">{wakingLine(sleep, Date.now(), t)}</span> : null}
-        {onWake ? <Button variant="ghost" size="sm" data-desk-session-wake="true" onClick={onWake}>{failed ? t("common.retry") : t("panes.sleep.wake")}</Button> : null}
-        {failed && onFresh ? <Button variant="ghost" size="sm" data-desk-session-wake-fresh="true" onClick={onFresh}>{t("panes.sleep.newSession")}</Button> : null}
-      </div>
-      {reason ? <p role="alert" className="pl-(--size-control-sm) text-caption text-muted-foreground" data-desk-session-wake-reason="true">{reason}</p> : null}
     </div>
   );
 }

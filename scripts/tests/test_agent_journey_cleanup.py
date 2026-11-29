@@ -14,9 +14,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_journey import ci
+from agent_journey.failure import FailureLogs
 from agent_journey.journey import Journey
+from agent_live_check.processes import COMMAND_SECONDS, TREE_WRITE_SECONDS, ProcessError
 from agent_journey.cli import budget_failures, hide_ai_requests, leftover_copies, measured_clone, provider_keys
-from agent_journey.local import ROUTES, claude_session_folders, disable_hide_ai, opencode_key_names, wrapper
+from agent_journey.local import (ROUTES, agy_home, agy_login_refusal, claude_session_folders, disable_hide_ai,
+                                  opencode_key_names, wrapper)
 from agent_journey.report import markdown
 
 GIT_ENV = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -30,7 +33,9 @@ def git(root, *args):
 
 
 class MeasuredRepository(unittest.TestCase):
-    def test_the_clone_is_the_checkouts_commit_and_the_checkout_gains_nothing(self):
+    def measure(self, checkout_seconds):
+        """Runs measured_clone with an owner that keeps the real owner's caps and takes `checkout_seconds`
+        for the checkout, the clock being the only substituted boundary (git itself runs)."""
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder).resolve()
             checkout, home = base / "checkout", base / "run/probe/daemon-home"
@@ -40,14 +45,31 @@ class MeasuredRepository(unittest.TestCase):
             git(checkout, "commit", "-q", "--allow-empty", "-m", "base")
             commit = git(checkout, "rev-parse", "HEAD")
             before = git(checkout, "for-each-ref")
-            runtime = SimpleNamespace(home=home, env=GIT_ENV, owner=SimpleNamespace(
-                run=lambda argv, env, cwd: subprocess.run(argv, env=env, cwd=cwd, check=True, capture_output=True)))
+
+            def run(argv, env, cwd, tree_write=False):
+                cap = TREE_WRITE_SECONDS if tree_write else COMMAND_SECONDS
+                if "checkout" in argv and checkout_seconds > cap:
+                    raise ProcessError("command_timeout")
+                subprocess.run(argv, env=env, cwd=cwd, check=True, capture_output=True)
+
+            runtime = SimpleNamespace(home=home, env=GIT_ENV, owner=SimpleNamespace(run=run))
             root = measured_clone(runtime, checkout, commit)
             self.assertTrue(root.is_relative_to(home))
             self.assertEqual((git(root, "rev-parse", "--abbrev-ref", "HEAD"), git(root, "rev-parse", "HEAD")), ("main", commit))
             # The run's branches are the clone's; the checkout's refs stay as they were.
             git(root, "branch", "journey/r1-codex")
             self.assertEqual(git(checkout, "for-each-ref"), before)
+
+    def test_the_clone_is_the_checkouts_commit_and_the_checkout_gains_nothing(self):
+        self.measure(checkout_seconds=1)
+
+    def test_a_checkout_slower_than_a_short_command_but_within_the_tree_cap_still_passes(self):
+        # 4779 files took 1.5 s on an idle Mac mini and past 15 s right after its build.
+        self.measure(checkout_seconds=COMMAND_SECONDS + 1)
+
+    def test_a_checkout_past_the_tree_cap_fails_as_a_timeout_and_is_not_skipped(self):
+        with self.assertRaisesRegex(ProcessError, "command_timeout"):
+            self.measure(checkout_seconds=TREE_WRITE_SECONDS + 1)
 
 
 class ProviderKeys(unittest.TestCase):
@@ -56,6 +78,21 @@ class ProviderKeys(unittest.TestCase):
         shell = {"GEMINI_API_KEY": "g", "OPENROUTER_API_KEY": "o", "ANTHROPIC_AUTH_TOKEN": "a", "PATH": "/usr/bin"}
         with mock.patch.dict(os.environ, shell, clear=True):
             self.assertEqual(clean_env(), {"PATH": "/usr/bin"})
+
+
+class ShellChildren(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows lists them through PowerShell")
+    def test_a_refused_spawns_shell_children_are_read_without_a_command(self):
+        # ps is set-user-ID on macOS, so no guardian can own it: the record
+        # of what held a pane comes from the process table, with no command.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        runtime = SimpleNamespace(shell_pid=lambda pane: os.getpid(),
+                                  owner=SimpleNamespace(run=mock.Mock(side_effect=AssertionError("ran a command"))))
+        found = Journey.shell_children(SimpleNamespace(runtime=runtime), "w1:p1")
+        self.assertEqual(found["shell_pid"], os.getpid())
+        self.assertIn((child.pid, os.getpid()), [(entry["pid"], entry["parent"]) for entry in found["children"]])
 
 
 class LocalStarts(unittest.TestCase):
@@ -91,6 +128,36 @@ class LocalStarts(unittest.TestCase):
         self.assertEqual(variables["HOME"], str(self.base / "operator"))
         # So the never-trusted start leaves nothing in the operator's ~/.claude.json and is measured.
         self.assertIsNone(ROUTES["claude"]["untrusted"])
+
+    def test_a_wake_start_through_the_panes_agy_reads_the_daemon_home_and_the_operators_keychain(self):
+        # agy reads its hooks only under ~/.gemini of its HOME, so the pane's
+        # agy runs in the daemon home, where the kit wrote them, on every start.
+        operator = self.base / "operator"
+        (operator / "Library/Keychains").mkdir(parents=True)
+        (operator / "Library/Keychains/login.keychain-db").write_bytes(b"operator")
+        home, _, argv, variables = self.start("agy", shell={"HOME": str(operator)})
+        self.assertEqual(argv, ["--resume", "session-1"])
+        self.assertEqual(variables["HOME"], str(home))
+        self.assertEqual(variables["AGY_CLI_DISABLE_AUTO_UPDATE"], "1")
+        # Its sign-in is the operator's keychain, reached through the link, never copied,
+        # and its first-run onboarding is finished, so no notice takes the journey's input.
+        agy_home(home, operator)
+        self.assertTrue((home / "Library/Keychains").is_symlink())
+        self.assertEqual((home / "Library/Keychains/login.keychain-db").read_bytes(), b"operator")
+        self.assertEqual(ROUTES["agy"]["copies"], [])
+        onboarding = json.loads((home / ".gemini/antigravity-cli/cache/onboarding.json").read_text())
+        self.assertTrue(onboarding["onboardingComplete"])
+
+    def test_agy_is_measured_only_when_its_model_list_answers(self):
+        # `agy models` as agy 1.5.18 answered it signed in and in a HOME without its keychain.
+        listed = "Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+        signed_out = ("Fetching available models...\nError: Please sign in to view available models. "
+                      "Launch the CLI without arguments to sign in.\n")
+        self.assertIsNone(agy_login_refusal(0, listed))
+        refusal = "not logged in: start agy yourself and sign in; the journey never logs in"
+        self.assertEqual(agy_login_refusal(1, signed_out), refusal)
+        self.assertEqual(agy_login_refusal(0, signed_out), refusal)
+        self.assertEqual(agy_login_refusal(1, listed), refusal)
 
     def test_opencode_receives_only_the_variables_its_chosen_provider_names(self):
         config = {"model": "bai/flash", "small_model": "bai/flash", "provider": {
@@ -221,11 +288,11 @@ class FailedCellScreen(unittest.TestCase):
             def read_pane(pane, **_kwargs):
                 read.append(pane)
                 return f"screen of {pane}\n"
-            runtime = SimpleNamespace(run=Path(folder),
+            runtime = SimpleNamespace(run=Path(folder), home=Path(folder), state=Path(folder) / "state",
                                       owner=SimpleNamespace(cancelled=threading.Event()))
             table = {"opencode": {name: {"status": "pending"} for name in ("fork", "resume")}}
             journey = Journey(runtime, None, SimpleNamespace(read_pane=read_pane), table, {"id": "opencode", "agent_cli": "opencode", "model_flag": []},
-                              Path("/repo"), {}, None, branch="b", created=[], sessions=Path("/h"), route={}, composer_judge=None, failure_logs=None)
+                              Path("/repo"), {}, None, branch="b", created=[], sessions=Path("/h"), route={}, composer_judge=None, failure_logs=FailureLogs(None))
             journey.pane = "w3:p1"
             # A fork is measured in its own pane while the journey's stays the source's.
             journey.settle("fork", ("fail", "no answer"), pane="w3:p7")

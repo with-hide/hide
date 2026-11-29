@@ -59,12 +59,14 @@ The daily agent canary measures each CLI's latest release in place of these pins
 
 `hide-cli.json` is what `hide contract --json` exports: the commands other tools call (`hide agent`, `request`, `inbox`, `watch`), their options, and the JSON Schema of each answer ([docs/delivery.md](../docs/delivery.md#the-contract-a-calling-tool-checks)).
 The build is the writer; `hided/src/cli_contract.rs`'s `the_committed_contract_is_the_exported_one` fails until this file matches what it exports.
-A command marked `"hidden": true` is one the CLI admits but no person types, the `hide device` verbs one Hide runs on another machine's account while they pair or connect (`look-ssh`, `accept-ssh`, `projects-ssh`, `carry`); `hide --help` does not list them and a calling tool does not offer them either.
+A command marked `"hidden": true` is one the CLI admits but no person types, the `hide device` verbs one Hide runs on another machine's account while they pair or connect (`look-ssh`, `accept-ssh`, `projects-ssh`, `carry`); `hide device --help` does not list them and a calling tool does not offer them either.
 Regenerate it after a change to those commands, and review the diff as the change callers see:
 
 ```sh
 target/debug/hide contract --json | python3 -m json.tool > contracts/hide-cli.json
 ```
+
+A merge of main into a branch merges this file command by command through a git merge driver a clone registers once; [docs/BUILD.md](../docs/BUILD.md#merging-contractshide-clijson) says how, and when it leaves a conflict.
 
 # Device kits
 
@@ -76,7 +78,7 @@ A new platform is one entry here, a runner that builds it, and its row in [docs/
 
 # Peer link
 
-`peer-link.json` is what two machines that each run Hide say to each other on their one connection ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#the-peer-connection)): the ALPN, the spelling of a key, the hello and the link versions this build speaks, every stream kind with its tag, its priority and whether it needs a grant, the close codes, the pairing, revoke and management messages, the messages of the two cores' own stream, the event a core hands another and the limits of the box that keeps it, a guest node's launch contract (its arguments, its folder and socket names with the longest socket tail they make, its ready and idle lines and exit codes, how many guests a host has at work at once, and how a guest's installation is named in the host account's agent settings, where the guest's build writes its hook entries and the host's build takes them out), the tap's frames and its cap, and the list of panes a guest keeps.
+`peer-link.json` is what two machines that each run Hide say to each other on their one connection ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#the-peer-connection)): the ALPN, the spelling of a key, the hello and the link versions this build speaks, every stream kind with its tag, its priority and whether it needs a grant, the close codes, the pairing, revoke and management messages, the messages of the two cores' own stream, the event a core hands another and the limits of the box that keeps it, the limits of a build a guest sends and the programs a host runs its node with, a guest node's launch contract (its arguments, its folder and socket names with the longest socket tail they make, its ready and idle lines and exit codes, how many guests a host has at work at once, and how a guest's installation is named in the host account's agent settings, where the guest's build writes its hook entries and the host's build takes them out), the tap's frames and its cap, and the list of panes a guest keeps.
 `hide-peer-protocol` is the writer: `contract::shape` builds the file's content from the crate's own constants and types, and its test `the_committed_contract_is_what_the_code_speaks` fails until this file matches.
 The crate also includes the file in its source, and a build that is not a release sends the file's hash in its hello, so two development builds of different contracts refuse each other instead of misreading one another.
 A change to it is a change to what a peer of another build reads: add a field or a message type an older reader skips, and raise the link version (`hello::NEWEST_LINK`) for anything an older reader would misread.

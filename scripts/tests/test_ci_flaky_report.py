@@ -103,6 +103,30 @@ class Matching(unittest.TestCase):
         self.assertTrue(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst_more", "error": ""}))
         self.assertFalse(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst", "error": ""}))
 
+    def test_a_hand_written_rust_issue_tracks_only_the_test_it_names_whole(self):
+        issue = {"body": "`hide-platform::ipc a_burst_more` fails one run in five on Windows."}
+        self.assertTrue(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst_more", "error": ""}))
+        self.assertFalse(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst", "error": ""}))
+        self.assertFalse(r.tracks(issue, {"file": None, "name": "platform::ipc a_burst_more", "error": ""}))
+
+    def test_the_issue_filed_for_a_flaky_nextest_case_is_found_under_the_name_the_repeat_lane_lists(self):
+        # The repeat lane names a test it lists by `nextest_name` and finds its
+        # issue with `tracking` (`scripts/ci-repeat.py`, leave_out_known_flaky),
+        # so what this script files is what that lane leaves out.
+        name = "pairing::remote_view::a_screen_page_request_comes_from_a_port_the_host_dialed"
+        root = ET.fromstring(
+            f'<testsuites><testsuite name="hided::it"><testcase name="{name}" classname="hided::it">'
+            "<flakyFailure>assertion `left == right` failed</flakyFailure></testcase></testsuite></testsuites>"
+        )
+        flaky = r.nextest_flaky(root)[0]
+        self.assertEqual(flaky["name"], r.nextest_name("hided::it", name))
+        filed = {"number": 3064, "body": r.new_issue(flaky, "Linux", r.run_facts(ENV), TODAY)["body"]}
+        issues = [{"number": 3063, "body": "`web/e2e/s3.spec.ts` \"a refused save\""}, filed]
+        self.assertIs(r.tracking(issues, {"file": None, "name": r.nextest_name("hided::it", name)}), filed)
+        # The same name in the library's binary, or a sibling, is another test.
+        self.assertIsNone(r.tracking(issues, {"file": None, "name": r.nextest_name("hided", name)}))
+        self.assertIsNone(r.tracking(issues, {"file": None, "name": r.nextest_name("hided::it", name + "_twice")}))
+
     def test_a_hand_written_issue_still_tracks_a_test_by_file_and_start_of_name(self):
         body = f"- Test: `{self.FILE}:62` › {self.LEDGER[:30]}... flakes"
         self.assertTrue(r.tracks({"body": body}, {"file": self.FILE, "name": self.LEDGER, "error": ""}))
@@ -652,6 +676,18 @@ class NightlyFailures(unittest.TestCase):
         self.assertNotIn("later", issue["body"])
         self.assertEqual(issue["labels"], ["nightly-failure"])
 
+    def test_the_agent_canarys_jobs_are_never_filed(self):
+        # A cell only a latest release fails is the vendor's, kept in that
+        # agent's `agent-canary` issue; one the pins fail too is `agent
+        # journey`'s, which this report files.
+        github = FakeGitHub(
+            [job(1, "agent canary journey / agent journey fake model (linux)", "failure", [("The lane's verdict", "failure")]),
+             job(2, "agent canary record", "failure", [("Rewrite the support record", "failure")])],
+            logs={1: "##[error]Process completed with exit code 1.", 2: "##[error]Process completed with exit code 1."},
+        )
+        nightly(github)
+        self.assertEqual(github.opened(), [])
+
     def test_an_excerpt_carries_no_terminal_control_from_a_log_or_an_annotation(self):
         # gh hands a JSON body over with its controls in caret notation, but a lane
         # writes its annotations from its tool's own report, which carries them raw.
@@ -738,8 +774,12 @@ class Lanes(unittest.TestCase):
         report_job, gate = r.REPORT_JOBS
         self.assertIn(f"    name: {report_job}\n", nightly_yml)
         caller, callee = gate.split(" / ")
-        self.assertRegex(nightly_yml, rf"\n  verify:\n    name: {caller}\n    if: .*\n    uses: ./.github/workflows/pr.yml")
+        self.assertRegex(nightly_yml, rf"\n  verify:\n    name: {caller}\n    needs: scope\n    if: .*\n    uses: ./.github/workflows/pr.yml")
         self.assertIn(f"\n  verify:\n    name: {callee}\n", pr_yml)
+        # The agent canary's jobs, which the report reads none of.
+        canary = re.findall(r"\n  canary-[a-z]+:\n    name: (.+)\n", nightly_yml)
+        self.assertEqual(len(canary), 3)
+        self.assertTrue(all(name.startswith(r.CANARY_JOBS) for name in canary), canary)
 
 
 class Gh(unittest.TestCase):

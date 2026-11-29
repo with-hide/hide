@@ -1,4 +1,4 @@
-//! What `hide pane`, `hide agent read` and `hide workspace purpose` take
+//! What `hide pane`, `hide agent read` and `hide checkout purpose` take
 //! from the runtime under its lock: the caller's checkout, the pane or agent
 //! named, and the engine of the machine it is on (`crate::pane_command`).
 
@@ -179,10 +179,17 @@ impl Runtime {
                 )
             }
             PaneCommand::Open { command, focus } => {
+                // The split would leave a pane under the floor, or its window
+                // has not measured it yet, so nothing is opened
+                // (`Runtime::split_right_floor`); its turn judges it again.
+                if let Err(refusal) = self.split_right_floor(caller_pane) {
+                    return Err(super::BesideRefusal::Floor(refusal).code("pane_"));
+                }
                 let (_, raw) = crate::address::split_pane(node, caller_pane);
                 (
                     device.to_owned(),
                     Step::Open {
+                        pane: caller_pane.to_owned(),
                         caller: raw.to_owned(),
                         cwd: context.checkout_path.clone(),
                         command,

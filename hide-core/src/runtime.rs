@@ -11,6 +11,7 @@ mod agent_asks;
 mod agent_catalog;
 pub(crate) mod agent_choice;
 mod agent_close;
+mod agent_commands;
 mod agent_definitions;
 mod agent_profiles;
 pub(crate) mod automations;
@@ -34,7 +35,11 @@ mod clone;
 mod closed_registrations;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
-pub(crate) use session_thread::ThreadReference;
+pub(crate) use input_queue::ThreadInterruptPayload;
+pub use session_thread::page_parts as thread_page_parts;
+pub(crate) use session_thread::{
+    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, page_sessions,
+};
 mod control_lane;
 mod core_calls;
 pub(crate) mod delivery;
@@ -63,12 +68,13 @@ mod home_retire;
 mod hosts;
 mod human_turn;
 mod inbound;
+pub(crate) mod input_queue;
 mod issues;
 mod kit;
 mod kit_store;
 mod ledger_walk;
 pub(crate) mod links;
-mod look;
+pub(crate) mod look;
 mod machine_profiles;
 pub(crate) mod memory;
 pub(crate) mod memory_analysis;
@@ -95,6 +101,7 @@ mod overview_graph;
 mod own_devices;
 mod pair_view;
 mod pane_command;
+mod pane_floor;
 pub(crate) mod pane_move;
 mod pane_move_preview;
 mod pane_prediction;
@@ -171,6 +178,7 @@ use control_lane::ControlLane;
 pub(crate) use control_lane::LaneStart;
 use events::*;
 use operations::*;
+pub(crate) use operations::{BesideRefusal, BesideTurn};
 #[cfg(test)]
 pub(crate) use terminal::NoTerminals;
 use view_areas::{
@@ -1495,6 +1503,9 @@ pub struct Runtime {
     attachment_rejection: Option<crate::model::AsyncOperationSnapshot>,
     attachment_worker: Option<thread::JoinHandle<()>>,
     terminal_sizes: HashMap<String, (u16, u16)>,
+    /// What the window drawing each pane measured with its grid, which the
+    /// pane floor judges by (`pane_floor`).
+    floor_reports: pane_floor::FloorReports,
     /// Wheel lines that arrived before the pane had a session to take them
     /// (no size reported yet, or its attach still starting after a tab
     /// switch), summed per pane and sent at the pane's first frame through
@@ -1543,6 +1554,7 @@ pub struct Runtime {
     herdr_import: herdr_import::Import,
     /// The Desk room and its one Desk process (`runtime/desk.rs`).
     desk: desk::Desk,
+    agent_commands: crate::agent_commands::AgentCommands,
     /// External tools' connections (PRD hide-external-control).
     access: access::AccessRuntime,
     automations: automations::AutomationsRuntime,
@@ -1755,6 +1767,12 @@ pub struct Runtime {
     turn_answer_work: turn_answer::TurnAnswerWork,
     /// The one session thread a screen has open (`runtime/session_thread.rs`).
     session_thread: session_thread::ThreadWork,
+    /// The pages the open conversation's session cards were read for
+    /// (`runtime/desk/thread_cards.rs`).
+    thread_cards: desk::thread_cards::ThreadCards,
+    /// The operator's words held for each pane's agent until it rests, and
+    /// their file (`runtime/input_queue.rs`, PRD desk-queue).
+    input_queue: input_queue::InputQueueWork,
     backlog_work: backlog::BacklogWork,
     issue_detail_work: issues::IssueDetailWork,
     /// The minute the PRs tool's list was last judged against the clock
@@ -1865,11 +1883,11 @@ pub struct Runtime {
     /// Whether a window draws the snapshot (`ui_attached`); a core no daemon
     /// told otherwise is drawn.
     ui_attached: bool,
-    /// Whether a window holding the keyboard draws the Workspace screen, as
-    /// the daemon summed every window's report (`window_focus`); no window
-    /// told it, nothing is in front of the operator (PRD unseen-agent-views
-    /// D-07).
-    window_focused: bool,
+    /// The screen the window holding the keyboard draws, the Workspace or
+    /// Desk's desk, as the daemon summed every window's report
+    /// (`window_focus`); with none, nothing is in front of the operator (PRD
+    /// unseen-agent-views D-07).
+    window_focus: Option<unseen_views::FocusScreen>,
     /// The View store's generation the rows' unseen Views were last laid
     /// against (`settle_unseen_views`).
     unseen_laid_generation: u64,
@@ -2603,6 +2621,7 @@ impl Runtime {
             attachment_rejection: None,
             attachment_worker: None,
             terminal_sizes: pane_terminal_sizes.into_iter().collect(),
+            floor_reports: pane_floor::FloorReports::default(),
             wheel_before_attach: HashMap::new(),
             pane_relocations_in_flight: BTreeMap::new(),
             pane_hook_tokens: BTreeMap::new(),
@@ -2615,6 +2634,7 @@ impl Runtime {
             first_run_apply: None,
             herdr_import: herdr_import::Import::default(),
             desk: desk::Desk::default(),
+            agent_commands: Default::default(),
             access: access::AccessRuntime::default(),
             automations: automations::AutomationsRuntime::default(),
             local_kit_next_status: None,
@@ -2698,6 +2718,8 @@ impl Runtime {
             links_work: links::LinksWork::default(),
             turn_answer_work: Default::default(),
             session_thread: session_thread::ThreadWork::default(),
+            thread_cards: desk::thread_cards::ThreadCards::default(),
+            input_queue: input_queue::InputQueueWork::default(),
             backlog_work: backlog::BacklogWork::default(),
             issue_detail_work: issues::IssueDetailWork::default(),
             work_clock_minute: 0,
@@ -2748,7 +2770,7 @@ impl Runtime {
             restore_hint_pending: true,
             last_session_spaces: Vec::new(),
             ui_attached: true,
-            window_focused: false,
+            window_focus: None,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
             hook_facts: Default::default(),

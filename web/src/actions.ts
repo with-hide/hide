@@ -1,3 +1,4 @@
+import { checkoutAtRoot } from "./snapshot";
 import { projectCheckout } from "./projects";
 import type { PhoneAsk } from "./mobile/protocol";
 import { deviceConnected, readsHere } from "./devices";
@@ -16,7 +17,8 @@ import { translate } from "./i18n/client";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { ThemeChoice } from "./theme";
 import { hostBridge, type HostKind } from "./host";
-import { computerTiles, pairedComputer } from "./computers";
+import { computerTiles, pairedComputer, screenState } from "./computers";
+import { followShow, ownWorkThere } from "./computerWork";
 import {
   closeWithSaveOutcome,
   deleteBuffer,
@@ -84,6 +86,9 @@ import {
   type LookAt,
   type RecentPlace,
   type SignInReply,
+  type GlanceGroupKey,
+  type GlanceTab,
+  type QueueAction,
 } from "./snapshot";
 import { fileUrl, focusBrowserDisplay, isHtmlFile } from "./browserViews";
 import { requestLine } from "./editor/lineRequest";
@@ -95,12 +100,15 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
+import { visitSessionTerminal } from "./sessionDrafts";
+import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
-import { remoteBridge, remoteClipboard, type RemoteWork } from "./remoteView";
+import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
+import { isLocalNetworkHost, isLoopbackHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
 import { closeShortcutPolicy, drawnViews, keyboardCommandOwner, keyboardInputRevision, keyboardOwner, newTabPolicy } from "./viewFocus";
@@ -180,6 +188,48 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const remote = remoteBridge();
   const board = clipboard ?? (remote ? remoteClipboard(remote, diagnostic) : browserClipboard(diagnostic));
   const ui = () => useUiStore.getState();
+  /** What this page's live connection was last told of the screen it shows, null before it was told anything. */
+  let toldScreen: WindowScreenReport | null = null;
+  /**
+   * Tells the daemon which machine's screen this window shows: `again` to a
+   * new connection (`installWindowScreen`), then each change, which an
+   * action tells after its own events, so the core never reads a look the
+   * action passes through (`windowScreen.ts`). Another machine's view is no
+   * window of this machine (D-60, D-67).
+   */
+  const tellWindowScreen = (again = false) => {
+    if (remote) return;
+    if (useShellStore.getState().connection !== "live") {
+      toldScreen = null;
+      return;
+    }
+    const screen = windowScreen();
+    if (!again && (toldScreen === null || sameWindowScreen(screen, toldScreen))) return;
+    toldScreen = screen;
+    dispatch({ schema_version: 2, kind: "window_screen", payload: screen });
+  };
+  /** The show handed to a paired machine's screen that has not answered yet (D-55); a move of the screen stops following it. */
+  let stopShow: (() => void) | null = null;
+
+  /**
+   * The one way this window enters another computer's screen, `device`'s,
+   * or leaves it for its own with null (PRD device-connect-iroh B17): it
+   * shows that screen, runs `then`, the action's own events, and tells the
+   * daemon the screen it then shows after them, whichever way `then` ends,
+   * so the core never reads a look the action passes through
+   * (`windowScreen.ts`).
+   */
+  const showScreen = (device: string | null, then?: () => void) => {
+    // A show handed to a paired machine is followed only while the screen it was handed on stays (D-55): any move of the screen ends it.
+    stopShow?.();
+    stopShow = null;
+    ui().setRemoteScreen(device);
+    try {
+      then?.();
+    } finally {
+      tellWindowScreen();
+    }
+  };
 
 
 
@@ -415,6 +465,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * device's answer comes back as the same receipt.
    */
   const followRelation = (sourcePaneId: string, targetPaneId: string, label: string) => {
+    // This computer's work on a paired machine opens in that machine's tile, as every open of it does (D-55).
+    if (showOwnWorkThere(targetPaneId)) return;
     const current = ui().relation;
     if (current?.targetPaneId === targetPaneId && relationState(current, rest()?.status?.pane_focus_request, translate)?.phase === "pending") return;
     const requestId = remoteRequestId();
@@ -541,13 +593,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     dispatch({ schema_version: 2, kind: "focus_checkout", payload: { workspace_id: workspaceId, checkout_id: checkoutId, ...(expanded === undefined ? {} : { expanded }), ...(projectExpanded === undefined ? {} : { project_expanded: projectExpanded }) } });
   };
 
-  /** Whether ⌘J on `pane` goes back to Desk (B7): the pane `터미널 ⌘J` left Desk for, or a session Desk started. */
-  const deskReturnsTo = (pane: string): boolean => {
-    if (ui().deskReturn === pane) return true;
-    const section = useShellStore.getState().deskJobs;
-    return [...(section?.jobs ?? []), ...(section?.workers ?? [])].some((job) => job.pane_id === pane);
-  };
-
   /**
    * Keyboard focus to one pane. The pane's own id says which host it is on,
    * so a remote pane is focused there and a local one here, whatever the
@@ -644,6 +689,66 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
    * focus mode (`openLook`, operator decision 2026-11-23).
    */
   const openAgent = (paneId: string, look?: LookAt) => {
+    // This computer's work that runs on a paired machine opens in that
+    // machine's tile, where its screen reads and types into it (PRD
+    // device-connect-iroh D-55); its Views stay in this computer's tile, so
+    // the head's eye opens here.
+    if (!look && showOwnWorkThere(paneId)) return;
+    // A pane of this machine or of its devices shows on this machine's own
+    // screen: from another computer's screen (an overlay such as the palette
+    // drawn over it, or a key), the window shows its own again, told after
+    // the open (`showScreen`).
+    if (ui().remoteScreen !== null) return showScreen(null, () => openAgentHere(paneId, look));
+    openAgentHere(paneId, look);
+  };
+
+  /**
+   * Hands `paneId` to the paired machine it runs on, when it is this
+   * computer's own work there and this window draws that machine's screen
+   * with a desktop that carries the answer; false leaves the open to this
+   * computer's tile; so does a screen that cannot show now (not connected,
+   * paused, confirming, waiting for an update). A screen that answers
+   * anything but `shown`, or nothing in time (an older build there), leaves
+   * the pane to this computer's tile too, unless the screen moved meanwhile,
+   * which ends the follow (`showScreen`).
+   */
+  const showOwnWorkThere = (paneId: string): boolean => {
+    const there = ownWorkThere(rest(), paneId);
+    const remote = hostBridge()?.remoteScreens;
+    if (!there || !remote?.showAnswers || !remote.onWorkResult) return false;
+    const screen = pairedComputer(rest(), there.deviceId)?.screen;
+    if (!screen || screenState(screen) !== "ready") return false;
+    const request = remoteRequestId();
+    if (handComputerWork(there.deviceId, { op: "show", pane: there.pane, request }) !== "handed") return false;
+    stopShow = followShow({ onWorkResult: remote.onWorkResult }, request, (why) => {
+      stopShow = null;
+      diagnostic(`show on ${there.deviceId}: ${why}; opened in this computer's tile`);
+      showScreen(null, () => openAgentHere(paneId));
+    });
+    return true;
+  };
+
+  /**
+   * A paired computer's work on that computer's own screen (PRD
+   * device-connect-iroh D-73, D-78, D-81): its tile comes forward and its
+   * page shows the work its core knows by that pane, or makes the start,
+   * which is then that computer's own work and the page moves to it.
+   * `not_paired`: `deviceId` is no paired computer, and the caller does
+   * what it did before; `no_screen`: it is one, but no screen of it can be
+   * drawn here (a browser tab, an older desktop app, a pairing this
+   * window does not open), so nothing was handed.
+   */
+  const handComputerWork = (deviceId: string, work: RemoteWork): "handed" | "no_screen" | "not_paired" => {
+    const computer = pairedComputer(rest(), deviceId);
+    if (!computer) return "not_paired";
+    const remote = hostBridge()?.remoteScreens;
+    const screen = computer.screen;
+    if (!screen || !remote?.go || !remote.onWorkResult) return "no_screen";
+    const go = remote.go;
+    showScreen(screen.device_id, () => go({ device: screen.device_id, key: screen.key, work }));
+    return "handed";
+  };
+  const openAgentHere = (paneId: string, look?: LookAt) => {
     beginOpening({ paneId });
     // A request id makes the core answer this click, a pane that is gone
     // or a device's refusal included, so the opening says why at once
@@ -1642,11 +1747,33 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     observeAgents(observing: boolean) {
       dispatch({ schema_version: 2, kind: "ai_settings", payload: { observing } });
     },
-    /** Whether this window holds the keyboard on the Workspace screen, so the View in front of it is seen (PRD unseen-agent-views D-07). */
-    noteWindowFocus(focused: boolean) {
+    /** Whether this window holds the keyboard, on the Workspace screen or with Desk's desk drawn, so the View in front of it is seen (PRD unseen-agent-views D-07; 한눈에). */
+    noteWindowFocus(screen: "workspace" | "desk" | null) {
       // Another machine's view is no one in front of this machine (D-60, D-67).
       if (remote) return;
-      dispatch({ schema_version: 2, kind: "window_focus", payload: { focused } });
+      dispatch({ schema_version: 2, kind: "window_focus", payload: screen ? { focused: true, screen } : { focused: false } });
+    },
+    /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */
+    noteWindowScreen() {
+      tellWindowScreen(true);
+    },
+    /** What this window shows may have changed outside an action (a snapshot, a screen's page): told when it did. */
+    followWindowScreen() {
+      tellWindowScreen();
+    },
+    /** A paired machine's screen says which pane of another machine's work its page shows now (D-55). */
+    noteRemoteShowing(device: string, shown: ShownGuestPane | null) {
+      ui().setRemoteShowing(device, shown);
+      tellWindowScreen();
+    },
+    /**
+     * Shows `device`'s screen in this window, or this machine's own with
+     * null, and runs `then`, the action's own events, before the daemon is
+     * told which screen shows; the one way to enter or leave another
+     * computer's screen.
+     */
+    showScreen(device: string | null, then?: () => void) {
+      showScreen(device, then);
     },
     /** Whether this page shows the request view; while one does, the core re-reads running checks (PRD overview-request-view D-32). */
     observeRequestView(observing: boolean) {
@@ -1927,22 +2054,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * the cell in front is read from what the center shows.
      */
     focusDevice(deviceId: string) {
-      // The window shows its own screen again (PRD device-connect-iroh B17).
-      ui().setRemoteScreen(null);
-      const screen = ui().screen;
-      // The mission screen follows the rail to the device chosen (PRD mission-screen D-06), a tool's mission screen too (B40).
-      if (screen?.kind === "missions") {
-        ui().setMissions({ deviceId: null });
-        if (screen.tool !== undefined) ui().setScreen({ kind: "missions" });
-      } else if (frontTool(rest(), screen) !== null) {
-        if (showDeviceFromTool(deviceId)) return;
-      } else if (screen?.kind === "main" && screen.deviceId !== deviceId) {
-        // The rail's choice replaces a device the Overview's own switch picked earlier (D-02, D-17).
-        ui().setOverview({ deviceId: null, projectId: null, panel: null });
-        ui().setScreen({ kind: "main", deviceId });
-      }
-      if (frontDeviceId(rest()) === deviceId) return;
-      dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: deviceId } });
+      // The window shows its own screen again, told once the device it chose is sent.
+      showScreen(null, () => {
+        const screen = ui().screen;
+        // The mission screen follows the rail to the device chosen (PRD mission-screen D-06), a tool's mission screen too (B40).
+        if (screen?.kind === "missions") {
+          ui().setMissions({ deviceId: null });
+          if (screen.tool !== undefined) ui().setScreen({ kind: "missions" });
+        } else if (frontTool(rest(), screen) !== null) {
+          if (showDeviceFromTool(deviceId)) return;
+        } else if (screen?.kind === "main" && screen.deviceId !== deviceId) {
+          // The rail's choice replaces a device the Overview's own switch picked earlier (D-02, D-17).
+          ui().setOverview({ deviceId: null, projectId: null, panel: null });
+          ui().setScreen({ kind: "main", deviceId });
+        }
+        if (frontDeviceId(rest()) === deviceId) return;
+        dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: deviceId } });
+      });
     },
 
     /**
@@ -1962,7 +2090,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     selectComputer(id: string) {
       const tile = computerTiles(rest()).find((row) => row.id === id);
       if (tile?.screen && hostBridge()?.remoteScreens) {
-        ui().setRemoteScreen(tile.screen.device_id);
+        showScreen(tile.screen.device_id);
         return;
       }
       if (tile?.screen && tile.screen.device_id === id && !rest()?.navigator?.devices?.some((device) => device.id === id)) {
@@ -1972,39 +2100,35 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       this.focusDevice(id);
     },
 
+    /** A paired computer's work on that computer's own screen (`handComputerWork`). */
+    openComputerWork: handComputerWork,
+
     /**
-     * A paired computer's work on that computer's own screen (PRD
-     * device-connect-iroh D-73, D-78, D-81): its tile comes forward and its
-     * page shows the work its core knows by that pane, or makes the start,
-     * which is then that computer's own work and the page moves to it.
-     * `not_paired`: `deviceId` is no paired computer, and the caller does
-     * what it did before; `no_screen`: it is one, but no screen of it can be
-     * drawn here (a browser tab, an older desktop app, a pairing this
-     * window does not open), so nothing was handed.
+     * Another computer's agent chosen here, by a row of that computer's own
+     * work or the notice it handed over: that computer's screen comes
+     * forward on the agent's pane, as an SSH device's agent opens on its
+     * pane; `pane` is the pane that computer's core knows it by. Where no
+     * screen of it can be drawn here (a browser tab, an older desktop app),
+     * its tile comes forward as before.
      */
-    openComputerWork(deviceId: string, work: RemoteWork): "handed" | "no_screen" | "not_paired" {
-      const computer = pairedComputer(rest(), deviceId);
-      if (!computer) return "not_paired";
-      const remote = hostBridge()?.remoteScreens;
-      if (!computer.screen || !remote?.go || !remote.onWorkResult) return "no_screen";
-      ui().setRemoteScreen(computer.screen.device_id);
-      remote.go({ device: computer.screen.device_id, key: computer.screen.key, work });
-      return "handed";
+    openComputerAgent(deviceId: string, pane: string) {
+      if (this.openComputerWork(deviceId, { op: "show", pane }) !== "handed") this.focusDevice(deviceId);
     },
 
     focusTool(connection: string) {
-      ui().setRemoteScreen(null);
-      const screen = ui().screen;
-      if (screen?.kind === "missions") ui().setMissions({ deviceId: null });
-      // Under the cell stands this window's own machine, which the window shows again once the cell goes (B44).
-      const own = windowDeviceId(rest()?.navigator?.devices);
-      // The Overview's own pick and the page's named device both give way, as a rail tile's choice does, so the cell gone leaves the Overview on the rail's machine.
-      ui().setOverview({ deviceId: null, projectId: null, panel: null });
-      // The tool's Overview is the center's page, not a layer over the Workspace (D-54, B47): its agents, its missions
-      // and the Views it opened, each one press from its pane or View. A device tile takes the center back (`focusDevice`).
-      // It names this window's own machine, which the page shows again once the cell goes.
-      useUiStore.setState({ screen: { kind: "main", deviceId: own, tool: connection }, overviewOpen: false, overviewReturnFocus: null, overviewReveal: null, overlay: "none", opening: null });
-      if (frontDeviceId(rest()) !== own) dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: own } });
+      showScreen(null, () => {
+        const screen = ui().screen;
+        if (screen?.kind === "missions") ui().setMissions({ deviceId: null });
+        // Under the cell stands this window's own machine, which the window shows again once the cell goes (B44).
+        const own = windowDeviceId(rest()?.navigator?.devices);
+        // The Overview's own pick and the page's named device both give way, as a rail tile's choice does, so the cell gone leaves the Overview on the rail's machine.
+        ui().setOverview({ deviceId: null, projectId: null, panel: null });
+        // The tool's Overview is the center's page, not a layer over the Workspace (D-54, B47): its agents, its missions
+        // and the Views it opened, each one press from its pane or View. A device tile takes the center back (`focusDevice`).
+        // It names this window's own machine, which the page shows again once the cell goes.
+        useUiStore.setState({ screen: { kind: "main", deviceId: own, tool: connection }, overviewOpen: false, overviewReturnFocus: null, overviewReveal: null, overlay: "none", opening: null });
+        if (frontDeviceId(rest()) !== own) dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: own } });
+      });
     },
 
     /** Every entry point of Add device (the rail's `+`, the hidden rail's menu, Add project's Host list) opens the one dialog (D-11); `computer` skips its computer-or-phone question. */
@@ -2780,25 +2904,29 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       state.setScreen({ kind: "desk" });
     },
 
-    /**
-     * ⌘J and the session panel's `터미널 ⌘J` (PRD desk-2-ui D-04, B7): from
-     * Desk, the Agent tab of the session open beside it, with the keyboard
-     * in its pane; from that pane, or a Desk job's, back to Desk with that
-     * session beside it. Anywhere else there is nowhere to go.
-     */
+    /** One window's pane conversation; the terminal remains mounted under it. */
+    togglePaneConversation(paneId: string) {
+      const row = allPaneAgents(useShellStore.getState().agents, rest()?.status?.remote).find((row) => row.pane_id === paneId);
+      if (row?.thread_capability !== "ready" || !row.thread_identity) return;
+      const selected = ui().paneConversation;
+      useUiStore.setState({ paneConversation: selected?.paneId === paneId ? null : { paneId, session: row.thread_identity }, ...(selected?.paneId === paneId ? { sessionDrafts: visitSessionTerminal(ui().sessionDrafts, paneId) } : {}) });
+      if (selected?.paneId === paneId) focusTerminal(paneId);
+      else this.focusPane(paneId);
+    },
+
+    /** The shared chord opens Desk's adjacent terminal, or toggles the focused pane in place. */
     deskTerminal() {
-      // A menu item or a host's chord can still ask while Desk is off; it goes nowhere (D-76).
-      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk terminal: Desk is switched off");
       const state = ui();
       if (state.screen?.kind === "desk") {
         const pane = state.deskRoom.session;
-        if (!pane) return diagnostic("desk terminal: no session open beside Desk");
+        if (!pane) return;
+        useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
         state.setDeskReturn(pane);
         return this.openAgent(pane);
       }
-      const pane = useShellStore.getState().focusedPaneId;
-      if (!pane || !deskReturnsTo(pane)) return diagnostic("desk terminal: the pane in front is no session Desk opened");
-      this.openDeskSession(pane);
+      const owner = keyboardOwner();
+      const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;
+      if (pane) this.togglePaneConversation(pane);
     },
 
     /**
@@ -2822,15 +2950,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskOpen(open: DeskOpen, options: { preview?: boolean; beside?: boolean } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      const listed = (output: import("./snapshot").DeskOutput) => laneCards(useShellStore.getState().deskJobs).some((job) => job.outputs.some((one) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout));
+      const jobs = useShellStore.getState().deskJobs;
+      const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
+      // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
+      const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
       const sent = deskOpenSend(rest(), open, listed, options);
       if ("refused" in sent) return diagnostic(sent.refused);
       if ("link" in sent) return this.openLink(sent.link, true);
       if (ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom(showDesk);
       const desk = deskWorkspaceOf(rest());
-      if (sent.focus && desk) ui().setViewFocusRequest("card" in sent.focus ? sent.focus : { workspace: workspaceKey(desk), opened: sent.focus.opened });
-      dispatch({ schema_version: 2, kind: "desk_view_open", payload: sent.send });
+      let payload = sent.send;
+      if ("card" in sent.focus) ui().setViewFocusRequest(sent.focus);
+      else if (desk && "receipt" in sent.focus) payload = { ...payload, request_id: followBrowserOpen(desk) };
+      else if (desk && "opened" in sent.focus) ui().setViewFocusRequest({ workspace: workspaceKey(desk), opened: sent.focus.opened });
+      dispatch({ schema_version: 2, kind: "desk_view_open", payload });
     },
 
     /**
@@ -2863,9 +2997,30 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((now) => toggleDeskExplorer(now, tabs));
     },
 
-    /** The session beside Desk's `✕`, or Escape with no layer open; Desk's desk stays (B13). */
+    /** `‹ 한눈에` above the session beside Desk, or Escape with no layer open: 한눈에 stands there again; Desk's desk stays (B13). */
     deskCloseSession() {
       ui().setDeskRoom(closeDeskSession);
+    },
+
+    /** `▯|` on 한눈에, or the same icon in Desk's head: 한눈에 folds or unfolds, which the core keeps with the panels' widths. */
+    deskGlanceFold(folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_folded: folded } });
+    },
+
+    /** 한눈에's `세션` or `파일` tab, which the core keeps, the same in every window. */
+    deskGlanceTab(tab: GlanceTab) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_tab: tab } });
+    },
+
+    /** A session group's head on 한눈에: the group folds or unfolds, which the core keeps. */
+    deskGlanceGroup(group: GlanceGroupKey, folded: boolean) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_group: { group, folded } } });
+    },
+
+    /** `‹ 한눈에` above the session beside Desk: the session closes, kept for ⌘E, and 한눈에 stands there again, unfolded. */
+    deskGlanceBack() {
+      ui().setDeskRoom(closeDeskSession);
+      if (useShellStore.getState().desk?.lane.glance_folded) dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_folded: false } });
     },
 
     /** The desk's `✕`, Escape or a press on the dimmed outside (B18): the desk hides and its tabs stay. */
@@ -2905,9 +3060,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_send", payload: { text, mentions: mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(files ?? {}), ...(again === null ? {} : { again }) } });
     },
 
-    /** ✕ on a message waiting for the turn before it: it never goes (`desk_queued_remove`). */
-    deskQueuedRemove(id: number) {
-      dispatch({ schema_version: 2, kind: "desk_queued_remove", payload: { id } });
+    /**
+     * One move on Desk's waiting messages (PRD desk-queue B14-B17, B30, B31): ✕ (`remove`) or `보내기` (`send`) on
+     * message `id`, `▶ 이어 보내기` (`resume`), `모두 지우기` (`clear`) and `되돌리기` (`restore`).
+     */
+    deskQueue(action: QueueAction, id?: number) {
+      dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? {} : { id } });
     },
 
     /** `중지`: ends Desk's turn and nothing it started (B7). */
@@ -2928,6 +3086,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** `다시 시작` after Desk's agent stopped (B13). */
     deskRestart() {
       dispatch({ schema_version: 2, kind: "desk_restart", payload: {} });
+    },
+
+    /** The `/` menu opened on `agent`, in Desk's box or a session's: Hide reads its list again in the background only when its program, skills or sign-in moved (`desk_commands_check`). */
+    deskCommandsCheck(agent: DeskAgentId) {
+      dispatch({ schema_version: 2, kind: "desk_commands_check", payload: { agent } });
     },
 
     /** The agent, model or effort under the composer (B4, B8, B9); a model or effort left null keeps the current one. */
@@ -3975,8 +4138,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "disk_watch", payload: { workspace_ids: [...workspaceIds] } });
     },
     /** A session thread of `paneId` (B25): its record is read, and read on as the session writes, until it closes. */
-    openThread(paneId: string) {
-      dispatch({ schema_version: 2, kind: "session_thread_open", payload: { pane_id: paneId } });
+    openThread(paneId: string, paneConversation = false) {
+      dispatch({ schema_version: 2, kind: "session_thread_open", payload: { pane_id: paneId, ...(paneConversation ? { pane_conversation: true } : {}) } });
     },
     /** The page before the oldest one the thread holds. */
     readOlderThread(generation: number) {
@@ -3993,6 +4156,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     switchThread(generation: number, paneId: string, change: { model: string } | { effort: string }): string | null {
       const requestId = crypto.randomUUID();
       const sent = dispatch({ schema_version: 2, kind: "session_thread_switch", payload: { generation, pane_id: paneId, request_id: requestId, ...change } });
+      return sent === false ? null : requestId;
+    },
+    /** The same moves on a pane's waiting line (PRD desk-queue B7, B14-B17), which every window and the phone share. */
+    inputQueue(paneId: string, action: QueueAction, id?: number) {
+      dispatch({ schema_version: 2, kind: `input_queue_${action}`, payload: id === undefined ? { pane_id: paneId } : { pane_id: paneId, id } });
+    },
+    /**
+     * ■ on the session input (B10-B12): the keys the agent's `[interrupt]` names, typed while it works, and its
+     * waiting line paused; answered on the thread's input state by the request id returned, or null when nothing
+     * could be sent.
+     */
+    interruptThread(generation: number, paneId: string): string | null {
+      const requestId = crypto.randomUUID();
+      const sent = dispatch({ schema_version: 2, kind: "session_thread_interrupt", payload: { generation, pane_id: paneId, request_id: requestId } });
       return sent === false ? null : requestId;
     },
     /** The Overview panel's record: read, without the lane moving. */
@@ -4062,29 +4239,24 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     closeLane,
 
     toggleLane() {
-      // In Desk's room the right side is the session panel, which `deskToggleSession` closes and opens.
-      if (ui().screen?.kind === "desk") return this.deskToggleSession();
+      // In Desk's room the right side is Desk's desk, which `deskToggleDesk` opens and folds.
+      if (ui().screen?.kind === "desk") return this.deskToggleDesk();
       return toggleLane();
     },
 
     /**
-     * ⌘E in Desk's room (B6; operator decision 2026-11-25, replacing PRD desk-2-ui D-13's nothing): the session
-     * panel closes as its `✕` does, and pressed again opens the session just closed, as a
-     * sidebar row's press does, with the keyboard in its input box as a work tab's ⌘E gives it back to the pane. A
-     * session whose pane is gone since (closed, archived, woken in another pane) is not reopened as an empty
-     * panel: the memory is cleared and only the log says so.
+     * ⌘E in Desk's room (operator decision 2026-11-27, replacing 2026-11-25's close and reopen of the session): Desk's
+     * desk shows, with the keyboard in its area in front, as a work tab's ⌘E opens its right lane, and pressed again
+     * folds it, its tabs kept, the keyboard going back to where it was. The session beside Desk stays as it is; `‹ 한눈에`
+     * and Escape close it. A desk with no tab has nothing to show, which only the log says.
      */
-    deskToggleSession() {
-      const room = ui().deskRoom;
-      if (room.session) return ui().setDeskRoom(closeDeskSession);
-      const pane = room.closed;
-      if (!pane) return diagnostic("toggle_lane: no session was closed beside Desk to open again");
-      const state = useShellStore.getState();
-      if (!agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).has(pane)) {
-        ui().setDeskRoom((now) => ({ ...now, closed: null }));
-        return diagnostic(`toggle_lane: the session closed beside Desk (${pane}) is gone`);
-      }
-      this.openDeskSession(pane, { answer: true });
+    deskToggleDesk() {
+      const view = deskViewOf(rest());
+      const tabs = deskTabCount(view);
+      if (deskShown(ui().deskRoom, tabs)) return ui().setDeskRoom(hideDesk);
+      if (!view || tabs === 0) return diagnostic("toggle_lane: Desk's desk holds no tab to show");
+      ui().setDeskRoom(showDesk);
+      ui().setViewFocusRequest({ workspace: workspaceKey(view), areaId: view.layout.active_area });
     },
 
     setWorkspaceView,
@@ -4265,6 +4437,22 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       return explorerOps(() => ({ root, ...deviceField(device, localDeviceId(rest())), desk: true }), () => device);
     },
 
+    /** A file named by a session, on the machine and checkout that own it. */
+    openThreadFile(file: import("./answerPaths").FoundAnswerPath, paneId: string) {
+      if (file.kind === "outside") {
+        const bridge = hostBridge();
+        if (!bridge) return diagnostic("thread file: no desktop host to reveal an outside path");
+        return bridge.revealPath(file.path);
+      }
+      const here = checkoutAtRoot(rest(), file.device, file.root);
+      if (!here) return diagnostic("thread file: checkout unavailable");
+      followOpen(file.path, "file", null, { device_id: file.device, path: here.checkout.path });
+      dispatch({ schema_version: 2, kind: "file_open", payload: {
+        path: file.path, workspace_id: here.checkout.workspace_id, checkout_id: here.checkout.id,
+        preview: false, opener_pane: paneId, ...deviceField(file.device, localDeviceId(rest())),
+      } });
+    },
+
     /** A single click opens the active area's preview slot; a double click pins it. */
     openFile(path: string, preview: boolean) {
       openInFront(path, preview, "file_open");
@@ -4315,6 +4503,26 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // The core keeps a Workspace in front while the page shows All projects
       // or an Overview; a display opened there would land out of sight.
       const inFront = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
+      // The default browser is the showing window's machine's, whose
+      // loopback is not another machine's: a link in another computer's
+      // screen to that computer's loopback, LAN or local names, and one in
+      // an SSH device's pane to that device's loopback, opens as a page
+      // here, which reaches it through that machine. A device's LAN or
+      // local name has no way through the device yet, so it keeps the
+      // default browser (docs/BROWSER_DISPLAYS.md, A page in another
+      // computer's screen; Open in default browser).
+      // Only a Workspace in front opens such a page as that machine's: a
+      // page of Desk's desk opened from here would be this machine's (its
+      // machine comes from a session's own View alone), so in Desk's room and
+      // with no Workspace in front the link goes nowhere rather than to this
+      // machine's browser or loopback.
+      const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
+      const throughThatMachine = isRemoteView() ? localNetworkLink(url) : onDevice && loopbackLink(url);
+      if (throughThatMachine) {
+        if (!inFront) return diagnostic("open link: another machine's local address with no Workspace in front");
+        this.openBrowser(url, inFront, undefined, undefined, openerPane);
+        return;
+      }
       if (external || !inFront) {
         window.open(url, "_blank", "noopener,noreferrer");
         return;
@@ -4592,4 +4800,24 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
   };
+}
+
+/** Whether `url` is a web address on its machine's loopback. */
+export function loopbackLink(url: string): boolean {
+  try {
+    const address = new URL(url);
+    return (address.protocol === "http:" || address.protocol === "https:") && isLoopbackHost(address.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `url` is a web address on its machine's loopback, its LAN or a local name. */
+export function localNetworkLink(url: string): boolean {
+  try {
+    const address = new URL(url);
+    return (address.protocol === "http:" || address.protocol === "https:") && isLocalNetworkHost(address.hostname);
+  } catch {
+    return false;
+  }
 }

@@ -39,6 +39,31 @@ pub fn envelope_from_operator(text: &str) -> bool {
         .is_some_and(|from| from == "operator (operator)")
 }
 
+/// The words of a letter delivered in its envelope: what follows the first
+/// header line, without the `Full letter: hide … show …` pointer
+/// `mailbox::pull` ends it with. A batch keeps the later letters' headers.
+/// `None` when `text` is no envelope ([`envelope_header`]).
+pub fn envelope_words(text: &str) -> Option<&str> {
+    envelope_header(text)?;
+    let words = text
+        .trim_start()
+        .split_once('\n')
+        .map_or("", |(_, words)| words)
+        .trim();
+    Some(match words.rsplit_once('\n') {
+        Some((head, last)) if pointer(last) => head.trim_end(),
+        None if pointer(words) => "",
+        _ => words,
+    })
+}
+
+/// The line `mailbox::pull` ends a letter's preview with.
+fn pointer(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("Full letter: hide ")
+        .is_some_and(|rest| rest.contains(" show "))
+}
+
 /// The canonical envelope sender and kind, for work-giver attribution.
 pub fn envelope_header(text: &str) -> Option<(String, String)> {
     let first = text.trim_start().lines().next()?.trim();
@@ -87,7 +112,7 @@ mod tests {
             serde_json::from_str(include_str!("../../contracts/delivery-envelope.json")).unwrap();
         for example in contract["examples"].as_array().unwrap() {
             let line = example["first_line"].as_str().unwrap();
-            let body = format!("\n{line}\nPlease look\nFull letter: hide request show letter-1\n");
+            let body = format!("\n{line}\nPlease look\nFull letter: hide letter show letter-1\n");
             assert_eq!(
                 envelope_sender(&body).as_deref(),
                 example["sender"].as_str(),

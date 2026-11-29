@@ -3,7 +3,7 @@
 // `session_thread_history` and the page the session is still writing in
 // `session_thread`, each on its own revision; the screen draws them as one.
 
-import { threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
+import { letterKindOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
@@ -15,9 +15,15 @@ export type ThreadConversation = {
   parts: Record<string, ThreadPart>;
   /** Where each session the thread names runs, by the name as written; a later page's placing wins. */
   sessions: Record<string, ThreadSession>;
+  /**
+   * Each update's name, which neither a page read in above, the live page filling and joining the kept ones, nor the
+   * oldest kept page being let go moves, and a record replaced at the same path never reuses: its page's record file,
+   * where the page begins in it and its place in the page, whatever stands before it. A screen keeps a line's fold, its measured height and the place a reader stands at by it.
+   */
+  ids: string[];
 };
 
-const EMPTY: ThreadConversation = { updates: [], parts: {}, sessions: {} };
+const EMPTY: ThreadConversation = { updates: [], parts: {}, sessions: {}, ids: [] };
 
 /**
  * The thread's conversation. Kept pages of another generation belong to a
@@ -32,6 +38,7 @@ export function threadConversation(thread: SessionThreadSection | null, history:
     updates: pages.flatMap((page) => page.updates),
     parts: Object.assign({}, ...pages.map((page) => page.parts)) as Record<string, ThreadPart>,
     sessions: Object.assign({}, ...pages.map((page) => page.sessions)) as Record<string, ThreadSession>,
+    ids: pages.flatMap((page) => page.updates.map((_, index) => `${page.record}@${page.start}:${index}`)),
   };
 }
 
@@ -79,35 +86,39 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
     if (drawn) parts[id] = drawn;
   }
   return {
-    lines: threadLines(conversation.updates as unknown as AcpSessionUpdate[], parts, session),
+    lines: threadLines(conversation.updates as unknown as AcpSessionUpdate[], parts, session, conversation.ids),
     reading: thread?.state === "loading",
     failure: thread?.state === "failed" ? thread.failure : null,
   };
 }
 
-function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined }): ThreadHidePart | null {
+export function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined }): ThreadHidePart | null {
   switch (part.kind) {
     case "plan":
-      return found.plan ? { kind: "plan", plan: found.plan } : null;
+      return found.plan ? { kind: "plan", plan: found.plan, target: "plan" } : null;
     case "spawn": {
       const named = part.agent_id ?? part.name;
       if (!named) return null;
       const placed = found.session(named);
-      // A new session Hide cannot place is called by the name it was given, not its id.
-      return { kind: "spawn", session: placed.mark === null && part.name ? { ...placed, name: part.name } : placed };
+      // A new session Hide cannot place is called by the name it was given, not its id, and told apart by its id.
+      return { kind: "spawn", session: placed.mark === null && part.name ? { ...placed, name: part.name } : placed, target: `spawn:${placed.pane_id ?? named}` };
     }
-    case "letter":
-      return { kind: "letter", direction: "sent", peer: found.session(part.to), body: (part.body ?? "").trim().split("\n", 1)[0] ?? "" };
+    case "letter": {
+      // A reply's addressee is the one its answer named; one whose answer the record does not hold names no one.
+      const peer = part.to === null ? null : found.session(part.to);
+      return { kind: "letter", peer, body: (part.body ?? "").trim(), letterKind: letterKindOf(part.letter_kind), target: `letter:${peer?.pane_id ?? part.to ?? part.reply_to ?? ""}` };
+    }
     case "view": {
       const output = viewOutput(part.view, part.target);
-      return output ? { kind: "view", output, view_id: part.view_id ?? null } : null;
+      // The View its answer named is the one thing opened, however its path was typed.
+      return output ? { kind: "view", output, view_id: part.view_id ?? null, target: `view:${part.view_id ?? part.target}` } : null;
     }
     case "mission": {
       const mission = part.mission ? (found.missions?.items.find((one) => one.id === part.mission) ?? null) : null;
       if (!mission) return null;
       const { done, total } = missionCounts(mission);
       const delay = heldBy(mission);
-      return { kind: "mission", mission: { id: mission.id, title: mission.title, status: mission.status, done, total, turn: missionTurn(mission), delay: delay?.line ?? null, delay_until_unix_ms: delay?.until ?? null } };
+      return { kind: "mission", target: `mission:${mission.id}`, mission: { id: mission.id, title: mission.title, status: mission.status, done, total, turn: missionTurn(mission), delay: delay?.line ?? null, delay_until_unix_ms: delay?.until ?? null } };
     }
   }
 }

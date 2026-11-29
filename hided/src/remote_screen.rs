@@ -118,11 +118,22 @@ impl Seat {
 impl Drop for Seat {
     fn drop(&mut self) {
         let mut seats = lock(&self.screens.seats);
-        if seats.get(&self.key).is_some_and(|held| held.0 == self.id) {
+        if seats.get(&self.key).is_some_and(|held| held.id == self.id) {
             seats.remove(&self.key);
+            // Its machine shows this one no more: a look chosen there ends.
+            self.screens.tell_core(&seats);
         }
         self.screens.views.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// A guest's view seated now: the one view its machine admitted, under the
+/// grant's generation it attached with.
+struct Seated {
+    id: u64,
+    taken: Arc<Notify>,
+    view: String,
+    generation: u64,
 }
 
 /// Why a view was not seated.
@@ -185,7 +196,7 @@ impl AssetCache {
 /// Both sides of other machines' views.
 pub struct RemoteScreens {
     /// The view each guest holds now, by its seat's id.
-    seats: Mutex<HashMap<PeerKey, (u64, Arc<Notify>)>>,
+    seats: Mutex<HashMap<PeerKey, Seated>>,
     /// Every view seated now.
     views: AtomicUsize,
     next: AtomicU64,
@@ -200,6 +211,10 @@ pub struct RemoteScreens {
     /// that answers slowly or not at all holds only its own places. A host
     /// with none open is dropped from the map at the next request.
     asset_places: Mutex<HashMap<PeerKey, Arc<tokio::sync::Semaphore>>>,
+    /// The guest side's view of each host open now, by device and key: the
+    /// view a page's route question names, so the host answers it only
+    /// while that view lives.
+    open_views: Mutex<HashMap<(String, PeerKey), String>>,
 }
 
 impl RemoteScreens {
@@ -212,6 +227,7 @@ impl RemoteScreens {
             state: OnceLock::new(),
             assets: Mutex::default(),
             asset_places: Mutex::default(),
+            open_views: Mutex::default(),
         })
     }
 
@@ -237,6 +253,17 @@ impl RemoteScreens {
             .ok()
     }
 
+    /// The seat `guest`'s view `view` holds now under the grant's
+    /// `generation`: the one view this machine admitted (`seat`). A bulk
+    /// stream with no seated view, an ended view, or the same view named
+    /// under another generation has none.
+    pub fn admitted(&self, guest: &PeerKey, view: &str, generation: u64) -> Option<u64> {
+        lock(&self.seats)
+            .get(guest)
+            .filter(|seated| seated.view == view && seated.generation == generation)
+            .map(|seated| seated.id)
+    }
+
     pub fn seated(&self) -> usize {
         self.views.load(Ordering::SeqCst)
     }
@@ -258,6 +285,34 @@ impl RemoteScreens {
         let _ = self.state.set(state);
     }
 
+    /// The machines whose view is seated now, by key, sorted: what the core
+    /// is told of them (`remote_views`).
+    fn showing(seats: &HashMap<PeerKey, Seated>) -> Vec<String> {
+        let mut machines = seats.keys().map(PeerKey::to_hex).collect::<Vec<_>>();
+        machines.sort();
+        machines
+    }
+
+    /// Tells the core which machines show this one now, a look chosen in a
+    /// view counting only while its machine does (`docs/status-model.md`,
+    /// Hide owns the read axis). Called under the seats' lock, so two changes
+    /// reach the core in the order they happened; before the daemon's state
+    /// is built there is no view and no core to tell.
+    fn tell_core(&self, seats: &HashMap<PeerKey, Seated>) {
+        let Some(state) = self.state.get() else {
+            return;
+        };
+        let event = json!({
+            "schema_version": hide_core::SCHEMA_VERSION, "kind": "remote_views",
+            "payload": {"machines": Self::showing(seats)},
+        });
+        if let Err(error) = state.core.dispatch(event.to_string().into_bytes()) {
+            hide_core::diagnostic!(json!({
+                "component": "remote_screen", "kind": "views.untold", "error": error,
+            }));
+        }
+    }
+
     /// Seats a view of `viewer`'s guest, taking the place of the one it had.
     pub fn seat(self: &Arc<Self>, viewer: Viewer) -> Result<Seat, SeatRefused> {
         let mut seats = lock(&self.seats);
@@ -269,13 +324,27 @@ impl RemoteScreens {
             }
             return Err(SeatRefused::Full);
         }
-        if let Some((_, taken)) = replacing {
-            taken.notify_one();
+        let shown = replacing.is_none();
+        if let Some(replaced) = replacing {
+            replaced.taken.notify_one();
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let taken = Arc::new(Notify::new());
-        seats.insert(viewer.key, (id, Arc::clone(&taken)));
+        seats.insert(
+            viewer.key,
+            Seated {
+                id,
+                taken: Arc::clone(&taken),
+                view: viewer.view.clone(),
+                generation: viewer.generation,
+            },
+        );
         self.views.fetch_add(1, Ordering::SeqCst);
+        // Its machine shows this one again: a look chosen there counts again.
+        // A view taking its own machine's earlier place changes nothing.
+        if shown {
+            self.tell_core(&seats);
+        }
         Ok(Seat {
             screens: Arc::clone(self),
             key: viewer.key,
@@ -317,7 +386,11 @@ impl RemoteScreens {
             StreamKind::ScreenBulk => Router::new()
                 .route("/", get(view_asset))
                 .route("/assets/{*path}", get(view_asset))
-                .route("/ws/bulk", get(bulk_upgrade)),
+                .route("/ws/bulk", get(bulk_upgrade))
+                .route(
+                    "/page-route",
+                    axum::routing::post(page_route).delete(page_route_release),
+                ),
             _ => Router::new().route("/ws", get(view_upgrade)),
         }
         .fallback(|| async { StatusCode::NOT_FOUND })
@@ -328,6 +401,16 @@ impl RemoteScreens {
             .serve_connection(hyper_util::rt::TokioIo::new(io), service)
             .with_upgrades()
             .await;
+    }
+}
+
+/// The routes this machine makes for a guest's view live while the guest
+/// holds the seat that view was admitted to (`browser_routes::Owner::Screen`).
+impl crate::browser_routes::ScreenViews for RemoteScreens {
+    fn live(&self, guest: &PeerKey, seat: u64) -> bool {
+        lock(&self.seats)
+            .get(guest)
+            .is_some_and(|seated| seated.id == seat)
     }
 }
 
@@ -348,6 +431,142 @@ fn view_of(headers: &HeaderMap) -> Option<String> {
 
 async fn view_asset(uri: axum::http::Uri, State(route): State<ViewRoute>) -> Response {
     crate::server::ui_asset(route.state.ui_dir.as_deref(), uri.path()).await
+}
+
+/// What a guest asks before it loads one of this machine's browser displays
+/// in its view: the display by its Workspace, its id and its load.
+#[derive(serde::Deserialize)]
+struct PageRouteAsk {
+    device: String,
+    checkout: String,
+    view: String,
+    load: u64,
+}
+
+/// The longest field of a route question.
+const MAX_ROUTE_FIELD: usize = 8192;
+
+fn refusal(status: StatusCode, reason: &str) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        json!({"reason": reason}).to_string(),
+    )
+        .into_response()
+}
+
+/// `POST /page-route` on a view's bulk stream: where a browser display
+/// the guest draws in its view of this machine loads from, decided by this
+/// core as it decides it for its own window (`browser_route_source`), with
+/// a route of this machine's loopback, which the guest reaches through this
+/// machine's proxy, for a page its window cannot reach otherwise: this
+/// machine's files, and a device's (`BrowserRoutes::resolve_for_screen`).
+/// The answer says whether the page is this machine's own, whose loopback
+/// the page may reach through this machine.
+async fn page_route(headers: HeaderMap, State(route): State<ViewRoute>, body: Bytes) -> Response {
+    let Some(view) = view_of(&headers) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let routes = Arc::clone(&route.state.browser_routes);
+    let guest = route.viewer.key;
+    let owner = route
+        .screens
+        .admitted(&guest, &view, route.viewer.generation)
+        .map(|seat| crate::browser_routes::Owner::Screen { guest, seat });
+    answer_page_route(owner.is_some(), &body, move |ask| async move {
+        let owner = owner.ok_or("view_unavailable")?;
+        routes
+            .resolve_for_screen(ask.device, ask.checkout, ask.view, ask.load, owner)
+            .await
+    })
+    .await
+}
+
+/// `DELETE /page-route`: the guest closed a page of its view, whose route
+/// goes with it.
+async fn page_route_release(
+    headers: HeaderMap,
+    State(route): State<ViewRoute>,
+    body: Bytes,
+) -> Response {
+    let Some(view) = view_of(&headers) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(ask) = read_route_ask(&body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let guest = route.viewer.key;
+    // A view no longer seated has no routes left to let go.
+    if let Some(seat) = route
+        .screens
+        .admitted(&guest, &view, route.viewer.generation)
+    {
+        let owner = crate::browser_routes::Owner::Screen { guest, seat };
+        route
+            .state
+            .browser_routes
+            .release_for_screen(&ask.device, &ask.checkout, &ask.view, ask.load, owner)
+            .await;
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// A route question read and bounded.
+fn read_route_ask(body: &[u8]) -> Option<PageRouteAsk> {
+    let ask = serde_json::from_slice::<PageRouteAsk>(body).ok()?;
+    [&ask.device, &ask.checkout, &ask.view]
+        .iter()
+        .all(|field| !field.is_empty() && field.len() <= MAX_ROUTE_FIELD)
+        .then_some(ask)
+}
+
+/// `/page-route`'s whole answer once the view the request named is judged
+/// live (one of this guest's views) or not: the question read and bounded,
+/// the route asked of `resolve`, and its refusal put in the words the
+/// guest reads. A route that could not be made for another reason is
+/// logged here and answered `route_unavailable`.
+async fn answer_page_route<F, R>(view_live: bool, body: &[u8], resolve: F) -> Response
+where
+    F: FnOnce(PageRouteAsk) -> R,
+    R: std::future::Future<Output = Result<(crate::browser_routes::Resolved, bool), &'static str>>,
+{
+    if !view_live {
+        return refusal(StatusCode::GONE, "view_unavailable");
+    }
+    let Some(ask) = read_route_ask(body) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    match resolve(ask).await {
+        Ok((resolved, own)) => {
+            let mut answer = json!({
+                "url": resolved.url, "source_url": resolved.source_url,
+                "load": resolved.load, "own": own,
+            });
+            if let Some(root) = resolved.root {
+                answer["root"] = json!(root);
+            }
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                answer.to_string(),
+            )
+                .into_response()
+        }
+        Err("view_unavailable") => refusal(StatusCode::GONE, "view_unavailable"),
+        Err("remote_device_page_unavailable") => {
+            refusal(StatusCode::FORBIDDEN, "remote_device_page_unavailable")
+        }
+        Err("browser_route_limit") => refusal(StatusCode::TOO_MANY_REQUESTS, "browser_route_limit"),
+        // Every guest's builds are under way: a passing state, not a full view.
+        Err("browser_route_build_limit") => refusal(StatusCode::SERVICE_UNAVAILABLE, "route_busy"),
+        Err("core_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"),
+        Err(reason) => {
+            hide_core::diagnostic!(json!({
+                "component": "remote_screen", "kind": "page_route.refused", "reason": reason,
+            }));
+            refusal(StatusCode::CONFLICT, "route_unavailable")
+        }
+    }
 }
 
 async fn view_upgrade(
@@ -434,7 +653,17 @@ fn host_link(
     device: &str,
     key: &PeerKey,
 ) -> Result<(Link, String), &'static str> {
-    let peers = state.peers.peers().ok_or("not_connected")?;
+    host_link_on(&state.peers, device, key)
+}
+
+/// [`host_link`] on the endpoint itself, for what runs beside the daemon's
+/// state (`screen_net`).
+pub(crate) fn host_link_on(
+    host: &PeerHost,
+    device: &str,
+    key: &PeerKey,
+) -> Result<(Link, String), &'static str> {
+    let peers = host.peers().ok_or("not_connected")?;
     let host = peers
         .hosts()
         .into_iter()
@@ -619,7 +848,8 @@ pub async fn guest_socket(
         Ok((link, _)) => link,
         Err(reason) => return unavailable(reason),
     };
-    ws.on_upgrade(move |socket| join_view(socket, link, device))
+    let screens = Arc::clone(&state.remote_screens);
+    ws.on_upgrade(move |socket| join_view(socket, link, device, screens))
 }
 
 /// The close a desktop's view socket gets when the host's view could not be
@@ -631,10 +861,11 @@ fn host_gone(reason: &str) -> Message {
     }))
 }
 
-async fn join_view(mut socket: WebSocket, link: Link, device: String) {
+async fn join_view(mut socket: WebSocket, link: Link, device: String, screens: Arc<RemoteScreens>) {
     let mut view = [0_u8; 12];
     getrandom::getrandom(&mut view).expect("getrandom");
     let view = hex::encode(view);
+    let named = (device.clone(), link.key());
     let opened = async {
         let bulk = open_view_socket(&link, StreamKind::ScreenBulk, "/ws/bulk", &view).await?;
         let screen = open_view_socket(&link, StreamKind::Screen, "/ws", &view).await?;
@@ -651,6 +882,12 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String) {
             let _ = socket.send(host_gone(reason)).await;
             return;
         }
+    };
+    lock(&screens.open_views).insert(named.clone(), view.clone());
+    let _named = ViewNamed {
+        screens: Arc::clone(&screens),
+        named,
+        view: view.clone(),
     };
     let (mut to_host, mut from_host) = screen.split();
     let (_bulk_sink, mut from_bulk) = bulk.split();
@@ -693,6 +930,171 @@ async fn join_view(mut socket: WebSocket, link: Link, device: String) {
     }
 }
 
+/// The guest's record of a view it holds open, taken out as the view ends
+/// unless a later view of the same host took its place.
+struct ViewNamed {
+    screens: Arc<RemoteScreens>,
+    named: (String, PeerKey),
+    view: String,
+}
+
+impl Drop for ViewNamed {
+    fn drop(&mut self) {
+        let mut views = lock(&self.screens.open_views);
+        if views.get(&self.named) == Some(&self.view) {
+            views.remove(&self.named);
+        }
+    }
+}
+
+/// One value of a query `a=1&b=2`.
+fn query_value<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+}
+
+/// The answer the guest's desktop reads: JSON with the status the host gave.
+fn json_answer(status: StatusCode, body: Bytes) -> Response {
+    (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// `POST /peer-screen/<device>/page-route?key=<host key>`: the desktop
+/// asks, before each load of a browser display it draws in that machine's
+/// screen, where it loads from; the host's core answers through the view
+/// open now, and nothing loads without its answer. `DELETE` tells the host
+/// the page closed, so the route it made for the view's page goes; with no
+/// view open there is none to let go.
+pub async fn guest_page_route(
+    method: axum::http::Method,
+    State(state): State<AppState>,
+    Path(device): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !crate::server::bearer_matches(&headers, &state.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(host) =
+        query_value(query.as_deref(), "key").and_then(|key| PeerKey::from_hex(key).ok())
+    else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if body.len() > 4 * MAX_ROUTE_FIELD {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let link = match host_link(&state, &device, &host) {
+        Ok((link, _)) => link,
+        Err(reason) => return unavailable(reason),
+    };
+    let release = method == axum::http::Method::DELETE;
+    let screens = Arc::clone(&state.remote_screens);
+    let Some(view) = lock(&screens.open_views).get(&(device, host)).cloned() else {
+        return if release {
+            StatusCode::NO_CONTENT.into_response()
+        } else {
+            unavailable("not_shown")
+        };
+    };
+    let Some(_place) = screens.asset_place(host).await else {
+        return unavailable("not_connected");
+    };
+    let io = match open_stream(&link, StreamKind::ScreenBulk).await {
+        Ok(io) => io,
+        Err(reason) => return unavailable(reason),
+    };
+    match ask(io, method, "/page-route", &view, body).await {
+        Ok((status, answer)) => json_answer(status, answer),
+        Err(()) => unavailable("not_connected"),
+    }
+}
+
+/// `POST /peer-screen/<device>/net?key=<host key>&owner=<pid>`: the listener
+/// the desktop process `owner` sets as the proxy of that machine's browser
+/// pages (`screen_net`), with where requests through it stand; `DELETE`
+/// lets it go.
+pub async fn guest_net(
+    method: axum::http::Method,
+    State(state): State<AppState>,
+    Path(device): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if !crate::server::bearer_matches(&headers, &state.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let key = query_value(query.as_deref(), "key").and_then(|key| PeerKey::from_hex(key).ok());
+    let owner = query_value(query.as_deref(), "owner").and_then(|owner| owner.parse::<i32>().ok());
+    let (Some(key), Some(owner)) = (key, owner.filter(|owner| *owner > 0)) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if method == axum::http::Method::DELETE {
+        state.screen_net.release(&device, key, owner);
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    match state.screen_net.ensure(&device, key, owner).await {
+        Ok(ensured) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            json!(ensured).to_string(),
+        )
+            .into_response(),
+        Err("browser_owner_unavailable") => {
+            refusal(StatusCode::BAD_REQUEST, "browser_owner_unavailable")
+        }
+        Err(reason) => unavailable(reason),
+    }
+}
+
+/// One request of JSON over a host's bulk stream, naming the view it asks
+/// for.
+async fn ask<IO>(
+    io: IO,
+    method: axum::http::Method,
+    path: &str,
+    view: &str,
+    body: Bytes,
+) -> Result<(StatusCode, Bytes), ()>
+where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use http_body_util::{BodyExt, Full, Limited};
+    let (mut sender, connection) =
+        hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(io))
+            .await
+            .map_err(drop)?;
+    let driver = crate::owned_task::AbortOnDrop(
+        tokio::spawn(async move {
+            let _ = connection.await;
+        })
+        .abort_handle(),
+    );
+    let request = hyper::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, "hide")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(VIEW_HEADER, view)
+        .body(Full::new(body))
+        .map_err(drop)?;
+    let response = tokio::time::timeout(OPEN_WITHIN, sender.send_request(request))
+        .await
+        .map_err(drop)?
+        .map_err(drop)?;
+    let status = response.status();
+    let answer = tokio::time::timeout(
+        OPEN_WITHIN,
+        Limited::new(response.into_body(), 4 * MAX_ROUTE_FIELD).collect(),
+    )
+    .await
+    .map_err(drop)?
+    .map_err(drop)?
+    .to_bytes();
+    drop(driver);
+    Ok((status, answer))
+}
+
 /// A host frame as the desktop's socket carries it; `None` at the host's
 /// close.
 fn to_desktop(frame: tungstenite::Message) -> Option<Message> {
@@ -730,6 +1132,132 @@ async fn open_view_socket(
 mod tests {
     use super::*;
 
+    /// The status and body of `/page-route`'s answer when the registry
+    /// answers `outcome`.
+    async fn answered(
+        outcome: Result<(crate::browser_routes::Resolved, bool), &'static str>,
+    ) -> (StatusCode, serde_json::Value) {
+        let body =
+            json!({"device": "host", "checkout": "/web", "view": "d1", "load": 7}).to_string();
+        let answer = answer_page_route(true, body.as_bytes(), move |ask| async move {
+            assert_eq!(
+                (ask.device.as_str(), ask.view.as_str(), ask.load),
+                ("host", "d1", 7)
+            );
+            outcome
+        })
+        .await;
+        let status = answer.status();
+        let bytes = http_body_util::BodyExt::collect(answer.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    // A route the registry made is answered with its folder for a file page
+    // and whether the page is this machine's own; each refusal in the words
+    // the guest reads, a route that could not be made for any other reason as
+    // `route_unavailable`, its cause kept in this machine's log.
+    #[tokio::test]
+    async fn a_screen_s_page_route_answers_the_registry_s_route_or_why_not() {
+        let file = crate::browser_routes::Resolved {
+            url: "http://127.0.0.1:5000/secret/report.html".to_owned(),
+            source_url: "file:///srv/host/report.html".to_owned(),
+            load: 7,
+            root: Some("/srv/host".to_owned()),
+        };
+        let (status, body) = answered(Ok((file, true))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!({"url": "http://127.0.0.1:5000/secret/report.html",
+                "source_url": "file:///srv/host/report.html", "load": 7, "own": true,
+                "root": "/srv/host"})
+        );
+        let web = crate::browser_routes::Resolved {
+            url: "https://example.com/".to_owned(),
+            source_url: "https://example.com/".to_owned(),
+            load: 7,
+            root: None,
+        };
+        let (status, body) = answered(Ok((web, false))).await;
+        assert_eq!(
+            (status, body["own"].as_bool(), body.get("root")),
+            (StatusCode::OK, Some(false), None)
+        );
+        for (outcome, status, reason) in [
+            ("view_unavailable", StatusCode::GONE, "view_unavailable"),
+            (
+                "remote_device_page_unavailable",
+                StatusCode::FORBIDDEN,
+                "remote_device_page_unavailable",
+            ),
+            (
+                "browser_route_limit",
+                StatusCode::TOO_MANY_REQUESTS,
+                "browser_route_limit",
+            ),
+            (
+                "browser_route_build_limit",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "route_busy",
+            ),
+            (
+                "core_unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "core_unavailable",
+            ),
+            (
+                "outside_checkout",
+                StatusCode::CONFLICT,
+                "route_unavailable",
+            ),
+            (
+                "host_unavailable",
+                StatusCode::CONFLICT,
+                "route_unavailable",
+            ),
+        ] {
+            let (answer, body) = answered(Err(outcome)).await;
+            assert_eq!(
+                (answer, body["reason"].as_str()),
+                (status, Some(reason)),
+                "{outcome}"
+            );
+        }
+    }
+
+    // A view that is not this guest's live one is answered before any route
+    // is asked for, and a question out of shape is refused.
+    #[tokio::test]
+    async fn a_page_route_answers_only_a_live_view_of_its_guest() {
+        type Never =
+            std::future::Ready<Result<(crate::browser_routes::Resolved, bool), &'static str>>;
+        let never = |_: PageRouteAsk| -> Never { panic!("no route is asked for") };
+        assert_eq!(
+            answer_page_route(false, b"{}", never).await.status(),
+            StatusCode::GONE
+        );
+        assert_eq!(
+            answer_page_route(true, b"not json", never).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            answer_page_route(
+                true,
+                br#"{"device":"","checkout":"/w","view":"d1","load":1}"#,
+                never
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
     fn viewer(byte: u8) -> Viewer {
         Viewer {
             key: PeerKey::from_bytes([byte; 32]),
@@ -761,6 +1289,28 @@ mod tests {
         let again = screens.seat(viewer(2)).unwrap();
         drop((second, others, again));
         assert_eq!(screens.seated(), 0);
+    }
+
+    /// The machines the core is told show this one (`remote_views`) are the
+    /// guests seated now: a guest's view that takes its own earlier place
+    /// keeps it showing, the earlier view's end does not take it away, and
+    /// its last view's end does.
+    #[tokio::test]
+    async fn the_machines_showing_this_one_are_the_guests_seated_now() {
+        let screens = RemoteScreens::new();
+        let showing = || RemoteScreens::showing(&lock(&screens.seats));
+        let key = |byte: u8| PeerKey::from_bytes([byte; 32]).to_hex();
+        assert!(showing().is_empty());
+        let first = screens.seat(viewer(2)).unwrap();
+        let other = screens.seat(viewer(1)).unwrap();
+        assert_eq!(showing(), vec![key(1), key(2)], "by key, sorted");
+        let second = screens.seat(viewer(2)).unwrap();
+        drop(first);
+        assert_eq!(showing(), vec![key(1), key(2)], "the replaced view's end");
+        drop(second);
+        assert_eq!(showing(), vec![key(1)], "its last view's end");
+        drop(other);
+        assert!(showing().is_empty());
     }
 
     fn asset(host: u8, build: &str, path: &str) -> AssetKey {

@@ -63,6 +63,8 @@ pub fn embedded_file(path: &str) -> Option<(&'static str, &'static [u8])> {
 pub struct AppState {
     pub core: Arc<CoreHandle>,
     pub boundary: Arc<Boundary>,
+    /// The SSH routes of the hosts this machine keeps.
+    pub ssh_routes: Option<Arc<crate::peer_ssh::SshCarriers>>,
     /// Follows the core's checkout roots into `boundary`; a refused event
     /// catches it up before it is answered.
     pub roots: Arc<crate::RootFollower>,
@@ -92,6 +94,12 @@ pub struct AppState {
     /// Authenticated shell windows, distinct from CLI and non-rendering clients.
     pub renderers: Arc<AtomicUsize>,
     pub desktop_renderers: Arc<AtomicUsize>,
+    /// What draws this machine's browser displays: its desktop windows and
+    /// every other machine's view whose desktop app draws them there
+    /// (`draws_pages`). An agent's `hide browser open` needs one; the
+    /// gateway, the page commands and the route reaper still need a desktop
+    /// window, since a view gives no page control.
+    pub page_renderers: Arc<AtomicUsize>,
     /// Numbers connections so a stage can be released with its connection.
     pub connections: Arc<AtomicU64>,
     pub last_client_gone: Arc<Mutex<Instant>>,
@@ -137,7 +145,11 @@ pub struct AppState {
     /// Which windows hold the keyboard and draw the Workspace screen: the
     /// core counts a View in front of the operator as seen only while one
     /// does (PRD unseen-agent-views D-07, B6, B8).
-    pub window_focus_demand: Arc<crate::demand::ObservationDemand>,
+    pub window_focus_demand: Arc<crate::demand::FocusDemand>,
+    /// Which machine's screen each window shows: the core counts a look
+    /// chosen on this machine only while one shows its own
+    /// (`docs/status-model.md`, Hide owns the read axis).
+    pub window_screen_demand: Arc<crate::demand::ScreenDemand>,
     /// Which connections show which backlog item's origin: the core keeps
     /// an origin until the last of them closes it or leaves.
     pub origin_holds: Arc<crate::demand::OriginHolds>,
@@ -164,6 +176,9 @@ pub struct AppState {
     /// Other machines' views of this core, and this machine's views of
     /// theirs (`remote_screen`).
     pub remote_screens: Arc<crate::remote_screen::RemoteScreens>,
+    /// The way a paired machine's browser pages drawn here leave through
+    /// it, and its half for this machine's pages drawn there (`screen_net`).
+    pub screen_net: Arc<crate::screen_net::ScreenNet>,
     /// Windows of this machine open now (`OwnScreen`).
     pub own_screens: Arc<Mutex<usize>>,
     /// Which screen each pane's terminal size follows (`pane_sizes`).
@@ -194,6 +209,10 @@ pub(crate) struct Handshake {
     pub(crate) have_terminal_sequence: Option<u64>,
     /// The epoch of the hub that gave the cursor.
     pub(crate) have_terminal_epoch: Option<String>,
+    /// Another machine's view of this one whose desktop app draws this
+    /// machine's browser displays in it (`page_renderers`); a window of this
+    /// machine says nothing, and an older guest's view never says it.
+    pub(crate) draws_pages: Option<bool>,
 }
 
 impl Handshake {
@@ -287,6 +306,15 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/peer-screen/{device}/ws",
             get(crate::remote_screen::guest_socket),
+        )
+        .route(
+            "/peer-screen/{device}/net",
+            post(crate::remote_screen::guest_net).delete(crate::remote_screen::guest_net),
+        )
+        .route(
+            "/peer-screen/{device}/page-route",
+            post(crate::remote_screen::guest_page_route)
+                .delete(crate::remote_screen::guest_page_route),
         )
         .route(
             "/peer-screen/{device}/",
@@ -384,6 +412,13 @@ async fn hide_ai_wake(
     }
     if !matches!(request.cause.as_str(), "app_open" | "resume" | "unlock") {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    // The app opening is when a sign-in may ask: an SSH route parked for
+    // one is tried again, as a device's sign-in is.
+    if request.cause == "app_open"
+        && let Some(routes) = &state.ssh_routes
+    {
+        routes.app_opened();
     }
     let event = json!({
         "schema_version": hide_core::SCHEMA_VERSION,
@@ -561,6 +596,12 @@ async fn health(State(state): State<AppState>) -> impl IntoResponse {
         "program": state.program.as_deref(),
         "schema_version": SCHEMA_VERSION,
         "clients": state.clients.load(Ordering::SeqCst),
+        // The screens attached now, whose first and last turn the
+        // screen-only reads on and off (`renderers_drawn`).
+        "renderers": state.renderers.load(Ordering::SeqCst),
+        // What draws this machine's browser displays now: its desktop
+        // windows and the views of it whose app draws pages (`draws_pages`).
+        "page_renderers": state.page_renderers.load(Ordering::SeqCst),
         "open_handlers_in_flight": state.opener.in_flight(),
         "idle_remaining_secs": idle_remaining_secs(&state),
         "instance": state.seat.instance(),
@@ -1044,6 +1085,8 @@ async fn screen_loop(
     if desktop {
         state.desktop_renderers.fetch_add(1, Ordering::SeqCst);
     }
+    let _draws_pages = (desktop || (remote && handshake.draws_pages == Some(true)))
+        .then(|| PageRenderer::arrive(&state.page_renderers));
     // A window of this machine draws linked nodes' panes from this hub, so
     // they send their output up while one is open (`Router::mirror`).
     let _own_screen = (renderer && relay.is_none()).then(|| OwnScreen::arrive(&state));
@@ -1078,6 +1121,12 @@ async fn screen_loop(
     // each one at a time, off the socket loop.
     let file_search = OneAtATime::<Option<Value>>::default();
     let screen_asks = OneAtATime::<ScreenAsks>::default();
+    // One outstanding thread input per connection. A one-shot keeps every
+    // completion apart from display snapshots and ends with this socket.
+    let mut thread_input: Option<(
+        String,
+        tokio::sync::oneshot::Receiver<Result<hide_core::ThreadInputState, &'static str>>,
+    )> = None;
     let mut device_reads: std::collections::VecDeque<DeviceRead> =
         std::collections::VecDeque::new();
     let daemon = json!({"type": "daemon", "payload": state.daemon_info.as_ref()});
@@ -1099,6 +1148,10 @@ async fn screen_loop(
     // A linked node's screen and another machine's view are both a screen
     // another machine shows of this one (D-53, D-70).
     let own_screen = relay.is_none() && !remote;
+    // Where this screen's choices of the operator's look are made: a view's
+    // count only while its machine shows it (`remote_screen`, the core's
+    // `remote_views`), and a tool's are no choice.
+    let look_screen = client.look_screen(seat.as_ref().map(|seat| seat.viewer.key.to_hex()));
     if renderer {
         let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
         if socket
@@ -1164,6 +1217,28 @@ async fn screen_loop(
     let mut ended_with_role = false;
     loop {
         tokio::select! {
+            answer = async {
+                match thread_input.as_mut() {
+                    Some((_, answer)) => answer.await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let (request_id, _) = thread_input.take().expect("a waiting thread input");
+                let Ok(answer) = answer else {
+                    // Losing a completion must close the connection: the
+                    // caller then keeps its words as delivery-uncertain.
+                    log_snapshot_failure("thread_input_completion", "completion dropped");
+                    break;
+                };
+                let (outcome, reason) = match answer {
+                    Ok(outcome) => (outcome, None),
+                    Err(reason) => (hide_core::ThreadInputState::Refused, Some(reason)),
+                };
+                let frame = json!({"type":"thread_input_result", "payload":{
+                    "request_id":request_id, "state":outcome, "reason":reason
+                }});
+                if socket.send(Message::Text(frame.to_string().into())).await.is_err() { break; }
+            }
             () = async { let _ = role_ended.wait_for(|ended| *ended).await; } => {
                 ended_with_role = true;
                 break;
@@ -1353,7 +1428,7 @@ async fn screen_loop(
                         {
                             terminals.keyed(&pane);
                         }
-                        match handle_client_text(&state, &text, connection, client, own_screen) {
+                        match handle_client_text(&state, &text, connection, client, own_screen, &look_screen) {
                             // A view's file bytes go on its bulk stream, from
                             // their own task (D-67).
                             Ok(ClientAction::FileBytes(event)) if remote => {
@@ -1463,6 +1538,27 @@ async fn screen_loop(
                                 }
                                 spawn_node_ask(&state, event, device_frames_tx.clone(), slot.flatten());
                             }
+                            Ok(ClientAction::ThreadInput(event)) => {
+                                let request_id = payload_str(&event, "request_id");
+                                let replies = if thread_input.is_some() {
+                                    vec![Message::Text(attachment_refused(&request_id, "in_flight").to_string().into())]
+                                } else {
+                                    let (reply, answer) = tokio::sync::oneshot::channel();
+                                    let reply = std::sync::Mutex::new(Some(reply));
+                                    let replies = handle_thread_input(&state, &event, move |outcome| {
+                                        if let Some(reply) = reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                                            let _ = reply.send(outcome);
+                                        }
+                                    });
+                                    if replies.is_empty() { thread_input = Some((request_id, answer)); }
+                                    replies
+                                };
+                                let mut failed = false;
+                                for frame in replies {
+                                    if socket.send(frame).await.is_err() { failed = true; break; }
+                                }
+                                if failed { break; }
+                            }
                             Ok(ClientAction::ScreenAsk(event)) => {
                                 screen_asks.ask(&state, device_frames_tx.clone(), |asks| asks.add(event), screen_ask);
                             }
@@ -1470,7 +1566,7 @@ async fn screen_loop(
                                 file_search.ask(&state, device_frames_tx.clone(), |waiting| { *waiting = Some(event); Ok(()) }, file_index_all);
                             }
                             Ok(ClientAction::Automation(event)) => {
-                                crate::automation_screen::spawn(&state.core, event, device_frames_tx.clone());
+                                crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
@@ -1555,11 +1651,11 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
         }
         "machine_unknown" => {
-            "Use the device id from hide workspace info or hide agent list with --machine, then retry"
+            "Use the device id from hide checkout show or hide agent list with --machine, then retry"
         }
         // `hide agent ask-human` (PRD ask-human B2, B3).
         "human_kind_unknown" => {
-            "hide agent ask-human takes auth (a sign-in, a re-authentication, an unlock) or permission (an app connection, an OS permission); for a decision or anything else, send your parent a letter with hide request send"
+            "hide agent ask-human takes auth (a sign-in, a re-authentication, an unlock) or permission (an app connection, an OS permission); for a decision or anything else, send your parent a letter with hide letter send"
         }
         "human_place_required" => {
             "Name where the person acts: the page's address (github.com/login), the app (1Password) or the setting (System Settings > Privacy & Security > Camera)"
@@ -1675,6 +1771,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
         }
         "invalid_brief" => "The brief must be text of at most 16 KiB that is not blank",
+        "mission_brief_too_long" => {
+            "On a node with a reviewer or a verifier Hide ends the brief with what starts the checkers and the worker's self-check, and the whole must fit 16 KiB: shorten the brief by the bytes the refusal names, or move its detail into a file the brief names"
+        }
         "invalid_agent_name" => INVALID_AGENT_NAME.as_str(),
         "brief_not_submitted" => {
             "The agent started but did not take its brief within 30 seconds, and nothing was typed; error.spawn.cause says why: question (its screen asks a question; answer it in its pane), not_ready, unread, or agent_ended. Then run the same command again with the same intent, which submits the brief, starting the agent once more only if it ended"
@@ -1726,6 +1825,15 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "beside_other_machine" => {
             "--beside opens an agent only on your own machine; leave out --machine, or run the command again without --beside to open it in a new tab"
+        }
+        "beside_too_narrow" => {
+            "Your pane is too narrow to split: the agent's input box would not be readable beside you, so nothing was opened; run the command again without --beside to open the agent in a new tab"
+        }
+        "beside_unmeasured" => {
+            "The panes of your tab are not drawn yet, so nothing was opened; run the command again without --beside to open the agent in a new tab"
+        }
+        "beside_tab_busy" => {
+            "Your tab is still busy with the splits and moves ahead of this one, so nothing was opened; run the command again without --beside to open the agent in a new tab"
         }
         "beside_needs_agent_pane" => {
             "--beside opens the agent beside the pane that calls it; run the command from an agent pane Hide knows, or without --beside to open it in a new tab"
@@ -1923,13 +2031,13 @@ enum ScopedRequest {
     },
     /// `hide device`: the core's own device registrations.
     Device(hide_core::device_command::DeviceCommand),
-    /// `hide pane`, `hide agent read` and `hide workspace purpose`: run
+    /// `hide pane`, `hide agent read` and `hide checkout purpose`: run
     /// through the core's engine, which needs no shell.
     Pane(hide_core::pane_command::PaneCommand),
     /// `hide <path>`: a folder of the caller's machine opened as a project
     /// (`project_open`).
     ProjectOpen(String),
-    /// `hide workspace remove`: the delete dialog's removal of a worktree,
+    /// `hide checkout remove`: the delete dialog's removal of a worktree,
     /// run by the core, which needs no shell.
     WorktreeRemove(hide_core::worktree_command::WorktreeRemove),
     /// `hide access list`: an external tool reads the tools connected and
@@ -2259,8 +2367,7 @@ async fn scoped_client_loop(
                             .map(|_| state.browser_control.acquire_relay());
                         let core = Arc::clone(&state.core);
                         let registry = Arc::clone(&state.pane_capabilities);
-                        let renderers = Arc::clone(&state.renderers);
-                        let desktop_renderers = Arc::clone(&state.desktop_renderers);
+                        let screens = Screens::of(&state);
                         let browser_control = Arc::clone(&state.browser_control);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
@@ -2281,12 +2388,11 @@ async fn scoped_client_loop(
                             // Desk's file open waits in the core for a window
                             // showing Desk, so it needs none now.
                             let desk = cap.pane_id == hide_core::workspace_control::DESK_CALLER;
-                            if command.needs_renderer() && !desk && renderers.load(Ordering::SeqCst) == 0 {
-                                return Err((
-                                    "renderer_unavailable".to_owned(),
-                                    "Open Hide's web or desktop shell and retry",
-                                ));
+                            let seen = screens.now();
+                            if command.needs_renderer() && !desk && !seen.screen() {
+                                return Err(("renderer_unavailable".to_owned(), NO_SCREEN));
                             }
+                            let desktop_renderers = &screens.desktop_renderers;
                             let result = match command {
                                 ScopedRequest::BrowserConnect(display_id) => {
                                     if desktop_renderers.load(Ordering::SeqCst) == 0 {
@@ -2299,7 +2405,7 @@ async fn scoped_client_loop(
                                         let (reason, next_action) = cap.changed_refusal();
                                         return Err((reason.to_owned(), next_action));
                                     }
-                                    browser_control.connect(&result, display_id.as_deref(), caller_node.as_deref())
+                                    browser_control.connect(&result, display_id.as_deref(), caller_node.as_deref(), cap.drives_file_pages())
                                         .map_err(|(reason, next_action)| (reason.to_owned(), next_action))?
                                 }
                                 ScopedRequest::BrowserRelay(display_id) => {
@@ -2313,7 +2419,7 @@ async fn scoped_client_loop(
                                         let (reason, next_action) = cap.changed_refusal();
                                         return Err((reason.to_owned(), next_action));
                                     }
-                                    let relay = browser_control.relay(&result, &display_id, caller_node.as_deref())
+                                    let relay = browser_control.relay(&result, &display_id, caller_node.as_deref(), cap.drives_file_pages())
                                         .map_err(|(reason, next_action)| (reason.to_owned(), next_action))?;
                                     *command_relay.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(relay);
                                     relay_facts(result.views.as_deref().unwrap_or(&[]), &display_id)
@@ -2461,7 +2567,7 @@ async fn scoped_client_loop(
                                     &core,
                                                                         &roots,
                                     &window_calls,
-                                    renderers.load(Ordering::SeqCst),
+                                    screens.renderers.load(Ordering::SeqCst),
                                     &cap.context.device_id,
                                     &path,
                                     &command_request_id,
@@ -2505,17 +2611,7 @@ async fn scoped_client_loop(
                                         let (reason, next_action) = cap.changed_refusal();
                                         return Err((reason.to_owned(), next_action));
                                     }
-                                    if desktop_renderers.load(Ordering::SeqCst) == 0 {
-                                        result.capabilities.retain(|capability| !capability.starts_with("browser."));
-                                        if let Some(views) = &mut result.views {
-                                            for view in views {
-                                                if let Some(page) = &mut view.page {
-                                                    page.state = if page.state == "pending" { "unsupported" } else { "disconnected" };
-                                                    page.failure = None;
-                                                }
-                                            }
-                                        }
-                                    }
+                                    seen.scope(&mut result);
                                     serde_json::to_value(result).map_err(|_| {
                                         ("result_encoding_failed".to_owned(), "Reconnect Hide and retry")
                                     })?
@@ -2550,8 +2646,8 @@ async fn scoped_client_loop(
                                         }
                                         None => action,
                                     };
-                                    if matches!(action, hide_core::workspace_control::Action::OpenBrowser { .. }) && desktop_renderers.load(Ordering::SeqCst) == 0 {
-                                        return Err(("browser_unsupported".to_owned(), "Open the Hide desktop app and retry"));
+                                    if matches!(action, hide_core::workspace_control::Action::OpenBrowser { .. }) && !seen.pages() {
+                                        return Err(("browser_unsupported".to_owned(), NO_PAGE_RENDERER));
                                     }
                                     let preparation = core
                                         .workspace_prepare_action(
@@ -2800,6 +2896,7 @@ pub(crate) fn token_matches(offered: &str, expected: &str) -> bool {
 /// frames for this client alone: a directory listing, a path refusal, or the
 /// binary frames of a `file_bytes` read.
 enum ClientAction {
+    ThreadInput(Value),
     FileBytes(Value),
     /// Something the operator does about pairing (`pairing_*`), which the
     /// daemon's pairing answers for this client alone.
@@ -2867,6 +2964,7 @@ fn handle_client_text(
     connection: u64,
     client: Client,
     own_screen: bool,
+    look_screen: &Option<hide_core::LookScreen>,
 ) -> Result<ClientAction, String> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| format!("client json: {error}"))?;
@@ -2943,8 +3041,8 @@ fn handle_client_text(
                 state, &event,
             )));
         }
-        Some("thread_input") => {
-            return Ok(ClientAction::Replies(handle_thread_input(state, &event)));
+        Some("thread_input" | "session_thread_switch" | "session_thread_interrupt") => {
+            return Ok(ClientAction::ThreadInput(event));
         }
         Some("desk_send") => {
             return Ok(ClientAction::Replies(handle_desk_send(state, &event)));
@@ -2979,7 +3077,12 @@ fn handle_client_text(
         // that screen (`pane_sizes`).
         Some("terminal_resize") => {
             let (pane, size) = terminal_grid(&event)?;
-            if state.pane_sizes.resized(connection, &pane, size).is_none() {
+            let floor = event.pointer("/payload/floor").cloned();
+            if state
+                .pane_sizes
+                .resized_measured(connection, &pane, size, floor)
+                .is_none()
+            {
                 return Ok(ClientAction::Replies(Vec::new()));
             }
         }
@@ -3040,21 +3143,67 @@ fn handle_client_text(
             });
             return Ok(ClientAction::Replies(Vec::new()));
         }
-        // A window that has the keyboard and draws the Workspace screen; the
-        // core hears whether any window does, and a window that leaves
-        // without saying so lets go of its focus with its connection.
+        // A window that has the keyboard, and the screen it draws: the
+        // Workspace or Desk's desk (a window that names none draws the
+        // Workspace); the core hears the screen of the window that took the
+        // keyboard last, and a window that leaves without saying so lets go
+        // of its focus with its connection.
         Some("window_focus") => {
-            let Some(focused) = event
-                .get("payload")
+            let payload = event.get("payload");
+            let Some(focused) = payload
                 .and_then(|payload| payload.get("focused"))
                 .and_then(Value::as_bool)
             else {
                 return Err("window_focus.focused must be a boolean".to_owned());
             };
-            Demand::WindowFocus
-                .of(state)
-                .set(connection, focused, |aggregate| {
-                    dispatch_observation(&state.core, Demand::WindowFocus, connection, aggregate)
+            let screen = match payload.and_then(|payload| payload.get("screen")) {
+                None => crate::demand::FocusScreen::Workspace,
+                Some(screen) => screen
+                    .as_str()
+                    .and_then(crate::demand::FocusScreen::parse)
+                    .ok_or_else(|| "window_focus.screen must be workspace or desk".to_owned())?,
+            };
+            state
+                .window_focus_demand
+                .set(connection, focused.then_some(screen), |now| {
+                    dispatch_window_focus(&state.core, connection, now)
+                });
+            return Ok(ClientAction::Replies(Vec::new()));
+        }
+        // Which machine's screen a window shows, its own or another
+        // computer's, whether or not it holds the keyboard; the core hears
+        // another computer's only while no window shows this machine's own,
+        // and a window that leaves without saying so lets go with its
+        // connection.
+        Some("window_screen") => {
+            let payload = event.get("payload");
+            let screen = payload
+                .and_then(|payload| payload.get("screen"))
+                .and_then(Value::as_str)
+                .and_then(crate::demand::WindowScreen::parse)
+                .ok_or_else(|| "window_screen.screen must be own or computer".to_owned())?;
+            // The pane of this machine's work the window's paired screen shows (D-55), by the core's pane id.
+            let shown_there = match payload.and_then(|payload| payload.get("shown_there")) {
+                None | Some(Value::Null) => None,
+                Some(Value::String(pane))
+                    if !pane.is_empty() && pane.len() <= MAX_SHOWN_PANE_BYTES =>
+                {
+                    Some(pane.clone())
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "window_screen.shown_there must be a pane id of at most {MAX_SHOWN_PANE_BYTES} bytes"
+                    ));
+                }
+            };
+            let report = crate::demand::ScreenReport {
+                screen,
+                shown_there,
+            };
+            state
+                .window_screen_demand
+                .set(connection, Some(report), |now| {
+                    dispatch_window_screen(&state.core, connection, now)
                 });
             return Ok(ClientAction::Replies(Vec::new()));
         }
@@ -3145,7 +3294,7 @@ fn handle_client_text(
         let bytes = serde_json::to_vec(&event).map_err(|error| format!("event encode: {error}"))?;
         return state
             .core
-            .dispatch(bytes)
+            .dispatch_from(bytes, look_screen.clone())
             .map(|()| ClientAction::Replies(Vec::new()));
     }
     if let Some(reply) = admit_event(&state.boundary, &mut event, || roots_current(&state.roots)) {
@@ -3156,7 +3305,7 @@ fn handle_client_text(
     let bytes = serde_json::to_vec(&event).map_err(|error| format!("event encode: {error}"))?;
     state
         .core
-        .dispatch(bytes)
+        .dispatch_from(bytes, look_screen.clone())
         .map(|()| ClientAction::Replies(Vec::new()))
 }
 
@@ -3649,9 +3798,6 @@ pub(crate) enum Demand {
     Start,
     /// The Overview's request view: the running checks' re-read.
     RequestView,
-    /// A window with the keyboard on the Workspace screen: what is in
-    /// front of it is seen.
-    WindowFocus,
 }
 
 impl Demand {
@@ -3660,7 +3806,6 @@ impl Demand {
             Self::Settings => "observing",
             Self::Start => "start_observing",
             Self::RequestView => "request_view",
-            Self::WindowFocus => "window_focus",
         }
     }
 
@@ -3669,7 +3814,6 @@ impl Demand {
             Self::Settings => &state.demand,
             Self::Start => &state.start_demand,
             Self::RequestView => &state.request_view_demand,
-            Self::WindowFocus => &state.window_focus_demand,
         }
     }
 }
@@ -3727,11 +3871,6 @@ pub(crate) fn dispatch_observation(
             "kind": "request_view",
             "payload": {"observing": observing},
         }),
-        Demand::WindowFocus => json!({
-            "schema_version": SCHEMA_VERSION,
-            "kind": "window_focus",
-            "payload": {"focused": observing},
-        }),
         Demand::Settings | Demand::Start => json!({
             "schema_version": SCHEMA_VERSION,
             "kind": "ai_settings",
@@ -3742,6 +3881,66 @@ pub(crate) fn dispatch_observation(
         hide_core::diagnostic!(json!({
             "component": "hided",
             "kind": "settings.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// Tells the core which screen the window holding the keyboard draws, or
+/// that none does (`window_focus`). Runs under the focus demand's lock, so it
+/// only logs and hands the event to the core's channel.
+fn dispatch_window_focus(
+    core: &CoreHandle,
+    connection: u64,
+    screen: Option<crate::demand::FocusScreen>,
+) {
+    let screen = screen.map(crate::demand::FocusScreen::as_str);
+    hide_core::diagnostic!(json!({
+        "component": "hided",
+        "kind": "window_focus.observation",
+        "connection": connection,
+        "screen": screen,
+    }));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "window_focus",
+        "payload": {"focused": screen.is_some(), "screen": screen.unwrap_or("workspace")},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "window_focus.observation_failed",
+            "connection": connection,
+            "message": error,
+        }));
+    }
+}
+
+/// The longest pane id a window's report names as shown on a paired screen.
+const MAX_SHOWN_PANE_BYTES: usize = 512;
+
+/// Tells the core which machine's screen this machine's windows show
+/// (`window_screen`), and which of this machine's panes their paired screens
+/// show. Runs under the screen demand's lock, so it only logs and hands the
+/// event to the core's channel.
+fn dispatch_window_screen(core: &CoreHandle, connection: u64, now: &crate::demand::ScreenSum) {
+    hide_core::diagnostic!(json!({
+        "component": "hided",
+        "kind": "window_screen.observation",
+        "connection": connection,
+        "screen": now.screen.as_str(),
+        "shown_there": now.shown_there.len(),
+    }));
+    let event = json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "window_screen",
+        "payload": {"screen": now.screen.as_str(), "shown_there": now.shown_there},
+    });
+    if let Err(error) = core.dispatch(event.to_string().into_bytes()) {
+        hide_core::diagnostic!(json!({
+            "component": "hided",
+            "kind": "window_screen.observation_failed",
             "connection": connection,
             "message": error,
         }));
@@ -3974,8 +4173,12 @@ fn attachment_refused(request_id: &str, reason: &str) -> Value {
 /// files it staged are committed here, where they were staged, and the core
 /// is told their paths with the words, which it types into the thread's
 /// pane. A refusal before the core is answered as an attachment's is, by
-/// the input's request id; the core's own answer is in the thread section.
-fn handle_thread_input(state: &AppState, event: &Value) -> Vec<Message> {
+/// the input's request id; the core completes directly to this connection.
+fn handle_thread_input(
+    state: &AppState,
+    event: &Value,
+    reply: impl Fn(Result<hide_core::ThreadInputState, &'static str>) + Send + Sync + 'static,
+) -> Vec<Message> {
     let request_id = payload_str(event, "request_id");
     let refuse = |reason: &str| {
         vec![Message::Text(
@@ -3984,6 +4187,19 @@ fn handle_thread_input(state: &AppState, event: &Value) -> Vec<Message> {
     };
     if !attachments::valid_request_id(&request_id) {
         return refuse("invalid_request_id");
+    }
+    if let Some(kind @ ("session_thread_switch" | "session_thread_interrupt")) =
+        event.get("kind").and_then(Value::as_str)
+    {
+        if let Err(error) =
+            state
+                .core
+                .send_thread_input(kind.to_owned(), event["payload"].clone(), reply)
+        {
+            log_snapshot_failure(kind, &error);
+            return refuse("forward_failed");
+        }
+        return Vec::new();
     }
     let (Some(generation), Some(text)) = (
         event.pointer("/payload/generation").and_then(Value::as_u64),
@@ -4002,28 +4218,35 @@ fn handle_thread_input(state: &AppState, event: &Value) -> Vec<Message> {
                 .collect()
         })
         .unwrap_or_default();
-    let paths = if stages.is_empty() {
-        Vec::new()
+    // Kept where the words that wait for the agent keep them (PRD
+    // desk-queue D-12): whether these words go now or wait is the core's.
+    let (paths, bytes) = if stages.is_empty() {
+        (Vec::new(), 0)
     } else {
-        match state.attachments.commit(&stages, false) {
-            Ok(paths) => paths,
+        let in_use = match state.core.input_files_in_use() {
+            Ok(in_use) => in_use,
+            Err(error) => {
+                log_snapshot_failure("input_files_in_use", &error);
+                return refuse("forward_failed");
+            }
+        };
+        match state.attachments.commit_held(&stages, &in_use) {
+            Ok(kept) => kept,
             Err(reason) => return refuse(reason),
         }
     };
     let input = json!({
-        "schema_version": 2,
-        "kind": "session_thread_input",
-        "payload": {
             "generation": generation,
             "pane_id": payload_str(event, "pane_id"),
             "request_id": request_id,
             "text": text,
             "paths": paths,
-        },
+            "bytes": bytes,
     });
-    if let Err(error) = state
-        .core
-        .dispatch(serde_json::to_vec(&input).unwrap_or_default())
+    if let Err(error) =
+        state
+            .core
+            .send_thread_input("session_thread_input".to_owned(), input, reply)
     {
         log_snapshot_failure("thread_input", &error);
         return refuse("forward_failed");
@@ -5345,10 +5568,15 @@ fn screen_input(state: &AppState, connection: u64, pane: &str) {
 /// them.
 fn send_grid(state: &AppState, pane: &str, size: GridSize) {
     state.core.terminals.view(pane, size, false);
+    let mut payload = json!({"pane_id": pane, "cols": size.cols, "rows": size.rows});
+    // The measure the new screen took to fit this grid goes on with it.
+    if let Some(floor) = state.pane_sizes.applied_floor(pane) {
+        payload["floor"] = floor;
+    }
     let event = json!({
         "schema_version": SCHEMA_VERSION,
         "kind": "terminal_resize",
-        "payload": {"pane_id": pane, "cols": size.cols, "rows": size.rows},
+        "payload": payload,
     });
     if let Err(error) = state.core.dispatch(event.to_string().into_bytes()) {
         hide_core::diagnostic!(json!({
@@ -5941,6 +6169,141 @@ impl Drop for OwnScreen {
     }
 }
 
+/// One screen that draws this machine's browser pages, counted while it
+/// lives.
+struct PageRenderer(Arc<AtomicUsize>);
+
+impl PageRenderer {
+    fn arrive(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for PageRenderer {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A pane's query as what draws this machine's pages can answer it: with
+/// no desktop window here no page command is offered, since only a window
+/// gives one; a view of another machine that draws the pages
+/// (`page_renderers`) still opens one and reports its state, so the states
+/// are kept while one draws them and read as unsupported or disconnected
+/// only while none does.
+pub(crate) fn scope_page_query(
+    result: &mut hide_core::workspace_control::QueryResult,
+    desktop: bool,
+    drawn: bool,
+) {
+    if !desktop {
+        result.capabilities.retain(|capability| {
+            !capability.starts_with("browser.")
+                || (drawn && matches!(*capability, "browser.open" | "browser.status"))
+        });
+    }
+    if !drawn && let Some(views) = &mut result.views {
+        for view in views {
+            if let Some(page) = &mut view.page {
+                page.state = if page.state == "pending" {
+                    "unsupported"
+                } else {
+                    "disconnected"
+                };
+                page.failure = None;
+            }
+        }
+    }
+}
+
+/// What shows this machine's screen and pages: the counts of what is
+/// attached now and the paired machines, for a command's gates and a pane's
+/// query (`docs/BROWSER_DISPLAYS.md`, A machine with no window of its own).
+#[derive(Clone)]
+pub struct Screens {
+    /// Every screen attached now, this machine's windows and other
+    /// machines' views of it.
+    pub(crate) renderers: Arc<AtomicUsize>,
+    /// This machine's own desktop windows.
+    pub(crate) desktop_renderers: Arc<AtomicUsize>,
+    /// What draws its browser displays now (`AppState::page_renderers`).
+    pub(crate) page_renderers: Arc<AtomicUsize>,
+    pub(crate) peers: Arc<crate::peer_host::PeerHost>,
+}
+
+impl Screens {
+    pub(crate) fn of(state: &AppState) -> Self {
+        Self {
+            renderers: Arc::clone(&state.renderers),
+            desktop_renderers: Arc::clone(&state.desktop_renderers),
+            page_renderers: Arc::clone(&state.page_renderers),
+            peers: Arc::clone(&state.peers),
+        }
+    }
+
+    /// One command's look at them: the paired machines are read at most
+    /// once, and only when nothing attached answers.
+    pub(crate) fn now(&self) -> Seen<'_> {
+        Seen {
+            screens: self,
+            viewer: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+/// [`Screens`] as one command finds them.
+pub(crate) struct Seen<'a> {
+    screens: &'a Screens,
+    viewer: std::cell::OnceCell<bool>,
+}
+
+impl Seen<'_> {
+    /// Whether anyone can see this machine's screen: a screen of it is
+    /// attached, or a paired computer that opens it is connected and shows
+    /// it once its operator turns to it. That computer's desktop closes a
+    /// hidden screen's socket (PRD device-connect-iroh B63), so the attached
+    /// count alone reads a machine watched only from another computer as
+    /// watched by nobody. What is recorded meanwhile is drawn when that
+    /// screen shows it. The work only a drawn screen starts
+    /// (`renderers_drawn`) keeps reading the count.
+    pub(crate) fn screen(&self) -> bool {
+        self.attached_or_viewer(&self.screens.renderers)
+    }
+
+    /// Whether anyone can see this machine's pages: a desktop window or a
+    /// view that draws them, or the same connected paired computer, whose
+    /// app may turn out unable to draw them; the page then waits until a
+    /// screen that can shows it.
+    pub(crate) fn pages(&self) -> bool {
+        self.attached_or_viewer(&self.screens.page_renderers)
+    }
+
+    fn attached_or_viewer(&self, attached: &AtomicUsize) -> bool {
+        attached.load(Ordering::SeqCst) > 0
+            || *self
+                .viewer
+                .get_or_init(|| self.screens.peers.viewer_connected())
+    }
+
+    /// A pane's query told only what can show its pages now.
+    pub(crate) fn scope(&self, result: &mut hide_core::workspace_control::QueryResult) {
+        scope_page_query(
+            result,
+            self.screens.desktop_renderers.load(Ordering::SeqCst) > 0,
+            self.pages(),
+        );
+    }
+}
+
+/// What an agent is told when nobody can see this machine's screen.
+const NO_SCREEN: &str =
+    "Open Hide here, or Hide on a paired computer that opens this one, and retry";
+
+/// What an agent is told when nothing on this machine or another one could
+/// draw the page it opens.
+const NO_PAGE_RENDERER: &str = "Open the Hide desktop app here, or show this computer's screen in Hide on another computer, and retry";
+
 pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, desktop: bool) {
     if renderer {
         renderer_count(state, false);
@@ -5956,16 +6319,17 @@ pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, des
     for (pane, size) in state.pane_sizes.left(connection) {
         send_grid(state, &pane, size);
     }
-    for demand in [
-        Demand::Settings,
-        Demand::Start,
-        Demand::RequestView,
-        Demand::WindowFocus,
-    ] {
+    for demand in [Demand::Settings, Demand::Start, Demand::RequestView] {
         demand.of(state).release(connection, |observing| {
             dispatch_observation(&state.core, demand, connection, observing)
         });
     }
+    state.window_focus_demand.release(connection, |now| {
+        dispatch_window_focus(&state.core, connection, now)
+    });
+    state.window_screen_demand.release(connection, |now| {
+        dispatch_window_screen(&state.core, connection, now)
+    });
     state.origin_holds.release(connection, |key| {
         close_backlog_origin(&state.core, connection, key)
     });
@@ -6187,6 +6551,85 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A pane's query result with one page loaded and one pending.
+    fn page_query() -> hide_core::workspace_control::QueryResult {
+        use hide_core::workspace_control::{BrowserPage, Context, QueryResult, View};
+        let view = |id: &str, state: &'static str| View {
+            area_id: "a1".to_owned(),
+            view_id: id.to_owned(),
+            kind: "browser",
+            target: format!("https://{id}.example/"),
+            selected: false,
+            active_area: false,
+            page: Some(BrowserPage {
+                load: 1,
+                state,
+                failure: Some("refused".to_owned()),
+            }),
+            openers: Vec::new(),
+            operator: false,
+            unseen: false,
+            grant: None,
+        };
+        QueryResult {
+            context: Context {
+                device_id: "mini".to_owned(),
+                workspace_id: "w".to_owned(),
+                checkout_id: "c".to_owned(),
+                checkout_path: "/web".to_owned(),
+            },
+            capabilities: vec![
+                "view.list",
+                "browser.open",
+                "browser.status",
+                "browser.snapshot",
+                "browser.click",
+            ],
+            views: Some(vec![view("d1", "loaded"), view("d2", "pending")]),
+        }
+    }
+
+    // With no desktop window here but another machine's view drawing this
+    // machine's pages, an agent may open one and read its state, never drive
+    // it; with neither, nothing of a page is offered and its state reads as
+    // nothing draws it.
+    #[test]
+    fn a_view_that_draws_pages_keeps_open_and_state_and_drops_the_page_commands() {
+        let mut drawn = page_query();
+        scope_page_query(&mut drawn, false, true);
+        assert_eq!(
+            drawn.capabilities,
+            ["view.list", "browser.open", "browser.status"]
+        );
+        let pages: Vec<_> = drawn
+            .views
+            .unwrap()
+            .into_iter()
+            .map(|view| view.page.unwrap())
+            .collect();
+        assert_eq!((pages[0].state, pages[1].state), ("loaded", "pending"));
+        assert_eq!(pages[0].failure.as_deref(), Some("refused"));
+
+        let mut none = page_query();
+        scope_page_query(&mut none, false, false);
+        assert_eq!(none.capabilities, ["view.list"]);
+        let pages: Vec<_> = none
+            .views
+            .unwrap()
+            .into_iter()
+            .map(|view| view.page.unwrap())
+            .collect();
+        assert_eq!(
+            (pages[0].state, pages[1].state),
+            ("disconnected", "unsupported")
+        );
+        assert!(pages.iter().all(|page| page.failure.is_none()));
+
+        let mut window = page_query();
+        scope_page_query(&mut window, true, true);
+        assert_eq!(window, page_query());
+    }
+
     /// Desk is judged at the command boundary as a bot of the whole Hide is:
     /// it reads, and what is the operator's alone or means an agent in a pane
     /// is refused with the table's codes. A capability that is no bot's or
@@ -6227,6 +6670,7 @@ mod tests {
         let adds = ScopedRequest::Device(hide_core::device_command::DeviceCommand::Add {
             ssh_alias: "box".into(),
             name: None,
+            host_consent: false,
         });
         assert_eq!(
             admit_command(&desk, &adds).unwrap_err().0,
@@ -6303,6 +6747,7 @@ mod tests {
             openers: Vec::new(),
             operator: false,
             unseen: true,
+            grant: None,
         };
         let shelf = hide_core::workspace_views::SHELF_AREA;
         let views = vec![
@@ -6668,6 +7113,9 @@ mod tests {
             "beside_other_checkout",
             "beside_other_machine",
             "beside_needs_agent_pane",
+            "beside_too_narrow",
+            "beside_unmeasured",
+            "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
         ] {

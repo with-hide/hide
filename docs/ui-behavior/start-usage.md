@@ -1,0 +1,135 @@
+# Start panel and Usage
+
+- Code: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`, `web/src/components/usage.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`
+- Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
+
+## Start panel
+
+Web owner: `web/src/StartPanel.tsx`, `web/src/startTargets.ts`, `web/src/startDraft.ts`, `web/src/startAnswer.ts`, `web/src/agentPicker.ts`, `web/src/components/agent-picker.tsx`.
+
+The start panel starts an agent supported by the shared adapter with a first instruction anywhere hide can reach (PRD home-device-rail D-17..D-22).
+It remains independent of the inline group/draft start: a successful start makes its own tab in the target checkout's selected group rather than consuming the draft whose form happens to be open.
+⌘N opens it in the desktop app, where it is also File › Start agent; in a browser tab ⌘N stays the browser's and `에이전트 시작…` in ⌘K, found by typing, opens it, on every screen.
+It floats at the ⌘P palette's place and width with no backdrop, and the keyboard lands in its text box, `에이전트에게 무엇을 요청할까요?`, which grows with what is written to about six lines and then scrolls; Enter starts, Shift+Enter is a new line, and an Enter that ends an input method's composition does neither.
+Opened while Settings is up, it takes Settings' place: Settings closes and the target is the front device's most recently used project.
+Over the text is where, one quiet row of words: the device when the target is another device's (its chip in the other-device colour), then the project `›` the branch; under the text is who, the agent kind and the model menus drawn as words that light on hover, and `시작 ⏎`; Enter or `시작` sends one `agent_start_in_checkout` with a fresh request id, the text as the agent's first instruction, typed once the agent's screen takes input or handed to the CLI as its own argument where that is proven (ARCHITECTURE.md, the first prompt).
+The target defaults to what is in front: the checkout of the Workspace in front (a worktree when that is it), a project's main checkout while the Overview is filtered to that project, and the front device's most recently used project while the Overview with no project chip or Settings is, or `프로젝트 추가` in place of the start control when it has none; a device's surface in front makes that device the target's.
+The project menu lists the front device's projects, then each other device's under its name, with a separator between devices, a check on the chosen project and a search field; a device that is not connected is listed with `연결 안 됨` and its projects cannot be chosen.
+Choosing a project starts on its main checkout; the branch menu, lists that project's checkouts by branch with its main checkout first, marked `기본`, then the checkout in front, marked `지금`, then the rest as the catalog lists them, with a search field and, for a Git project, `새 브랜치에서 시작…` at its end.
+`새 브랜치에서 시작…` puts a new branch's name field, its base (the project's saved base, else its default branch) and an `✕` where the branch chip was; the start then creates that worktree and starts the agent in it, and `✕` goes back to the project's main checkout.
+A target whose device stops answering after it was chosen stays chosen: the panel says `<device> · 연결 안 됨` with `다시 연결` and holds `시작` until the device answers, and never moves the start to another target.
+A target on a paired computer, one that runs its own Hide, is that computer's own work (PRD device-connect-iroh D-59, D-73, B64): `시작` closes the panel and hands the start to that computer's screen, which its tile then shows, and that screen starts it on its own core with the same text, agent, model and branch and moves to it as its own start would (`web/src/computerWork.ts`); the panel keeps the words until that computer says the start went.
+When the folder is no project of that computer, the start adds it as one first and starts once it is listed; that wait and the wait for the screen's first snapshot end 30 s after the start reached the screen, read before anything is made, so a start that did not go by then starts nothing.
+Once that start is made there, it is followed to its own end whatever is opened or started after it; while its tab exists and its agent is still coming up, the words wait for the agent's own answer with no bound of their own, as a start on this computer's does.
+When that end can no longer be read (that computer's screen closed, loaded again or crashed, or lost its own Hide), the words come back with `<computer>에서 이 시작이 어떻게 됐는지 알 수 없게 됐어요. 그 컴퓨터 화면을 확인한 뒤 다시 시작하세요`, and nothing is sent again on its own.
+A start that did not go opens the panel again on its words and target with why: `<computer>의 화면이 열리지 않아 시작하지 않았어요` when the screen did not open within 30 s, `<computer>에서 준비가 제때 끝나지 않아 시작하지 않았어요`, `<computer>에서 이 폴더를 프로젝트로 더하지 못해 시작하지 않았어요`, `<computer>에서 앞선 시작들이 아직 끝나지 않아 시작하지 않았어요` when that screen still follows eight starts, that computer's core's own reason, or `<computer>에서 답이 없어요` when nothing answered within 160 s and no tab of it was made there; a newer draft keeps its own words and target, and an answer that arrives after the panel gave the words back changes nothing.
+Where no screen of that computer can be drawn here (a browser tab, an older desktop app), `시작` starts nothing and says `<computer>의 일은 그 컴퓨터 화면에서 시작해요`, keeping the words.
+The kind menu holds Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity with their provider marks; the model menu is `CLI 기본값` then the chosen kind's catalog (Antigravity's from `agy models`, started with `--model`), and changing the kind takes that kind's list and the model last chosen for it.
+OpenCode's start takes no model, so with OpenCode chosen no model menu is drawn here or in a Factory's worker candidate, and a model remembered for it from before is not sent.
+The agent menu lists items, one per agent and profile the target's machine has (PRD agent-profiles-phase2 B2): each agent's `Claude Code` first, standing for its built-in account, then one `Claude Code · work` for each profile the machine lists for it, in the machine's order; there is no profile menu beside it.
+A machine that lists no profile of any agent shows the agent names alone and nothing at their right, as before (B1).
+Once it lists one, each item shows its account's weekly percent left at its right end, `—` where that is not known (an agent that reports no usage, a gateway or API-key account, a failed read, a device's account, which is read on this machine alone), and two items in one account show that account's same figure; the panel asks for no new reading, and a low figure never changes the item (B3, D-11).
+The menu opens on the item the core would pick for the project, which is the project's choice (Project settings › Agent accounts) while the machine lists it and else the agent's default (B5, D-03); the panel remembers the agent as before and no item.
+The item the menu first showed for an agent stays the shown item while the panel is open, until the operator chooses another or the project, device or agent changes (the next one shows what the core would pick), and an item the machine stops listing is replaced by the one the menu then shows: a project choice that moves in another window under the open panel does not change the account a `Claude Code` already shown would start.
+The item shown is the item started, every time, on a machine with no profile at all too (the start names `default` there and the core never picks again), though not on a device whose Hide predates profiles: `Claude Code` starts the built-in account even where the project preselects `work`, and `Claude Code · work` always starts work (B4, D-02); a start that names no item, `hide agent spawn` with no `--profile`, takes the project's choice and a child of the same agent its parent's.
+A device target lists that device's items, with no figure, since its usage is not read here; one that stops answering after it was chosen, and one whose Hide predates profiles, list each agent's built-in item alone, and the menu says why in one quiet line under the items (`<device> · 연결 안 됨`, the panel's own offline wording, or `이 기기는 아직 프로필을 지원하지 않아요…`), where a device whose profile list could not be read now keeps showing the last list it gave (B6).
+A model remembered for the agent that the chosen item's list does not have opens as `CLI 기본값`, and the model menu lists the item's own models by the names the agent shows for them, sending the model itself (PRD agent-profiles-phase2 B5, B8).
+The new-worktree dialog, Start from an issue and 맡기기 keep the agent menu without items and name no profile, so the core picks.
+While the catalog is being read or cannot be read, the model menu shows the remembered model or `CLI 기본값`, is disabled, and gives the reason in its tooltip; starting is never held back by it.
+Every supported agent start, here or in a dialog, is remembered by the core with its model, `CLI 기본값` included, so the next open preselects that kind and its model with no `recent` mark; the target is not remembered and follows what is in front on every open.
+Escape or a press outside closes the panel and keeps the text for the next open; a start that goes clears it.
+The panel follows only the answer carrying its own request id, even after it closes: a refusal or a failed start shows its reason inside the panel and keeps the text, and a start that went brings the center to the new pane, on a device by moving the rail, the sidebar and the center together, except a start from an open the Overview's work map made (a start circle, a `+`, `나`'s `+`), which leaves the Overview in front, the layer over a Workspace and the page alike, and presents nothing (the panel's `stay`; issue #2514).
+Over the Overview's layer the panel is drawn inside that layer, since a modal layer keeps the pointer and the keyboard to its own subtree and would read a press on the panel as outside.
+The page opens that Workspace only after the core has selected the correlated pane and its checkout lists it, including the first start after setup.
+A newer page visit cancels that pending presentation; the answer never sends a second focus request or closes an Overview opened over work.
+An agent that fails to start after its tab opened puts its text back in the draft with the reason, unless a new draft took its place, so the next ⌘N shows both; the reason stays until the text changes.
+A start with no answer in 90 seconds, the core's own limit for one, says so inside the panel.
+New worktree, Start from an issue and 맡기기 carry the same kind and model menus with the remembered choice preselected, and what they start becomes the next default; New worktree's kind menu starts with `Terminal only`, which is never remembered.
+A worktree created on this machine, from New worktree, the panel, Start from an issue or 맡기기, comes forward the way a start does: the core selects its new pane once its checkout is listed, and only while the operator has visited nothing else since, within the 90 seconds and with the same engine connection; otherwise it stays where it is, and the page never sends a focus of its own for it (with-hide/hide-private#311).
+A worktree created on a device is opened once that device lists its pane, through the device's own focus.
+A new worktree's branch starts from `origin/<base>` as Hide last fetched it when the local base has no commits of its own, so a base the operator fetched but never pulled is not where new work begins; a local base with unpushed commits, or with no fetched copy, is started from as it is, and the new branch tracks no upstream either way ([ARCHITECTURE.md](../ARCHITECTURE.md), `worktree_control::new_branch_start`).
+A worktree a mission's worker is started in, in the mission's own project, takes the mission's destination as that base, by the same rule, rather than the branch the repository's folder has out.
+Settings > Agents > Starting work has no default agent of its own.
+
+## Usage
+
+Web owner: `web/src/components/usage.tsx`, `web/src/components/usage-history.tsx`, `web/src/components/usage-history-table.tsx`, `web/src/components/usage-amount.tsx`, `web/src/UsageOverview.tsx`, `web/src/usageHistory.ts`, `web/src/usage.ts`, `web/src/settings/UsageTab.tsx`.
+The core owns account windows and shared preferences (`usage`, `ui_state.usage`); all limits refer to the core's own node, even with a remote device in front.
+The declaration lists all seven agents; only agents with a declared limit source appear in the footer and popover.
+
+The footer draws up to three pinned account windows at its left edge, and, while the device rail is hidden, the View menu, Help and Settings at its right edge.
+It stays at the sidebar's foot whatever list the sidebar shows, a device's or a tool's, empty or full: the list's slot fills the column above it (`data-sidebar-list` in `web/src/sidebar.tsx`), so no list moves it.
+Defaults pin the weekly window of each agent that is on by default and reports one (Claude Code and Codex), leaving a slot for the operator's own pin.
+Each chip shows the agent mark and its rounded percent, naming the window when the agent has multiple visible chips.
+A numberless not-started or expired chip always names its window.
+Each chip has its own accessible name with agent, window and value.
+Success is below 70%, warning starts at 70%, danger at 90%.
+Loading or unavailable agents collapse their pins into one dimmed mark; recent stale and fallback readings keep their values until the reset.
+At narrow widths the footer wraps rather than clipping its controls.
+
+Any chip opens the 320-wide Usage popover above the footer.
+Its first row shows today's estimated API-rate equivalent cost and new tokens side by side; token categories are behind `Token details`.
+New tokens means input, output and cache writes; cache reads stay separate, and All tokens adds them to new tokens.
+Cost is an estimate at public API rates, not the account's bill; its tooltip states this and the full history repeats it below the table.
+An unpriced model or incomplete native usage makes a known subtotal a lower bound with its reason; a wholly unpriced amount says `Price unavailable`, a missing price table says `Pricing pending`, and a table older than sixty days is marked stale.
+No calls means No data, never a zero dollar amount; a known free price remains zero.
+
+Hide AI's own background calls (agent summaries, Memory, Factory, issues and worktrees), which no session file records, are inside the headline totals, bars and grass; the popover draws no separate Hide AI line, and the full history's table is where Hide AI is read apart from the agents.
+Unknown Hide AI calls make the inspected day's summary and the selected period's total a lower bound, drawn `≥` with a mark and spoken as "at least", including the full-history summary, whenever that day or period contains unknown calls.
+A missing model price alone does not make known tokens a lower bound.
+
+Below the summary, a `7 days` / `30 days` segmented choice switches between seven daily bars and thirty 12-pixel contribution squares; thirty days is the initial view.
+The bars show the most recent seven civil dates, labeled by weekday with Today at the end, and scale new tokens against the largest day in that period.
+The squares show the most recent thirty civil dates in Sunday-first columns, with no calendar numbers or weekday labels.
+The selected period's cost and new-token total stay visible while a day is inspected, below the bars or beside the grass.
+The core prepares daily amounts, boundaries and quartile levels; the page selects and sums those amounts without repricing calls or reading sessions.
+Closed nonzero days set quartiles, or quarters of the maximum with fewer than seven such days; level zero uses secondary and the other four use primary over secondary.
+During initial backfill unread cells are outlined, and file progress and `so far` remain visible.
+Hover or keyboard focus previews a day in the summary; clicking pins it, leaving restores the pinned day, and Today returns to today.
+In the grass, Up and Down move one day and Left and Right move a week; in the bars, Left and Right move one day.
+Home and End reach the visible range's ends.
+Changing period clears the preview, keeps a pinned date within the new range and otherwise returns to today.
+A day change keeps the closed detail row and grass geometry stable; expanded token categories wrap at the available width.
+The summary's cost and new tokens stay on one line, shrinking only when the text size makes them wider than their half of the row, because a value that wrapped would move the hovered day out from under the pointer.
+Hovering a weekly limit outlines the recent seven days, and a five-hour limit outlines today; leaving removes that outline.
+Only the chosen seven or thirty date buttons are mounted, and closing the popover removes them.
+
+Account limits follow the grass as compact rows without individual card borders.
+Each row is one line: a model's window under an account window (`└ Fable`) draws its reset countdown only where it differs from the account window's, and a name too long for the line is cut with an ellipsis and given whole on hover.
+Each visible agent has 5 hours and 7 days rows with a countdown, short inline bar and percent; model-specific limits are indented below their weekly row.
+Not-started windows say `Not started`, never 0%.
+Expired, not-offered and individually unreadable windows have no popover row; a whole malformed response makes the agent unavailable.
+Loading rows show `…`; unavailable rows show `Unavailable`, with a sign-in command only for a signed-out account, or the missing CLI for an uninstalled agent.
+Network and timeout detail stays in diagnostics.
+The header's settings icon, named `Choose sidebar items`, opens Settings > Usage.
+No usage state becomes a banner, toast or alert.
+The countdown advances once a minute only while the popover or Usage tab is open; the redesign adds no polling or data collection.
+With no history there is no grass section; available account rows remain, and with no visible account chips the footer's chart button opens the available history.
+
+Full history opens Overview's global Usage tab, not a per-project ledger.
+The table starts at the most recent thirty days, with seven-day, ninety-day and retained-year choices and an agent filter.
+The retained year is the existing core projection's bound; Full history does not claim to expose an unlimited lifetime ledger.
+Each recorded date has a summary row, followed by agent rows when expanded; today starts expanded.
+Under the agent rows an expanded date has a `Hide AI` row with the same columns, itself expandable into one row per feature (agent summaries, Memory, Factory, issues and worktrees, other) with its call count and the providers that served it, and a `Calls with no reported usage` row that has a count and no amount.
+The agent filter has a `Hide AI` choice that lists only the days Hide AI was counted on, with the feature rows directly under each date (no second Hide AI row); a date of only unknown calls is still a date, and its popover line reads `Calls with no reported usage` instead of an amount.
+A footnote under the table says the amounts are lower bounds when any unknown call is in the period, and names the day Hide AI is counted from, since earlier days are not backfilled.
+Choosing one agent hides Hide AI, which belongs to the all-agents range only.
+The headline shows the selected period's estimated API cost, new tokens and separate cache reads above stacked daily new-token bars.
+Only real agent and Hide AI contributions form each stack; there is no minimum fabricated usage height.
+Left and Right move by day and Home and End reach the visible range's ends; selecting a day narrows the totals and detail, and Show full period clears it.
+Changing period clears the selected day, while changing agent or daily/model view keeps a selected day still in range.
+Columns are Date / Agent, estimated cost, new tokens, input, output, cache write, cache read and all tokens, with a leading selected-period total and an exact-number toggle.
+The model view groups actual recorded date, agent, model and session-or-Hide-AI reports, never an allocation inferred from an agent total.
+An absent model says Model not reported; an older history without model dimensions says those details are unavailable.
+The newest 4,096 model records are retained in deterministic order with a visible limited marker when truncated; daily totals remain complete and model subtotals may then be incomplete.
+Model shares use known new tokens, and Hide AI model reports may outnumber the backend attempts counted by its headline.
+Year-view dates include the year, and changing the filter or page clears expanded rows.
+At most thirty recorded dates are mounted per page, with agent rows only for expanded dates; an empty filter says there is no usage for the chosen agent and period.
+The table scrolls sideways within its own region at narrow widths and large Interface text, never the whole page.
+Account limits and agents without limit readings remain available in a collapsed Account limits section below the table.
+Pi and omp show recorded provider provenance using known display names, account wording only for a recorded account provider, and no line for an unknown provider.
+A bounded or partly unreadable source has the small limited marker in its own row and range.
+
+The page sends `usage_window_visible` on every live connection and visibility change, and `usage_popover_open` while the popover or Usage tab is open.
+Opening it requests a refresh only for reads older than one minute, subject to the existing backoff.
+The core keeps one value of each hint, so with several pages open the last page to report decides.
