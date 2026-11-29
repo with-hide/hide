@@ -146,9 +146,8 @@ pub fn herdr_config_dir_from(variables: Variables) -> io::Result<PathBuf> {
     Ok(home_dir_from(variables)?.join(".config").join("herdr"))
 }
 
-/// Whether a terminal's shell is a login shell on this system, as Herdr's
-/// `auto` shell mode decides (its `src/pane.rs`, `shell_mode_uses_login_shell`):
-/// on macOS every terminal starts one, so `path_helper` and the login files
+/// Whether a terminal's shell is a login shell on this system: on macOS
+/// every terminal starts one, so `path_helper` and the login files
 /// build its `PATH` (Terminal.app's convention); on Linux a terminal inherits
 /// a session a login already set up and starts an ordinary shell; Windows
 /// has no login shell. A pane's shell starts as such a terminal's does
