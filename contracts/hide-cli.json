@@ -10618,6 +10618,17 @@
                     "value": {
                         "type": "word"
                     }
+                },
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
                 }
             ],
             "repeats_at_most": null,
@@ -11123,6 +11134,17 @@
                     "value": {
                         "type": "unsigned"
                     }
+                },
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
                 }
             ],
             "repeats_at_most": null,
@@ -11153,6 +11175,17 @@
                     "value": {
                         "type": "ref"
                     }
+                },
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
                 }
             ],
             "repeats_at_most": null,
@@ -11175,7 +11208,19 @@
                 }
             ],
             "command": "browser eval",
-            "options": [],
+            "options": [
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
             "repeats_at_most": null,
             "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
         },
@@ -11190,7 +11235,19 @@
                 }
             ],
             "command": "browser console",
-            "options": [],
+            "options": [
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
             "repeats_at_most": null,
             "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
         },
@@ -11205,7 +11262,19 @@
                 }
             ],
             "command": "browser network",
-            "options": [],
+            "options": [
+                {
+                    "name": "--verify",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "one_of",
+                        "values": [
+                            "300"
+                        ]
+                    }
+                }
+            ],
             "repeats_at_most": null,
             "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
         },
@@ -11913,7 +11982,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:20205c784ef65b81a13fb8410d025fa429c527403c632c6eca2055861943a391",
+    "digest": "sha256:abba6425b45d20c09141b8e49581355dfa9f2cdd31ce1b51a5c995673744f3c3",
     "envelopes": {
         "access": {
             "answer": "value",
