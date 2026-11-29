@@ -795,7 +795,8 @@ pub fn status(target: &KitTarget) -> KitReport {
 }
 
 /// The report of an installation that keeps nothing ([`Keeps::Nothing`]):
-/// every part and every agent's piece reads as the account's own Hide's,
+/// every part and every agent's piece, in the default account and in each
+/// profile's own, reads as the account's own Hide's,
 /// with the agents' switches as the account's record has them, and no
 /// file or record is written. It claims no state folder (`state_route`),
 /// whose owner is the account's own Hide, and holds nothing for the
@@ -823,7 +824,12 @@ fn kept_elsewhere(target: &KitTarget) -> KitReport {
         codex_daemon_off: None,
         held_for_onboarding: false,
         legacy_retirement: Retirement::default(),
-        profiles: Vec::new(),
+        profiles: targets::status(
+            target,
+            &record,
+            &agents::Detection::probe(target),
+            targets::read_profiles(target).as_ref(),
+        ),
         store: None,
         refused: None,
     }
@@ -1272,10 +1278,11 @@ pub fn apply_profiles(
     target: &KitTarget,
     reinstall: &BTreeSet<hide_agent_adapter::ProfileId>,
 ) -> Result<ProfilesApplied, KitRefusal> {
-    // The profile accounts are the account's own Hide's too.
+    // The profile accounts are the account's own Hide's too: their read is
+    // the answer, and nothing is written.
     if target.keeps_nothing() {
         return Ok(ProfilesApplied {
-            profiles: Vec::new(),
+            profiles: profile_status(target)?,
             unsaved: None,
         });
     }
@@ -1299,9 +1306,6 @@ pub fn apply_profiles(
 
 /// Every profile account judged without changing anything.
 pub fn profile_status(target: &KitTarget) -> Result<Vec<ProfileReport>, KitRefusal> {
-    if target.keeps_nothing() {
-        return Ok(Vec::new());
-    }
     let record = record::load(&target.home, &target.install)?;
     Ok(targets::status(
         target,

@@ -90,7 +90,7 @@ pub fn handle(
                     "HOME is not set, so Hide cannot tell what this account keeps",
                 )
             })?;
-            return run_kept_by_account(&home, action, Arc::clone(&env.stop));
+            return settled(env, run_kept_by_account(&home, action, env));
         }
         KitPlace::Standalone => {
             return Err(HostError::new(
@@ -284,8 +284,11 @@ pub fn run_guest(
 /// Answers one `kit` request of a node that keeps nothing
 /// ([`KitPlace::KeptByAccount`]): a pass reads what the account's own Hide
 /// keeps and writes nothing (`hide_kit::Keeps::Nothing`).
-fn run_kept_by_account(home: &Path, action: KitAction, stop: Arc<AtomicBool>) -> HostResult<Value> {
-    let target = hide_kit::kept_elsewhere_target(home, stop);
+fn run_kept_by_account(home: &Path, action: KitAction, env: &Env) -> HostResult<Value> {
+    let mut target = hide_kit::kept_elsewhere_target(home, Arc::clone(&env.stop));
+    // The profiles' accounts read as that Hide's too, and a profile being
+    // removed leaves the file: this installation put nothing in its account.
+    target.profiles = crate::profiles::source(env);
     match action {
         KitAction::Apply | KitAction::Reinstall { .. } => {
             to_value(hide_kit::apply(&target, &scope_of(action)))

@@ -965,6 +965,23 @@ fn pass_own(
         hook: hook.map(|(_, _, spot)| piece(state, reason.clone(), at(spot))),
         skill: skill.map(|spot| piece(state, reason.clone(), at(spot))),
     };
+    // An installation that keeps nothing reads a profile account's pieces as
+    // the account's own Hide's, as it reads the default account's, before
+    // anything is observed or written.
+    if target.keeps_nothing() {
+        let kept = |spot: &Spot| {
+            let location = spot.location.display().to_string();
+            piece(
+                ComponentState::Absent,
+                Some(crate::kept_by_account(location.clone())),
+                Some(location),
+            )
+        };
+        return Pieces {
+            hook: hook.map(|(_, _, spot)| kept(spot)),
+            skill: skill.map(kept),
+        };
+    }
     let turning_off =
         matches!(mode, Mode::Apply { scope, .. } if scope.agent_off.contains(own.adapter.id));
     if turning_off {

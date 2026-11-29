@@ -2155,19 +2155,53 @@ mod tests {
     /// A machine whose node keeps nothing (the folder a split left, PRD
     /// device-connect-iroh D-46, `hide_kit::Keeps::Nothing`): from the report
     /// its kit answers, the row has no note, no problem and no Reinstall, a
-    /// start there is not judged on a hook its node does not keep, and
-    /// Reinstall queues nothing.
+    /// start there is not judged on a hook its node does not keep, in the
+    /// default account or in a profile's own, and Reinstall queues nothing.
     #[test]
     fn a_machine_whose_node_keeps_nothing_has_a_quiet_row_and_no_hook_judgment() {
-        use super::super::start_hook::StartHook;
+        use super::super::start_hook::{HookRefusal, StartHook};
         let home = tempfile::tempdir().unwrap();
-        let report = hide_kit::status(&hide_kit::kept_elsewhere_target(
-            home.path(),
-            Default::default(),
-        ));
+        let folder = home.path().join("accounts/work").display().to_string();
+        let work = hide_agent_adapter::Profile {
+            id: hide_agent_adapter::ProfileId("p-work".into()),
+            name: "work".into(),
+            account: Some(hide_agent_adapter::AccountRef::Folder(folder.clone())),
+            version: 1,
+            ..hide_agent_adapter::Profile::builtin_default("claude-code")
+        };
+        hide_kit::prepare_account(home.path(), &work).unwrap();
+        let mut target = hide_kit::kept_elsewhere_target(home.path(), Default::default());
+        target.profiles = Some(hide_kit::ProfileSource::fixed(hide_kit::KitProfiles {
+            live: vec![work.clone()],
+            going: Vec::new(),
+        }));
+        let report = hide_kit::status(&target);
         assert!(report.refused.is_none(), "{report:?}");
         let mut runtime = super::super::tests::runtime();
         let node = runtime.node.clone();
+        runtime.ingest_profiles(
+            node.as_str(),
+            ProfilesRead::Listed(hide_node_link::profiles::ProfileList {
+                version: 1,
+                profiles: vec![hide_node_link::profiles::ListedProfile {
+                    id: work.id.clone(),
+                    kind: "claude-code".into(),
+                    name: "work".into(),
+                    account: work.account.clone(),
+                    account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
+                    program: None,
+                    env_keys: Vec::new(),
+                    env: None,
+                    version: 1,
+                    removing: false,
+                    place: None,
+                    login: None,
+                    account_variables: Vec::new(),
+                }],
+                defaults: std::collections::BTreeMap::new(),
+                unjudged: None,
+            }),
+        );
         runtime.ingest_kit_report(node.as_str(), &report);
         let row = runtime.kit_view(node.as_str());
         assert_eq!(row.unavailable, None);
@@ -2183,11 +2217,20 @@ mod tests {
                 "{kind}"
             );
         }
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+            StartHook::Ready
+        );
+        // A profile the machine does not list is still not judged ready.
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-other")),
+            StartHook::Pass(HookRefusal::Unchecked)
+        );
         // An agent the account switched off is refused as on that machine's
         // own Hide, whose switch it is.
         assert_eq!(
             runtime.start_hook(node.as_str(), "opencode", None),
-            StartHook::Refused(super::super::start_hook::HookRefusal::Off)
+            StartHook::Refused(HookRefusal::Off)
         );
         assert!(!runtime.request_kit_reinstall(node.as_str(), None, None));
         assert!(runtime.local_kit_pending.take().is_none());

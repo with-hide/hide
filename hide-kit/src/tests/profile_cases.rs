@@ -131,6 +131,55 @@ fn two_profiles_of_one_folder_get_the_pieces_once_and_lose_them_with_the_last() 
     );
 }
 
+/// The folder a split left keeps nothing (`Keeps::Nothing`): a profile's
+/// own account reads as the account's own Hide's, as its default account
+/// does, so a start is not judged on a hook it never kept, and a profile
+/// being removed can go, since it put nothing there. Nothing is written.
+#[test]
+fn an_installation_that_keeps_nothing_reads_a_profiles_account_as_the_accounts_own() {
+    let mut fixture = Fixture::new();
+    let folder = fixture.root.join("accounts/work");
+    let work = claude("p-work", &folder.display().to_string());
+    let going = claude(
+        "p-going",
+        &fixture.root.join("accounts/old").display().to_string(),
+    );
+    added(&fixture, &work);
+    added(&fixture, &going);
+    with_profiles(&mut fixture, &[&work, &going], &[]);
+    apply(&fixture.target, &Scope::automatic());
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+    with_profiles(&mut fixture, &[&work], &[&going]);
+    let mut kept = crate::kept_elsewhere_target(fixture.home(), Default::default());
+    kept.profiles = fixture.target.profiles.clone();
+    let before = home_tree(fixture.home());
+
+    let reinstall = BTreeSet::from([work.id.clone()]);
+    for reports in [
+        status(&kept).profiles,
+        apply(&kept, &Scope::automatic()).profiles,
+        crate::profile_status(&kept).unwrap(),
+        crate::apply_profiles(&kept, &reinstall).unwrap().profiles,
+    ] {
+        let ProfilePlace::Own { hook, skill, .. } = place(&reports, "p-work") else {
+            panic!("p-work reads no account of its own: {reports:?}");
+        };
+        for piece in [hook, skill] {
+            let piece = piece.as_ref().expect("the account's piece is named");
+            assert_eq!(piece.state, ComponentState::Absent, "{piece:?}");
+            assert_eq!(
+                piece.why.as_ref().map(|why| why.cause),
+                Some(PartCause::OtherInstall)
+            );
+        }
+        assert_eq!(
+            place(&reports, "p-going"),
+            &ProfilePlace::Removing { failure: None }
+        );
+        assert_eq!(home_tree(fixture.home()), before, "nothing is written");
+    }
+}
+
 #[test]
 fn a_missing_profile_folder_is_made_private_and_gets_the_hook() {
     let mut fixture = Fixture::new();
