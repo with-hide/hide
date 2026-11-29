@@ -2,10 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::ledger::{Ledger, encoded_len};
-use super::{
-    Actor, FILE_LIMIT, INACTIVITY_MS, QUESTION_WINDOW_MS, REST_LIMIT_MS, SECOND_WARNING_MS,
-    WATCH_LIMIT,
-};
+use super::{Actor, FILE_LIMIT, INACTIVITY_MS, QUESTION_WINDOW_MS, SECOND_WARNING_MS, WATCH_LIMIT};
 
 /// The inactivity episode and external notification reservation survive the
 /// watch itself, so stopping/restarting or sibling watches cannot resend.
@@ -47,7 +44,7 @@ pub struct Watch {
     /// ([`Reading::resting`]): set on its first resting tick while no warning
     /// stands, kept through a lapse of the rest, and cleared only by the
     /// target's own movement or by a quiet or question warning. A stretch
-    /// that has rested [`REST_LIMIT_MS`] from here is told once, as the
+    /// still resting [`SECOND_WARNING_MS`] from here is told once, as the
     /// waiting notice ([`waiting`]). Left out of the file while none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resting_since_unix_ms: Option<u64>,
@@ -182,8 +179,9 @@ pub(crate) fn warned_at(watch: &Watch) -> Option<u64> {
     })
 }
 
-/// Whether the episode's one warning is the waiting notice: made on a rest
-/// [`REST_LIMIT_MS`] long, standing until the target itself moves. While it
+/// Whether the episode's one warning is the waiting notice: made on a tick
+/// that rests, [`SECOND_WARNING_MS`] after the rest began, standing until the
+/// target itself moves. While it
 /// stands a rest carries the quiet clock, so no second warning is due while
 /// the rest goes on or lapses ([`tick`]), and the operator is not told
 /// (`human::claim`).
@@ -508,13 +506,15 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             continue;
         };
         let watch = &ledger.watches[index];
-        // A stretch that has rested an hour is told once, whether this tick
-        // rests or lapses; a target that asks never rests.
+        // A stretch still resting an hour after its rest began is told once.
+        // A lapse stays under the quiet rule: a rest that ended before the
+        // hour is told as quiet once the window has passed, and an hour that
+        // passes inside a lapse is told on the next tick that rests.
         let rested = watch.warning_count == 0
-            && !reading.asking
+            && reading.resting()
             && watch
                 .resting_since_unix_ms
-                .is_some_and(|since| now.saturating_sub(since) >= REST_LIMIT_MS);
+                .is_some_and(|since| now.saturating_sub(since) >= SECOND_WARNING_MS);
         // Quiet is counted from the episode's activity the loop above kept,
         // never from this reading's own: a reading older than the last one
         // (a session read that failed, an older session file, a device's
@@ -1048,9 +1048,7 @@ mod tests {
             };
             let mut now = 10;
             let mut first = None;
-            // Three cycles, so the lapse of the full window below ends inside
-            // the rest's first hour.
-            for _ in 0..3 {
+            for _ in 0..4 {
                 for _ in 0..12 {
                     now += TICK_MS;
                     tick(&mut ledger, &[read(true)], now).unwrap();
@@ -1147,7 +1145,7 @@ mod tests {
         let mut now = 10;
         // Ten minutes resting, ten lapsed, for two hours; then two hours of a
         // rest that holds.
-        while now < 10 + 4 * REST_LIMIT_MS {
+        while now < 10 + 4 * SECOND_WARNING_MS {
             now += TICK_MS;
             let minute = (now - 10) / TICK_MS;
             let rests = minute > 120 || ((minute - 1) / 10).is_multiple_of(2);
@@ -1156,13 +1154,13 @@ mod tests {
                 ..reading(&watch.id, 10)
             };
             tick(&mut ledger, &[reading], now).unwrap();
-            if now - began < REST_LIMIT_MS {
+            if now - began < SECOND_WARNING_MS {
                 assert!(summaries(&ledger).is_empty(), "minute {minute}");
             } else {
                 assert_eq!(summaries(&ledger), waiting, "minute {minute}");
                 assert_eq!(
                     ledger.watches[0].first_warning_at_unix_ms,
-                    Some(began + REST_LIMIT_MS),
+                    Some(began + SECOND_WARNING_MS),
                     "told once, at the hour"
                 );
             }
@@ -1170,6 +1168,50 @@ mod tests {
                 crate::delivery::human::claim(&mut ledger, now).is_empty(),
                 "the operator is told at minute {minute}"
             );
+        }
+    }
+
+    /// The notice is made only on a tick that rests. A rest that ends before
+    /// its hour and does not come back (the wait ended and nothing woke the
+    /// target) waits on nothing, so it tells nothing at the hour and is told
+    /// as quiet once the window has passed since its last tick; an hour that
+    /// passes inside a lapse is told on the next tick that rests, once.
+    #[test]
+    fn a_rest_that_ends_before_its_hour_is_quiet_and_an_hour_inside_a_lapse_waits_for_a_rest() {
+        // (last minute resting before the lapse, first resting minute after
+        // it, or none, and the line expected at minute 70)
+        for (rests_until, rests_again) in [(50, None), (55, Some(66))] {
+            let mut ledger = Ledger::default();
+            let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+            let mut told = Vec::new();
+            for minute in 1..=90 {
+                let now = 10 + minute * TICK_MS;
+                let rests = minute <= rests_until || rests_again.is_some_and(|m| minute >= m);
+                let reading = Reading {
+                    rests,
+                    ..reading(&watch.id, 10)
+                };
+                tick(&mut ledger, &[reading], now).unwrap();
+                if told.is_empty() && ledger.watches[0].warning_count == 1 {
+                    told.push((minute, summaries(&ledger)));
+                }
+            }
+            let expected = match rests_again {
+                None => (
+                    rests_until + 20,
+                    format!("No activity for 20 minutes (watch {}).", watch.id),
+                ),
+                Some(again) => (
+                    again,
+                    format!("Still waiting for 65 minutes (watch {}).", watch.id),
+                ),
+            };
+            assert_eq!(
+                told,
+                [(expected.0, vec![expected.1])],
+                "rest until {rests_until}, again {rests_again:?}"
+            );
+            assert_eq!(ledger.watches[0].warning_count, 1, "told once");
         }
     }
 
@@ -1220,7 +1262,7 @@ mod tests {
             (0, Some(moved), false)
         );
         now = moved;
-        while now < moved + REST_LIMIT_MS {
+        while now < moved + SECOND_WARNING_MS {
             now += TICK_MS;
             tick(&mut ledger, &[read(true, moved)], now).unwrap();
         }
@@ -1233,7 +1275,7 @@ mod tests {
         );
         assert_eq!(
             ledger.watches[0].first_warning_at_unix_ms,
-            Some(moved + REST_LIMIT_MS)
+            Some(moved + SECOND_WARNING_MS)
         );
     }
 
@@ -1289,10 +1331,10 @@ mod tests {
             ]
         };
         let mut now = 10;
-        while now < 10 + 3 * REST_LIMIT_MS {
+        while now < 10 + 3 * SECOND_WARNING_MS {
             now += TICK_MS;
             tick(&mut ledger, &readings, now).unwrap();
-            if now < 10 + TICK_MS + REST_LIMIT_MS {
+            if now < 10 + TICK_MS + SECOND_WARNING_MS {
                 continue;
             }
             let count: Vec<u8> = ledger.watches.iter().map(|w| w.warning_count).collect();

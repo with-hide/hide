@@ -220,7 +220,7 @@
                             "$ref": "#/definitions/Actor"
                         },
                         "resting_since_unix_ms": {
-                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch that has rested [`REST_LIMIT_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -254,8 +254,7 @@
                         "last_state_change_seq",
                         "status_changed_at_unix_ms",
                         "generation",
-                        "operator_notified",
-                        "resting_since_unix_ms"
+                        "operator_notified"
                     ],
                     "type": "object"
                 }
@@ -591,7 +590,7 @@
                             "$ref": "#/definitions/Actor"
                         },
                         "resting_since_unix_ms": {
-                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch that has rested [`REST_LIMIT_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -625,8 +624,7 @@
                         "last_state_change_seq",
                         "status_changed_at_unix_ms",
                         "generation",
-                        "operator_notified",
-                        "resting_since_unix_ms"
+                        "operator_notified"
                     ],
                     "type": "object"
                 }
@@ -976,7 +974,7 @@
                             "$ref": "#/definitions/Actor"
                         },
                         "resting_since_unix_ms": {
-                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch that has rested [`REST_LIMIT_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -1010,8 +1008,7 @@
                         "last_state_change_seq",
                         "status_changed_at_unix_ms",
                         "generation",
-                        "operator_notified",
-                        "resting_since_unix_ms"
+                        "operator_notified"
                     ],
                     "type": "object"
                 }
@@ -1507,7 +1504,7 @@
                             "$ref": "#/definitions/Actor"
                         },
                         "resting_since_unix_ms": {
-                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch that has rested [`REST_LIMIT_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -1541,8 +1538,7 @@
                         "last_state_change_seq",
                         "status_changed_at_unix_ms",
                         "generation",
-                        "operator_notified",
-                        "resting_since_unix_ms"
+                        "operator_notified"
                     ],
                     "type": "object"
                 }
@@ -4478,7 +4474,7 @@
                     "$ref": "#/definitions/Actor"
                 },
                 "resting_since_unix_ms": {
-                    "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch that has rested [`REST_LIMIT_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                    "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
                     "format": "uint64",
                     "minimum": 0.0,
                     "type": [
@@ -4512,8 +4508,7 @@
                 "last_state_change_seq",
                 "status_changed_at_unix_ms",
                 "generation",
-                "operator_notified",
-                "resting_since_unix_ms"
+                "operator_notified"
             ],
             "title": "Watch",
             "type": "object"
@@ -4599,7 +4594,7 @@
                             "$ref": "#/definitions/Actor"
                         },
                         "resting_since_unix_ms": {
-                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch that has rested [`REST_LIMIT_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
                             "format": "uint64",
                             "minimum": 0.0,
                             "type": [
@@ -4633,8 +4628,7 @@
                         "last_state_change_seq",
                         "status_changed_at_unix_ms",
                         "generation",
-                        "operator_notified",
-                        "resting_since_unix_ms"
+                        "operator_notified"
                     ],
                     "type": "object"
                 }
@@ -12042,7 +12036,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:87d0b0a8064f262cfb850ca53a8c9976b2b3f791ae44bc5d674d4e227b5e25ff",
+    "digest": "sha256:510628e6d7f3b58792b06ce1d49d356242054519a8b954bed16726bfb34493e9",
     "envelopes": {
         "access": {
             "answer": "value",

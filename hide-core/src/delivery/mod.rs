@@ -30,10 +30,6 @@ pub const INACTIVITY_MS: u64 = 20 * 60_000;
 /// in which the target may still go on by itself.
 pub const QUESTION_WINDOW_MS: u64 = TICK_MS;
 pub const SECOND_WARNING_MS: u64 = 60 * 60_000;
-/// How long a watch's target may rest on work in progress, counted from when
-/// the rest of a stretch without movement began, before its observer is told
-/// once that it is still waiting (`watch::waiting`).
-pub const REST_LIMIT_MS: u64 = 60 * 60_000;
 /// How long a finished letter stays after it finished. It exists so a retried
 /// send with the same intent returns the first letter, which happens within
 /// minutes; a full ledger drops finished letters sooner (`mailbox::send`).
