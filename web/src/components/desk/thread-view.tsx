@@ -16,7 +16,7 @@ import { DeskComposer, SentAttachments } from "./desk-composer";
 import type { ComposerMenus } from "./composer-menus";
 import { sentWords, type ComposerTray } from "../../deskComposer";
 import { DeskMissionChip } from "../mission-chip";
-import { WorkingLine } from "./working-line";
+import { WorkingLine, workingLineSince } from "./working-line";
 import { SessionChip } from "./session-chip";
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
@@ -584,12 +584,12 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
     };
   }, [lit]);
   // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
-  // owl's time counts from that call's start when its record names one, else from the operator's last prompt.
+  // owl's time counts from that call's start when its record names one, else from the turn's start (`workingLineSince`).
   const footNode = (live: ToolLine | null) => (
     <div className="flex min-w-0 flex-col gap-md">
       {working ? (
         <div className="flex min-w-0 flex-col" data-conversation-working="true">
-          <WorkingLine phase={conversationPhase(turns.at(-1))} since={live?.startedAtMs ?? workingSince} />
+          <WorkingLine phase={conversationPhase(turns.at(-1))} since={workingLineSince(workingSince, live?.startedAtMs ?? null)} />
           {live ? <LiveToolLine line={live} /> : null}
         </div>
       ) : null}

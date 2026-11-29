@@ -55,6 +55,8 @@ export type PhoneAgent = {
   device_label: string | null;
   /** When the Mac's core last saw this agent change state (epoch ms); the phone counts the elapsed time from it. */
   changed_at_unix_ms: number | null;
+  /** The desktop row's own time: while it works, the turn's start, which the working line counts from; absent while the row has none, and from a Mac that predates it. */
+  last_prompt_at_unix_ms?: number;
   /** The desktop row's second line (`RowLine`), worded the same way. */
   line: { text: string; mode: LineMode; tone: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef; subject?: AskSubject } | null;
   status_code: AgentStatusCode;

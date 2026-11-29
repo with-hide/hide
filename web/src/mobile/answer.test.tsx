@@ -455,3 +455,20 @@ it("says a command runs by the clock from its start, never by what it runs", asy
     await unmount();
   }
 });
+
+// Before, the phone's owl counted from the agent's last word or state change, while the desktop's counted from the turn's
+// start, so the two screens of one turn read different times; now both read the row's turn start.
+it("counts the owl's time from the turn's start the row carries, as the desktop's line does", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-23T09:00:00Z") });
+  const started = Date.now() - 90_000;
+  const { container, serve, unmount } = await openDetail({ answer: true }, agent({ status_code: "working", mark: "going", changed_at_unix_ms: Date.now() - 2_000, last_prompt_at_unix_ms: started }));
+  try {
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "테스트를 돌려 볼게요.", truncated: false, at_ms: Date.now() - 5_000 }], before: null, running: null });
+    expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·1m$/u);
+    // A command that began in the turn counts from its own start.
+    await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "append", messages: [], running: { kind: "command", since_ms: Date.now() - 42_000 } });
+    expect(container.querySelector('[data-working-line="other"]')?.textContent).toMatch(/·42s$/u);
+  } finally {
+    await unmount();
+  }
+});

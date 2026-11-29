@@ -601,6 +601,19 @@ it("counts the owl's time from the running call's start, and from the last promp
   expect(owl()).toMatch(/·6m$/u);
 });
 
+// A second message: before, until the session read caught up, the owl counted from the last turn's call left running
+// (the record still showed that turn), so it read 13m for a moment; a call that began before the turn did is not the
+// turn's, and the owl counts from the turn's start the row carries.
+it("counts the owl's time from the new turn's start while the record still shows the last turn's open call", async () => {
+  const { container } = await mount();
+  const now = Date.now();
+  useShellStore.setState({ agents: [{ ...workingRow(), last_prompt_at_unix_ms: now - 1_000 }] });
+  const owl = () => container.querySelector("[data-working-line]")?.textContent ?? "";
+  const left = { ...shell("r1", "pnpm test", "in_progress"), _meta: { hide: { at_ms: now - 13 * 60_000 } } };
+  await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘"), left], parts: {}, sessions: {} } as ThreadPage);
+  expect(owl()).toMatch(/·[0-3]s$/u);
+});
+
 // A gray line the operator opened, whose first calls come with the page before, stayed keyed by its old first call and
 // folded on its own; now it stays open, and one press folds it.
 it("keeps an opened gray line open when the page before adds calls at its start, and folds it with one press", async () => {

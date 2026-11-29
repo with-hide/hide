@@ -505,6 +505,11 @@ pub mod phone {
         /// When the core last saw the agent change state; the phone counts the
         /// elapsed time from it, so time passing sends nothing.
         pub changed_at_unix_ms: Option<u64>,
+        /// The desktop row's own time (`last_prompt_at_unix_ms`): the running
+        /// turn's start as the core saw it, which the phone's working line
+        /// counts from as the desktop's does; absent while the row has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub last_prompt_at_unix_ms: Option<u64>,
         pub line: Option<Line>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
@@ -1269,6 +1274,9 @@ pub mod phone {
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
+                last_prompt_at_unix_ms: agent
+                    .get("last_prompt_at_unix_ms")
+                    .and_then(Value::as_u64),
                 line: line(agent),
                 detail: agent
                     .get("detail")

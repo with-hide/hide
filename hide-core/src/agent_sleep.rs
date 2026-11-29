@@ -521,6 +521,7 @@ impl SleepRecord {
                 .unwrap_or_default(),
             label,
             changed_at_unix_ms,
+            turn_started_at_unix_ms: None,
             facts: None,
             notification_pending: false,
             notification_finalized: false,

@@ -255,6 +255,10 @@ pub struct SessionAgentPayload {
     /// When the core last saw this agent change state, in epoch ms.
     #[serde(default)]
     pub changed_at_unix_ms: Option<u64>,
+    /// When the core saw the agent's running turn begin, in epoch ms; laid
+    /// on by the label overlay, never read from the engine.
+    #[serde(skip)]
+    pub turn_started_at_unix_ms: Option<u64>,
     /// What the label worker read of the current session, if proven; laid
     /// on by the label overlay, never read from the engine.
     #[serde(skip)]
@@ -915,14 +919,20 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         human_turn: None,
         status_word_visible: true,
         changed_at_unix_ms: agent.changed_at_unix_ms,
-        last_prompt_at_unix_ms: agent.facts.as_ref().and_then(|facts| {
-            facts
-                .operator_request
-                .iter()
-                .chain(facts.other_request.iter())
-                .map(|request| request.at_unix_ms)
-                .filter(|at| *at > 0)
-                .max()
+        // The running turn's start as the core saw it, in the observation
+        // that turned the row working; the session's latest request only at
+        // rest or for a turn whose start the core did not see, since its read
+        // lands after the row turns working.
+        last_prompt_at_unix_ms: agent.turn_started_at_unix_ms.or_else(|| {
+            agent.facts.as_ref().and_then(|facts| {
+                facts
+                    .operator_request
+                    .iter()
+                    .chain(facts.other_request.iter())
+                    .map(|request| request.at_unix_ms)
+                    .filter(|at| *at > 0)
+                    .max()
+            })
         }),
         last_conversation_at_unix_ms: agent.facts.as_ref().and_then(|facts| {
             facts
