@@ -6,8 +6,10 @@
 # and its version, engine and rules moved under [screen], unchanged but for
 # the rules marked as added by Hide.
 # Added by Hide: `asks = "sign_in"` on the rules of its first screens in a
-# config folder with no login, which no evaluator reads
-# (docs/delivery/registration.md, a start that waits on them).
+# config folder with no login, and `asks = "folder_trust"` on the rule of its
+# question whether to trust a folder, which no evaluator reads
+# (docs/agent-hooks.md, Folder trust for the folders Hide starts agents in;
+# docs/delivery/registration.md, a start that waits on them).
 schema = 1
 id = "claude-code"
 name = "Claude Code"
@@ -57,7 +59,7 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.11.29.1"
+version = "2026.11.29.2"
 min_engine_version = 2
 updated_at = "2026-10-11T00:00:00Z"
 
@@ -152,6 +154,22 @@ any = [
     { contains = ["Select login method:"] },
     { contains = ["Claude account with subscription"] },
   ] },
+]
+
+# Added by Hide: Claude Code's question whether to trust the folder it starts
+# in (2.1.302, captured in an agent journey's repository whose trust Hide
+# recorded none of), which starts on "No, exit".
+[[screen.rules]]
+id = "trust_folder"
+state = "blocked"
+asks = "folder_trust"
+priority = 990
+region = "after_last_horizontal_rule"
+visible_blocker = true
+all = [
+  { contains = ["Accessing workspace:"] },
+  { contains = ["Quick safety check"] },
+  { contains = ["Yes, I trust this folder"] },
 ]
 
 [[screen.rules]]

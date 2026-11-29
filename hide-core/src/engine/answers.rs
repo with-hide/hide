@@ -329,7 +329,7 @@ mod tests {
     const NAMED: &[(&str, &[&str])] = &[
         ("amp", &[]),
         ("antigravity", &["folder_trust"]),
-        ("claude-code", &["sign_in"]),
+        ("claude-code", &["folder_trust", "sign_in"]),
         ("cline", &[]),
         ("codex", &["folder_trust", "sign_in"]),
         ("copilot", &[]),
