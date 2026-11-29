@@ -531,7 +531,7 @@ export const PaneView = memo(function PaneView({
             </Hint>
           </div>
         ) : null}
-        <PaneHeaderBand paneId={paneId} header={header} actions={actions} />
+        {conversation ? null : <PaneHeaderBand paneId={paneId} header={header} actions={actions} />}
         {pane.failed_terminal_id ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-sm overflow-auto bg-card px-lg text-center" data-pane-restore-failed={paneId}>
             <CircleAlertIcon className="size-(--size-icon-lg) shrink-0 text-destructive" aria-hidden="true" />
@@ -553,7 +553,11 @@ export const PaneView = memo(function PaneView({
             {caption.text}
           </button>
         ) : null}
-        {conversation ? <div tabIndex={-1} className="absolute inset-0 z-10 flex min-h-0 min-w-0 bg-background" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)}><PaneConversation paneId={paneId} actions={actions} /></div> : null}
+        {/* The conversation starts under the same turn row the terminal shows, so both modes say the turn alike. */}
+        {conversation ? <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col bg-background">
+          <PaneHeaderBand paneId={paneId} header={header} actions={actions} flow />
+          <div tabIndex={-1} className="flex min-h-0 min-w-0 flex-1" data-pane-conversation={paneId} onFocusCapture={() => actions.focusPane(paneId)} onPointerDownCapture={() => actions.focusPane(paneId)}><PaneConversation paneId={paneId} actions={actions} /></div>
+        </div> : null}
       </div>
       {input ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 border-2 border-primary" data-pane-focus-outline="true" />

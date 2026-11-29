@@ -197,6 +197,21 @@ it("says the parent waits on its working children after the request, in the side
   } finally { await unmount(); }
 });
 
+it("says the background tasks an ended turn left after its other words, with the core's count", async () => {
+  const finished = await mount({ working: false, notice: null, band: null, request: { text: "Set up the practice folder", images: 0 }, finished: true, progress: "Put the plan in plan.md", waiting_on_background: 2 }, [], { paneId: "solo" });
+  try {
+    const row = finished.container.querySelector('[data-pane-header-band="finished"]')!;
+    expect(row.querySelector('[data-pane-turn-part="answer"]')?.textContent).toBe("→DonePut the plan in plan.md·Waiting on 2 background tasks");
+    expect(row.querySelector("[data-pane-background-wait]")?.textContent).toBe("Waiting on 2 background tasks");
+  } finally { await finished.unmount(); }
+  // A turn waiting on its background tasks alone still says its request and them.
+  const alone = await mount({ working: false, notice: null, band: null, request: { text: "Run the build", images: 0 }, waiting_on_background: 1 }, [], { paneId: "solo" });
+  try {
+    const row = alone.container.querySelector('[data-pane-header-band="waiting"]')!;
+    expect(row.textContent).toBe("Run the build→Waiting on 1 background task");
+  } finally { await alone.unmount(); }
+});
+
 it("draws each child's logo after its status mark in the tree popover", async () => {
   const agents = childrenFixture().map((row) => row.pane_id === "working" ? { ...row, agent_kind: "codex" } : row);
   const { container, unmount } = await mount({ working: false, notice: null, band: null }, agents);
