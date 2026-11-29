@@ -86,6 +86,9 @@ fn run_row(folder: &Folder, programs: &[&str], environment: &[(&str, OsString)])
     let answer = folder.home.path().join("found.txt");
     let log = std::fs::File::create(node_log(folder)).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
+    #[allow(clippy::disallowed_methods)]
+    // env_clear: a row's environment is built from nothing, as the way it
+    // names gives a process; the Windows row names the login variables.
     command
         .args(["--exact", "role::play", "--nocapture", "--test-threads=1"])
         .stdin(Stdio::null())
@@ -340,7 +343,11 @@ fn a_pane_of_a_core_whose_login_shell_never_answers_starts_at_the_deadline() {
     row.retain(|(name, _)| *name != "SHELL");
     row.push(("SHELL", shell.into()));
     let found = run_row(&folder, &programs, &row);
-    assert_found("a login shell that never answers", &found, &[IN_INSTALL_FOLDER]);
+    assert_found(
+        "a login shell that never answers",
+        &found,
+        &[IN_INSTALL_FOLDER],
+    );
     let log = std::fs::read_to_string(node_log(&folder)).unwrap();
     assert!(
         log.contains("platform.login_shell_unread"),
@@ -349,8 +356,9 @@ fn a_pane_of_a_core_whose_login_shell_never_answers_starts_at_the_deadline() {
 }
 
 /// A core a Task Scheduler task, or a node a Windows SSH session, starts,
-/// with its environment cleared to the profile folder, the system folder
-/// every Windows process needs, and a `PATH` of the system's folders alone:
+/// with its environment cleared to the login variables every Windows
+/// process needs (`hide_platform::process::LOGIN_CHILD_VARIABLES`), the
+/// profile folder the fixture's and a `PATH` of the system's folders alone:
 /// the program the probe finds in an install folder under the profile is
 /// the one the pane runs.
 #[cfg(windows)]
@@ -358,14 +366,15 @@ fn a_pane_of_a_core_whose_login_shell_never_answers_starts_at_the_deadline() {
 fn a_pane_of_a_core_a_task_started_runs_what_the_probe_found() {
     let folder = Folder::new();
     let programs = account(&folder);
-    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let root = PathBuf::from(&system);
+    let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
     let path = std::env::join_paths([root.join("System32"), root.clone()]).unwrap();
-    let row = vec![
-        ("USERPROFILE", OsString::from(folder.home.path())),
-        ("SystemRoot", system),
-        ("PATH", path),
-    ];
+    let mut row: Vec<(&str, OsString)> = hide_platform::process::LOGIN_CHILD_VARIABLES
+        .iter()
+        .filter(|name| !matches!(**name, "PATH" | "USERPROFILE"))
+        .filter_map(|name| Some((*name, std::env::var_os(name)?)))
+        .collect();
+    row.push(("USERPROFILE", folder.home.path().into()));
+    row.push(("PATH", path));
     let found = run_row(&folder, &programs, &row);
     assert_found("task", &found, &programs);
 }
