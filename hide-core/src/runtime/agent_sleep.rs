@@ -482,12 +482,29 @@ impl Runtime {
         self.wake_visited(entered, looked)
     }
 
-    /// A screen of this machine shows it again after none did (`look.rs`,
-    /// `any_shows`): its tab in front comes back on screen, a visit of that
-    /// tab as a committed one that changes the tab is, so an agent that
-    /// slept there while nothing showed this machine wakes (ADR 0020).
-    pub(super) fn agent_sleep_screen_back(&mut self, shown_before: bool) -> bool {
-        !shown_before && self.look.any_shows() && self.agent_sleep_visit(None)
+    /// Whether a screen shows this machine moved (`look.rs`, `any_shows`):
+    /// a visit of the tab in front, whichever machine holds it. Shown again
+    /// after none did, this machine's tab in front is entered as a committed
+    /// visit that changes the tab is, and the device in front's tabs on
+    /// screen are read again as its session confirming them is, so an agent
+    /// that slept there while nothing showed this machine wakes (ADR 0020);
+    /// going dark leaves that device's tabs off screen, so the return enters
+    /// them.
+    pub(super) fn agent_sleep_screen_moved(&mut self, shown_before: bool) -> bool {
+        let shown = self.look.any_shows();
+        if shown == shown_before {
+            return false;
+        }
+        let mut changed = shown && self.agent_sleep_visit(None);
+        let device = self
+            .look
+            .front()
+            .filter(|front| *front != self.node.as_str())
+            .map(str::to_owned);
+        if let Some(device) = device {
+            changed |= self.node_agent_sleep_visit(&device);
+        }
+        changed
     }
 
     fn wake_visited(&mut self, entered: Vec<String>, looked: Vec<String>) -> bool {
@@ -1171,8 +1188,9 @@ impl Runtime {
     /// and says which (`viewed_panes`, B17).
     pub(super) fn agent_sleep_on_screen(&self, device: Option<&str>) -> HashSet<String> {
         let tabs = match device {
-            _ if !self.look.any_shows() => Vec::new(),
-            None if self.device_in_front(self.node.as_str()) => self.shown_agent_tabs(),
+            None if self.look.any_shows() && self.device_in_front(self.node.as_str()) => {
+                self.shown_agent_tabs()
+            }
             None => Vec::new(),
             Some(device) => self.shown_node_tabs(device),
         };
@@ -1206,9 +1224,11 @@ impl Runtime {
     }
 
     /// The tabs of a node's session on screen: its Agent areas' while it is
-    /// in front with them, else the tab its engine has in front.
+    /// in front with them, else the tab its engine has in front; none while
+    /// it is behind, or while no screen shows this machine (`any_shows`).
+    /// Agent sleep's "on screen" and a node's visit both read it.
     fn shown_node_tabs(&self, device: &str) -> Vec<String> {
-        if !self.device_in_front(device) {
+        if !self.look.any_shows() || !self.device_in_front(device) {
             return Vec::new();
         }
         if let Some(key) = self.front_workspace_key().filter(|key| key.0 == device)

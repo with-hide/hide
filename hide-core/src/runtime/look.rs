@@ -483,7 +483,7 @@ impl Runtime {
                 runtime.look.shown_there = shown_there;
             })
             .1;
-        let woke = self.agent_sleep_screen_back(shown_before);
+        let woke = self.agent_sleep_screen_moved(shown_before);
         // A window holding the keyboard draws this machine's Views only
         // while one shows its own screen (`keyboard_draws`).
         self.settle_seen_views() | read | woke
@@ -559,7 +559,7 @@ impl Runtime {
         }));
         let shown_before = self.look.any_shows();
         let read = self.change_look(|runtime| runtime.look.views = views).1;
-        let woke = self.agent_sleep_screen_back(shown_before);
+        let woke = self.agent_sleep_screen_moved(shown_before);
         // A view holding the keyboard sees the View in front of it
         // (`keyboard_draws`).
         self.settle_seen_views() | read | woke
