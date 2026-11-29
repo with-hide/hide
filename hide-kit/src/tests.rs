@@ -242,7 +242,7 @@ impl Fixture {
             legacy: Vec::new(),
             stop: Arc::default(),
             profiles: None,
-            hooks_only: false,
+            keeps: crate::Keeps::All,
         };
         Self {
             _dir: dir,

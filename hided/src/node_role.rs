@@ -510,6 +510,8 @@ impl NodeRole {
         roots_changed: Option<RootsChanged>,
         updates: Option<Updates>,
     ) -> Result<Self, String> {
+        let program = std::env::current_exe()
+            .map_err(|error| format!("the node could not tell where it runs from: {error}"))?;
         // A node the operator disconnected stays so from its first look.
         let first = if placement.disconnected {
             Phase::Disconnected
@@ -547,12 +549,7 @@ impl NodeRole {
             sign_in,
             sign_ins,
             became_core: watch::Sender::new(false),
-            install: std::env::current_exe().map_or_else(
-                |_| Installation::default(),
-                |program| {
-                    node_installation(&program, hide_platform::host::home_dir().ok().as_deref())
-                },
-            ),
+            install: node_installation(&program, hide_platform::host::home_dir().ok().as_deref()),
         });
         let home = home.to_owned();
         let thread = {
@@ -1619,7 +1616,7 @@ fn carry_link(
         .map_err(|error| LinkFailure::Transport(format!("relay_forward: {error}")))?;
     let terminals = Arc::new(NodeTerminals::for_screen(
         Arc::clone(&shared.screen),
-        shared.install.panes.clone(),
+        shared.install.clone(),
     ));
     let roots = match &shared.roots_changed {
         Some(changed) => {
@@ -1651,7 +1648,6 @@ fn carry_link(
         link,
         identity,
         &terminals,
-        &shared.install,
         &roots,
         browser
             .as_ref()
@@ -1674,7 +1670,6 @@ fn serve(
     writer: LocalStream,
     identity: &NodeIdentity,
     terminals: &NodeTerminals,
-    install: &Installation,
     roots: &hide_host::serve::OpenedRoots,
     browser: Option<&dyn hide_host::link_bridge::BrowserGateway>,
 ) -> Result<String, String> {
@@ -1691,9 +1686,6 @@ fn serve(
             opened_roots: Some(roots),
             browser,
             worktree_facts: identity.worktree_facts.clone(),
-            // The core keeps this machine's kit through the link, as the
-            // node's start decided it (`node_installation`).
-            install: install.clone(),
             panes: None,
         },
     )
@@ -1704,8 +1696,10 @@ fn serve(
 /// The installation a node-role daemon running `program` is, for the
 /// account at `home`: its kit takes its parts from the app or the build Hide
 /// placed that it runs (a development build installs nothing), and its
-/// panes name the installation that kit writes the hooks of. Panes an
-/// earlier start named by its folder keep reaching it (`Installation::of`).
+/// panes name the installation that kit writes the hooks of. A call from a
+/// pane an earlier start named by its folder is answered when it holds the
+/// node's reference (`Installation::also`); bridge discovery finds the
+/// node by its own name only.
 fn node_installation(program: &Path, home: Option<&Path>) -> Installation {
     Installation::of(
         hide_host::serve::KitPlace::of_program(program, home),
@@ -1747,13 +1741,25 @@ mod tests {
             }
             exe(folder, names[0])
         };
+        struct NoScreen;
+        impl hide_node::terminal::OutputSink for NoScreen {
+            fn output(&self, _: &str, _: &[u8], _: bool) {}
+            fn forget(&self, _: &str) {}
+            fn clipboard(&self, _: &str, _: &[u8]) {}
+        }
+        // What its panes are handed and what its link's kit writes, both read
+        // from the terminals a link of the role serves with (`serve_link`).
         let agrees = |program: &Path| {
-            let install = node_installation(program, Some(&home));
+            let terminals = NodeTerminals::for_screen(
+                Arc::new(NoScreen),
+                node_installation(program, Some(&home)),
+            );
+            let install = hide_host::serve::Terminals::installation(&terminals).clone();
             let written = hide_host::kit::kit_target(&install.kit, &home, Default::default())
                 .ok()
                 .map(|target| target.install);
             assert_eq!(
-                install.id().map(str::to_owned),
+                terminals.pane_install().map(|pane| pane.id.clone()),
                 written,
                 "{}",
                 program.display()

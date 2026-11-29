@@ -83,6 +83,15 @@ pub fn handle(
                 bundled(kit_dir, env, action, cli_dir, retirement_projects),
             );
         }
+        KitPlace::KeptByAccount => {
+            let home = env.home.clone().ok_or_else(|| {
+                HostError::new(
+                    ErrorCode::Unsupported,
+                    "HOME is not set, so Hide cannot tell what this account keeps",
+                )
+            })?;
+            return run_kept_by_account(&home, action, Arc::clone(&env.stop));
+        }
         KitPlace::Standalone => {
             return Err(HostError::new(
                 ErrorCode::Unsupported,
@@ -152,6 +161,7 @@ pub fn kit_target(
         }
         KitPlace::Guest { root, .. } => Ok(hide_kit::guest_target(root, home, stop)),
         KitPlace::Bundled(kit_dir) => Ok(hide_kit::local_target(kit_dir, home, stop)),
+        KitPlace::KeptByAccount => Ok(hide_kit::kept_elsewhere_target(home, stop)),
         KitPlace::Standalone => Err(HostError::new(
             ErrorCode::Unsupported,
             hide_kit::STANDALONE_REASON,
@@ -264,6 +274,26 @@ pub fn run_guest(
             Err(HostError::new(
                 ErrorCode::Unsupported,
                 "A guest's installation does not keep the account's store",
+            ))
+        }
+        KitAction::Status => to_value(hide_kit::status(&target)),
+        KitAction::Remove => Err(not_removed()),
+    }
+}
+
+/// Answers one `kit` request of a node that keeps nothing
+/// ([`KitPlace::KeptByAccount`]): a pass reads what the account's own Hide
+/// keeps and writes nothing (`hide_kit::Keeps::Nothing`).
+fn run_kept_by_account(home: &Path, action: KitAction, stop: Arc<AtomicBool>) -> HostResult<Value> {
+    let target = hide_kit::kept_elsewhere_target(home, stop);
+    match action {
+        KitAction::Apply | KitAction::Reinstall { .. } => {
+            to_value(hide_kit::apply(&target, &scope_of(action)))
+        }
+        KitAction::Store { .. } | KitAction::FollowStore | KitAction::StoreExport => {
+            Err(HostError::new(
+                ErrorCode::Unsupported,
+                "The account's own Hide keeps the account's store",
             ))
         }
         KitAction::Status => to_value(hide_kit::status(&target)),
@@ -386,7 +416,8 @@ pub struct Installation {
     pub panes: Option<PaneInstall>,
     /// The other names whose panes it answers, each answer naming the pane's
     /// own: the panes an earlier start named under another name, which
-    /// outlive a start.
+    /// outlive a start. Such a pane reaches it by a reference it holds;
+    /// bridge discovery declares and finds [`Installation::id`] alone.
     pub also: Vec<String>,
 }
 
@@ -421,7 +452,7 @@ impl Installation {
             KitPlace::Installed { root, .. }
             | KitPlace::Build { root, .. }
             | KitPlace::Guest { root, .. } => Some(of_root(root)),
-            KitPlace::Standalone => None,
+            KitPlace::KeptByAccount | KitPlace::Standalone => None,
         };
         let mut also = also.to_vec();
         if let Some(own) = pane_install(program)
@@ -437,12 +468,12 @@ impl Installation {
     /// account (PRD device-connect-iroh D-46): its panes, those the split
     /// left and those it starts, name the installation the split recorded,
     /// this machine's own Hide, whose hook entries act in them and which
-    /// keeps and judges those entries itself. The node keeps no hook entries
-    /// of its own, so no start there is judged on entries that act in no
-    /// pane.
+    /// keeps and judges those entries itself. The node keeps nothing of its
+    /// own ([`KitPlace::KeptByAccount`]): its kit reads every part as that
+    /// Hide's, so no start there is judged on entries that act in no pane.
     pub fn left_by_split(panes: Option<PaneInstall>) -> Self {
         Self {
-            kit: KitPlace::Standalone,
+            kit: KitPlace::KeptByAccount,
             panes,
             also: Vec::new(),
         }

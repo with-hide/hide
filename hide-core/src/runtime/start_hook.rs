@@ -222,9 +222,9 @@ pub(crate) fn piece_start(piece: &KitPieceSnapshot) -> StartHook {
         ComponentState::Off => StartHook::Refused(HookRefusal::Off),
         // The operator took it out: only Reinstall brings it back (D-26),
         // which the machine's row offers for the same piece, by the same
-        // judgment (`KitPieceSnapshot::repairs`, its `problems` line).
-        ComponentState::Removed if piece.repairs => StartHook::Refused(HookRefusal::Missing),
-        ComponentState::Removed => StartHook::Pass(HookRefusal::Missing),
+        // judgment (`KitPieceSnapshot::repairs`, true for a removed piece of
+        // an agent that is on, its `problems` line).
+        ComponentState::Removed => StartHook::Refused(HookRefusal::Missing),
         // The operator's own edit is theirs until Reinstall and may still
         // report; any other older entry is replaced by a pass.
         ComponentState::Outdated if cause == Some(PartCause::Edited) => StartHook::Ready,

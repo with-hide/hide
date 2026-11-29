@@ -207,8 +207,11 @@ function AgentsStep({ actions, reopened, desktop, primary, chosen, onChoose, onN
   const proceed = () => {
     if (applying || (agents.length === 0 && !unavailable && !refused)) return;
     const picked = agents.filter((agent) => on.has(agent.id)).map((agent) => agent.id);
+    // The core's rule for an unchanged choice (`switch_agents_here`): a pass is queued for any piece that
+    // needs attention, a hook too old for its agent among them (the pass reads the agent's version again),
+    // which is wider than what Reinstall repairs (`repairs`).
     const unchanged = !unavailable && !refused && agents.every((agent) => !tileSwitchable(agent) || (
-      agent.enabled === on.has(agent.id) && (!agent.enabled || [agent.skill, agent.hook].every((piece) => !piece?.repairs))
+      agent.enabled === on.has(agent.id) && (!agent.enabled || [agent.skill, agent.hook].every((piece) => !piece || !["outdated", "not_installed", "removed", "failed"].includes(piece.state)))
     ));
     // The core queues no work for a healthy unchanged Help choice, so there
     // will be no later kit report to wait for.

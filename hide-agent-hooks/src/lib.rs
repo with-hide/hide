@@ -55,7 +55,7 @@ pub use diagnosis::{
 };
 pub use install::{
     HookStatus, InstallFailure, InstallOutcome, RemoveOutcome, Taken, install, install_with,
-    installed_helper_path, remove,
+    installed_helper_path, remove, remove_with,
 };
 pub use runtime::{
     AgentRuntime, HELPER_BINARY_NAME, HOOK_ENTRY_VERSION, HOOK_SOURCE_NAME, HOOK_VERSION,

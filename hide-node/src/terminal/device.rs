@@ -559,9 +559,10 @@ pub struct NodeTerminals {
     /// Where a node that outlives its links keeps its holders, in place of
     /// the device node's folders.
     resident: Option<ResidentFolders>,
-    /// The installation the panes it starts name, which its role decided
-    /// (`hide_host::kit::Installation::panes`).
-    install: Option<hide_host::kit::PaneInstall>,
+    /// The installation the node is, which its role decided: its panes
+    /// name its `panes` part, and its link's services judge its hooks by it
+    /// (`hide_host::serve::Terminals::installation`).
+    install: hide_host::kit::Installation,
 }
 
 /// The folders of a node that outlives its links (a guest's node, PRD
@@ -575,8 +576,8 @@ pub struct ResidentFolders {
 
 impl NodeTerminals {
     /// The service of a device's node, started over its pane holders when
-    /// its core asks (`Call::HoldersStart`); its panes name `install`.
-    pub fn new(install: Option<hide_host::kit::PaneInstall>) -> Self {
+    /// its core asks (`Call::HoldersStart`), of the installation `install`.
+    pub fn new(install: hide_host::kit::Installation) -> Self {
         Self {
             service: Mutex::default(),
             holders: Mutex::default(),
@@ -595,7 +596,7 @@ impl NodeTerminals {
     pub fn resident(
         tap: Arc<dyn OutputSink>,
         folders: ResidentFolders,
-        install: Option<hide_host::kit::PaneInstall>,
+        install: hide_host::kit::Installation,
     ) -> Self {
         let mut terminals = Self::new(install);
         terminals.screen = Some(tap);
@@ -606,6 +607,12 @@ impl NodeTerminals {
         // sends them (`forward_diagnostic_or`).
         terminals.uplink.stop();
         terminals
+    }
+
+    /// The installation the panes it starts name, the one its pane holders
+    /// are handed (`LocalPanes::for_account`).
+    pub fn pane_install(&self) -> Option<&hide_host::kit::PaneInstall> {
+        self.install.panes.as_ref()
     }
 
     /// A screen on the host's tap sizes `pane` (PRD device-connect-iroh
@@ -684,10 +691,7 @@ impl NodeTerminals {
     /// core-host-node-remote-core D-06): its panes run in its pane holders,
     /// and their output reaches its own `screen` always, and its link only
     /// while the core says a screen of the core's own draws them.
-    pub fn for_screen(
-        screen: Arc<dyn OutputSink>,
-        install: Option<hide_host::kit::PaneInstall>,
-    ) -> Self {
+    pub fn for_screen(screen: Arc<dyn OutputSink>, install: hide_host::kit::Installation) -> Self {
         let mut terminals = Self::new(install);
         terminals.uplink.withhold(true);
         terminals.screen = Some(screen);
@@ -765,6 +769,10 @@ impl NodeTerminals {
 }
 
 impl hide_host::serve::Terminals for NodeTerminals {
+    fn installation(&self) -> &hide_host::kit::Installation {
+        &self.install
+    }
+
     /// The node's terminals over its own pane holders, in the device node's
     /// own state folder (`hide_kit::layout::device_node_state`), apart from
     /// a Hide that runs on the same account, so neither reconciles the
@@ -804,7 +812,7 @@ impl hide_host::serve::Terminals for NodeTerminals {
             opened,
             Arc::clone(&started),
             home,
-            self.install.clone(),
+            self.install.panes.clone(),
         );
         let panes: Arc<dyn hide_node_link::holders::PaneHolders> = Arc::new(match self.resident {
             Some(_) => panes.scanning_again(),

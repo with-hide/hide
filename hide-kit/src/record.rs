@@ -316,9 +316,9 @@ impl Record {
     }
 }
 
-/// What a write of the piece `code` into an agent's account (its default
-/// account, or the profile account `target`) does before it takes another
-/// installation's entries over: forgets the piece in each such
+/// What a write or a removal of the piece `code` in an agent's account (its
+/// default account, or the profile account `target`) does before it takes
+/// another installation's entries over: forgets the piece in each such
 /// installation's part of `record` and saves the record, so a write that
 /// never lands leaves only a record the owner's next pass mends.
 pub(crate) fn taking_over<'r>(
@@ -326,7 +326,7 @@ pub(crate) fn taking_over<'r>(
     home: &'r Path,
     code: &'r str,
     target: Option<&'r str>,
-) -> impl FnOnce(&hide_agent_hooks::Taken) -> Result<(), String> + 'r {
+) -> impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String> + 'r {
     move |taken| {
         let mut changed = false;
         for install in taken {
@@ -336,6 +336,21 @@ pub(crate) fn taking_over<'r>(
             save(home, record)?;
         }
         Ok(())
+    }
+}
+
+/// [`taking_over`] for a removal from the default account with a record
+/// that may not have been read: with none, a removal that would take
+/// another installation's entries is refused, since nothing could tell
+/// that installation they went.
+pub(crate) fn taking_over_read<'r>(
+    record: &'r mut Result<Record, crate::KitRefusal>,
+    home: &'r Path,
+    code: &'r str,
+) -> impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String> + 'r {
+    move |taken| match record {
+        Ok(record) => taking_over(record, home, code, None)(taken),
+        Err(refusal) => Err(refusal.detail.clone()),
     }
 }
 

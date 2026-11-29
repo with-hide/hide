@@ -62,7 +62,7 @@ pub use agents::{
 };
 pub use coordination_retirement::preflight as retirement_preflight;
 pub use current::CURRENT;
-pub use device::{device_target, guest_target, remove_guest};
+pub use device::{device_target, guest_target, kept_elsewhere_target, remove_guest};
 pub use legacy::{BuildPlace, build_of, is_build_name};
 pub use local::{STANDALONE_REASON, bundled_kit_dir, holds_package_runtime, local_target};
 pub use record::kit_state_dir;
@@ -334,12 +334,46 @@ pub struct KitTarget {
     /// once it holds the account's lock. `None` leaves every profile account
     /// as the record has it: a caller with no profile file.
     pub profiles: Option<ProfileSource>,
-    /// The installation of another machine's work on this account (a
-    /// guest's, PRD device-connect-iroh D-77 (4)): it keeps its hook entries
-    /// and the agents' pieces and nothing else here. The account's `hide`
-    /// command, its login agents and the retirement of an old layout are
-    /// the account's own Hide's, and this pass leaves them alone.
-    pub hooks_only: bool,
+    /// What of Hide's this installation keeps on the account.
+    pub keeps: Keeps,
+}
+
+/// What of Hide's an installation keeps on its account.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Keeps {
+    /// Every part: the `hide` command, the hooks, the agents' pieces, the
+    /// store and the retirement of an old layout.
+    All,
+    /// Its hook entries and the agents' pieces and nothing else: the
+    /// installation of another machine's work on this account (a guest's,
+    /// PRD device-connect-iroh D-77 (4)). The account's `hide` command, its
+    /// login agents, its store and the retirement of an old layout are the
+    /// account's own Hide's, and its pass leaves them alone.
+    Hooks,
+    /// Nothing: its panes name the account's own Hide, whose hook entries
+    /// act in them and which keeps and judges them (the folder a split left,
+    /// PRD device-connect-iroh D-46). Its report reads every part and piece
+    /// as the account's own Hide's, and no pass of it writes a file or the
+    /// record ([`status`], [`apply`]).
+    Nothing,
+}
+
+impl KitTarget {
+    /// Whether the account's `hide` command, login agents, store and old
+    /// layout are left to the account's own Hide.
+    pub fn hooks_only(&self) -> bool {
+        self.keeps != Keeps::All
+    }
+}
+
+/// Why a part or piece of an installation that keeps nothing
+/// ([`Keeps::Nothing`]) reads absent.
+pub(crate) fn kept_by_account(location: String) -> Reason {
+    Reason::with(
+        PartCause::OtherInstall,
+        location,
+        "the account's own Hide keeps it; this installation keeps none".to_owned(),
+    )
 }
 
 /// What an apply is allowed to do. The launch or connection pass is the
@@ -488,13 +522,16 @@ pub(crate) enum Observed {
 
 fn observe(id: ComponentId, target: &KitTarget) -> Observed {
     match id {
-        ComponentId::Cli if target.hooks_only => Observed::Absent(Reason::with(
+        ComponentId::ClaudeCodeHook | ComponentId::CodexHook if target.keeps == Keeps::Nothing => {
+            Observed::Absent(kept_by_account(location(id, target)))
+        }
+        ComponentId::Cli if target.hooks_only() => Observed::Absent(Reason::with(
             PartCause::OtherInstall,
             cli::link_path(target).display().to_string(),
             "the hide command of this account is its own Hide's; this installation keeps none"
                 .to_owned(),
         )),
-        ComponentId::CoordinationRetirement if target.hooks_only => Observed::Absent(
+        ComponentId::CoordinationRetirement if target.hooks_only() => Observed::Absent(
             Reason::not_changed("the old layout of this account is its own Hide's to retire"),
         ),
         ComponentId::Cli => cli::observe(target),
@@ -532,14 +569,25 @@ fn install(id: ComponentId, target: &KitTarget, record: &mut record::Record) -> 
     }
 }
 
-/// Takes a part out because the agent whose hook it is was switched off.
-fn turn_off(id: ComponentId, target: &KitTarget) -> Result<(), String> {
+/// Takes a part out because the agent whose hook it is was switched off;
+/// another installation's entries taken out with it are recorded first, as
+/// a write records them ([`record::taking_over`]).
+fn turn_off(
+    id: ComponentId,
+    target: &KitTarget,
+    record: &mut record::Record,
+) -> Result<(), String> {
+    let taking_over = record::taking_over(record, &target.home, id.code(), None);
     match id {
         // An agent's switch turns its hook part off (`agent_kit::part_gate`).
-        ComponentId::ClaudeCodeHook => {
-            hooks::turn_off(target, hide_agent_hooks::AgentRuntime::ClaudeCode)
+        ComponentId::ClaudeCodeHook => hooks::turn_off(
+            target,
+            hide_agent_hooks::AgentRuntime::ClaudeCode,
+            taking_over,
+        ),
+        ComponentId::CodexHook => {
+            hooks::turn_off(target, hide_agent_hooks::AgentRuntime::Codex, taking_over)
         }
-        ComponentId::CodexHook => hooks::turn_off(target, hide_agent_hooks::AgentRuntime::Codex),
         ComponentId::Cli | ComponentId::CoordinationRetirement => {
             Err(format!("{} cannot be turned off", id.label()))
         }
@@ -666,7 +714,10 @@ pub(crate) fn lock_account(target: &KitTarget) -> Result<AccountLock, KitRefusal
 /// a re-read never lists parts and agents a pass could not install, and the
 /// operator's Try again is answered by the same check.
 pub fn status(target: &KitTarget) -> KitReport {
-    let preflight = if target.hooks_only {
+    if target.keeps == Keeps::Nothing {
+        return kept_elsewhere(target);
+    }
+    let preflight = if target.hooks_only() {
         Ok(())
     } else {
         retirement_preflight(target)
@@ -712,7 +763,7 @@ pub fn status(target: &KitTarget) -> KitReport {
     // The store is the account's: an installation that keeps only its hooks
     // here reads none of it.
     let store =
-        (!target.hooks_only).then(|| store::status(target, &record, &detection, read.as_ref()));
+        (!target.hooks_only()).then(|| store::status(target, &record, &detection, read.as_ref()));
     let daemon = codex_daemon(target);
     KitReport {
         components,
@@ -727,6 +778,41 @@ pub fn status(target: &KitTarget) -> KitReport {
         legacy_retirement: Retirement::default(),
         profiles,
         store,
+        refused: None,
+    }
+}
+
+/// The report of an installation that keeps nothing ([`Keeps::Nothing`]):
+/// every part and every agent's piece reads as the account's own Hide's,
+/// with the agents' switches as the account's record has them, and no
+/// file or record is written. It claims no state folder (`state_route`),
+/// whose owner is the account's own Hide, and holds nothing for the
+/// first-run choice, which that Hide asks.
+fn kept_elsewhere(target: &KitTarget) -> KitReport {
+    let record = match record::load(&target.home, &target.install) {
+        Ok(record) => record,
+        Err(refusal) => return KitReport::refused(refusal),
+    };
+    let components: Vec<ComponentReport> = ComponentId::ALL
+        .into_iter()
+        .map(|id| report(id, target, observe(id, target), false, false, None))
+        .collect();
+    let agents = agent_kit::status(target, &record, &agent_kit::part_views(&components));
+    // What starts the machine's Codex reads, as on any machine.
+    let daemon = codex_daemon(target);
+    KitReport {
+        components,
+        agents,
+        codex_daemon: daemon.feature,
+        codex_daemon_on: daemon.on,
+        codex_daemon_running: daemon.running,
+        codex_daemon_unreadable: daemon.unreadable,
+        codex_capability_unread: daemon.unread,
+        codex_daemon_off: None,
+        held_for_onboarding: false,
+        legacy_retirement: Retirement::default(),
+        profiles: Vec::new(),
+        store: None,
         refused: None,
     }
 }
@@ -857,6 +943,14 @@ pub fn apply(target: &KitTarget, scope: &Scope) -> KitReport {
         .then(|| turn_codex_daemon_off(target));
     // A source is read before the account lock, so a slow repository holds
     // no other pass up.
+    // An installation that keeps nothing writes nothing: an agent's switch
+    // or Reinstall from its row reads back what the account's own Hide has.
+    if target.keeps == Keeps::Nothing {
+        return KitReport {
+            codex_daemon_off: daemon_off,
+            ..status(target)
+        };
+    }
     let fetched = store::fetch(target, &scope.store);
     let mut report = apply_scope(target, scope, fetched);
     report.codex_daemon_off = daemon_off;
@@ -864,7 +958,7 @@ pub fn apply(target: &KitTarget, scope: &Scope) -> KitReport {
 }
 
 fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> KitReport {
-    if !target.hooks_only
+    if !target.hooks_only()
         && let Err(refusal) = retirement_preflight(target)
     {
         return KitReport::refused(refusal);
@@ -885,7 +979,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         Ok(lock) => lock,
         Err(refusal) => return KitReport::refused(refusal),
     };
-    let retirement_failure = if target.hooks_only {
+    let retirement_failure = if target.hooks_only() {
         None
     } else {
         coordination_retirement::install(target).err()
@@ -951,7 +1045,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
                 Err(reason) => failure = Some(reason),
             }
         } else if undo_now {
-            failure = turn_off(id, target).err();
+            failure = turn_off(id, target, &mut record).err();
         }
         let after = if install_now || undo_now {
             observe(id, target)
@@ -1002,7 +1096,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
     // new profile or a new agent gets every item that is on (D-13, D-31).
     // An installation that keeps only its hooks here leaves the store to the
     // account's own Hide.
-    let store = (!target.hooks_only).then(|| {
+    let store = (!target.hooks_only()).then(|| {
         store::pass(
             target,
             scope,
@@ -1166,6 +1260,13 @@ pub fn apply_profiles(
     target: &KitTarget,
     reinstall: &BTreeSet<hide_agent_adapter::ProfileId>,
 ) -> Result<ProfilesApplied, KitRefusal> {
+    // The profile accounts are the account's own Hide's too.
+    if target.keeps == Keeps::Nothing {
+        return Ok(ProfilesApplied {
+            profiles: Vec::new(),
+            unsaved: None,
+        });
+    }
     let _lock = lock_account(target)?;
     let mut record = record::load(&target.home, &target.install)?;
     let _previous_owner = state_route::claim(target, &record)?;
@@ -1186,6 +1287,9 @@ pub fn apply_profiles(
 
 /// Every profile account judged without changing anything.
 pub fn profile_status(target: &KitTarget) -> Result<Vec<ProfileReport>, KitRefusal> {
+    if target.keeps == Keeps::Nothing {
+        return Ok(Vec::new());
+    }
     let record = record::load(&target.home, &target.install)?;
     Ok(targets::status(
         target,
@@ -1311,10 +1415,17 @@ pub fn remove(target: &KitTarget) -> RemoveReport {
             };
         }
     };
+    // Read before anything goes: it says which integrations were Hide's and
+    // which profile accounts hold Hide's pieces (PRD agent-profiles D-28),
+    // and another installation whose entries go with this one's is told in
+    // it first (`record::taking_over`). Every piece is taken out before this
+    // installation's part of it is forgotten, so no later save brings the
+    // part back.
+    let mut loaded = record::load(&target.home, &target.install);
     let mut components = Vec::new();
     for id in ComponentId::ALL {
         let outcome = match id {
-            ComponentId::Cli if target.hooks_only => RemoveOutcome::Kept {
+            ComponentId::Cli if target.hooks_only() => RemoveOutcome::Kept {
                 reason: "the account's hide command is its own Hide's".to_owned(),
             },
             ComponentId::Cli => cli::remove(target),
@@ -1322,11 +1433,13 @@ pub fn remove(target: &KitTarget) -> RemoveReport {
                 target,
                 hide_agent_hooks::AgentRuntime::ClaudeCode,
                 (&target.home).into(),
+                record::taking_over_read(&mut loaded, &target.home, id.code()),
             ),
             ComponentId::CodexHook => hooks::remove(
                 target,
                 hide_agent_hooks::AgentRuntime::Codex,
                 (&target.home).into(),
+                record::taking_over_read(&mut loaded, &target.home, id.code()),
             ),
             ComponentId::CoordinationRetirement => RemoveOutcome::Kept {
                 reason: "retirement preserves the old ledger folder".to_owned(),
@@ -1334,15 +1447,13 @@ pub fn remove(target: &KitTarget) -> RemoveReport {
         };
         components.push((id, outcome));
     }
-    // Before the record goes: it is what says which integrations were Hide's
-    // and which profile accounts hold Hide's pieces (PRD agent-profiles D-28).
-    let (profiles, shared) = match record::load(&target.home, &target.install) {
-        Ok(record) => (targets::remove(target, &record), record.others_installed()),
+    let (profiles, shared) = match &mut loaded {
+        Ok(record) => (targets::remove(target, record), record.others_installed()),
         Err(_) => (Vec::new(), true),
     };
     // The store is the account's: another installation of Hide there keeps
     // it and what it applied (PRD skill-mcp-manager B30).
-    let store = if target.hooks_only {
+    let store = if target.hooks_only() {
         vec![(
             "store".to_owned(),
             RemoveOutcome::Kept {
@@ -1359,6 +1470,7 @@ pub fn remove(target: &KitTarget) -> RemoveReport {
     } else {
         store::remove(target)
     };
+    let mut agents = agent_kit::remove(target, &mut loaded);
     if let Err(reason) = record::forget(&target.home, &target.install) {
         components.push((
             ComponentId::Cli,
@@ -1367,7 +1479,6 @@ pub fn remove(target: &KitTarget) -> RemoveReport {
             },
         ));
     }
-    let mut agents = agent_kit::remove(target);
     agents.extend(profiles);
     agents.extend(store);
     RemoveReport { components, agents }

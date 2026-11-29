@@ -958,6 +958,10 @@ impl Runtime {
                 let now = self
                     .queued_agent_choice(node.as_str(), &row.id)
                     .unwrap_or(row.enabled);
+                // Any piece that needs attention, a hook too old for its
+                // agent among them, so the pass reads the agent's version
+                // again: wider than what Reinstall repairs. The wizard's
+                // step reads the same rule (`FirstRunWizard.tsx`, `unchanged`).
                 (wanted != now || wanted && row.needs_attention()).then(|| (row.id.clone(), wanted))
             })
             .collect();
@@ -2146,6 +2150,47 @@ mod tests {
             "{:?}",
             row.problems
         );
+    }
+
+    /// A machine whose node keeps nothing (the folder a split left, PRD
+    /// device-connect-iroh D-46, `hide_kit::Keeps::Nothing`): from the report
+    /// its kit answers, the row has no note, no problem and no Reinstall, a
+    /// start there is not judged on a hook its node does not keep, and
+    /// Reinstall queues nothing.
+    #[test]
+    fn a_machine_whose_node_keeps_nothing_has_a_quiet_row_and_no_hook_judgment() {
+        use super::super::start_hook::StartHook;
+        let home = tempfile::tempdir().unwrap();
+        let report = hide_kit::status(&hide_kit::kept_elsewhere_target(
+            home.path(),
+            Default::default(),
+        ));
+        assert!(report.refused.is_none(), "{report:?}");
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        runtime.ingest_kit_report(node.as_str(), &report);
+        let row = runtime.kit_view(node.as_str());
+        assert_eq!(row.unavailable, None);
+        assert!(
+            row.problems.is_empty() && !row.offers_reinstall,
+            "{:?}",
+            row.problems
+        );
+        for kind in ["claude", "codex"] {
+            assert_eq!(
+                runtime.start_hook(node.as_str(), kind, None),
+                StartHook::Ready,
+                "{kind}"
+            );
+        }
+        // An agent the account switched off is refused as on that machine's
+        // own Hide, whose switch it is.
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "opencode", None),
+            StartHook::Refused(super::super::start_hook::HookRefusal::Off)
+        );
+        assert!(!runtime.request_kit_reinstall(node.as_str(), None, None));
+        assert!(runtime.local_kit_pending.take().is_none());
     }
 
     #[test]

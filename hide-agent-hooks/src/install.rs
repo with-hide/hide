@@ -334,6 +334,19 @@ pub fn remove<'h>(
     at: impl Into<AccountAt<'h>>,
     install: Option<&str>,
 ) -> Result<RemoveOutcome, InstallFailure> {
+    remove_with(runtime, at, install, |_| Ok(()))
+}
+
+/// [`remove`], telling `before_write` which other installations' entries
+/// the removal takes out with this installation's ([`Taken`]) before the
+/// file changes, as [`install_with`] does for a write. An error from
+/// `before_write` leaves the file as it was.
+pub fn remove_with<'h>(
+    runtime: AgentRuntime,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+    before_write: impl FnOnce(&Taken) -> Result<(), String>,
+) -> Result<RemoveOutcome, InstallFailure> {
     let path = runtime.config_path(at);
     let Some(mut document) = read_document(&path)? else {
         return Ok(RemoveOutcome {
@@ -346,11 +359,12 @@ pub fn remove<'h>(
     let mut removed = 0usize;
     let mut preserved = 0usize;
     let mut emptied = Vec::new();
+    let mut others = Taken::new();
     for (event, value) in hooks.iter_mut() {
         let Some(groups) = value.as_array_mut() else {
             continue;
         };
-        let taken = strip_owned(groups, install, &mut Taken::new());
+        let taken = strip_owned(groups, install, &mut others);
         removed += taken;
         preserved += groups.len();
         if taken != 0 && groups.is_empty() {
@@ -370,6 +384,12 @@ pub fn remove<'h>(
             removed_entries: 0,
             preserved_entries: preserved,
         });
+    }
+    if !others.is_empty() {
+        before_write(&others).map_err(|detail| InstallFailure::NotWritable {
+            path: path.display().to_string(),
+            detail,
+        })?;
     }
     write_document(&path, &document)?;
     Ok(RemoveOutcome {
@@ -698,15 +718,20 @@ pub(crate) fn hook_is_mine(hook: &Value, install: Option<&str>) -> bool {
     let Some(install) = install else {
         return true;
     };
-    let named = hook_texts(hook)
-        .map(crate::route::install_in_command)
-        .find_map(|found| found.ok().flatten());
+    let named = hook_install(hook);
     crate::route::owns_entry(install, named.as_deref(), || {
         hook_texts(hook)
             .filter(|text| text.contains('\''))
             .find_map(|text| first_quoted(NATIVE, text))
             .is_some_and(|helper| !Path::new(&helper).exists())
     })
+}
+
+/// The installation an entry names, when it names one.
+fn hook_install(hook: &Value) -> Option<String> {
+    hook_texts(hook)
+        .map(crate::route::install_in_command)
+        .find_map(|found| found.ok().flatten())
 }
 
 /// A group can belong to several writers. Only a marked command of the
@@ -723,10 +748,8 @@ fn strip_owned(groups: &mut Vec<Value>, install: Option<&str>, taken: &mut Taken
             if !hook_is_mine(hook, install) {
                 return true;
             }
-            if let Some(other) = hook_texts(hook)
-                .map(crate::route::install_in_command)
-                .find_map(|found| found.ok().flatten())
-                .filter(|named| install.is_some_and(|install| install != named))
+            if let Some(other) =
+                hook_install(hook).filter(|named| install.is_some_and(|install| install != named))
             {
                 taken.insert(other);
             }

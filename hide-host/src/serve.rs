@@ -61,6 +61,10 @@ const MAX_REQUEST_BYTES: usize = 40 * 1024 * 1024;
 /// [`Terminals::line`] as they are read, never behind a request, and the
 /// service's own lines go out between the answers.
 pub trait Terminals: Send + Sync {
+    /// The installation the node is ([`crate::kit::Installation`]): the one
+    /// value its panes take their name from and its link's services judge
+    /// its hooks by.
+    fn installation(&self) -> &crate::kit::Installation;
     /// Starts the service over the node's own pane holders,
     /// and answers those holders for the core's own engine (PRD
     /// engine-bundle-3-core-owns D-22); asked again, it answers the same
@@ -87,13 +91,11 @@ pub fn serve(
 }
 
 /// [`serve`] with the node's terminal service, for a device's helper whose
-/// process is its link (`LinkEnd::Process`) and which is the installation
-/// `install` ([`crate::kit::Installation`], its terminals' too).
+/// process is its link (`LinkEnd::Process`).
 pub fn serve_with_terminals(
     input: impl Read,
     output: impl Write + Send + 'static,
     terminals: &dyn Terminals,
-    install: crate::kit::Installation,
 ) -> io::Result<()> {
     serve_with(
         input,
@@ -109,7 +111,6 @@ pub fn serve_with_terminals(
             worktree_facts: hide_platform::host::home_dir().ok().map(|home| {
                 hide_kit::layout::worktree_facts(&hide_kit::layout::state_dir_from_process(&home))
             }),
-            install,
             panes: None,
         },
     )
@@ -157,10 +158,6 @@ pub struct Services<'a> {
     /// that restarted or linked again measures only the worktrees that
     /// moved; none keeps them for this link only.
     pub worktree_facts: Option<PathBuf>,
-    /// The installation this node is, which its role decided at its start
-    /// ([`crate::kit::Installation`]): where its kit takes its parts from
-    /// and the name its panes carry.
-    pub install: crate::kit::Installation,
     /// The pane holders of a node that outlives its links, already owned
     /// (a guest's node, PRD device-connect-iroh D-77 (5)): this link asks
     /// them and leaves their ownership as it found it when it ends. `None`
@@ -232,7 +229,6 @@ impl Services<'_> {
             opened_roots: None,
             browser: None,
             worktree_facts: None,
-            install: crate::kit::Installation::default(),
             panes: None,
         }
     }
@@ -258,8 +254,14 @@ fn serve_in(
     // Hide AI backends the core asked for over this link end with it too,
     // so a core that links again never finds a resident provider process of
     // the link before it.
+    // The installation is its terminals' (`Terminals::installation`); a
+    // link with none installs nothing.
+    let install = services
+        .terminals
+        .map(|terminals| terminals.installation().clone())
+        .unwrap_or_default();
     let env = Env {
-        install: services.install,
+        install,
         stop: Arc::default(),
         ai: Arc::default(),
         ..env
@@ -1108,6 +1110,12 @@ pub enum KitPlace {
     /// The resources folder of the desktop package the node runs from
     /// (`hide_kit::bundled_kit_dir`).
     Bundled(PathBuf),
+    /// A node whose panes name the account's own Hide, which keeps the hook
+    /// entries that act in them: the folder a split left (PRD
+    /// device-connect-iroh D-46, `kit::Installation::left_by_split`). Its kit
+    /// keeps nothing and writes nothing; its report reads every part as that
+    /// Hide's (`hide_kit::kept_elsewhere_target`).
+    KeptByAccount,
     /// A development or standalone daemon, which installs nothing
     /// (`hide_kit::STANDALONE_REASON`).
     Standalone,

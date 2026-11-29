@@ -289,6 +289,21 @@ it("reopened from Help, starts from the agents switched on now, closes with Esca
   await unmount();
 });
 
+it("reopened from Help with an agent too old for its hook, waits for the pass the core queues before it steps on", async () => {
+  // Reinstall does not repair that hook (`repairs` false), but the core's rule for an unchanged choice
+  // queues a pass that reads the agent's version again, so the step waits for its kit report.
+  const tooOld = AGENTS.map((entry) => (entry.id === "codex"
+    ? { ...entry, enabled: true, hook: { state: "failed" as const, why: { cause: "update_agent" as const, value: "0.1.0" }, location: "/x", repairs: false } }
+    : { ...entry, enabled: false }));
+  const { events, unmount } = await mount(state(false, tooOld));
+  await act(async () => { useSetupWalk.getState().open(); });
+  await act(async () => { continueButton().click(); });
+  expect(choices(events)).toEqual([{ schema_version: 2, kind: "agent_onboarding_apply", payload: { agents: ["codex"], finish: false } }]);
+  expect(useSetupWalk.getState().step).toBe("agents");
+  await act(async () => { useSetupWalk.getState().close(); });
+  await unmount();
+});
+
 it("reopened from Help, walks to Devices when the device list was cut short and past it only when it read empty", async () => {
   const enabled = AGENTS.map((entry) => ({ ...entry, enabled: entry.id === "codex" }));
   window.hideHost = { kind: "electron", platform: "darwin", notificationPermission: async () => "not_determined" } as never;

@@ -1230,6 +1230,18 @@ pub fn remove<'h>(
     at: impl Into<AccountAt<'h>>,
     install: Option<&str>,
 ) -> Result<RemoveOutcome, InstallFailure> {
+    remove_with(agent, at, install, |_| Ok(()))
+}
+
+/// [`remove`], telling `before_write` which other installations' entries
+/// each file's removal takes out with this installation's before that file
+/// changes, as [`crate::install::remove_with`] does for a settings file.
+pub fn remove_with<'h>(
+    agent: GuidanceAgent,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+    mut before_write: impl FnMut(&crate::install::Taken) -> Result<(), String>,
+) -> Result<RemoveOutcome, InstallFailure> {
     let at = at.into();
     // Every file Hide could have written to, so an entry written beside a
     // settings file is still found after a `hooks.json` appeared (Droid).
@@ -1251,7 +1263,7 @@ pub fn remove<'h>(
         preserved_entries: 0,
     };
     for layout in &layouts {
-        let outcome = remove_in(agent, layout, install)?;
+        let outcome = remove_in(agent, layout, install, &mut before_write)?;
         total.changed |= outcome.changed;
         total.removed_entries += outcome.removed_entries;
         total.preserved_entries += outcome.preserved_entries;
@@ -1285,6 +1297,7 @@ fn remove_in(
     agent: GuidanceAgent,
     layout: &Layout,
     install: Option<&str>,
+    before_write: &mut impl FnMut(&crate::install::Taken) -> Result<(), String>,
 ) -> Result<RemoveOutcome, InstallFailure> {
     let Some(mut document) = read_document(&layout.path)? else {
         return Ok(RemoveOutcome {
@@ -1295,6 +1308,7 @@ fn remove_in(
     };
     let mut removed = 0;
     let mut preserved = 0;
+    let mut others = crate::install::Taken::new();
     let keys = agent
         .slots()
         .iter()
@@ -1304,7 +1318,7 @@ fn remove_in(
         let Some(list) = entries(&mut document, layout, key, false)? else {
             continue;
         };
-        let taken = strip_owned(agent, list, install, &mut crate::install::Taken::new());
+        let taken = strip_owned(agent, list, install, &mut others);
         removed += taken;
         preserved += list.len();
         if taken != 0 && list.is_empty() {
@@ -1317,6 +1331,12 @@ fn remove_in(
             removed_entries: 0,
             preserved_entries: preserved,
         });
+    }
+    if !others.is_empty() {
+        before_write(&others).map_err(|detail| InstallFailure::NotWritable {
+            path: layout.path.display().to_string(),
+            detail,
+        })?;
     }
     if layout.own_file && only_scaffolding(&document, layout) {
         std::fs::remove_file(&layout.path).map_err(|error| InstallFailure::NotWritable {

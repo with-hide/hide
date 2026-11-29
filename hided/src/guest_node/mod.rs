@@ -349,7 +349,7 @@ pub fn run(dir: &str) -> ! {
                 None => install_root.clone().unwrap_or_else(|| dir.clone()),
             },
         },
-        install.panes.clone(),
+        install,
     ));
     // The node owns its panes from its start to its end: it takes them
     // before any guest connects, so a pane is ended, and a lost holder is
@@ -471,7 +471,6 @@ pub fn run(dir: &str) -> ! {
                 opened_roots: None,
                 browser: None,
                 worktree_facts: Some(worktree_facts.clone()),
-                install: install.clone(),
                 panes: Some(slot.clone()),
             },
         );
@@ -748,17 +747,28 @@ mod tests {
             root: Some(root.clone()),
             panes,
         };
-        let kit_install = |install: &Installation| {
-            hide_host::kit::kit_target(&install.kit, &home, Default::default())
-                .ok()
-                .map(|target| target.install)
+        // What its panes are handed and what its link's kit writes, both read
+        // from the terminals the node serves with (`run`).
+        let served = |install: Installation| {
+            let terminals = NodeTerminals::resident(
+                Arc::new(tap::TapHub::default()),
+                ResidentFolders {
+                    state_dir: PathBuf::new(),
+                    holders_home: PathBuf::new(),
+                },
+                install,
+            );
+            let kit = hide_host::kit::kit_target(
+                &hide_host::serve::Terminals::installation(&terminals).kit,
+                &home,
+                Default::default(),
+            )
+            .ok();
+            (terminals.pane_install().map(|pane| pane.id.clone()), kit)
         };
         let agrees = |install: &Installation| {
-            assert_eq!(
-                install.id().map(str::to_owned),
-                kit_install(install),
-                "{install:?}"
-            );
+            let (panes, kit) = served(install.clone());
+            assert_eq!(panes, kit.map(|target| target.install), "{install:?}");
         };
 
         let on_helper = installation(Some(&helper(None)), None, &program);
@@ -797,8 +807,14 @@ mod tests {
             )),
         };
         let left = installation(Some(&helper(Some(split))), None, &program);
-        assert_eq!(left.id(), Some("app"));
-        assert_eq!(left.kit, KitPlace::Standalone);
-        assert_eq!(kit_install(&left), None);
+        assert_eq!(left.kit, KitPlace::KeptByAccount);
+        // Its panes name the account's own Hide, and its kit keeps nothing:
+        // it reads every part as that Hide's and writes none.
+        let (panes, kit) = served(left);
+        assert_eq!(panes.as_deref(), Some("app"));
+        assert_eq!(
+            kit.map(|target| target.keeps),
+            Some(hide_kit::Keeps::Nothing)
+        );
     }
 }
