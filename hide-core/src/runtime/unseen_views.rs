@@ -4,12 +4,13 @@
 //! An agent's `hide file open`, `hide diff open` or `hide browser open` marks
 //! the View it lands in unseen (`Display::unseen`, D-06, D-11); nothing the
 //! operator opens and no `hide browser` action does. The View is seen once it
-//! is in front of the operator (D-07): a window that has the keyboard draws
-//! the Workspace in front, its lane shows the documents, and the View is the
-//! selected tab of the active area in the strip of the session at the
-//! keyboard. The core knows all of that but the window, which the daemon
-//! tells it, from every window at once, only when it changes
-//! (`window_focus`).
+//! is in front of the operator (D-07): a screen that shows this machine and
+//! has the keyboard, a window of this machine or a paired machine's view of
+//! it, draws the Workspace in front, its lane shows the documents, and the
+//! View is the selected tab of the active area in the strip of the session
+//! at the keyboard. The core knows all of that but which screen holds the
+//! keyboard, which it reads from the operator's look (`look.rs`,
+//! `keyboard_draws`) and nowhere else.
 //!
 //! The record lives on the View, so it is saved with it, closes with it and
 //! never outnumbers the open Views (D-09, D-12, B32). The rows read it before
@@ -20,39 +21,21 @@
 
 use std::collections::HashMap;
 
+use super::look::FocusScreen;
 use super::workspace_view::WorkspaceKey;
 use super::*;
 use crate::model::UnseenViewFact;
 use crate::view_feedback::{Opener, Unseen};
 
-/// What the window holding the keyboard draws (`window_focus.screen`): the
-/// Workspace screen, whose front tray's tab is in front of the operator, or
-/// Desk's desk, whose front tab is.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum FocusScreen {
-    #[default]
-    Workspace,
-    Desk,
-}
-
 impl Runtime {
-    /// The screen the window holding the keyboard draws, or none, as the
-    /// daemon summed every window's report.
-    pub(super) fn set_window_focus(&mut self, screen: Option<FocusScreen>) -> bool {
-        if self.window_focus == screen {
-            return false;
-        }
-        self.window_focus = screen;
-        self.settle_seen_views();
-        true
-    }
-
     /// An agent's open landed in `view_id` of `key`: the operator has a new
     /// View to look at, unless it is the one in front of them now, which is
     /// decided here, in the same event, so it never shows (B5, B14).
     pub(super) fn mark_view_unseen(&mut self, key: &WorkspaceKey, view_id: &str) {
-        if self.looked_at_view().as_ref() == Some(&(key.clone(), view_id.to_owned())) {
+        if self
+            .looked_at_views()
+            .contains(&(key.clone(), view_id.to_owned()))
+        {
             return;
         }
         let now = unix_milliseconds();
@@ -142,38 +125,45 @@ impl Runtime {
         }
     }
 
-    /// The View in front of the operator now, if the window with the
-    /// keyboard shows one (D-07): on the Workspace screen the tab in front
-    /// of the active area of the tray the front Workspace draws, in the lane
-    /// or in pair view (PRD lane-desk-pair-view B2); on Desk's desk the tab
-    /// in front of it. None while no window of this machine shows its own
-    /// screen (`window_screen`): a window on another computer's screen
-    /// draws neither, and a window that names a screen before it says it
-    /// came back is read only once it has (`look.rs`).
-    fn looked_at_view(&self) -> Option<(WorkspaceKey, String)> {
-        if !self.look.own_shows() {
-            return None;
-        }
-        match self.window_focus? {
-            FocusScreen::Workspace => {
+    /// The Views in front of the operator now (D-07): on the Workspace
+    /// screen the tab in front of the active area of the tray the front
+    /// Workspace draws, in the lane or in pair view (PRD lane-desk-pair-view
+    /// B2), and on Desk's desk the tab in front of it, each while a screen
+    /// that shows holds the keyboard drawing it (`LookInputs::keyboard_draws`):
+    /// a window of this machine showing its own screen, or a paired
+    /// machine's view of this one. Every screen draws the core's one front
+    /// Workspace and one Desk's desk, so two screens at once see at most
+    /// one View each.
+    fn looked_at_views(&self) -> Vec<(WorkspaceKey, String)> {
+        let workspace = self
+            .look
+            .keyboard_draws(FocusScreen::Workspace)
+            .then(|| {
                 let key = self.front_workspace_key()?;
                 let id = self.drawn_tray_layout(&key)?.active_area().active.clone()?;
                 Some((key, id))
-            }
-            FocusScreen::Desk => {
+            })
+            .flatten();
+        let desk = self
+            .look
+            .keyboard_draws(FocusScreen::Desk)
+            .then(|| {
                 let id = self.desk_views()?.active_area().active.clone()?;
                 Some((self.desk_key(), id))
-            }
-        }
+            })
+            .flatten();
+        workspace.into_iter().chain(desk).collect()
     }
 
-    /// Records the View in front of the operator as seen. Runs before every
-    /// snapshot read and costs one lookup when nothing is unseen there.
+    /// Records the Views in front of the operator as seen. Runs before every
+    /// snapshot read and costs one lookup per screen when nothing is unseen
+    /// there.
     pub(super) fn settle_seen_views(&mut self) -> bool {
-        let Some((key, view_id)) = self.looked_at_view() else {
-            return false;
-        };
-        self.mark_view_seen(&key, &view_id)
+        let mut seen = false;
+        for (key, view_id) in self.looked_at_views() {
+            seen |= self.mark_view_seen(&key, &view_id);
+        }
+        seen
     }
 
     /// An ancestor of the agent that opened `view_id` read it through the CLI

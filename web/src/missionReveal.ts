@@ -2,7 +2,7 @@ import { firstPlans, missionOfPane } from "./missions";
 import { allAgents } from "./paneAgents";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { windowIsActive } from "./viewFocus";
+import { keyboardScreen } from "./windowFocus";
 
 // A mission's first plan shows on its Conductor pane (PRD mission-pane-chip
 // D-03, D-06, B12-B14): only when the operator is looking at that pane does
@@ -14,10 +14,13 @@ import { windowIsActive } from "./viewFocus";
 // the link live only after applying it), are never a plan that landed while
 // the operator watched.
 
-/** Whether the operator looks at `paneId`: the keyboard pane of the Workspace in front, in a window that is shown and focused. */
+/**
+ * Whether the operator looks at `paneId`: the keyboard pane of the Workspace in front, with the Overview closed, while
+ * this window's keyboard draws this machine's Workspace (`keyboardScreen`, the rule the core is told), so not while the
+ * window shows another computer's screen over it.
+ */
 function looking(paneId: string | null): paneId is string {
-  const ui = useUiStore.getState();
-  return paneId !== null && ui.screen?.kind === "workspace" && !ui.overviewOpen && document.visibilityState === "visible" && windowIsActive();
+  return paneId !== null && keyboardScreen() === "workspace" && !useUiStore.getState().overviewOpen;
 }
 
 type ShellState = ReturnType<typeof useShellStore.getState>;

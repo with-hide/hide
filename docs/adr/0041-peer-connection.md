@@ -193,8 +193,8 @@ A connection is this machine's window (desktop or web), another machine's view (
 | Class | Who may send it | For example |
 |---|---|---|
 | Screen | any window, a view, a tool | moving focus, typing, opening a file |
-| Window | this machine's windows and a view | a phone's removal, a View's comment |
-| Own window | this machine's windows only | pairing, a phone's pairing, external tools, `window_focus`, `window_screen`, `product_analytics_connected` |
+| Window | this machine's windows and a view | a phone's removal, a View's comment, the keyboard (`window_focus`: a view's is held on its seat as that view's own, never this machine's windows', [0063](0063-a-paired-view-is-the-operator.md)) |
+| Own window | this machine's windows only | pairing, a phone's pairing, external tools, `window_screen`, `product_analytics_connected` |
 | Desktop | the desktop app only | `desktop_activity`, `desktop_notices` |
 | Local | this machine's windows and its tools | a core move, revealing a path, a device's sign-in |
 | Daemon | no client: hided sends it itself | `ui_attached`, `peer_machines`, `guest_panes` |

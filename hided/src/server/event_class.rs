@@ -54,7 +54,8 @@ pub(crate) enum Class {
     /// A window a person looks at, here or on another machine.
     Window,
     /// A window of this machine only: approving what reaches this machine
-    /// (pairing, external tools, phones), its focus and its own counts.
+    /// (pairing, external tools, phones), which machine's screen it shows
+    /// and its own counts.
     OwnWindow,
     /// This machine's desktop window only: its notifications.
     Desktop,
@@ -475,7 +476,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("view_feedback_send", Window),
     ("view_layout", Screen),
     ("wake_sleeping_session", Screen),
-    ("window_focus", OwnWindow),
+    // Whether a window holds the keyboard, and what it draws: a window of
+    // this machine's for this machine's windows, another machine's view for
+    // that view alone, never for this machine's windows (`remote_screen`,
+    // `docs/adr/0063-a-paired-view-is-the-operator.md`).
+    ("window_focus", Window),
     ("window_screen", OwnWindow),
     ("workspace_pin_set", Screen),
     ("workspace_view", Screen),
@@ -604,7 +609,7 @@ mod tests {
 
     /// Another machine's view of this one shows the work and refuses what
     /// lets a machine or a tool in, what moves past Hide, and what counts as
-    /// someone in front of this machine (D-53, D-67, B52).
+    /// someone in front of this machine or as its windows (D-53, D-67, B52).
     #[test]
     fn a_remote_screen_works_but_lets_nothing_in() {
         for kind in [
@@ -616,6 +621,9 @@ mod tests {
             // A screen that types into another machine's pane here may end
             // it (D-74); it gives that screen nothing it could not do.
             "guest_pane_close",
+            // The view's own keyboard, which is that view's and never this
+            // machine's windows' (`remote_screen`, ADR 0063).
+            "window_focus",
         ] {
             assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
         }
@@ -638,7 +646,6 @@ mod tests {
             "remote_control",
             "open_external",
             "reveal_path",
-            "window_focus",
             "window_screen",
             "product_analytics_connected",
             "desktop_activity",

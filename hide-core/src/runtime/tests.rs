@@ -122,6 +122,8 @@ mod launched_brief;
 mod lineage;
 #[path = "tests/links.rs"]
 mod links;
+#[path = "tests/look_table.rs"]
+mod look_table;
 #[path = "tests/memory.rs"]
 mod memory;
 #[path = "tests/mission_letters.rs"]

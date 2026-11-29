@@ -1933,6 +1933,52 @@ fn visiting_the_tab_wakes_the_agent_once() {
     )));
 }
 
+/// ADR 0020 with ADR 0063: while every window of this machine shows another
+/// computer's screen and no paired machine's view of it is seated, nothing
+/// shows its tab in front, so the agent there can sleep (here by the
+/// operator's own Sleep). A screen of this machine showing it again, its own
+/// window or a paired machine's view, is a visit of that tab, which wakes
+/// the agent as a committed visit that changes the tab does.
+#[test]
+fn a_screen_showing_this_machine_again_wakes_the_agent_asleep_in_front() {
+    let backs = [
+        ("window_screen", serde_json::json!({"screen": "own"})),
+        (
+            "remote_views",
+            serde_json::json!({"machines": [super::remote_views::guest()]}),
+        ),
+    ];
+    for (kind, payload) in backs {
+        let (mut runtime, checkout_id) = live_tab_order_runtime(CHECKOUT);
+        runtime.ingest_session(Ok(session(Some(4))));
+        assert!(runtime.dispatch_json(&focus_tab_event(&checkout_id, "w-order:t2")));
+        runtime.dispatch_json(&event(
+            "window_screen",
+            serde_json::json!({"screen": "computer"}),
+        ));
+        assert!(
+            !runtime.agent_sleep_on_screen(None).contains(SLEEPER),
+            "nothing shows this machine"
+        );
+        runtime.dispatch_json(&event(
+            "agent_sleep",
+            serde_json::json!({"pane_id": SLEEPER}),
+        ));
+        assert!(runtime.ingest_agent_sleep_end(SLEEPER, Ok(4)));
+        runtime.ingest_session(Ok(session(None)));
+        assert_eq!(row(&runtime)["sleep"]["state"], "sleeping", "{kind}");
+        assert_eq!(
+            runtime.focused_visible_tab_id().as_deref(),
+            Some("w-order:t2"),
+            "the sleeper's tab is in front"
+        );
+
+        let published = runtime.dispatch_json(&event(kind, payload));
+        assert_eq!(row(&runtime)["sleep"]["state"], "waking", "{kind}");
+        assert!(published, "{kind}: the wake is published");
+    }
+}
+
 /// The pane of t1, where the tests below resume a conversation.
 const ELSEWHERE: &str = "w-order:t1:p";
 /// The conversation the sleeper in t2 holds (`session_in`).
