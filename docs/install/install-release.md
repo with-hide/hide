@@ -133,7 +133,7 @@ The new app starts its own daemon at its next launch and brings that Herdr's sav
 Hide never changes PATH; on Windows the only registry key is the notification registration the first launch makes ([What differs from the macOS app](#what-differs-from-the-macos-app)).
 On Linux, if your shell does not already include `~/.local/bin`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file and open a new shell.
 On Windows, add `%USERPROFILE%\.local\bin` to your user Path using **Edit environment variables for your account**, then open a new terminal.
-On Windows a pane takes its PATH from the system Path and your user Path, not from the environment Hide was started in, so put an agent CLI's folder on one of them for a pane to find it.
+On Windows a pane's PATH is the one Hide's core was started with, then the usual install folders, then each folder of the system Path and your user Path it lacks, so an agent CLI's folder on your user Path is found without restarting Hide.
 Run `hide status --json` to check that the installed command resolves.
 You can also call the command by its full path without changing PATH.
 Then `hide .` in any folder opens it as a project in Hide, adding it first when it is not one yet ([UI_BEHAVIOR.md](../UI_BEHAVIOR.md#opening-a-folder-from-a-terminal)).
