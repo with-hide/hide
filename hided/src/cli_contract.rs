@@ -123,8 +123,19 @@ pub enum Input {
     Ref,
     /// A point of a browser page as `<x>,<y>`, two decimal numbers.
     Point,
-    /// A finite decimal number, which may be negative.
+    /// A finite number, which may be negative or written with an exponent
+    /// (`-1.5`, `1e3`).
     Number,
+    /// An issue's number above 0, bare or as `#7`.
+    Issue,
+    /// A decimal integer from 0 to 2^32 - 1.
+    Unsigned32,
+    /// Any one word, empty or with line breaks and other control characters;
+    /// one that starts with `--` goes after the command's `--`.
+    Any,
+    /// Any one word but an empty one, line breaks included; one that starts
+    /// with `--` goes after the command's `--`.
+    Filled,
     /// A Project Memory card: its number, bare or as `m12`.
     Card,
     /// A span of whole minutes, hours or days, `30m`, `2h` or `3d`.
@@ -163,6 +174,10 @@ impl Input {
             Ref => "ref",
             Point => "point",
             Number => "number",
+            Issue => "issue",
+            Unsigned32 => "unsigned32",
+            Any => "any",
+            Filled => "filled",
             Card => "card",
             Period => "period",
             Word => "word",
@@ -437,9 +452,9 @@ const fn spec(
 }
 
 use Input::{
-    Address, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Json, Key, LinkOrKey,
-    Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Sha256, Span, Text, Unsigned,
-    Word, Words,
+    Address, Any, Approval, Body, Card, ChangeRequest, Commit, Deadline, Either, Filled, Issue,
+    Json, Key, LinkOrKey, Number, OneOf, PasteText, Period, Point, Ratio, Ref, Session, Sha256,
+    Span, Text, Unsigned, Unsigned32, Word, Words,
 };
 
 const ID: &[Arg] = &[Arg {
@@ -3061,7 +3076,7 @@ pub const COMMANDS: &[Spec] = &[
             },
             Arg {
                 name: "text",
-                value: Text,
+                value: Any,
                 required: true,
                 value_with: None,
             },
@@ -3075,7 +3090,7 @@ pub const COMMANDS: &[Spec] = &[
             DISPLAY_ARG,
             Arg {
                 name: "text",
-                value: Text,
+                value: Filled,
                 required: true,
                 value_with: None,
             },
@@ -3089,7 +3104,7 @@ pub const COMMANDS: &[Spec] = &[
             DISPLAY_ARG,
             Arg {
                 name: "key",
-                value: Text,
+                value: Any,
                 required: true,
                 value_with: None,
             },
@@ -3149,7 +3164,7 @@ pub const COMMANDS: &[Spec] = &[
             DISPLAY_ARG,
             Arg {
                 name: "path",
-                value: Text,
+                value: Filled,
                 required: true,
                 value_with: None,
             },
@@ -3163,7 +3178,7 @@ pub const COMMANDS: &[Spec] = &[
             DISPLAY_ARG,
             Arg {
                 name: "expression",
-                value: Text,
+                value: Filled,
                 required: true,
                 value_with: None,
             },
@@ -3229,7 +3244,7 @@ pub const COMMANDS: &[Spec] = &[
         &["links", "issue"],
         &[Arg {
             name: "issue",
-            value: Unsigned,
+            value: Issue,
             required: true,
             value_with: None,
         }],
@@ -3263,7 +3278,7 @@ pub const COMMANDS: &[Spec] = &[
         &[],
         &[
             optional("--since", Period),
-            optional("--limit", Unsigned),
+            optional("--limit", Unsigned32),
             switch("--json"),
         ],
         &[],
@@ -3277,13 +3292,13 @@ pub const COMMANDS: &[Spec] = &[
         options: &[
             Opt {
                 conflicts: &["--from"],
-                ..optional("--request", Unsigned)
+                ..optional("--request", Unsigned32)
             },
             Opt {
                 conflicts: &["--request"],
-                ..optional("--from", Unsigned)
+                ..optional("--from", Unsigned32)
             },
-            optional("--events", Unsigned),
+            optional("--events", Unsigned32),
             switch("--json"),
         ],
         rest: None,
@@ -3838,7 +3853,11 @@ fn body() -> Value {
             "one_of": "one of the listed values",
             "ref": "an element of a browser page as a snapshot names it: @N, or @<tag>:N in a cross-origin frame",
             "point": "a point of a browser page as <x>,<y>, two decimal numbers",
-            "number": "a finite decimal number, which may be negative",
+            "number": "a finite number, which may be negative or written with an exponent, such as -1.5 or 1e3",
+            "issue": "an issue's number above 0, bare or as #7",
+            "unsigned32": "a decimal integer from 0 to 4294967295",
+            "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
+            "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
             "card": "a Project Memory card: its number above 0, bare or as m12",
             "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
             "word": "one word, taken as written even when it starts with -",
@@ -4106,6 +4125,10 @@ mod tests {
             Ref => ("@1", "1"),
             Point => ("10,-20.5", "10"),
             Number => ("-1.5", "x"),
+            Issue => ("#7", "!7"),
+            Unsigned32 => ("4294967295", "4294967296"),
+            Any => return ("line one\nline two".to_owned(), None),
+            Filled => ("line one\nline two", ""),
             Card => ("m12", "x12"),
             Period => ("3d", "3w"),
             Word => return ("--a-word".to_owned(), None),
@@ -4362,7 +4385,7 @@ mod tests {
             "text" => "some text".to_owned(),
             "body" => "multi\nline body".to_owned(),
             "paste_text" => "line one\nline two\tend".to_owned(),
-            "unsigned" => "1".to_owned(),
+            "unsigned" | "unsigned32" => "1".to_owned(),
             "ref" => "@1".to_owned(),
             "number" => "-1.5".to_owned(),
             "word" => "--a-word".to_owned(),
@@ -4799,6 +4822,37 @@ mod tests {
         }
     }
 
+    /// The value types of the seven topics hold at the edges of what their
+    /// parsers take: an empty `any` and a `filled` with line breaks, a
+    /// number with an exponent, an issue written `#7`, the largest
+    /// `unsigned32` and one past it.
+    #[test]
+    fn the_seven_topics_value_types_hold_at_their_edges() {
+        let line = |words: &[&str]| hide_line(words);
+        for taken in [
+            &["browser", "fill", "d1", "@2", ""][..],
+            &["browser", "press", "d1", ""],
+            &["browser", "type", "d1", "line one\nline two"],
+            &["browser", "click", "d1", "--xy", "1e3", "-2"],
+            &["links", "issue", "#7"],
+            &["session", "list", "--limit", "4294967295"],
+        ] {
+            assert!(
+                takes(&line(taken)),
+                "{taken:?}: {:?}",
+                parse_args(&line(taken))
+            );
+        }
+        for refused in [
+            &["browser", "type", "d1", ""][..],
+            &["links", "issue", "!7"],
+            &["session", "list", "--limit", "4294967296"],
+            &["session", "read", "s1", "--from", "4294967296"],
+        ] {
+            assert!(!takes(&line(refused)), "{refused:?}");
+        }
+    }
+
     /// The verbs one Hide runs on another machine's account are marked
     /// hidden in the document and the CLI still admits them; every verb a
     /// person types, pairing included, is listed.
@@ -4871,7 +4925,7 @@ mod tests {
         ),
         (
             "--request",
-            "by design: the asking machine's request id (key) on device accept-ssh, which another Hide sends; a request's number (unsigned) on session read",
+            "by design: the asking machine's request id (key) on device accept-ssh, which another Hide sends; a request's number (unsigned32) on session read",
         ),
         (
             "--verify",
