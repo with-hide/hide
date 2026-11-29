@@ -2648,10 +2648,17 @@ pub(crate) fn apply_with(
                 .find(|spawn| &spawn.id == id)
                 .ok_or("agent_unavailable")?;
             may_end(ledger, caller, None, Some(&spawn.parent), actor.as_deref())?;
-            ledger.identity_waits.retain(
-                |wait| !matches!(&wait.owed, identity_wait::Owed::Spawn { spawn } if spawn == id),
-            );
-            spawn_json(ledger, id)
+            // Decided in this one transaction: a start the core registered
+            // meanwhile keeps its child, which its end then ends as an
+            // agent; otherwise its wait ends here, so no later list binds
+            // it, and the answer says whether one still owed it.
+            let owed = spawn.child.is_none() && identity_wait::owes(ledger, id);
+            if owed {
+                ledger.identity_waits.retain(
+                    |wait| !matches!(&wait.owed, identity_wait::Owed::Spawn { spawn } if spawn == id),
+                );
+            }
+            Ok(json!({"spawn": spawn_json(ledger, id)?, "owed": owed}))
         }
         Mutation::AwaitIdentity { wait } => identity_wait::reserve(ledger, caller, wait),
         Mutation::AdoptMissionWorkers {
@@ -4498,11 +4505,37 @@ mod tests {
         );
         assert!(identity_wait::owes(&ledger, &a));
         let ended = apply(&mut ledger, &caller, &end, 5).unwrap();
-        assert_eq!(ended["id"], a);
+        assert_eq!(ended["spawn"]["id"], a);
+        assert_eq!(ended["owed"], true);
         assert!(!identity_wait::owes(&ledger, &a));
         assert_eq!(mission_workers(&ledger, "mission-1", &[], None), 0);
         apply(&mut ledger, &caller, &worker("mission-1:b"), 6).unwrap();
-        assert_eq!(apply(&mut ledger, &caller, &end, 7).unwrap(), ended);
+        let again = apply(&mut ledger, &caller, &end, 7).unwrap();
+        assert_eq!(again["spawn"], ended["spawn"]);
+        assert_eq!(again["owed"], false, "nothing owes it any more");
+    }
+
+    /// Ending a start the core registered meanwhile changes nothing of it:
+    /// the decision answers its child, which the end then ends as an agent,
+    /// and owes nothing, so no pane is closed as the start's.
+    #[test]
+    fn ending_a_start_registered_meanwhile_answers_its_child_and_owes_nothing() {
+        use crate::coordination::room::tests::{agent, spawn};
+        let mut ledger = Ledger {
+            agents: vec![agent(1, false), agent(2, false)],
+            spawns: vec![spawn(7, 1, Some(2))],
+            next_id: 100,
+            ..Ledger::default()
+        };
+        let before = ledger.clone();
+        let end = Mutation::EndStart {
+            id: "spawn-7".into(),
+            actor: None,
+        };
+        let decided = apply(&mut ledger, &agent(1, false).actor, &end, 5).unwrap();
+        assert_eq!(decided["spawn"]["child"], "agent-2");
+        assert_eq!(decided["owed"], false);
+        assert_eq!(ledger, before);
     }
 
     /// B2: a mission's worker whose pane starts another conversation keeps

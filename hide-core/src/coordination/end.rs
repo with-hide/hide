@@ -83,12 +83,18 @@ pub(super) fn end(
     }))
 }
 
-/// Ends start `spawn`, which has not registered, for `actor`: closes the
-/// pane it made while that pane still runs the terminal the start recorded
-/// (`executor::close_spawn_pane`), unless `keep_pane`, then ends the wait
-/// that owed its registration (`Mutation::EndStart`), so the start holds no
-/// place under a cap once this answers. Asked again it answers the same
-/// way, its pane gone by then.
+/// Ends start `spawn`, which has not registered, for `actor`. It holds the
+/// start line while it does (`executor::StartLine`), so no run of a start
+/// adds a wait or a child under it, and a run that holds the line now
+/// answers it `spawn_busy`. It decides first, in one transaction
+/// (`Mutation::EndStart`): a start the core registered meanwhile is ended
+/// as its agent, which keeps its conversation before its pane closes;
+/// otherwise the wait that owed its registration ends, so no later agent
+/// list binds it and the start holds no place under a cap once this
+/// answers. Only then is its pane closed, unless `keep_pane`, while it still
+/// runs the terminal the start recorded and no other conversation
+/// (`executor::close_spawn_pane`, by whether that wait still owed it). Asked
+/// again it answers the same way, its pane gone by then.
 fn end_start(
     client: &Client,
     authority: &Authority,
@@ -105,17 +111,8 @@ fn end_start(
         Some(&spawn.parent),
         asserted.as_deref(),
     )?;
-    // The run that holds the start line now answers within its own wait,
-    // and the same command ends what it left.
-    if super::executor::running().as_deref() == Some(spawn.id.as_str()) {
-        return Err(super::SPAWN_BUSY.to_owned());
-    }
-    let pane = if keep_pane {
-        PaneEnd::Kept
-    } else {
-        close_start_pane(client, &ledger, &spawn)?
-    };
-    let ended: SpawnRecord = serde_json::from_value(mutate(
+    let line = super::executor::StartLine::take()?;
+    let decided = mutate(
         client,
         authority,
         actor,
@@ -123,12 +120,21 @@ fn end_start(
             id: spawn.id.clone(),
             actor: asserted.clone(),
         },
-    )?)
-    .map_err(|_| "spawn_unavailable")?;
+    )?;
+    let ended: SpawnRecord =
+        serde_json::from_value(decided["spawn"].clone()).map_err(|_| "spawn_unavailable")?;
     if let Some(child) = ended.child {
+        drop(line);
         return end(client, authority, actor, child, asserted, keep_pane);
     }
+    let owed = decided["owed"].as_bool() == Some(true);
     let (ledger, _) = registrations(client)?;
+    let pane = if keep_pane {
+        PaneEnd::Kept
+    } else {
+        close_start_pane(client, &ledger, &ended, owed)?
+    };
+    drop(line);
     let node = client
         .runtime
         .upgrade()
@@ -155,6 +161,7 @@ fn close_start_pane(
     client: &Client,
     ledger: &crate::delivery::ledger::Ledger,
     spawn: &SpawnRecord,
+    owed: bool,
 ) -> Result<PaneEnd, String> {
     let machine = super::spawn_machine(ledger, spawn).ok_or("machine_unavailable")?;
     let engine = context(client, machine)
@@ -166,7 +173,6 @@ fn close_start_pane(
             }
         })?
         .engine;
-    let owed = super::identity_wait::owes(ledger, &spawn.id);
     let outcome = super::executor::close_spawn_pane(engine.as_ref(), spawn, owed);
     crate::diagnostic!(json!({
         "component": "coordination", "kind": "spawn.end_pane", "spawn": spawn.id,

@@ -46,13 +46,15 @@ static RUNNING: Mutex<Option<String>> = Mutex::new(None);
 /// once the run reserved it ([`StartLine::runs`]), for [`running`], and lets
 /// the name go with the line on every exit, a refusal, an early return and
 /// a panic alike, so a start that failed holds no place at once
-/// (`SpawnRecord::going`). A restart starts with no run.
-struct StartLine {
+/// (`SpawnRecord::going`). A restart starts with no run. Ending a start
+/// holds it too (`end::end_start`), naming no run, so no run adds a wait or
+/// a child under the end.
+pub(super) struct StartLine {
     _line: std::sync::MutexGuard<'static, ()>,
 }
 
 impl StartLine {
-    fn take() -> Result<Self, String> {
+    pub(super) fn take() -> Result<Self, String> {
         SPAWN
             .try_lock()
             .map(|line| Self { _line: line })
