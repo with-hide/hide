@@ -1491,7 +1491,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::BrowserPage(command) => crate::browser_page::run(&env, command),
         CommandKind::WorkspaceBootstrap => {
             let reference = crate::workspace_cli::bootstrap(&env, false)?;
-            crate::cli_answer::print(&bootstrap_line(&reference));
+            crate::cli_answer::print(&serde_json::json!({"ok":true,"reference":reference}));
             Ok(())
         }
         CommandKind::WorkspaceInfo => workspace_query(&env, "info"),
@@ -2196,21 +2196,9 @@ fn view_status_value(env: &Env, view_id: &str, report: bool) -> Result<serde_jso
     }
 }
 
-/// `hide view show|status`'s line: the View and the context it was read
-/// in, as the answer (`changes.md` S8).
-/// B+ (`design.md` D1): the pane's persistent reference as the value.
-fn bootstrap_line(reference: &std::path::Path) -> serde_json::Value {
-    serde_json::json!({"ok": true, "value": {"reference": reference}})
-}
-
-/// C+ (`design.md` D1): a view's context and the view itself as the value.
-fn view_status_line(status: serde_json::Value) -> serde_json::Value {
-    serde_json::json!({"ok": true, "value": {"context": status["context"], "view": status["view"]}})
-}
-
 fn view_status(env: &Env, view_id: &str) -> Result<(), String> {
     let status = view_status_value(env, view_id, true)?;
-    crate::cli_answer::print(&view_status_line(status));
+    crate::cli_answer::print(&status);
     crate::workspace_cli::note_view_read(env, view_id);
     Ok(())
 }
@@ -2271,17 +2259,6 @@ fn page_made(env: &Env, display_id: &str, load: u64) -> bool {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// `hide browser open --wait`'s line once the page loaded: the open's own
-/// answer with the page beside its `view_id` (`changes.md` S9). The
-/// request ID is the caller's own `--request-id`, which it has.
-/// P+ (`design.md` D1): the opened view's answer with its loaded page
-/// beside its `view_id`.
-fn loaded_line(opened: &serde_json::Value, page: &serde_json::Value) -> serde_json::Value {
-    let mut value = opened.clone();
-    value["page"] = page.clone();
-    serde_json::json!({"ok": true, "value": value})
 }
 
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
@@ -2366,7 +2343,9 @@ fn browser_open(
         }
         match page["state"].as_str() {
             Some("loaded") => {
-                crate::cli_answer::print(&loaded_line(&answer["result"], page));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page}),
+                );
                 return Ok(());
             }
             Some("failed") => {
@@ -5603,30 +5582,6 @@ mod tests {
         assert_eq!(
             local_folder("stauts-not-a-folder").unwrap_err(),
             "stauts-not-a-folder is neither a folder here nor a hide command: check the path, or run hide --help for the commands"
-        );
-    }
-
-    /// B+, C+ and P+ (`design.md` D1), the three answers a command builds
-    /// itself rather than the daemon: each prints its answer as the value,
-    /// and nothing of it stays at the top beside `ok`.
-    #[test]
-    fn the_answers_a_command_builds_print_as_the_value() {
-        assert_eq!(
-            bootstrap_line(std::path::Path::new("/state/pane-capabilities/r1.json")),
-            serde_json::json!({"ok": true, "value": {"reference": "/state/pane-capabilities/r1.json"}}),
-        );
-        let status = serde_json::json!({"context": {"checkout_path": "/p"}, "view": {"id": "d1"},
-                                        "request_id": "r1"});
-        assert_eq!(
-            view_status_line(status),
-            serde_json::json!({"ok": true, "value": {"context": {"checkout_path": "/p"}, "view": {"id": "d1"}}}),
-        );
-        let opened = serde_json::json!({"view_id": "d1", "changed": true});
-        let page = serde_json::json!({"state": "loaded", "url": "http://127.0.0.1:1/"});
-        assert_eq!(
-            loaded_line(&opened, &page),
-            serde_json::json!({"ok": true, "value": {"view_id": "d1", "changed": true,
-                                                    "page": {"state": "loaded", "url": "http://127.0.0.1:1/"}}}),
         );
     }
 }

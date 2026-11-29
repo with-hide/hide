@@ -401,9 +401,14 @@ mod tests {
         );
     }
 
-    /// What hide 1.2.13 printed (`b9e47bb8`), as mission-118's capture
-    /// recorded it, with its ids written as placeholders: a session file
-    /// written then keeps these lines, and reads as it did.
+    /// What a hide of the 1.2.13 line printed, which a session file written
+    /// then keeps: the capture of hide 1.2.13 (`b9e47bb8`, ids written as
+    /// placeholders: `letter-send`, `file-open`, `file-open-missing`,
+    /// `agent-spawn-refused`); the same build's `file open` from a folder no
+    /// project holds (`file-open-not-applied`); a spawn the installed
+    /// `1.2.13-main.226ae657` answered in a saved session, its paths replaced
+    /// (`agent-spawn`); and, marked `from-source`, the line 1.2.13's source
+    /// builds where no run reached it.
     fn printed_by_1_2_13(name: &str) -> String {
         let path = format!(
             "{}/tests/fixtures/answers-1.2.13/{name}",
@@ -430,11 +435,21 @@ mod tests {
             spawned_agent(&printed_by_1_2_13("agent-spawn-refused.txt")),
             None
         );
-        // The capture reached no open refused after its View stood; this
-        // line is the one 1.2.13's `browser open --wait` printed for a page
-        // that failed (`hided/src/cli.rs` at b9e47bb8).
         assert_eq!(
-            opened_view(&printed_by_1_2_13("browser-open-wait-failed.txt")).as_deref(),
+            spawned_agent(&printed_by_1_2_13("agent-spawn.txt")).as_deref(),
+            Some("agent-50265")
+        );
+        // Refused with `applied` and its retry key, and nothing was opened.
+        assert_eq!(
+            opened_view(&printed_by_1_2_13("file-open-not-applied.txt")),
+            None
+        );
+        // No run reaches an open refused after its View stood: that needs a
+        // desktop window showing the page. This is the line 1.2.13's
+        // `browser open --wait` builds for a page that failed
+        // (`hided/src/cli.rs:2068` at b9e47bb8), not a captured one.
+        assert_eq!(
+            opened_view(&printed_by_1_2_13("browser-open-wait-failed.from-source.txt")).as_deref(),
             Some("d5")
         );
     }
@@ -473,6 +488,8 @@ mod tests {
 
     #[test]
     fn a_spawns_answer_names_the_agent_it_made() {
+        // `agent spawn` printed the value side (`agent-spawn.txt`); a
+        // result-side line is read as well.
         let output = "{\"type\":\"workspace_result\",\"ok\":true,\"result\":{\"id\":\"agent-42\",\"name\":\"review\"}}\n";
         assert_eq!(spawned_agent(output).as_deref(), Some("agent-42"));
         assert_eq!(

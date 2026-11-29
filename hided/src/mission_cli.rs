@@ -883,7 +883,7 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
 fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {

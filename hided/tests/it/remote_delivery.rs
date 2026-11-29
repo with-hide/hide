@@ -80,26 +80,38 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
         let remote_hide = fixture.remote.hide.clone();
         let remote_hooks = fixture.remote.hooks.clone();
         // A named reference can disappear while the pane stays alive. The
-        // actual remote CLI must still send a new kernel proof and get guidance.
+        // remote pane's hook must still send a new kernel proof with its
+        // Workspace probe (`WorkspaceInfo`) and get guidance: the session
+        // start names the remote checkout only once the probe confirmed it.
         let missing = fixture.remote.environment.home.join("gone-reference.json");
         ensure!(
             !missing.exists(),
             "missing-reference fixture already exists"
         );
-        let guidance = fixture
-            .remote
-            .run_in_pane(&format!(
-                "HIDE_CAP_REF={} {} checkout show",
-                quote(&missing),
-                quote(&remote_hide),
-            ))?
-            .value()?;
+        let started = fixture.remote.run_in_pane(&format!(
+            "printf '%s' {} | HIDE_CAP_REF={} {} hook --runtime claude-code --event SessionStart",
+            quote(
+                serde_json::json!({
+                    "session_id": "fixture-remote-session",
+                    "hook_event_name": "SessionStart",
+                    "source": "startup",
+                })
+                .to_string()
+            ),
+            quote(&missing),
+            quote(&remote_hooks),
+        ))?;
+        let started: Value = serde_json::from_str(started.stdout.trim()).with_context(|| {
+            format!("the session start: {} {}", started.stdout, started.stderr)
+        })?;
+        let guidance = started["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default();
+        // The core may name the checkout by its resolved path.
         ensure!(
-            guidance["context"]["device_id"] == "remote"
-                && guidance["capabilities"]
-                    .as_array()
-                    .is_some_and(|caps| caps.iter().any(|cap| cap == "workspace.info")),
-            "fresh remote proof did not return remote guidance: {guidance}"
+            guidance.contains("Hide Workspace: this session's checkout is `")
+                && guidance.contains("/project`"),
+            "fresh remote proof did not return remote guidance: {started}"
         );
 
         let send = format!(

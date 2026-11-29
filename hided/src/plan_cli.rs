@@ -320,7 +320,7 @@ pub fn run(env: &Env, command: PlanCli) -> Result<(), String> {
     match answer {
         Ok(answer) if answer["ok"] == true => {
             keep_context(&answer["result"]);
-            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {

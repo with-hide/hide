@@ -590,10 +590,19 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             }
             Ok(())
         }
-        Ok(output) => {
+        // A record, or the text asked for with `--json`, leaves through the
+        // edge, which prints it as the one shape's value (`cli_answer`).
+        Ok(Output::Text(text)) => {
             println!(
                 "{}",
-                printable(&crate::cli_answer::printed(answer_line(output)).to_string())
+                printable(&crate::cli_answer::printed(Value::String(text)).to_string())
+            );
+            Ok(())
+        }
+        Ok(Output::Json(value)) => {
+            println!(
+                "{}",
+                printable(&crate::cli_answer::printed(value).to_string())
             );
             Ok(())
         }
@@ -617,18 +626,6 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
     }
 }
 
-/// A page command's answer as its one JSON line (`design.md` D1, A+ and
-/// T): a record is the `value` whole, so `eval`'s page value and its
-/// JavaScript type stay side by side inside it, and a text answer asked for
-/// with `--json` is the `value` as it is.
-fn answer_line(output: Output) -> Value {
-    let value = match output {
-        Output::Text(text) => Value::String(text),
-        Output::Json(record) => record,
-    };
-    json!({"ok": true, "value": value})
-}
-
 fn display_of(command: &Command) -> &str {
     match command {
         Command::Snapshot { display, .. }
@@ -647,8 +644,8 @@ fn display_of(command: &Command) -> &str {
     }
 }
 
-/// What a page command answers: text, or its record (`{"clicked":…}`,
-/// `eval`'s `{"value":…}`), which [`answer_line`] prints as the `value`.
+/// What a page command answers: text, or its record (`{"ok":true,"clicked":…}`,
+/// `eval`'s `{"ok":true,"value":…}`), which `cli_answer` prints as the value.
 pub enum Output {
     Text(String),
     Json(Value),
@@ -729,26 +726,9 @@ mod tests {
         }
     }
 
-    /// A+ and T (`design.md` D1): a page action's record is the value
-    /// whole; `eval`'s `type` stays beside the page value it describes.
+    /// `--json` is a switch of the three text commands only.
     #[test]
-    fn a_page_answer_prints_its_record_or_text_as_the_value() {
-        assert_eq!(
-            answer_line(Output::Json(json!({"clicked": "Save", "dialog": null}))),
-            json!({"ok": true, "value": {"clicked": "Save", "dialog": null}})
-        );
-        assert_eq!(
-            answer_line(Output::Json(json!({"value": 3}))),
-            json!({"ok": true, "value": {"value": 3}})
-        );
-        assert_eq!(
-            answer_line(Output::Json(json!({"value": null, "type": "undefined"}))),
-            json!({"ok": true, "value": {"value": null, "type": "undefined"}})
-        );
-        assert_eq!(
-            answer_line(Output::Text("- button \"Save\" @1\n".into())),
-            json!({"ok": true, "value": "- button \"Save\" @1\n"})
-        );
+    fn the_text_commands_take_json_and_the_actions_do_not() {
         assert_eq!(
             parsed(&["console", "browser-1", "--json"]).unwrap(),
             Command::Console {

@@ -112,7 +112,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
             if let Some((x, y)) = point.top {
                 page.overlay("click", json!({"x": x, "y": y})).await;
             }
-            let mut answer = json!({"clicked": point.label});
+            let mut answer = json!({"ok": true, "clicked": point.label});
             finish(page, &verify, before, acted(&target), &mut answer, next).await;
             Ok(Output::Json(answer))
         }
@@ -127,7 +127,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
             let filled = page
                 .dom(&session, "fill", json!({"selector": sel, "text": text}))
                 .await?;
-            let mut answer = json!({"filled": ref_text(&target)});
+            let mut answer = json!({"ok": true, "filled": ref_text(&target)});
             if filled["contenteditable"] == true {
                 page.require_visible().await?;
                 input(page, &session, "Input.insertText", json!({"text": text})).await?;
@@ -169,7 +169,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
             {
                 flash(page, &rect["rect"], offset).await;
             }
-            let mut answer = json!({"typed": text});
+            let mut answer = json!({"ok": true, "typed": text});
             finish(page, &verify, before, None, &mut answer, next).await;
             Ok(Output::Json(answer))
         }
@@ -207,7 +207,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
                 .and_then(|rect| (!rect["rect"].is_null()).then(|| shift(&rect["rect"], offset)));
             page.overlay("key", json!({"name": name, "rect": rect}))
                 .await;
-            let mut answer = json!({"pressed": name});
+            let mut answer = json!({"ok": true, "pressed": name});
             finish(page, &verify, before, None, &mut answer, next).await;
             Ok(Output::Json(answer))
         }
@@ -217,7 +217,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
             let point = locate(page, &target, true).await?;
             glide(page, &point).await;
             mouse(page, &point, "mouseMoved", "none", 0).await?;
-            let mut answer = json!({"hovered": point.label});
+            let mut answer = json!({"ok": true, "hovered": point.label});
             finish(page, &verify, before, None, &mut answer, next).await;
             Ok(Output::Json(answer))
         }
@@ -255,7 +255,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
                 .await;
             }
             drag(page, &start, &end, STEPS, html5).await?;
-            let mut answer = json!({"dragged": {"from": start.label, "to": end.label,
+            let mut answer = json!({"ok": true, "dragged": {"from": start.label, "to": end.label,
                 "mode": if html5 { "html5" } else { "pointer" }}});
             finish(page, &verify, before, None, &mut answer, next).await;
             Ok(Output::Json(answer))
@@ -267,7 +267,7 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
             ..
         } => {
             let before = capture(page, &verify).await?;
-            let mut answer = json!({});
+            let mut answer = json!({"ok": true});
             match (direction, target) {
                 (Some(up), _) => {
                     let probe = page.require_visible().await?;
@@ -329,7 +329,8 @@ pub async fn run(page: &mut Page, command: Command) -> Result<Output, Failure> {
                 ));
             }
             let result = &answer["result"];
-            let mut out = json!({"value": result.get("value").cloned().unwrap_or(Value::Null)});
+            let mut out =
+                json!({"ok": true, "value": result.get("value").cloned().unwrap_or(Value::Null)});
             if result.get("value").is_none() {
                 out["type"] = result["type"].clone();
             }
@@ -1008,18 +1009,18 @@ async fn wait_for(page: &mut Page, wait: Wait, timeout: Duration) -> Result<Outp
         let waited = started.elapsed().as_millis() as u64;
         if found {
             let answer = match &wait {
-                Wait::Text(text) => json!({"found_text": text, "waited_ms": waited}),
+                Wait::Text(text) => json!({"ok": true, "found_text": text, "waited_ms": waited}),
                 Wait::Selector {
                     selector,
                     gone: false,
                 } => {
-                    json!({"found_selector": selector, "waited_ms": waited})
+                    json!({"ok": true, "found_selector": selector, "waited_ms": waited})
                 }
                 Wait::Selector {
                     selector,
                     gone: true,
                 } => {
-                    json!({"gone_selector": selector, "waited_ms": waited})
+                    json!({"ok": true, "gone_selector": selector, "waited_ms": waited})
                 }
             };
             return Ok(Output::Json(answer));
@@ -1186,6 +1187,7 @@ async fn screenshot(
         )
     })?;
     let mut answer = json!({
+        "ok": true,
         "path": file.display().to_string(),
         "image": {"width": width, "height": height},
         "css": {"x": css.0, "y": css.1, "width": css.2, "height": css.3},
