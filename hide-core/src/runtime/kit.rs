@@ -480,6 +480,7 @@ impl Runtime {
         if let Some(profiles) = snapshot.profiles.as_mut() {
             profiles.judged(&report.profiles);
         }
+        snapshot.judge_reinstall();
         self.diagnose_kit_reasons(device_id, report);
         self.install_updated_agents(device_id, &snapshot);
         snapshot.busy = self.kit_install_queued(device_id);
@@ -630,6 +631,7 @@ impl Runtime {
                 .as_ref()
                 .is_none_or(|before| before.version != profiles.version);
         state.profiles = Some(profiles);
+        state.judge_reinstall();
         let listed = self.set_kit_state(device_id, state);
         if moved {
             self.store_profiles_moved(device_id);
@@ -1047,10 +1049,12 @@ impl Runtime {
         }
         // Naming parts or agents narrows the repair to what is named.
         let named = only.is_some() || only_agents.is_some();
+        // What it repairs is what the machine's row names
+        // (`KitSnapshot::judge_reinstall`).
         let parts = state
             .components
             .iter()
-            .filter(|part| part.state.needs_attention())
+            .filter(|part| part.repairs)
             .filter(|part| match only {
                 Some(only) => only.contains(&part.id),
                 None => !named,
@@ -1060,7 +1064,7 @@ impl Runtime {
         let agents = state
             .agents
             .iter()
-            .filter(|agent| agent.needs_attention())
+            .filter(|agent| state.reinstall_repairs_agent(agent))
             .filter(|agent| match only_agents {
                 Some(only) => only.contains(&agent.id),
                 None => !named,
@@ -2029,6 +2033,119 @@ mod tests {
         );
         let row = runtime.kit_view(node.as_str());
         assert!(row.problems.is_empty() && !row.offers_reinstall);
+    }
+
+    /// A profile whose account is its own has its hook judged on its start,
+    /// so the machine's row names that hook too, Reinstall puts it back, and
+    /// once it is back the start and the row agree again, while the agent's
+    /// default account was whole the whole time.
+    #[test]
+    fn a_profiles_missing_hook_refuses_its_start_and_the_row_names_it_until_reinstall() {
+        use super::super::start_hook::{HookRefusal, StartHook};
+        use hide_kit::{ComponentState, PieceReport};
+        let piece = |state| PieceReport {
+            state,
+            reason: None,
+            why: None,
+            location: None,
+        };
+        let report = |profile_hook: ComponentState| KitReport {
+            components: vec![hide_kit::ComponentReport {
+                id: hide_kit::ComponentId::ClaudeCodeHook,
+                state: ComponentState::Installed,
+                reason: None,
+                why: None,
+                location: None,
+            }],
+            agents: vec![hide_kit::AgentReport {
+                id: "claude-code".to_owned(),
+                label: "Claude Code".to_owned(),
+                availability: hide_kit::Availability::Available,
+                enabled: true,
+                chosen: true,
+                skill: piece(ComponentState::Installed),
+                hook: Some(piece(ComponentState::Installed)),
+                update: None,
+                doc_url: String::new(),
+            }],
+            profiles: vec![hide_kit::ProfileReport {
+                id: hide_agent_adapter::ProfileId("p-work".into()),
+                version: 1,
+                place: hide_kit::ProfilePlace::Own {
+                    folder: "/accounts/work".into(),
+                    hook: Some(piece(profile_hook)),
+                    skill: None,
+                },
+            }],
+            ..Default::default()
+        };
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        runtime.ingest_profiles(
+            node.as_str(),
+            ProfilesRead::Listed(hide_node_link::profiles::ProfileList {
+                version: 1,
+                profiles: vec![hide_node_link::profiles::ListedProfile {
+                    id: hide_agent_adapter::ProfileId("p-work".into()),
+                    kind: "claude-code".into(),
+                    name: "work".into(),
+                    account: Some(hide_agent_adapter::AccountRef::Folder(
+                        "/accounts/work".into(),
+                    )),
+                    account_key: Some(hide_agent_adapter::AccountKey::Folder(
+                        "/accounts/work".into(),
+                    )),
+                    program: None,
+                    env_keys: Vec::new(),
+                    env: None,
+                    version: 1,
+                    removing: false,
+                    place: None,
+                    login: None,
+                    account_variables: Vec::new(),
+                }],
+                defaults: std::collections::BTreeMap::new(),
+                unjudged: None,
+            }),
+        );
+        runtime.ingest_kit_report(node.as_str(), &report(ComponentState::Removed));
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", None),
+            StartHook::Ready
+        );
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+            StartHook::Refused(HookRefusal::Missing)
+        );
+        let row = runtime.kit_view(node.as_str());
+        let named: Vec<(&str, ComponentState)> = row
+            .problems
+            .iter()
+            .map(|problem| (problem.label.as_str(), problem.state))
+            .collect();
+        assert_eq!(
+            named,
+            [("Claude Code hook (work)", ComponentState::Removed)]
+        );
+        assert!(row.offers_reinstall);
+
+        // The machine's Reinstall asks the agent's pieces back, which puts
+        // its profiles' pieces back too.
+        assert!(runtime.request_kit_reinstall(node.as_str(), None, None));
+        let asked = runtime.local_kit_pending.take().expect("a pass is queued");
+        assert!(asked.agent_on.contains("claude-code"), "{asked:?}");
+
+        runtime.ingest_kit_report(node.as_str(), &report(ComponentState::Installed));
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "claude", Some("p-work")),
+            StartHook::Ready
+        );
+        let row = runtime.kit_view(node.as_str());
+        assert!(
+            row.problems.is_empty() && !row.offers_reinstall,
+            "{:?}",
+            row.problems
+        );
     }
 
     #[test]

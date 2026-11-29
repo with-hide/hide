@@ -1481,6 +1481,16 @@ pub enum ProfileInstall {
     RemoveFailed,
 }
 
+impl ProfileSnapshot {
+    /// The pieces the kit judged in its account, each named as a row names
+    /// it.
+    fn pieces(&self) -> impl Iterator<Item = (&'static str, &KitPieceSnapshot)> {
+        [("skill", self.skill.as_ref()), ("hook", self.hook.as_ref())]
+            .into_iter()
+            .filter_map(|(what, piece)| piece.map(|piece| (what, piece)))
+    }
+}
+
 impl ProfilesSnapshot {
     pub fn unsupported() -> Self {
         Self {
@@ -1853,12 +1863,11 @@ impl KitSnapshot {
                 })
             })
             .collect::<Vec<_>>();
-        let problems = Self::problems_of(&components, &agents);
-        Self {
+        let mut snapshot = Self {
             unavailable: None,
             busy: false,
-            offers_reinstall: !problems.is_empty(),
-            problems,
+            offers_reinstall: false,
+            problems: Vec::new(),
             components,
             agents,
             shares_account_with: None,
@@ -1882,15 +1891,50 @@ impl KitSnapshot {
             profiles: None,
             store: report.store.clone(),
             store_new_session: Vec::new(),
-        }
+        };
+        snapshot.judge_reinstall();
+        snapshot
+    }
+
+    /// Judges what Reinstall repairs on this machine ([`reinstall_repairs`]),
+    /// once where a report or a profile list lands, never per snapshot: the
+    /// row's `problems` and `offers_reinstall`, which the spawn's hook check
+    /// and the Reinstall press read too (`runtime::start_hook`,
+    /// `request_kit_reinstall`).
+    pub(crate) fn judge_reinstall(&mut self) {
+        self.problems = Self::problems_of(&self.components, &self.agents, self.profiles.as_ref());
+        self.offers_reinstall = !self.problems.is_empty();
+    }
+
+    /// Whether Reinstall repairs something of `agent`: a piece of its own,
+    /// or one in the account of a profile of it whose account is its own.
+    /// Only an agent that is on has pieces to repair.
+    pub fn reinstall_repairs_agent(&self, agent: &KitAgentSnapshot) -> bool {
+        agent.enabled
+            && (agent.skill.repairs
+                || agent.hook.as_ref().is_some_and(|hook| hook.repairs)
+                || self
+                    .own_profiles_of(&agent.id)
+                    .any(|profile| profile.pieces().any(|(_, piece)| piece.repairs)))
+    }
+
+    fn own_profiles_of<'a>(&'a self, agent: &'a str) -> impl Iterator<Item = &'a ProfileSnapshot> {
+        self.profiles
+            .iter()
+            .flat_map(|list| &list.profiles)
+            .filter(move |profile| {
+                profile.kind == agent && profile.install == Some(ProfileInstall::Own)
+            })
     }
 
     /// What Reinstall repairs, one line per thing: each part, then each
     /// piece of an agent that is on, an agent's hook kept as a part
-    /// (`hide_kit::agents::HookSupport::Part`) named once, by its part.
+    /// (`hide_kit::agents::HookSupport::Part`) named once, by its part, then
+    /// each piece in the own account of a profile of an agent that is on.
     fn problems_of(
         components: &[KitComponentSnapshot],
         agents: &[KitAgentSnapshot],
+        profiles: Option<&ProfilesSnapshot>,
     ) -> Vec<KitProblemSnapshot> {
         let line = |label: String, state, why: &Option<hide_kit::PartWhy>| KitProblemSnapshot {
             label,
@@ -1914,7 +1958,26 @@ impl KitSnapshot {
                 .map(|piece| line(format!("{} hook", agent.label), piece.state, &piece.why));
             skill.into_iter().chain(hook)
         });
-        parts.chain(pieces).collect()
+        let profiled = profiles
+            .into_iter()
+            .flat_map(|list| &list.profiles)
+            .filter(|profile| profile.install == Some(ProfileInstall::Own))
+            .flat_map(|profile| {
+                let agent = agents
+                    .iter()
+                    .find(|agent| agent.id == profile.kind && agent.enabled);
+                profile.pieces().filter_map(move |(what, piece)| {
+                    let agent = agent?;
+                    piece.repairs.then(|| {
+                        line(
+                            format!("{} {what} ({})", agent.label, profile.name),
+                            piece.state,
+                            &piece.why,
+                        )
+                    })
+                })
+            });
+        parts.chain(pieces).chain(profiled).collect()
     }
 
     pub fn unavailable(cause: KitUnavailable) -> Self {

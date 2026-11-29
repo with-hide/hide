@@ -1817,6 +1817,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "agent_hook_missing" => {
             "Hide's hook for the agent is not in place on that machine; ask the operator to press Reinstall for that machine in Settings > Devices (This Mac for this machine), then run the same command again with the same intent"
         }
+        "agent_too_old" => {
+            "The agent's program on that machine is older than the version Hide's hook needs, so Reinstall cannot put the hook in; ask the operator to update the agent there (Settings > Agents for that machine shows how), then run the same command again with the same intent"
+        }
         "agent_hook_unconfirmed" => {
             "Hide's check of the agent's hook on that machine did not finish in time; run the same command again with the same intent"
         }
