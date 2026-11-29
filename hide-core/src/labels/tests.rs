@@ -587,6 +587,18 @@ fn shown_row(worker: &LabelWorker, agent: &ObservedAgent) -> crate::model::Sideb
     crate::sidebar::project_agents(payload).agents.remove(0)
 }
 
+/// Whether the overlay says the agent's session has no file yet.
+fn unwritten(worker: &LabelWorker, agent: &ObservedAgent) -> bool {
+    let (kind, value) = agent.reference.clone().unwrap();
+    let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [{
+        "pane_id": agent.pane_id, "agent": agent.agent, "agent_status": agent.status,
+        "state_change_seq": agent.state_change_seq,
+        "agent_session": {"kind": kind, "value": value},
+    }]}))
+    .unwrap();
+    worker.overlay().unwritten(&payload.agents[0])
+}
+
 fn task(label: Option<AgentLabel>) -> Option<String> {
     label.and_then(|label| label.task)
 }
@@ -5328,6 +5340,19 @@ fn a_session_file_written_after_the_first_read_is_read_without_a_state_change() 
     settle(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     assert_eq!(task(shown(&worker, &starting)), None);
+    assert!(
+        unwritten(&worker, &starting),
+        "no file: no input has started it"
+    );
+    let mut another = starting.clone();
+    another.reference = Some((
+        "path".to_owned(),
+        path.with_file_name("other.jsonl").display().to_string(),
+    ));
+    assert!(
+        !unwritten(&worker, &another),
+        "another session was not read"
+    );
 
     harness.input.record("w1:p1", turn_at(0) - 300, false);
     harness.backend.begin("늦게 생긴 세션 작업");
@@ -5338,6 +5363,18 @@ fn a_session_file_written_after_the_first_read_is_read_without_a_state_change() 
     assert_eq!(
         task(shown(&worker, &starting)).as_deref(),
         Some("늦게 생긴 세션 작업")
+    );
+    assert!(!unwritten(&worker, &starting), "the file read ends it");
+    // A session once read has a record, whatever becomes of its file: its
+    // turn stays unread, for the operator's line too.
+    std::fs::remove_file(&path).unwrap();
+    let moved = agent(&path, "idle", 2);
+    observe(&mut worker, &moved);
+    settle(&mut worker, &woken);
+    assert_eq!(source.reads.load(Ordering::SeqCst), 3);
+    assert!(
+        !unwritten(&worker, &moved),
+        "a proven session is never unwritten"
     );
 }
 

@@ -252,11 +252,13 @@ pub(crate) fn judge(observation: &Observation, patience: Patience, now: u64) -> 
 /// not the operator's: every agent with a session input takes them, not only
 /// a kind a bell rings for, never mid-turn, and with no quiet period, since
 /// the words are the operator's own and go a few seconds after the turn
-/// ends (B4). An agent that has no session yet takes them too: its first
-/// input is what starts one (agy records its conversation only from it), so
-/// there is no session to name and no read to settle, and the engine's state
-/// alone says it rests; once it has a session, that session is required and
-/// its read must settle, as for any agent.
+/// ends (B4). An agent no input has started a record for yet
+/// ([`Observation::unrecorded`]: it names no session, as agy before its
+/// first prompt, or its session has no file, as Claude Code's before its
+/// first message) takes them too: no turn has run, so no question of its
+/// own can wait in a record, and the engine's state alone says it rests;
+/// once a record exists, its session is required and its read must settle,
+/// as for any agent.
 pub(crate) fn judge_operator(observation: &Observation) -> Result<(), Hold> {
     verdict(observation, None, 0)
 }
@@ -272,10 +274,10 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
     if letter.is_some() && !forced && !bell_target(&observation.actor.kind) {
         return Err(Hold::Kind);
     }
-    // The operator's words before the agent has a session (`judge_operator`);
-    // a letter is always written for a session.
-    let before_session = letter.is_none() && observation.actor.session.is_none();
-    if (!before_session && observation.actor.require_native_identity().is_err())
+    // The operator's words before any input started the agent's record
+    // (`judge_operator`); a letter is always written for a session's record.
+    let before_record = letter.is_none() && observation.unrecorded;
+    if (!before_record && observation.actor.require_native_identity().is_err())
         || !observation.actor.valid()
     {
         return Err(Hold::Session);
@@ -292,7 +294,7 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
         AgentActivity::Unknown => return Err(Hold::Status),
     }
     takes_keys(observation)?;
-    if observation.turn == Turn::Unread && !forced && !before_session {
+    if observation.turn == Turn::Unread && !forced && !before_record {
         return Err(Hold::SessionUnread);
     }
     if forced {
@@ -2258,6 +2260,7 @@ mod tests {
             entered_working_at_unix_ms: NOW - 120_000,
             released_input_at_unix_ms: 0,
             asked_clean_since_unix_ms: None,
+            unrecorded: false,
             input_generation: 0,
             pane_send_generation: None,
             answered_at_unix_ms: 0,
@@ -2480,9 +2483,11 @@ mod tests {
     /// A letter still needs a session, and once the agent has one the
     /// operator's line waits for its read again.
     #[test]
-    fn the_operators_line_takes_an_agent_before_its_session_and_a_letter_does_not() {
+    fn the_operators_line_takes_an_agent_before_its_record_and_a_letter_does_not() {
+        // agy before its first prompt names no session.
         let mut pane = at_rest("antigravity");
         pane.actor.session = None;
+        pane.unrecorded = true;
         pane.turn = Turn::Unread;
         pane.engine("blocked");
         assert_eq!(judge_operator(&pane), Err(Hold::Blocked));
@@ -2491,11 +2496,21 @@ mod tests {
         assert_eq!(judge(&pane, WAITED, NOW), Err(Hold::Session));
         pane.actor.pane_id = String::new();
         assert_eq!(judge_operator(&pane), Err(Hold::Session));
-        pane.actor.pane_id = "pane".into();
-        pane.actor.session = Some("session".into());
+        // Claude Code names its session at its start and writes the file at
+        // its first message: a session, no record.
+        let mut pane = at_rest("claude");
+        pane.unrecorded = true;
+        pane.turn = Turn::Unread;
+        assert_eq!(judge_operator(&pane), Ok(()));
+        assert_eq!(judge(&pane, WAITED, NOW), Err(Hold::SessionUnread));
+        // Once a record exists, its read must settle.
+        pane.unrecorded = false;
         assert_eq!(judge_operator(&pane), Err(Hold::SessionUnread));
         pane.reads(Waiting::Nothing);
         assert_eq!(judge_operator(&pane), Ok(()));
+        let mut pane = at_rest("antigravity");
+        pane.actor.session = None;
+        assert_eq!(judge_operator(&pane), Err(Hold::Session));
     }
 
     #[test]

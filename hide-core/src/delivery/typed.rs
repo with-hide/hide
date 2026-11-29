@@ -415,6 +415,7 @@ mod tests {
             entered_working_at_unix_ms: 0,
             released_input_at_unix_ms: 0,
             asked_clean_since_unix_ms: None,
+            unrecorded: false,
             input_generation: 0,
             pane_send_generation: None,
             answered_at_unix_ms: input,

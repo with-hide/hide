@@ -29,6 +29,10 @@ pub(crate) struct LabelOverlay {
     /// Each pane whose current session's last read refused for a reason
     /// reading again cannot clear, with the reference it was read under.
     refusals: HashMap<String, (Option<String>, String)>,
+    /// Each pane whose current session's last read found no file for it,
+    /// with the reference it was read under: the agent has not written the
+    /// session it named, which it does at its first input.
+    unwritten: HashMap<String, Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +125,7 @@ impl LabelOverlay {
             panes,
             records: HashMap::new(),
             refusals: HashMap::new(),
+            unwritten: HashMap::new(),
         }
     }
 
@@ -132,6 +137,14 @@ impl LabelOverlay {
             .into_iter()
             .map(|(pane, reference, reason)| (pane, (reference, reason)))
             .collect();
+        self
+    }
+
+    pub(crate) fn with_unwritten(
+        mut self,
+        unwritten: impl IntoIterator<Item = (String, Option<String>)>,
+    ) -> Self {
+        self.unwritten = unwritten.into_iter().collect();
         self
     }
 
@@ -174,14 +187,20 @@ impl LabelOverlay {
     pub(crate) fn refusal(&self, agent: &SessionAgentPayload) -> Option<&str> {
         let pane_id = agent.pane_id.as_deref().or(agent.id.as_deref())?;
         let (reference, reason) = self.refusals.get(pane_id)?;
-        let current = agent.agent_session.as_ref().and_then(|session| {
-            label_reference_token(
-                agent.agent.as_deref().unwrap_or_default(),
-                &session.kind,
-                &session.value,
-            )
-        });
-        (reference.is_some() && *reference == current).then_some(reason.as_str())
+        (reference.is_some() && *reference == current_reference(agent)).then_some(reason.as_str())
+    }
+
+    /// Whether the session `agent` runs now has no file yet: its last read
+    /// found none (`session_file_missing`), so no input has started its
+    /// record. `false` for a session read since, another session, or one
+    /// whose read refused for another reason.
+    pub(crate) fn unwritten(&self, agent: &SessionAgentPayload) -> bool {
+        let Some(pane_id) = agent.pane_id.as_deref().or(agent.id.as_deref()) else {
+            return false;
+        };
+        self.unwritten
+            .get(pane_id)
+            .is_some_and(|reference| reference.is_some() && *reference == current_reference(agent))
     }
 
     /// The native session and its lifecycle reference this pane's label
@@ -351,6 +370,18 @@ pub(super) fn unix_milliseconds() -> u64 {
 }
 
 /// The part of a session's facts a row is built from.
+/// The token of the session reference `agent` reports now, as a label or a
+/// refusal was read under.
+fn current_reference(agent: &SessionAgentPayload) -> Option<String> {
+    agent.agent_session.as_ref().and_then(|session| {
+        label_reference_token(
+            agent.agent.as_deref().unwrap_or_default(),
+            &session.kind,
+            &session.value,
+        )
+    })
+}
+
 fn row_facts(facts: &SessionFacts) -> RowFacts {
     RowFacts {
         native_reference: None,
