@@ -36,7 +36,7 @@
     "changed": false,
     "context": {
      "checkout_id": "workspace:<id-3>:checkout:<id-3>",
-     "checkout_path": "<root>/home/project",
+     "checkout_path": "<root>/account/project",
      "device_id": "<id-2>",
      "workspace_id": "workspace:<id-3>"
     },
@@ -52,7 +52,7 @@
     "changed": false,
     "context": {
      "checkout_id": "workspace:<id-3>:checkout:<id-3>",
-     "checkout_path": "<root>/home/project",
+     "checkout_path": "<root>/account/project",
      "device_id": "<id-2>",
      "workspace_id": "workspace:<id-3>"
     },
@@ -260,7 +260,7 @@
    "ok": true,
    "context": {
     "checkout_id": "workspace:<id-3>:checkout:<id-3>",
-    "checkout_path": "<root>/home/project",
+    "checkout_path": "<root>/account/project",
     "device_id": "<id-2>",
     "workspace_id": "workspace:<id-3>"
    },
@@ -275,7 +275,7 @@
    "value": {
     "context": {
      "checkout_id": "workspace:<id-3>:checkout:<id-3>",
-     "checkout_path": "<root>/home/project",
+     "checkout_path": "<root>/account/project",
      "device_id": "<id-2>",
      "workspace_id": "workspace:<id-3>"
     },
@@ -301,7 +301,7 @@
     "changed": true,
     "context": {
      "checkout_id": "workspace:<id-3>:checkout:<id-3>",
-     "checkout_path": "<root>/home/project",
+     "checkout_path": "<root>/account/project",
      "device_id": "<id-2>",
      "workspace_id": "workspace:<id-3>"
     },
@@ -319,7 +319,7 @@
     "changed": true,
     "context": {
      "checkout_id": "workspace:<id-3>:checkout:<id-3>",
-     "checkout_path": "<root>/home/project",
+     "checkout_path": "<root>/account/project",
      "device_id": "<id-2>",
      "workspace_id": "workspace:<id-3>"
     },

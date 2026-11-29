@@ -33,7 +33,6 @@ fn hide(root: &Path, args: &[&str]) -> Ran {
         .env("HIDE_STATE_DIR", home.join(".hide").join("state"))
         .env_remove("HIDE_CAP_REF")
         .env_remove("HIDE_PANE_ID")
-        .env_remove("HERDR_PANE_ID")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
