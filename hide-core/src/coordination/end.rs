@@ -149,8 +149,8 @@ fn end_start(
 }
 
 /// Closes the pane start `spawn` made while it is still the start's, on
-/// the start's machine; a pane that runs another terminal now, or that the
-/// start never recorded one for, is left open.
+/// the start's machine; a pane that runs another terminal or another
+/// conversation now, or that the start never recorded one for, is left open.
 fn close_start_pane(
     client: &Client,
     ledger: &crate::delivery::ledger::Ledger,
@@ -166,7 +166,8 @@ fn close_start_pane(
             }
         })?
         .engine;
-    let outcome = super::executor::close_spawn_pane(engine.as_ref(), spawn);
+    let owed = super::identity_wait::owes(ledger, &spawn.id);
+    let outcome = super::executor::close_spawn_pane(engine.as_ref(), spawn, owed);
     crate::diagnostic!(json!({
         "component": "coordination", "kind": "spawn.end_pane", "spawn": spawn.id,
         "machine": machine, "pane_id": spawn.pane, "outcome": outcome,
@@ -175,6 +176,8 @@ fn close_start_pane(
         Ok("closed") => Ok(PaneEnd::Closed),
         // Its pane closed before, or its id names another terminal now.
         Ok("none" | "gone" | "replaced") => Ok(PaneEnd::Gone),
+        // A conversation started in the start's shell after it.
+        Ok("other_agent") => Ok(PaneEnd::OtherAgent),
         Ok(_) => Ok(PaneEnd::Left),
         Err(_) => Err("pane_close_failed".to_owned()),
     }

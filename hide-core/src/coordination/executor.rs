@@ -2803,14 +2803,19 @@ pub(super) fn close_refused_pane(
 }
 
 /// Closes the pane `record`'s start made, for its owner's cleanup (PRD
-/// automations D-13): only while it still runs the terminal the start
-/// recorded, so a pane that later answers to the same id is never closed.
-/// What became of it: `closed`, `none` (the start made no pane), `gone`,
-/// `replaced` (another terminal runs there) or `unrecorded` (a record from
-/// before terminals were kept, which proves nothing and is left).
+/// automations D-13) and for `hide agent end <spawn id>`: only while it
+/// still runs the terminal the start recorded and no other conversation runs
+/// there (`identity_wait::other_conversation`, `owed` saying a wait still
+/// owes its registration), so neither a pane that later answers to the same
+/// id nor a conversation started in the start's shell after it is ever
+/// closed. What became of it: `closed`, `none` (the start made no pane),
+/// `gone`, `replaced` (another terminal runs there), `other_agent` (another
+/// conversation runs there) or `unrecorded` (a record from before terminals
+/// were kept, which proves nothing and is left).
 pub(crate) fn close_spawn_pane(
     engine: &dyn Engine,
     record: &SpawnRecord,
+    owed: bool,
 ) -> Result<&'static str, String> {
     let Some(pane) = record.pane.as_deref() else {
         return Ok("none");
@@ -2819,6 +2824,11 @@ pub(crate) fn close_spawn_pane(
         return Ok("unrecorded");
     };
     match recorded_pane(engine, Some(recorded), pane).map_err(String::from)? {
+        RecordedPane::Same
+            if super::identity_wait::other_conversation(&agents(engine)?, record, pane, owed) =>
+        {
+            Ok("other_agent")
+        }
         RecordedPane::Same => close_pane(engine, pane).map(|()| "closed"),
         RecordedPane::Gone => Ok("gone"),
         RecordedPane::Replaced | RecordedPane::Unrecorded => Ok("replaced"),

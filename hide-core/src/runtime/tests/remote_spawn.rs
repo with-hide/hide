@@ -2771,6 +2771,44 @@ fn ending_a_device_start_that_has_not_registered_closes_its_pane_and_frees_its_p
     assert_eq!(spawner.count("close_pane"), 1);
 }
 
+/// A conversation started in a start's shell after its agent ended
+/// unregistered is not the start's, though it runs in the same terminal
+/// under the same name and kind: `hide agent end <spawn id>` leaves its pane
+/// open, says another conversation runs there, and still frees the start's
+/// place, the same way when asked again.
+#[test]
+fn ending_a_start_leaves_a_later_conversation_in_its_shell_open() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner
+        .spawn(Some("here"), Some(DEVICE), "left-early")
+        .expect_err("no session yet");
+    let mut writer = spawner.writer();
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes the at-rest batch", || {
+        writer.taken()
+    });
+    // Its agent ends before it registered, so nothing owes it any more.
+    spawner.started.store(false, Ordering::SeqCst);
+    spawner.refresh(&mut writer);
+    wait_for("the core ends the wait", || {
+        spawner.published().identity_waits.is_empty()
+    });
+    // The operator starts a conversation of their own in the same shell.
+    spawner.started.store(true, Ordering::SeqCst);
+    *spawner.session.lock().unwrap() = Some("operators-own-session".into());
+    let spawn = spawner.published().spawns[0].id.clone();
+    let ended = spawner.end(&spawn).expect("the start ends");
+    assert_eq!(ended["spawn"]["id"], spawn);
+    assert_eq!(ended["pane"], "other_agent");
+    let again = spawner.end(&spawn).expect("the same answer");
+    assert_eq!(again["pane"], "other_agent");
+    assert_eq!(spawner.count("close_pane"), 0, "the conversation runs on");
+    let ledger = spawner.published();
+    assert!(!ledger.spawns[0].going(&ledger, None));
+    assert!(ledger.spawns[0].child.is_none());
+}
+
 /// The spawn id of a start whose agent registered after its refusal ends
 /// that agent, as `hide agent end <agent id>` would.
 #[test]

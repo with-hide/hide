@@ -108,24 +108,12 @@ pub(crate) fn plan(
             .iter()
             .find(|agent| agent.pane_id == wait.pane && agent.name.as_deref() == Some(&wait.name));
         let step = match own {
+            _ if taken(agents, &wait.pane, &wait.name, &wait.kind) => Some(Step::End(PANE_TAKEN)),
             // The engine holds the name with no agent while the start is pending.
-            Some(agent) => match agent.agent.as_deref() {
-                Some(_)
-                    if !super::executor::native_matches(agent, &wait.pane, None, &wait.kind) =>
-                {
-                    Some(Step::End(PANE_TAKEN))
-                }
-                Some(_) if super::executor::shows_session(agent) => {
-                    Some(Step::Bind(Box::new(agent.clone())))
-                }
-                _ => None,
-            },
-            None if agents.iter().any(|agent| {
-                agent.pane_id == wait.pane && agent.agent.is_some() && agent.agent_session.is_some()
-            }) =>
-            {
-                Some(Step::End(PANE_TAKEN))
+            Some(agent) if agent.agent.is_some() && super::executor::shows_session(agent) => {
+                Some(Step::Bind(Box::new(agent.clone())))
             }
+            Some(_) => None,
             None if !known.contains(&wait.id) => {
                 deferred = true;
                 None
@@ -138,6 +126,44 @@ pub(crate) fn plan(
         }
     }
     (steps, deferred)
+}
+
+/// Whether another conversation runs in `pane` than start `name` of `kind`,
+/// by `agents`, one of the engine's agent lists: an agent of another kind
+/// holds the start's name, or, while nothing holds that name, an agent with
+/// its own session shows there. The one judge of a start's pane taken, for
+/// its wait ([`plan`]) and for closing the pane it made
+/// ([`other_conversation`]).
+fn taken(agents: &[ProjectedAgent], pane: &str, name: &str, kind: &str) -> bool {
+    match agents
+        .iter()
+        .find(|agent| agent.pane_id == pane && agent.name.as_deref() == Some(name))
+    {
+        Some(own) => own.agent.is_some() && !super::executor::native_matches(own, pane, None, kind),
+        None => agents.iter().any(|agent| {
+            agent.pane_id == pane && agent.agent.is_some() && agent.agent_session.is_some()
+        }),
+    }
+}
+
+/// Whether another conversation than start `spawn`'s runs in `pane`, the
+/// pane it made, by `agents`, one of the engine's agent lists; `owed` says a
+/// wait still owes its registration. A start with no agent registered and no
+/// wait owing one has no agent of its own any more, so any agent showing its
+/// own session there is another's, whatever its name and kind; otherwise the
+/// pane is another's as [`taken`] judges it.
+pub(crate) fn other_conversation(
+    agents: &[ProjectedAgent],
+    spawn: &super::SpawnRecord,
+    pane: &str,
+    owed: bool,
+) -> bool {
+    if spawn.child.is_none() && !owed {
+        return agents.iter().any(|agent| {
+            agent.pane_id == pane && agent.agent.is_some() && agent.agent_session.is_some()
+        });
+    }
+    taken(agents, pane, &spawn.name, &spawn.kind)
 }
 
 /// Settles wait `id` on `device` as the writer found it, on the writer's
@@ -605,6 +631,53 @@ mod tests {
         assert_eq!(
             plan(&ledger, NODE, &[claude], |_| true, &known(&ledger)).0,
             [(wait.id.clone(), Step::End(PANE_TAKEN))]
+        );
+    }
+
+    /// The pane a start made is another conversation's, so ending the start
+    /// leaves it open, once one shows there: under another name, as another
+    /// agent under the start's name, or, once nothing owes the start a
+    /// registration, as any agent with its own session, whatever its name
+    /// and kind. The start's own agent, at rest or owed, and the one it
+    /// registered are not another's.
+    #[test]
+    fn a_start_pane_is_another_conversations_once_one_shows_there() {
+        let start = crate::coordination::room::tests::spawn(7, 1, None);
+        let pane = "w2:p1";
+        let other =
+            |agents: &[ProjectedAgent], owed: bool| other_conversation(agents, &start, pane, owed);
+        let resting = listed(pane, &start.name, None);
+        let owned = listed(pane, &start.name, Some("its-own"));
+        let named_other = listed(pane, "someone-else", Some("other"));
+        let mut claude = listed(pane, &start.name, Some("other"));
+        claude.agent = Some("claude".into());
+
+        assert!(!other(&[resting.clone()], true), "its agent at rest");
+        assert!(
+            !other(&[resting], false),
+            "an agent with no session is no conversation"
+        );
+        assert!(
+            !other(&[owned.clone()], true),
+            "its agent, owed, about to register"
+        );
+        assert!(other(&[named_other], true), "another name with a session");
+        assert!(other(&[claude], true), "another agent under its name");
+        assert!(
+            other(&[owned.clone()], false),
+            "the same name and kind after its wait ended: a later conversation in its shell"
+        );
+        assert!(!other(&[], false), "nothing shows there");
+
+        let registered = crate::coordination::room::tests::spawn(7, 1, Some(1));
+        assert!(
+            !other_conversation(
+                &[listed("w1:p1", &registered.name, Some("s"))],
+                &registered,
+                "w1:p1",
+                false
+            ),
+            "the agent it registered"
         );
     }
 
