@@ -250,7 +250,11 @@ pub(crate) fn judge(observation: &Observation, patience: Patience, now: u64) -> 
 /// not the operator's: every agent with a session input takes them, not only
 /// a kind a bell rings for, never mid-turn, and with no quiet period, since
 /// the words are the operator's own and go a few seconds after the turn
-/// ends (B4).
+/// ends (B4). An agent that has no session yet takes them too: its first
+/// input is what starts one (agy records its conversation only from it), so
+/// there is no session to name and no read to settle, and the engine's state
+/// alone says it rests; once it has a session, that session is required and
+/// its read must settle, as for any agent.
 pub(crate) fn judge_operator(observation: &Observation) -> Result<(), Hold> {
     verdict(observation, None, 0)
 }
@@ -266,7 +270,12 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
     if letter.is_some() && !forced && !bell_target(&observation.actor.kind) {
         return Err(Hold::Kind);
     }
-    if observation.actor.require_native_identity().is_err() {
+    // The operator's words before the agent has a session (`judge_operator`);
+    // a letter is always written for a session.
+    let before_session = letter.is_none() && observation.actor.session.is_none();
+    if (!before_session && observation.actor.require_native_identity().is_err())
+        || !observation.actor.valid()
+    {
         return Err(Hold::Session);
     }
     let projected = unheld_turn(observation)?;
@@ -281,7 +290,7 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
         AgentActivity::Unknown => return Err(Hold::Status),
     }
     takes_keys(observation)?;
-    if observation.turn == Turn::Unread && !forced {
+    if observation.turn == Turn::Unread && !forced && !before_session {
         return Err(Hold::SessionUnread);
     }
     if forced {
@@ -2460,6 +2469,30 @@ mod tests {
         let claude = at_rest("claude");
         assert_eq!(claude.turn, Turn::NotReported);
         assert_eq!(judge(&claude, WAITED, NOW), Ok(()));
+    }
+
+    /// The operator's line reaches an agent that has no session yet, which
+    /// its first input starts (agy's first prompt after its folder trust
+    /// question): at rest by the engine's state alone, never at its question.
+    /// A letter still needs a session, and once the agent has one the
+    /// operator's line waits for its read again.
+    #[test]
+    fn the_operators_line_takes_an_agent_before_its_session_and_a_letter_does_not() {
+        let mut pane = at_rest("antigravity");
+        pane.actor.session = None;
+        pane.turn = Turn::Unread;
+        pane.engine("blocked");
+        assert_eq!(judge_operator(&pane), Err(Hold::Blocked));
+        pane.engine("idle");
+        assert_eq!(judge_operator(&pane), Ok(()));
+        assert_eq!(judge(&pane, WAITED, NOW), Err(Hold::Session));
+        pane.actor.pane_id = String::new();
+        assert_eq!(judge_operator(&pane), Err(Hold::Session));
+        pane.actor.pane_id = "pane".into();
+        pane.actor.session = Some("session".into());
+        assert_eq!(judge_operator(&pane), Err(Hold::SessionUnread));
+        pane.reads(Waiting::Nothing);
+        assert_eq!(judge_operator(&pane), Ok(()));
     }
 
     #[test]

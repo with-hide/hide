@@ -3912,6 +3912,111 @@ mod tests {
         assert!(!runtime.input_queue_waits("w1:p1"));
     }
 
+    /// mission-115 plain-folder: a task start whose agent took no input
+    /// within the wait (agy at its folder trust question) leaves its first
+    /// prompt in that pane's line, the operator's own words: nothing is
+    /// typed while the agent asks, it is typed once when the agent rests,
+    /// though the agent has no session before that first input, and never
+    /// into the agent of another pane; ✕ keeps it from going at all.
+    #[test]
+    fn a_first_prompt_past_the_wait_waits_in_its_panes_line_and_goes_once_at_rest() {
+        let node = Arc::new(ScriptedNode::default());
+        for removed in [false, true] {
+            let mut runtime = runtime(&node);
+            runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+            let fake = crate::engine::fake::FakeEngine::start(|method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::reply(())
+            });
+            crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+            // agy in w1:p1 before its first prompt, with no session; the
+            // agent beside it in w1:p2 at rest.
+            let observe_start = |runtime: &mut Runtime, status: &str, seq: u64| {
+                let payload: SessionSnapshotPayload = serde_json::from_value(json!({
+                    "agents": [
+                        {"id": "task-agy", "pane_id": "w1:p1", "agent": "agy",
+                         "agent_status": status, "state_change_seq": seq, "cwd": "/tmp/plain"},
+                        {"id": "beside", "pane_id": "w1:p2", "agent": "agy",
+                         "agent_status": "idle", "state_change_seq": 1, "cwd": "/tmp/plain"},
+                    ],
+                    "panes": [{"pane_id": "w1:p1", "terminal_id": "t1"},
+                              {"pane_id": "w1:p2", "terminal_id": "t2"}],
+                }))
+                .unwrap();
+                runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+            };
+            observe_start(&mut runtime, "blocked", 1);
+            let id = runtime
+                .begin_task_operation(
+                    "agent_start",
+                    Some("/tmp/plain".into()),
+                    None,
+                    None,
+                    Some("agy".into()),
+                )
+                .unwrap();
+            runtime.set_task_agent_launch(
+                id,
+                Some("Ask me which file to create".into()),
+                Vec::new(),
+                Default::default(),
+                None,
+            );
+            assert!(runtime.ingest_task_operation_result(
+                id,
+                Ok(crate::worktree_control::WorktreeTaskOutcome {
+                    path: "/tmp/plain".into(),
+                    pane_id: "w1:p1".into(),
+                    created_tab_id: None,
+                    purpose_error: None,
+                    unconfirmed_purpose_token: None,
+                    issue_error: None,
+                    shell: crate::agent_start::ShellStart::Plain,
+                }),
+            ));
+            assert!(runtime.ingest_task_agent_result(
+                id,
+                crate::worktree_control::TaskAgentOutcome::Waiting(None),
+            ));
+            let operation = runtime.snapshot.task_operation.clone().unwrap();
+            assert_eq!(operation.agent_phase.as_deref(), Some("started"));
+            assert_eq!(operation.agent_reason, None, "no notice: the prompt waits");
+            let line = runtime
+                .input_queue_snapshot("w1:p1")
+                .expect("the pane's line");
+            assert_eq!(line.lines.len(), 1);
+            assert_eq!(line.lines[0].text, "Ask me which file to create");
+            assert!(runtime.input_queue_snapshot("w1:p2").is_none());
+
+            runtime.send_queued_lines(unix_milliseconds());
+            observe_start(&mut runtime, "blocked", 2);
+            runtime.send_queued_lines(unix_milliseconds());
+            assert!(
+                fake.calls_of("prompt_agent").is_empty(),
+                "nothing while the agent asks"
+            );
+            if removed {
+                runtime.input_queue_event(crate::runtime::input_queue::QueueEvent::Remove(
+                    serde_json::from_value(json!({"pane_id": "w1:p1", "id": line.lines[0].id}))
+                        .unwrap(),
+                ));
+            }
+            observe_start(&mut runtime, "idle", 3);
+            runtime.send_queued_lines(unix_milliseconds());
+            runtime.send_queued_lines(unix_milliseconds());
+            let sent = fake.calls_of("prompt_agent");
+            if removed {
+                assert!(sent.is_empty(), "a removed prompt never goes: {sent:?}");
+            } else {
+                assert_eq!(sent.len(), 1, "once: {sent:?}");
+                assert_eq!(sent[0]["text"], "Ask me which file to create");
+                assert_eq!(sent[0]["target"], "w1:p1");
+                assert_eq!(sent[0]["by"], "Letter");
+            }
+            assert!(runtime.input_queue_snapshot("w1:p1").is_none());
+        }
+    }
+
     /// PRD desk-queue B10, B14-B16: ■ types the agent's interrupt keys and
     /// pauses the line, which then goes only by a line's 보내기 (that line
     /// alone) or 이어 보내기.

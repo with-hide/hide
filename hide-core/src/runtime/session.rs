@@ -5406,7 +5406,7 @@ impl Runtime {
         }
         // A definite failure keeps the prompt for Retry; any other answer
         // settles it, since the agent may be running.
-        let launch = if !matches!(
+        let (launch, prompt) = if !matches!(
             outcome,
             crate::worktree_control::TaskAgentOutcome::Failed(_)
         ) && self
@@ -5414,9 +5414,23 @@ impl Runtime {
             .as_ref()
             .is_some_and(|launch| launch.task == id)
         {
-            self.task_agent_launch.take().map(|launch| launch.launch)
+            self.task_agent_launch
+                .take()
+                .map(|launch| (launch.launch, launch.prompt))
+                .unzip()
         } else {
-            None
+            (None, None)
+        };
+        // A first prompt the agent took no input for in time waits in its
+        // pane's line, the operator's own words, typed at its rest.
+        let outcome = match outcome {
+            crate::worktree_control::TaskAgentOutcome::Waiting(profile) => {
+                match self.queue_start_prompt(id, prompt.flatten()) {
+                    Ok(()) => crate::worktree_control::TaskAgentOutcome::Started(profile),
+                    Err(failure) => crate::worktree_control::TaskAgentOutcome::Unknown(failure),
+                }
+            }
+            other => other,
         };
         // The pane keeps the choice its agent started with, for the restarts
         // Hide makes of it, under the name the start gave the agent: the task
@@ -5451,7 +5465,8 @@ impl Runtime {
             self.start_prompts.remove(pane_id);
         }
         let (phase, failure) = match outcome {
-            crate::worktree_control::TaskAgentOutcome::Started(_) => ("started", None),
+            crate::worktree_control::TaskAgentOutcome::Started(_)
+            | crate::worktree_control::TaskAgentOutcome::Waiting(_) => ("started", None),
             crate::worktree_control::TaskAgentOutcome::Failed(failure) => ("failed", Some(failure)),
             crate::worktree_control::TaskAgentOutcome::Unknown(failure) => {
                 ("unknown", Some(failure))
@@ -5480,6 +5495,43 @@ impl Runtime {
         }
         self.save_group_agent_result(id, phase);
         true
+    }
+
+    /// Puts the first prompt of the task `id`'s start, which its agent took
+    /// no input for in time, at the end of the agent's pane's line
+    /// (`queue_input`): it shows there with its ✕ and goes once the agent
+    /// rests, as the operator's words do, on any screen and however the
+    /// agent's question is answered. A line that refuses it, full or with no
+    /// agent in the pane, settles the start as one whose prompt was not
+    /// typed, which asks the operator to look at the terminal.
+    fn queue_start_prompt(
+        &mut self,
+        id: u64,
+        prompt: Option<String>,
+    ) -> Result<(), crate::worktree_control::AgentFailure> {
+        let pane = self
+            .snapshot
+            .task_operation
+            .as_ref()
+            .and_then(|operation| operation.pane_id.clone());
+        let refused = |reason: &str| {
+            crate::diagnostic!(serde_json::json!({
+                "component": "task_operation", "kind": "agent.prompt_not_queued", "id": id,
+                "pane_id": pane, "reason": reason,
+            }));
+            crate::worktree_control::AgentFailure::with_detail(
+                "agent_start.prompt_not_typed",
+                format!(
+                    "The agent started, but its first prompt could not wait in its line ({reason})"
+                ),
+            )
+        };
+        let (Some(pane_id), Some(prompt)) = (pane.clone(), prompt) else {
+            return Err(refused("no_prompt"));
+        };
+        self.queue_input(&pane_id, prompt, Vec::new(), 0, String::new())
+            .map(drop)
+            .map_err(refused)
     }
 
     /// Starts the chosen agent again in the pane the task already created.
