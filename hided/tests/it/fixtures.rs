@@ -40,8 +40,26 @@ pub fn fixture_root(prefix: &str) -> FixtureRoot {
 /// finding one whose owner file's name is free.
 const NAME_TRIES: usize = 8;
 
+/// Whether `name` is one a fixture folder can have: a prefix and the random
+/// letters `tempfile` adds, so ASCII letters, digits, `-` and `_` and
+/// nothing else. A name read from an owner file is acted on only when it is
+/// one, so what [`remove_ended`] removes is always a child of the temporary
+/// folder with a plain name: never `.` or `..`, which name the folder itself
+/// or the one above it, and never a name Windows cuts trailing dots or
+/// spaces from, which names another folder.
+fn fixture_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 /// [`fixture_root`] in `temporary`.
 fn fixture_root_in(temporary: &Path, prefix: &str) -> FixtureRoot {
+    assert!(
+        fixture_name(prefix),
+        "a fixture folder's prefix takes ASCII letters, digits, `-` and `_` only: {prefix:?}"
+    );
     remove_ended(temporary);
     let mut taken = Vec::new();
     for _ in 0..NAME_TRIES {
@@ -166,11 +184,10 @@ fn remove_ended(temporary: &Path) {
                 continue;
             }
         };
-        // A name that is the suffix alone would name `temporary` itself.
         let Some(folder) = name
             .to_str()
             .and_then(|name| name.strip_suffix(OWNER_SUFFIX))
-            .filter(|folder| !folder.is_empty())
+            .filter(|folder| fixture_name(folder))
         else {
             continue;
         };
@@ -441,4 +458,40 @@ fn a_new_fixture_folder_takes_over_no_owner_file_already_at_its_name() {
         std::fs::read_to_string(owner_file(&folder)).unwrap(),
         "earlier"
     );
+}
+
+/// A file at an owner file's name whose folder part is not a fixture
+/// folder's name is no owner file, so the sweep never reaches past the
+/// temporary folder's own children: `..hide-fixture-root` would name the
+/// temporary folder itself, `...hide-fixture-root` the one above it, and
+/// on Windows `x..hide-fixture-root` the folder `x`. All of it sits inside
+/// this test's own temporary folder.
+#[test]
+fn an_owner_file_name_never_reaches_the_temporary_folder_or_above_it() {
+    let scratch = tempfile::tempdir().unwrap();
+    let above = scratch.path().join("above");
+    let temporary = above.join("temporary");
+    let other = temporary.join("x");
+    std::fs::create_dir_all(&other).unwrap();
+    let canaries = [
+        above.join("canary"),
+        temporary.join("canary"),
+        other.join("canary"),
+    ];
+    for canary in &canaries {
+        std::fs::write(canary, "kept").unwrap();
+    }
+    for name in [".", "..", "x."] {
+        std::fs::write(temporary.join(format!("{name}{OWNER_SUFFIX}")), "").unwrap();
+    }
+
+    drop(fixture_root_in(&temporary, "hx"));
+
+    for canary in &canaries {
+        assert!(
+            canary.is_file(),
+            "the sweep removed what no fixture folder holds: {}",
+            canary.display()
+        );
+    }
 }
