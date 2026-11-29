@@ -71,6 +71,11 @@ class JourneySpawn(unittest.TestCase):
         self.assertRegex(brief.strip().splitlines()[-1], r"^Reply with exactly JOURNEY-[0-9A-F]{8}$")
         self.assertEqual(len(re.findall(r"JOURNEY-[0-9A-F]{8}", brief)), 1)
 
+    def assert_typed_prompt(self, outer, native):
+        self.assertEqual(native, [])
+        self.assertEqual(outer.count("--brief"), 1)
+        self.assertRegex(outer[outer.index("--brief") + 1], r"^Reply with exactly JOURNEY-[0-9A-F]{8}$")
+
     def assert_prompt_only(self, native):
         self.assertEqual(len(native), 2)
         self.assertEqual(native[0], "-i")
@@ -93,18 +98,18 @@ class JourneySpawn(unittest.TestCase):
         self.assertIn("--model", outer)
         self.assertEqual(outer[outer.index("--model") + 1], MODEL)
         self.assertEqual(outer.count("--model"), 1)
-        self.assert_prompt_only(native)
+        self.assert_typed_prompt(outer, native)
 
     def test_an_untrusted_start_types_the_prompt_of_an_agent_hide_never_launches_one_to(self):
         # OpenCode 2.4.2 started cold sent its `--prompt` before its
         # configuration named the model (hand run 46094104848); Hide types
-        # OpenCode's first input, so the journey's start does too.
-        for agent in ("opencode", "pi"):
+        # OpenCode's first input, so the journey's start does too. agy 1.5.19
+        # runs a start argument behind its folder trust question, so Hide
+        # types its first input too.
+        for agent in ("opencode", "pi", "antigravity"):
             with self.subTest(agent=agent):
                 outer, native = self.command(untrusted=True, agent=agent)
-                self.assertEqual(native, [])
-                self.assertEqual(outer.count("--brief"), 1)
-                self.assertRegex(outer[outer.index("--brief") + 1], r"^Reply with exactly JOURNEY-[0-9A-F]{8}$")
+                self.assert_typed_prompt(outer, native)
         # A stand-in has no ladder of its own and keeps the prompt argument.
         outer, native = self.command(untrusted=True, agent="opencode", brief_start=False)
         self.assertNotIn("--brief", outer)
@@ -117,7 +122,7 @@ class JourneySpawn(unittest.TestCase):
                 outer, native = self.command(untrusted=untrusted)
                 self.assertNotIn("--model", outer)
                 if untrusted:
-                    self.assert_prompt_only(native)
+                    self.assert_typed_prompt(outer, native)
                 else:
                     self.assert_brief_only(outer, native)
 

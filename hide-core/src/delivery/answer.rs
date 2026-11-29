@@ -451,7 +451,12 @@ pub fn answer_schemas() -> Value {
 
 /// The fields an answer leaves out when they have no value
 /// (`skip_serializing_if`).
-const OMITTED: &[&str] = &["ack_command", "bell_failure", "names"];
+const OMITTED: &[&str] = &[
+    "ack_command",
+    "bell_failure",
+    "names",
+    "resting_since_unix_ms",
+];
 
 /// Marks every property of every object schema in `schema` required, but
 /// those in `OMITTED`.

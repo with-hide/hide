@@ -560,14 +560,12 @@ pub(crate) struct WatchWork {
     /// The folder the target runs in on its machine, or the one its sleeping
     /// or archived session would open again.
     pub folder: Option<String>,
-    /// The observer's own inactivity window, when it set one.
-    pub inactivity_ms: Option<u64>,
-    /// The target's own row says it stopped on a question.
+    /// The target's own row says it stopped on a question of its own.
     pub asking: bool,
-    /// The target is a mission worker waiting on its pull request's CI,
-    /// review or merge (PRD mission-node-simple D-06): it reads as active
-    /// now, so its quiet is counted from when the wait ends.
-    pub waits: bool,
+    /// The target rests on work in progress (`Runtime::delivery_watch_work`):
+    /// unless it asks, no warning is due while it rests, and its quiet counts
+    /// from the rest's end (`watch::tick`).
+    pub rests: bool,
 }
 
 /// The node whose files hold a watched session's conversation, through its
@@ -579,16 +577,6 @@ pub(crate) struct ActivitySource {
 }
 
 fn read_activity(work: WatchWork) -> watch::Reading {
-    let waits = work.waits;
-    let mut reading = read_session_activity(work);
-    if waits && reading.status_available && !reading.gone {
-        reading.session_modified_at_unix_ms = Some(now());
-        reading.failure = None;
-    }
-    reading
-}
-
-fn read_session_activity(work: WatchWork) -> watch::Reading {
     let mut reading = watch::Reading {
         id: work.id,
         status: work.status,
@@ -599,8 +587,8 @@ fn read_session_activity(work: WatchWork) -> watch::Reading {
         session_modified_at_unix_ms: None,
         failure: None,
         gone: work.gone,
-        inactivity_ms: work.inactivity_ms,
         asking: work.asking,
+        rests: work.rests,
     };
     if work.gone {
         return reading;
@@ -2007,7 +1995,9 @@ fn answer_waits_ended<'a>(
 mod tests {
     use super::*;
     use crate::delivery::store;
-    use crate::runtime::delivery::tests::{authority, fixture, show_agents};
+    use crate::runtime::delivery::tests::{
+        authority, fixture, observed_actor, show_agents, show_rows,
+    };
     use crate::sidebar::SessionSnapshotPayload;
 
     struct ActivityPeer(std::sync::atomic::AtomicU64);
@@ -2107,9 +2097,8 @@ mod tests {
                         link: Some(channel.clone()),
                     },
                     folder: None,
-                    inactivity_ms: None,
                     asking: false,
-                    waits: false,
+                    rests: false,
                 })
                 .collect();
             let readings: Vec<_> = group_targets(work)
@@ -2352,7 +2341,8 @@ mod tests {
                 .iter()
                 .filter(|watch| watch.warning_count > 0)
                 .filter_map(|watch| {
-                    let line = watch::warning_line(watch, watch.first_warning_at_unix_ms?);
+                    watch.first_warning_at_unix_ms?;
+                    let line = watch::warning_line(watch);
                     line.lines().next().map(str::to_owned)
                 })
                 .collect();
@@ -2371,6 +2361,107 @@ mod tests {
                     "{status}, question {question}, laid {laid_input}"
                 ),
             }
+        }
+    }
+
+    /// docs/delivery.md, Watch activity and completion: the child's row is
+    /// the one reading of rest, for a pane of this machine and of a
+    /// connected device alike. A child whose session proves a background
+    /// task still running (the projection's own `wait`, from its row facts)
+    /// and asks nothing rests, and its parent hears nothing past the full
+    /// window while it does; once the wait ends its quiet counts from the
+    /// rest's last tick.
+    #[test]
+    fn a_child_resting_on_its_rows_wait_is_not_told_quiet_while_it_rests() {
+        for device in [None, Some("device")] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, parent, observed, _) = fixture(root.path());
+            let pane = match device {
+                Some(device) => crate::address::scoped_pane_id(device, "recipient"),
+                None => "recipient".to_owned(),
+            };
+            let agents = |pane: &str| {
+                json!({"agents":[
+                    {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                    {"id":"recipient","pane_id":pane,"agent":"codex","agent_status":"idle","state_change_seq":2,
+                     "lineage_session":"recipient-session","tokens":{}},
+                ]})
+            };
+            let payload: SessionSnapshotPayload =
+                crate::sidebar::owned_label_fixture(agents("recipient")).unwrap();
+            let target = {
+                let mut guard = runtime.lock().unwrap();
+                match device {
+                    Some(device) => {
+                        guard.observe_delivery_laid(device, &payload, Some("fixture-device"), None);
+                        observed_actor(&guard, &pane)
+                    }
+                    None => observed.actor.clone(),
+                }
+            };
+            let mut ledger = Ledger::default();
+            watch::start(&mut ledger, &parent, &target, 1).unwrap();
+            // The rows as the projection draws them, the background task
+            // proven by the session read (`RowFacts::wake_devices`).
+            let sample = |ledger: &Ledger, background: u32| {
+                let mut rows = crate::sidebar::project_agents(
+                    crate::sidebar::owned_label_fixture(agents(&pane)).unwrap(),
+                )
+                .agents;
+                for row in &mut rows {
+                    if row.pane_id == pane {
+                        row.row_facts = Some(crate::request_view::RowFacts {
+                            wake_devices: background,
+                            ..Default::default()
+                        });
+                    }
+                }
+                crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+                let mut guard = runtime.lock().unwrap();
+                guard.publish_delivery(Arc::new(ledger.clone()), false);
+                guard.observe_delivery_laid(
+                    device.unwrap_or(crate::node::TEST_NODE),
+                    &payload,
+                    device.map(|_| "fixture-device"),
+                    None,
+                );
+                show_rows(&mut guard, device, rows);
+                let work = guard.delivery_watch_work().into_iter().next().unwrap();
+                drop(guard);
+                assert!(!work.asking, "{device:?}");
+                read_activity(work)
+            };
+            let resting = sample(&ledger, 1);
+            assert!(
+                resting.rests,
+                "{device:?}: a proven background task is a rest"
+            );
+            let stopped = resting.status_changed_at_unix_ms;
+            let rested = stopped + 2 * crate::delivery::INACTIVITY_MS;
+            watch::tick(&mut ledger, &[resting], rested).unwrap();
+            assert_eq!(
+                ledger.watches[0].warning_count, 0,
+                "{device:?}: no warning while it rests"
+            );
+            let ended = sample(&ledger, 0);
+            assert!(!ended.rests, "{device:?}");
+            watch::tick(
+                &mut ledger,
+                std::slice::from_ref(&ended),
+                rested + crate::delivery::INACTIVITY_MS - 1,
+            )
+            .unwrap();
+            assert_eq!(ledger.watches[0].warning_count, 0, "{device:?}");
+            watch::tick(
+                &mut ledger,
+                &[ended],
+                rested + crate::delivery::INACTIVITY_MS,
+            )
+            .unwrap();
+            assert_eq!(
+                ledger.watches[0].warning_count, 1,
+                "{device:?}: quiet counts from the rest's end"
+            );
         }
     }
 
@@ -2833,8 +2924,8 @@ mod tests {
             session_modified_at_unix_ms: None,
             failure: Some("projection_unavailable".into()),
             gone: false,
-            inactivity_ms: None,
             asking: false,
+            rests: false,
         }
     }
 

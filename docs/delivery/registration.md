@@ -225,7 +225,7 @@ There is no separate lineage timer, subprocess on the input path or blocking wor
 The lineage token readers and digest contract remain unchanged; the server mark is read only by the read axis (`wire::server_mark`).
 
 People receive notifications only for an unanswered parent inactivity warning and a mission node that waits on the operator with no Needs You row to lay it on ([Missions](pane-commands.md#missions)); a letter that ends `no_recipient` is its sender's alone (PRD letters-missions-simplify B7).
-A first warning whose cell its observer has not seen for 60 minutes triggers one human notification per native target and inactivity episode, shared across sibling watches and sent through the phone's Web Push.
+A first warning whose cell its observer has not seen for 60 minutes triggers one human notification per native target and inactivity episode, shared across sibling watches and sent through the phone's Web Push; a waiting notice triggers none while it stands ([Watch activity and completion](notices-persistence-watch.md#watch-activity-and-completion)).
 The receipt lives on the watch (`operator_notified`) and survives daemon restart; new target activity starts a new episode.
 The second agent warning introduces no second human notification schedule.
 A phone that cannot be reached is not sent to, and a failed send records a diagnostic without retry.
