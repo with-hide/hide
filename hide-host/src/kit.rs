@@ -1121,41 +1121,61 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let older = placed(dir.path(), "aaaaaaaaaaaaaaaa");
         let placement = placed(dir.path(), "bbbbbbbbbbbbbbbb");
-        let helper = older
-            .root
-            .join(&older.version)
-            .join(format!("hided{}", std::env::consts::EXE_SUFFIX));
-        std::fs::copy(sleeper(), &helper).unwrap();
+        let build = older.root.join(&older.version);
+        let helper = build.join(format!("hided{}", std::env::consts::EXE_SUFFIX));
+        // This test program stands in for the helper: a copied system
+        // program is not one, since macOS ends a copy of its own programs
+        // the moment it starts.
+        std::fs::copy(std::env::current_exe().unwrap(), &helper).unwrap();
         let mut running = std::process::Command::new(&helper)
-            .args(sleeper_args())
+            .args([
+                "--exact",
+                "kit::tests::a_helper_stand_in",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(STAND_IN, "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        wait_for("the copied helper to run", || helper_runs(&build));
 
         remove_other_builds(&placement.root, &placement.version);
-        let kept = older.root.join(&older.version).is_dir();
+        let kept = build.is_dir();
         running.kill().unwrap();
         running.wait().unwrap();
         assert!(kept, "the build a helper runs from stays");
 
         remove_other_builds(&placement.root, &placement.version);
-        assert!(!older.root.join(&older.version).exists());
+        assert!(!build.exists());
         assert!(placement.root.join(&placement.version).is_dir());
     }
 
-    /// A program that waits until it is ended, and the words that make it.
-    fn sleeper() -> PathBuf {
-        if cfg!(windows) {
-            PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\PING.EXE")
-        } else {
-            PathBuf::from("/bin/sleep")
+    /// Set on the copy of this program that stands in for a running helper.
+    const STAND_IN: &str = "HIDE_HOST_KIT_HELPER_STAND_IN";
+
+    /// The running helper `an_install_keeps_an_older_build_whose_helper_still_runs`
+    /// starts from a copy of this program: it runs until it is ended or the
+    /// test's end of its input closes. Run without `STAND_IN`, it passes at
+    /// once.
+    #[test]
+    fn a_helper_stand_in() {
+        if std::env::var_os(STAND_IN).is_some() {
+            let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
         }
     }
 
-    fn sleeper_args() -> &'static [&'static str] {
-        if cfg!(windows) {
-            &["-n", "60", "127.0.0.1"]
-        } else {
-            &["60"]
+    /// Waits until `done` holds, with a deadline that is only a hang guard.
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {what}"
+            );
+            std::thread::yield_now();
         }
     }
 
