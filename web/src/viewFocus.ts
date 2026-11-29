@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { locateDisplay, workspaceKey } from "./viewLayout";
 import { browserBridge } from "./host";
+import { remoteBridge } from "./remoteView";
 import { frontCheckout } from "./snapshot";
 import { useShellStore } from "./store";
 import { areaFrame, noteAreaFrame, type DrawnViews } from "./areaFrames";
@@ -27,9 +28,17 @@ export function keyboardInputRevision(): number { return inputRevision; }
 /**
  * Whether this window holds the operator's keyboard: the desktop host's
  * report, or a browser tab's own focus, which is read now because a tab
- * that never held focus has sent no blur to correct `windowActive`.
+ * that never held focus has sent no blur to correct `windowActive`. Another
+ * machine's page in a desktop tile hears its own tile's keyboard, never the
+ * window's (`docs/adr/0063-a-paired-view-is-the-operator.md`).
  */
 export function windowIsActive(): boolean { return browserBridge() ? windowActive : windowActive && document.hasFocus(); }
+/**
+ * Whether the operator looks at this page: it holds the keyboard and its
+ * document is shown. The one rule the page reads for that, so what it marks
+ * read itself (a Desk card) and what it tells the core (`keyboardScreen`) agree.
+ */
+export function pageLooked(): boolean { return windowIsActive() && document.visibilityState === "visible"; }
 /** A layer returning borrowed focus is not a new input choice by the operator. */
 export function returnKeyboardFocus(restore: () => void): void {
   const previous = returningFocus;
@@ -115,6 +124,9 @@ export function noteCommandDelivered(): void {
 
 /** One bounded value per page; no core events or per-key DOM reads. */
 export function installKeyboardOwner(): () => void {
+  // A desktop tile's page holds no keyboard until the tile takes it; its
+  // host tells each new document that, and each move, after (ADR 0063).
+  windowActive = !remoteBridge()?.browser;
   const record = (event: Event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (event.type === "focusin" && target !== null && target === handedBack) return;
