@@ -15,6 +15,13 @@
 //! the paths [`RENAMES`] lists for that command, never by walking an answer:
 //! what an answer carries as it was written (a mission's legacy `checkers`,
 //! a plan, a letter's body, a store item, a page's result) keeps every key.
+//! The renaming reads the answer as the JSON it reaches the command line as,
+//! because that is what it is here: the core hands its answer over the
+//! socket, and a Hide of an earlier version forwards its own over the peer
+//! link with no type of this build to read it into. What binds each path to
+//! the typed answer is a test: a path that names nothing fails, against the
+//! contract's typed schema where the answer has one and against what the
+//! core's types serialize for a mission's and an automation's.
 
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -122,11 +129,8 @@ const MISSION: &[&str] = &[
 ];
 const AUTOMATION_CODES: &[&str] = &[
     "paused.code",
-    "run.reason",
     "automation.records[].reason",
-    "automation.last_record.reason",
     "items[].last_record.reason",
-    "items[].records[].reason",
 ];
 
 const fn answer(command: &'static [&'static str], fields: &'static [&'static str]) -> Renames {
@@ -215,8 +219,10 @@ pub fn printed(line: Value) -> Value {
     line_for(&words, line)
 }
 
-/// An error text a command returns, printed on standard error: each code it
-/// names in its new spelling.
+/// An error text a command returns, printed on standard error: a refusal's
+/// code, which a command returns alone after its JSON line, in its new
+/// spelling; any other text as it is, since it may carry what the caller
+/// wrote (a path, a name).
 pub fn text(error: &str) -> String {
     let words: Vec<&str> = COMMAND
         .get()
@@ -230,20 +236,12 @@ pub fn text_for(command: &[&str], error: &str) -> String {
     if kept(command) {
         return error.to_owned();
     }
-    let mut out = String::with_capacity(error.len());
-    let mut word = String::new();
-    for c in error.chars().chain(std::iter::once('\0')) {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
-            word.push(c);
-            continue;
-        }
-        out.push_str(code(&word));
-        word.clear();
-        if c != '\0' {
-            out.push(c);
-        }
+    let trimmed = error.trim_end();
+    let printed = code(trimmed);
+    if printed == trimmed {
+        return error.to_owned();
     }
-    out
+    format!("{printed}{}", &error[trimmed.len()..])
 }
 
 /// `line`, an answer of `command` (its current words), as the command line
@@ -414,6 +412,82 @@ mod tests {
         );
     }
 
+    /// Each value `path` names inside `value`; empty when a step is absent.
+    fn reached<'a>(value: &'a Value, path: &str) -> Vec<&'a Value> {
+        if path.is_empty() {
+            return vec![value];
+        }
+        let (step, rest) = path.split_once('.').unwrap_or((path, ""));
+        let (key, each) = step
+            .strip_suffix("[]")
+            .map_or((step, false), |key| (key, true));
+        let Some(inner) = value.get(key) else {
+            return Vec::new();
+        };
+        if each {
+            inner
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|item| reached(item, rest))
+                .collect()
+        } else {
+            reached(inner, rest)
+        }
+    }
+
+    /// A mission's and an automation's answers have no typed schema in the
+    /// contract (its `mission` and `automation` answers name their top keys
+    /// only), so each path the table lists for them is checked here against
+    /// an answer built from what the core's types serialize: a node's own
+    /// `machine` (`NodeView::machine`), a checker's (`Checker`, through its
+    /// own serde), and an automation's records (`Run`) as `show` and `list`
+    /// print them (`automation_cli::printed_item`). A path that names nothing
+    /// in them fails; every other row's paths are checked against the
+    /// contract's typed schemas (`cli_contract`,
+    /// `each_listed_field_path_is_in_the_answer_schema_it_names`).
+    #[test]
+    fn each_listed_path_of_an_untyped_answer_is_in_the_answer_it_names() {
+        let checker: hide_core::mission_criteria::Checker =
+            serde_json::from_value(json!({"worker": {"agent": "claude"}, "machine": "d2"}))
+                .unwrap();
+        let node = json!({"key": "n1", "machine": "d1",
+                          "criteria": [{"key": "c1", "checkers": [checker]}]});
+        let mission = json!({"mission": {"id": "mission-1", "nodes": [node.clone()]},
+                             "mission_id": "mission-1", "node": node});
+        let moved = hide_core::automations::MACHINE_CHANGED;
+        let run: hide_core::automations::Run = serde_json::from_value(json!({
+            "number": 1, "trigger": "manual", "started_at_unix_ms": 1,
+            "state": "failed", "attempt": 1, "reason": moved,
+        }))
+        .unwrap();
+        let item = json!({"id": "a1", "reads_as": null, "next_run_at_unix_ms": null,
+                          "paused": null, "records": [run]});
+        let automation = json!({
+            "automation": crate::automation_cli::printed_item(item.clone(), true),
+            "items": [crate::automation_cli::printed_item(item, false)],
+            "paused": {"code": moved},
+        });
+        for (command, answer) in [("mission", mission), ("automation", automation)] {
+            let row = RENAMES.iter().find(|row| row.command == [command]).unwrap();
+            for path in row.fields {
+                let objects = reached(&answer, path);
+                assert!(!objects.is_empty(), "{command}: {path} names nothing");
+                for object in objects {
+                    assert!(
+                        object.get("machine").is_some(),
+                        "{command}: {path} has no machine"
+                    );
+                }
+            }
+            for path in row.codes {
+                let codes = reached(&answer, path);
+                assert!(!codes.is_empty(), "{command}: {path} names nothing");
+                assert!(codes.iter().all(|code| *code == moved), "{command}: {path}");
+            }
+        }
+    }
+
     /// What an answer carries as it was written keeps every key: a
     /// mission's legacy `checkers`, a plan, a letter's body, a store item's
     /// own settings, a page's result.
@@ -490,13 +564,17 @@ mod tests {
     }
 
     #[test]
-    fn an_error_text_names_each_code_in_its_new_spelling() {
+    fn an_error_text_names_its_code_in_the_new_spelling_and_nothing_else() {
         assert_eq!(text("machine_unknown"), "device_unknown");
+        assert_eq!(text("access_revoked\n"), "bot_revoked\n");
+        // Text around a word is the caller's or a message: a brief file the
+        // caller named keeps its path.
+        let missing = "--brief-file /missing/machine_unknown.txt could not be read: No such file or directory (os error 2)";
+        assert_eq!(text(missing), missing);
         assert_eq!(
-            text("access_revoked: run hide bot status (machine_unknown_x stays)"),
-            "bot_revoked: run hide bot status (machine_unknown_x stays)"
+            text("access_revoked: run hide bot status"),
+            "access_revoked: run hide bot status"
         );
-        assert_eq!(text("HIDE_ACCESS: conflict"), "HIDE_ACCESS: conflict");
         assert_eq!(
             text_for(&["device", "look-ssh"], "machine_unavailable"),
             "machine_unavailable"

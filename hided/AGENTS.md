@@ -82,6 +82,7 @@ Do not copy those contracts here.
 - A retired (command, word) is never used again for something else.
 - Text that must keep the spelling of its day (an earlier build's skill stub in `RETIRED_SKILLS`, which a kit pass recognises byte for byte) sits between `retired-spellings: kept from here: <why>` and `retired-spellings: kept to here`, and only that region is left out of the retired-spelling check.
 - A printed name (a refusal code, an answer field or name, a variable) is renamed by a row of the edge table in `cli_answer.rs`, never at its source, so what the core and an older Hide write prints in the new spelling too.
+  The contract table in `cli_contract.rs` writes a command's refusals and answer names in the core's words, and the contract prints them through the same edge table, so the two cannot name different spellings.
 - The same pull request changes what teaches the word: the guide, the help texts, the skill stubs and their versions, the session-start note, Desk's instructions, the core's `next_action` texts and answer values that are commands, `site/src/data/cli-notes.json`, and the documents that name it.
 
 ## What fails when this drifts
@@ -90,7 +91,7 @@ Do not copy those contracts here.
 | --- | --- |
 | An old spelling reads as the command it is now, in the parser and in both readers; a retired (command, word) is not used by a current command | `each_retired_spelling_parses_as_the_command_it_is_now` (`cli_contract.rs`), `a_retired_spelling_is_read_as_the_command_it_is_now` (`hide-session/src/thread/hide_call.rs`), `a_retired_spelling_counts_as_the_command_it_is_now` (`hide-desk/src/permission/tests.rs`) |
 | A retired command keeps its contract entry and its envelope | `a_retired_command_keeps_its_entry_and_its_envelope` |
-| Every old code, field and answer name prints in its new spelling, a field only at its command's listed paths, and the contract names only printed spellings | the tests of `cli_answer.rs`, `the_contract_names_only_what_the_command_line_prints` |
+| Every old code, field and answer name prints in its new spelling, a field only at its command's listed paths, each listed path is in the answer it names, and the contract names only printed spellings, written from the edge table | the tests of `cli_answer.rs`, `the_contract_names_only_what_the_command_line_prints`, `each_listed_field_path_is_in_the_answer_schema_it_names` |
 | One value type per option name | `an_option_name_takes_one_value_type_across_the_table` |
 | Every verb has its line | `every_verb_of_the_table_is_in_the_registry` |
 | Usage and table agree both ways | `the_usage_and_the_table_name_the_same_commands_and_options` |

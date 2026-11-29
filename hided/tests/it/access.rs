@@ -816,6 +816,14 @@ async fn a_home_with_two_keys_needs_hide_access_to_choose() {
         &[("HIDE_BOT", "first"), ("HIDE_ACCESS", "second")],
     );
     both.refused("environment_invalid");
+    let next = both.json()["next_action"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        next.contains("HIDE_BOT") && next.contains("HIDE_ACCESS"),
+        "{next}"
+    );
     running.stop();
 }
 

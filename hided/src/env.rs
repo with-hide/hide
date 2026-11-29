@@ -358,6 +358,18 @@ pub struct Env {
     pub screen_net_hosts: std::collections::HashMap<String, std::net::IpAddr>,
 }
 
+/// What [`EnvError`] says when `HIDE_BOT` and `HIDE_ACCESS` name two bots.
+pub const BOT_CONFLICT: &str = "names another bot than HIDE_ACCESS";
+
+/// What a command that answers JSON says to do about `errors`.
+pub fn next_action(errors: &[EnvError]) -> &'static str {
+    if errors.iter().any(|error| error.kind == BOT_CONFLICT) {
+        "HIDE_BOT and HIDE_ACCESS name different bots; unset HIDE_ACCESS, or set both to the same name, and retry"
+    } else {
+        "Check Hide environment settings and retry"
+    }
+}
+
 #[derive(Debug)]
 pub struct EnvError {
     pub key: &'static str,
@@ -443,7 +455,7 @@ fn bot_name(
         (Some(bot), Some(access)) if bot != access => {
             errors.push(EnvError {
                 key: HIDE_BOT,
-                kind: "conflict",
+                kind: BOT_CONFLICT,
             });
             None
         }
@@ -911,7 +923,9 @@ mod tests {
         );
         assert_eq!(
             bot(&[(HIDE_BOT, "b1"), (HIDE_ACCESS, "b2")]),
-            Err(vec!["HIDE_BOT: conflict".to_owned()])
+            Err(vec![
+                "HIDE_BOT: names another bot than HIDE_ACCESS".to_owned()
+            ])
         );
         assert_eq!(
             bot(&[(HIDE_ACCESS, "-x")]),

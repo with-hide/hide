@@ -778,6 +778,13 @@ fn record(clock: &Clockface, mut record: Value) -> Value {
     record
 }
 
+/// [`automation`] on this machine's clock: what `show` (`records`) and
+/// `list` print of one item, for the edge's tests (`cli_answer`).
+#[cfg(test)]
+pub(crate) fn printed_item(item: Value, records: bool) -> Value {
+    automation(&Clockface::here(), item, records)
+}
+
 /// An automation as the core's section has it, with what an agent tells the
 /// operator: what its schedule reads as, its next time on the machine's wall
 /// clock, and, stopped for a person, what to fix (B23).

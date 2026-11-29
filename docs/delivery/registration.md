@@ -217,7 +217,7 @@ An earlier pane is closed only while the engine still reports the terminal its s
 
 The existing one-second `agent.list` refresh, also requested by native events, reconciles only panes whose four lineage tokens differ; startup and reconnect perform one full pass.
 The same pass writes the read axis's server mark (`hide_server`) on a pane whose saved read record or completion names the current connection's mark and that does not carry it, in the pane's lineage report when it has one ([status-model.md](../status-model.md#across-an-engine-restart)); a change in which panes want a mark replans like a moved registration.
-Each server's pass reads the registrations recorded under its machine: this machine's are keyed by its node id, the same `machine` that `hide agent list` shows, and a device's by its device id, so a token the engine lost is written again on this machine as on a device.
+Each server's pass reads the registrations recorded under its machine: this machine's are keyed by its node id, the same id `hide agent list` prints as `device_id`, and a device's by its device id, so a token the engine lost is written again on this machine as on a device.
 An unchanged native observation and append-only registration count skip planning; unrelated letter/watch writes and label/process/catalog publications do not start a lineage pass.
 The native pane and positive session select the matching retained registration, including an ended one, independently of append order.
 A positive child-session replacement clears stale tokens; an absent native session or agent end leaves the pane's tokens in place, while unchanged readers reject obsolete session identities.

@@ -1367,7 +1367,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
     }
     let env = match needed_keys(&kind).map_or_else(env::load, env::load_for) {
         Ok(env) => env,
-        Err(_errors)
+        Err(errors)
             if matches!(
                 &kind,
                 CommandKind::WorkspaceBootstrap
@@ -1403,10 +1403,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::Memory(_)
             ) =>
         {
-            return workspace_refusal(
-                "environment_invalid",
-                "Check Hide environment settings and retry",
-            );
+            return workspace_refusal("environment_invalid", env::next_action(&errors));
         }
         Err(errors) => {
             return Err(errors

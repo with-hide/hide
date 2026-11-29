@@ -503,8 +503,8 @@ const PROFILE_REFUSALS: &[&str] = &[
     hide_core::agent_profiles::UNANSWERED,
     hide_core::agent_profiles::INVALID,
     hide_core::agent_profiles::BUSY,
-    "device_unknown",
-    "device_unavailable",
+    "machine_unknown",
+    "machine_unavailable",
 ];
 
 const fn profile_spec(
@@ -536,7 +536,7 @@ const ITEM: &[Arg] = &[Arg {
 /// What every `hide skill` and `hide mcp` command can answer: the machine
 /// it names, and the store's own refusals (`hide_core::store_command`).
 const STORE_REFUSALS: &[&str] = &[
-    "device_unknown",
+    "machine_unknown",
     hide_core::store_command::NOT_FOUND,
     hide_core::store_command::INVALID,
     hide_core::store_command::BUSY,
@@ -546,7 +546,7 @@ const STORE_REFUSALS: &[&str] = &[
 
 /// The refusals of a command that waits on the operator's confirm.
 const CONFIRM_REFUSALS: &[&str] = &[
-    "device_unknown",
+    "machine_unknown",
     hide_core::store_command::NOT_FOUND,
     hide_core::store_command::INVALID,
     hide_core::store_command::BUSY,
@@ -1012,9 +1012,9 @@ pub const COMMANDS: &[Spec] = &[
         rest: None,
         answers: &["agent_list"],
         refusals: &[
-            "device_unknown",
-            "device_not_permitted",
-            "device_unavailable",
+            "machine_unknown",
+            "machine_not_permitted",
+            "machine_unavailable",
         ],
     },
     // A registration by its id with its agent's state, or a spawn by its id
@@ -1032,8 +1032,8 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "agent_unavailable",
             "target_ambiguous",
-            "device_not_permitted",
-            "device_unavailable",
+            "machine_not_permitted",
+            "machine_unavailable",
         ],
     },
     // The caller's own registration, by its attested pane, device and
@@ -1160,7 +1160,7 @@ pub const COMMANDS: &[Spec] = &[
             "agent_unavailable",
             "parent_authority_required",
             "actor_identity_conflict",
-            "device_unavailable",
+            "machine_unavailable",
             "pane_close_failed",
         ],
     },
@@ -1181,7 +1181,7 @@ pub const COMMANDS: &[Spec] = &[
             "parent_authority_required",
             "actor_identity_conflict",
             "agent_sleep_unsupported",
-            "agent_sleep_core_device_only",
+            "agent_sleep_core_machine_only",
             "agent_sleep_working",
             "agent_sleep_waiting_for_you",
             "agent_sleep_activity_unknown",
@@ -1262,9 +1262,9 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "spawn_busy",
             "workspace_closing",
-            "device_unknown",
-            "device_not_permitted",
-            "device_unavailable",
+            "machine_unknown",
+            "machine_not_permitted",
+            "machine_unavailable",
             "repository_unavailable",
             "spawn_repo_required",
             "spawn_project_loading",
@@ -1295,13 +1295,13 @@ pub const COMMANDS: &[Spec] = &[
             "mission_brief_missing",
             "mission_node_held",
             "mission_gate_before_start",
-            "mission_device_node_refused",
+            "mission_machine_node_refused",
             "mission_other_repository",
-            "mission_device_unavailable",
+            "mission_machine_unavailable",
             "mission_projects_loading",
-            "mission_device_no_repository",
+            "mission_machine_no_repository",
             "beside_other_checkout",
-            "beside_other_device",
+            "beside_other_machine",
             "beside_needs_agent_pane",
             "beside_too_narrow",
             "beside_unmeasured",
@@ -1353,13 +1353,13 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["bot_standing"],
+        answers: &["access_standing"],
         refusals: &[
-            "bot_from_pane",
-            "bot_code_invalid",
-            "bot_join_pending",
-            "bot_key_exists",
-            "bot_key_unreadable",
+            "access_from_pane",
+            "access_code_invalid",
+            "access_join_pending",
+            "access_key_exists",
+            "access_key_unreadable",
         ],
     },
     Spec {
@@ -1373,15 +1373,15 @@ pub const COMMANDS: &[Spec] = &[
             switch("--json"),
         ],
         rest: None,
-        answers: &["bot_standing"],
+        answers: &["access_standing"],
         refusals: &[
-            "bot_from_pane",
-            "bot_refused",
-            "bot_request_expired",
-            "bot_revoked",
-            "bot_limit",
-            "bot_name_taken",
-            "bot_key_unreadable",
+            "access_from_pane",
+            "access_refused",
+            "access_request_expired",
+            "access_revoked",
+            "access_limit",
+            "access_name_taken",
+            "access_key_unreadable",
         ],
     },
     Spec {
@@ -1391,14 +1391,14 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["bot_standing"],
+        answers: &["access_standing"],
         refusals: &[
-            "bot_from_pane",
-            "bot_ambiguous",
-            "bot_refused",
-            "bot_request_expired",
-            "bot_revoked",
-            "bot_key_unreadable",
+            "access_from_pane",
+            "access_ambiguous",
+            "access_refused",
+            "access_request_expired",
+            "access_revoked",
+            "access_key_unreadable",
         ],
     },
     Spec {
@@ -1408,12 +1408,12 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["bot_left"],
+        answers: &["access_left"],
         refusals: &[
-            "bot_from_pane",
-            "bot_ambiguous",
-            "bot_not_connected",
-            "bot_key_unreadable",
+            "access_from_pane",
+            "access_ambiguous",
+            "access_not_connected",
+            "access_key_unreadable",
         ],
     },
     Spec {
@@ -1423,12 +1423,12 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[switch("--json")],
         rest: None,
-        answers: &["bot_list"],
+        answers: &["access_list"],
         refusals: &[
-            "bot_not_connected",
-            "bot_ambiguous",
-            "bot_revoked",
-            "bot_key_unreadable",
+            "access_not_connected",
+            "access_ambiguous",
+            "access_revoked",
+            "access_key_unreadable",
         ],
     },
     // The machines this one is connected to: the Hides it is paired with
@@ -1445,7 +1445,7 @@ pub const COMMANDS: &[Spec] = &[
         options: &[switch("--json")],
         rest: None,
         answers: &["device_list"],
-        refusals: &["device_not_permitted"],
+        refusals: &["machine_not_permitted"],
     },
     // Prints a link that works once, asks about the machine that pastes it
     // at this terminal, and waits until that machine is let in or the link
@@ -1486,7 +1486,7 @@ pub const COMMANDS: &[Spec] = &[
             "device_switched",
         ],
         refusals: &[
-            "device_not_permitted",
+            "machine_not_permitted",
             "device_invalid",
             "device_duplicate",
             "device_from_pane",
@@ -1607,7 +1607,7 @@ pub const COMMANDS: &[Spec] = &[
         rest: None,
         answers: &["device_changed", "device_removed"],
         refusals: &[
-            "device_not_permitted",
+            "machine_not_permitted",
             "device_unknown",
             "device_ambiguous",
             "device_direction_needed",
@@ -1711,7 +1711,7 @@ pub const COMMANDS: &[Spec] = &[
         rest: None,
         answers: &["device_changed"],
         refusals: &[
-            "device_not_permitted",
+            "machine_not_permitted",
             "device_unknown",
             "device_ambiguous",
             "name_invalid",
@@ -1737,7 +1737,7 @@ pub const COMMANDS: &[Spec] = &[
         rest: None,
         answers: &["device_changed", "device_retried"],
         refusals: &[
-            "device_not_permitted",
+            "machine_not_permitted",
             "device_unknown",
             "device_ambiguous",
             "device_dials_in",
@@ -1994,8 +1994,8 @@ pub const COMMANDS: &[Spec] = &[
             "lines_out_of_range",
             "pane_unavailable",
             "guest_pane_read",
-            "device_not_permitted",
-            "device_unavailable",
+            "machine_not_permitted",
+            "machine_unavailable",
         ],
     },
     Spec {
@@ -2046,7 +2046,7 @@ pub const COMMANDS: &[Spec] = &[
             "send_unconfirmed",
             "operator_typing",
             "guest_pane_keys",
-            "device_not_permitted",
+            "machine_not_permitted",
         ],
     },
     Spec {
@@ -2100,8 +2100,8 @@ pub const COMMANDS: &[Spec] = &[
             "lines_out_of_range",
             "agent_unavailable",
             "target_ambiguous",
-            "device_not_permitted",
-            "device_unavailable",
+            "machine_not_permitted",
+            "machine_unavailable",
         ],
     },
     Spec {
@@ -2185,7 +2185,7 @@ pub const COMMANDS: &[Spec] = &[
             "composer_not_empty",
             "composer_unconfirmed",
             "force_target_asleep",
-            "device_not_permitted",
+            "machine_not_permitted",
             "no_parent",
             "outbox_full",
             "outbox_unavailable",
@@ -2348,7 +2348,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_operator_merge_invalid",
             "mission_preset_invalid",
             "mission_gate_node_started",
-            "mission_device_node_refused",
+            "mission_machine_node_refused",
             "mission_profile_unknown",
         ],
     },
@@ -2422,10 +2422,10 @@ pub const COMMANDS: &[Spec] = &[
             "mission_checker_is_worker",
             "mission_checker_unknown",
             "mission_wait_invalid",
-            "mission_device_node_refused",
-            "mission_device_unavailable",
+            "mission_machine_node_refused",
+            "mission_machine_unavailable",
             "mission_projects_loading",
-            "mission_device_no_repository",
+            "mission_machine_no_repository",
             "change_request_other_host",
             "change_request_other_repository",
             "change_request_project_unknown",
@@ -3669,10 +3669,14 @@ fn command_json(spec: &Spec) -> Value {
             value
         }).collect::<Vec<_>>(),
         "rest": spec.rest.map(Rest::text),
-        "answers": spec.answers,
+        "answers": spec
+            .answers
+            .iter()
+            .map(|name| crate::cli_answer::answer_name(name))
+            .collect::<Vec<_>>(),
     });
     if !spec.refusals.is_empty() {
-        command["refusals"] = json!(spec.refusals);
+        command["refusals"] = json!(printed_codes(spec.refusals));
     }
     if !spec.needs_one_of.is_empty() {
         command["needs_one_of"] = json!(spec.needs_one_of);
@@ -3899,6 +3903,20 @@ fn body() -> Value {
     })
 }
 
+/// `codes`, which the table writes in the core's words, as the command line
+/// prints them (`cli_answer`), once each: the core's `machine_unknown` and
+/// `device_unknown` both print `device_unknown`.
+fn printed_codes(codes: &[&'static str]) -> Vec<&'static str> {
+    let mut printed: Vec<&'static str> = Vec::with_capacity(codes.len());
+    for &code in codes {
+        let code = crate::cli_answer::code(code);
+        if !printed.contains(&code) {
+            printed.push(code);
+        }
+    }
+    printed
+}
+
 /// The old names format 2 prints by their new ones (`cli_answer`).
 fn renamed() -> Value {
     let map = |table: &[(&str, &str)]| {
@@ -4054,10 +4072,10 @@ fn answers() -> Value {
     );
     // Where a tool stands: not_connected, pending (with next_action) or
     // connected (with level); its leave; and the tools and requests.
-    map.insert("bot_standing".into(), shape(&["state"]));
-    map.insert("bot_left".into(), shape(&["state", "name"]));
+    map.insert("access_standing".into(), shape(&["state"]));
+    map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(
-        "bot_list".into(),
+        "access_list".into(),
         shape(&["machine", "limit", "pending", "connections"]),
     );
     // The SSH devices; under `peers`, the Hides this machine is paired
@@ -4102,8 +4120,13 @@ fn answers() -> Value {
     for (name, schema) in hide_core::store_command::answer_schemas() {
         map.insert(name.into(), schema);
     }
-    // The schemas describe what the command line prints: each owned field
-    // in its printed name.
+    // The schemas describe what the command line prints: each answer and
+    // each owned field in its printed name.
+    for (old, new) in crate::cli_answer::ANSWERS {
+        if let Some(schema) = map.remove(*old) {
+            map.insert((*new).into(), schema);
+        }
+    }
     printed_fields(&mut answers);
     answers
 }
@@ -5857,6 +5880,92 @@ mod tests {
             assert_eq!(state["retired_for"], "--status");
             assert_eq!(state["value"], status["value"]);
             assert_eq!(state["required"], false);
+        }
+    }
+
+    /// Each field path the edge table lists (`cli_answer::RENAMES`) names,
+    /// in the typed schema of an answer its commands declare, an object that
+    /// carries a renamed field: a path the answer does not have fails here
+    /// rather than printing the old name. A mission's answer has no typed
+    /// schema, so its paths are checked against the core's types in
+    /// `cli_answer` (`each_listed_path_of_an_untyped_answer_is_in_the_answer_it_names`).
+    #[test]
+    fn each_listed_field_path_is_in_the_answer_schema_it_names() {
+        const UNTYPED: &[&[&str]] = &[&["mission"]];
+        fn flat<'a>(root: &'a Value, schema: &'a Value) -> Vec<&'a Value> {
+            let schema = match schema["$ref"].as_str() {
+                Some(reference) => {
+                    let name = reference.rsplit('/').next().unwrap();
+                    &root["definitions"][name]
+                }
+                None => schema,
+            };
+            let mut all = vec![schema];
+            for key in ["anyOf", "oneOf", "allOf"] {
+                for inner in schema[key].as_array().into_iter().flatten() {
+                    all.extend(flat(root, inner));
+                }
+            }
+            all
+        }
+        fn reached<'a>(root: &'a Value, schema: &'a Value, path: &str) -> Vec<&'a Value> {
+            if path.is_empty() {
+                return flat(root, schema);
+            }
+            let (step, rest) = path.split_once('.').unwrap_or((path, ""));
+            let (key, each) = step
+                .strip_suffix("[]")
+                .map_or((step, false), |key| (key, true));
+            let mut found = Vec::new();
+            for object in flat(root, schema) {
+                let Some(inner) = object["properties"].get(key) else {
+                    continue;
+                };
+                if each {
+                    for list in flat(root, inner) {
+                        if let Some(items) = list.get("items") {
+                            found.extend(reached(root, items, rest));
+                        }
+                    }
+                } else {
+                    found.extend(reached(root, inner, rest));
+                }
+            }
+            found
+        }
+        let document = document();
+        let printed: Vec<&str> = crate::cli_answer::FIELDS
+            .iter()
+            .map(|(_, new)| *new)
+            .collect();
+        for row in crate::cli_answer::RENAMES {
+            if row.fields.is_empty() || UNTYPED.contains(&row.command) {
+                continue;
+            }
+            let mut names: Vec<&str> = Vec::new();
+            for command in document["commands"].as_array().unwrap() {
+                let words: Vec<&str> = command["command"].as_str().unwrap().split(' ').collect();
+                if words.starts_with(row.command) {
+                    names.extend(
+                        command["answers"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str),
+                    );
+                }
+            }
+            for path in row.fields {
+                let found = names.iter().any(|name| {
+                    let schema = &document["answers"][*name];
+                    reached(schema, schema, path).iter().any(|object| {
+                        printed
+                            .iter()
+                            .any(|field| object["properties"].get(*field).is_some())
+                    })
+                });
+                assert!(found, "{:?}: {path} is in none of {names:?}", row.command);
+            }
         }
     }
 
