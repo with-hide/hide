@@ -473,16 +473,6 @@ impl Queues {
             .is_some_and(|line| line.start)
     }
 
-    /// When `pane`'s start prompt began to wait, while one does.
-    pub fn start_since(&self, pane: &str) -> Option<u64> {
-        self.panes
-            .get(pane)?
-            .lines
-            .iter()
-            .find(|line| line.start)
-            .map(|line| line.at_ms)
-    }
-
     /// `pane`'s agent began a turn of its own: its start prompt is an
     /// ordinary line from now on. Whether one was marked.
     pub fn end_start(&mut self, pane: &str) -> bool {

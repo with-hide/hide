@@ -137,6 +137,21 @@ impl Runtime {
             .map(|store| store.save_written(self.input_queue.queues.clone()))
     }
 
+    /// `pane`'s agent took a prompt, its prompt hook says: its first turn
+    /// began, so a start prompt waiting there is the operator's words from
+    /// now on, sent at the agent's rest like any line. Only that report ends
+    /// it: a start screen can read as working before any turn, and a session
+    /// shown at start (Claude Code) is no turn.
+    pub(super) fn end_start_line(&mut self, pane: &str) {
+        if self.input_queue.queues.end_start(pane) {
+            crate::diagnostic!(serde_json::json!({
+                "component": "input_queue", "kind": "input_queue.start_ended",
+                "pane_id": pane,
+            }));
+            self.input_queue_changed();
+        }
+    }
+
     /// The lines changed: saved, and the open thread's section redrawn.
     fn input_queue_changed(&mut self) -> bool {
         self.save_input_queue();
@@ -639,23 +654,6 @@ impl Runtime {
             let Some(observation) = self.delivery_observations.get(&pane) else {
                 continue;
             };
-            // A start prompt is the start's until the agent's first turn:
-            // seen working, or a prompt of its own session's at rest.
-            if self
-                .input_queue
-                .queues
-                .start_since(&pane)
-                .is_some_and(|since| {
-                    observation.status == "working" || observation.hook_submit_at_unix_ms > since
-                })
-                && self.input_queue.queues.end_start(&pane)
-            {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "input_queue", "kind": "input_queue.start_ended",
-                    "pane_id": pane,
-                }));
-                changed = true;
-            }
             let hold = self.line_verdict(&pane, None, observation);
             let seq = observation.state_change_seq;
             // The agent's state moved: the tries count again.

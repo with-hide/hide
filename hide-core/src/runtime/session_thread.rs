@@ -3973,6 +3973,32 @@ mod tests {
                 .observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
         }
 
+        /// The agent's prompt hook reports a prompt it took, through the
+        /// pane's own pull, before the engine shows the session that turn
+        /// began.
+        fn prompt_hook(&mut self) {
+            let actor = self.runtime.delivery_observations["w1:p1"].actor.clone();
+            let context = crate::workspace_control::Context {
+                device_id: crate::node::TEST_NODE.into(),
+                workspace_id: "workspace".into(),
+                checkout_id: "checkout".into(),
+                checkout_path: "/tmp/plain".into(),
+            };
+            let _ = self.runtime.prepare_as(
+                crate::node::TEST_NODE,
+                "w1:p1",
+                context,
+                crate::delivery::worker::Proven::Now,
+                actor,
+                crate::delivery::Command::Pull {
+                    prompt_digest: Some(hide_agent_hooks::delivery::prompt_digest("by hand")),
+                    session: Some("first-session".into()),
+                    point: hide_node_link::panes::PullPoint::Prompt,
+                    bundle: true,
+                },
+            );
+        }
+
         fn typed(&self) -> Vec<Value> {
             self.typed.lock().unwrap().clone()
         }
@@ -4119,17 +4145,32 @@ mod tests {
         }
     }
 
-    /// A start prompt is the start's until the agent's first turn: a first
-    /// message typed by hand makes it an ordinary line, which waits for the
-    /// rest a line goes at. A paused start prompt's 보내기 sends it as the
-    /// line would, on the engine's state.
+    /// A start prompt is the start's until the agent's prompt hook reports
+    /// its first turn, even before the engine shows that turn's session; a
+    /// screen read as working is no turn. A first message typed by hand
+    /// makes it an ordinary line, which waits for the rest a line goes at.
+    /// A paused start prompt's 보내기 sends it as the line would, on the
+    /// engine's state.
     #[test]
-    fn a_start_prompt_ends_at_the_agents_first_turn_and_a_paused_one_sends_on_the_engines_state() {
+    fn a_start_prompt_ends_at_the_agents_prompt_hook_and_a_paused_one_sends_on_the_engines_state() {
         use std::sync::atomic::Ordering;
         let node = Arc::new(ScriptedNode::default());
+        // A start screen the engine reads as working before any turn is no
+        // turn: the prompt stays the start's and goes once input is taken.
         let mut start = start_line(&node, None);
         start.asking.store(false, Ordering::SeqCst);
-        // The operator typed a first message by hand: the agent works.
+        start.observe("working", 2);
+        start.runtime.send_queued_lines(unix_milliseconds());
+        start.observe("idle", 3);
+        start.runtime.send_queued_lines(unix_milliseconds() + 3_000);
+        assert_eq!(start.typed().len(), 1);
+        assert_eq!(start.waiting(), 0);
+
+        // The operator typed a first message by hand: the agent's prompt
+        // hook ends the mark, and the line waits as the operator's words.
+        let mut start = start_line(&node, None);
+        start.asking.store(false, Ordering::SeqCst);
+        start.prompt_hook();
         start.observe("working", 2);
         start.runtime.send_queued_lines(unix_milliseconds());
         start.observe("idle", 3);
