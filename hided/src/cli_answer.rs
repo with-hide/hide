@@ -27,11 +27,20 @@ pub const CODES: &[(&str, &str)] = &[
     ("machine_unknown", "device_unknown"),
     ("machine_unavailable", "device_unavailable"),
     ("machine_not_permitted", "device_not_permitted"),
-    ("mission_machine_no_repository", "mission_device_no_repository"),
-    ("mission_machine_node_refused", "mission_device_node_refused"),
+    (
+        "mission_machine_no_repository",
+        "mission_device_no_repository",
+    ),
+    (
+        "mission_machine_node_refused",
+        "mission_device_node_refused",
+    ),
     ("mission_machine_unavailable", "mission_device_unavailable"),
     ("beside_other_machine", "beside_other_device"),
-    ("agent_sleep_core_machine_only", "agent_sleep_core_device_only"),
+    (
+        "agent_sleep_core_machine_only",
+        "agent_sleep_core_device_only",
+    ),
     ("machine_identity_conflict", "device_identity_conflict"),
     ("access_ambiguous", "bot_ambiguous"),
     ("access_code_invalid", "bot_code_invalid"),
@@ -350,7 +359,8 @@ mod tests {
     /// prints it like this Hide's own.
     #[test]
     fn a_peers_old_code_and_field_print_in_the_new_spelling() {
-        let forwarded = json!({"ok": false, "error": {"code": "machine_unavailable", "message": "m"}});
+        let forwarded =
+            json!({"ok": false, "error": {"code": "machine_unavailable", "message": "m"}});
         assert_eq!(
             line_for(&["pane", "read"], forwarded)["error"]["code"],
             "device_unavailable"
@@ -496,7 +506,8 @@ mod tests {
     #[test]
     fn the_table_names_each_old_word_once_and_no_new_word_is_old() {
         for table in [CODES, FIELDS, ANSWERS, VARIABLES, SECTIONS] {
-            let olds: std::collections::BTreeSet<&str> = table.iter().map(|(old, _)| *old).collect();
+            let olds: std::collections::BTreeSet<&str> =
+                table.iter().map(|(old, _)| *old).collect();
             assert_eq!(olds.len(), table.len());
             for (_, new) in table {
                 assert!(!olds.contains(new), "{new}");

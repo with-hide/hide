@@ -288,7 +288,9 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             }
         }
         Err(code) => {
-            crate::cli_answer::print(&serde_json::json!({"ok":false,"reason":code,"next_action":crate::cli::request_next_action(&code)}));
+            crate::cli_answer::print(
+                &serde_json::json!({"ok":false,"reason":code,"next_action":crate::cli::request_next_action(&code)}),
+            );
             Err(code)
         }
     }

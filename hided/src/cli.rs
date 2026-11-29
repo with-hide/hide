@@ -2264,7 +2264,9 @@ fn query_refusal<T>(reason: &str, next_action: &str, report: bool) -> Result<T, 
 }
 
 fn workspace_refusal<T>(reason: &str, next_action: &str) -> Result<T, String> {
-    crate::cli_answer::print(&serde_json::json!({"ok":false,"reason":reason,"next_action":next_action}));
+    crate::cli_answer::print(
+        &serde_json::json!({"ok":false,"reason":reason,"next_action":next_action}),
+    );
     Err(reason.to_owned())
 }
 
@@ -2420,40 +2422,56 @@ fn browser_open(
         let status = match view_status_value(env, view_id, false) {
             Ok(status) => status,
             Err(reason) => {
-                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")}));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","detail":reason,"view_id":view_id,"result":answer["result"],"next_action":format!("Run hide view show {view_id} or retry the same request ID")}),
+                );
                 return Err("page_status_unavailable".to_owned());
             }
         };
         let page = &status["view"]["page"];
         if page["load"].as_u64() != Some(load) {
-            crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"}));
+            crate::cli_answer::print(
+                &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_superseded","view_id":view_id,"page":page,"next_action":"Run hide view show or open the page again with a new request ID"}),
+            );
             return Err("page_superseded".to_owned());
         }
         match page["state"].as_str() {
             Some("loaded") => {
-                crate::cli_answer::print(&serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page}));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":true,"request_id":answer["request_id"],"result":answer["result"],"page":page}),
+                );
                 return Ok(());
             }
             Some("failed") => {
-                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_failed","view_id":view_id,"page":page,"next_action":"Inspect the page failure and retry with a new request ID"}));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_failed","view_id":view_id,"page":page,"next_action":"Inspect the page failure and retry with a new request ID"}),
+                );
                 return Err("page_failed".to_owned());
             }
             Some("disconnected" | "unsupported") => {
-                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"}));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unavailable","view_id":view_id,"page":page,"next_action":"Reconnect the Hide desktop window and run hide view show again"}),
+                );
                 return Err("page_unavailable".to_owned());
             }
             Some("unloaded") => {
-                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unloaded","view_id":view_id,"page":page,"next_action":format!("Run a hide browser command on {view_id}; Hide loads the page again without showing it")}));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_unloaded","view_id":view_id,"page":page,"next_action":format!("Run a hide browser command on {view_id}; Hide loads the page again without showing it")}),
+                );
                 return Err("page_unloaded".to_owned());
             }
             Some("pending" | "loading") => {}
             _ => {
-                crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}));
+                crate::cli_answer::print(
+                    &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_status_unavailable","view_id":view_id,"result":answer["result"],"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}),
+                );
                 return Err("page_status_unavailable".to_owned());
             }
         }
         if std::time::Instant::now() >= deadline {
-            crate::cli_answer::print(&serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}));
+            crate::cli_answer::print(
+                &serde_json::json!({"ok":false,"request_id":answer["request_id"],"applied":"applied","reason":"page_wait_timeout","view_id":view_id,"page":page,"next_action":format!("Run hide view show {view_id} or retry the same request ID")}),
+            );
             return Err("page_wait_timeout".to_owned());
         }
         std::thread::sleep(Duration::from_millis(200));

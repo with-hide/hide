@@ -540,13 +540,19 @@ mod tests {
     #[test]
     fn the_table_reads_the_device_and_bot_names() {
         for verb in ["join", "request", "status", "leave", "list"] {
-            assert_eq!(read(&TABLE, &format!("access {verb}")), format!("bot {verb}"));
+            assert_eq!(
+                read(&TABLE, &format!("access {verb}")),
+                format!("bot {verb}")
+            );
         }
         for (old, now) in [
             ("access join c0de --name b1", "bot join c0de --name b1"),
             ("access list --json", "bot list --json"),
             ("agent list --machine m1", "agent list --device m1"),
-            ("agent list --machine=m1 --live", "agent list --device=m1 --live"),
+            (
+                "agent list --machine=m1 --live",
+                "agent list --device=m1 --live",
+            ),
             (
                 "agent spawn --name a --machine m1 --brief --machine",
                 "agent spawn --name a --device m1 --brief --machine",
@@ -557,9 +563,15 @@ mod tests {
                 "agent profile list --kind codex --machine m1",
                 "agent profile list --kind codex --device m1",
             ),
-            ("skill on s1 --agent codex --machine m1", "skill on s1 --kind codex --device m1"),
+            (
+                "skill on s1 --agent codex --machine m1",
+                "skill on s1 --kind codex --device m1",
+            ),
             ("mcp update fs --machine m1", "mcp edit fs --device m1"),
-            ("skill update s1 --machine m1", "skill update s1 --device m1"),
+            (
+                "skill update s1 --machine m1",
+                "skill update s1 --device m1",
+            ),
             // Between two Hides, `--device` is the asking machine's id.
             (
                 "device accept-ssh --request r --key k --device d1",

@@ -251,7 +251,9 @@ pub fn run(env: &Env, command: StoreCommand) -> Result<(), String> {
                 .to_owned();
             let message = answer["next_action"].as_str().unwrap_or(&code);
             let detail = answer["detail"].as_str();
-            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message,"detail":detail}}));
+            crate::cli_answer::print(
+                &json!({"ok":false,"error":{"code":code,"message":message,"detail":detail}}),
+            );
             Err(code)
         }
         Err(code) => {
@@ -397,10 +399,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(
-                ItemKind::Skill,
-                &words("add /home/me/skills --device mini")
-            ),
+            parse(ItemKind::Skill, &words("add /home/me/skills --device mini")),
             Ok(StoreCommand::Add {
                 source: SourceSpec::Folder {
                     path: "/home/me/skills".to_owned()

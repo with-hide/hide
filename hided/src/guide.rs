@@ -219,7 +219,7 @@ mod tests {
                     "Never start an agent with `hide pane open` or by typing its program into a pane",
                     "From the machine that runs Hide, start the agent on a connected device by adding `--device <device id>`",
                     "`--repo` and `--path` are then that device's paths",
-                    "`machine_not_permitted`",
+                    "`device_not_permitted`",
                     "`hide agent ask-human auth <where>`",
                     "needs a timeout of its own",
                     "Read it before you start an agent",
@@ -297,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn the_guide_spells_hide_access_as_the_command_parses_it() {
+    fn the_guide_spells_hide_bot_as_the_command_parses_it() {
         assert!(TEXT.contains(crate::access_cli::USAGE));
     }
 

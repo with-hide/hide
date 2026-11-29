@@ -179,7 +179,9 @@ pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
             Ok(())
         }
         Err(refusal) => {
-            crate::cli_answer::print(&json!({"ok": false, "error": {"code": refusal.code, "message": refusal.message}}));
+            crate::cli_answer::print(
+                &json!({"ok": false, "error": {"code": refusal.code, "message": refusal.message}}),
+            );
             Err(refusal.code)
         }
     }

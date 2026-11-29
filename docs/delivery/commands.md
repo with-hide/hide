@@ -81,7 +81,7 @@ hide letter send child-name --intent task-stop-1 --body 'Stop and report what yo
 ```
 
 `hide letter` was spelled with the topic word `request` until the command line's one-name-per-thing pass; that spelling (`request send`, `reply`, `show`, `cancel` and `ack` after `hide`) still runs as the same command for good, because session files, an operator's edited skills and calling tools keep it, and the contract keeps those entries marked `retired_for` ([The contract a calling tool checks](#the-contract-a-calling-tool-checks)).
-`request` stays a letter's kind (`--kind request`) and the verb of `hide device request` and `hide access request`.
+`request` stays a letter's kind (`--kind request`) and the verb of `hide device request` and `hide bot request`.
 
 A `request` or `block` letter waits for an answer; a `progress` letter is an interim report, such as a plan or a checkpoint, and a `report` letter says the work is finished.
 Only a `report` ends the parent's watch on its sender ([Watch activity and completion](notices-persistence-watch.md#watch-activity-and-completion)), so a child that has more to do after what it writes sends `progress`.

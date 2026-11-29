@@ -363,7 +363,9 @@ pub fn run(env: &Env, cli: &DeviceCli) -> Result<(), String> {
         Err(Refused::Answer { code, message }) => (code, message, None),
         Err(Refused::Looked { code, look }) => {
             let message = crate::cli::request_next_action(&code).to_owned();
-            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message},"look":look}));
+            crate::cli_answer::print(
+                &json!({"ok":false,"error":{"code":code,"message":message},"look":look}),
+            );
             return Err(code);
         }
         Err(Refused::Unreachable(code)) => {

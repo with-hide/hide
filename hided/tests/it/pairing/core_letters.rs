@@ -315,12 +315,14 @@ async fn agents_of_two_paired_hides_write_read_and_report_across() {
     let first = mini.asks(&format!(
         "request send {asker_there} --intent first-1 --kind request --body 'Hello'"
     ));
-    assert_eq!(refusal(&first), "machine_not_permitted");
+    // The other core answers in its own words; this command line prints them
+    // in the current ones.
+    assert_eq!(refusal(&first), "device_not_permitted");
     let typed = mini.asks(&format!(
         "pane send core:{GUEST}:pane:{} hello",
         mac.agent.pane
     ));
-    assert_eq!(refusal(&typed), "machine_not_permitted");
+    assert_eq!(refusal(&typed), "device_not_permitted");
 
     // B65: the MacBook's agent starts a Conductor on the Mac mini with no
     // parent. The stand-in reports no session of its own, which a real

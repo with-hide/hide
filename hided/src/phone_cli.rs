@@ -115,7 +115,9 @@ pub fn run(env: &Env, cli: &PhoneCli) -> Result<(), String> {
         // language, which the caller prints on stderr.
         Err(Refused { message, .. }) if cli.verb == Verb::Pair => Err(message),
         Err(Refused { code, message }) => {
-            crate::cli_answer::print(&json!({"ok": false, "error": {"code": code, "message": message}}));
+            crate::cli_answer::print(
+                &json!({"ok": false, "error": {"code": code, "message": message}}),
+            );
             Err(code)
         }
     }

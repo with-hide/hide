@@ -1,84 +1,5 @@
 {
-    "access": {
-        "choose": "HIDE_ACCESS",
-        "modes": [
-            "own",
-            "all"
-        ],
-        "refusals": {
-            "access_ambiguous": "This home keeps several tools' keys; set HIDE_ACCESS=<name> to choose one",
-            "access_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code in Settings > Bots and run hide access join with it",
-            "access_core_only": "Run the tool on the machine where Hide's core runs",
-            "access_from_pane": "An agent in a Hide pane acts as itself; run hide access request from the tool, outside Hide's panes",
-            "access_join_pending": "This home has a join that did not finish; run the hide access join command it names again to finish it, then run this one",
-            "access_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_ACCESS=<name> hide access leave, or join from another home, then run the same hide access join again",
-            "access_key_unreadable": "This tool's key file cannot be read; run hide access request --name <name>, which replaces it and asks the operator again",
-            "access_limit": "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide access request again",
-            "access_name_taken": "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide access request again",
-            "access_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send",
-            "access_not_connected": "Run hide access request --name <name> first",
-            "access_not_own_work": "This bot acts on its own work only: the agents it started, the agents under them and the missions they conduct; start an agent with hide agent spawn and ask it, or ask the operator to give the bot the whole Hide in Settings",
-            "access_operator_only": "Only the operator adds or removes a device, in Settings > Devices; ask the operator",
-            "access_pending": "Wait until the operator approves the request in Settings > Bots; the next hide command then runs as the tool",
-            "access_reapprove": "External tools became bots with two modes, and a tool that was View only is approved again before it runs anything; run hide access request --name <name> to ask the operator",
-            "access_refused": "The operator refused this tool; run hide access request --name <name> to ask again",
-            "access_request_expired": "The request was dropped; run hide access request --name <name> to ask again",
-            "access_revoked": "The operator disconnected this tool; run hide access request --name <name> to ask again",
-            "access_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
-            "access_unavailable": "Start Hide on this machine, then run the same command again",
-            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
-        }
-    },
     "answers": {
-        "access_left": {
-            "properties": {
-                "name": {
-                    "type": "object"
-                },
-                "state": {
-                    "type": "object"
-                }
-            },
-            "required": [
-                "state",
-                "name"
-            ],
-            "type": "object"
-        },
-        "access_list": {
-            "properties": {
-                "connections": {
-                    "type": "object"
-                },
-                "limit": {
-                    "type": "object"
-                },
-                "machine": {
-                    "type": "object"
-                },
-                "pending": {
-                    "type": "object"
-                }
-            },
-            "required": [
-                "machine",
-                "limit",
-                "pending",
-                "connections"
-            ],
-            "type": "object"
-        },
-        "access_standing": {
-            "properties": {
-                "state": {
-                    "type": "object"
-                }
-            },
-            "required": [
-                "state"
-            ],
-            "type": "object"
-        },
         "acknowledged": {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "description": "`hide inbox ack`: the bundle it took and how many letters were in it.",
@@ -255,6 +176,9 @@
                 "connection": {
                     "$ref": "#/definitions/Connection"
                 },
+                "device_id": {
+                    "type": "string"
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -262,9 +186,6 @@
                     "type": "string"
                 },
                 "instance": {
-                    "type": "string"
-                },
-                "machine": {
                     "type": "string"
                 },
                 "name": {
@@ -342,7 +263,7 @@
             "required": [
                 "id",
                 "name",
-                "machine",
+                "device_id",
                 "hostScope",
                 "session",
                 "instance",
@@ -377,18 +298,18 @@
         },
         "agent_catalog": {
             "properties": {
+                "device_id": {
+                    "type": "object"
+                },
                 "installed_known": {
                     "type": "object"
                 },
                 "items": {
                     "type": "object"
-                },
-                "machine": {
-                    "type": "object"
                 }
             },
             "required": [
-                "machine",
+                "device_id",
                 "installed_known",
                 "items"
             ],
@@ -619,6 +540,9 @@
                 "conversation": {
                     "$ref": "#/definitions/ConversationEnd"
                 },
+                "device_id": {
+                    "type": "string"
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -626,9 +550,6 @@
                     "type": "string"
                 },
                 "instance": {
-                    "type": "string"
-                },
-                "machine": {
                     "type": "string"
                 },
                 "name": {
@@ -708,7 +629,7 @@
                 "conversation",
                 "id",
                 "name",
-                "machine",
+                "device_id",
                 "hostScope",
                 "session",
                 "instance",
@@ -764,6 +685,9 @@
                         "connection": {
                             "$ref": "#/definitions/Connection"
                         },
+                        "device_id": {
+                            "type": "string"
+                        },
                         "hostScope": {
                             "type": "string"
                         },
@@ -771,9 +695,6 @@
                             "type": "string"
                         },
                         "instance": {
-                            "type": "string"
-                        },
-                        "machine": {
                             "type": "string"
                         },
                         "name": {
@@ -851,7 +772,7 @@
                     "required": [
                         "id",
                         "name",
-                        "machine",
+                        "device_id",
                         "hostScope",
                         "session",
                         "instance",
@@ -1003,7 +924,7 @@
         },
         "agent_profile": {
             "properties": {
-                "machine": {
+                "device_id": {
                     "type": "object"
                 },
                 "profile": {
@@ -1011,14 +932,14 @@
                 }
             },
             "required": [
-                "machine",
+                "device_id",
                 "profile"
             ],
             "type": "object"
         },
         "agent_profile_removed": {
             "properties": {
-                "machine": {
+                "device_id": {
                     "type": "object"
                 },
                 "projects_back_to_default": {
@@ -1029,7 +950,7 @@
                 }
             },
             "required": [
-                "machine",
+                "device_id",
                 "removed",
                 "projects_back_to_default"
             ],
@@ -1037,7 +958,7 @@
         },
         "agent_profiles": {
             "properties": {
-                "machine": {
+                "device_id": {
                     "type": "object"
                 },
                 "profiles": {
@@ -1045,7 +966,7 @@
                 }
             },
             "required": [
-                "machine",
+                "device_id",
                 "profiles"
             ],
             "type": "object"
@@ -1512,6 +1433,9 @@
                 "connection": {
                     "$ref": "#/definitions/Connection"
                 },
+                "device_id": {
+                    "type": "string"
+                },
                 "hostScope": {
                     "type": "string"
                 },
@@ -1519,9 +1443,6 @@
                     "type": "string"
                 },
                 "instance": {
-                    "type": "string"
-                },
-                "machine": {
                     "type": "string"
                 },
                 "name": {
@@ -1603,7 +1524,7 @@
                 "state",
                 "id",
                 "name",
-                "machine",
+                "device_id",
                 "hostScope",
                 "session",
                 "instance",
@@ -1735,7 +1656,7 @@
                     ],
                     "description": "The declaration standing after the command; null once cleared."
                 },
-                "machine": {
+                "device_id": {
                     "description": "The device the agent runs on, which the operator goes to.",
                     "type": "string"
                 },
@@ -1750,7 +1671,7 @@
             "required": [
                 "outcome",
                 "agent",
-                "machine",
+                "device_id",
                 "declaration",
                 "operator_notified"
             ],
@@ -1825,6 +1746,55 @@
             },
             "required": [
                 "removed"
+            ],
+            "type": "object"
+        },
+        "bot_left": {
+            "properties": {
+                "name": {
+                    "type": "object"
+                },
+                "state": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "state",
+                "name"
+            ],
+            "type": "object"
+        },
+        "bot_list": {
+            "properties": {
+                "connections": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "limit": {
+                    "type": "object"
+                },
+                "pending": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "device_id",
+                "limit",
+                "pending",
+                "connections"
+            ],
+            "type": "object"
+        },
+        "bot_standing": {
+            "properties": {
+                "state": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "state"
             ],
             "type": "object"
         },
@@ -3315,6 +3285,9 @@
             "definitions": {
                 "PsAgent": {
                     "properties": {
+                        "device_id": {
+                            "type": "string"
+                        },
                         "id": {
                             "description": "The registration id; null for an agent Hide did not register.",
                             "type": [
@@ -3338,9 +3311,6 @@
                                 "string",
                                 "null"
                             ]
-                        },
-                        "machine": {
-                            "type": "string"
                         },
                         "mission": {
                             "anyOf": [
@@ -3376,7 +3346,7 @@
                                 "null"
                             ]
                         },
-                        "parent_machine": {
+                        "parent_device_id": {
                             "description": "The live agent this one was delegated by, as the screen nests it: its machine and its pane, the parent row's `machine` and `pane`.",
                             "type": [
                                 "string",
@@ -3414,9 +3384,9 @@
                         "state",
                         "label",
                         "line",
-                        "machine",
+                        "device_id",
                         "pane",
-                        "parent_machine",
+                        "parent_device_id",
                         "parent_pane",
                         "parent",
                         "origin_tool",
@@ -3466,11 +3436,11 @@
                         "checkout_path": {
                             "type": "string"
                         },
-                        "machine": {
+                        "device_id": {
                             "description": "The device id the pane runs on.",
                             "type": "string"
                         },
-                        "machine_label": {
+                        "device_label": {
                             "description": "The name another device was registered under, or its id when it has none; null on this machine.",
                             "type": [
                                 "string",
@@ -3515,8 +3485,8 @@
                         }
                     },
                     "required": [
-                        "machine",
-                        "machine_label",
+                        "device_id",
+                        "device_label",
                         "project",
                         "project_path",
                         "checkout",
@@ -3827,6 +3797,13 @@
                                 "null"
                             ]
                         },
+                        "device_id": {
+                            "description": "The device the child is on when it is not the caller's own.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
                         "id": {
                             "type": "string"
                         },
@@ -3835,13 +3812,6 @@
                         },
                         "kind": {
                             "type": "string"
-                        },
-                        "machine": {
-                            "description": "The device the child is on when it is not the caller's own.",
-                            "type": [
-                                "string",
-                                "null"
-                            ]
                         },
                         "name": {
                             "type": "string"
@@ -3859,7 +3829,7 @@
                         "intent",
                         "name",
                         "kind",
-                        "machine",
+                        "device_id",
                         "pane",
                         "child"
                     ],
@@ -3993,14 +3963,14 @@
             "$schema": "http://json-schema.org/draft-07/schema#",
             "description": "A change that ran (`add`, `update`, `on`, `off`, `remove`): the item it was about, null for an install of a source's skills, and each change's outcome, a refused one with its cause.",
             "properties": {
+                "device_id": {
+                    "type": "string"
+                },
                 "item": {
                     "type": [
                         "string",
                         "null"
                     ]
-                },
-                "machine": {
-                    "type": "string"
                 },
                 "outcomes": {
                     "items": {
@@ -4043,7 +4013,7 @@
                 }
             },
             "required": [
-                "machine",
+                "device_id",
                 "outcomes"
             ],
             "title": "StoreChanged",
@@ -4053,6 +4023,9 @@
             "$schema": "http://json-schema.org/draft-07/schema#",
             "description": "`hide skill show` / `hide mcp show`: the item as the machine's store reports it.",
             "properties": {
+                "device_id": {
+                    "type": "string"
+                },
                 "item": {
                     "description": "the item as KitSnapshot.store reports it",
                     "properties": {
@@ -4160,14 +4133,11 @@
                         "version"
                     ],
                     "type": "object"
-                },
-                "machine": {
-                    "type": "string"
                 }
             },
             "required": [
                 "item",
-                "machine"
+                "device_id"
             ],
             "title": "StoreShown",
             "type": "object"
@@ -4289,6 +4259,9 @@
                     },
                     "type": "array"
                 },
+                "device_id": {
+                    "type": "string"
+                },
                 "items": {
                     "items": {
                         "$ref": "#/definitions/StoreLine"
@@ -4298,16 +4271,13 @@
                 "kind": {
                     "description": "one of store_item_kind in contracts/snapshot-wire-enums.json",
                     "type": "string"
-                },
-                "machine": {
-                    "type": "string"
                 }
             },
             "required": [
                 "columns",
                 "items",
                 "kind",
-                "machine"
+                "device_id"
             ],
             "title": "StoreList",
             "type": "object"
@@ -4625,6 +4595,36 @@
             "owner_offline": "The Hide this work belongs to is not connected and reconnects by itself; run the command again then. A letter (hide letter send) is kept and delivered once it is back"
         }
     },
+    "bot": {
+        "choose": "HIDE_BOT",
+        "modes": [
+            "own",
+            "all"
+        ],
+        "refusals": {
+            "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
+            "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code in Settings > Bots and run hide bot join with it",
+            "bot_core_only": "Run the tool on the machine where Hide's core runs",
+            "bot_from_pane": "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes",
+            "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
+            "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
+            "bot_key_unreadable": "This tool's key file cannot be read; run hide bot request --name <name>, which replaces it and asks the operator again",
+            "bot_limit": "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide bot request again",
+            "bot_name_taken": "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide bot request again",
+            "bot_needs_agent": "Only an agent in a Hide pane runs this; start one with hide agent spawn and ask it with hide letter send",
+            "bot_not_connected": "Run hide bot request --name <name> first",
+            "bot_not_own_work": "This bot acts on its own work only: the agents it started, the agents under them and the missions they conduct; start an agent with hide agent spawn and ask it, or ask the operator to give the bot the whole Hide in Settings",
+            "bot_operator_only": "Only the operator adds or removes a device, in Settings > Devices; ask the operator",
+            "bot_pending": "Wait until the operator approves the request in Settings > Bots; the next hide command then runs as the tool",
+            "bot_reapprove": "External tools became bots with two modes, and a tool that was View only is approved again before it runs anything; run hide bot request --name <name> to ask the operator",
+            "bot_refused": "The operator refused this tool; run hide bot request --name <name> to ask again",
+            "bot_request_expired": "The request was dropped; run hide bot request --name <name> to ask again",
+            "bot_revoked": "The operator disconnected this tool; run hide bot request --name <name> to ask again",
+            "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
+            "bot_unavailable": "Start Hide on this machine, then run the same command again",
+            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
+        }
+    },
     "commands": [
         {
             "answers": [
@@ -4634,7 +4634,7 @@
             "command": "skill list",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4646,10 +4646,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4674,7 +4683,7 @@
             "command": "skill show",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4686,10 +4695,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4723,7 +4741,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4735,10 +4753,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4765,7 +4792,7 @@
             "command": "skill update",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4777,10 +4804,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4815,7 +4851,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4836,10 +4872,19 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4872,7 +4917,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4893,10 +4938,19 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4921,7 +4975,7 @@
             "command": "skill remove",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4933,10 +4987,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4954,7 +5017,7 @@
             "command": "mcp list",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -4966,10 +5029,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -4994,7 +5066,7 @@
             "command": "mcp show",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5006,10 +5078,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5087,7 +5168,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5099,10 +5180,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5182,7 +5272,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5194,10 +5284,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5277,7 +5376,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5289,10 +5388,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5328,7 +5436,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5349,10 +5457,19 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5385,7 +5502,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5406,10 +5523,19 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5434,7 +5560,7 @@
             "command": "mcp remove",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5446,10 +5572,19 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
+                "device_unknown",
                 "store_not_found",
                 "store_invalid",
                 "store_busy",
@@ -5475,7 +5610,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5487,6 +5622,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5499,8 +5643,8 @@
                 "profile_unanswered",
                 "profile_invalid",
                 "profile_busy",
-                "machine_unknown",
-                "machine_unavailable"
+                "device_unknown",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5557,7 +5701,7 @@
                     "value": null
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5569,6 +5713,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5581,8 +5734,8 @@
                 "profile_unanswered",
                 "profile_invalid",
                 "profile_busy",
-                "machine_unknown",
-                "machine_unavailable"
+                "device_unknown",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5654,7 +5807,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5666,6 +5819,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5678,8 +5840,8 @@
                 "profile_unanswered",
                 "profile_invalid",
                 "profile_busy",
-                "machine_unknown",
-                "machine_unavailable"
+                "device_unknown",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5705,7 +5867,7 @@
             "command": "agent profile default",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5717,6 +5879,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5729,8 +5900,8 @@
                 "profile_unanswered",
                 "profile_invalid",
                 "profile_busy",
-                "machine_unknown",
-                "machine_unavailable"
+                "device_unknown",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5756,7 +5927,7 @@
             "command": "agent profile remove",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5768,6 +5939,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5780,8 +5960,8 @@
                 "profile_unanswered",
                 "profile_invalid",
                 "profile_busy",
-                "machine_unknown",
-                "machine_unavailable"
+                "device_unknown",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5807,7 +5987,7 @@
             "command": "agent profile reinstall",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5819,6 +5999,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
@@ -5831,8 +6020,8 @@
                 "profile_unanswered",
                 "profile_invalid",
                 "profile_busy",
-                "machine_unknown",
-                "machine_unavailable"
+                "device_unknown",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5852,7 +6041,7 @@
                     "value": null
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5920,6 +6109,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "repeats_at_most": null,
@@ -5939,7 +6137,7 @@
                     "value": null
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -5951,12 +6149,21 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
-                "machine_unknown",
-                "machine_not_permitted",
-                "machine_unavailable"
+                "device_unknown",
+                "device_not_permitted",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -5986,8 +6193,8 @@
             "refusals": [
                 "agent_unavailable",
                 "target_ambiguous",
-                "machine_not_permitted",
-                "machine_unavailable"
+                "device_not_permitted",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -6164,7 +6371,7 @@
                 "agent_unavailable",
                 "parent_authority_required",
                 "actor_identity_conflict",
-                "machine_unavailable",
+                "device_unavailable",
                 "pane_close_failed"
             ],
             "repeats_at_most": null,
@@ -6206,7 +6413,7 @@
                 "parent_authority_required",
                 "actor_identity_conflict",
                 "agent_sleep_unsupported",
-                "agent_sleep_core_machine_only",
+                "agent_sleep_core_device_only",
                 "agent_sleep_working",
                 "agent_sleep_waiting_for_you",
                 "agent_sleep_activity_unknown",
@@ -6286,7 +6493,7 @@
                     }
                 },
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -6422,14 +6629,23 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "refusals": [
                 "spawn_busy",
                 "workspace_closing",
-                "machine_unknown",
-                "machine_not_permitted",
-                "machine_unavailable",
+                "device_unknown",
+                "device_not_permitted",
+                "device_unavailable",
                 "repository_unavailable",
                 "spawn_repo_required",
                 "spawn_project_loading",
@@ -6460,13 +6676,13 @@
                 "mission_brief_missing",
                 "mission_node_held",
                 "mission_gate_before_start",
-                "mission_machine_node_refused",
+                "mission_device_node_refused",
                 "mission_other_repository",
-                "mission_machine_unavailable",
+                "mission_device_unavailable",
                 "mission_projects_loading",
-                "mission_machine_no_repository",
+                "mission_device_no_repository",
                 "beside_other_checkout",
-                "beside_other_machine",
+                "beside_other_device",
                 "beside_needs_agent_pane",
                 "beside_too_narrow",
                 "beside_unmeasured",
@@ -6528,7 +6744,38 @@
         },
         {
             "answers": [
-                "access_standing"
+                "bot_standing"
+            ],
+            "arguments": [
+                {
+                    "name": "code",
+                    "value": {
+                        "type": "key"
+                    }
+                }
+            ],
+            "command": "bot join",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_code_invalid",
+                "bot_join_pending",
+                "bot_key_exists",
+                "bot_key_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "bot_standing"
             ],
             "arguments": [
                 {
@@ -6548,18 +6795,59 @@
                 }
             ],
             "refusals": [
-                "access_from_pane",
-                "access_code_invalid",
-                "access_join_pending",
-                "access_key_exists",
-                "access_key_unreadable"
+                "bot_from_pane",
+                "bot_code_invalid",
+                "bot_join_pending",
+                "bot_key_exists",
+                "bot_key_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot join"
+        },
+        {
+            "answers": [
+                "bot_standing"
+            ],
+            "arguments": [],
+            "command": "bot request",
+            "options": [
+                {
+                    "name": "--name",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--no-wait",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_refused",
+                "bot_request_expired",
+                "bot_revoked",
+                "bot_limit",
+                "bot_name_taken",
+                "bot_key_unreadable"
             ],
             "repeats_at_most": null,
             "rest": null
         },
         {
             "answers": [
-                "access_standing"
+                "bot_standing"
             ],
             "arguments": [],
             "command": "access request",
@@ -6586,20 +6874,46 @@
                 }
             ],
             "refusals": [
-                "access_from_pane",
-                "access_refused",
-                "access_request_expired",
-                "access_revoked",
-                "access_limit",
-                "access_name_taken",
-                "access_key_unreadable"
+                "bot_from_pane",
+                "bot_refused",
+                "bot_request_expired",
+                "bot_revoked",
+                "bot_limit",
+                "bot_name_taken",
+                "bot_key_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot request"
+        },
+        {
+            "answers": [
+                "bot_standing"
+            ],
+            "arguments": [],
+            "command": "bot status",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_ambiguous",
+                "bot_refused",
+                "bot_request_expired",
+                "bot_revoked",
+                "bot_key_unreadable"
             ],
             "repeats_at_most": null,
             "rest": null
         },
         {
             "answers": [
-                "access_standing"
+                "bot_standing"
             ],
             "arguments": [],
             "command": "access status",
@@ -6612,19 +6926,43 @@
                 }
             ],
             "refusals": [
-                "access_from_pane",
-                "access_ambiguous",
-                "access_refused",
-                "access_request_expired",
-                "access_revoked",
-                "access_key_unreadable"
+                "bot_from_pane",
+                "bot_ambiguous",
+                "bot_refused",
+                "bot_request_expired",
+                "bot_revoked",
+                "bot_key_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot status"
+        },
+        {
+            "answers": [
+                "bot_left"
+            ],
+            "arguments": [],
+            "command": "bot leave",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_ambiguous",
+                "bot_not_connected",
+                "bot_key_unreadable"
             ],
             "repeats_at_most": null,
             "rest": null
         },
         {
             "answers": [
-                "access_left"
+                "bot_left"
             ],
             "arguments": [],
             "command": "access leave",
@@ -6637,17 +6975,41 @@
                 }
             ],
             "refusals": [
-                "access_from_pane",
-                "access_ambiguous",
-                "access_not_connected",
-                "access_key_unreadable"
+                "bot_from_pane",
+                "bot_ambiguous",
+                "bot_not_connected",
+                "bot_key_unreadable"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot leave"
+        },
+        {
+            "answers": [
+                "bot_list"
+            ],
+            "arguments": [],
+            "command": "bot list",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_not_connected",
+                "bot_ambiguous",
+                "bot_revoked",
+                "bot_key_unreadable"
             ],
             "repeats_at_most": null,
             "rest": null
         },
         {
             "answers": [
-                "access_list"
+                "bot_list"
             ],
             "arguments": [],
             "command": "access list",
@@ -6660,13 +7022,14 @@
                 }
             ],
             "refusals": [
-                "access_not_connected",
-                "access_ambiguous",
-                "access_revoked",
-                "access_key_unreadable"
+                "bot_not_connected",
+                "bot_ambiguous",
+                "bot_revoked",
+                "bot_key_unreadable"
             ],
             "repeats_at_most": null,
-            "rest": null
+            "rest": null,
+            "retired_for": "bot list"
         },
         {
             "answers": [
@@ -6683,7 +7046,7 @@
                 }
             ],
             "refusals": [
-                "machine_not_permitted"
+                "device_not_permitted"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -6749,7 +7112,7 @@
                 }
             ],
             "refusals": [
-                "machine_not_permitted",
+                "device_not_permitted",
                 "device_invalid",
                 "device_duplicate",
                 "device_from_pane",
@@ -6980,7 +7343,7 @@
                 }
             ],
             "refusals": [
-                "machine_not_permitted",
+                "device_not_permitted",
                 "device_unknown",
                 "device_ambiguous",
                 "device_direction_needed",
@@ -7115,7 +7478,7 @@
                 }
             ],
             "refusals": [
-                "machine_not_permitted",
+                "device_not_permitted",
                 "device_unknown",
                 "device_ambiguous",
                 "name_invalid",
@@ -7154,7 +7517,7 @@
                 }
             ],
             "refusals": [
-                "machine_not_permitted",
+                "device_not_permitted",
                 "device_unknown",
                 "device_ambiguous",
                 "device_dials_in",
@@ -7520,8 +7883,8 @@
                 "lines_out_of_range",
                 "pane_unavailable",
                 "guest_pane_read",
-                "machine_not_permitted",
-                "machine_unavailable"
+                "device_not_permitted",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7606,7 +7969,7 @@
                 "send_unconfirmed",
                 "operator_typing",
                 "guest_pane_keys",
-                "machine_not_permitted"
+                "device_not_permitted"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7679,8 +8042,8 @@
                 "lines_out_of_range",
                 "agent_unavailable",
                 "target_ambiguous",
-                "machine_not_permitted",
-                "machine_unavailable"
+                "device_not_permitted",
+                "device_unavailable"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7903,7 +8266,7 @@
                 "composer_not_empty",
                 "composer_unconfirmed",
                 "force_target_asleep",
-                "machine_not_permitted",
+                "device_not_permitted",
                 "no_parent",
                 "outbox_full",
                 "outbox_unavailable",
@@ -7982,7 +8345,7 @@
                 "composer_not_empty",
                 "composer_unconfirmed",
                 "force_target_asleep",
-                "machine_not_permitted",
+                "device_not_permitted",
                 "no_parent",
                 "outbox_full",
                 "outbox_unavailable",
@@ -8400,7 +8763,7 @@
             "command": "agent catalog",
             "options": [
                 {
-                    "name": "--machine",
+                    "name": "--device",
                     "required": false,
                     "requires": [],
                     "value": {
@@ -8412,6 +8775,15 @@
                     "required": false,
                     "requires": [],
                     "value": null
+                },
+                {
+                    "name": "--machine",
+                    "required": false,
+                    "requires": [],
+                    "retired_for": "--device",
+                    "value": {
+                        "type": "text"
+                    }
                 }
             ],
             "repeats_at_most": null,
@@ -8546,7 +8918,7 @@
                 "mission_operator_merge_invalid",
                 "mission_preset_invalid",
                 "mission_gate_node_started",
-                "mission_machine_node_refused",
+                "mission_device_node_refused",
                 "mission_profile_unknown"
             ],
             "repeats_at_most": null,
@@ -8864,10 +9236,10 @@
                 "mission_checker_is_worker",
                 "mission_checker_unknown",
                 "mission_wait_invalid",
-                "mission_machine_node_refused",
-                "mission_machine_unavailable",
+                "mission_device_node_refused",
+                "mission_device_unavailable",
                 "mission_projects_loading",
-                "mission_machine_no_repository",
+                "mission_device_no_repository",
                 "change_request_other_host",
                 "change_request_other_repository",
                 "change_request_project_unknown"
@@ -11982,7 +12354,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:67e2c5e14d1422a5233880a40c95ed8662a10dc72ff35283736729941622036b",
+    "digest": "sha256:e821ff0530839fde5b9c76dd9b3af9e3ee2706be4794e4650d1055efd8d29aae",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -11995,6 +12367,11 @@
             "ok": "ok"
         },
         "automation": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "bot": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
@@ -12070,7 +12447,57 @@
             "ok": "ok"
         }
     },
-    "format": 1,
+    "format": 2,
+    "renamed": {
+        "answers": {
+            "access_left": "bot_left",
+            "access_list": "bot_list",
+            "access_standing": "bot_standing"
+        },
+        "codes": {
+            "access_ambiguous": "bot_ambiguous",
+            "access_code_invalid": "bot_code_invalid",
+            "access_core_only": "bot_core_only",
+            "access_from_pane": "bot_from_pane",
+            "access_join_pending": "bot_join_pending",
+            "access_key_exists": "bot_key_exists",
+            "access_key_unreadable": "bot_key_unreadable",
+            "access_limit": "bot_limit",
+            "access_name_taken": "bot_name_taken",
+            "access_needs_agent": "bot_needs_agent",
+            "access_not_connected": "bot_not_connected",
+            "access_not_own_work": "bot_not_own_work",
+            "access_operator_only": "bot_operator_only",
+            "access_pending": "bot_pending",
+            "access_reapprove": "bot_reapprove",
+            "access_refused": "bot_refused",
+            "access_request_expired": "bot_request_expired",
+            "access_revoked": "bot_revoked",
+            "access_spawn_parent": "bot_spawn_parent",
+            "access_unavailable": "bot_unavailable",
+            "agent_sleep_core_machine_only": "agent_sleep_core_device_only",
+            "automation_machine_changed": "automation_device_changed",
+            "beside_other_machine": "beside_other_device",
+            "machine_identity_conflict": "device_identity_conflict",
+            "machine_not_permitted": "device_not_permitted",
+            "machine_unavailable": "device_unavailable",
+            "machine_unknown": "device_unknown",
+            "mission_machine_no_repository": "mission_device_no_repository",
+            "mission_machine_node_refused": "mission_device_node_refused",
+            "mission_machine_unavailable": "mission_device_unavailable"
+        },
+        "fields": {
+            "machine": "device_id",
+            "machine_label": "device_label",
+            "parent_machine": "parent_device_id"
+        },
+        "sections": {
+            "access": "bot"
+        },
+        "variables": {
+            "HIDE_ACCESS": "HIDE_BOT"
+        }
+    },
     "retired_words": [
         {
             "now": [
@@ -12168,6 +12595,14 @@
             ],
             "old": [
                 "request"
+            ]
+        },
+        {
+            "now": [
+                "bot"
+            ],
+            "old": [
+                "access"
             ]
         }
     ],

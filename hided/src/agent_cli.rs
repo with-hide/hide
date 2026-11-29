@@ -447,7 +447,9 @@ pub(crate) fn print_answer(result: Result<serde_json::Value, String>) -> Result<
             } else {
                 crate::cli::request_next_action(&code)
             };
-            crate::cli_answer::print(&serde_json::json!({"ok":false,"error":{"code":code,"message":message}}));
+            crate::cli_answer::print(
+                &serde_json::json!({"ok":false,"error":{"code":code,"message":message}}),
+            );
             Err(code)
         }
     }

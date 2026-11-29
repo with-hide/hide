@@ -430,7 +430,7 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
     for args in [&["automation", "list"][..], &["automation", "pause", &id]] {
         let ran = held.run(args);
         assert!(
-            !ran.ok && ran.out.contains("access_not_own_work"),
+            !ran.ok && ran.out.contains("bot_not_own_work"),
             "{args:?}: {}",
             ran.out
         );

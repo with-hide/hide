@@ -872,7 +872,9 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
             Err(code)
         }
         Err(code) => {
-            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":crate::cli::request_next_action(&code)}}));
+            crate::cli_answer::print(
+                &json!({"ok":false,"error":{"code":code,"message":crate::cli::request_next_action(&code)}}),
+            );
             Err(code)
         }
     }

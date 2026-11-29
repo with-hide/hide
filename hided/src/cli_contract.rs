@@ -5860,6 +5860,68 @@ mod tests {
         }
     }
 
+    /// The contract says what the command line prints (format 2): every
+    /// code a command declares, its answer names, the answer schemas' fields,
+    /// the bot section and the variable are the edge's current spellings, and
+    /// `renamed` maps each old one to them (`cli_answer`).
+    #[test]
+    fn the_contract_names_only_what_the_command_line_prints() {
+        let document = document();
+        let old = |table: &[(&str, &str)], word: &str| table.iter().any(|(from, _)| *from == word);
+        for command in document["commands"].as_array().unwrap() {
+            for code in command["refusals"].as_array().into_iter().flatten() {
+                let code = code.as_str().unwrap();
+                assert!(!old(crate::cli_answer::CODES, code), "{}: {code}", command["command"]);
+            }
+            for answer in command["answers"].as_array().into_iter().flatten() {
+                let answer = answer.as_str().unwrap();
+                assert!(!old(crate::cli_answer::ANSWERS, answer), "{}: {answer}", command["command"]);
+            }
+        }
+        for code in document["bot"]["refusals"].as_object().unwrap().keys() {
+            assert!(!old(crate::cli_answer::CODES, code), "bot: {code}");
+        }
+        assert_eq!(document["bot"]["choose"], crate::env::HIDE_BOT);
+        assert!(document.get("access").is_none());
+        for (name, _) in crate::cli_answer::ANSWERS {
+            assert!(document["answers"].get(*name).is_none(), "{name}");
+        }
+        let schemas = document["answers"].to_string();
+        for (field, _) in crate::cli_answer::FIELDS {
+            assert!(!schemas.contains(&format!("\"{field}\"")), "{field}");
+        }
+        assert_eq!(document["answers"]["agent"]["properties"]["device_id"]["type"], "string");
+        assert_eq!(document["renamed"]["codes"]["machine_unknown"], "device_unknown");
+        assert_eq!(document["renamed"]["variables"]["HIDE_ACCESS"], "HIDE_BOT");
+        // The topic's first word keeps its commands and envelope for good.
+        for verb in ["join", "request", "status", "leave", "list"] {
+            let entry = document["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|command| command["command"] == format!("access {verb}"))
+                .unwrap_or_else(|| panic!("access {verb}"));
+            assert_eq!(entry["retired_for"], format!("bot {verb}"));
+        }
+        assert_eq!(document["envelopes"]["access"], document["envelopes"]["bot"]);
+        // `--machine` stays on each command that took it, as `--device`'s
+        // retired spelling.
+        let spawn = document["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|command| command["command"] == "agent spawn")
+            .unwrap();
+        let machine = spawn["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["name"] == "--machine")
+            .unwrap();
+        assert_eq!(machine["retired_for"], "--device");
+        assert_eq!(machine["value"]["type"], "text");
+    }
+
     /// The committed copy is the contract this build exports, so a change to
     /// a command's options or answer fields shows in review as a change to
     /// `contracts/hide-cli.json`. Regenerate it with
