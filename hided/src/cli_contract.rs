@@ -239,7 +239,7 @@ impl Rest {
 }
 
 pub struct Spec {
-    /// The words after `hide`, mode flags such as `inbox --hook` included.
+    /// The words after `hide`, mode flags such as `agent ask-human --clear` included.
     pub words: &'static [&'static str],
     /// Positional arguments, in order.
     pub arguments: &'static [Arg],
@@ -4869,18 +4869,6 @@ mod tests {
         assert!(admit(&args(&["letter", "send", "t", "--body", "--wait"])).is_ok());
         // What `--` passes through is the agent's own.
         assert!(admit(&args(&["agent", "spawn", "--", "--model", "x"])).is_ok());
-        assert!(
-            admit(&args(&[
-                "inbox",
-                "--hook",
-                "--session",
-                "s",
-                "--prompt-digest",
-                "d"
-            ]))
-            .is_ok()
-        );
-        assert!(admit(&args(&["inbox", "--hook", "--bell"])).is_err());
         assert!(admit(&args(&["inbox", "--prompt-digest", "d"])).is_err());
         // Free text runs to the end of the line, and a word may start with
         // dashes where the argument takes any word.

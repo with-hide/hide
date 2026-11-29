@@ -4457,9 +4457,8 @@ mod tests {
         }
     }
 
-    /// A hook's confirmation reaches the ledger as `hide inbox --confirm`'s
-    /// does, whether its hook sent it over the hook's own request or a `hide`
-    /// it started (with-hide/hide-private#663): only the recipient's own pane
+    /// A hook's confirmation reaches the ledger the same way whichever
+    /// request carried it (with-hide/hide-private#663): only the recipient's own pane
     /// and session take its letters as received. The sender, a pane that is
     /// no party to the letter and a later session in the recipient's pane
     /// change nothing.

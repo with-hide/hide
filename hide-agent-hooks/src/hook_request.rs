@@ -39,8 +39,7 @@ pub enum PullPoint {
 /// Keeping this separate from Workspace commands prevents this transport
 /// from acquiring dispatch or browser authority. Its one write of a letter is
 /// the receipt for letters the same pane's pull handed over, which the core
-/// takes only from their recipient's own pane and session, as it does from
-/// `hide inbox --confirm`.
+/// takes only from their recipient's own pane and session.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HookCommand {

@@ -24,7 +24,7 @@ Whether the pane takes input now is apart from the turn, and a row shown at rest
 - Hide has routed no key to the pane for 30 seconds.
 - No input hide routed is newer than the later of the pane's last submission and the last time it entered `working`.
   Typed keys, a pasted attachment, a phone key and the keys of an agent's own find box all count as input, and none of them, Enter included, counts as a submission.
-  A submission is a prompt hook that ran with the pane's own native session id, which the hook passes to `hide inbox --hook --session`, or a phone reply.
+  A submission is a prompt hook that ran with the pane's own native session id, which the hook passes with its letter pull (`LetterPull`), or a phone reply.
   A pane that entered `working` was submitted to as well, which is how an answered menu or a custom slash command that starts a turn clears the hold.
   A key after both is an unsent draft, an Esc-restored prompt or a recalled input; a pane held by one stays held until the next real prompt, or until its composer is read empty ([Reading the composer](bell-and-composer.md#reading-the-composer)).
 - The pane still hosts the native session the letter was written for, and the agent kind is one the bell targets.

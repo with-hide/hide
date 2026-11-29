@@ -35,7 +35,7 @@ test("every command of the memory and links usages is found, one per line or per
 test("alternatives inside one word are one command each, and a `|` inside brackets splits nothing", () => {
   assert.deepEqual(expand("hide letter ack|cancel|show <id>"), ["letter ack", "letter cancel", "letter show"]);
   assert.deepEqual(expand("hide letter send <target> --intent <key> [--kind request|block] [--now | --force]"), ["letter send"]);
-  assert.deepEqual(expand("hide task set (--file <plan.json> | --json <plan>) [--ask [why]]"), ["task set"]);
+  assert.deepEqual(expand("hide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--json]"), ["task set"]);
   // A `|` between whole commands is one command each, with its own arguments.
   assert.deepEqual(expand("hide memory show <card> | search <words> | add <text>"), ["memory show", "memory search", "memory add"]);
   assert.deepEqual(expand("hide <path>, hide ."), []);
@@ -59,7 +59,7 @@ test("the first screen's rows are its topics, under the group named on a group's
 });
 
 test("a topic's help gives its own commands only", () => {
-  const usage = "usage:\n  hide agent list [--live]\n  hide agent read <agent> [--lines <n>]  hide agent show <id>\n  hide pane read <pane>\nThese commands need a running Hide.";
+  const usage = "usage:\n  hide agent list [--live | --all]\n  hide agent read <agent> [--lines <n>]  hide agent show <id>\n  hide pane read <pane>\nThese commands need a running Hide.";
   assert.deepEqual([...commandsOf(usage, "agent").keys()], ["agent list", "agent read", "agent show"]);
   assert.equal(commandsOf(usage, "agent").get("agent show").syntax, "hide agent show <id>");
 });
