@@ -2809,11 +2809,13 @@ fn ending_a_start_leaves_a_later_conversation_in_its_shell_open() {
     assert!(ledger.spawns[0].child.is_none());
 }
 
-/// A start whose agent runs while the core holds every identity wait it
-/// keeps cannot be watched: its run closes that agent's pane before it
-/// answers `identity_waits_full`, so no agent runs that no cap counts.
+/// A start owns its place before its agent can run: with every identity
+/// wait the core keeps held, it starts nothing, closes and withdraws the
+/// pane nothing was typed into, holds no place, and answers
+/// `identity_waits_full`; a start that did start keeps its wait whatever
+/// fails after, so no agent runs that no cap counts.
 #[test]
-fn a_start_the_core_cannot_watch_closes_its_agents_pane_before_it_answers() {
+fn a_start_writes_its_wait_before_its_agent_runs_and_starts_nothing_without_one() {
     use crate::coordination::identity_wait::{IdentityWait, LIMIT, Owed};
     let spawner = spawner();
     *spawner.session.lock().unwrap() = None;
@@ -2851,12 +2853,36 @@ fn a_start_the_core_cannot_watch_closes_its_agents_pane_before_it_answers() {
         .spawn(Some("here"), Some(DEVICE), "unwatched")
         .expect_err("no wait is left for it");
     assert_eq!(split_refusal(&refused).0, "identity_waits_full");
-    assert_eq!(spawner.count("start_agent"), 1);
-    assert_eq!(spawner.count("close_pane"), 1, "its agent's pane closed");
+    assert_eq!(spawner.count("start_agent"), 0, "nothing starts");
+    assert_eq!(spawner.count("close_pane"), 1, "its unused pane closed");
     let ledger = spawner.published();
     let start = &ledger.spawns[0];
     assert!(!start.going(&ledger, None));
+    assert_eq!(start.pane, None, "its pane withdrawn");
     assert!(start.child.is_none());
+}
+
+/// The wait a start writes before its agent runs is still there when a
+/// later step fails (here the agent shows no session in time), so the start
+/// keeps its place without any cleanup deciding it.
+#[test]
+fn a_start_whose_agent_runs_keeps_the_wait_it_wrote_before_the_start() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner.list_fails.store(usize::MAX, Ordering::SeqCst);
+    let refused = spawner
+        .spawn(Some("here"), Some(DEVICE), "unread")
+        .expect_err("its agent list is never answered");
+    assert_eq!(split_refusal(&refused).0, "native_identity_unavailable");
+    assert_eq!(spawner.count("start_agent"), 1);
+    let ledger = spawner.published();
+    assert_eq!(
+        ledger.identity_waits.len(),
+        1,
+        "the wait written before the start"
+    );
+    assert!(ledger.spawns[0].going(&ledger, None));
+    assert_eq!(spawner.count("close_pane"), 0);
 }
 
 /// The spawn id of a start whose agent registered after its refusal ends

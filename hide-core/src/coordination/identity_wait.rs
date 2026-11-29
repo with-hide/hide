@@ -99,11 +99,14 @@ pub(crate) fn plan(
 ) -> (Vec<(String, Step)>, bool) {
     let mut steps = Vec::new();
     let mut deferred = false;
-    for wait in ledger
-        .identity_waits
-        .iter()
-        .filter(|wait| wait.machine == device)
-    {
+    // A start's run writes its wait before it starts the agent and answers
+    // for it while it holds the start line, so its wait is judged only once
+    // that run let the line go.
+    let running = super::executor::running();
+    for wait in ledger.identity_waits.iter().filter(|wait| {
+        wait.machine == device
+            && !matches!(&wait.owed, Owed::Spawn { spawn } if running.as_deref() == Some(spawn.as_str()))
+    }) {
         let own = agents
             .iter()
             .find(|agent| agent.pane_id == wait.pane && agent.name.as_deref() == Some(&wait.name));
@@ -310,8 +313,7 @@ pub(crate) fn reserve(
             if record.child.is_some() {
                 return Ok(Value::Null);
             }
-            if record.typed == 0
-                || record.pane.as_ref() != Some(&wait.pane)
+            if record.pane.as_ref() != Some(&wait.pane)
                 || record.name != wait.name
                 || hide_agent_adapter::canonical_kind(&record.kind)
                     != hide_agent_adapter::canonical_kind(&wait.kind)

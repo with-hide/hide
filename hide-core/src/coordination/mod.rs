@@ -2486,6 +2486,13 @@ pub(crate) fn apply_with(
             if moves {
                 record.pane = placing.then(|| pane.clone());
                 record.terminal = None;
+                // A pane taken off the start takes the wait that owed its
+                // registration there: nothing of the start runs in it.
+                if !placing {
+                    ledger.identity_waits.retain(|wait| {
+                        !matches!(&wait.owed, identity_wait::Owed::Spawn { spawn } if spawn == id)
+                    });
+                }
                 ledger.spawn_placement_revision = ledger
                     .spawn_placement_revision
                     .checked_add(1)
@@ -2584,6 +2591,10 @@ pub(crate) fn apply_with(
                 .find(|spawn| &spawn.id == id)
                 .ok_or("spawn_unavailable")?;
             spawn.child = Some(child);
+            // Its child is registered: nothing owes the start a registration.
+            ledger.identity_waits.retain(
+                |wait| !matches!(&wait.owed, identity_wait::Owed::Spawn { spawn } if spawn == id),
+            );
             first_letter(ledger, id, now)?;
             let spawn = ledger
                 .spawns
