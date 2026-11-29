@@ -5421,22 +5421,24 @@ impl Runtime {
         } else {
             (None, None)
         };
-        // A first prompt the agent took no input for in time waits in its
-        // pane's line, the operator's own words, typed at its rest.
-        let outcome = match outcome {
-            crate::worktree_control::TaskAgentOutcome::Waiting(profile) => {
-                match self.queue_start_prompt(id, prompt.flatten()) {
-                    Ok(()) => crate::worktree_control::TaskAgentOutcome::Started(profile),
-                    Err(failure) => crate::worktree_control::TaskAgentOutcome::Unknown(failure),
-                }
-            }
-            other => other,
+        // What the start settled as: started, with the profile its pane
+        // keeps, or the phase and failure it ended in. A first prompt the
+        // agent took no input for in time waits in its pane's line, the
+        // operator's own words, typed at its rest.
+        use crate::worktree_control::TaskAgentOutcome;
+        let settled = match outcome {
+            TaskAgentOutcome::Started(profile) => Ok(profile),
+            TaskAgentOutcome::Waiting(profile) => self
+                .queue_start_prompt(id, prompt.flatten())
+                .map(|()| profile)
+                .map_err(|failure| ("unknown", failure)),
+            TaskAgentOutcome::Failed(failure) => Err(("failed", failure)),
+            TaskAgentOutcome::Unknown(failure) => Err(("unknown", failure)),
         };
         // The pane keeps the choice its agent started with, for the restarts
         // Hide makes of it, under the name the start gave the agent: the task
         // worker names it from the engine's own id for the pane.
-        if let (crate::worktree_control::TaskAgentOutcome::Started(profile), Some(launch)) =
-            (&outcome, &launch)
+        if let (Ok(profile), Some(launch)) = (&settled, &launch)
             && profile.is_none()
             && let Some((pane_id, kind, name)) =
                 self.snapshot.task_operation.as_ref().and_then(|operation| {
@@ -5457,20 +5459,14 @@ impl Runtime {
         };
         // A start that definitely failed ran no prompt, so its pane no
         // longer holds one a close could drop.
-        if matches!(
-            outcome,
-            crate::worktree_control::TaskAgentOutcome::Failed(_)
-        ) && let Some(pane_id) = &operation.pane_id
+        if matches!(settled, Err(("failed", _)))
+            && let Some(pane_id) = &operation.pane_id
         {
             self.start_prompts.remove(pane_id);
         }
-        let (phase, failure) = match outcome {
-            crate::worktree_control::TaskAgentOutcome::Started(_)
-            | crate::worktree_control::TaskAgentOutcome::Waiting(_) => ("started", None),
-            crate::worktree_control::TaskAgentOutcome::Failed(failure) => ("failed", Some(failure)),
-            crate::worktree_control::TaskAgentOutcome::Unknown(failure) => {
-                ("unknown", Some(failure))
-            }
+        let (phase, failure) = match settled {
+            Ok(_) => ("started", None),
+            Err((phase, failure)) => (phase, Some(failure)),
         };
         let started_pane = (phase == "started" && operation.device_id.is_none())
             .then(|| operation.pane_id.clone());

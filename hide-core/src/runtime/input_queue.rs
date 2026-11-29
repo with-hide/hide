@@ -29,6 +29,9 @@ pub(crate) struct InputQueueWork {
     store: Option<InputQueueStore>,
     /// Each pane whose line may not be tried before the time given.
     not_before: HashMap<String, u64>,
+    /// Each pane whose last try met an agent not taking input now: its next
+    /// tries, every `RETRY_MS`, leave no record until another outcome.
+    not_now: HashSet<String>,
     /// Each pane whose agent was seen since this run started: one missing
     /// later has left the pane, which pauses its line (D-15); one not seen
     /// yet may be a pane of a machine not read since a restart.
@@ -183,6 +186,7 @@ impl Runtime {
     pub(super) fn input_queue_follow_panes(&mut self, keep: &impl Fn(&str) -> bool) {
         if self.input_queue.queues.follow_panes(keep) {
             self.input_queue.not_before.retain(|pane, _| keep(pane));
+            self.input_queue.not_now.retain(|pane| keep(pane));
             self.input_queue.seen.retain(|pane| keep(pane));
             self.save_input_queue();
         }
@@ -660,10 +664,12 @@ impl Runtime {
         // Before the write, as a bell's: the doorbell does not read the
         // composer as the operator's while the line lands.
         self.note_hide_typing(pane);
-        crate::diagnostic!(serde_json::json!({
-            "component": "input_queue", "kind": "input_queue.typing",
-            "pane_id": pane, "line_id": line.id, "files": line.paths.len(),
-        }));
+        if !self.input_queue.not_now.contains(pane) {
+            crate::diagnostic!(serde_json::json!({
+                "component": "input_queue", "kind": "input_queue.typing",
+                "pane_id": pane, "line_id": line.id, "files": line.paths.len(),
+            }));
+        }
         let pane_id = pane.to_owned();
         let raw_pane = observation.raw_pane_id.clone();
         let actor = observation.actor.clone();
@@ -743,6 +749,15 @@ impl Runtime {
         {
             return false;
         }
+        // A try that met the agent not taking input again is the one
+        // already recorded.
+        let repeated = match sent {
+            Sent::NotNow => !self.input_queue.not_now.insert(pane.to_owned()),
+            _ => {
+                self.input_queue.not_now.remove(pane);
+                false
+            }
+        };
         match sent {
             Sent::Taken => {
                 self.input_queue.not_before.remove(pane);
@@ -757,7 +772,8 @@ impl Runtime {
             }
             Sent::Failed(_) => {}
         }
-        crate::diagnostic!(serde_json::json!({
+        if !repeated {
+            crate::diagnostic!(serde_json::json!({
             "component": "input_queue", "kind": "input_queue.sent",
             "pane_id": pane, "line_id": id,
             "outcome": match sent {
@@ -765,7 +781,8 @@ impl Runtime {
                 Sent::NotNow => "not_now",
                 Sent::Failed(failure) => failure.code(),
             },
-        }));
+            }));
+        }
         self.input_queue_changed()
     }
 }
