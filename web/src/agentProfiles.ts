@@ -7,7 +7,6 @@ import type { TFunction } from "i18next";
 import { agentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, type ProfileItem, type ProviderKind } from "./agentPicker";
 import type { AgentProfilesView, ProfileAccountWay, ProfileDraft, ProfileInstall, ProfileRefusal, ProfileView, ProfilesMachine, ProjectProfileChoice } from "./components/agent-profiles";
-import { kitPartNeedsReinstall } from "./settings";
 import type { AgentUsage, LimitCell } from "./generated/hided-ws";
 import { localDeviceId, type AgentProfileAnswer, type AgentProfileWire, type Device, type MachineAgentProfiles, type SnapshotRest } from "./snapshot";
 import type { StartTarget, StartTargets } from "./startTargets";
@@ -45,7 +44,7 @@ function install(profile: AgentProfileWire): ProfileInstall | null {
     case "refused":
       return "failed";
     case "own":
-      return [profile.hook, profile.skill].some((piece) => piece && kitPartNeedsReinstall(piece)) ? "failed" : "installed";
+      return [profile.hook, profile.skill].some((piece) => piece?.repairs) ? "failed" : "installed";
     case "default":
       return null;
     // Not judged since this version: an account of its own is being put in place.

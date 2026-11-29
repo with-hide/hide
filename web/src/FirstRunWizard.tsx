@@ -208,7 +208,7 @@ function AgentsStep({ actions, reopened, desktop, primary, chosen, onChoose, onN
     if (applying || (agents.length === 0 && !unavailable && !refused)) return;
     const picked = agents.filter((agent) => on.has(agent.id)).map((agent) => agent.id);
     const unchanged = !unavailable && !refused && agents.every((agent) => !tileSwitchable(agent) || (
-      agent.enabled === on.has(agent.id) && (!agent.enabled || [agent.skill, agent.hook].every((piece) => !piece || !["outdated", "not_installed", "removed", "failed"].includes(piece.state)))
+      agent.enabled === on.has(agent.id) && (!agent.enabled || [agent.skill, agent.hook].every((piece) => !piece?.repairs))
     ));
     // The core queues no work for a healthy unchanged Help choice, so there
     // will be no later kit report to wait for.

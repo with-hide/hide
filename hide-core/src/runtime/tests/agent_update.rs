@@ -102,6 +102,7 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
         state: ComponentState::Installed,
         why: None,
         location: None,
+        repairs: false,
     };
     set_row(&mut runtime, "opencode", |row| {
         row.update = None;

@@ -213,8 +213,11 @@ pub(crate) fn piece_start(piece: &KitPieceSnapshot) -> StartHook {
     match piece.state {
         ComponentState::Installed => StartHook::Ready,
         ComponentState::Off => StartHook::Refused(HookRefusal::Off),
-        // The operator took it out: only Reinstall brings it back (D-26).
-        ComponentState::Removed => StartHook::Refused(HookRefusal::Missing),
+        // The operator took it out: only Reinstall brings it back (D-26),
+        // which the machine's row offers for the same piece, by the same
+        // judgment (`KitPieceSnapshot::repairs`, its `problems` line).
+        ComponentState::Removed if piece.repairs => StartHook::Refused(HookRefusal::Missing),
+        ComponentState::Removed => StartHook::Pass(HookRefusal::Missing),
         // The operator's own edit is theirs until Reinstall and may still
         // report; any other older entry is replaced by a pass.
         ComponentState::Outdated if cause == Some(PartCause::Edited) => StartHook::Ready,
@@ -395,12 +398,17 @@ mod tests {
                     state: ComponentState::Installed,
                     why: None,
                     location: None,
+                    repairs: false,
                 },
-                hook: Some(KitPieceSnapshot {
-                    state,
-                    why: cause.map(|cause| PartWhy { cause, value: None }),
-                    location: None,
-                }),
+                hook: Some(KitPieceSnapshot::of(
+                    &hide_kit::PieceReport {
+                        state,
+                        reason: None,
+                        why: cause.map(|cause| PartWhy { cause, value: None }),
+                        location: None,
+                    },
+                    true,
+                )),
                 partial: false,
                 features: Vec::new(),
                 sessions: None,
@@ -566,6 +574,7 @@ mod tests {
             state: ComponentState::Installed,
             why: None,
             location: None,
+            repairs: false,
         });
         report.profiles = Some(profile);
         let account = hide_agent_adapter::AccountKey::Folder("/accounts/work".into());

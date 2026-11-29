@@ -1306,9 +1306,13 @@ pub struct KitSnapshot {
     /// its skill and hook on this machine (issue #517); empty until the
     /// machine was first checked, and from a helper that predates agents.
     pub agents: Vec<KitAgentSnapshot>,
-    /// Whether any part or any agent that is on is outdated, missing,
-    /// removed or failed, which is the only time the row offers Reinstall.
+    /// Whether Reinstall repairs anything here (`problems` is not empty),
+    /// which is the only time the row offers it.
     pub offers_reinstall: bool,
+    /// What Reinstall repairs on this machine, judged once as the report is
+    /// taken ([`reinstall_repairs`]): the line the machine's row draws, and
+    /// what a start refused for a missing hook sends the operator to.
+    pub problems: Vec<KitProblemSnapshot>,
     /// Another registered device that reaches the same account on the same
     /// machine, by its label; removing this device then leaves the kit there
     /// for it.
@@ -1675,6 +1679,33 @@ pub struct KitComponentSnapshot {
     /// sentence goes to the `kit` / `part.reason` diagnostic.
     pub why: Option<hide_kit::PartWhy>,
     pub location: Option<String>,
+    /// Whether Reinstall repairs this part ([`reinstall_repairs`]).
+    pub repairs: bool,
+}
+
+/// Whether Reinstall repairs a part or a piece in `state` for `why`, the one
+/// judgment every reader of a machine's kit takes (the device row, the agent
+/// and profile rows, and a start that names Reinstall,
+/// `runtime::start_hook`): one that is outdated, missing, removed or failed,
+/// but not one refused because the agent's copy is older than Hide's minimum,
+/// which updating the agent mends. A part or piece of an agent that is off is
+/// never repaired.
+pub fn reinstall_repairs(
+    state: hide_kit::ComponentState,
+    why: Option<&hide_kit::PartWhy>,
+    agent_on: bool,
+) -> bool {
+    agent_on && hide_kit::agents::repairable(state, why)
+}
+
+/// One thing Reinstall repairs on a machine, as its row names it
+/// ([`KitSnapshot::problems`]).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct KitProblemSnapshot {
+    pub label: String,
+    pub state: hide_kit::ComponentState,
+    /// As [`KitComponentSnapshot::why`].
+    pub why: Option<hide_kit::PartWhy>,
 }
 
 /// One agent on one machine: its switch, and what Hide put there for it.
@@ -1737,20 +1768,40 @@ pub struct KitPieceSnapshot {
     /// As [`KitComponentSnapshot::why`].
     pub why: Option<hide_kit::PartWhy>,
     pub location: Option<String>,
+    /// Whether Reinstall repairs this piece ([`reinstall_repairs`]).
+    pub repairs: bool,
 }
 
-impl From<&hide_kit::PieceReport> for KitPieceSnapshot {
-    fn from(piece: &hide_kit::PieceReport) -> Self {
+impl KitPieceSnapshot {
+    /// A piece of an agent that is on, or off (`agent_on`).
+    pub fn of(piece: &hide_kit::PieceReport, agent_on: bool) -> Self {
         Self {
             state: piece.state,
             why: piece.why.clone(),
             location: piece.location.clone(),
+            repairs: reinstall_repairs(piece.state, piece.why.as_ref(), agent_on),
         }
+    }
+}
+
+impl From<&hide_kit::PieceReport> for KitPieceSnapshot {
+    fn from(piece: &hide_kit::PieceReport) -> Self {
+        Self::of(piece, true)
     }
 }
 
 impl KitSnapshot {
     pub fn from_report(report: &hide_kit::KitReport) -> Self {
+        // A hook part is its agent's: switched off, Reinstall leaves it.
+        let agent_on = |part: hide_kit::ComponentId| {
+            hide_kit::agents::agent_of_part(part).is_none_or(|agent| {
+                report
+                    .agents
+                    .iter()
+                    .find(|row| row.id == agent)
+                    .is_none_or(|row| row.enabled)
+            })
+        };
         let components = report
             .components
             .iter()
@@ -1760,6 +1811,7 @@ impl KitSnapshot {
                 state: part.state,
                 why: part.why.clone(),
                 location: part.location.clone(),
+                repairs: reinstall_repairs(part.state, part.why.as_ref(), agent_on(part.id)),
             })
             .collect::<Vec<_>>();
         let agents = report
@@ -1773,8 +1825,11 @@ impl KitSnapshot {
                     availability: agent.availability,
                     enabled: agent.enabled,
                     chosen: agent.chosen,
-                    skill: (&agent.skill).into(),
-                    hook: agent.hook.as_ref().map(Into::into),
+                    skill: KitPieceSnapshot::of(&agent.skill, agent.enabled),
+                    hook: agent
+                        .hook
+                        .as_ref()
+                        .map(|hook| KitPieceSnapshot::of(hook, agent.enabled)),
                     partial: row.basic(),
                     features: hide_agent_adapter::Feature::ALL
                         .into_iter()
@@ -1798,24 +1853,12 @@ impl KitSnapshot {
                 })
             })
             .collect::<Vec<_>>();
+        let problems = Self::problems_of(&components, &agents);
         Self {
             unavailable: None,
             busy: false,
-            // Reinstall repairs what is on: a hook part of an agent that is
-            // switched off is not a repair, and the pass would refuse it.
-            offers_reinstall: components.iter().any(|part| {
-                hide_kit::agents::repairable(part.state, part.why.as_ref())
-                    && hide_kit::agents::agent_of_part(part.id).is_none_or(|agent| {
-                        report
-                            .agents
-                            .iter()
-                            .find(|row| row.id == agent)
-                            .is_none_or(|row| row.enabled)
-                    })
-            }) || report
-                .agents
-                .iter()
-                .any(hide_kit::AgentReport::reinstall_repairs),
+            offers_reinstall: !problems.is_empty(),
+            problems,
             components,
             agents,
             shares_account_with: None,
@@ -1840,6 +1883,38 @@ impl KitSnapshot {
             store: report.store.clone(),
             store_new_session: Vec::new(),
         }
+    }
+
+    /// What Reinstall repairs, one line per thing: each part, then each
+    /// piece of an agent that is on, an agent's hook kept as a part
+    /// (`hide_kit::agents::HookSupport::Part`) named once, by its part.
+    fn problems_of(
+        components: &[KitComponentSnapshot],
+        agents: &[KitAgentSnapshot],
+    ) -> Vec<KitProblemSnapshot> {
+        let line = |label: String, state, why: &Option<hide_kit::PartWhy>| KitProblemSnapshot {
+            label,
+            state,
+            why: why.clone(),
+        };
+        let parts = components
+            .iter()
+            .filter(|part| part.repairs)
+            .map(|part| line(part.label.clone(), part.state, &part.why));
+        let pieces = agents.iter().flat_map(|agent| {
+            let hook_is_part = hide_kit::agents::adapter(&agent.id)
+                .is_some_and(|row| matches!(row.hook, hide_kit::agents::HookSupport::Part(_)));
+            let skill = Some(&agent.skill)
+                .filter(|piece| piece.repairs)
+                .map(|piece| line(format!("{} skill", agent.label), piece.state, &piece.why));
+            let hook = agent
+                .hook
+                .as_ref()
+                .filter(|piece| piece.repairs && !hook_is_part)
+                .map(|piece| line(format!("{} hook", agent.label), piece.state, &piece.why));
+            skill.into_iter().chain(hook)
+        });
+        parts.chain(pieces).collect()
     }
 
     pub fn unavailable(cause: KitUnavailable) -> Self {

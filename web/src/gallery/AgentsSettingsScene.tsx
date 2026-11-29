@@ -14,7 +14,7 @@ import type { KitAgent, KitFeatureId, KitPiece } from "../snapshot";
 import { useShellStore } from "../store";
 
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
-const ok: KitPiece = { state: "installed", why: null, location: null };
+const ok: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 
 const agent = (id: string, label: string, over: Partial<KitAgent> = {}): KitAgent => ({
   id,
@@ -37,8 +37,8 @@ function agents(state: string): KitAgent[] {
     agent("claude-code", "Claude Code", { sessions: 12 }),
     agent("codex", "Codex", { sessions: 3 }),
     agent("grok", "Grok", { partial: true, sessions: null, features: FEATURES.map((feature) => ({ id: feature, supported: !["letters", "memory"].includes(feature) })) }),
-    agent("opencode", "OpenCode", broken ? { hook: { state: "removed", why: { cause: "taken_out" }, location: "/Users/me/.config/opencode/plugins/hide.js" } } : {}),
-    agent("pi", "Pi", broken ? { hook: { state: "failed", why: { cause: "not_changed" }, location: "/Users/me/.pi/agent/extensions/hide.ts" } } : {}),
+    agent("opencode", "OpenCode", broken ? { hook: { state: "removed", why: { cause: "taken_out" }, location: "/Users/me/.config/opencode/plugins/hide.js", repairs: true } } : {}),
+    agent("pi", "Pi", broken ? { hook: { state: "failed", why: { cause: "not_changed" }, location: "/Users/me/.pi/agent/extensions/hide.ts", repairs: true } } : {}),
     agent("omp", "omp", { availability: "not_installed", enabled: false, chosen: false }),
     agent("antigravity", "Antigravity", { availability: "not_installed", enabled: false, chosen: false }),
   ];
@@ -67,7 +67,7 @@ export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
         navigator: {
           siblings_shown: 5,
           focused_device_id: "local",
-          devices: [{ id: "local", kind: "local", label: null, machine_name: "Mac", state: "local", kit: { unavailable: null, busy: false, components: [{ id: "cli", state: "installed" }], agents: agents(state), offers_reinstall: false, shares_account_with: null } }],
+          devices: [{ id: "local", kind: "local", label: null, machine_name: "Mac", state: "local", kit: { unavailable: null, busy: false, components: [{ id: "cli", state: "installed" }], agents: agents(state), offers_reinstall: false, problems: [], shares_account_with: null } }],
         },
         ui_state: {
           interface_language: lang,

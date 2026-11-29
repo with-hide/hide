@@ -2410,6 +2410,8 @@ export type KitPiece = {
   state: KitComponentState;
   why?: KitWhy | null;
   location: string | null;
+  /** Whether Reinstall repairs this piece, judged once in the core (`reinstall_repairs`). */
+  repairs: boolean;
 };
 
 /**
@@ -2464,6 +2466,15 @@ export type KitComponent = {
   state: KitComponentState;
   why?: KitWhy | null;
   location: string | null;
+  /** Whether Reinstall repairs this part, judged once in the core (`reinstall_repairs`). */
+  repairs: boolean;
+};
+
+/** One thing Reinstall repairs on a machine, as its row names it (`KitProblemSnapshot`). */
+export type KitProblem = {
+  label: string;
+  state: KitComponentState;
+  why?: KitWhy | null;
 };
 
 /** Why a machine's kit does not run at all (`contracts/snapshot-wire-enums.json`: `kit_unavailable`). */
@@ -2472,7 +2483,7 @@ export type KitUnavailable = "standalone" | "no_consent" | "consent_outdated" | 
 /**
  * A machine's install kit (PRD device-parity B7): the same parts on This Mac
  * and every device. `unavailable` says why the kit does not run there at all;
- * `offers_reinstall` is true only while a part needs it; `shares_account_with`
+ * `offers_reinstall` is true only while `problems`, what Reinstall repairs, is not empty; `shares_account_with`
  * names another registered device that reaches the same account there.
  */
 /** What stopped a machine's kit pass before it changed anything (`contracts/snapshot-wire-enums.json`: `kit_refusal_cause`). */
@@ -2503,6 +2514,8 @@ export type Kit = {
   /** Why the machine's last read failed, a code; null when it did not (B10). */
   check_failed?: string | null;
   offers_reinstall: boolean;
+  /** What Reinstall repairs on this machine, one line per thing, judged once in the core: the line its row draws. */
+  problems: KitProblem[];
   shares_account_with: string | null;
   /** What the machine's Codex answered about its shared daemon: true has it, false is older, null no answer. */
   codex_daemon?: boolean | null;

@@ -1950,6 +1950,87 @@ mod tests {
         }
     }
 
+    /// A start refused because an agent's hook is not in place, and the
+    /// machine's row, read one judgment: the row names the piece and offers
+    /// Reinstall exactly when the start sends the operator to it, for an
+    /// agent whose hook is a part of the kit (named once, by its part) and
+    /// for one whose hook is a file of its own, and for neither once the
+    /// piece is back (with-hide/hide#3233, where the start was refused and
+    /// the row showed nothing).
+    #[test]
+    fn a_start_refused_for_a_missing_hook_and_the_machines_row_read_one_judgment() {
+        use super::super::start_hook::{HookRefusal, StartHook};
+        use hide_kit::{ComponentState, PieceReport};
+        let piece = |state| PieceReport {
+            state,
+            reason: None,
+            why: None,
+            location: None,
+        };
+        let agent = |id: &str, label: &str, hook: ComponentState| hide_kit::AgentReport {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            availability: hide_kit::Availability::Available,
+            enabled: true,
+            chosen: true,
+            skill: piece(ComponentState::Installed),
+            hook: Some(piece(hook)),
+            update: None,
+            doc_url: String::new(),
+        };
+        let report = |claude: ComponentState, grok: ComponentState| KitReport {
+            components: vec![hide_kit::ComponentReport {
+                id: hide_kit::ComponentId::ClaudeCodeHook,
+                state: claude,
+                reason: None,
+                why: None,
+                location: None,
+            }],
+            agents: vec![
+                agent("claude-code", "Claude Code", claude),
+                agent("grok", "Grok", grok),
+            ],
+            ..Default::default()
+        };
+        let mut runtime = super::super::tests::runtime();
+        let node = runtime.node.clone();
+        runtime.set_kit_state(
+            node.as_str(),
+            KitSnapshot::from_report(&report(ComponentState::Removed, ComponentState::Removed)),
+        );
+        let missing = StartHook::Refused(HookRefusal::Missing);
+        assert_eq!(runtime.start_hook(node.as_str(), "claude", None), missing);
+        assert_eq!(runtime.start_hook(node.as_str(), "grok", None), missing);
+        let row = runtime.kit_view(node.as_str());
+        let named: Vec<(&str, ComponentState)> = row
+            .problems
+            .iter()
+            .map(|problem| (problem.label.as_str(), problem.state))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("Claude Code hook", ComponentState::Removed),
+                ("Grok hook", ComponentState::Removed)
+            ]
+        );
+        assert!(row.offers_reinstall);
+
+        runtime.set_kit_state(
+            node.as_str(),
+            KitSnapshot::from_report(&report(
+                ComponentState::Installed,
+                ComponentState::Installed,
+            )),
+        );
+        assert_eq!(
+            runtime.start_hook(node.as_str(), "grok", None),
+            StartHook::Ready
+        );
+        let row = runtime.kit_view(node.as_str());
+        assert!(row.problems.is_empty() && !row.offers_reinstall);
+    }
+
     #[test]
     fn an_unknown_helper_agent_is_diagnosed_once_for_each_device() {
         let mut runtime = super::super::tests::runtime();

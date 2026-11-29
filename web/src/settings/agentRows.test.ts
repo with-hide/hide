@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { Device, Kit, KitAgent, KitPiece } from "../snapshot";
 import { agentHookWait, agentInstalled, agentLeftover, agentUnsupportedHere, systemName, checkFailedReason, docsUrl, agentMachines, agentProblems, agentStatus, installDocUrl, supportedAgents, SUPPORTED_AGENTS } from "./agentRows";
 
-const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null });
+// What the core's `reinstall_repairs` answers for a piece in this state.
+const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
 const agent = (id: string, patch: Partial<KitAgent> = {}): KitAgent => ({
   id,
   label: id,
@@ -26,7 +27,7 @@ const device = (patch: Partial<Device> & { agents?: KitAgent[]; unavailable?: Ki
     ssh_alias: "studio",
     agent_count: 0,
     test: null,
-    kit: { unavailable, busy: false, components: [], agents, offers_reinstall: false, shares_account_with: null },
+    kit: { unavailable, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null },
     ...rest,
   } as Device;
 };
