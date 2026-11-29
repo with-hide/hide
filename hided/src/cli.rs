@@ -168,30 +168,44 @@ pub enum CommandKind {
     Memory(hide_core::memory_command::MemoryCommand),
 }
 
-const LINKS_USAGE: &str = "usage: hide links pr <number | #number | !number | address> | issue <number> | branch <name> | session <id> [--all-projects]";
+const LINKS_USAGE: &str = "hide links pr <number|#number|!number|address> [--all-projects]\nhide links issue <number> [--all-projects]\nhide links branch <name> [--all-projects]\nhide links session <id> [--all-projects]";
 
-const MEMORY_USAGE: &str = "usage: hide memory show <card> | search <words> | add <text> | forget <card> | undo <card> | placed <card> <path> | building <card> <branch> <path> | unbuilt <card> <reason> | outdated <card> <reason> | skipped <card> <reason> | stale <card> <reason> | release <card> | recheck <card>";
+const MEMORY_USAGE: &str = "hide memory show|forget|undo|release|recheck <card>\nhide memory search <words>\nhide memory add <text>\nhide memory placed <card> <path>\nhide memory building <card> <branch> <path>\nhide memory unbuilt|outdated|skipped|stale <card> <reason>";
 
-const BROWSER_USAGE: &str = "usage: hide browser open <url-or-path> [--wait] [--repo <path>] [--request-id <id>] | connect [--display <id>] | help | snapshot|click|fill|type|press|hover|drag|scroll|wait|screenshot|eval|console|network <display> ... (see hide browser help)";
+/// `hide browser`'s own commands; the page commands' lines follow them
+/// ([`browser_usage`]).
+const BROWSER_USAGE: &str = "hide browser open <url-or-path> [--wait] [--repo <path>] [--request-id <id>]\nhide browser connect [--display <id>]\nhide browser help";
+
+/// Every `hide browser` command's line: its own, then each page command's.
+fn browser_usage() -> String {
+    std::iter::once(BROWSER_USAGE)
+        .chain(
+            crate::browser_page::VERBS
+                .iter()
+                .map(|verb| crate::browser_page::line(verb)),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// What an open with the `--beside` it no longer takes answers (PRD
 /// unseen-agent-views D-24, B27): an agent's open is always a tab of the
 /// active View area, and only the operator splits the areas.
-const BESIDE_REMOVED: &str = "open no longer takes --beside: run the same command again without --beside; the View opens as a tab of the active View area of your tab's Views";
+pub(crate) const BESIDE_REMOVED: &str = "open no longer takes --beside: run the same command again without --beside; the View opens as a tab of the active View area of your tab's Views";
 
 /// `hide checkout …`: the checkout the caller's pane works in. A hook's
 /// own `hide workspace …` commands are not listed.
 const CHECKOUT_USAGE: &str = "hide checkout show\nhide checkout purpose <text>\nhide checkout remove <path> [--delete-branch] [--force]";
 
-const FILE_USAGE: &str = "usage: hide file open <path> [--repo <path>] [--request-id <id>]";
+const FILE_USAGE: &str = "hide file open <path> [--repo <path>] [--request-id <id>]";
 
-const DIFF_USAGE: &str = "usage: hide diff open <path> [--repo <path>] [--request-id <id>]";
+const DIFF_USAGE: &str = "hide diff open <path> [--repo <path>] [--request-id <id>]";
 
 const OPEN_USAGE: &str = "usage: hide [open] [<path>]";
 
 const IMPORT_USAGE: &str = "usage: hide import herdr [--yes]";
 
-const VIEW_USAGE: &str = "usage: hide view list [--session <id|here>] | show <view-id> | select <view-id> [--request-id <id>] | close <view-id> [--request-id <id>] | split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>] | move <view-id> --area <area-id> --index <n> [--request-id <id>]";
+const VIEW_USAGE: &str = "hide view list [--session <id|here>]\nhide view show <view-id>\nhide view select|close <view-id> [--request-id <id>]\nhide view split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>]\nhide view move <view-id> --area <area-id> --index <n> [--request-id <id>]";
 
 /// What `hide open --help` says past its line.
 const OPEN_NOTE: &str = "A command's name wins over a folder of the same name: hide status is the command, hide ./status opens the folder status.\nOn a connected device, hide <path> works in a Hide pane there or in a plain ssh shell as the account Hide connects with, and brings Hide's window to that device's folder.";
@@ -238,6 +252,17 @@ fn wrong(reason: String, lines: &str) -> String {
     } else {
         format!("{reason}\n{}", usage(lines))
     }
+}
+
+/// Admits `args`, the words after `hide`, by the contract table
+/// (`cli_contract::admit`): a refusal is printed with the topic's `lines`,
+/// but for an option the command no longer takes, whose refusal says how to
+/// run it without and stands alone.
+fn admitted(args: &[String], lines: &str) -> Result<(), String> {
+    crate::cli_contract::admit(args).map_err(|refusal| match refusal {
+        crate::cli_contract::Refusal::Removed(refusal) => refusal.to_owned(),
+        crate::cli_contract::Refusal::Unknown(reason) => format!("{reason}\n{}", usage(lines)),
+    })
 }
 
 /// What `hide access --help` says of a bot before it points at the guide.
@@ -396,7 +421,7 @@ pub(crate) const TOPICS: &[Topic] = &[
             "Project",
             "Project Memory: what agents learned in this project",
         ),
-        usage: || format!("{MEMORY_USAGE}\n{MEMORY_NOTE}"),
+        usage: || format!("{}\n{MEMORY_NOTE}", usage(MEMORY_USAGE)),
     },
     Topic {
         word: "links",
@@ -404,17 +429,17 @@ pub(crate) const TOPICS: &[Topic] = &[
             "Project",
             "what links to a pull request, issue, branch or session",
         ),
-        usage: || format!("{LINKS_USAGE}\n{LINKS_NOTE}"),
+        usage: || format!("{}\n{LINKS_NOTE}", usage(LINKS_USAGE)),
     },
     Topic {
         word: "file",
         shown: Shown::Row("Views", "open a file beside the pane, in Hide's window"),
-        usage: || format!("{FILE_USAGE}\n{SCREEN_NOTE}"),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(FILE_USAGE)),
     },
     Topic {
         word: "diff",
         shown: Shown::Row("Views", "open a change beside the pane"),
-        usage: || format!("{DIFF_USAGE}\n{SCREEN_NOTE}"),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(DIFF_USAGE)),
     },
     Topic {
         word: "view",
@@ -422,7 +447,7 @@ pub(crate) const TOPICS: &[Topic] = &[
             "Views",
             "list, select, split, move and close the open Views",
         ),
-        usage: || format!("{VIEW_USAGE}\n{SCREEN_NOTE}"),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(VIEW_USAGE)),
     },
     Topic {
         word: "browser",
@@ -430,7 +455,7 @@ pub(crate) const TOPICS: &[Topic] = &[
             "Views",
             "open a page beside the pane, then read or drive it",
         ),
-        usage: || format!("{BROWSER_USAGE}\n{SCREEN_NOTE}"),
+        usage: || format!("{}\n{SCREEN_NOTE}", usage(&browser_usage())),
     },
     Topic {
         word: "device",
@@ -866,7 +891,14 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Delivery)
                 .map_err(|reason| wrong(reason, lines))
         }
-        Some("browser") => parse_browser(iter),
+        Some("browser") if args.get(2).map(String::as_str) == Some("help") => match args.get(3) {
+            None => Ok(CommandKind::BrowserHelp),
+            Some(_) => Err(usage(&browser_usage())),
+        },
+        Some("browser") => {
+            admitted(&args[1..], &browser_usage())?;
+            parse_browser(iter)
+        }
         // A hook's own commands; `workspace info`, `purpose` and `remove`
         // are read as `checkout` by the retired-words table.
         Some("workspace") => match iter.next().map(String::as_str) {
@@ -906,13 +938,35 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             }
             _ => Err(usage(CHECKOUT_USAGE)),
         },
-        Some("file") => parse_open(iter, true),
-        Some("diff") => parse_open(iter, false),
-        Some("view") => parse_view(iter),
-        Some("links") => parse_links(iter),
+        Some(topic @ ("file" | "diff")) => {
+            let lines = if topic == "file" {
+                FILE_USAGE
+            } else {
+                DIFF_USAGE
+            };
+            admitted(&args[1..], lines)?;
+            parse_open(iter, topic == "file").map_err(|reason| wrong(reason, lines))
+        }
+        Some("view") => {
+            admitted(&args[1..], VIEW_USAGE)?;
+            parse_view(iter).map_err(|reason| wrong(reason, VIEW_USAGE))
+        }
+        Some("links") => {
+            // `--all-projects` is read wherever it stands, before the
+            // target's words too; the table reads it after them.
+            let mut words: Vec<String> = args[1..]
+                .iter()
+                .filter(|word| *word != "--all-projects")
+                .cloned()
+                .collect();
+            if words.len() + 1 < args.len() {
+                words.push("--all-projects".to_owned());
+            }
+            admitted(&words, LINKS_USAGE)?;
+            parse_links(iter).map_err(|reason| wrong(reason, LINKS_USAGE))
+        }
         Some("session") if args.get(2).map(String::as_str) == Some("fold-ask") => {
-            crate::cli_contract::admit(&args[1..])
-                .map_err(|refusal| format!("{refusal}\n{}", usage(crate::session_cli::USAGE)))?;
+            admitted(&args[1..], crate::session_cli::USAGE)?;
             let args = args[3..]
                 .iter()
                 .filter(|arg| *arg != "--json")
@@ -922,10 +976,16 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(|(id, reason)| CommandKind::FoldAsk { id, reason })
                 .map_err(|reason| wrong(reason, crate::session_cli::USAGE))
         }
-        Some("session") => crate::session_cli::parse(iter)
-            .map(CommandKind::Session)
-            .map_err(|reason| wrong(reason, crate::session_cli::USAGE)),
-        Some("memory") => parse_memory(iter),
+        Some("session") => {
+            admitted(&args[1..], crate::session_cli::USAGE)?;
+            crate::session_cli::parse(iter)
+                .map(CommandKind::Session)
+                .map_err(|reason| wrong(reason, crate::session_cli::USAGE))
+        }
+        Some("memory") => {
+            admitted(&args[1..], MEMORY_USAGE)?;
+            parse_memory(iter).map_err(|reason| wrong(reason, MEMORY_USAGE))
+        }
         // Every command's name is matched above, so a word that names none
         // is a folder (`hide ./status` reaches a folder named like one).
         Some(path) if !path.is_empty() && !path.starts_with('-') && iter.next().is_none() => {
@@ -1075,7 +1135,6 @@ fn parse_open<'a>(
     let (mut request_id, mut repo) = (None, None);
     while let Some(option) = iter.next() {
         match option.as_str() {
-            "--beside" => return Err(BESIDE_REMOVED.to_owned()),
             "--request-id" if request_id.is_none() => {
                 request_id = Some(
                     iter.next()
@@ -1194,13 +1253,8 @@ fn folder_value(value: Option<&String>) -> Option<String> {
 }
 
 fn parse_browser<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<CommandKind, String> {
+    let refused = || usage(&browser_usage());
     let verb = iter.next().map(String::as_str);
-    if verb == Some("help") {
-        return match iter.next() {
-            None => Ok(CommandKind::BrowserHelp),
-            Some(_) => Err(BROWSER_USAGE.to_owned()),
-        };
-    }
     if let Some(verb) = verb.filter(|verb| crate::browser_page::VERBS.contains(verb)) {
         return crate::browser_page::parse(verb, iter).map(CommandKind::BrowserPage);
     }
@@ -1210,34 +1264,33 @@ fn parse_browser<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comma
             (Some("--display"), Some(id), None) if !id.is_empty() && !id.starts_with('-') => {
                 Some(id.clone())
             }
-            _ => return Err(BROWSER_USAGE.to_owned()),
+            _ => return Err(refused()),
         };
         return Ok(CommandKind::BrowserConnect { display_id });
     }
     if verb != Some("open") {
-        return Err(BROWSER_USAGE.to_owned());
+        return Err(refused());
     }
     let (mut target, mut wait, mut request_id, mut repo) = (None, false, None, None);
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--beside" => return Err(BESIDE_REMOVED.to_owned()),
             "--wait" if !wait => wait = true,
             "--repo" if repo.is_none() => {
-                repo = Some(folder_value(iter.next()).ok_or(BROWSER_USAGE)?);
+                repo = Some(folder_value(iter.next()).ok_or_else(refused)?);
             }
             "--request-id" if request_id.is_none() => {
                 request_id = Some(
                     iter.next()
                         .filter(|id| !id.is_empty() && !id.starts_with('-'))
-                        .ok_or(BROWSER_USAGE)?
+                        .ok_or_else(refused)?
                         .clone(),
                 )
             }
             _ if target.is_none() && !arg.starts_with('-') => target = Some(arg.clone()),
-            _ => return Err(BROWSER_USAGE.to_owned()),
+            _ => return Err(refused()),
         }
     }
-    let target = target.ok_or_else(|| BROWSER_USAGE.to_owned())?;
+    let target = target.ok_or_else(refused)?;
     Ok(CommandKind::BrowserOpen {
         target,
         wait,
@@ -3913,6 +3966,10 @@ fn open_browser(state: &DaemonState, health: &serde_json::Value) -> Result<(), S
 }
 
 #[cfg(test)]
+#[path = "cli_forms_tests.rs"]
+mod forms_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -4550,7 +4607,7 @@ mod tests {
             ),
             (
                 &["hide", "links", "--help"][..],
-                format!("{LINKS_USAGE}\n{LINKS_NOTE}"),
+                format!("{}\n{LINKS_NOTE}", usage(LINKS_USAGE)),
             ),
             (
                 &["hide", "status", "--help"][..],
@@ -5091,7 +5148,11 @@ mod tests {
                 "hide", "browser", "open", "a", "--pane", "p1", "--pane", "p2",
             ],
         ] {
-            assert_eq!(parse(bad), Err(BROWSER_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(&browser_usage()))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
     }
 
@@ -5189,7 +5250,11 @@ mod tests {
             &["hide", "memory", "release"],
             &["hide", "memory", "release", "m1", "m2"],
         ] {
-            assert_eq!(parse(bad), Err(MEMORY_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(MEMORY_USAGE))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
     }
 
@@ -5371,7 +5436,7 @@ mod tests {
         for refused in ["%12", "!0", "!x", "https://gitlab.com/acme/app/-/issues/3"] {
             assert_eq!(
                 parse(&["hide", "links", "pr", refused]),
-                Err(LINKS_USAGE.to_owned()),
+                Err(usage(LINKS_USAGE)),
                 "{refused}"
             );
         }
@@ -5407,7 +5472,11 @@ mod tests {
                 "--all-projects",
             ],
         ] {
-            assert_eq!(parse(bad), Err(LINKS_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(LINKS_USAGE))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
     }
 
@@ -5473,7 +5542,11 @@ mod tests {
             &["hide", "view", "list", "--session", "a", "b"],
             &["hide", "view", "list", "--all"],
         ] {
-            assert_eq!(parse(bad), Err(VIEW_USAGE.to_owned()), "{bad:?}");
+            assert!(
+                parse(bad).is_err_and(|refusal| refusal.ends_with(&usage(VIEW_USAGE))),
+                "{bad:?}: {:?}",
+                parse(bad)
+            );
         }
         let view = serde_json::json!({"openers": [
             {"name": "A", "provider": "codex", "session": "native-a", "pane_id": "w1:p1", "here": false},

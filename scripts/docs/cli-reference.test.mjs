@@ -23,7 +23,7 @@ const links = constant("hided/src/cli.rs", "LINKS_USAGE");
 const memory = constant("hided/src/cli.rs", "MEMORY_USAGE");
 const notes = JSON.parse(source("site/src/data/cli-notes.json"));
 
-test("a `|` between whole commands is one command each, with its own arguments", () => {
+test("every command of the memory and links usages is found, one per line or per alternative", () => {
   const found = [...commandsOf(memory, "memory").keys()];
   for (const name of ["show", "search", "add", "forget", "undo", "placed", "building", "unbuilt", "outdated", "skipped", "stale", "release", "recheck"]) {
     assert.ok(found.includes(`memory ${name}`), `memory ${name} not found in: ${memory}`);
@@ -36,6 +36,8 @@ test("alternatives inside one word are one command each, and a `|` inside bracke
   assert.deepEqual(expand("hide letter ack|cancel|show <id>"), ["letter ack", "letter cancel", "letter show"]);
   assert.deepEqual(expand("hide letter send <target> --intent <key> [--kind request|block] [--now | --force]"), ["letter send"]);
   assert.deepEqual(expand("hide task set (--file <plan.json> | --json <plan>) [--ask [why]]"), ["task set"]);
+  // A `|` between whole commands is one command each, with its own arguments.
+  assert.deepEqual(expand("hide memory show <card> | search <words> | add <text>"), ["memory show", "memory search", "memory add"]);
   assert.deepEqual(expand("hide <path>, hide ."), []);
 });
 
