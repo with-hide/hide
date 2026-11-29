@@ -361,9 +361,11 @@ const ROUND_TRIP_KEYS: &[&str] = &["type", "request_id", "install"];
 /// one alike, so no printer writes the envelope itself.
 ///
 /// - A page action's record (A+, `{"ok":true,"clicked":…}`, `eval`'s
-///   `{"ok":true,"value":V,"type":T}`) is the `value` whole, unless the
-///   line is already `ok` and `value` alone; a text a page command was
-///   asked to print as JSON (T) is the `value` as it is.
+///   `{"ok":true,"value":V}`, or `{"ok":true,"value":V,"type":T}` for a
+///   value with no JSON form) is the `value` whole: the page printer
+///   (`browser_page::run`) is its only source and always hands that record,
+///   whose `eval` form is the same bytes as a line in the one shape. A text
+///   a page command was asked to print as JSON (T) is the `value` as it is.
 /// - A success on the result side (R+, R2+, P+, and C+ and B+ with no
 ///   `result`): `result` is the `value`, the keys of [`ANSWER_KEYS`] move
 ///   into it, and those of [`ROUND_TRIP_KEYS`] go.
@@ -385,9 +387,7 @@ fn shaped(command: &[&str], line: Value) -> Value {
         other => return other,
     };
     match map.get("ok") {
-        Some(Value::Bool(true))
-            if page_action && !(map.len() == 2 && map.contains_key("value")) =>
-        {
+        Some(Value::Bool(true)) if page_action => {
             map.remove("ok");
             let record = Value::Object(std::mem::take(&mut map));
             map.insert("value".to_owned(), record);
@@ -614,8 +614,11 @@ mod tests {
             json!({"ok": true, "value": {"device_id": "d1",
                 "item": {"settings": {"machine": "kept", "env": {"machine": "kept"}}}}})
         );
-        let page = json!({"ok": true, "value": {"value": {"machine": "page"}}});
-        assert_eq!(line_for(&["browser", "eval"], page.clone()), page);
+        let page = json!({"ok": true, "value": {"machine": "page"}});
+        assert_eq!(
+            line_for(&["browser", "eval"], page),
+            json!({"ok": true, "value": {"value": {"machine": "page"}}})
+        );
     }
 
     #[test]
@@ -745,8 +748,6 @@ mod tests {
         let refusal = json!({"ok": false, "error": {"code": "pane_unknown", "message": "m",
                              "sent": {"bytes": 3}}});
         assert_eq!(line_for(&["pane", "send"], refusal.clone()), refusal);
-        let page = json!({"ok": true, "value": {"value": 1, "type": "number"}});
-        assert_eq!(line_for(&["browser", "eval"], page.clone()), page);
     }
 
     /// A line in the one shape that names `error` before `ok`, as a serde

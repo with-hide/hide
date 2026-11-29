@@ -191,11 +191,9 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
         (Err(code), Some(letter)) if code == crate::guest_node::away::OWNER_OFFLINE => {
             crate::guest_node::away::ask(&env.state_dir, env.pane_id.as_deref(), Some(&letter))
                 .map(|mut answer| {
-                    if let Some(next) = answer["reason"]
-                        .as_str()
-                        .and_then(crate::guest_node::away::next_action)
-                    {
-                        answer["next_action"] = next.into();
+                    if let Some(reason) = answer["reason"].as_str() {
+                        answer["next_action"] =
+                            crate::guest_node::away::letter_next_action(reason).into();
                     }
                     answer
                 })

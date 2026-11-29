@@ -387,7 +387,25 @@
   }
  },
  {
-  "row": "A+ (eval)",
+  "row": "A+ (eval, a JSON value)",
+  "source": "1.2.13 source, b9e47bb8 hided/src/browser_page/actions.rs eval of a value with a JSON form, the record {\"value\":V} (needs a desktop window)",
+  "command": [
+   "browser",
+   "eval"
+  ],
+  "printed": {
+   "ok": true,
+   "value": 3
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "value": 3
+   }
+  }
+ },
+ {
+  "row": "A+ (eval, no JSON form)",
   "source": "1.2.13 source, b9e47bb8 hided/src/browser_page/actions.rs eval (needs a desktop window)",
   "command": [
    "browser",

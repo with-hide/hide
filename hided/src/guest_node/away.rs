@@ -158,6 +158,16 @@ pub fn ask(node_dir: &Path, pane_id: Option<&str>, command: Option<&Value>) -> O
     serde_json::from_str(&line).ok()
 }
 
+/// What a caller does about the node's refusal of a letter it was asked to
+/// keep: [`next_action`], or, for a letter the node could not read (one
+/// too large among them), send it again; so every refusal of a letter
+/// prints a message beside its code.
+pub fn letter_next_action(reason: &str) -> &'static str {
+    next_action(reason).unwrap_or(
+        "This machine could not read the letter, or it was too large to keep; send it again, shorter if it was long",
+    )
+}
+
 /// What a caller does about a reason this service gave.
 pub fn next_action(reason: &str) -> Option<&'static str> {
     match reason {
