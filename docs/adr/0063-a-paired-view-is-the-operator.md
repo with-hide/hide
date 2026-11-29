@@ -32,6 +32,7 @@ A page includes a page the view placed because that page is drawn in the tile an
 The page says `window_focus` as a window of this machine does, from the same rule (`keyboardScreen` in `web/src/windowFocus.ts`: shown, holding the keyboard, and the screen it draws; `pageLooked` in `web/src/viewFocus.ts` is the one rule a page reads for that), and the class table admits it from a `remote` connection (`Window` class, `hided/src/server/event_class.rs`).
 hided keeps it on the view's seat (`remote_screen::Seat::hold_keyboard`), never in the sum of this machine's windows (`demand::FocusDemand`), and tells the core the views seated now with what each that holds the keyboard draws (`remote_views` `keyboards`), under the seats' lock, so the changes arrive in order.
 The keyboard ends with its seat: a newer view of the same guest starts with none, the view it replaced can no longer move it, and the seat's end, whether its tile was hidden, its socket closed or its window went, takes it along in the same message.
+So a window that closes tells its tiles nothing: Electron destroys it before it says `closed`, and the page manager lets go of it and of its screens before any page closes (`BrowserViews.attach`), so nothing that runs while they close reads that window.
 The core refuses a keyboard named for a machine that shows no view.
 
 **Agent sleep.**

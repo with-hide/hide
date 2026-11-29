@@ -1270,6 +1270,12 @@ pub enum TaskAgentOutcome {
     /// The agent started, with the profile its pane's record keeps (`None`
     /// for the built-in default).
     Started(Option<crate::launch::LaunchProfile>),
+    /// The agent started, but its first prompt was not typed in time: it did
+    /// not take input within the wait, a question such as its folder trust
+    /// question still on its screen, and nothing was typed. The prompt waits
+    /// in the pane's line, which types it once the engine says the agent
+    /// takes input (`Runtime::send_queued_lines`).
+    Waiting(Option<crate::launch::LaunchProfile>),
     /// The engine refused, or the agent is not installed; nothing started.
     Failed(AgentFailure),
     /// The engine did not answer; the agent may be running. The pane says which.
@@ -1574,6 +1580,7 @@ pub fn spawn_task_agent_start(context: WorktreeTarget, id: u64) -> Result<(), St
 /// How one `agent.start` ended.
 enum Launch {
     Started(Option<crate::launch::LaunchProfile>),
+    Waiting(Option<crate::launch::LaunchProfile>),
     Failed(AgentFailure),
     Unknown(AgentFailure),
 }
@@ -1582,6 +1589,7 @@ impl From<Launch> for TaskAgentOutcome {
     fn from(launch: Launch) -> Self {
         match launch {
             Launch::Started(profile) => TaskAgentOutcome::Started(profile),
+            Launch::Waiting(profile) => TaskAgentOutcome::Waiting(profile),
             Launch::Failed(failure) => TaskAgentOutcome::Failed(failure),
             Launch::Unknown(failure) => TaskAgentOutcome::Unknown(failure),
         }
@@ -1717,6 +1725,7 @@ fn launch_agent(
             type_first_prompt(engine, id, pane_id, kind, &name, prompt)
         }) {
             Launch::Started(_) => Launch::Started(profile),
+            Launch::Waiting(_) => Launch::Waiting(profile),
             other => other,
         },
         Err(StartError::Engine(EngineError::Answer(message))) => {
@@ -1770,10 +1779,14 @@ fn launch_agent(
 /// Types a started agent's first prompt once its screen takes input, the
 /// typed rung's one typing (`ladder::deliver`). A task start has no retype
 /// and no notice: the operator is looking at the tab they opened. An agent
-/// that never takes input, a typing the engine refused, and one whose answer was
-/// lost and may have landed are told alike on the task's surface, which asks
-/// the operator to look before typing it, with nothing started again, since
-/// the agent runs (`agent_start.prompt_not_typed`).
+/// still running that took no input in time (a question on its screen, such
+/// as its folder trust question, or a screen not drawn yet), or whose screen
+/// refused the typing before anything was typed, leaves the prompt to wait
+/// in the pane's line (`Launch::Waiting`), which types it at the agent's
+/// rest. An agent that ended, an engine that could not be read, and a typing
+/// whose answer was lost and may have landed are told on the task's surface,
+/// which asks the operator to look before typing it, with nothing started
+/// again, since the agent runs (`agent_start.prompt_not_typed`).
 fn type_first_prompt(
     engine: &dyn Engine,
     id: u64,
@@ -1782,7 +1795,7 @@ fn type_first_prompt(
     name: &str,
     prompt: &str,
 ) -> Launch {
-    use crate::delivery::ladder::{self, Delivered, InputTarget};
+    use crate::delivery::ladder::{self, Delivered, InputTarget, NotReady};
     let failed = |detail: String| {
         crate::diagnostic!(json!({
             "component": "task_operation", "kind": "agent.prompt_not_typed", "id": id,
@@ -1795,8 +1808,17 @@ fn type_first_prompt(
             ),
         ))
     };
-    if let Err(not) = ladder::ready(engine, pane_id, name, crate::coordination::BRIEF_READY_WAIT) {
-        return failed(not.detail());
+    let waiting = |detail: &str| {
+        crate::diagnostic!(json!({
+            "component": "task_operation", "kind": "agent.prompt_waiting", "id": id,
+            "pane_id": pane_id, "agent_kind": kind, "detail": detail,
+        }));
+        Launch::Waiting(None)
+    };
+    match ladder::ready(engine, pane_id, name, crate::coordination::BRIEF_READY_WAIT) {
+        Ok(()) => {}
+        Err(not @ (NotReady::Asking(_) | NotReady::Late(_))) => return waiting(&not.detail()),
+        Err(not) => return failed(not.detail()),
     }
     let target = InputTarget {
         kind: kind.to_owned(),
@@ -1805,7 +1827,8 @@ fn type_first_prompt(
     };
     match ladder::deliver(engine, &target, prompt) {
         Delivered::Sent(_) => Launch::Started(None),
-        Delivered::NotYet(cause) | Delivered::Lost(cause) => failed(cause.to_owned()),
+        Delivered::NotYet(cause) => waiting(cause),
+        Delivered::Lost(cause) => failed(cause.to_owned()),
     }
 }
 
@@ -4652,8 +4675,8 @@ mod tests {
     /// The installed CLI help fixes these expectations independently of the
     /// adapter. A first prompt rides the start, after `--` so one that starts
     /// with `-` is never read as an option, only for an agent that declares
-    /// the launch prompt; OpenCode's and Pi's is typed once the agent takes
-    /// input, with the same start otherwise.
+    /// the launch prompt; OpenCode's, Pi's and agy's is typed once the agent
+    /// takes input, with the same start otherwise.
     #[test]
     fn a_first_prompt_rides_the_start_only_where_the_agent_declares_it() {
         // OpenCode takes no model, so its start names none; Pi asks no
@@ -4679,6 +4702,14 @@ mod tests {
             ),
             ("opencode", &[][..], None, &["--auto"]),
             ("pi", &[][..], Some("fixture-model"), &[]),
+            // agy runs `-i` behind its folder trust question, so its first
+            // prompt is typed after that question like any other.
+            (
+                "agy",
+                &[][..],
+                Some("fixture-model"),
+                &["--dangerously-skip-permissions"],
+            ),
             (
                 "omp",
                 &["--", "-fix the tests"][..],
@@ -5224,29 +5255,90 @@ mod tests {
         assert_eq!(requests[3]["params"]["text"], prompt);
     }
 
-    /// A first prompt the engine refused, one whose typing lost its answer and may
-    /// have landed, and one whose agent could not be read are the start's
-    /// failure on the task's surface alike, settled rather than offered
-    /// again: the agent runs, and a Retry would start a second one.
+    /// mission-115 plain-folder: agy started with a first prompt in a folder
+    /// it does not trust asks its trust question first. Nothing is typed
+    /// while its screen asks, whoever answers it, and the prompt is typed
+    /// once, after the answer, when its screen takes input; the start
+    /// carries no `-i`, which agy 1.5.19 would run behind the question.
     #[test]
-    fn a_first_prompt_not_confirmed_typed_settles_the_start_as_unconfirmed() {
+    fn agys_first_prompt_waits_through_its_trust_question_and_is_typed_once() {
+        let asking = || {
+            let mut agent = agent("blocked");
+            agent["agent"] = json!("agy");
+            agent["name"] = json!(crate::fork::task_agent_name("agy", "w1:p1"));
+            agent["launch_pending"] = json!(true);
+            reply(crate::engine::fake::delivery_agent(&agent))
+        };
+        let mut replies = vec![shell_ready(), started(), asking(), asking()];
+        replies.extend(typed_replies("agy"));
+        let server = server(replies);
+        let outcome = launch_with_prompt(
+            &*server,
+            Some(&Starts(StartForm::Program)),
+            7,
+            PendingAgentStart {
+                kind: "agy".into(),
+                prompt: Some("Ask me which file to create".into()),
+                ..codex_start("")
+            },
+        );
+        assert!(
+            matches!(outcome, TaskAgentOutcome::Started(_)),
+            "{outcome:?}"
+        );
+        let requests = requests_of(&server);
+        assert_eq!(
+            methods_of(&requests),
+            [
+                "pane_processes",
+                "start_agent",
+                "delivery_agent",
+                "delivery_agent",
+                "delivery_agent",
+                "prompt_agent"
+            ]
+        );
+        assert_eq!(requests[1]["params"]["args"], json!([]));
+        assert_eq!(requests[5]["params"]["text"], "Ask me which file to create");
+    }
+
+    /// A first prompt whose typing lost its answer and may have landed, and
+    /// one whose agent could not be read, are the start's failure on the
+    /// task's surface alike, settled rather than offered again: the agent
+    /// runs, and a Retry would start a second one. One the engine refused
+    /// before typing anything waits in the pane's line instead, as one whose
+    /// agent took no input in time does (`TaskAgentOutcome::Waiting`).
+    #[test]
+    fn a_first_prompt_not_confirmed_typed_settles_the_start_and_one_never_typed_waits() {
         let ready = || typed_replies("codex").into_iter().next().unwrap();
-        for (case, tail) in [
+        for (case, tail, waits) in [
             (
                 "refused",
-                vec![ready(), refused("invalid_params", "bad text")],
+                vec![ready(), refused("agent_not_ready", "not ready")],
+                true,
             ),
-            ("lost", vec![ready(), unanswered("the answer was lost")]),
-            ("unread", vec![refused("internal", "agent read failed")]),
+            (
+                "lost",
+                vec![ready(), unanswered("the answer was lost")],
+                false,
+            ),
+            (
+                "unread",
+                vec![refused("internal", "agent read failed")],
+                false,
+            ),
         ] {
             let mut replies = vec![shell_ready(), started()];
             replies.extend(tail);
             let server = server(replies);
             let outcome = launch_with_prompt(&*server, None, 7, codex_start("go"));
-            let TaskAgentOutcome::Unknown(failure) = outcome else {
-                panic!("{case}: expected an unconfirmed start, got {outcome:?}");
-            };
-            assert_eq!(failure.reason, "agent_start.prompt_not_typed", "{case}");
+            match outcome {
+                TaskAgentOutcome::Waiting(_) if waits => {}
+                TaskAgentOutcome::Unknown(failure) if !waits => {
+                    assert_eq!(failure.reason, "agent_start.prompt_not_typed", "{case}");
+                }
+                outcome => panic!("{case}: got {outcome:?}"),
+            }
             let agent_prompts = requests_of(&server)
                 .iter()
                 .filter(|request| request["method"] == "prompt_agent")
