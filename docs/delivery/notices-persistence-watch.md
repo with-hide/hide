@@ -99,6 +99,8 @@ The current observer can assign a new observer; an attested new observer can acc
 Approval is nonblank text of at most 256 bytes without control characters, and does not replace the command's native caller binding.
 For that acceptance, the requested observer must be the actual caller; `--actor` cannot select a different caller, and a missing or stale generation refuses the handover.
 Activity is the later of the engine's status-transition time and the confirmed native session file's modification time.
+The episode's activity only moves forward, and both of its warnings count quiet from it, never from one reading's own: a reading behind it (a session read that failed, an older session file, a device's clock behind this machine's) moves no clock back.
+A mission worker whose node waits on someone else (its pull request's CI, a review or the merge) is read active on every tick it waits, so its quiet counts from the wait's last tick, and a wait that lapses for a tick and comes back tells its parent nothing (with-hide/hide#3144).
 A status transition is a status other than the last settled one the watch read, or another state sequence on the same engine connection (`watch::StateRead`), since a sequence compares only within one engine ([status-model.md](../status-model.md#across-an-engine-restart)).
 A device's link that comes back is no activity: its engine restores the target's pane at sequence 0, then `unknown`, which are no state, then at a sequence of its own, so a target that rested through any number of reconnects keeps its quiet episode, its warnings' hours and the human notice they owe.
 A target found in another state once the link is back is one transition, as one found on the same link is, and its parent hears of the quiet after it once.
@@ -129,6 +131,7 @@ A target held at a blocked prompt is not the watch's: its parent is told at once
 A child that works, such as Codex while its async question stays open, keeps the 20 minutes.
 A question the target already sent this observer as a `request` or `block` letter still awaiting its answer keeps the 20 minutes too, since that letter rang the observer's doorbell.
 The early warning is the episode's first warning, and only its first line differs: `Stopped with a question (watch <id>).` instead of `No activity for N minutes`.
+Which sentence a warning says is read from the warning itself, by the same rule that made it due (`watch::first_warning_due`): the question's only when the full window had not yet passed when it was made, whenever the line is read; a question the watch first sees only after the full window, a tick that ran late, is told as `No activity for N minutes`.
 The second warning, the unanswered-parent human notice and the escalation to the operator follow from its time exactly as from a 20-minute warning, and new activity of the target starts a new episode, so one question gives at most one early warning.
 The runtime reads the row it already holds when it hands each watch to the tick, under the lock that builds the tick's work; nothing is added to the tick's reads, threads or timers.
 

@@ -86,7 +86,6 @@ mod tests {
             session_modified_at_unix_ms: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
         };
         watch::tick(ledger, &[reading], activity + INACTIVITY_MS).unwrap();
@@ -148,7 +147,6 @@ mod tests {
             session_modified_at_unix_ms: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
         };
         watch::tick(&mut ledger, &[reading(10)], due).unwrap();

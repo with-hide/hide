@@ -560,8 +560,6 @@ pub(crate) struct WatchWork {
     /// The folder the target runs in on its machine, or the one its sleeping
     /// or archived session would open again.
     pub folder: Option<String>,
-    /// The observer's own inactivity window, when it set one.
-    pub inactivity_ms: Option<u64>,
     /// The target's own row says it stopped on a question.
     pub asking: bool,
     /// The target is a mission worker waiting on its pull request's CI,
@@ -599,7 +597,6 @@ fn read_session_activity(work: WatchWork) -> watch::Reading {
         session_modified_at_unix_ms: None,
         failure: None,
         gone: work.gone,
-        inactivity_ms: work.inactivity_ms,
         asking: work.asking,
     };
     if work.gone {
@@ -2107,7 +2104,6 @@ mod tests {
                         link: Some(channel.clone()),
                     },
                     folder: None,
-                    inactivity_ms: None,
                     asking: false,
                     waits: false,
                 })
@@ -2833,7 +2829,6 @@ mod tests {
             session_modified_at_unix_ms: None,
             failure: Some("projection_unavailable".into()),
             gone: false,
-            inactivity_ms: None,
             asking: false,
         }
     }

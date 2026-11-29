@@ -3102,7 +3102,6 @@ impl Runtime {
                     status_changed_at_unix_ms: watch.status_changed_at_unix_ms,
                     source,
                     folder,
-                    inactivity_ms: None,
                     asking,
                     waits,
                 }

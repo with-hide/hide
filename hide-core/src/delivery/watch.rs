@@ -130,16 +130,17 @@ impl Watch {
 }
 
 /// What a watch's observer reads of its quiet target in its status cell
-/// (`runtime::status_cells`), as of the warning made at `warned`.
+/// (`runtime::status_cells`), as of the warning made at `warned`. Which
+/// sentence it is comes from the stored warning alone
+/// ([`warned_on_question`]); `warned` gives only its minutes.
 pub(crate) fn warning_line(watch: &Watch, warned: u64) -> String {
-    let quiet = warned.saturating_sub(watch.last_activity_at_unix_ms);
     // The first line is what a bell names after the target's name.
-    let summary = if watch.warning_count == 1 && quiet < 2 * QUESTION_WINDOW_MS {
+    let summary = if watch.warning_count == 1 && warned_on_question(watch) {
         format!("Stopped with a question (watch {}).", watch.id)
     } else {
         format!(
             "No activity for {} minutes (watch {}).",
-            quiet / 60_000,
+            warned.saturating_sub(watch.last_activity_at_unix_ms) / 60_000,
             watch.id
         )
     };
@@ -156,6 +157,30 @@ pub fn inactivity_window(watch: &Watch) -> u64 {
     } else {
         INACTIVITY_MS
     }
+}
+
+/// Whether the first warning of `watch`'s quiet episode is due at `at`:
+/// counted from the episode's own activity, the watch's one clock, one tick
+/// for a target stopped on a question asked only in its own pane
+/// ([`asks_early`]) and the full window for any other. The one rule that
+/// makes the warning ([`tick`]) and names it ([`warned_on_question`]).
+fn first_warning_due(watch: &Watch, asking: bool, at: u64) -> bool {
+    let window = if asking {
+        QUESTION_WINDOW_MS
+    } else {
+        inactivity_window(watch)
+    };
+    at.saturating_sub(watch.last_activity_at_unix_ms) >= window
+}
+
+/// Whether the episode's first warning was the question's: one the full
+/// window had not yet made due when it was made. A question first noticed
+/// only after the full window (a tick that ran late) is told as the quiet it
+/// also is.
+fn warned_on_question(watch: &Watch) -> bool {
+    watch
+        .first_warning_at_unix_ms
+        .is_some_and(|first| !first_warning_due(watch, false, first))
 }
 
 pub fn start(
@@ -271,8 +296,6 @@ pub struct Reading {
     pub session_modified_at_unix_ms: Option<u64>,
     pub failure: Option<String>,
     pub gone: bool,
-    /// A caller-selected window that replaces [`inactivity_window`].
-    pub inactivity_ms: Option<u64>,
     /// The target's own row says it stopped on a question, neither working
     /// nor held by an engine-blocked prompt.
     pub asking: bool,
@@ -410,24 +433,12 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             continue;
         };
         let watch = &ledger.watches[index];
-        let activity = if reading.status_available {
-            reading
-                .session_modified_at_unix_ms
-                .unwrap_or(0)
-                .max(watch.status_changed_at_unix_ms)
-                .min(now)
-        } else {
-            watch.last_activity_at_unix_ms
-        };
-        let early = watch.warning_count == 0 && asks_early(ledger, watch, reading);
+        // Quiet is counted from the episode's activity the loop above kept,
+        // never from this reading's own: a reading older than the last one
+        // (a wait that lapsed, a session read that failed, an older session
+        // file, a device's clock behind) moves no clock back.
         let due = match (watch.warning_count, watch.first_warning_at_unix_ms) {
-            (0, _) if early => now.saturating_sub(activity) >= QUESTION_WINDOW_MS,
-            (0, _) => {
-                now.saturating_sub(activity)
-                    >= reading
-                        .inactivity_ms
-                        .unwrap_or_else(|| inactivity_window(watch))
-            }
+            (0, _) => first_warning_due(watch, asks_early(ledger, watch, reading), now),
             (1, Some(first)) => now.saturating_sub(first) >= SECOND_WARNING_MS,
             _ => false,
         };
@@ -492,6 +503,7 @@ fn resized(size: usize, removed: usize, added: usize) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delivery::TICK_MS;
     fn actor(id: &str) -> Actor {
         Actor {
             pane_id: id.into(),
@@ -512,7 +524,6 @@ mod tests {
             session_modified_at_unix_ms: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
         }
     }
@@ -864,6 +875,141 @@ mod tests {
         );
     }
 
+    /// with-hide/hide#3144: a reading whose activity goes back behind the
+    /// episode's moves no clock. Each source of one: a mission worker's wait
+    /// that lapses (`worker::read_activity` reads it as active, `now`, on
+    /// every tick it waits), a session read that fails (the engine's older
+    /// status time alone), a session file replaced by an older one, a
+    /// device's clock behind this machine's. None is a question or a quiet:
+    /// the episode counts from its own activity, so a backward reading that
+    /// comes and goes tells the parent nothing however often, and one that
+    /// stays is told once, as quiet, when the full window has passed since
+    /// the episode's last activity.
+    #[test]
+    fn a_reading_whose_activity_goes_backwards_is_neither_a_question_nor_quiet() {
+        // Each source as the session time it reads, and its failure.
+        let backwards = [
+            ("wait lapsed", Some(10), None),
+            ("session read failed", None, Some("helper_busy")),
+            ("older session file", Some(5), None),
+            ("device clock behind", Some(30 * 60_000), None),
+        ];
+        for (source, modified, failure) in backwards {
+            let back = |reading: Reading| Reading {
+                session_modified_at_unix_ms: modified,
+                failure: failure.map(str::to_owned),
+                ..reading
+            };
+            let mut ledger = Ledger::default();
+            let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+            // The child stopped at 10; each tick reads it active then.
+            let active = |now: u64| Reading {
+                session_modified_at_unix_ms: Some(now),
+                ..reading(&watch.id, 10)
+            };
+            let mut now = 60 * 60_000;
+            for _ in 0..6 {
+                for _ in 0..12 {
+                    now += TICK_MS;
+                    tick(&mut ledger, &[active(now)], now).unwrap();
+                }
+                now += TICK_MS;
+                tick(&mut ledger, &[back(reading(&watch.id, 10))], now).unwrap();
+                assert!(
+                    summaries(&ledger).is_empty(),
+                    "{source} at {now} is told: {:?}",
+                    summaries(&ledger)
+                );
+            }
+            let last = now - TICK_MS;
+            assert_eq!(ledger.watches[0].last_activity_at_unix_ms, last, "{source}");
+            let stays = back(reading(&watch.id, 10));
+            tick(
+                &mut ledger,
+                std::slice::from_ref(&stays),
+                last + INACTIVITY_MS - 1,
+            )
+            .unwrap();
+            assert!(summaries(&ledger).is_empty(), "{source}");
+            tick(
+                &mut ledger,
+                std::slice::from_ref(&stays),
+                last + INACTIVITY_MS,
+            )
+            .unwrap();
+            assert_eq!(
+                summaries(&ledger),
+                [format!("No activity for 20 minutes (watch {}).", watch.id)],
+                "{source}"
+            );
+        }
+    }
+
+    /// Which sentence a warning is comes from the stored warning, never from
+    /// the time a caller reads it as of: the status cell, the human notice
+    /// and the delivery worker read the line at different times
+    /// (`status_cells::watch_cells`, `worker`), and all say the same
+    /// sentence; only the minutes follow the time asked.
+    #[test]
+    fn a_warnings_sentence_does_not_depend_on_when_it_is_read() {
+        let mut ledger = Ledger::default();
+        let asked = start(&mut ledger, &actor("parent"), &actor("asker"), 10).unwrap();
+        let quiet = start(&mut ledger, &actor("parent"), &actor("quiet"), 10).unwrap();
+        let asking = Reading {
+            asking: true,
+            ..reading(&asked.id, 10)
+        };
+        tick(&mut ledger, &[asking], 10 + QUESTION_WINDOW_MS).unwrap();
+        tick(&mut ledger, &[reading(&quiet.id, 10)], 10 + INACTIVITY_MS).unwrap();
+        let first =
+            |watch: &Watch, at: u64| warning_line(watch, at).lines().next().unwrap().to_owned();
+        let (asked, quiet) = (&ledger.watches[0], &ledger.watches[1]);
+        for later in [
+            0,
+            1,
+            2 * QUESTION_WINDOW_MS,
+            INACTIVITY_MS,
+            3 * INACTIVITY_MS,
+        ] {
+            let at = asked.first_warning_at_unix_ms.unwrap() + later;
+            assert_eq!(
+                first(asked, at),
+                format!("Stopped with a question (watch {}).", asked.id),
+                "read {later} ms after"
+            );
+            let at = quiet.first_warning_at_unix_ms.unwrap() + later;
+            assert_eq!(
+                first(quiet, at),
+                format!(
+                    "No activity for {} minutes (watch {}).",
+                    (INACTIVITY_MS + later) / 60_000,
+                    quiet.id
+                ),
+                "read {later} ms after"
+            );
+        }
+    }
+
+    /// A target asking a question that the watch first sees only after the
+    /// full window (a tick that ran late, a core that was not running) is
+    /// told as the quiet it also is, with its minutes: the question sentence
+    /// is for the early warning, the one the full window had not yet made
+    /// due, and a late one says more by saying for how long nothing moved.
+    #[test]
+    fn a_question_first_noticed_after_the_full_window_reads_as_quiet() {
+        let mut ledger = Ledger::default();
+        let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+        let asking = Reading {
+            asking: true,
+            ..reading(&watch.id, 10)
+        };
+        tick(&mut ledger, &[asking], 10 + INACTIVITY_MS + 5 * 60_000).unwrap();
+        assert_eq!(
+            summaries(&ledger),
+            [format!("No activity for 25 minutes (watch {}).", watch.id)]
+        );
+    }
+
     /// A question sent by letter already rang the parent's doorbell.
     #[test]
     fn a_question_sent_by_letter_waits_its_full_window() {
@@ -1025,7 +1171,6 @@ mod tests {
             session_modified_at_unix_ms: None,
             failure: None,
             gone: false,
-            inactivity_ms: None,
             asking: false,
         };
         reading.gone = true;
