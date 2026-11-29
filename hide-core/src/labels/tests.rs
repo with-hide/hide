@@ -5299,7 +5299,13 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
     observe(&mut worker, &by_id(2));
     settle(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(waits(&worker, &by_id(2)), (None, None));
+    // No wait is known; what the read found is that no turn of the session
+    // was recorded under this state, a fact of the row's own.
+    assert_eq!(waits(&worker, &by_id(2)), (None, Some(false)));
+    assert_eq!(
+        shown_facts(&worker, &by_id(2)).and_then(|facts| facts.turn_ended),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
 
     codex_plan_session(&harness, "idle", 3);
     observe(&mut worker, &by_id(3));

@@ -1790,7 +1790,15 @@ impl LabelWorker {
                 self.dirty |= changed || released;
                 return changed || released;
             }
-            Err(ReadFailure::Refused(reason)) if reason == SESSION_FILE_MISSING => {
+            // Only a session whose file no read ever found recorded no turn: a
+            // file read once and gone since says nothing of the turns it held,
+            // and is refused as any read is.
+            Err(ReadFailure::Refused(reason))
+                if reason == SESSION_FILE_MISSING
+                    && self.records.get(pane_id).is_none_or(|record| {
+                        record.read_reference.as_deref() != Some(reference)
+                    }) =>
+            {
                 return self.read_no_record(pane_id, reference, asked_seq, now);
             }
             Err(ReadFailure::Refused(reason)) => return self.refuse_read(pane_id, &reason, now),
@@ -2273,7 +2281,8 @@ impl LabelWorker {
         });
     }
 
-    /// A read that found no session file for `reference`: the read is refused
+    /// A read that found no session file for `reference`, which no read has
+    /// found before: the read is refused
     /// as any other is, and what it found is a fact of its own, laid for the
     /// state it was asked under: the session recorded no turn, so a turn the
     /// agent was given and the engine reads at rest never ran. The turn end
