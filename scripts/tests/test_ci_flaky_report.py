@@ -103,6 +103,12 @@ class Matching(unittest.TestCase):
         self.assertTrue(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst_more", "error": ""}))
         self.assertFalse(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst", "error": ""}))
 
+    def test_a_hand_written_rust_issue_tracks_only_the_test_it_names_whole(self):
+        issue = {"body": "`hide-platform::ipc a_burst_more` fails one run in five on Windows."}
+        self.assertTrue(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst_more", "error": ""}))
+        self.assertFalse(r.tracks(issue, {"file": None, "name": "hide-platform::ipc a_burst", "error": ""}))
+        self.assertFalse(r.tracks(issue, {"file": None, "name": "platform::ipc a_burst_more", "error": ""}))
+
     def test_the_issue_filed_for_a_flaky_nextest_case_is_found_under_the_name_the_repeat_lane_lists(self):
         # The repeat lane names a test it lists by `nextest_name` and finds its
         # issue with `tracking` (`scripts/ci-repeat.py`, leave_out_known_flaky),
