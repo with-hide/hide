@@ -5739,7 +5739,10 @@ mod tests {
                 .unwrap()["options"]
                 .as_array()
                 .unwrap();
-            let file = options.iter().find(|option| option["name"] == "--file").unwrap();
+            let file = options
+                .iter()
+                .find(|option| option["name"] == "--file")
+                .unwrap();
             assert_eq!(file["conflicts"], json!(["--inline"]), "{command}");
             let retired = options
                 .iter()

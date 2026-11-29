@@ -449,7 +449,10 @@ mod tests {
         // `browser open --wait` builds for a page that failed
         // (`hided/src/cli.rs:2068` at b9e47bb8), not a captured one.
         assert_eq!(
-            opened_view(&printed_by_1_2_13("browser-open-wait-failed.from-source.txt")).as_deref(),
+            opened_view(&printed_by_1_2_13(
+                "browser-open-wait-failed.from-source.txt"
+            ))
+            .as_deref(),
             Some("d5")
         );
     }

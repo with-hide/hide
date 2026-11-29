@@ -8763,7 +8763,6 @@
                 },
                 {
                     "conflicts": [
-                        "--json",
                         "--inline"
                     ],
                     "name": "--file",
@@ -10423,7 +10422,6 @@
             "options": [
                 {
                     "conflicts": [
-                        "--json",
                         "--inline"
                     ],
                     "name": "--file",
@@ -10504,7 +10502,6 @@
             "options": [
                 {
                     "conflicts": [
-                        "--json",
                         "--inline"
                     ],
                     "name": "--file",
@@ -12342,7 +12339,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:b8cf257491db96898580c8dc597888d571ce746b4d6699235151397b0271f2ab",
+    "digest": "sha256:881c4e0376291ef44880f4a5f11ac7327f715cdcbd50ee6c03784fd8bc6e6402",
     "envelopes": {
         "access": {
             "answer": "value",

@@ -101,9 +101,8 @@ fn connected_remote_panes_receive_once_and_disconnect_keeps_the_same_letter_pend
             quote(&missing),
             quote(&remote_hooks),
         ))?;
-        let started: Value = serde_json::from_str(started.stdout.trim()).with_context(|| {
-            format!("the session start: {} {}", started.stdout, started.stderr)
-        })?;
+        let started: Value = serde_json::from_str(started.stdout.trim())
+            .with_context(|| format!("the session start: {} {}", started.stdout, started.stderr))?;
         let guidance = started["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap_or_default();

@@ -694,15 +694,33 @@ mod tests {
                 .map(|word| word.as_str().unwrap())
                 .collect();
             let printed = line_for(&command, row["printed"].clone());
-            assert_eq!(printed, row["format_2"], "{} ({})", row["row"], row["source"]);
+            assert_eq!(
+                printed, row["format_2"],
+                "{} ({})",
+                row["row"], row["source"]
+            );
             let keys: Vec<&String> = printed.as_object().unwrap().keys().collect();
-            let side = if printed["ok"] == true { "value" } else { "error" };
+            let side = if printed["ok"] == true {
+                "value"
+            } else {
+                "error"
+            };
             assert_eq!(keys, ["ok", side], "{}", row["row"]);
-            seen.insert(row["row"].as_str().unwrap().split(' ').next().unwrap().to_owned());
+            seen.insert(
+                row["row"]
+                    .as_str()
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap()
+                    .to_owned(),
+            );
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            ["A+", "B+", "C+", "P+", "P-", "R+", "R-", "R2+", "R2-", "T", "U-", "V-"],
+            [
+                "A+", "B+", "C+", "P+", "P-", "R+", "R-", "R2+", "R2-", "T", "U-", "V-"
+            ],
         );
     }
 
