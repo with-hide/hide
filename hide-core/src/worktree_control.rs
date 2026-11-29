@@ -4682,7 +4682,7 @@ mod tests {
             // agy runs `-i` behind its folder trust question, so its first
             // prompt is typed after that question like any other.
             (
-                "antigravity",
+                "agy",
                 &[][..],
                 Some("fixture-model"),
                 &["--dangerously-skip-permissions"],
@@ -5241,20 +5241,20 @@ mod tests {
     fn agys_first_prompt_waits_through_its_trust_question_and_is_typed_once() {
         let asking = || {
             let mut agent = agent("blocked");
-            agent["agent"] = json!("antigravity");
-            agent["name"] = json!(crate::fork::task_agent_name("antigravity", "w1:p1"));
+            agent["agent"] = json!("agy");
+            agent["name"] = json!(crate::fork::task_agent_name("agy", "w1:p1"));
             agent["launch_pending"] = json!(true);
             reply(crate::engine::fake::delivery_agent(&agent))
         };
         let mut replies = vec![shell_ready(), started(), asking(), asking()];
-        replies.extend(typed_replies("antigravity"));
+        replies.extend(typed_replies("agy"));
         let server = server(replies);
         let outcome = launch_with_prompt(
             &*server,
             Some(&Starts(StartForm::Program)),
             7,
             PendingAgentStart {
-                kind: "antigravity".into(),
+                kind: "agy".into(),
                 prompt: Some("Ask me which file to create".into()),
                 ..codex_start("")
             },
