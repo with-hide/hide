@@ -68,6 +68,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0060. The iOS app host](adr/0060-ios-app-host.md) | `mobile/ios/`, `mobile/scripts/`, `web/src/mobile/appHost.ts` |
 | [0061. The Android app host](adr/0061-android-app-host.md) | `mobile/android/`, `mobile/scripts/` |
 | [0062. Product usage statistics](adr/0062-product-usage-statistics.md) | `hide-core/src/product_analytics.rs`, `hided/src/product_analytics.rs`, `site/public/privacy.html` |
+| [0063. One turn per agent](adr/0063-one-turn-per-agent.md) | `hide-core/src/agent_state/turn_start.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs` |
 
 ## Product usage statistics
 
