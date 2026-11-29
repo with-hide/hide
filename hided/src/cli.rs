@@ -3913,6 +3913,10 @@ fn open_browser(state: &DaemonState, health: &serde_json::Value) -> Result<(), S
 }
 
 #[cfg(test)]
+#[path = "cli_forms_tests.rs"]
+mod forms_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
