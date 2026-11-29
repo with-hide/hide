@@ -5871,11 +5871,19 @@ mod tests {
         for command in document["commands"].as_array().unwrap() {
             for code in command["refusals"].as_array().into_iter().flatten() {
                 let code = code.as_str().unwrap();
-                assert!(!old(crate::cli_answer::CODES, code), "{}: {code}", command["command"]);
+                assert!(
+                    !old(crate::cli_answer::CODES, code),
+                    "{}: {code}",
+                    command["command"]
+                );
             }
             for answer in command["answers"].as_array().into_iter().flatten() {
                 let answer = answer.as_str().unwrap();
-                assert!(!old(crate::cli_answer::ANSWERS, answer), "{}: {answer}", command["command"]);
+                assert!(
+                    !old(crate::cli_answer::ANSWERS, answer),
+                    "{}: {answer}",
+                    command["command"]
+                );
             }
         }
         for code in document["bot"]["refusals"].as_object().unwrap().keys() {
@@ -5890,8 +5898,14 @@ mod tests {
         for (field, _) in crate::cli_answer::FIELDS {
             assert!(!schemas.contains(&format!("\"{field}\"")), "{field}");
         }
-        assert_eq!(document["answers"]["agent"]["properties"]["device_id"]["type"], "string");
-        assert_eq!(document["renamed"]["codes"]["machine_unknown"], "device_unknown");
+        assert_eq!(
+            document["answers"]["agent"]["properties"]["device_id"]["type"],
+            "string"
+        );
+        assert_eq!(
+            document["renamed"]["codes"]["machine_unknown"],
+            "device_unknown"
+        );
         assert_eq!(document["renamed"]["variables"]["HIDE_ACCESS"], "HIDE_BOT");
         // The topic's first word keeps its commands and envelope for good.
         for verb in ["join", "request", "status", "leave", "list"] {
@@ -5903,7 +5917,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("access {verb}"));
             assert_eq!(entry["retired_for"], format!("bot {verb}"));
         }
-        assert_eq!(document["envelopes"]["access"], document["envelopes"]["bot"]);
+        assert_eq!(
+            document["envelopes"]["access"],
+            document["envelopes"]["bot"]
+        );
         // `--machine` stays on each command that took it, as `--device`'s
         // retired spelling.
         let spawn = document["commands"]

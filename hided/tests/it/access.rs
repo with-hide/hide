@@ -211,7 +211,11 @@ impl Ran {
     fn refused(&self, code: &str) {
         assert!(!self.ok, "{code} expected, the command ran: {}", self.out);
         let printed = hided::cli_answer::code(code);
-        assert!(self.out.contains(printed), "{printed} expected: {}", self.out);
+        assert!(
+            self.out.contains(printed),
+            "{printed} expected: {}",
+            self.out
+        );
         if printed != code {
             assert!(!self.out.contains(code), "{code} printed: {}", self.out);
         }
@@ -921,11 +925,7 @@ fn a_project(env: &Env) -> PathBuf {
 /// The refusal an own-mode bot gets for what is not its own work.
 fn not_own(ran: Ran, what: &str) {
     assert!(!ran.ok, "{what} ran: {}", ran.out);
-    assert!(
-        ran.out.contains("bot_not_own_work"),
-        "{what}: {}",
-        ran.out
-    );
+    assert!(ran.out.contains("bot_not_own_work"), "{what}: {}", ran.out);
     assert!(
         ran.out
             .contains(hide_core::access::NOT_OWN_WORK_NEXT_ACTION),
