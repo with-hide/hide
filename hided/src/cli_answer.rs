@@ -361,8 +361,9 @@ const ROUND_TRIP_KEYS: &[&str] = &["type", "request_id", "install"];
 /// one alike, so no printer writes the envelope itself.
 ///
 /// - A page action's record (A+, `{"ok":true,"clicked":…}`, `eval`'s
-///   `{"ok":true,"value":V,"type":T}`) is the `value` whole, and a text a
-///   page command was asked to print as JSON (T) is the `value` as it is.
+///   `{"ok":true,"value":V,"type":T}`) is the `value` whole, unless the
+///   line is already `ok` and `value` alone; a text a page command was
+///   asked to print as JSON (T) is the `value` as it is.
 /// - A success on the result side (R+, R2+, P+, and C+ and B+ with no
 ///   `result`): `result` is the `value`, the keys of [`ANSWER_KEYS`] move
 ///   into it, and those of [`ROUND_TRIP_KEYS`] go.
@@ -372,8 +373,9 @@ const ROUND_TRIP_KEYS: &[&str] = &["type", "request_id", "install"];
 ///   is the daemon's own round trip, except beside `applied`, where it is
 ///   the key the caller retries with.
 ///
-/// A key no move names stays where it was. A line already in the one shape,
-/// and one with no `ok`, are printed as they are.
+/// A key no move names stays where it was, after `ok` and the `value` or
+/// `error`; a line already in the one shape is only put in that order, and
+/// one with no `ok` is printed as it is.
 fn shaped(command: &[&str], line: Value) -> Value {
     let page_action = matches!(command, ["browser", verb, ..]
         if crate::browser_page::VERBS.contains(verb));
@@ -383,7 +385,9 @@ fn shaped(command: &[&str], line: Value) -> Value {
         other => return other,
     };
     match map.get("ok") {
-        Some(Value::Bool(true)) if page_action => {
+        Some(Value::Bool(true))
+            if page_action && !(map.len() == 2 && map.contains_key("value")) =>
+        {
             map.remove("ok");
             let record = Value::Object(std::mem::take(&mut map));
             map.insert("value".to_owned(), record);
@@ -428,11 +432,15 @@ fn shaped(command: &[&str], line: Value) -> Value {
             }
             map.insert("error".to_owned(), Value::Object(error));
         }
+        Some(Value::Bool(_)) => {}
         _ => return Value::Object(map),
     }
     // `ok` first, then the answer or the error, then any key no move named.
     let mut ordered = serde_json::Map::new();
-    ordered.insert("ok".to_owned(), map.remove("ok").unwrap_or(Value::Bool(true)));
+    ordered.insert(
+        "ok".to_owned(),
+        map.remove("ok").unwrap_or(Value::Bool(true)),
+    );
     for key in ["value", "error"] {
         if let Some(value) = map.remove(key) {
             ordered.insert(key.to_owned(), value);
@@ -719,6 +727,21 @@ mod tests {
         let refusal = json!({"ok": false, "error": {"code": "pane_unknown", "message": "m",
                              "sent": {"bytes": 3}}});
         assert_eq!(line_for(&["pane", "send"], refusal.clone()), refusal);
+        let page = json!({"ok": true, "value": {"value": 1, "type": "number"}});
+        assert_eq!(line_for(&["browser", "eval"], page.clone()), page);
+    }
+
+    /// A line in the one shape that names `error` before `ok`, as a serde
+    /// struct of 1.2.13 printed `agent list`'s refusal (row V-), prints
+    /// `ok` first; the map compares equal in any order, so the keys are
+    /// read in order.
+    #[test]
+    fn a_line_in_the_one_shape_prints_ok_first() {
+        let reversed: Value =
+            serde_json::from_str(r#"{"error":{"code":"c","message":"m"},"ok":false}"#).unwrap();
+        let printed = line_for(&["agent", "list"], reversed);
+        let keys: Vec<&String> = printed.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["ok", "error"]);
     }
 
     #[test]
