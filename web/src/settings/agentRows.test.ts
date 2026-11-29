@@ -89,6 +89,16 @@ describe("the agents of a machine (B8, B9, D-06)", () => {
     expect(machines[3]).toMatchObject({ blocked: null, unread: true });
   });
 
+  it("does not block a machine whose node keeps nothing: every piece is the account's own Hide's, and Agents and Skills read its list", () => {
+    // The folder a split left (`hide_kit::Keeps::Nothing`): no unavailable note, every piece absent with other_install.
+    const kept = piece("absent", "other_install");
+    const split = device({ id: "split", agents: [agent("claude-code", { skill: kept, hook: kept }), agent("codex", { skill: kept, hook: kept })] });
+    const [machine] = agentMachines([split]);
+    expect(machine).toMatchObject({ blocked: null, unlisted: false });
+    expect(machine?.installed.map((row) => row.id)).toEqual(["claude-code", "codex"]);
+    expect(agentProblems(split.kit!.agents[0]!)).toEqual([]);
+  });
+
   it("reads as checking only while the core reads or before the first answer, and a machine that answered with no agent says so", () => {
     const failed = { id: "cli", state: "failed", why: { cause: "not_changed" }, location: null } as never;
     const answered = (over: Partial<NonNullable<Device["kit"]>>): Device => {
