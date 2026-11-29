@@ -53,30 +53,11 @@ pub(crate) struct Observation {
     /// Input hide sent before it was consumed by that work, such as the
     /// answer to a menu.
     pub entered_working_at_unix_ms: u64,
-    /// The newest input known not to wait in the composer: released by the
-    /// operator pressing Deliver now on this pane's waiting letters
-    /// (`deliver_letters_now`), since they saw the composer above which the
-    /// mark sits and chose to ring; read gone by a composer read; or taken by
-    /// a question the engine read the agent blocked at, once it has left the
-    /// screen (`observe_delivery`). Input up to it is no draft the bell or
-    /// the waiting line waits for; input after it is a draft again.
+    /// The newest input the operator released by pressing Deliver now on
+    /// this pane's waiting letters (`deliver_letters_now`): input up to it is
+    /// no draft the bell waits for, since the operator saw the composer above
+    /// which the mark sits and chose to ring. Input after it is a draft again.
     pub released_input_at_unix_ms: u64,
-    /// Since when the engine reads the agent blocked at a question of its own
-    /// (a folder trust question, a permission) that found nothing unsent in
-    /// its composer: input typed after it went to the question. `None` while
-    /// the agent is not blocked, or was blocked over a draft, which the
-    /// question leaves in the composer, including one typed before it whose
-    /// report came while it asked (`Observation::note_typed_at`).
-    pub asked_clean_since_unix_ms: Option<u64>,
-    /// No input has started the agent's record yet: it names no session
-    /// (agy until its first prompt), or the session it named has no file
-    /// and no read ever proved it (`LabelOverlay::unwritten`), which every
-    /// agent writes at its first input. Only the operator's line goes to
-    /// such an agent on the engine's state alone (`doorbell::judge_operator`).
-    /// A Codex session outside the seven newest day folders that was never
-    /// proven reads the same; the engine's blocked state, the hook's prompt
-    /// and operator wait, and a draft still hold the line there.
-    pub unrecorded: bool,
     /// How many inputs were noted here, each counted once whatever its
     /// clock says: a writer that read it before an off-lock write knows
     /// after the write whether anyone else's input came meanwhile
@@ -276,19 +257,6 @@ impl Observation {
         }
     }
 
-    /// Input typed at `at_unix_ms`, whenever its report came. Typed before
-    /// the agent was read asking, over a composer the core then read empty,
-    /// it was a draft the question found, which its answer leaves there.
-    fn note_typed_at(&mut self, at_unix_ms: u64) {
-        self.last_input_at_unix_ms = self.last_input_at_unix_ms.max(at_unix_ms);
-        if self
-            .asked_clean_since_unix_ms
-            .is_some_and(|since| at_unix_ms < since)
-        {
-            self.asked_clean_since_unix_ms = None;
-        }
-    }
-
     /// A draft a person may be writing: an unsent draft
     /// ([`Observation::unsent_draft`]) whose newest input is not what a
     /// `hide pane send` wrote. The one rule a pane send is held by.
@@ -456,8 +424,6 @@ impl Runtime {
             // A pane seen for the first time after a restart, an update or a
             // device's return keeps the draft the last run held in it, unless
             // it is working now, which a submission started.
-            let unrecorded =
-                actor.session.is_none() || labels.is_some_and(|labels| labels.unwritten(agent));
             let draft_kept = previous.is_none()
                 && status != "working"
                 && self.composer_marks.iter().any(|mark| mark.matches(&actor));
@@ -489,29 +455,7 @@ impl Runtime {
                     _ if draft_kept => now.saturating_sub(1),
                     _ => now,
                 },
-                // Input typed while the engine read the agent blocked, over a
-                // composer with nothing unsent, went to its question, which
-                // took it: once the question is seen gone, input typed up to
-                // now is no draft in the composer, whoever typed it, however
-                // late its report comes, since each input counts from when it
-                // was typed (`note_delivery_key_at`, `note_pane_send_write`).
-                // Keys typed after the screen changed and before this pass
-                // are read as the question's too: the engine says no sooner
-                // when the question left (with-hide/hide#3244).
-                released_input_at_unix_ms: match previous {
-                    Some(old) if status != "blocked" && old.asked_clean_since_unix_ms.is_some() => {
-                        old.released_input_at_unix_ms.max(now)
-                    }
-                    Some(old) => old.released_input_at_unix_ms,
-                    None => 0,
-                },
-                asked_clean_since_unix_ms: match previous {
-                    _ if status != "blocked" => None,
-                    Some(old) if old.status == "blocked" => old.asked_clean_since_unix_ms,
-                    Some(old) => (!old.unsent_draft()).then_some(now),
-                    None => (!draft_kept).then_some(now),
-                },
-                unrecorded,
+                released_input_at_unix_ms: previous.map_or(0, |old| old.released_input_at_unix_ms),
                 input_generation: previous.map_or(0, |old| old.input_generation),
                 pane_send_generation: previous.and_then(|old| old.pane_send_generation),
                 answered_at_unix_ms: previous.map_or(0, |old| old.answered_at_unix_ms),
@@ -1298,7 +1242,7 @@ impl Runtime {
     pub(crate) fn note_delivery_key_at(&mut self, pane_id: &str, at_unix_ms: u64) {
         self.reopen_resolved_session(pane_id);
         if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
-            observation.note_typed_at(at_unix_ms);
+            observation.last_input_at_unix_ms = observation.last_input_at_unix_ms.max(at_unix_ms);
             observation.input_generation += 1;
             observation.answered_at_unix_ms = observation.answered_at_unix_ms.max(at_unix_ms);
             self.sync_composer_mark(pane_id, unix_milliseconds());
@@ -1337,26 +1281,20 @@ impl Runtime {
             .is_some_and(Observation::person_draft)
     }
 
-    /// A `hide pane send` write begun at `began_at_unix_ms` landed in
-    /// `pane`, or may have with its reply lost, after the sender read
-    /// `fence`. It is input typed when the write began, as any key is, and
+    /// A `hide pane send` write landed in `pane`, or may have with its reply
+    /// lost, after the sender read `fence`. It is input, as any key is, and
     /// answers nothing until the whole send has landed. The answer is the
     /// fence for the sender's next write while no one else's input came
     /// since `fence`, which makes the newest input the sender's own, and
     /// `None` when some did: that input stays theirs, and the send stops.
-    pub(crate) fn note_pane_send_write(
-        &mut self,
-        pane_id: &str,
-        fence: u64,
-        began_at_unix_ms: u64,
-    ) -> Option<u64> {
+    pub(crate) fn note_pane_send_write(&mut self, pane_id: &str, fence: u64) -> Option<u64> {
         self.reopen_resolved_session(pane_id);
         let now = unix_milliseconds();
         let Some(observation) = self.delivery_observations.get_mut(pane_id) else {
             return Some(fence);
         };
         let own = observation.input_generation == fence;
-        observation.note_typed_at(began_at_unix_ms.min(now));
+        observation.last_input_at_unix_ms = observation.last_input_at_unix_ms.max(now);
         observation.input_generation += 1;
         if own {
             observation.pane_send_generation = Some(observation.input_generation);
@@ -3852,92 +3790,6 @@ pub(crate) mod tests {
                 "{status}"
             );
         }
-    }
-
-    /// Input typed while the engine read the agent blocked at its own
-    /// question, over a composer with nothing unsent, went to the question:
-    /// once the question has left the screen it is no draft the bell or the
-    /// waiting line waits for. Each key is judged by when it was typed, not
-    /// by when its report came: a key typed at the question and reported
-    /// after the core saw the question gone is still the question's, a key
-    /// typed after is a draft, and a draft typed before the question and
-    /// reported while it asks stays one.
-    #[test]
-    fn keys_a_question_took_are_judged_by_when_they_were_typed_not_when_they_arrived() {
-        let unsent = |guard: &Runtime| guard.delivery_observations["recipient"].unsent_draft();
-        let start = |root: &std::path::Path| {
-            let (runtime, _, _, _) = fixture(root);
-            {
-                let mut guard = runtime.lock().unwrap();
-                observe_recipient_status(&mut guard, "idle", 2);
-                clocks(&mut guard, "recipient", true);
-            }
-            runtime
-        };
-        // The answer reported before the core saw the question go, and the
-        // same answer reported after.
-        for late in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let runtime = start(root.path());
-            let mut guard = runtime.lock().unwrap();
-            observe_recipient_status(&mut guard, "blocked", 3);
-            let answered = unix_milliseconds();
-            if !late {
-                guard.note_delivery_key_at("recipient", answered);
-            }
-            observe_recipient_status(&mut guard, "idle", 4);
-            if late {
-                guard.note_delivery_key_at("recipient", answered);
-            }
-            assert!(
-                !unsent(&guard),
-                "the answer is the question's (late: {late})"
-            );
-            // A key typed after the core saw the question gone is a draft.
-            guard.note_delivery_key_at("recipient", unix_milliseconds() + 1_000);
-            assert!(unsent(&guard), "a key after the question is a draft");
-        }
-        // A draft typed before the question, reported while it asks.
-        let root = tempfile::tempdir().unwrap();
-        let runtime = start(root.path());
-        let mut guard = runtime.lock().unwrap();
-        let typed = unix_milliseconds().saturating_sub(5_000);
-        observe_recipient_status(&mut guard, "blocked", 3);
-        guard.note_delivery_key_at("recipient", typed);
-        observe_recipient_status(&mut guard, "idle", 4);
-        assert!(unsent(&guard), "a draft before the question stays one");
-        // A draft the core knew of before the question stays one too.
-        drop(guard);
-        let root = tempfile::tempdir().unwrap();
-        let runtime = start(root.path());
-        let mut guard = runtime.lock().unwrap();
-        guard.note_delivery_key_at("recipient", unix_milliseconds().saturating_sub(5_000));
-        observe_recipient_status(&mut guard, "blocked", 3);
-        guard.note_delivery_key_at("recipient", unix_milliseconds());
-        observe_recipient_status(&mut guard, "idle", 4);
-        assert!(unsent(&guard), "a known draft stays one");
-    }
-
-    /// A `hide pane send` that answers the question counts from when its
-    /// write began, so its report after the core saw the question gone is
-    /// still the question's.
-    #[test]
-    fn a_pane_send_that_answered_a_question_is_no_draft_however_late_its_note() {
-        let root = tempfile::tempdir().unwrap();
-        let (runtime, _, _, _) = fixture(root.path());
-        let mut guard = runtime.lock().unwrap();
-        observe_recipient_status(&mut guard, "idle", 2);
-        clocks(&mut guard, "recipient", true);
-        observe_recipient_status(&mut guard, "blocked", 3);
-        let fence = guard.input_fence("recipient").unwrap();
-        let began = unix_milliseconds();
-        observe_recipient_status(&mut guard, "idle", 4);
-        assert!(
-            guard
-                .note_pane_send_write("recipient", fence, began)
-                .is_some()
-        );
-        assert!(!guard.delivery_observations["recipient"].unsent_draft());
     }
 
     #[test]

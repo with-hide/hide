@@ -387,11 +387,11 @@ struct ReadJob {
 /// file that changed during the read, on this machine and, through the
 /// helper, on a device. Any other refusal is the reader's answer for the
 /// session's bytes as they are.
-/// A read's refusal for a session whose file the agent has not written.
-const SESSION_FILE_MISSING: &str = "session_file_missing";
-
 fn refusal_clears_by_itself(reason: &str) -> bool {
-    matches!(reason, SESSION_FILE_MISSING | "label_session_read_changed")
+    matches!(
+        reason,
+        "session_file_missing" | "label_session_read_changed"
+    )
 }
 
 struct PaneState {
@@ -431,12 +431,6 @@ struct PaneState {
     /// on a read that will not come. A read that lands and another session
     /// clear it.
     refused: Option<String>,
-    /// The current session's last read found no file for it
-    /// (`session_file_missing`) and no read has ever proven it: the agent
-    /// named a session it has not written yet, which it does at its first
-    /// input. A read that lands, another refusal and another session clear
-    /// it; a session once proven never reads unwritten again.
-    unwritten: bool,
     /// When this worker began seeing the pane, and so its input (D-19).
     input_observed_since_unix_ms: u64,
     /// The newest operator submit matched to a message.
@@ -796,7 +790,6 @@ impl LabelWorker {
                             read_retries: 0,
                             last_failure: None,
                             refused: None,
-                            unwritten: false,
                             input_observed_since_unix_ms: now_unix_ms,
                             claimed_submit: None,
                             end_retried: None,
@@ -824,7 +817,6 @@ impl LabelWorker {
                         pane.answer_unwritten = None;
                         pane.read_retries = 0;
                         pane.refused = None;
-                        pane.unwritten = false;
                         pane.needs_read = true;
                         pane.record_connection = RecordConnection::Checking;
                         // A newly reported session supersedes the provisional
@@ -1159,12 +1151,6 @@ impl LabelWorker {
                     .clone()
                     .map(|reason| (id.clone(), pane.reference_token.clone(), reason))
             }))
-            .with_unwritten(
-                self.panes
-                    .iter()
-                    .filter(|(_, pane)| pane.unwritten)
-                    .map(|(id, pane)| (id.clone(), pane.reference_token.clone())),
-            )
             .with_bindings(
                 self.panes
                     .iter()
@@ -2162,8 +2148,6 @@ impl LabelWorker {
                 .extend(transcript.skipped_reasons.keys().cloned());
         }
         pane.last_failure = None;
-        // A file now read ends the wait for its first write.
-        changed |= std::mem::take(&mut pane.unwritten);
         pane.refused = None;
         pane.read_retries = 0;
         if from_start || transcript.rescanned.is_some() {
@@ -2292,19 +2276,10 @@ impl LabelWorker {
     fn refuse_read(&mut self, pane_id: &str, reason: &str, now: Instant) -> bool {
         self.log_failure(pane_id, "read.refused", reason);
         let mut changed = false;
-        // A session a read has proven, in this run or a past one, has a
-        // record, whatever became of its file since.
-        let proven = self.panes.get(pane_id).is_some_and(|pane| {
-            self.records
-                .get(pane_id)
-                .is_some_and(|record| record.proven_for(pane.reference_token.as_deref()))
-        });
         if let Some(pane) = self.panes.get_mut(pane_id) {
             let refused = (!refusal_clears_by_itself(reason)).then(|| reason.to_owned());
-            let unwritten = reason == SESSION_FILE_MISSING && !proven;
-            changed = pane.refused != refused || pane.unwritten != unwritten;
+            changed = pane.refused != refused;
             pane.refused = refused;
-            pane.unwritten = unwritten;
             if pane.agent.requires_native_file_proof() {
                 pane.follow_up_at = Some(now + UNAVAILABLE_RETRY);
             } else if refusal_clears_by_itself(reason) && !pane.retry_later(now) {

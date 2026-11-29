@@ -18,6 +18,10 @@ use crate::input_queue::{Agent, Failure, InputQueueStore, InterruptStep, Queues,
 /// again (the agent moved, the pane's machine did not answer, its file could
 /// not be saved).
 const RETRY_MS: u64 = 2_000;
+/// How many tries a line makes, `RETRY_MS` apart, while the agent's state
+/// stays the one the first met it not taking input in: past them it waits
+/// for the agent's next state.
+const NOT_NOW_TRIES: u32 = 15;
 /// How long a line waits for the file that marks it on its way to reach the
 /// disk before it is typed (D-14): past it, nothing is typed and the line is
 /// tried again.
@@ -29,9 +33,11 @@ pub(crate) struct InputQueueWork {
     store: Option<InputQueueStore>,
     /// Each pane whose line may not be tried before the time given.
     not_before: HashMap<String, u64>,
-    /// Each pane whose last try met an agent not taking input now: its next
-    /// tries, every `RETRY_MS`, leave no record until another outcome.
-    not_now: HashSet<String>,
+    /// Each pane whose last try met an agent not taking input now, with the
+    /// engine's state it met it in and how many tries met it there: the
+    /// next tries leave no record until another outcome, and stop at
+    /// `NOT_NOW_TRIES` until that state moves.
+    not_now: HashMap<String, (Option<u64>, u32)>,
     /// Each pane whose agent was seen since this run started: one missing
     /// later has left the pane, which pauses its line (D-15); one not seen
     /// yet may be a pane of a machine not read since a restart.
@@ -167,7 +173,29 @@ impl Runtime {
     /// minutes, `--now`) rings as it did (D-13).
     pub(crate) fn input_queue_holds_bell(&self, observation: &delivery::Observation) -> bool {
         self.input_queue_waits(&observation.actor.pane_id)
-            && crate::delivery::doorbell::judge_operator(observation).is_ok()
+            && self
+                .line_verdict(&observation.actor.pane_id, None, observation)
+                .is_ok()
+    }
+
+    /// The verdict the line `id` of `pane` (its head with none) goes on. A
+    /// task start's first prompt goes as the start types it within its
+    /// wait: whenever the engine does not hold the agent at a question of
+    /// its own (`doorbell::takes_keys`), and the engine refuses the typing,
+    /// typing nothing, until the agent takes input; it reads no session and
+    /// no composer, which the agent has not begun. Every other line waits
+    /// for the doorbell's rest (`doorbell::judge_operator`).
+    fn line_verdict(
+        &self,
+        pane: &str,
+        id: Option<u64>,
+        observation: &delivery::Observation,
+    ) -> Result<(), Hold> {
+        if self.input_queue.queues.starts(pane, id) {
+            crate::delivery::doorbell::takes_keys(observation)
+        } else {
+            crate::delivery::doorbell::judge_operator(observation)
+        }
     }
 
     /// Every pane where the operator's words wait: none of their agents is
@@ -186,7 +214,7 @@ impl Runtime {
     pub(super) fn input_queue_follow_panes(&mut self, keep: &impl Fn(&str) -> bool) {
         if self.input_queue.queues.follow_panes(keep) {
             self.input_queue.not_before.retain(|pane, _| keep(pane));
-            self.input_queue.not_now.retain(|pane| keep(pane));
+            self.input_queue.not_now.retain(|pane, _| keep(pane));
             self.input_queue.seen.retain(|pane| keep(pane));
             self.save_input_queue();
         }
@@ -235,6 +263,28 @@ impl Runtime {
         bytes: u64,
         stage_id: String,
     ) -> Result<u64, &'static str> {
+        self.queue_line(pane, text, paths, bytes, stage_id, false)
+    }
+
+    /// Puts a task start's first prompt, which the agent took no input for
+    /// in the start's wait, in `pane`'s line ([`crate::input_queue::Line::start`]).
+    pub(crate) fn queue_start_input(
+        &mut self,
+        pane: &str,
+        text: String,
+    ) -> Result<u64, &'static str> {
+        self.queue_line(pane, text, Vec::new(), 0, String::new(), true)
+    }
+
+    fn queue_line(
+        &mut self,
+        pane: &str,
+        text: String,
+        paths: Vec<String>,
+        bytes: u64,
+        stage_id: String,
+        start: bool,
+    ) -> Result<u64, &'static str> {
         let Some(observation) = self.delivery_observations.get(pane) else {
             return Err("pane_gone");
         };
@@ -253,9 +303,12 @@ impl Runtime {
         );
         match queued {
             Ok(id) => {
+                if start {
+                    self.input_queue.queues.mark_start(pane, id);
+                }
                 crate::diagnostic!(serde_json::json!({
                     "component": "input_queue", "kind": "input_queue.queued",
-                    "pane_id": pane, "line_id": id, "files": files,
+                    "pane_id": pane, "line_id": id, "files": files, "start": start,
                 }));
                 self.input_queue.seen.insert(pane.to_owned());
                 self.input_queue_changed();
@@ -291,7 +344,8 @@ impl Runtime {
                     self.delivery_observations
                         .get(&line.pane_id)
                         .is_some_and(|observation| {
-                            crate::delivery::doorbell::judge_operator(observation).is_ok()
+                            self.line_verdict(&line.pane_id, Some(line.id), observation)
+                                .is_ok()
                         });
                 let changed =
                     paused && resting && self.start_queued_line(&line.pane_id, Some(line.id));
@@ -575,8 +629,35 @@ impl Runtime {
             let Some(observation) = self.delivery_observations.get(&pane) else {
                 continue;
             };
-            let hold = crate::delivery::doorbell::judge_operator(observation);
+            // A start prompt is the start's until the agent's first turn:
+            // seen working, or a prompt of its own session's at rest.
+            if self
+                .input_queue
+                .queues
+                .start_since(&pane)
+                .is_some_and(|since| {
+                    observation.status == "working" || observation.hook_submit_at_unix_ms > since
+                })
+                && self.input_queue.queues.end_start(&pane)
+            {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "input_queue", "kind": "input_queue.start_ended",
+                    "pane_id": pane,
+                }));
+                changed = true;
+            }
+            let hold = self.line_verdict(&pane, None, observation);
             let seq = observation.state_change_seq;
+            // The agent's state moved: a line that stopped trying goes on.
+            if self
+                .input_queue
+                .not_now
+                .get(&pane)
+                .is_some_and(|(met, _)| *met != seq)
+            {
+                self.input_queue.not_now.remove(&pane);
+                self.input_queue.not_before.remove(&pane);
+            }
             let actor = observation.actor.clone();
             // The line typed last: its turn seen, or a line that opened none
             // (D-02, the Conductor's call for a line that moves nothing).
@@ -664,7 +745,7 @@ impl Runtime {
         // Before the write, as a bell's: the doorbell does not read the
         // composer as the operator's while the line lands.
         self.note_hide_typing(pane);
-        if !self.input_queue.not_now.contains(pane) {
+        if !self.input_queue.not_now.contains_key(pane) {
             crate::diagnostic!(serde_json::json!({
                 "component": "input_queue", "kind": "input_queue.typing",
                 "pane_id": pane, "line_id": line.id, "files": line.paths.len(),
@@ -749,15 +830,27 @@ impl Runtime {
         {
             return false;
         }
-        // A try that met the agent not taking input again is the one
-        // already recorded.
-        let repeated = match sent {
-            Sent::NotNow => !self.input_queue.not_now.insert(pane.to_owned()),
+        // A try that met the agent not taking input again, in the same
+        // state, is the one already recorded.
+        let tries = match sent {
+            Sent::NotNow => {
+                let met = self
+                    .input_queue
+                    .not_now
+                    .entry(pane.to_owned())
+                    .or_insert((seq, 0));
+                if met.0 != seq {
+                    *met = (seq, 0);
+                }
+                met.1 += 1;
+                met.1
+            }
             _ => {
                 self.input_queue.not_now.remove(pane);
-                false
+                0
             }
         };
+        let repeated = tries > 1;
         match sent {
             Sent::Taken => {
                 self.input_queue.not_before.remove(pane);
@@ -766,9 +859,18 @@ impl Runtime {
                 self.record_operator_submit(pane);
             }
             Sent::NotNow => {
-                self.input_queue
-                    .not_before
-                    .insert(pane.to_owned(), now + RETRY_MS);
+                let next = if tries < NOT_NOW_TRIES {
+                    now + RETRY_MS
+                } else {
+                    if tries == NOT_NOW_TRIES {
+                        crate::diagnostic!(serde_json::json!({
+                            "component": "input_queue", "kind": "input_queue.retry_capped",
+                            "pane_id": pane, "line_id": id, "tries": tries,
+                        }));
+                    }
+                    u64::MAX
+                };
+                self.input_queue.not_before.insert(pane.to_owned(), next);
             }
             Sent::Failed(_) => {}
         }

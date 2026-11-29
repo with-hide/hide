@@ -717,7 +717,6 @@ impl Send<'_> {
         }
         if let Some(text) = text {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
-            let began = crate::runtime::unix_milliseconds();
             let written = if paste {
                 // As a terminal pastes: each line break a CR, so no program
                 // reads one as the LF some take for Enter.
@@ -726,7 +725,7 @@ impl Send<'_> {
             } else {
                 self.engine.send_text(self.wait, self.raw, text)
             };
-            fence = self.wrote(fence, began, &written);
+            fence = self.wrote(fence, &written);
             written.map_err(|error| {
                 refused(&self.failed("text", &error, "pane_unavailable"), landed)
             })?;
@@ -741,9 +740,8 @@ impl Send<'_> {
         }
         if !pressed.is_empty() {
             self.unmoved(fence).map_err(|code| refused(code, landed))?;
-            let began = crate::runtime::unix_milliseconds();
             let written = self.engine.press_pane_keys(self.wait, self.raw, &pressed);
-            self.wrote(fence, began, &written);
+            self.wrote(fence, &written);
             let later = if landed.text {
                 "keys_not_sent"
             } else {
@@ -788,18 +786,17 @@ impl Send<'_> {
     }
 
     /// Notes a write that engine took, or whose reply was lost and so may
-    /// have landed, as input the sender wrote after `fence`, typed from
-    /// `began`, when the write was handed to the engine; a refused one is
-    /// none. The answer is the next write's fence, `Moved` once someone
+    /// have landed, as input the sender wrote after `fence`; a refused one
+    /// is none. The answer is the next write's fence, `Moved` once someone
     /// else's input came during this one.
-    fn wrote(&self, fence: Fence, began: u64, written: &Result<(), EngineError>) -> Fence {
+    fn wrote(&self, fence: Fence, written: &Result<(), EngineError>) -> Fence {
         let Fence::At(at) = fence else {
             return fence;
         };
         if matches!(written, Err(error) if !error.reply_unknown()) {
             return fence;
         }
-        match self.with_runtime(|runtime, pane| runtime.note_pane_send_write(pane, at, began)) {
+        match self.with_runtime(|runtime, pane| runtime.note_pane_send_write(pane, at)) {
             Some(Some(next)) => Fence::At(next),
             Some(None) => Fence::Moved,
             None => fence,

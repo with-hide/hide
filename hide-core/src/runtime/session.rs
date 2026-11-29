@@ -5525,7 +5525,7 @@ impl Runtime {
         let (Some(pane_id), Some(prompt)) = (pane.clone(), prompt) else {
             return Err(refused("no_prompt"));
         };
-        self.queue_input(&pane_id, prompt, Vec::new(), 0, String::new())
+        self.queue_start_input(&pane_id, prompt)
             .map(drop)
             .map_err(refused)
     }
