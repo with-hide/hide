@@ -1249,6 +1249,82 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
     assert_eq!(axes(&runtime).0, "working");
 }
 
+/// Mission-115 (stop-sync): the operator's first message to a Claude Code
+/// session, cancelled before any output. Claude Code put the words back in
+/// its own prompt and wrote no session file, the engine read it at rest, and
+/// the read refused: nothing ended the hook's working turn, so the
+/// conversation kept working and ■ was refused as nothing to stop. The read
+/// under the later state that finds no file ends the turn at rest; a read
+/// under the state the turn was laid under, or under a working engine (a
+/// real turn whose record comes later), does not.
+#[test]
+fn a_hook_turn_whose_session_left_no_record_ends_at_rest() {
+    use hide_node_link::panes::{HookStatusReport, HookTurn};
+    let mut runtime = runtime();
+    let claude = |status: &str, seq: u64| {
+        let mut payload = projection(SESSION);
+        for agent in &mut payload.agents {
+            agent.agent_status = Some(status.to_owned());
+            agent.state_change_seq = Some(seq);
+        }
+        payload
+    };
+    let unrecorded = |seq: u64| {
+        let record = PaneRecord {
+            unrecorded: Some((
+                hide_session::label_reference_token("claude", "id", SESSION).unwrap(),
+                seq,
+            )),
+            ..PaneRecord::default()
+        };
+        LabelOverlay::of_records([(&PANE.to_owned(), &record)], true, false)
+    };
+    let activity = |runtime: &Runtime| row(runtime)["activity"].as_str().unwrap().to_owned();
+    runtime
+        .ingest_hook_status(
+            crate::node::TEST_NODE,
+            PANE,
+            &HookStatusReport {
+                runtime: "claude-code".to_owned(),
+                version: hide_agent_hooks::HOOK_VERSION,
+                session: Some(SESSION.to_owned()),
+                turn: Some(HookTurn::Working),
+                counts: None,
+                subagents: None,
+                session_start: false,
+                waiting: None,
+                account: None,
+                refused: None,
+                asked: None,
+            },
+        )
+        .unwrap();
+    runtime.ingest_session(Ok(claude("idle", 3)));
+    assert_eq!(activity(&runtime), "working");
+
+    // A read under the state the turn was laid under says nothing of it.
+    runtime.set_label_overlay(unrecorded(3));
+    runtime.ingest_session(Ok(claude("idle", 3)));
+    assert_eq!(activity(&runtime), "working");
+
+    // A real turn: the engine reads it working before its record is written.
+    runtime.set_label_overlay(unrecorded(4));
+    runtime.ingest_session(Ok(claude("working", 4)));
+    assert_eq!(activity(&runtime), "working");
+
+    // Cancelled: the engine reads it at rest, and the read under that state
+    // finds no record.
+    runtime.ingest_session(Ok(claude("done", 5)));
+    assert_eq!(activity(&runtime), "working", "the read has not landed");
+    runtime.set_label_overlay(unrecorded(5));
+    runtime.ingest_session(Ok(claude("done", 5)));
+    let row = row(&runtime);
+    assert_eq!(
+        (row["activity"].as_str(), row["demand"].as_str()),
+        (Some("stopped"), Some("none"))
+    );
+}
+
 /// D-10: Esc closes every dialog of the turn, a background subagent's too,
 /// and sends no hook event; the session read's interruption ends the open
 /// approvals with the turn.

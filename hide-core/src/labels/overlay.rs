@@ -65,6 +65,9 @@ struct ProvenLabel {
     wake: Option<(u64, WakeRead)>,
     /// The engine state whose turn end the session read still owes.
     turn_end_owed: Option<u64>,
+    /// The session whose read under this engine state found no session
+    /// file (`PaneRecord::unrecorded`).
+    unrecorded: Option<(String, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +108,7 @@ impl LabelOverlay {
                     answered_calls: record.answered_calls(),
                     wake: record.wake_read(),
                     turn_end_owed: record.turn_end_owed,
+                    unrecorded: record.unrecorded.clone(),
                 });
                 (
                     pane_id.clone(),
@@ -258,7 +262,23 @@ impl LabelOverlay {
                     &session.value,
                 )
             });
+            // A session no read found a file of proves no label, but the read
+            // under this state is a fact of its own: no turn of it ran.
+            let unrecorded = label
+                .unrecorded
+                .as_ref()
+                .is_some_and(|(session, seq)| {
+                    reference.as_deref() == Some(session.as_str())
+                        && agent.state_change_seq == Some(*seq)
+                })
+                .then_some(hide_session::turns::TurnEnded::Unanswered);
             if !label.proves(reference.as_deref()) {
+                if unrecorded.is_some() {
+                    agent.facts = Some(RowFacts {
+                        turn_ended: unrecorded,
+                        ..RowFacts::default()
+                    });
+                }
                 continue;
             }
             let mut facts = label.facts.clone();
@@ -289,7 +309,8 @@ impl LabelOverlay {
             facts.turn_ended = label
                 .turn_ended
                 .filter(|(seq, _)| agent.state_change_seq == Some(*seq))
-                .map(|(_, ended)| ended);
+                .map(|(_, ended)| ended)
+                .or(unrecorded);
             if let Some((_, read)) = label
                 .wake
                 .as_ref()

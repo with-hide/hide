@@ -387,11 +387,11 @@ struct ReadJob {
 /// file that changed during the read, on this machine and, through the
 /// helper, on a device. Any other refusal is the reader's answer for the
 /// session's bytes as they are.
+/// The read's refusal for a session whose file does not exist (yet).
+const SESSION_FILE_MISSING: &str = "session_file_missing";
+
 fn refusal_clears_by_itself(reason: &str) -> bool {
-    matches!(
-        reason,
-        "session_file_missing" | "label_session_read_changed"
-    )
+    matches!(reason, SESSION_FILE_MISSING | "label_session_read_changed")
 }
 
 struct PaneState {
@@ -1790,6 +1790,9 @@ impl LabelWorker {
                 self.dirty |= changed || released;
                 return changed || released;
             }
+            Err(ReadFailure::Refused(reason)) if reason == SESSION_FILE_MISSING => {
+                return self.read_no_record(pane_id, reference, asked_seq, now);
+            }
             Err(ReadFailure::Refused(reason)) => return self.refuse_read(pane_id, &reason, now),
         };
         let mut changed = false;
@@ -1890,6 +1893,7 @@ impl LabelWorker {
             .and_then(hide_session::turns::TurnTracker::wake_loss);
         record.turns = transcript.turns.clone();
         record.turns_seq = asked_seq.filter(|_| !transcript.has_more);
+        changed |= record.unrecorded.take().is_some();
         changed |= (
             record.turn_read(),
             record.user_turn(),
@@ -2267,6 +2271,32 @@ impl LabelWorker {
             spent: spent.saturating_add(1),
             due: wait.map(|wait| now + wait),
         });
+    }
+
+    /// A read that found no session file for `reference`: the read is refused
+    /// as any other is, and what it found is a fact of its own, laid for the
+    /// state it was asked under: the session recorded no turn, so a turn the
+    /// agent was given and the engine reads at rest never ran. The turn end
+    /// the state owed has its read.
+    fn read_no_record(
+        &mut self,
+        pane_id: &str,
+        reference: &str,
+        asked_seq: Option<u64>,
+        now: Instant,
+    ) -> bool {
+        let landed = asked_seq.and_then(|seq| {
+            let record = self.records.get_mut(pane_id)?;
+            (record.turn_end_owed == Some(seq)).then(|| record.turn_end_owed.take())
+        });
+        let changed = self.refuse_read(pane_id, SESSION_FILE_MISSING, now) || landed.is_some();
+        let Some(record) = self.records.get_mut(pane_id) else {
+            return changed;
+        };
+        let found = asked_seq.map(|seq| (reference.to_owned(), seq));
+        let moved = record.unrecorded != found;
+        record.unrecorded = found;
+        changed || moved
     }
 
     /// A failed reread cannot certify the previous native wait for this state.
