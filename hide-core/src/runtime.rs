@@ -2920,6 +2920,15 @@ impl Runtime {
         self.import_held = Arc::new(held);
     }
 
+    /// Tells the shell that the start whose run holds the start line moved
+    /// (`coordination::executor::StartLine`), so a mission's view, which
+    /// counts that start under its cap, is made again on the next snapshot.
+    pub(crate) fn start_line_moved(&self) {
+        if let Some(context) = self.worker_context.as_ref() {
+            context.notifier.notify();
+        }
+    }
+
     pub fn install_worker_context(
         &mut self,
         runtime: Weak<Mutex<Runtime>>,

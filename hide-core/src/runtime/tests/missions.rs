@@ -186,6 +186,69 @@ fn a_mission_nodes_worker_is_refused_without_its_brief() {
     prepare_spawn_of(&mut runtime, &conductor, None, "plain", None).unwrap();
 }
 
+/// A mission's view counts a start whose run holds the start line as its
+/// admission counts it, from the moment the run names it to the moment it
+/// lets the line go, and then by the wait it handed over to.
+#[test]
+fn a_missions_view_counts_a_running_start_as_its_admission_does() {
+    let _turn = crate::coordination::SPAWN_TURN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let (created, _) = command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let mission = created["mission"]["id"].as_str().unwrap().to_owned();
+    let mut start = crate::coordination::room::tests::spawn(9, 1, None);
+    start.mission = Some(mission.clone());
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    ledger.spawns.push(start.clone());
+    let publish = |runtime: &mut Runtime, ledger: &crate::delivery::ledger::Ledger| {
+        runtime.delivery_ledger = Ok(std::sync::Arc::new(ledger.clone()));
+    };
+    let counts = |runtime: &mut Runtime| {
+        runtime.refresh_missions();
+        let view = runtime.snapshot.missions.items[0].running;
+        let admission = crate::coordination::mission_workers(
+            &runtime.delivery_state().unwrap(),
+            &mission,
+            &[],
+            crate::coordination::running().as_deref(),
+        );
+        (view, admission)
+    };
+    publish(&mut runtime, &ledger);
+    assert_eq!(
+        counts(&mut runtime),
+        (0, 0),
+        "a start no run holds and nothing owes"
+    );
+    let line = crate::coordination::executor::hold_start_line(&start.id);
+    assert_eq!(counts(&mut runtime), (1, 1), "the run that holds the line");
+    ledger
+        .identity_waits
+        .push(crate::coordination::identity_wait::IdentityWait {
+            id: "wait-1".into(),
+            machine: crate::node::TEST_NODE.into(),
+            pane: "w1:p9".into(),
+            name: start.name.clone(),
+            kind: start.kind.clone(),
+            owed: crate::coordination::identity_wait::Owed::Spawn {
+                spawn: start.id.clone(),
+            },
+        });
+    publish(&mut runtime, &ledger);
+    drop(line);
+    assert_eq!(counts(&mut runtime), (1, 1), "the wait it handed over to");
+    ledger.identity_waits.clear();
+    publish(&mut runtime, &ledger);
+    assert_eq!(counts(&mut runtime), (0, 0), "a start that failed");
+}
+
 #[test]
 fn the_first_plan_and_a_replan_open_nothing_in_the_lane() {
     let fixture = conducting();

@@ -51,24 +51,44 @@ static RUNNING: Mutex<Option<String>> = Mutex::new(None);
 /// a child under the end.
 pub(super) struct StartLine {
     _line: std::sync::MutexGuard<'static, ()>,
+    /// The core told when the run this line names moves, so a mission's
+    /// view counts it as admission does (`Runtime::start_line_moved`).
+    core: Option<std::sync::Weak<Mutex<crate::runtime::Runtime>>>,
 }
 
 impl StartLine {
     pub(super) fn take() -> Result<Self, String> {
         SPAWN
             .try_lock()
-            .map(|line| Self { _line: line })
+            .map(|line| Self {
+                _line: line,
+                core: None,
+            })
             .map_err(|_| SPAWN_BUSY.to_owned())
     }
 
-    fn runs(&self, spawn: &str) {
+    fn runs(&mut self, spawn: &str, client: &Client) {
         *running_slot() = Some(spawn.to_owned());
+        self.core = Some(client.runtime.clone());
+        self.moved();
+    }
+
+    /// Announces the move to the core, outside any lock this line holds
+    /// but its own (the start line is only ever tried, never waited for).
+    fn moved(&self) {
+        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade)
+            && let Ok(core) = core.lock()
+        {
+            core.start_line_moved();
+        }
     }
 }
 
 impl Drop for StartLine {
     fn drop(&mut self) {
-        *running_slot() = None;
+        if running_slot().take().is_some() {
+            self.moved();
+        }
     }
 }
 
@@ -76,6 +96,16 @@ fn running_slot() -> std::sync::MutexGuard<'static, Option<String>> {
     RUNNING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Holds the start line naming `spawn`, as a run that reserved it does,
+/// until the value returned is dropped. Take `SPAWN_TURN` first.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn hold_start_line(spawn: &str) -> impl Sized {
+    let line = StartLine::take().expect("the start line is free");
+    *running_slot() = Some(spawn.to_owned());
+    line
 }
 
 /// The start whose run holds the start line now, if any ([`StartLine`]).
@@ -1621,7 +1651,7 @@ fn spawn(
     // The device checks above only read, so a slow device never holds the
     // process-wide lock that local and Factory spawns need; everything that
     // creates something runs under it.
-    let line = StartLine::take()?;
+    let mut line = StartLine::take()?;
     let parent_id = if parent.as_deref().is_none_or(|parent| parent == super::HERE) {
         // A device's path names no project of the caller's machine.
         own_registration(
@@ -1649,7 +1679,7 @@ fn spawn(
     )?;
     let mut reserved: SpawnRecord =
         serde_json::from_value(reserved).map_err(|_| "spawn_unavailable")?;
-    line.runs(&reserved.id);
+    line.runs(&reserved.id, client);
     // Once it typed its agent, the engine and pane that agent runs in.
     let mut typed: Option<(crate::engine::SharedEngine, String)> = None;
     if reserved.completed {

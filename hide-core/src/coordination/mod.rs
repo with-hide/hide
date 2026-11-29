@@ -914,10 +914,10 @@ impl SpawnRecord {
     /// (`running`, [`executor::running`]) or as a wait that owes its
     /// registration ([`identity_wait::owes`]). A start with no child that is
     /// neither has failed: it holds no place under a cap (with-hide/hide#2636)
-    /// and its agent is no one yet ([`here`]). A reader whose answer is kept
-    /// rather than asked again (a mission's view) passes no `running`, so it
-    /// counts a start from its wait or its child, the facts its ledger
-    /// carries.
+    /// and its agent is no one yet ([`here`]). Every live reader passes
+    /// `running`, a mission's view and health as much as admission, so all
+    /// count the same places; the store's own admission passes none, since
+    /// the run that asks is the one being admitted.
     pub(crate) fn going(&self, ledger: &Ledger, running: Option<&str>) -> bool {
         !self.completed
             && self.child.is_none()

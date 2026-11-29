@@ -1066,6 +1066,10 @@ struct ViewsMadeFrom {
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
     tools: Vec<Option<crate::model::ToolWorkSnapshot>>,
+    /// The start whose run holds the start line, which counts under its
+    /// mission's cap as admission counts it (`coordination::running`); the
+    /// line announces when it moves (`executor::StartLine`).
+    running: Option<String>,
     made: bool,
 }
 
@@ -5636,7 +5640,12 @@ impl Runtime {
             .collect();
         let closed = sleeping.closed.iter().cloned().collect::<Vec<_>>();
         let running = ledger.map_or(0, |ledger| {
-            crate::coordination::mission_workers(ledger, &mission.id, &closed, None)
+            crate::coordination::mission_workers(
+                ledger,
+                &mission.id,
+                &closed,
+                crate::coordination::running().as_deref(),
+            )
         });
         MissionView {
             id: mission.id.clone(),
@@ -5855,6 +5864,7 @@ impl Runtime {
             .iter()
             .map(|mission| self.mission_tool(mission))
             .collect();
+        let running = crate::coordination::running();
         let before = &self.missions.views;
         let same_ledger = match (&before.ledger, &ledger) {
             (Some(weak), Some(ledger)) => std::ptr::eq(weak.as_ptr(), Arc::as_ptr(ledger)),
@@ -5869,7 +5879,8 @@ impl Runtime {
             && before.sleeping == sleeping
             && before.laid == laid
             && before.defaults == defaults
-            && before.tools == tools;
+            && before.tools == tools
+            && before.running == running;
         if closed_kept
             && same_ledger
             && before.present == present
@@ -5958,6 +5969,7 @@ impl Runtime {
             self.publish_project_tasks();
         }
         self.missions.views = ViewsMadeFrom {
+            running,
             book_edit: self.missions.book_edit,
             plans_edit: self.plans.edit,
             github_edit: self.missions.github_edit,
