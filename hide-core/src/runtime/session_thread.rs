@@ -4174,7 +4174,11 @@ mod tests {
             start.runtime.send_queued_lines(now);
             now += 3_000;
         }
-        assert_eq!(start.fake.calls_of("prompt_agent").len(), 15, "then no more");
+        assert_eq!(
+            start.fake.calls_of("prompt_agent").len(),
+            15,
+            "then no more"
+        );
         let line = start.runtime.input_queue_snapshot("w1:p1").unwrap();
         assert_eq!(line.state, crate::model::InputQueueState::Paused);
         assert_eq!(
