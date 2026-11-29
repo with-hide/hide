@@ -1990,9 +1990,11 @@ impl Runtime {
         }
         let actor_pane = actor.pane_id.as_str();
         // A prompt hook's digest is the agent's own record of the prompt it
-        // took, and confirms a brief a spawn typed into this pane. Judged
-        // before the native identity: Codex reports its session on the very
-        // turn the brief starts, and the engine may not show it yet.
+        // took, and confirms a brief a spawn typed into this pane. It is also
+        // the agent's first turn, which ends a task start's waiting prompt's
+        // mark. Judged before the native identity: Codex, OpenCode 2 and agy
+        // report their session on that very turn, and the engine may not
+        // show it yet.
         if let Command::Pull {
             prompt_digest: Some(digest),
             point: hide_node_link::panes::PullPoint::Prompt,
@@ -2001,6 +2003,7 @@ impl Runtime {
             && hide_agent_hooks::delivery::valid_prompt_digest(digest)
         {
             self.confirm_brief_by_hook(actor_pane, digest);
+            self.end_start_line(actor_pane);
         }
         actor.require_native_identity()?;
         if !actor.code_owned() && crate::delivery::reserved_name(&actor.name) {
@@ -3069,18 +3072,19 @@ impl Runtime {
                     },
                 };
                 // The target's own row, while its pane still runs the watched
-                // session: stopped on a question. A working one, such as
-                // Codex's async question, has not stopped, and one held at a
-                // blocked prompt is told to its parent at once by its own
-                // note (`blocked_children.rs`).
+                // session, is the one reading of whether it asks or rests.
                 let row = observation
                     .as_ref()
                     .and_then(|_| self.agent_row(&watch.target.pane_id))
                     .filter(|row| row.lineage_session == watch.target.session);
-                // Input Hide typed and the agent did not confirm is laid on
-                // the row as a question (`AskSubject::InputUnconfirmed`), but
-                // it is Hide's, which its own notice already told the parent,
-                // not one the target asked.
+                // Asking: stopped on a question. A working one, such as
+                // Codex's async question, has not stopped, and one held at a
+                // blocked prompt is told to its parent at once by its own
+                // note (`blocked_children.rs`). Input Hide typed and the agent
+                // did not confirm is laid on the row as a question
+                // (`AskSubject::InputUnconfirmed`), but it is Hide's, which
+                // its own notice already told the parent, not one the target
+                // asked.
                 let asking = row.is_some_and(|row| {
                     row.demand == "question"
                         && row.activity == "stopped"
@@ -3090,9 +3094,16 @@ impl Runtime {
                             Some(crate::model::AskSubject::InputUnconfirmed { .. })
                         )
                 });
-                // A mission worker waiting on its pull request's CI, review
-                // or merge is not quiet (PRD mission-node-simple D-06, B22).
-                let waits = observation.is_some() && self.mission_worker_waits(&watch.target);
+                // Resting: on work in progress that will move it on: its row's
+                // proven wait (children, subagents, a background task, its
+                // pull request's checks, a reply being made,
+                // `docs/status-model.md`), or, for a mission worker, its node
+                // waiting on someone else (CI, a review, the merge, a decision;
+                // PRD mission-node-simple D-06), which no row carries. A target
+                // that asks never rests (`watch::Reading::resting`).
+                let rests = observation.is_some()
+                    && (row.is_some_and(|row| row.wait.is_some())
+                        || self.mission_worker_waits(&watch.target));
                 crate::delivery::worker::WatchWork {
                     id: watch.id.clone(),
                     observation,
@@ -3102,9 +3113,8 @@ impl Runtime {
                     status_changed_at_unix_ms: watch.status_changed_at_unix_ms,
                     source,
                     folder,
-                    inactivity_ms: None,
                     asking,
-                    waits,
+                    rests,
                 }
             })
             .collect()
@@ -3447,6 +3457,45 @@ pub(crate) mod tests {
     /// The agent rows the sidebar shows on this machine.
     pub(crate) fn show_agents(runtime: &mut Runtime, payload: SessionSnapshotPayload) {
         runtime.snapshot.navigator.agents = crate::sidebar::project_agents(payload).agents;
+    }
+
+    /// The agent rows `device` shows, as its connected session carries them,
+    /// or this machine's with no device.
+    pub(crate) fn show_rows(
+        runtime: &mut Runtime,
+        device: Option<&str>,
+        rows: Vec<crate::model::SidebarAgentSnapshot>,
+    ) {
+        let Some(device) = device else {
+            runtime.snapshot.navigator.agents = rows;
+            return;
+        };
+        runtime.snapshot.status.remote = vec![crate::model::RemoteStatusSnapshot {
+            target_id: device.into(),
+            state: "connected".into(),
+            message: None,
+            session: Some(crate::model::RemoteSessionSnapshot {
+                workspaces: Vec::new(),
+                agents: rows,
+                active_tab_ids: Default::default(),
+                focused_workspace_id: None,
+                focused_checkout_id: None,
+                focused_tab_id: None,
+                focused_pane_id: None,
+                pane_layouts: Vec::new(),
+                pane_hook_tokens: Default::default(),
+                issue_tokens: Default::default(),
+                issue_links: Default::default(),
+            }),
+            files: crate::model::RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            unreachable_since_unix_ms: None,
+        }];
+    }
+
+    /// The agent the delivery observation of `pane` names.
+    pub(crate) fn observed_actor(runtime: &Runtime, pane: &str) -> Actor {
+        runtime.delivery_observations[pane].actor.clone()
     }
 
     /// Lays on the row of `pane` the core's question about a brief it typed

@@ -140,6 +140,15 @@
                         "parent": {
                             "$ref": "#/definitions/Actor"
                         },
+                        "resting_since_unix_ms": {
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
+                        },
                         "status_changed_at_unix_ms": {
                             "format": "uint64",
                             "minimum": 0.0,
@@ -500,6 +509,15 @@
                         },
                         "parent": {
                             "$ref": "#/definitions/Actor"
+                        },
+                        "resting_since_unix_ms": {
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "status_changed_at_unix_ms": {
                             "format": "uint64",
@@ -875,6 +893,15 @@
                         },
                         "parent": {
                             "$ref": "#/definitions/Actor"
+                        },
+                        "resting_since_unix_ms": {
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "status_changed_at_unix_ms": {
                             "format": "uint64",
@@ -1396,6 +1423,15 @@
                         },
                         "parent": {
                             "$ref": "#/definitions/Actor"
+                        },
+                        "resting_since_unix_ms": {
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "status_changed_at_unix_ms": {
                             "format": "uint64",
@@ -4407,6 +4443,15 @@
                 "parent": {
                     "$ref": "#/definitions/Actor"
                 },
+                "resting_since_unix_ms": {
+                    "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
                 "status_changed_at_unix_ms": {
                     "format": "uint64",
                     "minimum": 0.0,
@@ -4517,6 +4562,15 @@
                         },
                         "parent": {
                             "$ref": "#/definitions/Actor"
+                        },
+                        "resting_since_unix_ms": {
+                            "description": "When the target began resting in this stretch without movement ([`Reading::resting`]): set on its first resting tick while no warning stands, kept through a lapse of the rest, and cleared only by the target's own movement or by a quiet or question warning. A stretch still resting [`SECOND_WARNING_MS`] from here is told once, as the waiting notice ([`waiting`]). Left out of the file while none.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "status_changed_at_unix_ms": {
                             "format": "uint64",
@@ -12354,7 +12408,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:e821ff0530839fde5b9c76dd9b3af9e3ee2706be4794e4650d1055efd8d29aae",
+    "digest": "sha256:4f2f32f099fca3b897fe311c4c3b605733bdba42e639d9eabd8e07f75aa82531",
     "envelopes": {
         "access": {
             "answer": "value",

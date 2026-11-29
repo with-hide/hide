@@ -263,6 +263,10 @@ fn an_install_loads_its_definition_and_a_removal_unloads_it_first() {
         "{written}"
     );
     assert!(written.contains("<key>RunAtLoad</key><true/>"), "{written}");
+    assert!(
+        written.contains("<key>ProcessType</key><string>Interactive</string>"),
+        "{written}"
+    );
     #[cfg(target_os = "macos")]
     lint(&home.join("list"));
     assert!(boundary.is_loaded("example.agent", home, &stop).unwrap());
@@ -679,6 +683,17 @@ fn a_login_agent_restarts_while_its_marker_exists_and_ends_when_removed() {
         });
         let first = starts()[0];
         assert!(alive(first));
+        // launchd says how it schedules the run: as it does an app, not as
+        // a daemon below the programs the account starts itself, which
+        // everything the run starts would inherit.
+        // getuid has no failure case and changes no process state.
+        let job = format!("gui/{}/{label}", unsafe { libc::getuid() });
+        let printed = std::process::Command::new("/bin/launchctl")
+            .args(["print", &job])
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&printed.stdout);
+        assert!(printed.contains("spawn type = interactive"), "{printed}");
         hide_platform::process::kill_tree(first).unwrap();
         wait("the restart after a kill", Duration::from_secs(30), &|| {
             starts().len() == 2
