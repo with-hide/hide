@@ -7076,6 +7076,50 @@ fn a_refusal_written_after_the_stops_read_is_read_again_with_summaries_off() {
     assert_eq!(harness.backend.calls(), 0, "nothing is analyzed");
 }
 
+/// Mission-115 (stop-sync): Claude Code writes its session file at the first
+/// record it keeps and keeps nothing of a prompt interrupted before its first
+/// output, so the operator's first message cancelled at once left no file;
+/// the read refused and nothing ended the hook's turn. A read that finds no
+/// file says, for the state it was asked under, that no turn ran; a read
+/// that lands takes it back.
+#[test]
+fn a_read_that_finds_no_session_file_says_no_turn_ran_for_its_state() {
+    let harness = Harness::new();
+    let (mut worker, woken, _source) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let path = harness
+        .home
+        .path()
+        .join(".claude/projects/-project/c0000000-0000-4000-8000-00000000000a.jsonl");
+    let rested = agent(&path, "done", 5);
+    observe(&mut worker, &rested);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &rested).and_then(|facts| facts.turn_ended),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
+    // Another state of the engine has no read of its own yet.
+    assert_eq!(
+        shown_facts(&worker, &agent(&path, "done", 6)).and_then(|facts| facts.turn_ended),
+        None
+    );
+
+    let written = harness.session(
+        "c0000000-0000-4000-8000-00000000000a",
+        "c0000000-0000-4000-8000-00000000000a",
+        &[("user", "고쳐줘"), ("assistant", "고치는 중")],
+    );
+    assert_eq!(written, path);
+    let working = agent(&path, "working", 7);
+    observe(&mut worker, &working);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &working).and_then(|facts| facts.turn_ended),
+        None,
+        "a read that lands says what the file holds"
+    );
+}
+
 /// A session reader that refuses with a given reason while one is set.
 struct Refusing {
     inner: NodeTranscripts,

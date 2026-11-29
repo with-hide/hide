@@ -573,6 +573,8 @@ export class RemoteScreens {
       if (input.type === "mouseDown" || input.type === "touchStart" || input.type === "gestureTapDown") screen.pressedAt = this.deps.now?.() ?? Date.now();
     });
     contents.on("focus", () => this.deps.browsers?.()?.viewFocused(contents));
+    // A new document has heard nothing of its tile's keyboard.
+    contents.on("dom-ready", () => this.deps.browsers?.()?.remoteDocumentReady(screen.source));
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
       if (!mainFrame || code === -3) return; // -3: a load another load replaced
       if (screen.state !== "failed") this.failed(device, screen.key, "not_connected");

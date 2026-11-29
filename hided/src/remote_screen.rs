@@ -28,7 +28,7 @@
 //! device has another host now is refused: a page one host's key loaded
 //! never reaches a host that took the same device id after it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -113,6 +113,28 @@ impl Seat {
             .get(&(self.key, self.viewer.view.clone()))
             .cloned()
     }
+
+    /// This view holds the keyboard drawing `keyboard`, or lets go of it
+    /// with none (`window_focus` from its page). The keyboard is kept on the
+    /// seat, so the core hears it as this view's and it ends with the seat:
+    /// a newer view of the same guest starts with none, and a view that ends
+    /// takes it along (`docs/adr/0063-a-paired-view-is-the-operator.md`). A
+    /// view whose place a newer one took says nothing more.
+    pub fn hold_keyboard(&self, keyboard: Option<crate::demand::FocusScreen>) {
+        let mut seats = lock(&self.screens.seats);
+        let Some(held) = seats.get_mut(&self.key).filter(|held| held.id == self.id) else {
+            return;
+        };
+        if held.keyboard == keyboard {
+            return;
+        }
+        held.keyboard = keyboard;
+        hide_core::diagnostic!(json!({
+            "component": "remote_screen", "kind": "view.keyboard",
+            "device": self.viewer.device, "draws": keyboard.map(crate::demand::FocusScreen::as_str),
+        }));
+        self.screens.tell_core(&seats);
+    }
 }
 
 impl Drop for Seat {
@@ -128,12 +150,14 @@ impl Drop for Seat {
 }
 
 /// A guest's view seated now: the one view its machine admitted, under the
-/// grant's generation it attached with.
+/// grant's generation it attached with, and what it draws while it holds the
+/// keyboard.
 struct Seated {
     id: u64,
     taken: Arc<Notify>,
     view: String,
     generation: u64,
+    keyboard: Option<crate::demand::FocusScreen>,
 }
 
 /// Why a view was not seated.
@@ -285,26 +309,33 @@ impl RemoteScreens {
         let _ = self.state.set(state);
     }
 
-    /// The machines whose view is seated now, by key, sorted: what the core
-    /// is told of them (`remote_views`).
-    fn showing(seats: &HashMap<PeerKey, Seated>) -> Vec<String> {
+    /// The machines whose view is seated now, by key, sorted, and what each
+    /// that holds the keyboard draws: what the core is told of them
+    /// (`remote_views`).
+    fn showing(seats: &HashMap<PeerKey, Seated>) -> (Vec<String>, BTreeMap<String, &'static str>) {
         let mut machines = seats.keys().map(PeerKey::to_hex).collect::<Vec<_>>();
         machines.sort();
-        machines
+        let keyboards = seats
+            .iter()
+            .filter_map(|(key, seated)| Some((key.to_hex(), seated.keyboard?.as_str())))
+            .collect();
+        (machines, keyboards)
     }
 
     /// Tells the core which machines show this one now, a look chosen in a
     /// view counting only while its machine does (`docs/status-model.md`,
-    /// Hide owns the read axis). Called under the seats' lock, so two changes
-    /// reach the core in the order they happened; before the daemon's state
-    /// is built there is no view and no core to tell.
+    /// Hide owns the read axis), and which of them hold the keyboard, the
+    /// View in front of them then seen. Called under the seats' lock, so two
+    /// changes reach the core in the order they happened; before the
+    /// daemon's state is built there is no view and no core to tell.
     fn tell_core(&self, seats: &HashMap<PeerKey, Seated>) {
         let Some(state) = self.state.get() else {
             return;
         };
+        let (machines, keyboards) = Self::showing(seats);
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION, "kind": "remote_views",
-            "payload": {"machines": Self::showing(seats)},
+            "payload": {"machines": machines, "keyboards": keyboards},
         });
         if let Err(error) = state.core.dispatch(event.to_string().into_bytes()) {
             hide_core::diagnostic!(json!({
@@ -324,7 +355,11 @@ impl RemoteScreens {
             }
             return Err(SeatRefused::Full);
         }
-        let shown = replacing.is_none();
+        // Its machine shows this one again, or the view it replaces held the
+        // keyboard, which the new view does not hold yet.
+        let told = replacing
+            .as_ref()
+            .is_none_or(|replaced| replaced.keyboard.is_some());
         if let Some(replaced) = replacing {
             replaced.taken.notify_one();
         }
@@ -337,12 +372,14 @@ impl RemoteScreens {
                 taken: Arc::clone(&taken),
                 view: viewer.view.clone(),
                 generation: viewer.generation,
+                keyboard: None,
             },
         );
         self.views.fetch_add(1, Ordering::SeqCst);
         // Its machine shows this one again: a look chosen there counts again.
-        // A view taking its own machine's earlier place changes nothing.
-        if shown {
+        // A view taking its own machine's earlier place changes nothing but
+        // the keyboard the earlier one held.
+        if told {
             self.tell_core(&seats);
         }
         Ok(Seat {
@@ -1294,23 +1331,63 @@ mod tests {
     /// The machines the core is told show this one (`remote_views`) are the
     /// guests seated now: a guest's view that takes its own earlier place
     /// keeps it showing, the earlier view's end does not take it away, and
-    /// its last view's end does.
+    /// its last view's end does. Each view's keyboard is told with it and
+    /// is that view's alone: a newer view of the same guest starts with
+    /// none, the view it replaced can no longer move it, and the seat's end
+    /// takes it along (ADR 0063).
     #[tokio::test]
-    async fn the_machines_showing_this_one_are_the_guests_seated_now() {
+    async fn the_machines_showing_this_one_are_the_guests_seated_now_each_with_its_own_keyboard() {
+        use crate::demand::FocusScreen::{Desk, Workspace};
         let screens = RemoteScreens::new();
         let showing = || RemoteScreens::showing(&lock(&screens.seats));
         let key = |byte: u8| PeerKey::from_bytes([byte; 32]).to_hex();
-        assert!(showing().is_empty());
+        let none = BTreeMap::new;
+        assert_eq!(showing(), (vec![], none()));
         let first = screens.seat(viewer(2)).unwrap();
         let other = screens.seat(viewer(1)).unwrap();
-        assert_eq!(showing(), vec![key(1), key(2)], "by key, sorted");
+        assert_eq!(showing(), (vec![key(1), key(2)], none()), "by key, sorted");
+        first.hold_keyboard(Some(Workspace));
+        other.hold_keyboard(Some(Desk));
+        other.hold_keyboard(None);
+        assert_eq!(
+            showing(),
+            (
+                vec![key(1), key(2)],
+                BTreeMap::from([(key(2), "workspace")])
+            ),
+            "each view's own keyboard"
+        );
         let second = screens.seat(viewer(2)).unwrap();
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], none()),
+            "a newer view of the same guest holds no keyboard yet"
+        );
+        first.hold_keyboard(Some(Desk));
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], none()),
+            "the replaced view moves nothing"
+        );
         drop(first);
-        assert_eq!(showing(), vec![key(1), key(2)], "the replaced view's end");
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], none()),
+            "the replaced view's end"
+        );
+        second.hold_keyboard(Some(Desk));
+        assert_eq!(
+            showing(),
+            (vec![key(1), key(2)], BTreeMap::from([(key(2), "desk")]))
+        );
         drop(second);
-        assert_eq!(showing(), vec![key(1)], "its last view's end");
+        assert_eq!(
+            showing(),
+            (vec![key(1)], none()),
+            "its last view's end takes its keyboard along"
+        );
         drop(other);
-        assert!(showing().is_empty());
+        assert_eq!(showing(), (vec![], none()));
     }
 
     fn asset(host: u8, build: &str, path: &str) -> AssetKey {

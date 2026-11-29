@@ -656,6 +656,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
             answering={composer.onStop !== undefined}
             stopHint={t("desk.queue.stopHint")}
             onStop={composer.onStop}
+            escapeStops
           >
             {composer.bar}
           </DeskComposer>

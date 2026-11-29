@@ -127,6 +127,14 @@ pub(crate) struct PaneRecord {
     /// session again and shows its rows as the engine reports them meanwhile.
     #[serde(skip)]
     pub(crate) turn_end_owed: Option<u64>,
+    /// The session (its reference token) whose read under this engine state
+    /// found no session file: the session recorded no turn. Claude Code
+    /// writes its file at the first record it keeps and keeps nothing of a
+    /// prompt interrupted before its first output, so a first turn the
+    /// operator cancelled at once leaves none, and only this says the turn
+    /// never ran. Not saved, as `turns_seq` is not.
+    #[serde(skip)]
+    pub(crate) unrecorded: Option<(String, u64)>,
     /// The stopped lifecycle state whose final analysis must land before
     /// announcing Done. Ephemeral: restarting never replays old notices.
     #[serde(skip)]
@@ -270,6 +278,7 @@ impl PaneRecord {
     /// already said.
     pub(crate) fn forget_engine_state(&mut self) {
         self.turns_seq = None;
+        self.unrecorded = None;
         self.turn_end_owed = None;
         self.notice_owed = None;
         self.notice_finalized = None;
@@ -407,6 +416,7 @@ impl PaneRecord {
         self.incarnation = None;
         self.turns = None;
         self.turns_seq = None;
+        self.unrecorded = None;
     }
 
     /// What the last complete read says the agent waits for, with the engine
