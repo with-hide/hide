@@ -255,7 +255,10 @@ mod tests {
     fn a_prompt_that_lands_before_the_ended_turn_is_read_starts_its_own_turn() {
         let mut starts = TurnStarts::default();
         assert_eq!(laid(&mut starts, payload("idle", 3, None), 1_000), None);
-        assert_eq!(laid(&mut starts, payload("working", 4, None), 2_000), Some(2_000));
+        assert_eq!(
+            laid(&mut starts, payload("working", 4, None), 2_000),
+            Some(2_000)
+        );
         // An agent with no hook ended its turn; until its session is read the
         // row still reads working.
         let mut ended = payload("idle", 5, None);
@@ -266,7 +269,10 @@ mod tests {
         assert_eq!(agent_activity(&ended.agents[0]), AgentActivity::Working);
         assert_eq!(laid(&mut starts, ended, 60_000), None);
         // A letter typed into it at once is a new turn.
-        assert_eq!(laid(&mut starts, payload("working", 6, None), 60_200), Some(60_200));
+        assert_eq!(
+            laid(&mut starts, payload("working", 6, None), 60_200),
+            Some(60_200)
+        );
     }
 
     #[test]
@@ -306,34 +312,58 @@ mod tests {
         // A device's link ended and came back while the agent began a turn: the
         // new engine counts from the start again, here past the last one's count.
         starts.engine_ended(|pane| pane == PANE);
-        assert_eq!(laid(&mut starts, payload("working", 2, None), 500_000), None);
-        assert_eq!(laid(&mut starts, payload("working", 3, None), 501_000), None);
+        assert_eq!(
+            laid(&mut starts, payload("working", 2, None), 500_000),
+            None
+        );
+        assert_eq!(
+            laid(&mut starts, payload("working", 3, None), 501_000),
+            None
+        );
         // Its next turn has a start; another device's engine ending leaves it.
         assert_eq!(laid(&mut starts, payload("idle", 4, None), 502_000), None);
-        assert_eq!(laid(&mut starts, payload("working", 5, None), 503_000), Some(503_000));
+        assert_eq!(
+            laid(&mut starts, payload("working", 5, None), 503_000),
+            Some(503_000)
+        );
         starts.engine_ended(|pane| pane != PANE);
-        assert_eq!(laid(&mut starts, payload("working", 1, None), 504_000), Some(503_000));
+        assert_eq!(
+            laid(&mut starts, payload("working", 1, None), 504_000),
+            Some(503_000)
+        );
         // A link that ends again brings an engine whose count is below the last.
         assert_eq!(laid(&mut starts, payload("idle", 6, None), 505_000), None);
         starts.engine_ended(|pane| pane == PANE);
-        assert_eq!(laid(&mut starts, payload("working", 0, None), 900_000), None);
+        assert_eq!(
+            laid(&mut starts, payload("working", 0, None), 900_000),
+            None
+        );
         // Without the link's end, a lower count is the same engine's pane seen on.
         let mut same = TurnStarts::default();
         assert_eq!(laid(&mut same, payload("idle", 9, None), 1_000), None);
-        assert_eq!(laid(&mut same, payload("working", 2, None), 2_000), Some(2_000));
+        assert_eq!(
+            laid(&mut same, payload("working", 2, None), 2_000),
+            Some(2_000)
+        );
     }
 
     #[test]
     fn a_turn_that_asks_before_the_core_sees_it_work_has_no_start() {
         // The prompt and its approval passed within one pass after rest; the
         // answer resumes the same turn, not a new one.
-        for asks in [payload("blocked", 5, None), payload("idle", 5, Some(HookTurn::Waiting))] {
+        for asks in [
+            payload("blocked", 5, None),
+            payload("idle", 5, Some(HookTurn::Waiting)),
+        ] {
             let mut starts = TurnStarts::default();
             assert_eq!(laid(&mut starts, payload("idle", 3, None), 1_000), None);
             assert_eq!(laid(&mut starts, asks, 2_000), None);
             assert_eq!(laid(&mut starts, payload("working", 6, None), 62_000), None);
             assert_eq!(laid(&mut starts, payload("idle", 7, None), 70_000), None);
-            assert_eq!(laid(&mut starts, payload("working", 8, None), 80_000), Some(80_000));
+            assert_eq!(
+                laid(&mut starts, payload("working", 8, None), 80_000),
+                Some(80_000)
+            );
         }
     }
 

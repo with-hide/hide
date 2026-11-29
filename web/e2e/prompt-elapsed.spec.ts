@@ -55,7 +55,7 @@ test("prompt elapsed survives state changes and restart, advances only when a ne
     await expect(taskTime).toHaveCount(0, { timeout: 30_000 });
     continueFixtureTranscript(engine, "no-prompt", { task: "새 세션 요청", at: Date.now() - 2 * 60_000 - 5_000 });
     await setAgentState(daemon, pane, "working");
-    await expect(taskTime).toHaveText(/^\d+s$/, { timeout: 30_000 });
+    await expect(taskTime).toHaveText(/^\d+s$/);
     await setAgentState(daemon, pane, "idle");
     await expect(taskTime).toHaveText("2m", { timeout: 30_000 });
   } finally {
