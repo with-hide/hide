@@ -324,3 +324,33 @@ fn a_device_child_that_finished_while_its_link_was_down_reads_finished_once_it_i
     assert_eq!(parent(&runtime).descendant_counts.done, 1);
     assert!(!parent(&runtime).unread, "another reconnect is no news");
 }
+
+/// mission-115: the device's agent began a turn while its link was down. The
+/// next link's engine counts its states from the start again, here past the
+/// last link's count, so nothing in its numbers says the turn began before
+/// it; the link's end does. The row's time stays the session's, never the
+/// reconnect, and the next turn the core sees begin dates the row.
+#[test]
+fn a_device_turn_begun_while_its_link_was_down_is_not_dated_by_the_reconnect() {
+    let state = tempfile::tempdir().unwrap();
+    let mut runtime = core_with_device(state.path());
+    let mut labels = Labels::new();
+    runtime.begin_read_connection(Some(DEVICE));
+    device_pass(&mut runtime, &mut labels, "idle", 1);
+    let at_rest = child(&runtime).last_prompt_at_unix_ms;
+
+    reconnect(&mut runtime, &mut labels);
+    device_pass(&mut runtime, &mut labels, "working", 2);
+    assert!(child(&runtime).state.working);
+    assert_eq!(child(&runtime).last_prompt_at_unix_ms, at_rest);
+
+    device_pass(&mut runtime, &mut labels, "idle", 3);
+    let before = crate::links::now_ms();
+    device_pass(&mut runtime, &mut labels, "working", 4);
+    let after = crate::links::now_ms();
+    let started = child(&runtime).last_prompt_at_unix_ms;
+    assert!(
+        started.is_some_and(|at| (before..=after).contains(&at)),
+        "{started:?} not in {before}..={after}"
+    );
+}

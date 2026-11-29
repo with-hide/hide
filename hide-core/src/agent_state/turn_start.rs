@@ -7,12 +7,13 @@
 //! engine's state), so the time never waits for the session read that lands
 //! after it. A turn the core did not see begin (one already running when this
 //! core, or a device's engine, first showed the pane, or one the pane's new
-//! agent or session brought) has no start here, and the row's time is then the
-//! session's own request.
+//! agent or session brought, or one that may have begun unseen while the pane
+//! waited or could not be read) has no start here, and the row's time is then
+//! the session's own request.
 
 use std::collections::{HashMap, HashSet};
 
-use super::axes::{AgentActivity, agent_activity, agent_blocked};
+use super::axes::{AgentActivity, agent_activity, agent_blocked, turn_end_read_owed};
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 
 /// Each pane's running turn, kept only for the panes the last pass listed.
@@ -24,10 +25,6 @@ pub(crate) struct TurnStarts {
 #[derive(Debug)]
 struct Pane {
     who: Who,
-    /// The engine's state count the pane was last seen under: a lower one is
-    /// a new engine counting from its start again, whose states say nothing
-    /// of the turns before it.
-    seq: Option<u64>,
     turn: Turn,
 }
 
@@ -74,6 +71,11 @@ enum Moment {
 impl Moment {
     fn of(agent: &SessionAgentPayload) -> Self {
         match agent_activity(agent) {
+            // The row stays working until the ended turn's session is read,
+            // but the turn is over: a prompt that lands first starts its own.
+            AgentActivity::Working if agent.hook.is_none() && turn_end_read_owed(agent) => {
+                Self::Resting
+            }
             AgentActivity::Working => Self::Working,
             AgentActivity::Stopped if !agent_blocked(agent) => Self::Resting,
             AgentActivity::Stopped | AgentActivity::Unknown => Self::Held,
@@ -93,8 +95,11 @@ impl Turn {
 
     fn next(self, moment: Moment, now_unix_ms: u64) -> Self {
         match (self, moment) {
-            (Self::Resting, Moment::Working) => Self::Seen(now_unix_ms),
             (_, Moment::Resting) => Self::Resting,
+            (Self::Resting, Moment::Working) => Self::Seen(now_unix_ms),
+            // A wait or an unreadable state right after rest: a turn may have
+            // begun and asked within one pass, so its start went unseen.
+            (Self::Resting, Moment::Held) => Self::Unseen,
             (turn, _) => turn,
         }
     }
@@ -128,20 +133,15 @@ impl TurnStarts {
             };
             let pane = key(pane);
             let who = Who::of(agent);
-            let seq = agent.state_change_seq;
             let moment = Moment::of(agent);
             let turn = match self.panes.get_mut(&pane) {
-                Some(kept)
-                    if kept.who == who
-                        && !matches!((kept.seq, seq), (Some(before), Some(now)) if now < before) =>
-                {
+                Some(kept) if kept.who == who => {
                     kept.turn = kept.turn.next(moment, now_unix_ms);
-                    kept.seq = seq;
                     kept.turn
                 }
                 _ => {
                     let turn = Turn::first(moment);
-                    self.panes.insert(pane.clone(), Pane { who, seq, turn });
+                    self.panes.insert(pane.clone(), Pane { who, turn });
                     turn
                 }
             };
@@ -150,6 +150,15 @@ impl TurnStarts {
         }
         self.panes
             .retain(|pane, _| !owns(pane) || listed.contains(pane));
+    }
+
+    /// The engine that read the panes `owns` speaks for ended with its
+    /// device's link, as the hook facts are told
+    /// (`agent_hooks::facts::HookFacts::engine_ended`): the next engine's
+    /// states say nothing of the turns before it, so each of those panes is
+    /// seen anew and a turn running then has no start the core saw.
+    pub(crate) fn engine_ended(&mut self, owns: impl Fn(&str) -> bool) {
+        self.panes.retain(|pane, _| !owns(pane));
     }
 }
 
@@ -243,6 +252,24 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_that_lands_before_the_ended_turn_is_read_starts_its_own_turn() {
+        let mut starts = TurnStarts::default();
+        assert_eq!(laid(&mut starts, payload("idle", 3, None), 1_000), None);
+        assert_eq!(laid(&mut starts, payload("working", 4, None), 2_000), Some(2_000));
+        // An agent with no hook ended its turn; until its session is read the
+        // row still reads working.
+        let mut ended = payload("idle", 5, None);
+        ended.agents[0].facts = Some(crate::request_view::RowFacts {
+            turn_end_unread: true,
+            ..Default::default()
+        });
+        assert_eq!(agent_activity(&ended.agents[0]), AgentActivity::Working);
+        assert_eq!(laid(&mut starts, ended, 60_000), None);
+        // A letter typed into it at once is a new turn.
+        assert_eq!(laid(&mut starts, payload("working", 6, None), 60_200), Some(60_200));
+    }
+
+    #[test]
     fn a_turn_already_running_when_the_pane_is_first_seen_has_no_start() {
         let mut starts = TurnStarts::default();
         // This core started while the agent worked.
@@ -275,22 +302,39 @@ mod tests {
     #[test]
     fn a_new_engine_s_first_working_state_is_not_a_turn_the_core_saw_begin() {
         let mut starts = TurnStarts::default();
-        assert_eq!(laid(&mut starts, payload("idle", 7, None), 1_000), None);
-        assert_eq!(
-            laid(&mut starts, payload("working", 8, None), 2_000),
-            Some(2_000)
-        );
-        assert_eq!(laid(&mut starts, payload("idle", 9, None), 3_000), None);
-        // A device's link came back: its engine counts from the start again while
-        // the agent works on a turn begun before.
-        assert_eq!(
-            laid(&mut starts, payload("working", 2, None), 500_000),
-            None
-        );
-        assert_eq!(
-            laid(&mut starts, payload("working", 3, None), 501_000),
-            None
-        );
+        assert_eq!(laid(&mut starts, payload("idle", 1, None), 1_000), None);
+        // A device's link ended and came back while the agent began a turn: the
+        // new engine counts from the start again, here past the last one's count.
+        starts.engine_ended(|pane| pane == PANE);
+        assert_eq!(laid(&mut starts, payload("working", 2, None), 500_000), None);
+        assert_eq!(laid(&mut starts, payload("working", 3, None), 501_000), None);
+        // Its next turn has a start; another device's engine ending leaves it.
+        assert_eq!(laid(&mut starts, payload("idle", 4, None), 502_000), None);
+        assert_eq!(laid(&mut starts, payload("working", 5, None), 503_000), Some(503_000));
+        starts.engine_ended(|pane| pane != PANE);
+        assert_eq!(laid(&mut starts, payload("working", 1, None), 504_000), Some(503_000));
+        // A link that ends again brings an engine whose count is below the last.
+        assert_eq!(laid(&mut starts, payload("idle", 6, None), 505_000), None);
+        starts.engine_ended(|pane| pane == PANE);
+        assert_eq!(laid(&mut starts, payload("working", 0, None), 900_000), None);
+        // Without the link's end, a lower count is the same engine's pane seen on.
+        let mut same = TurnStarts::default();
+        assert_eq!(laid(&mut same, payload("idle", 9, None), 1_000), None);
+        assert_eq!(laid(&mut same, payload("working", 2, None), 2_000), Some(2_000));
+    }
+
+    #[test]
+    fn a_turn_that_asks_before_the_core_sees_it_work_has_no_start() {
+        // The prompt and its approval passed within one pass after rest; the
+        // answer resumes the same turn, not a new one.
+        for asks in [payload("blocked", 5, None), payload("idle", 5, Some(HookTurn::Waiting))] {
+            let mut starts = TurnStarts::default();
+            assert_eq!(laid(&mut starts, payload("idle", 3, None), 1_000), None);
+            assert_eq!(laid(&mut starts, asks, 2_000), None);
+            assert_eq!(laid(&mut starts, payload("working", 6, None), 62_000), None);
+            assert_eq!(laid(&mut starts, payload("idle", 7, None), 70_000), None);
+            assert_eq!(laid(&mut starts, payload("working", 8, None), 80_000), Some(80_000));
+        }
     }
 
     #[test]

@@ -269,6 +269,8 @@ impl Runtime {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .engine_ended(|pane| crate::address::is_pane_of(pane, device_id));
+        self.turn_starts
+            .engine_ended(|pane| crate::address::is_pane_of(pane, device_id));
         self.remote_controls.remove(device_id);
         let import_changed = self.retire_device_herdr_import(device_id);
         if let Some(sync) = self

@@ -1712,19 +1712,25 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
         }
         None => {}
     }
+    if turn_end_read_owed(agent) {
+        return AgentActivity::Working;
+    }
     match agent.agent_status.as_deref() {
         Some("working") => AgentActivity::Working,
-        Some("idle") | Some("done")
-            if agent
-                .facts
-                .as_ref()
-                .is_some_and(|facts| facts.turn_end_unread) =>
-        {
-            AgentActivity::Working
-        }
         Some("idle") | Some("done") => AgentActivity::Stopped,
         _ => AgentActivity::Unknown,
     }
+}
+
+/// Whether the engine ended the agent's turn and its session is not read yet:
+/// the row is not yet a stop (#902), so [`agent_activity`] reads it working
+/// when no hook turn speaks, though the turn on the engine is over.
+pub(crate) fn turn_end_read_owed(agent: &SessionAgentPayload) -> bool {
+    matches!(agent.agent_status.as_deref(), Some("idle" | "done"))
+        && agent
+            .facts
+            .as_ref()
+            .is_some_and(|facts| facts.turn_end_unread)
 }
 
 /// Where an agent stands in the start the engine made of it.
