@@ -268,7 +268,7 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
 /// which is the best word of its start there is. None at rest.
 fn started(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<u64> {
     match kept {
-        Kept::Seen(at) => Some(at),
+        Kept::Seen { at, .. } => Some(at),
         Kept::Unseen if phase != TurnPhase::Resting => session_request_at(agent),
         Kept::Unseen | Kept::Resting { .. } => None,
     }
@@ -286,6 +286,18 @@ fn session_request_at(agent: &SessionAgentPayload) -> Option<u64> {
             .filter(|at| *at > 0)
             .max()
     })
+}
+
+/// The session's latest request of the operator's, as its read recorded
+/// it: never a wake the agent's runtime made, which the read does not count
+/// as a request (`hide_session::INJECTED_PREFIXES`), nor a letter's bell.
+fn operator_request_at(agent: &SessionAgentPayload) -> Option<u64> {
+    agent
+        .facts
+        .as_ref()
+        .and_then(|facts| facts.operator_request.as_ref())
+        .map(|request| request.at_unix_ms)
+        .filter(|at| *at > 0)
 }
 
 /// The time a row counts from: the running turn's start, else, at rest,
@@ -463,14 +475,31 @@ impl Who {
 /// What is kept of a pane's turn between passes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kept {
-    /// At rest; `before` is the start of the turn that rested, if one ran
-    /// (`None` inside for one whose start the core did not see), which the
-    /// turn takes up again if it rested waiting.
-    Resting { before: Option<Option<u64>> },
-    /// It began at this time, in epoch milliseconds.
-    Seen(u64),
+    /// At rest since `since`, in epoch milliseconds; `before` is the start
+    /// of the turn that rested, if one ran (`None` inside for one whose
+    /// start the core did not see), which the turn takes up again if it
+    /// rested waiting.
+    Resting {
+        before: Option<Option<u64>>,
+        since: u64,
+    },
+    /// It began at `at`, in epoch milliseconds. `rested` is when the turn
+    /// rested waiting before it went on, for a turn taken up again: a
+    /// request of the operator's the session records after that is a new
+    /// turn's.
+    Seen { at: u64, rested: Option<u64> },
     /// It may run, but the core did not see it begin.
     Unseen,
+}
+
+/// What says the operator began a turn: Hide typed their words and no turn
+/// has taken them yet (`Turns::typing`), or the session's latest request of
+/// theirs, as its read recorded it. A wake the agent's runtime makes (a
+/// background task's notice, a subagent's or a child's result) is neither.
+#[derive(Clone, Copy)]
+struct Asked {
+    typed: bool,
+    operator_at: Option<u64>,
 }
 
 /// What a pass says of the pane's turn.
@@ -497,9 +526,12 @@ impl Moment {
 impl Kept {
     /// The turn of a pane seen for the first time, or anew: one that may run
     /// has no start the core saw.
-    fn first(moment: Moment) -> Self {
+    fn first(moment: Moment, now_unix_ms: u64) -> Self {
         match moment {
-            Moment::Resting => Self::Resting { before: None },
+            Moment::Resting => Self::Resting {
+                before: None,
+                since: now_unix_ms,
+            },
             Moment::Working | Moment::Held => Self::Unseen,
         }
     }
@@ -507,36 +539,61 @@ impl Kept {
     /// The pane's turn after a pass that says `moment`, and whether the pass
     /// began a turn of its own. `waited` says the rest the pane was last shown
     /// in was a wait (`settle`): its turn was not over, and working, asking or
-    /// unreadable again is the same turn.
-    fn step(self, moment: Moment, now_unix_ms: u64, waited: bool) -> (Self, bool) {
+    /// unreadable again is the same turn, unless the operator began it
+    /// (`asked`): their words start a new turn whatever it waited on. A
+    /// request of theirs the session's read records only after the turn went
+    /// on starts the new turn then, at the request's own time.
+    fn step(self, moment: Moment, now_unix_ms: u64, waited: bool, asked: Asked) -> (Self, bool) {
+        let waited = waited && !asked.typed;
         let next = self.follow(moment, now_unix_ms, waited);
         let resumed = waited
             && matches!(
                 self,
                 Self::Resting {
-                    before: Some(Some(_))
+                    before: Some(Some(_)),
+                    ..
                 }
             );
         let began = matches!(self, Self::Resting { .. })
             && !matches!(next, Self::Resting { .. })
             && !resumed;
-        (next, began)
+        match next {
+            Self::Seen {
+                rested: Some(rested),
+                ..
+            } => match asked.operator_at.filter(|at| *at > rested) {
+                Some(at) => (Self::Seen { at, rested: None }, true),
+                None => (next, began),
+            },
+            _ => (next, began),
+        }
     }
 
     fn follow(self, moment: Moment, now_unix_ms: u64, waited: bool) -> Self {
         match (self, moment) {
-            (Self::Seen(at), Moment::Resting) => Self::Resting {
+            (Self::Seen { at, .. }, Moment::Resting) => Self::Resting {
                 before: Some(Some(at)),
+                since: now_unix_ms,
             },
-            (Self::Unseen, Moment::Resting) => Self::Resting { before: Some(None) },
+            (Self::Unseen, Moment::Resting) => Self::Resting {
+                before: Some(None),
+                since: now_unix_ms,
+            },
             (rest @ Self::Resting { .. }, Moment::Resting) => rest,
             (
                 Self::Resting {
                     before: Some(before),
+                    since,
                 },
                 Moment::Working | Moment::Held,
-            ) if waited => before.map_or(Self::Unseen, Self::Seen),
-            (Self::Resting { .. }, Moment::Working) => Self::Seen(now_unix_ms),
+            ) if waited => before.map_or(Self::Unseen, |at| Self::Seen {
+                at,
+                rested: Some(since),
+            }),
+            (Self::Resting { .. }, Moment::Working) => Self::Seen {
+                at: now_unix_ms,
+                rested: None,
+            },
             // Asking or unreadable right after rest: a turn may have begun
             // and asked within one pass, so its start went unseen.
             (Self::Resting { .. }, Moment::Held) => Self::Unseen,
@@ -585,7 +642,7 @@ impl Turns {
             let mut first = false;
             let kept = self.panes.entry(pane.clone()).or_insert_with(|| {
                 first = true;
-                let kept = Kept::first(Moment::of(turn.shown.phase));
+                let kept = Kept::first(Moment::of(turn.shown.phase), now_unix_ms);
                 Pane {
                     who,
                     kept,
@@ -599,9 +656,16 @@ impl Turns {
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
-                let (next, began) =
-                    kept.kept
-                        .step(Moment::of(turn.shown.phase), now_unix_ms, waited(&pane));
+                let asked = Asked {
+                    typed: kept.words.as_ref().is_some_and(|words| words.turn.is_none()),
+                    operator_at: operator_request_at(agent),
+                };
+                let (next, began) = kept.kept.step(
+                    Moment::of(turn.shown.phase),
+                    now_unix_ms,
+                    waited(&pane),
+                    asked,
+                );
                 kept.kept = next;
                 if began {
                     kept.began = agent.state_change_seq;
@@ -1086,6 +1150,60 @@ mod tests {
         turn_after(&mut starts, payload("idle", 8, None), false, 93_000);
         let next = turn_after(&mut starts, payload("working", 9, None), false, 95_000);
         assert_eq!(next.started_at_unix_ms, Some(95_000));
+    }
+
+    /// The pane's pass at `seq` whose session read recorded the operator's
+    /// latest request at `asked`.
+    fn asked_at(status: &str, seq: u64, asked: u64) -> SessionSnapshotPayload {
+        let mut payload = payload(status, seq, None);
+        payload.agents[0].facts = Some(crate::request_view::RowFacts {
+            operator_request: Some(
+                serde_json::from_value(json!({"text": "다음", "at_unix_ms": asked, "requester": {"kind": "operator"}}))
+                    .expect("a request"),
+            ),
+            ..Default::default()
+        });
+        payload
+    }
+
+    /// Mission-115 stop-restore: words the operator sends while a turn waits
+    /// on its background work begin a new turn at 0 s, whether Hide typed
+    /// them or the session's read records them; only a wake the agent's
+    /// runtime made, which is no request of theirs, goes on with the turn
+    /// that waited.
+    #[test]
+    fn the_operator_s_words_after_a_wait_begin_a_new_turn_and_a_wake_does_not() {
+        let waiting = |starts: &mut Turns| {
+            turn_after(starts, asked_at("idle", 1, 500), false, 1_000);
+            let first = turn_after(starts, asked_at("working", 2, 500), false, 2_000);
+            assert_eq!(first.started_at_unix_ms, Some(2_000));
+            turn_after(starts, asked_at("idle", 3, 500), false, 3_000);
+            turn_after(starts, asked_at("idle", 4, 500), true, 4_000);
+        };
+        // Hide types the operator's words into the waiting agent.
+        let mut typed = Turns::default();
+        waiting(&mut typed);
+        typed.typing(PANE, "이제 테스트를 돌려 줘");
+        let sent = turn_after(&mut typed, asked_at("working", 5, 500), true, 60_000);
+        assert_eq!(sent.started_at_unix_ms, Some(60_000));
+
+        // The operator types in the terminal: the turn goes on until the read
+        // records their request, then counts from it.
+        let mut terminal = Turns::default();
+        waiting(&mut terminal);
+        let unread = turn_after(&mut terminal, asked_at("working", 5, 500), true, 60_000);
+        assert_eq!(unread.started_at_unix_ms, Some(2_000));
+        let read = turn_after(&mut terminal, asked_at("working", 5, 59_900), true, 60_100);
+        assert_eq!(read.started_at_unix_ms, Some(59_900));
+        let held = turn_after(&mut terminal, asked_at("working", 6, 59_900), true, 61_000);
+        assert_eq!(held.started_at_unix_ms, Some(59_900));
+
+        // A background task's notice wakes it: the same turn, and a request
+        // of the operator's made before the turn rested is that turn's own.
+        let mut woken = Turns::default();
+        waiting(&mut woken);
+        let again = turn_after(&mut woken, asked_at("working", 5, 2_500), true, 60_000);
+        assert_eq!(again.started_at_unix_ms, Some(2_000));
     }
 
     #[test]
