@@ -398,6 +398,7 @@ export class DesktopHost {
   private listenRemoteScreens(): void {
     const egress = new RemoteEgress({
       daemon: () => this.remoteDaemon(), log: this.log,
+      inUse: (partition) => this.browsers?.partitionInUse(partition) ?? false,
       // A pairing made again under the same key: its pages move to the new pairing's storage.
       repaired: (device, key) => {
         this.browsers?.closeRemotePages(device, key);

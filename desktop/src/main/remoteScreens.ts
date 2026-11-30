@@ -390,6 +390,8 @@ export class RemoteScreens {
       ensure: () => this.deps.egress?.ensure(device, key) ?? Promise.resolve("remote_update_here"),
       partition: () => this.deps.egress?.partition(device, key) ?? null,
       filePartition: () => this.deps.egress?.filePartition(device, key) ?? null,
+      devicePartition: (page) => this.deps.egress?.devicePartition(device, key, page) ?? Promise.resolve({ refused: "remote_update_here" }),
+      holds: (partition) => this.deps.egress?.holds(device, key, partition) ?? false,
       storage: () => {
         const pairing = this.deps.egress?.pairing(device, key) ?? null;
         if (!this.deps.storage) return "live";
@@ -447,9 +449,11 @@ export class RemoteScreens {
     const body: unknown = await answer.json().catch(() => null);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
     if (!answer.ok) return { refused: typeof fields.reason === "string" && fields.reason.length <= 64 ? fields.reason : "not_connected" };
-    const { url, source_url, own, root } = fields;
+    const { url, source_url, own, root, device: page } = fields;
     if (typeof url !== "string" || typeof source_url !== "string" || fields.load !== load || typeof own !== "boolean" || url.length > 8192 || (root !== undefined && (typeof root !== "string" || root.length > 8192))) return { refused: "remote_route_invalid" };
-    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}) };
+    // The device whose page it is, which a routed loopback page keeps its storage by (`devicePartition`); an older core there names none.
+    if (page !== undefined && (typeof page !== "string" || page.length === 0 || page.length > 256)) return { refused: "remote_route_invalid" };
+    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}) };
   }
 
   /**

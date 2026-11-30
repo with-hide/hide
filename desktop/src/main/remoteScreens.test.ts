@@ -461,6 +461,30 @@ function screensWith(now: () => number) {
 }
 
 describe("a remote screen's pages and links", () => {
+  // That computer's core names the device whose loopback page it routed
+  // (with-hide/hide#3086); the page manager keeps the page's storage by it,
+  // so the name reaches it as the core wrote it, and a name that is not one
+  // is refused like any other malformed answer.
+  it("hands the page manager the device a routed page belongs to, as that computer's core names it", async () => {
+    const { screens, browsers } = screensWith(() => 0);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    const source = browsers.addRemote.mock.calls[0]![0] as { route: (workspace: string, id: string, load: number) => Promise<unknown> };
+    const answers: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answers.shift()), { status: 200 })));
+    try {
+      // The answer a core of this build gave for a device's loopback page, its routed address shortened.
+      answers.push({ url: "http://127.0.0.1:56612/", source_url: "http://127.0.0.1:47811/", load: 7, own: false, device: "devbox" });
+      expect(await source.route("devbox\u0000/w", "d2", 7)).toEqual({ url: "http://127.0.0.1:56612/", source_url: "http://127.0.0.1:47811/", load: 7, own: false, device: "devbox" });
+      answers.push({ url: "http://127.0.0.1:56612/", source_url: "http://127.0.0.1:47811/", load: 7, own: false, device: 3 });
+      expect(await source.route("devbox\u0000/w", "d2", 7)).toEqual({ refused: "remote_route_invalid" });
+      // An older core names no device: the answer passes as it did.
+      answers.push({ url: "https://example.com/", source_url: "https://example.com/", load: 7, own: false });
+      expect(await source.route("devbox\u0000/w", "d2", 7)).toEqual({ url: "https://example.com/", source_url: "https://example.com/", load: 7, own: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // The screen's page hands this computer's default browser only a public
   // web address, right after the operator pressed in the screen while it
   // shows and holds the keyboard, and one a second; that computer's

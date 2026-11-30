@@ -236,6 +236,11 @@ pub struct Resolved {
     /// addresses against.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// The machine whose page it is (`BrowserRouteSource::device_id`): a
+    /// view of this machine another one holds keeps each device's pages in
+    /// storage of their own (`remote_screen`, `/page-route`).
+    #[serde(skip)]
+    pub device: String,
 }
 
 impl Resolved {
@@ -248,6 +253,7 @@ impl Resolved {
             load: source.load,
             root: hide_platform::path::is_file_url(&source.url)
                 .then(|| source.checkout_path.clone()),
+            device: source.device_id.clone(),
         }
     }
 }
@@ -304,12 +310,12 @@ impl BrowserRoutes {
     /// machine holds (`owner`, an `Owner::Screen`: `remote_screen`,
     /// `/page-route`), and whether it is this
     /// machine's own page, whose loopback it may reach. A web page of this
-    /// machine loads its address; one of its files, which that machine
-    /// cannot read, loads from a route of this machine's loopback the view
-    /// owns; a device's file page from a route as this machine's window
-    /// loads it. A device's loopback page is refused
-    /// (`remote_device_page_unavailable`): that view keeps no login storage
-    /// apart for a device's pages.
+    /// machine, and a device's page off its loopback, loads its address; one
+    /// of this machine's files, which that machine cannot read, loads from a
+    /// route of this machine's loopback the view owns; a device's file or
+    /// loopback page from a route as this machine's window loads it, which
+    /// that view keeps in storage of its own per device
+    /// (with-hide/hide#3086).
     pub async fn resolve_for_screen(
         self: &Arc<Self>,
         device: String,
@@ -349,12 +355,11 @@ impl BrowserRoutes {
         let screen = matches!(key.owner, Owner::Screen { .. });
         if screen {
             // A view's web page loads its address through this machine's
-            // proxy; only a file, this machine's or a device's, needs a
-            // route here.
-            if !hide_platform::path::is_file_url(&source.url) {
-                if !own && loopback_page(&source.url) {
-                    return Err("remote_device_page_unavailable");
-                }
+            // proxy; a file, this machine's or a device's, and a device's
+            // loopback page need a route here, as for this machine's window.
+            if !hide_platform::path::is_file_url(&source.url)
+                && (own || !loopback_page(&source.url))
+            {
                 return Ok((Resolved::of(&source, source.url.clone()), own));
             }
         } else if own {
@@ -1347,8 +1352,8 @@ mod tests {
     }
 
     // A view's pages: this machine's web pages load their address as its
-    // own; a device's loopback page is refused, since the view keeps no
-    // login storage apart for a device's pages; a file outside the checkout
+    // own; a device's loopback page is routed as this machine's window
+    // routes it; a file outside the checkout
     // that names it gets no route. A guest's next view takes its earlier
     // view's routes with it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1373,18 +1378,34 @@ mod tests {
         );
 
         // Every spelling that reaches a device's own loopback, the
-        // unspecified addresses included.
-        for url in [
+        // unspecified addresses included, is routed as this machine's
+        // window routes it (`build_route`), with the device it is on, never
+        // refused for being in a view (with-hide/hide#3086). This fixture's
+        // device reads through this process's own node, so its route is its
+        // address; a real device's is a forward over its link.
+        let window = std::process::id() as i32;
+        for (at, url) in [
             "http://127.0.0.1:3000/",
             "http://localhost:5173/",
             "http://0.0.0.0:8080/",
             "http://[::]:8080/",
             "http://[::1]:8080/",
-        ] {
-            *pages.source.lock().unwrap() = Some(display("device-c", &root, url, 2));
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let load = 100 + at as u64;
+            *pages.source.lock().unwrap() = Some(display("device-c", &root, url, load));
+            let (in_view, own) = ask(load, 1)
+                .await
+                .unwrap_or_else(|reason| panic!("{url}: {reason}"));
+            let in_window = routes
+                .resolve("device-c".into(), root.clone(), "d1".into(), load, window)
+                .await
+                .unwrap();
             assert_eq!(
-                ask(2, 1).await.err(),
-                Some("remote_device_page_unavailable"),
+                (in_view.url.as_str(), in_view.device.as_str(), own),
+                (in_window.url.as_str(), "device-c", false),
                 "{url}"
             );
         }
