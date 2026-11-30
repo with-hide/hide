@@ -3554,7 +3554,7 @@ impl Runtime {
             }
             MissionCommand::Settings => {
                 let mut settings = json!(self.snapshot.ui_state.conductor_settings);
-                settings["candidates"] = self.candidate_items().into();
+                settings["candidates"] = self.candidate_items(device).into();
                 Ok((json!({ "settings": settings }), false))
             }
             // A wait is an agent's: a bot has no turn to wake (PRD core-wait
@@ -4610,15 +4610,15 @@ impl Runtime {
 
     /// The operator's agent list (Settings › Models by purpose) as `hide agent
     /// catalog` and `hide mission settings` name it for whoever chooses whom
-    /// to start; nothing is refused for being outside it (PRD
-    /// agent-profiles-phase2 B11, B15): each row's agent item as
-    /// the operator reads it (`item`, `Claude · work`) and the `--profile`
-    /// value that starts it (`profile`, `default` for the built-in), from
-    /// this machine's profiles, which the rows name; a row whose profile this
-    /// machine no longer lists has neither and says `profile_gone`, since no
-    /// worker can start as it.
-    pub(super) fn candidate_items(&self) -> Vec<Value> {
-        let profiles = self.machine_profiles(self.node.as_str());
+    /// to start on `machine`; nothing is refused for being outside it (PRD
+    /// agent-profiles-phase2 B11, B15): each row's agent item as the
+    /// operator reads it (`item`, `Claude · work`) and the `--profile` value
+    /// that starts it there (`profile`, `default` for the built-in), named
+    /// by `machine`'s own profile of that agent and name
+    /// (`Runtime::candidate_profile`); a row `machine` has no such profile
+    /// for has neither and says `profile_gone`, since no worker there can
+    /// start as it.
+    pub(super) fn candidate_items(&self, machine: &str) -> Vec<Value> {
         self.snapshot
             .ui_state
             .conductor_settings
@@ -4631,25 +4631,12 @@ impl Runtime {
                     "effort": candidate.effort,
                     "purpose": candidate.purpose,
                 });
-                let named = match &candidate.profile {
-                    None => Some(None),
-                    Some(id) => profiles
-                        .and_then(|profiles| {
-                            profiles.profiles.iter().find(|profile| {
-                                profile.id == id.0
-                                    && hide_agent_adapter::adapter(&candidate.agent)
-                                        .is_some_and(|adapter| adapter.id == profile.kind)
-                            })
-                        })
-                        .map(|profile| Some(profile.name.clone())),
-                };
-                match named {
-                    Some(name) => {
-                        let request = crate::launch::Request::new(
-                            &candidate.agent,
-                            candidate.profile.clone().zip(name.clone()),
-                        );
-                        row["item"] = request.shown().into();
+                match self.candidate_profile(candidate, machine) {
+                    Some(named) => {
+                        let name = named.as_ref().map(|(_, name)| name.clone());
+                        row["item"] = crate::launch::Request::new(&candidate.agent, named)
+                            .shown()
+                            .into();
                         row["profile"] = name.unwrap_or_else(|| "default".to_owned()).into();
                     }
                     None => row["profile_gone"] = true.into(),
@@ -4657,6 +4644,34 @@ impl Runtime {
                 row
             })
             .collect()
+    }
+
+    /// The profile a candidate names, as `machine` lists it (with-hide/hide#2589):
+    /// Settings › Mission keeps it by its id on the core's machine, where
+    /// the operator chose it, and a profile is the same one across machines
+    /// by its agent and its name, as `hide agent catalog` and a plan name
+    /// it; so it is `machine`'s profile of that agent and name, with its id
+    /// there. `Some(None)` for the built-in default; `None` when the core no
+    /// longer lists the profile or `machine` has none of its name.
+    pub(super) fn candidate_profile(
+        &self,
+        candidate: &crate::missions::Candidate,
+        machine: &str,
+    ) -> Option<Option<(hide_agent_adapter::ProfileId, String)>> {
+        let Some(id) = &candidate.profile else {
+            return Some(None);
+        };
+        let (core_id, name) = crate::launch::listed(
+            &candidate.agent,
+            id,
+            self.machine_profiles(self.node.as_str()),
+        )?;
+        if machine == self.node.as_str() {
+            return Some(Some((core_id, name)));
+        }
+        crate::launch::chosen(&candidate.agent, &name, self.machine_profiles(machine))
+            .ok()
+            .map(Some)
     }
 
     /// The plan `plan` for `mission` with each worker's and checker's
