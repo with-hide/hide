@@ -263,14 +263,31 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
     }
 }
 
-/// When a turn that runs began: the pass the core saw turn it working, else,
-/// for a turn the core did not see begin, the session's own latest request,
-/// which is the best word of its start there is. None at rest.
+/// When a turn that runs began. None at rest.
 fn started(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<u64> {
     match kept {
-        Kept::Seen { at, .. } => Some(at),
-        Kept::Unseen if phase != TurnPhase::Resting => session_request_at(agent),
-        Kept::Unseen | Kept::Resting { .. } => None,
+        Kept::Resting { .. } => None,
+        Kept::Unseen if phase == TurnPhase::Resting => None,
+        _ => turn_start(agent, kept),
+    }
+}
+
+/// The start of the turn `kept` follows, the one running or the one the
+/// agent rested from: the pass the core saw turn it working, else, for a
+/// turn the core did not see begin, the session's own latest request, which
+/// is the best word of its start there is. None when no turn ran.
+fn turn_start(agent: &SessionAgentPayload, kept: Kept) -> Option<u64> {
+    match kept {
+        Kept::Seen { at, .. }
+        | Kept::Resting {
+            before: Some(Some(at)),
+            ..
+        } => Some(at),
+        Kept::Unseen
+        | Kept::Resting {
+            before: Some(None), ..
+        } => session_request_at(agent),
+        Kept::Resting { before: None, .. } => None,
     }
 }
 
@@ -649,10 +666,9 @@ impl Turns {
                 }
             }
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
-            turn.shown.rested_start_unix_ms = match kept.kept {
-                Kept::Resting { before, .. } => before.flatten(),
-                _ => None,
-            };
+            turn.shown.rested_start_unix_ms = matches!(kept.kept, Kept::Resting { .. })
+                .then(|| turn_start(agent, kept.kept))
+                .flatten();
             // The first pass that does not read the agent at rest after the
             // typing is the turn the words began.
             if turn.shown.phase != TurnPhase::Resting {
@@ -1021,22 +1037,46 @@ mod tests {
         );
     }
 
+    /// A turn already running when the core first sees its pane (Hide
+    /// started again) counts from the session's request, and keeps that
+    /// start when the agent rests waiting on a shell it started (mission-115
+    /// stop-restore R7), so the wait does not count from 0 s.
     #[test]
     fn a_turn_the_core_did_not_see_begin_counts_from_the_session_s_request() {
         let mut starts = Turns::default();
-        let mut running = payload("working", 4, None);
-        running.agents[0].facts = Some(crate::request_view::RowFacts {
-            operator_request: Some(
-                serde_json::from_value(json!({"text": "고쳐 줘", "at_unix_ms": 700, "requester": {"kind": "operator"}}))
-                    .expect("a request"),
-            ),
-            ..Default::default()
-        });
-        let turn = turn(&mut starts, running, 1_000);
+        let requested = |status, seq| {
+            let mut pass = payload(status, seq, None);
+            pass.agents[0].facts = Some(crate::request_view::RowFacts {
+                operator_request: Some(
+                    serde_json::from_value(json!({"text": "고쳐 줘", "at_unix_ms": 700, "requester": {"kind": "operator"}}))
+                        .expect("a request"),
+                ),
+                ..Default::default()
+            });
+            pass
+        };
+        let running = turn(&mut starts, requested("working", 4), 1_000);
         assert_eq!(
-            (turn.phase, turn.started_at_unix_ms),
+            (running.phase, running.started_at_unix_ms),
             (TurnPhase::Working, Some(700))
         );
+
+        let mut rested = requested("idle", 5);
+        starts.lay(&mut rested, str::to_owned, |_| true, |_| false, 2_000);
+        let mut row = crate::sidebar::project_agents(rested).agents.remove(0);
+        row.wait = Some(AgentWait::Background);
+        settle(&mut row);
+        assert_eq!(
+            (row.turn.phase, row.turn.started_at_unix_ms),
+            (TurnPhase::Waiting, Some(700)),
+            "the wait counts from the same start"
+        );
+        row.wait = None;
+        settle(&mut row);
+        assert_eq!(row.turn.started_at_unix_ms, None, "a rest has no start");
+        row.wait = Some(AgentWait::Background);
+        settle(&mut row);
+        assert_eq!(row.turn.started_at_unix_ms, Some(700));
     }
 
     /// Mission-115 stop-restore: a turn stopped while a shell it started
