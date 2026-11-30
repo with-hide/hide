@@ -5,7 +5,13 @@ const LATEST_API = "https://api.github.com/repos/with-hide/hide/releases/latest"
 // The installers' names carry the version, so without the API the one stable link is the latest release's page.
 const LATEST_RELEASE_PAGE = `${RELEASES_URL}/latest`;
 export const APP_STORE_URL = "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181";
+export const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=me.grab.hide.android";
 const PHONE_GUIDE = "/docs/reference/faq/#how-do-i-connect-my-phone";
+// Each phone's app and its store (the requirement is the app's lowest system: iOS 15, Android 9 = API 28).
+const PHONES = Object.freeze({
+  ios: { name: "iPhone", mark: "apple", requirement: "iOS 15 or later", store: "App Store", url: APP_STORE_URL },
+  android: { name: "Android", mark: "android", requirement: "Android 9 or later", store: "Google Play", url: PLAY_STORE_URL },
+});
 // The installers a person downloads (PRD auto-update D-35); Linux offers both packages.
 const PLATFORMS = Object.freeze({
   "macos-arm64": { label: "macOS · Apple Silicon (ARM64)", files: [{ suffix: "macos-arm64.dmg", format: "dmg" }] },
@@ -121,7 +127,6 @@ export function platformCards(state, { os = "", arch = "", phone = "" } = {}) {
     const files = ready ? state.downloads[system.setup].files : [];
     return {
       id: key, name: system.name, mark: system.mark, requirement: system.requirement, guide: system.guide, mine,
-      soon: false,
       sees: blocked ? null : system.sees,
       excluded: blocked ? system.excluded : null,
       actions: ready
@@ -131,19 +136,11 @@ export function platformCards(state, { os = "", arch = "", phone = "" } = {}) {
       checksums: files.map(file => ({ label: files.length > 1 ? `.${file.format}` : "SHA-256", href: file.checksumUrl })),
     };
   };
-  const phones = [
-    {
-      id: "ios", name: "iPhone", mark: "apple", requirement: "iOS 15 or later", guide: PHONE_GUIDE, mine: phone === "ios",
-      soon: false, sees: "Pair it with one QR scan from Settings > Devices > Add device > Phone in hide", excluded: null,
-      actions: [{ label: "App Store", href: APP_STORE_URL, primary: phone === "ios" }], commands: [], checksums: [],
-    },
-    {
-      id: "android", name: "Android", mark: "android", requirement: "Coming to Google Play", guide: PHONE_GUIDE,
-      mine: phone === "android", soon: true,
-      sees: "Today, scan the QR with the camera and pair in the phone's browser", excluded: null,
-      actions: [], commands: [], checksums: [],
-    },
-  ];
+  const phones = Object.entries(PHONES).map(([key, app]) => ({
+    id: key, name: app.name, mark: app.mark, requirement: app.requirement, guide: PHONE_GUIDE, mine: phone === key,
+    sees: "Pair it with one QR scan from Settings > Devices > Add device > Phone in hide", excluded: null,
+    actions: [{ label: app.store, href: app.url, primary: phone === key }], commands: [], checksums: [],
+  }));
   const groups = [
     { id: "desktop", title: "Desktop", cards: Object.keys(SYSTEMS).map(computer) },
     { id: "phone", title: "Phone", cards: phones },
@@ -170,14 +167,14 @@ function cardElement(card) {
   const commands = card.commands.length
     ? el("div", { className: "card-commands" }, ...card.commands.map(command => el("code", { textContent: command })))
     : null;
-  const phoneCard = card.id === "ios" || card.id === "android";
+  const phoneCard = card.id in PHONES;
   const links = el("p", { className: "card-links" },
     ...(card.checksums.length
       ? [card.checksums.length > 1 ? "Optional SHA-256: " : "Optional: ",
         ...card.checksums.flatMap((sum, index) => [index ? " · " : "", el("a", { href: sum.href, textContent: sum.label })]), " · "]
       : []),
     el("a", { href: card.guide, textContent: phoneCard ? "How to connect" : "Install guide" }));
-  const article = el("article", { className: `card${card.mine ? " mine" : ""}${card.soon ? " soon" : ""}` },
+  const article = el("article", { className: `card${card.mine ? " mine" : ""}` },
     head,
     el("p", { className: "card-req", textContent: card.requirement }),
     actions,
@@ -238,13 +235,9 @@ function mountDownloads() {
     heroNote.replaceChildren();
     heroNote.hidden = true;
     if (phone) {
-      heroButton.hidden = phone !== "ios";
-      if (phone === "ios") setButton(heroButton, APP_STORE_URL, "Get the iPhone app", "↗");
+      setButton(heroButton, PHONES[phone].url, `Get the ${PHONES[phone].name} app`, "↗");
       setButton(heroSecond, "#download", "Get hide for your computer", "↓");
-      heroSecond.className = `button ${phone === "ios" ? "secondary" : "primary"}`;
-      heroReq.replaceChildren(phone === "ios"
-        ? "Free · pairs with hide on your computer by one QR scan"
-        : "Android app coming to Google Play · today, pair from your phone's browser");
+      heroReq.replaceChildren("Free · pairs with hide on your computer by one QR scan");
       return;
     }
     const offer = heroOffer(state, osHint, arch);
@@ -254,7 +247,7 @@ function mountDownloads() {
     }
     setButton(heroButton, offer.url, offer.label, "↗");
     heroReq.replaceChildren(`${offer.detail} · `, link(offer.releaseUrl, offer.tag), ` · ${offer.firstLaunch} · `,
-      link(APP_STORE_URL, "iPhone app ", arrow("↗")));
+      link(APP_STORE_URL, "iPhone ", arrow("↗")), " · ", link(PLAY_STORE_URL, "Android ", arrow("↗")));
     heroNote.append(link("#download", `Also for ${offer.others.join(" · ")}`, " ", arrow("↓")), " · ",
       link(offer.checksumUrl, "SHA-256"), " · Free · Fair source (FSL)");
     heroNote.hidden = false;

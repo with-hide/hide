@@ -4147,6 +4147,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     readOlderThread(generation: number) {
       dispatch({ schema_version: 2, kind: "session_thread_older", payload: { generation } });
     },
+    /** The page after the newest one a detached thread holds (a find moved it to an older hit); the one that reaches the record's end makes it live again. */
+    readNewerThread(generation: number) {
+      dispatch({ schema_version: 2, kind: "session_thread_newer", payload: { generation } });
+    },
+    /** A detached thread read again from its newest page, as an open reads it. */
+    readLatestThread(generation: number) {
+      dispatch({ schema_version: 2, kind: "session_thread_latest", payload: { generation } });
+    },
+    /**
+     * A find over the open thread's whole record: a term other than the find's searches it (sent on Enter, not on each
+     * key), the same term steps (`1` older, `-1` newer), and an empty term ends it.
+     */
+    findInThread(generation: number, term: string, step: -1 | 0 | 1) {
+      dispatch({ schema_version: 2, kind: "session_thread_find", payload: { generation, term, step } });
+    },
     closeThread() {
       dispatch({ schema_version: 2, kind: "session_thread_close", payload: {} });
     },
@@ -4286,7 +4301,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * hands the question to the core, which opens the agent's search or
      * answers that this pane's find bar should open (`FindBar` acts on the
      * answer); any other pane's find bar opens now. The core searches a
-     * device pane through that device's engine.
+     * device pane through that device's engine. A pane that shows its
+     * conversation opens the bar on the conversation's whole record.
      */
     openFind(target?: string) {
       if (ui().overlay === "find") {
@@ -4296,6 +4312,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // A pointed-at pane is focused by the pointing; the find bar follows the
       // focused pane, so only the agent's own search needs the target named.
       const paneId = target ?? keyboardPane();
+      // A pane that shows its conversation finds in the conversation's record, not in its terminal or the agent's own find.
+      if (paneId && ui().paneConversation?.paneId === paneId) {
+        ui().openOverlay("find");
+        return;
+      }
       const agent = paneId ? contextAgents(rest(), rest()?.navigator?.agents ?? []).find((row) => row.pane_id === paneId) : undefined;
       if (paneId && agent?.own_find) {
         const requestId = remoteRequestId();

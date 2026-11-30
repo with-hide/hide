@@ -475,11 +475,12 @@ use crate::error::HostError;
 /// as on the core's machine. A node on 106 does not know the call, so it is
 /// refused at Hello and upgraded with its core; a core that meets one reads
 /// the stop again on its clock.
-/// 108: a node reads back a file it staged by the name it gave it
+/// 109: a node reads back a picture it staged by the name it gave it
 /// (`Call::AttachmentBytes`), so a window draws a picture sent to a device's
-/// pane again after a reload. A node on 107 does not know the call, so it is
-/// refused at Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 108;
+/// pane again after a reload. A node on 108 or older does not know the call,
+/// so it is refused at Hello and upgraded with its core. 108 is
+/// with-hide/hide#3301's.
+pub const PROTOCOL_VERSION: u32 = 109;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.

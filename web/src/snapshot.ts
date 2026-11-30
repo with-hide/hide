@@ -4065,6 +4065,10 @@ export type SessionThreadSection = {
   connected: boolean;
   has_older: boolean;
   older: SessionThreadOlder;
+  /** The kept pages end before the record does: a find moved them to an older hit, so no live page is read until reading newer reaches the end or the screen reopens at the newest. */
+  detached?: boolean;
+  /** The read of the page after the newest kept one, while detached; never `capacity`. Absent reads as `idle`. */
+  newer?: SessionThreadOlder;
   /** The page the session is still writing. */
   tail: ThreadPage | null;
   input: SessionThreadInput | null;
@@ -4075,6 +4079,13 @@ export type SessionThreadSection = {
 };
 /** The whole pages before the live one, oldest first. */
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };
+/** Where a find's hit stands: its page, named as a page is (`record`, `start`), and its update's place there. */
+export type ThreadFindHit = { record: string; start: number; update: number };
+/**
+ * A find over the open thread's whole record (`session_thread_find`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
+ * `truncated`: the record holds more than was searched, so the count is of its newer part. `unavailable_reason` (`unavailable`, `record_changed`) says why the search stopped short.
+ */
+export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit };
 export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
 export type SessionSearchCursor = { at_unix_ms: number; device_id: string; agent: string; session_id: string };
 export type SessionSearchOptions = { request_id?: string | null; device_id?: string | null; project_root?: string | null; agent?: string | null; since_unix_ms?: number | null; until_unix_ms?: number | null; status?: SessionSearchStatus | null; include_titles?: boolean; include_flows?: boolean; cursor?: SessionSearchCursor | null };

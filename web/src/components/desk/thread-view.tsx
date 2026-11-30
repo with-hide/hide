@@ -1,4 +1,4 @@
-import { CheckIcon, CircleAlertIcon } from "lucide-react";
+import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref, type RefObject } from "react";
 import type { AcpPlanEntry, DeskJob, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
 import { askPlace } from "../../desk";
@@ -152,8 +152,29 @@ function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { ki
   );
 }
 
-/** The operator's words, the one thing drawn as a bubble (D-75); the first one carries `Desk가 맡김` when Desk handed the task. */
-function UserLine({ line, handed, device }: { line: Extract<ThreadLine, { kind: "user" }>; handed: boolean; device: string | null }) {
+/** `words` with the stretch `mark` covers lit, as a find lights the words it found (`foundMark`). */
+function LitWords({ words, mark }: { words: string; mark: MarkdownMark | null }) {
+  if (!mark || mark.to > words.length) return <>{words}</>;
+  return (
+    <>
+      {words.slice(0, mark.from)}
+      <mark className="rounded-xs bg-open-ask/20 text-inherit" data-markdown-lit="true">{words.slice(mark.from, mark.to)}</mark>
+      {words.slice(mark.to)}
+    </>
+  );
+}
+
+/** Where `term` first stands in `text`, in any case, for a find's hit to light; null when it does not, or when changing the case moved the letters. */
+export function foundMark(text: string, term: string): MarkdownMark | null {
+  const needle = term.toLowerCase();
+  const haystack = text.toLowerCase();
+  if (!needle || haystack.length !== text.length) return null;
+  const from = haystack.indexOf(needle);
+  return from < 0 ? null : { from, to: from + needle.length };
+}
+
+/** The operator's words, the one thing drawn as a bubble (D-75); the first one carries `Desk가 맡김` when Desk handed the task. `found` lights a find's term in them. */
+function UserLine({ line, handed, found = null, device }: { line: Extract<ThreadLine, { kind: "user" }>; handed: boolean; found?: string | null; device: string | null }) {
   const { t } = useInterfaceTranslation();
   // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41); a picture
   // this window holds no thumbnail of is read back from the pane's machine.
@@ -166,11 +187,11 @@ function UserLine({ line, handed, device }: { line: Extract<ThreadLine, { kind: 
   // Whatever an agent records when its turn was cut short is one quiet word, never the operator's bubble (D-75).
   if (line.origin === "interrupted") return <p className="text-micro text-muted-foreground" data-desk-thread-line="interrupted">{t("desk.thread.interrupted")}</p>;
   return (
-    <div className="flex min-w-0 flex-col items-end gap-xxs" data-desk-thread-line="user" data-origin={line.origin}>
+    <div className="flex min-w-0 flex-col items-end gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {handed ? <span className="text-micro text-muted-foreground" data-desk-thread-handed="true">{t("desk.thread.handedByDesk")}</span> : null}
       <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {sent.words ? (
-        <p data-desk-thread-bubble="true" className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">{sent.words}</p>
+        <p data-desk-thread-bubble="true" className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><LitWords words={sent.words} mark={found === null ? null : foundMark(sent.words, found)} /></p>
       ) : null}
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
     </div>
@@ -185,16 +206,16 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
  * run's gray line or one of its lines along the rail under it, a new session or a mission, the views a turn opened, a
  * question line, or the foot.
  */
-function RowBody({ row, words, lit, actions, open, onToggle, foot }: { row: ConversationRow; words: Words; lit: Lit | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode }) {
+function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { row: ConversationRow; words: Words; lit: Lit | null; found: Found | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode }) {
   switch (row.kind) {
     case "user":
-      return <UserLine line={row.line} handed={row.handed} device={words.machine} />;
+      return <UserLine line={row.line} handed={row.handed} found={found?.id === row.line.id ? found.term : null} device={words.machine} />;
     case "letter": {
       const peer = row.letter.peer;
       return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={peer ? <SessionChip session={peer} look="band" onPress={() => actions.onSession(peer)} /> : undefined} />;
     }
     case "text":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : null} live={row.live} />;
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(row.line.text, found.term) : null} live={row.live} />;
     case "run":
       return <ToolRunLine run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} />;
     case "work":
@@ -319,7 +340,7 @@ function keepsReadingPlace(item: VirtualItem, _delta: number, instance: Virtuali
  * conversation comes back to the row the operator was reading (`keptScroll`), held there while the rows around it are
  * measured until the operator scrolls; a row the lines no longer hold leaves it at its end.
  */
-function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[]) {
+function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly ConversationRow[], scrollKey: string | null, onReachTop: (() => void) | undefined, keep: readonly RowSpan[], onReachBottom?: () => void) {
   const list = useRef<HTMLOListElement>(null);
   const [kept] = useState(() => (scrollKey === null ? null : keptScroll(scrollKey)));
   const anchor = useRef<ScrollPlace | null>(kept);
@@ -421,6 +442,7 @@ function useThreadList(ref: RefObject<HTMLDivElement | null>, rows: readonly Con
     lastTop.current = box.scrollTop;
     atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < AT_END || (atEnd.current && down);
     if (box.scrollTop < AT_END) onReachTop?.();
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < AT_END) onReachBottom?.();
   };
   return { list, onScroll, virtualizer };
 }
@@ -437,6 +459,37 @@ const NO_ROWS: readonly ConversationRow[] = [];
 
 /** The message a pressed question went to, the sentence of it lit (none for a question kept without its sentence), and the question. */
 type Lit = { id: string; sentence: MarkdownMark | null; ask: string };
+
+/** The message a find's hit is in, by its line id, and the term found; `at` names the hit, so each step brings its message into view again. */
+export type Found = { id: string; term: string; at: string };
+
+/**
+ * Brings the message `id` to the middle of `box`, its lit stretch when one is drawn: the rows on the way are measured
+ * as they are drawn and move it, so it is brought there again until it stays, for at most a second. Returns the stop.
+ */
+function bringToMiddle(box: RefObject<HTMLDivElement | null>, id: string): () => void {
+  let frame = 0;
+  let frames = 0;
+  let still = 0;
+  let last: number | null = null;
+  const center = () => {
+    const message = box.current?.querySelector<HTMLElement>(`[data-desk-thread-message="${CSS.escape(id)}"]`);
+    const target = message?.querySelector<HTMLElement>("[data-markdown-lit]") ?? message;
+    if (target) {
+      const top = target.getBoundingClientRect().top;
+      if (top === last) still += 1;
+      else {
+        target.scrollIntoView({ block: "center" });
+        last = target.getBoundingClientRect().top;
+        still = 0;
+      }
+    }
+    frames += 1;
+    if (still < LIT_STILL_FRAMES && frames < LIT_SEEK_FRAMES) frame = window.requestAnimationFrame(center);
+  };
+  center();
+  return () => window.cancelAnimationFrame(frame);
+}
 
 /** The default a caller without questions gets, one array, so nothing reads it as changed. */
 const NO_ASKS: readonly AskLine[] = [];
@@ -460,7 +513,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, scrollKey = null, machine = null, ...actions }: {
+export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent works now, as its sidebar row says (`ThreadPanel` decides it): the working line and the live fold follow it. */
   running?: boolean;
@@ -495,6 +548,12 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   olderLeft?: boolean;
   /** Which conversation this is, so the place it was left at comes back with it; none keeps no place. */
   scrollKey?: string | null;
+  /** The message a find's hit is in, kept drawn and lit while the find shows it. */
+  found?: Found | null;
+  /** The conversation was scrolled to its end: the page after it can be read (a find moved the pages back). */
+  onReachBottom?: () => void;
+  /** The pages end before the record does: `최신으로` reads it again from its newest page. */
+  onLatest?: () => void;
   /** The machine the session runs on, from which a picture the operator sent it is read back; this one when absent. */
   machine?: string | null;
 } & ThreadPartActions) {
@@ -533,8 +592,9 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   }, [rows]);
   // A selection's rows stay drawn while it stands, and so does the message a question lights while it is lit.
   const litId = lit?.id ?? null;
-  const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : [])], [selected, litId]);
-  const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep);
+  const shownId = found?.id ?? null;
+  const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
+  const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom);
   // A fold of a run or a letter the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
@@ -565,35 +625,19 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   }, [seek, places, olderLeft, onReachTop]);
   useEffect(() => {
     if (!lit) return undefined;
-    // The message is drawn wherever it stands while it is lit, then brought to the middle; the rows on the way are
-    // measured as they are drawn and move it, so it is brought there again until it stays, for at most a second. Its
-    // sentence is drawn lit a frame later, inside the message's own editor, and is what is brought there once drawn.
-    let frame = 0;
-    let frames = 0;
-    let still = 0;
-    let last: number | null = null;
-    const center = () => {
-      const message = box.current?.querySelector<HTMLElement>(`[data-desk-thread-message="${CSS.escape(lit.id)}"]`);
-      const target = message?.querySelector<HTMLElement>("[data-markdown-lit]") ?? message;
-      if (target) {
-        const top = target.getBoundingClientRect().top;
-        if (top === last) still += 1;
-        else {
-          target.scrollIntoView({ block: "center" });
-          last = target.getBoundingClientRect().top;
-          still = 0;
-        }
-      }
-      frames += 1;
-      if (still < LIT_STILL_FRAMES && frames < LIT_SEEK_FRAMES) frame = window.requestAnimationFrame(center);
-    };
-    center();
+    // The message is drawn wherever it stands while it is lit, then brought to the middle; its sentence is drawn lit a
+    // frame later, inside the message's own editor, and is what is brought there once drawn.
+    const stop = bringToMiddle(box, lit.id);
     const timer = window.setTimeout(() => setLit(null), LIT_MS);
     return () => {
-      window.cancelAnimationFrame(frame);
+      stop();
       window.clearTimeout(timer);
     };
   }, [lit]);
+  // A find's hit stays lit while the find shows it, and each step brings its message to the middle.
+  const foundAt = found?.at ?? null;
+  const foundId = found?.id ?? null;
+  useEffect(() => (foundAt && foundId ? bringToMiddle(box, foundId) : undefined), [foundAt, foundId]);
   // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
   // owl's time is the turn's, from the one start the core gave it, whatever call runs now.
   const footNode = (live: ToolLine | null) => (
@@ -621,7 +665,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
               const inRail = row.kind === "work" && row.gap === "member";
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className={cn("absolute inset-x-0 flex min-w-0 flex-col", !inRail && GAP[row.gap])} style={{ top: item.start }}>
-                  <RowBody row={row} words={words} lit={lit} actions={actions} open={open} onToggle={toggle} foot={footNode} />
+                  <RowBody row={row} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />
                 </li>
               );
             })}
@@ -644,6 +688,14 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
           </div>
         )}
       </div>
+      {onLatest ? (
+        <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 justify-center pb-xs">
+          <Button variant="outline" size="sm" className="rounded-full shadow-overlay" onClick={onLatest} data-thread-latest="true">
+            <ArrowDownIcon aria-hidden="true" />
+            {t("shell.conversationLatest")}
+          </Button>
+        </div>
+      ) : null}
       {onAsk ? <div className="mx-auto w-full max-w-(--size-editor-measure) min-w-0"><ThreadAsks asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} /></div> : null}
       {foot ?? (composer ? (
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-sm pb-sm">

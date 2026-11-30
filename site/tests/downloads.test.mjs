@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { APP_STORE_URL, heroOffer, phoneOf, platformCards, validateRelease } from "../public/downloads.js";
+import { APP_STORE_URL, PLAY_STORE_URL, heroOffer, phoneOf, platformCards, validateRelease } from "../public/downloads.js";
 
 // The installers a release carries (PRD auto-update D-35), each with its checksum.
 const base = "https://github.com/with-hide/hide/releases";
@@ -173,6 +173,7 @@ test("when GitHub does not answer, every computer card still opens the latest re
     }
     assert.equal(card(view, "windows").actions[0].primary, true);
     assert.deepEqual(card(view, "ios").actions.map(action => action.href), [APP_STORE_URL]);
+    assert.deepEqual(card(view, "android").actions.map(action => action.href), [PLAY_STORE_URL]);
   }
 });
 
@@ -186,17 +187,17 @@ test("a processor the one build excludes reads one line and is not the visitor's
   assert.equal(card(platformCards(ready, { os: "macos", arch: "arm" }), "macos").excluded, null);
 });
 
-test("on a phone the phones come first; the iPhone leads with the App Store and Android has no store to link yet", () => {
+test("on a phone the phones come first, and each phone leads with its own store", () => {
   const ready = validateRelease(publicRelease());
   const ios = platformCards(ready, { os: "macos", phone: "ios" });
   assert.deepEqual(ios.groups.map(group => group.id), ["phone", "desktop"]);
   assert.deepEqual(primaries(ios), [{ label: "App Store", href: APP_STORE_URL, primary: true }]);
   assert.equal(card(ios, "macos").mine, false, "a phone suggests no computer");
-  const android = card(platformCards(ready, { phone: "android" }), "android");
-  assert.equal(android.mine, true);
-  assert.equal(android.soon, true);
-  assert.deepEqual(android.actions, []);
-  assert.equal(android.requirement, "Coming to Google Play");
+  const android = platformCards(ready, { phone: "android" });
+  assert.deepEqual(android.groups.map(group => group.id), ["phone", "desktop"]);
+  assert.deepEqual(primaries(android), [{ label: "Google Play", href: PLAY_STORE_URL, primary: true }]);
+  assert.equal(card(android, "android").requirement, "Android 9 or later");
+  assert.deepEqual(card(android, "ios").actions, [{ label: "App Store", href: APP_STORE_URL, primary: false }]);
 });
 
 test("only an iPhone or an Android phone counts as a phone", () => {

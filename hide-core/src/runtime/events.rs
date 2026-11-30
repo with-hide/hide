@@ -1924,6 +1924,9 @@ pub(super) enum Event {
     SessionRecordClose,
     SessionThreadOpen(super::session_thread::ThreadOpenPayload),
     SessionThreadOlder(super::session_thread::ThreadOlderPayload),
+    SessionThreadNewer(super::session_thread::ThreadOlderPayload),
+    SessionThreadLatest(super::session_thread::ThreadOlderPayload),
+    SessionThreadFind(super::session_thread::ThreadFindPayload),
     SessionThreadClose,
     SessionThreadInput(super::session_thread::ThreadInputPayload),
     SessionThreadSwitch(super::session_thread::ThreadSwitchPayload),
@@ -2267,6 +2270,21 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 super::session_thread::ThreadOlderPayload,
                 SessionThreadOlder
             )
+        }
+        "session_thread_newer" => {
+            decode!(
+                super::session_thread::ThreadOlderPayload,
+                SessionThreadNewer
+            )
+        }
+        "session_thread_latest" => {
+            decode!(
+                super::session_thread::ThreadOlderPayload,
+                SessionThreadLatest
+            )
+        }
+        "session_thread_find" => {
+            decode!(super::session_thread::ThreadFindPayload, SessionThreadFind)
         }
         "session_thread_close" => Ok(Event::SessionThreadClose),
         "session_thread_switch" => {
@@ -2642,6 +2660,9 @@ impl Runtime {
             Event::SessionRecordClose => self.close_session_record(),
             Event::SessionThreadOpen(payload) => self.open_session_thread(payload),
             Event::SessionThreadOlder(payload) => self.read_older_session_thread(payload),
+            Event::SessionThreadNewer(payload) => self.read_newer_session_thread(payload),
+            Event::SessionThreadLatest(payload) => self.read_latest_session_thread(payload),
+            Event::SessionThreadFind(payload) => self.find_in_session_thread(payload),
             Event::SessionThreadClose => self.close_session_thread(),
             Event::SessionThreadInput(payload) => self.send_session_thread_input(payload),
             Event::SessionThreadSwitch(payload) => self.switch_session_thread(payload),
