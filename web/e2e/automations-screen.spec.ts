@@ -168,17 +168,6 @@ test("the 자동화 row opens an empty table, the form refuses what the core ref
     await expect(screen(page)).toHaveAttribute("data-automation-screen", "detail");
     await expect(page.locator("[data-automation-detail-head] h1")).toHaveText("주간 점검");
 
-    // B11: a task taller than the window scrolls with the facts and runs under it, and the actions stay on screen.
-    await page.locator("[data-automation-edit]").click();
-    await page.locator('[data-automation-field="task"]').fill(Array.from({ length: 80 }, (_, line) => `${line + 1}. 의존성 점검`).join("\n"));
-    await page.locator("[data-automation-save]").click();
-    await expect(page.locator("[data-automation-task]")).toContainText("80. 의존성 점검");
-    const runs = page.locator("[data-automation-runs]");
-    await runs.scrollIntoViewIfNeeded();
-    await expect(page.locator("[data-automation-facts]")).toBeInViewport();
-    await expect(runs).toBeInViewport();
-    await expect(page.locator("[data-automation-remove]")).toBeInViewport();
-
     // B27: removing asks first; keeping it keeps it, and removing it takes its row.
     await page.locator("[data-automation-remove]").click();
     await page.locator("[data-automation-remove-cancel]").click();
@@ -189,6 +178,25 @@ test("the 자동화 row opens an empty table, the form refuses what the core ref
     await expect(screen(page)).toHaveAttribute("data-automation-screen", "table");
     await expect(page.locator("[data-automation-row]")).toHaveCount(1);
     await expect(page.locator("[data-automation-row]", { hasText: "주간 점검" })).toHaveCount(0);
+  } finally {
+    stop(stack);
+  }
+});
+
+test("a task taller than the window scrolls with the detail's facts and runs, and the actions stay on screen", async ({ page }) => {
+  const stack = await start(page, "automations-long-task");
+  try {
+    // B11: only the actions stay put; the task, the facts and the runs scroll together.
+    const task = Array.from({ length: 80 }, (_, line) => `${line + 1}. 의존성 점검`).join("\n");
+    const id = await add(page, stack.daemon, { name: "긴 점검", task, agent: { kind: "claude" } });
+    await page.locator("[data-sidebar-automations]").click();
+    await page.locator(`[data-automation-row="${id}"] [data-automation-open]`).click();
+    await expect(page.locator("[data-automation-task]")).toContainText("80. 의존성 점검");
+    const runs = page.locator("[data-automation-runs]");
+    await runs.scrollIntoViewIfNeeded();
+    await expect(page.locator("[data-automation-facts]")).toBeInViewport();
+    await expect(runs).toBeInViewport();
+    await expect(page.locator("[data-automation-remove]")).toBeInViewport();
   } finally {
     stop(stack);
   }
