@@ -1,4 +1,4 @@
-//! `hide workspace memory`: an agent hook's Project Memory, answered by the core
+//! The `Memory` hook request: an agent hook's Project Memory, answered by the core
 //! from the one store it owns, whichever machine's agent asks (PRD
 //! core-host-node-move D-12, B14).
 //!

@@ -296,8 +296,8 @@ test(`browser: a page an agent the operator is not watching opens loads on no de
   await expect(page.locator(`[data-agent-tab-bar] [data-tab="${fixture.tab}"]`)).toHaveAttribute("aria-selected", "true");
   const url = `${origin}/a.html`;
   const form = `${origin}/form.html`;
-  const opened = await openLoaded(url, { status: 0, ok: true, page: { state: "loaded" } });
-  const a = (opened.result as { view_id: string }).view_id;
+  const opened = await openLoaded(url, { status: 0, ok: true, value: { page: { state: "loaded" } } });
+  const a = (opened.value as { view_id: string }).view_id;
   await shownAndSelected(page, url, a);
   const mark = async (id: number, script: string) => app!.evaluate(({ webContents }, { id, script }) => webContents.fromId(id)!.executeJavaScript(script), { id, script });
   const original = await viewOf(url);
@@ -306,8 +306,8 @@ test(`browser: a page an agent the operator is not watching opens loads on no de
   // The other tab's agent opens a page: it loads with no slot and the
   // operator's desk, tab and page stay as they were.
   const background = await asAgent(["browser", "open", form, "--wait"]);
-  expect(background).toMatchObject({ status: 0, ok: true, page: { state: "loaded" } });
-  const f = (background.result as { view_id: string }).view_id;
+  expect(background).toMatchObject({ status: 0, ok: true, value: { page: { state: "loaded" } } });
+  const f = (background.value as { view_id: string }).view_id;
   await expect(tab(page, "Form")).toHaveCount(0);
   await expect(page.locator(`[data-view-tab-bar] [aria-selected=true][data-display="${a}"]`)).toBeVisible();
   await expect(page.locator(`[data-agent-tab-bar] [data-tab="${fixture.tab}"]`)).toHaveAttribute("aria-selected", "true");
@@ -358,8 +358,8 @@ test(`browser: a page an agent the operator is not watching opens loads on no de
   await page.locator(`[data-agent-tab-bar] [data-tab="${fixture.tab}"]`).click();
   await expect(page.locator(`[data-agent-tab-bar] [data-tab="${fixture.tab}"]`)).toHaveAttribute("aria-selected", "true");
   const later = await asAgent(["browser", "open", `${origin}/b.html`, "--wait"]);
-  expect(later).toMatchObject({ status: 0, ok: true, page: { state: "loaded" } });
-  const b = (later.result as { view_id: string }).view_id;
+  expect(later).toMatchObject({ status: 0, ok: true, value: { page: { state: "loaded" } } });
+  const b = (later.value as { view_id: string }).view_id;
   expect((await viewOf(`${origin}/b.html`)).visible).toBe(false);
   const offScreenLoads = () => hostLog(run.env).filter((line) => line.event === "browser.loaded_off_screen").length;
   const before = offScreenLoads();
@@ -393,8 +393,8 @@ test("browser: a page opens from an agent's pane, follows its area, moves withou
   // `hide browser open` from an agent's pane opens the page in that pane's
   // Workspace and answers with the core's receipt.
   const opened = await openFromCli(`${origin}/a.html`, ["--wait"]);
-  expect(opened).toMatchObject({ status: 0, ok: true, result: { context: { device_id: nodeOf(run!.env), checkout_path: checkout } }, page: { state: "loaded" } });
-  expect(await cliFromPane(["view", "show", (opened.result as { view_id: string }).view_id])).toMatchObject({ status: 0, ok: true, view: { page: { state: "loaded" } } });
+  expect(opened).toMatchObject({ status: 0, ok: true, value: { context: { device_id: nodeOf(run!.env), checkout_path: checkout }, page: { state: "loaded" } } });
+  expect(await cliFromPane(["view", "show", (opened.value as { view_id: string }).view_id])).toMatchObject({ status: 0, ok: true, value: { view: { page: { state: "loaded" } } } });
   const a = await displayIdOf(page, "Page A");
   let pageA = await viewOf(`${origin}/a.html`);
   await expect.poll(async () => (await viewOf(`${origin}/a.html`)).visible).toBe(true);
@@ -523,8 +523,8 @@ test("browser: a page opens from an agent's pane, follows its area, moves withou
 
   // A page that cannot load says so in its area, with Reload.
   const failed = await openFromCli("http://127.0.0.1:1/", ["--wait"]);
-  expect(failed).toMatchObject({ status: 2, ok: false, applied: "applied", reason: "page_failed", page: { state: "failed" } });
-  expect(await cliFromPane(["view", "show", failed.view_id as string])).toMatchObject({ status: 0, ok: true, view: { page: { state: "failed" } } });
+  expect(failed).toMatchObject({ status: 2, ok: false, error: { code: "page_failed", applied: "applied", page: { state: "failed" } } });
+  expect(await cliFromPane(["view", "show", (failed.error as { view_id: string }).view_id])).toMatchObject({ status: 0, ok: true, value: { view: { page: { state: "failed" } } } });
   await expect(page.locator('[data-area-empty="browser-failed"]')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("[data-browser-retry]")).toBeVisible();
   await windowShot("browser-load-failed");
@@ -540,7 +540,7 @@ test("browser: a page opens from an agent's pane, follows its area, moves withou
   // (outside-files.spec.ts opens one that is).
   const outside = path.join(run.root, "outside.txt");
   fs.writeFileSync(outside, "not a page");
-  expect(await openFromCli(outside)).toMatchObject({ ok: false, reason: "not_html" });
+  expect(await openFromCli(outside)).toMatchObject({ ok: false, error: { code: "not_html" } });
 
   // Closing B's display ends its renderer process. Without the tree both
   // areas show again, B's tab among them (behind Page C, which opened beside A).
@@ -721,8 +721,8 @@ test("browser: a hidden page that loads for its agent does not take the operator
   // agent in that tab, and its page would not be that tab's (issue 1125).
   await expect(page.locator(`[data-agent-tab-bar] [data-tab="${created.tab}"]`)).toHaveCount(1);
   const hidden = await cliFromPane(["browser", "open", `${origin}/b.html`, "--wait"], agent);
-  expect(hidden).toMatchObject({ status: 0, ok: true, page: { state: "loaded" } });
-  expect(await cliFromPane(["view", "show", (hidden.result as { view_id: string }).view_id], agent)).toMatchObject({ status: 0, ok: true, view: { page: { state: "loaded" } } });
+  expect(hidden).toMatchObject({ status: 0, ok: true, value: { page: { state: "loaded" } } });
+  expect(await cliFromPane(["view", "show", (hidden.value as { view_id: string }).view_id], agent)).toMatchObject({ status: 0, ok: true, value: { view: { page: { state: "loaded" } } } });
   expect((await viewOf(`${origin}/b.html`)).visible).toBe(false);
   await expect(page.locator('[data-pane-view][data-focused="true"]')).toHaveAttribute("data-pane-view", focused!);
 });
@@ -753,7 +753,7 @@ test("browser: a login in one Workspace is available in another", async () => {
   await expect.poll(() => page.locator("[data-workspace-screen]").getAttribute("data-workspace-screen")).not.toBe(firstScreen);
   await showExplorer(page);
   const opened = await cliFromPane(["browser", "open", `${origin}/b.html`, "--wait"], otherPane);
-  expect(opened).toMatchObject({ status: 0, ok: true, page: { state: "loaded" } });
+  expect(opened).toMatchObject({ status: 0, ok: true, value: { page: { state: "loaded" } } });
   expect(await inPage(`${origin}/b.html`, "document.cookie")).toContain("shared=ready");
 });
 
@@ -796,7 +796,7 @@ test("browser: a sign-in popup keeps its opener, belongs to its page, and a link
   await expect(tab(page, "Popup")).toHaveCount(0);
   await expect(tab(page, "Stay")).toHaveCount(0);
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((window) => window.getParentWindow() !== null).length)).toBe(4);
-  expect(await cliFromPane(["view", "close", (opened.result as { view_id: string }).view_id])).toMatchObject({ status: 0, ok: true });
+  expect(await cliFromPane(["view", "close", (opened.value as { view_id: string }).view_id])).toMatchObject({ status: 0, ok: true });
   await expect.poll(windows).toBe(1);
 
   // A link to another app asks first, naming the origin and the link, and
@@ -920,7 +920,7 @@ test("browser: hide browser open shows an HTML file of the calling pane's own ch
   await enterWorkspaceWithLane(page, "fixture");
 
   const opened = await openFromCli(report, ["--wait"]);
-  expect(opened, JSON.stringify(opened)).toMatchObject({ status: 0, ok: true, page: { state: "loaded" } });
+  expect(opened, JSON.stringify(opened)).toMatchObject({ status: 0, ok: true, value: { page: { state: "loaded" } } });
   expect((await views()).some((view) => view.url.startsWith("file://") && view.title === "Checkout report")).toBe(true);
   await expect(tab(page, "Checkout report")).toBeVisible();
 });

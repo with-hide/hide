@@ -1223,7 +1223,7 @@ async fn the_host_s_core_hears_a_view_s_keyboard_with_the_views_and_never_past_i
 fn to_look_at(host: &Terminal, project: &std::path::Path, view: &str) -> bool {
     let listed = in_checkout(host, project, &["view", "list"]);
     assert!(listed.ok, "{}", listed.text());
-    let views = listed.json()["result"]["views"].clone();
+    let views = listed.json()["value"]["views"].clone();
     views
         .as_array()
         .unwrap()
@@ -1298,12 +1298,7 @@ async fn a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_i
         for file in ["notes.md", "plan.md"] {
             let open = in_checkout(&host, &project, &["file", "open", file]);
             assert!(open.ok, "{}", open.text());
-            opened.push(
-                open.json()["result"]["view_id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            );
+            opened.push(open.json()["value"]["view_id"].as_str().unwrap().to_owned());
         }
         let deadline = Instant::now() + WITHIN;
         while !std::fs::read_to_string(&store)
@@ -1394,7 +1389,7 @@ async fn a_view_with_the_keyboard_sees_what_is_in_front_of_it_and_nothing_once_i
     assert!(to_look_at(&host, &project, &plan) && to_look_at(&host, &project, &notes));
     let checkout = in_checkout(&host, &project, &["checkout", "show"]);
     assert!(checkout.ok, "{}", checkout.text());
-    let context = checkout.json()["result"]["context"].clone();
+    let context = checkout.json()["value"]["context"].clone();
     let forward = |view: &str| {
         json!({"workspace_id": context["workspace_id"], "checkout_id": context["checkout_id"],
             "display_id": view})
@@ -1537,11 +1532,16 @@ fn in_checkout(host: &Terminal, folder: &std::path::Path, args: &[&str]) -> supe
     super::Ran::of(host.command(args).current_dir(folder).output().unwrap())
 }
 
-/// The reason a `hide` answer gives, none when it ran.
+/// The code a `hide` answer refuses with, none when it ran.
 #[cfg(unix)]
 fn refusal(ran: &super::Ran) -> Option<String> {
     let answer = ran.json();
-    (answer["ok"] == false).then(|| answer["reason"].as_str().unwrap_or_default().to_owned())
+    (answer["ok"] == false).then(|| {
+        answer["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    })
 }
 
 /// A machine with no window of its own, which a paired computer opens
@@ -1639,7 +1639,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     // Views are taken all the same.
     let info = in_checkout(&host, &project, &["checkout", "show"]);
     assert!(info.ok, "{}", info.text());
-    let capabilities = info.json()["result"]["capabilities"].clone();
+    let capabilities = info.json()["value"]["capabilities"].clone();
     assert!(
         capabilities
             .as_array()
@@ -1653,12 +1653,9 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     assert!(page.ok, "{}", page.text());
     // The page is open, and no desktop window here drives it: the agent
     // connects once one is.
-    let display = page.json()["result"]["view_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let display = page.json()["value"]["view_id"].as_str().unwrap().to_owned();
     assert_eq!(
-        page.json()["result"]["browser_control"],
+        page.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "browser_unsupported",
             "next_action": format!("Run hide browser connect --display {display} after the desktop window reconnects")}),
         "{}",
@@ -1742,7 +1739,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     let file_page = in_checkout(&host, &project, &["browser", "open", "page.html"]);
     assert!(file_page.ok, "{}", file_page.text());
     assert_eq!(
-        file_page.json()["result"]["browser_control"],
+        file_page.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "file_page_pane_only",
             "next_action": "Only an agent or a shell in a Hide pane drives a file page; serve its folder over http and open that address to drive it from here"}),
         "{}",
@@ -1757,12 +1754,12 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
         &["browser", "open", "http://127.0.0.1:9/unmade"],
     );
     assert!(unmade.ok, "{}", unmade.text());
-    let display = unmade.json()["result"]["view_id"]
+    let display = unmade.json()["value"]["view_id"]
         .as_str()
         .unwrap()
         .to_owned();
     assert_eq!(
-        unmade.json()["result"]["browser_control"],
+        unmade.json()["value"]["browser_control"],
         json!({"state": "unavailable", "reason": "browser_control_unavailable",
             "next_action": format!("Run hide browser connect --display {display} after the desktop window reconnects")}),
         "{}",
@@ -1801,7 +1798,7 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
         tokio::time::sleep(Duration::from_millis(20)).await; // wait-ok: the open's first ask crosses the daemon to the stand-in gateway, which counts it
     }
     let listed = in_checkout(&host, &project, &["view", "list"]);
-    let listed = listed.json()["result"].clone();
+    let listed = listed.json()["value"].clone();
     let view = listed["views"]
         .as_array()
         .unwrap()
@@ -1826,13 +1823,13 @@ async fn a_machine_a_paired_computer_opens_takes_views_while_that_computer_is_co
     let raced = super::Ran::of(opening.wait_with_output().unwrap());
     assert!(raced.ok, "{}", raced.text());
     assert_eq!(
-        raced.json()["result"]["cdp_http_url"],
+        raced.json()["value"]["cdp_http_url"],
         gateway.capability,
         "{}",
         raced.text()
     );
     assert!(
-        raced.json()["result"].get("browser_control").is_none(),
+        raced.json()["value"].get("browser_control").is_none(),
         "{}",
         raced.text()
     );

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 /// The guide `hide task help` prints, which the `hide-task` skill points at.
 pub const HELP: &str = include_str!("../assets/task/help.md");
 
-pub const USAGE: &str = "hide task help\nhide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>]\nhide task node <key> [--status planned|working|done|dropped] [--line <text>] [--pr <number> | --file <path>]\nhide task approve [<agent>]\nhide task drop [<agent>]\nhide task show [<agent>]";
+pub const USAGE: &str = "hide task help\nhide task set (--file <plan.json> | --inline <plan>) [--ask [why]] [--reason <text>] [--json]\nhide task node <key> [--status planned|working|done|dropped] [--line <text>] [--pr <number> | --file <path>]\nhide task approve [<agent>]\nhide task drop [<agent>]\nhide task show [<agent>]";
 
 /// The largest plan file read from disk.
 const FILE_LIMIT: u64 = 96 * 1024;
@@ -61,6 +61,7 @@ fn flags(args: &[String], valued: &[&str]) -> Result<Flags, String> {
     let mut positional = Vec::new();
     let mut values = BTreeMap::new();
     let mut ask = None;
+    let mut json = false;
     let mut at = 0;
     while at < args.len() {
         let arg = args[at].as_str();
@@ -78,6 +79,16 @@ fn flags(args: &[String], valued: &[&str]) -> Result<Flags, String> {
                     at += 1;
                 }
             }
+            continue;
+        }
+        // Every answer is the one JSON line, so the switch, which `set`
+        // alone takes, asks for what it gets (`design.md` D8).
+        if arg == "--json" && valued.contains(&"--json") {
+            if json {
+                return Err("--json is given twice".into());
+            }
+            json = true;
+            at += 1;
             continue;
         }
         if valued.contains(&arg) {
@@ -136,7 +147,7 @@ pub fn parse<'a>(args: impl Iterator<Item = &'a String>) -> Result<PlanCli, Stri
                 positional,
                 values,
                 ask,
-            } = flags(rest, &["--file", "--inline", "--ask", "--reason"])?;
+            } = flags(rest, &["--file", "--inline", "--ask", "--reason", "--json"])?;
             if !positional.is_empty() {
                 return Err(USAGE.to_owned());
             }
@@ -387,6 +398,20 @@ mod tests {
             }
         ));
         assert!(parse(words(&["set"]).iter()).is_err());
+    }
+
+    /// A bare `--json` is `set`'s switch, given once (`design.md` D8); no
+    /// other verb takes it.
+    #[test]
+    fn set_alone_takes_a_bare_json_once() {
+        let set = |args: &[&str]| parse(words(args).iter());
+        assert_eq!(
+            set(&["set", "--json", "--file", "p.json"]).unwrap(),
+            set(&["set", "--file", "p.json"]).unwrap()
+        );
+        assert!(set(&["set", "--json", "--json", "--file", "p.json"]).is_err());
+        assert!(set(&["node", "a", "--status", "done", "--json"]).is_err());
+        assert!(set(&["show", "--json"]).is_err());
     }
 
     #[test]

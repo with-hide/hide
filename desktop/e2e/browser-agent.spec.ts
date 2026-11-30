@@ -79,9 +79,9 @@ async function hideCli(args: string[], pane = fixture.panes[0]): Promise<{ statu
 const browserCli = (args: string[], pane?: string) => hideCli(["browser", ...args], pane);
 /** Which View each area shows, from `hide view list`. */
 async function shownViews(): Promise<unknown> {
-  const answer = JSON.parse((await hideCli(["view", "list"])).out.trim().split("\n").at(-1)!) as { result: { views: { view_id: string; selected: boolean; active_area: boolean }[] } };
-  expect(answer.result.views.length).toBeGreaterThan(0);
-  return answer.result.views.map(({ view_id, selected, active_area }) => ({ view_id, selected, active_area }));
+  const answer = JSON.parse((await hideCli(["view", "list"])).out.trim().split("\n").at(-1)!) as { value: { views: { view_id: string; selected: boolean; active_area: boolean }[] } };
+  expect(answer.value.views.length).toBeGreaterThan(0);
+  return answer.value.views.map(({ view_id, selected, active_area }) => ({ view_id, selected, active_area }));
 }
 async function json(args: string[]): Promise<Record<string, unknown>> {
   const { status, out } = await browserCli(args);
@@ -90,6 +90,16 @@ async function json(args: string[]): Promise<Record<string, unknown>> {
   catch { throw new Error(`hide browser ${args[0]} printed no JSON: ${out}`); }
   expect(status === 0, `hide browser ${args[0]} answered ${out.trim()}`).toBe(answer.ok === true);
   return answer;
+}
+/** A page command's own record, the `value` of its answer. */
+async function acted(args: string[]): Promise<Record<string, unknown>> {
+  const answer = await json(args);
+  expect(answer.ok, JSON.stringify(answer.error)).toBe(true);
+  return answer.value as Record<string, unknown>;
+}
+/** A refusal's message, what it says to do next. */
+function message(answer: Record<string, unknown>): string {
+  return (answer.error as { message: string }).message;
 }
 async function snapshot(display: string, ...options: string[]): Promise<string> {
   const { status, out } = await browserCli(["snapshot", display, ...options]);
@@ -107,12 +117,12 @@ async function openDisplay(url: string): Promise<string> {
   const command = `HIDE_STATE_DIR=${quote(run.env.HIDE_STATE_DIR!)} ${[HIDE_CLI, "browser", "open", url, "--wait"].map(quote).join(" ")} > ${quote(`${stem}.json`)}; printf '%s' "$?" > ${quote(`${stem}.status`)}\r`;
   await withControl(stack.daemon, async (control) => sendKeys(control, fixture.panes[0], command));
   await expect.poll(() => fs.existsSync(`${stem}.status`), { timeout: 30_000 }).toBe(true);
-  const answer = JSON.parse(fs.readFileSync(`${stem}.json`, "utf8").trim().split("\n").at(-1)!) as { ok?: boolean; reason?: string; page?: unknown; result?: { view_id: string } };
-  // The reason and page state only: a successful answer carries the display's control URLs.
-  expect(fs.readFileSync(`${stem}.status`, "utf8"), `hide browser open refused: ${answer.reason} ${JSON.stringify(answer.page)}`).toBe("0");
+  const answer = JSON.parse(fs.readFileSync(`${stem}.json`, "utf8").trim().split("\n").at(-1)!) as { ok?: boolean; error?: { code?: string; page?: unknown }; value?: { view_id: string } };
+  // The code and page state only: a successful answer carries the display's control URLs.
+  expect(fs.readFileSync(`${stem}.status`, "utf8"), `hide browser open refused: ${answer.error?.code} ${JSON.stringify(answer.error?.page)}`).toBe("0");
   // A zero exit with no view is the shape issue 588 first failed in, as a bare TypeError; name what the answer held.
-  if (!answer.result?.view_id) throw new Error(`hide browser open exited 0 without a view: ok=${answer.ok} keys=${Object.keys(answer)} result=${JSON.stringify(answer.result)} reason=${answer.reason} page=${JSON.stringify(answer.page)}`);
-  return answer.result.view_id;
+  if (!answer.value?.view_id) throw new Error(`hide browser open exited 0 without a view: ok=${answer.ok} keys=${Object.keys(answer)} value=${JSON.stringify(answer.value)} code=${answer.error?.code}`);
+  return answer.value.view_id;
 }
 /** Reads the display's own document through the main process, outside CDP. */
 async function inDisplay<T>(url: string, expression: string): Promise<T> {
@@ -181,10 +191,10 @@ test("hide browser: an agent reads and drives a page and its cross-site frame wh
     const host = document.querySelector('hide-agent-overlay');
     if (host) window.overlaySeen = { parent: host.parentElement === document.documentElement, hidden: host.getAttribute('aria-hidden'), events: getComputedStyle(host).pointerEvents };
   }).observe(document.documentElement, { childList: true }); true`);
-  const filled = await json(["fill", display, name, "한글 에이전트"]);
+  const filled = await acted(["fill", display, name, "한글 에이전트"]);
   expect(filled.changed).toContain("한글 에이전트");
   expect(filled.next).toBe(`hide browser snapshot ${display} --diff`);
-  const clicked = await json(["click", display, apply]);
+  const clicked = await acted(["click", display, apply]);
   expect(clicked.changed).toContain("applied: 한글 에이전트");
   // The operator saw the cursor: drawn over the page, hidden from assistive
   // technology, letting clicks through, and gone after the last action.
@@ -192,7 +202,7 @@ test("hide browser: an agent reads and drives a page and its cross-site frame wh
   await expect.poll(() => inDisplay<boolean>(`${origin}/agent`, "document.querySelector('hide-agent-overlay') === null"), { timeout: 10_000 }).toBe(true);
 
   await json(["fill", display, childName, "inside the frame"]);
-  const childClick = await json(["click", display, send]);
+  const childClick = await acted(["click", display, send]);
   expect(childClick.changed).toContain("child: inside the frame");
   await json(["wait", display, "--text", "child: inside the frame"]);
 
@@ -207,16 +217,16 @@ test("hide browser: an agent reads and drives a page and its cross-site frame wh
   const tag = send.slice(1).split(":")[0]!;
   await json(["eval", display, "document.getElementById('child').src += '?2'"]);
   await expect.poll(async () => /# OOPIF ([a-z2-9]{4})/.exec(await snapshot(display))?.[1], { timeout: 10_000 }).not.toBe(tag);
-  expect(await json(["click", display, send])).toMatchObject({ ok: false, reason: "ref_stale" });
+  expect(await json(["click", display, send])).toMatchObject({ ok: false, error: { code: "ref_stale" } });
 
   const console_ = await browserCli(["console", display]);
   expect(console_.out).toContain("[log] agent fixture ready");
   expect(console_.out).toContain("[warning] agent fixture warning");
   const network = await browserCli(["network", display]);
   expect(network.out).toContain("headers and bodies are not available");
-  expect(await json(["eval", display, "document.title"])).toMatchObject({ ok: true, value: "Agent fixture" });
+  expect(await json(["eval", display, "document.title"])).toMatchObject({ ok: true, value: { value: "Agent fixture" } });
   const shot = path.join(fixture.root, "agent.png");
-  const captured = await json(["screenshot", display, shot]);
+  const captured = await acted(["screenshot", display, shot]);
   expect(fs.readFileSync(shot).subarray(1, 4).toString()).toBe("PNG");
   expect((captured.image as { width: number }).width).toBeGreaterThan(0);
   // The display stays, still the View in front, and nothing holds its
@@ -236,16 +246,16 @@ test("hide browser: a dialog is reported, never answered, and holds the display 
   page.on("dialog", (dialog) => { shown.push(dialog); });
   const alert = ref(await snapshot(display, "--interactive"), /button "Alert"/);
   const clicked = await json(["click", display, alert]);
-  expect(clicked).toMatchObject({ ok: true, dialog: { type: "alert", message: "Hello from the fixture" } });
+  expect(clicked).toMatchObject({ ok: true, value: { dialog: { type: "alert", message: "Hello from the fixture" } } });
   expect(shown.map((dialog) => dialog.message())).toEqual(["Hello from the fixture"]);
   const held = await json(["snapshot", display]);
-  expect(held).toMatchObject({ ok: false, reason: "dialog_open", display });
-  expect(held.next_action).toContain("operator must answer the dialog");
+  expect(held).toMatchObject({ ok: false, error: { code: "dialog_open", display } });
+  expect(message(held)).toContain("operator must answer the dialog");
   await shown[0]!.accept();
   const confirm = ref(await snapshot(display), /button "Frame confirm"/);
   // A cross-origin frame's dialog holds only that frame, which a later command
   // cannot tell from a script that never yields: it is noted, not a failure.
-  expect(await json(["click", display, confirm])).toMatchObject({ ok: true, dialog: { type: "confirm", message: "From the frame" } });
+  expect(await json(["click", display, confirm])).toMatchObject({ ok: true, value: { dialog: { type: "confirm", message: "From the frame" } } });
   expect(await snapshot(display)).toMatch(/# OOPIF unresponsive origin=http:\/\/localhost:\d+/);
   await expect.poll(() => shown.length).toBe(2);
   await shown[1]!.dismiss();
@@ -328,9 +338,9 @@ test("hide browser: a press the page was too busy to answer took effect, and no 
   const failed = await json(["click", display, press, "--no-verify"]);
   // The press was sent and is what held the page: it took effect, though the
   // command could not see it, so the advice is to look before repeating it.
-  expect(failed).toMatchObject({ ok: false, reason: "page_unresponsive" });
-  expect(failed.next_action).toContain("may already have taken effect");
-  expect(failed.next_action).toContain(`hide browser snapshot ${display} --diff`);
+  expect(failed).toMatchObject({ ok: false, error: { code: "page_unresponsive" } });
+  expect(message(failed)).toContain("may already have taken effect");
+  expect(message(failed)).toContain(`hide browser snapshot ${display} --diff`);
   const log = () => inDisplay<string[]>(url, "window.log");
   await expect.poll(async () => (await log().catch((): string[] => [])).includes("down-done"), { timeout: 30_000 }).toBe(true);
   // Once the page yields, no release or click arrives later: the command ended
@@ -343,8 +353,8 @@ test("hide browser: a busy, hidden, file or missing display and a stale ref are 
   await start();
   const display = await openDisplay(`${origin}/agent`);
   // Another debugger on the display: the gateway admits one client.
-  const connected = JSON.parse((await browserCli(["connect", "--display", display])).out.trim()) as { result: { browser_ws_url: string } };
-  const holder = new WebSocket(connected.result.browser_ws_url);
+  const connected = JSON.parse((await browserCli(["connect", "--display", display])).out.trim()) as { value: { browser_ws_url: string } };
+  const holder = new WebSocket(connected.value.browser_ws_url);
   await new Promise((resolve, reject) => { holder.once("open", resolve); holder.once("error", reject); });
   try {
     const targets = await new Promise<{ result: { targetInfos: { targetId: string; type: string }[] } }>((resolve) => {
@@ -356,18 +366,18 @@ test("hide browser: a busy, hidden, file or missing display and a stale ref are 
       holder.once("message", resolve);
       holder.send(JSON.stringify({ id: 2, method: "Target.attachToTarget", params: { targetId: page.targetId, flatten: true } }));
     });
-    expect(await json(["snapshot", display])).toMatchObject({ ok: false, reason: "display_busy" });
+    expect(await json(["snapshot", display])).toMatchObject({ ok: false, error: { code: "display_busy" } });
   } finally { holder.terminate(); }
   await expect.poll(async () => (await browserCli(["snapshot", display])).status, { timeout: 15_000 }).toBe(0);
 
-  expect(await json(["click", display, "@999"])).toMatchObject({ ok: false, reason: "ref_stale" });
+  expect(await json(["click", display, "@999"])).toMatchObject({ ok: false, error: { code: "ref_stale" } });
   // A View behind another tab of its area reads, but never takes input unseen.
   const apply = ref(await snapshot(display), /button "Apply"/);
   await openDisplay(`${origin}/front`);
   const hidden = await json(["click", display, apply]);
-  expect(hidden).toMatchObject({ ok: false, reason: "display_hidden" });
-  expect(hidden.next_action).toContain("ask the operator to show it");
-  expect((await json(["screenshot", display, path.join(fixture.root, "hidden.png")])).reason).toBe("display_hidden");
+  expect(hidden).toMatchObject({ ok: false, error: { code: "display_hidden" } });
+  expect(message(hidden)).toContain("ask the operator to show it");
+  expect((await json(["screenshot", display, path.join(fixture.root, "hidden.png")])).error).toMatchObject({ code: "display_hidden" });
   expect(await snapshot(display)).toContain('button "Apply"');
   // A phone's still of it is the host's own capture of the page as it is
   // (`BrowserViews.still`, a plain `capturePage()`): behind another tab it
@@ -391,7 +401,7 @@ test("hide browser: a busy, hidden, file or missing display and a stale ref are 
   const fileDisplay = await openDisplay(pathToFileURL(file).href);
   const fileRead = await snapshot(fileDisplay);
   expect(fileRead).toContain("# Local file");
-  expect((await json(["click", fileDisplay, ref(fileRead, /button "Press"/)])).changed).toContain("pressed");
+  expect((await acted(["click", fileDisplay, ref(fileRead, /button "Press"/)])).changed).toContain("pressed");
   // While the pane drives it, a script it runs cannot move the page to a file outside the checkout and read it.
   const canary = path.join(fixture.root, "private-canary.html");
   fs.writeFileSync(canary, "<title>Private</title><p>PRIVATE-FILE-CANARY</p>");
@@ -408,8 +418,8 @@ test("hide browser: a busy, hidden, file or missing display and a stale ref are 
     execFile(HIDE_CLI, ["browser", "snapshot", fileDisplay], { cwd: checkout, env: shellEnv, encoding: "utf8" }, (error, stdout) => resolve({ failed: error !== null, stdout }));
   });
   expect(outsidePane.failed, outsidePane.stdout).toBe(true);
-  expect(JSON.parse(outsidePane.stdout.trim().split("\n").at(-1)!)).toMatchObject({ ok: false, reason: "file_page_pane_only" });
-  expect(await json(["snapshot", "browser-missing"])).toMatchObject({ ok: false, reason: "display_missing" });
+  expect(JSON.parse(outsidePane.stdout.trim().split("\n").at(-1)!)).toMatchObject({ ok: false, error: { code: "file_page_pane_only" } });
+  expect(await json(["snapshot", "browser-missing"])).toMatchObject({ ok: false, error: { code: "display_missing" } });
 });
 
 test("hide browser: a page unloaded past the live-page cap reports unloaded, and an agent's command loads it again without moving the operator's Views (PRD browser-tab-idle-unload B2, B9, B10)", async () => {
@@ -420,7 +430,7 @@ test("hide browser: a page unloaded past the live-page cap reports unloaded, and
   }), address);
   const state = async (display: string) => {
     const { out } = await hideCli(["view", "show", display]);
-    return (JSON.parse(out.trim().split("\n").at(-1)!) as { view: { page: { state: string } } }).view.page.state;
+    return (JSON.parse(out.trim().split("\n").at(-1)!) as { value: { view: { page: { state: string } } } }).value.view.page.state;
   };
   // Twelve pages live at once: the thirteenth shown closes the one shown least recently.
   const displays: string[] = [];

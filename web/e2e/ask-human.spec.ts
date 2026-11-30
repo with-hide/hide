@@ -16,7 +16,7 @@ import { enterWorkspace, screenshot, showTasks } from "./wire";
 test.describe.configure({ timeout: 180_000 });
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
-type Answer = { ok: boolean; reason?: string; value?: Record<string, unknown> };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code: string; message?: string } };
 
 /** The last JSON line one `hide` command printed, which must say it succeeded. */
 async function ok(hide: Hide, args: string[]): Promise<Answer> {

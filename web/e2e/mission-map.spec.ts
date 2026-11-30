@@ -26,7 +26,7 @@ import { closePane, withControl } from "./daemon-actions";
 
 test.describe.configure({ timeout: 120_000 });
 
-type Answer = { ok: boolean; reason?: string; result?: Record<string, unknown>; value?: Record<string, unknown> };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
 
@@ -199,7 +199,7 @@ test("the mission's card closes and opens again from the sidebar, the screen kee
     await expect(card).toHaveCount(0);
     await mission(conductor, ["mission", "plan", "--json", JSON.stringify({ ...PLAN, nodes: [...PLAN.nodes, { key: "together", title: "함께 확인", kind: "verify", criteria: ["두 변경이 함께 동작한다"], depends_on: ["screen"] }] })]);
     const shown = await mission(conductor, ["mission", "show", "--json"]);
-    expect(JSON.stringify(shown.result)).toContain("together");
+    expect(JSON.stringify(shown.value)).toContain("together");
     await expect(card).toHaveCount(0);
     await expect(small).toHaveCount(0);
     // The sidebar's 미션 row opens the table, the mission in its group, never the last mission shown (B1, B2; D-04).
@@ -232,7 +232,7 @@ test("the mission's card closes and opens again from the sidebar, the screen kee
     await sheet.locator("[data-conductor-cap]").click();
     await page.getByRole("option", { name: "6", exact: true }).click();
     await expect(sheet.locator("[data-conductor-cap]")).toHaveAttribute("data-conductor-cap", "6");
-    await expect.poll(async () => JSON.stringify((await mission(conductor, ["mission", "settings"])).result)).toContain('"concurrency":6');
+    await expect.poll(async () => JSON.stringify((await mission(conductor, ["mission", "settings"])).value)).toContain('"concurrency":6');
   } finally {
     daemon?.stop();
     fixture.stop();
@@ -539,12 +539,12 @@ test("positional show reads a shelved mission and keeps node-key precedence", as
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const shown = await mission(conductor, ["mission", "show", "mission-1", "--json"]);
-    expect(shown.result?.mission).toMatchObject({ id: "mission-1", title: "Shelved original" });
+    expect(shown.value?.mission).toMatchObject({ id: "mission-1", title: "Shelved original" });
     await mission(conductor, ["mission", "plan", "--json", JSON.stringify({ nodes: [
       { key: "mission-1", title: "A node named like a mission", kind: "research", criteria: ["Read this node"] },
     ] })]);
     const node = await mission(conductor, ["mission", "show", "mission-1", "--json"]);
-    expect(node.result).toMatchObject({ mission_id: "mission-130", node: { key: "mission-1" } });
+    expect(node.value).toMatchObject({ mission_id: "mission-130", node: { key: "mission-1" } });
   } finally {
     try { daemon?.stop(); } finally { fixture.stop(); }
   }

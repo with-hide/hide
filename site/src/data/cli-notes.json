@@ -71,8 +71,8 @@
     "line": "Adds an agent that you started yourself in a Hide pane to Hide's list of agents, with the parent you name if you name one."
   },
   "agent list": {
-    "line": "Lists the agents Hide knows, with the machine each runs on and whether it is running, asleep or ended.",
-    "example": "hide agent list"
+    "line": "Lists the agents Hide knows that have not ended, with the machine each runs on and whether it is running or asleep; --all adds the ended ones.",
+    "example": "hide agent list --all"
   },
   "agent show": {
     "line": "Shows one agent: its id, its parent, its machine, and what it is doing and waiting on now.",

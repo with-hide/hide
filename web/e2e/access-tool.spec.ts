@@ -18,7 +18,7 @@ import { fixtureExecutable } from "./platform-fixture";
 
 test.describe.configure({ timeout: 240_000 }); // wait-ok: a fixture with agent panes and a daemon, started and stopped whole
 
-type Answer = { ok: boolean; value?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: string; message?: string }; reason?: string };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 type Listed = { id: string; pane?: string; origin_tool?: string; runtime?: string };
 
 /**
@@ -47,7 +47,7 @@ function toolRunner(daemon: Daemon, home: string): (args: string[]) => Answer {
 
 function ok(answer: Answer, what: string): Record<string, unknown> {
   expect(answer.ok, `${what}: ${JSON.stringify(answer)}`).toBe(true);
-  return (answer.value ?? answer.result) as Record<string, unknown>;
+  return answer.value as Record<string, unknown>;
 }
 
 // @platform: the tool's home (`USERPROFILE` on Windows), its owner-only key file and the
@@ -132,7 +132,7 @@ test("a tool outside Hide's panes is approved at Act, starts an agent, writes to
     // The registration ends before the command answers, as it does for an agent in a pane (coordination/end.rs):
     // the answer says so, the full list keeps the row as ended, and the live list leaves it out.
     expect(ok(tool(["agent", "end", helperId]), "agent end")).toMatchObject({ id: helperId, runtime: "ended", pane: "closed" });
-    const after = ok(tool(["agent", "list"]), "agent list after end").items as Listed[];
+    const after = ok(tool(["agent", "list", "--all"]), "agent list --all after end").items as Listed[];
     expect(after.find((agent) => agent.id === helperId)?.runtime, JSON.stringify(after)).toBe("ended");
     const liveAfter = ok(tool(["agent", "list", "--live"]), "agent list --live after end").items as Listed[];
     expect(liveAfter.some((agent) => agent.id === helperId), JSON.stringify(liveAfter)).toBe(false);

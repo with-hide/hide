@@ -651,7 +651,7 @@ class Journey:
             self.settle("letter", (cells.FAIL, "hide letter send refused: " + ": ".join(filter(None, cells.refusal(sent)))),
                         self.evidence("letter", record))
             return
-        letter = sent["result"]["id"]
+        letter = sent["value"]["id"]
         if form == "next_prompt":
             self.prompt_letter(letter, record, before, since, value)
             return
@@ -733,7 +733,7 @@ class Journey:
         record["sent"] = sent
         if sent.get("ok") is not True:
             return None
-        return sent["result"]["id"]
+        return sent["value"]["id"]
 
     def letter_busy(self):
         """A letter sent with --now while the agent works on a turn the
@@ -818,7 +818,7 @@ class Journey:
         shown = {}
         while time.monotonic() < end:
             answer = self.controller.hide(["letter", "show", letter])
-            shown = answer.get("result") or {}
+            shown = answer.get("value") or {}
             record["shown"].append({key: shown.get(key) for key in (
                 "state", "bell_line", "hook_confirmed", "bell_attempts", "bell_turn", "tool_handovers")})
             if done(shown):

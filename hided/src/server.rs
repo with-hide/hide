@@ -1997,7 +1997,7 @@ enum ScopedRequest {
     Session(hide_core::links::session_command::SessionCommand),
     /// `hide memory`: Project Memory's own store, which needs no shell.
     Memory(hide_core::memory_command::MemoryCommand),
-    /// `hide workspace memory`: a hook's Project Memory, which needs no
+    /// The `Memory` hook request: a hook's Project Memory, which needs no
     /// shell.
     MemoryHook(hide_core::memory_hook::Ask),
     /// `hide mission`: a Conductor's mission record, the core's own.
