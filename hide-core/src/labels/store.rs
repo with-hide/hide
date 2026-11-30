@@ -465,14 +465,18 @@ impl PaneRecord {
         ))
     }
 
-    /// Whether the last read saw the session's turn still running, and
-    /// whether that read was made with the engine reading the agent at rest.
-    pub(crate) fn turn_runs(&self) -> (bool, bool) {
-        let runs = self
-            .turns
-            .as_ref()
-            .is_some_and(hide_session::turns::TurnTracker::runs);
-        (runs, self.turns_at_rest)
+    /// Whether a stop the agent's hook reports is not read yet: the read that
+    /// stands saw the session's turn still running and was made before the
+    /// engine read the agent at rest. Like every fact of the read it stands
+    /// only with the read (`turns_seq`), so a read that failed, was refused
+    /// or belongs to an earlier engine takes it away with the rest.
+    pub(crate) fn turn_unsettled(&self) -> bool {
+        self.turns_seq.is_some()
+            && !self.turns_at_rest
+            && self
+                .turns
+                .as_ref()
+                .is_some_and(hide_session::turns::TurnTracker::runs)
     }
 
     /// How the session's last turn ended, with the engine state it was read

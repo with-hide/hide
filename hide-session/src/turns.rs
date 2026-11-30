@@ -1247,6 +1247,27 @@ mod tests {
         assert_eq!(tracker.waiting(), None);
     }
 
+    /// A turn runs while it began and no end is written, whatever the agent
+    /// replied meanwhile; records that cannot say read as not running, never
+    /// as running.
+    #[test]
+    fn a_turn_runs_until_its_end_is_written() {
+        let started = TurnMark::Started {
+            turn: id("t1"),
+            mode: TurnMode::Other,
+        };
+        assert!(folded(std::slice::from_ref(&started)).runs());
+        assert!(folded(&[started.clone(), TurnMark::Reply]).runs());
+        assert!(!folded(&[]).runs(), "no turn read");
+        for end in [
+            TurnMark::Completed { turn: id("t1") },
+            TurnMark::Aborted { turn: id("t1") },
+        ] {
+            assert!(!folded(&[started.clone(), TurnMark::Reply, end]).runs());
+        }
+        assert!(!folded(&[started, TurnMark::Unreadable]).runs());
+    }
+
     #[test]
     fn a_mark_already_folded_is_not_folded_again() {
         let mut tracker = folded(&[

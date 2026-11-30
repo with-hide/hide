@@ -373,7 +373,8 @@ impl From<Option<HookTurn>> for Hook {
 /// rest of the session's facts by the label overlay (`labels::overlay`):
 /// how it ended, the calls answered, a plan that waits for the operator,
 /// the background work it left, and the engine state it was read under.
-/// Each holds until a newer read replaces it.
+/// Each stands with the read it came from: a newer read replaces it, and a
+/// read that fails or is refused takes it away, `runs_unsettled` included.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Record {
     /// The session's last turn proposed a plan and waits for the operator
@@ -395,9 +396,9 @@ pub struct Record {
     /// How the session's last turn ended; `None` while it runs or the read
     /// does not settle it.
     ended: Option<hide_session::turns::TurnEnded>,
-    /// The read saw the session's last turn still running, with the engine
-    /// not yet reading the agent at rest: a stop the agent's hook reports is
-    /// not read yet.
+    /// The read that stands saw the session's last turn still running, with
+    /// the engine not yet reading the agent at rest: a stop the agent's hook
+    /// reports is not read yet.
     runs_unsettled: bool,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
@@ -445,10 +446,10 @@ impl Record {
         self
     }
 
-    /// The read saw the turn still running (`runs`) and was not made with the
-    /// agent at rest (`at_rest`).
-    pub(crate) fn running(mut self, runs: bool, at_rest: bool) -> Self {
-        self.runs_unsettled = runs && !at_rest;
+    /// The read that stands saw the turn still running and was not made with
+    /// the agent at rest (`PaneRecord::turn_unsettled`).
+    pub(crate) fn unsettled(mut self, unsettled: bool) -> Self {
+        self.runs_unsettled = unsettled;
         self
     }
 
@@ -832,13 +833,14 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
 }
 
 /// Whether a stop the agent's hook reported (Claude Code's `Stop`, the Codex
-/// CLI's `Interrupt`) is not read yet: the session's last read still saw the
-/// turn running and was made before the engine read the agent at rest. The
-/// read after the stop says how the turn ended and what it waits on, so
-/// until it lands the turn still works (#902). A read that finds the end, or
-/// any read made at rest, settles it, so a format that records no end holds
-/// it only until the read the engine's rest asks for; a session never read
-/// never holds it.
+/// CLI's `Interrupt`) is not read yet: the read that stands saw the turn
+/// running and was made before the engine read the agent at rest. The read
+/// after the stop says how the turn ended and what it waits on, so until it
+/// lands the turn still works (#902). A read that finds the end, or any read
+/// made at rest, settles it, so a format that records no end holds it only
+/// until the read the engine's rest asks for; a read that fails takes the
+/// hold with it, as it takes every fact of the read, so the hold ends on
+/// every path of the read; a session never read never holds it.
 fn stop_read_owed(agent: &SessionAgentPayload) -> bool {
     record(agent).is_some_and(|record| record.runs_unsettled)
 }

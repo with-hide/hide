@@ -6340,6 +6340,100 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
     );
 }
 
+/// A session reader that fails with the failure set, while one is set.
+struct Failing {
+    inner: NodeTranscripts,
+    failure: std::sync::Mutex<Option<ReadFailure>>,
+}
+
+impl TranscriptSource for Failing {
+    fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {
+        if let Some(failure) = self.failure.lock().unwrap().clone() {
+            return Err(failure);
+        }
+        self.inner.read(request)
+    }
+}
+
+/// The row's activity for the agent when its hook has reported the turn done:
+/// the stop whose session read decides whether the turn is over.
+fn activity_after_hook_stop(worker: &LabelWorker, agent: &ObservedAgent) -> String {
+    let (kind, value) = agent.reference.clone().unwrap();
+    let mut payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [{
+        "pane_id": agent.pane_id, "agent": agent.agent, "agent_status": agent.status,
+        "state_change_seq": agent.state_change_seq,
+        "agent_session": {"kind": kind, "value": value},
+    }]}))
+    .unwrap();
+    worker.overlay().apply(&mut payload);
+    payload.agents[0].hook = crate::agent_state::agent_turn::Hook::reported(
+        Some(hide_node_link::panes::HookTurn::Done),
+        false,
+    );
+    crate::sidebar::project_agents(payload)
+        .agents
+        .remove(0)
+        .activity
+}
+
+/// Review of #3298, round 3: a stop the agent's hook reports is held by the
+/// session read that stands and saw the turn running, and by nothing else. A
+/// read that fails on any path (the device cannot be reached, the writer
+/// holds the file, the file changed as it was read, a refusal that stays, the
+/// file gone) takes the read's standing and the hold with it, so the row rests
+/// as the hook says instead of working until a later read lands.
+#[test]
+fn a_stop_the_hook_reports_is_held_only_while_the_read_that_holds_it_stands() {
+    let failures = [
+        ReadFailure::Unavailable("fixture_unreadable".to_owned()),
+        ReadFailure::Pending("fixture_writer".to_owned()),
+        ReadFailure::Refused("label_session_read_changed".to_owned()),
+        ReadFailure::Refused("session_capacity:line_bytes:262144".to_owned()),
+        ReadFailure::Refused("session_file_missing".to_owned()),
+    ];
+    for failure in failures {
+        let harness = Harness::new();
+        let node: Arc<dyn crate::node_access::NodeLink> = Arc::new(hide_node::Local::new(Some(
+            harness.home.path().to_path_buf(),
+        )));
+        let source = Arc::new(Failing {
+            inner: NodeTranscripts::new(Box::new(move || Ok(Arc::clone(&node)))),
+            failure: Default::default(),
+        });
+        let (mut worker, woken) =
+            harness.spawn(harness.store(), LOCAL_TARGET, "local.sock", source.clone());
+        worker.set_summaries(false, Instant::now());
+        let path = claude_background_session(
+            &harness,
+            "stop-held",
+            "c0000000-0000-4000-8000-0000000000b1",
+        );
+        // The read made while the turn works saw it running.
+        let working = agent(&path, "working", 4);
+        observe(&mut worker, &working);
+        settle(&mut worker, &woken);
+        assert_eq!(
+            activity_after_hook_stop(&worker, &working),
+            "working",
+            "the read that stands holds the hook's stop ({failure:?})"
+        );
+        // The engine reads the agent at rest and the read it asks for fails.
+        *source.failure.lock().unwrap() = Some(failure.clone());
+        let done = ObservedAgent {
+            status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
+            state_change_seq: 5,
+            ..working
+        };
+        observe(&mut worker, &done);
+        settle(&mut worker, &woken);
+        assert_eq!(
+            activity_after_hook_stop(&worker, &done),
+            "stopped",
+            "a read that failed holds nothing ({failure:?})"
+        );
+    }
+}
+
 /// Review round 1 (turn-one): an agent whose session the core proves from
 /// its own file (omp here, as Grok, Pi, Cursor and Antigravity) had its file
 /// read, then lost it. Its refusal forgets where the read stood, and its

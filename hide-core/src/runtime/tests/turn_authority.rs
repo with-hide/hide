@@ -223,19 +223,43 @@ fn sync_inputs_read_at(
     read_seq: u64,
     unrecorded: bool,
 ) -> (SessionSnapshotPayload, crate::labels::overlay::LabelOverlay) {
+    sync_inputs_of(
+        witnesses,
+        seq,
+        read_record(witnesses, seq, read_seq, unrecorded),
+    )
+}
+
+/// What the label worker keeps of the session read made under the engine's
+/// state `read_seq`, with the engine now at `seq`.
+fn read_record(
+    witnesses: &Witnesses,
+    seq: u64,
+    read_seq: u64,
+    unrecorded: bool,
+) -> crate::labels::store::PaneRecord {
     let mut turns = hide_session::turns::TurnTracker::default();
     for (offset, mark) in marks(witnesses.session).iter().enumerate() {
         turns.fold(offset as u64 * 10, mark);
     }
     let owner = hide_session::label_reference_token(witnesses.kind, "id", NATIVE);
-    let record = crate::labels::store::PaneRecord {
+    crate::labels::store::PaneRecord {
         unrecorded: unrecorded.then(|| (owner.clone().expect("a reference"), read_seq)),
         owner,
         turns: Some(turns),
         turns_seq: Some(read_seq),
         turns_at_rest: read_seq == seq && matches!(witnesses.engine_status, "idle" | "done"),
         ..Default::default()
-    };
+    }
+}
+
+/// The engine's list at `seq` and the overlay of what the worker keeps in
+/// `record`.
+fn sync_inputs_of(
+    witnesses: &Witnesses,
+    seq: u64,
+    record: crate::labels::store::PaneRecord,
+) -> (SessionSnapshotPayload, crate::labels::overlay::LabelOverlay) {
     let overlay = crate::labels::overlay::LabelOverlay::of_records(
         [(&PANE.to_owned(), &record)],
         true,
@@ -652,6 +676,71 @@ fn a_stop_the_agent_s_hook_reports_is_no_finish_until_its_read_lands() {
         (TurnPhase::Resting, Some(TurnEnd::Done))
     );
     assert_eq!(read.group, "done");
+    let finished = |row: &crate::model::SidebarAgentSnapshot| {
+        row.state
+            .ask_keys
+            .iter()
+            .filter(|key| key.starts_with("done:"))
+            .count()
+    };
+    assert_eq!(finished(&read), 1, "one finished notice, after the read");
+    assert_eq!(finished(&settled), 1);
+}
+
+/// Review of #3298, round 3: the read a stop asks for can fail (unavailable,
+/// pending, refused, its retries spent), and a failed read takes every fact
+/// of the read with it. The hold the read gave the stop ends with it: the
+/// row rests as the hook says, once, instead of working until a later read
+/// lands, which for a refusal that does not clear is never.
+#[test]
+fn a_stop_whose_read_failed_rests_as_the_hook_says() {
+    use crate::model::{TurnEnd, TurnPhase};
+    let working = Witnesses {
+        kind: "claude",
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+    };
+    let (mut runtime, _) = synced(&working);
+    hook_reports(&mut runtime, "claude", HookTurn::Done);
+    let stopped = Witnesses {
+        engine_status: "idle",
+        ..working
+    };
+    let row = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .expect("the agent is a row")
+            .clone()
+    };
+    // The read made while the turn worked still stands: it holds the stop.
+    let (payload, overlay) = sync_inputs_read_at(&stopped, 5, 4, false);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    assert_eq!(row(&runtime).turn.phase, TurnPhase::Working);
+    // The read the stop asked for failed: the worker took the read's standing
+    // away and kept what it had read (`labels::worker`, `invalidate_turn_read`).
+    let mut record = read_record(&stopped, 5, 4, false);
+    record.turns_seq = None;
+    let (payload, overlay) = sync_inputs_of(&stopped, 5, record);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let rested = row(&runtime);
+    assert_eq!(
+        (rested.turn.phase, rested.turn.ended, rested.group.as_str()),
+        (TurnPhase::Resting, Some(TurnEnd::Done), "done")
+    );
+    assert_eq!(
+        rested
+            .state
+            .ask_keys
+            .iter()
+            .filter(|key| key.starts_with("done:"))
+            .count(),
+        1
+    );
 }
 
 /// A node of an older build reads no turn for an agent whose session reader
