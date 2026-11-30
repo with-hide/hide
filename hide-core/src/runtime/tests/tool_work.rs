@@ -69,20 +69,20 @@ fn row(owner: Owner, doing: Doing) -> SidebarAgentSnapshot {
     .agents
     .remove(0);
     match doing {
-        Doing::Working => agent.activity = "working".into(),
-        Doing::Resting => agent.activity = "stopped".into(),
+        Doing::Working => agent.set_activity("working"),
+        Doing::Resting => agent.set_activity("stopped"),
         Doing::Question => {
-            agent.activity = "stopped".into();
+            agent.set_activity("stopped");
             agent.demand = "question".into();
             agent.unread = true;
         }
         Doing::Done => {
-            agent.activity = "stopped".into();
+            agent.set_activity("stopped");
             agent.completed = true;
             agent.unread = true;
         }
         Doing::Look => {
-            agent.activity = "stopped".into();
+            agent.set_activity("stopped");
             agent.unseen_views = vec![UnseenViewFact {
                 device_id: crate::node::TEST_NODE.into(),
                 path: "/fixture/work".into(),
@@ -95,7 +95,7 @@ fn row(owner: Owner, doing: Doing) -> SidebarAgentSnapshot {
             }];
         }
         Doing::HumanTurn => {
-            agent.activity = "working".into();
+            agent.set_activity("working");
             agent.declared_human_turn = Some(DeclaredHumanTurn {
                 id: "h1".into(),
                 kind: crate::coordination::human_turn::HumanKind::Auth,
@@ -646,7 +646,7 @@ fn a_tools_cell_holds_its_work_and_counts_only_the_tools_turn() {
     );
 
     let subject = &mut runtime.snapshot.navigator.agents[0];
-    subject.activity = "stopped".into();
+    subject.set_activity("stopped");
     subject.demand = "question".into();
     subject.unread = true;
     assert_eq!(
@@ -667,7 +667,7 @@ fn a_tools_cell_holds_its_work_and_counts_only_the_tools_turn() {
 
     // The operator answers in the agent's pane from the tool's cell.
     let subject = &mut runtime.snapshot.navigator.agents[0];
-    subject.activity = "working".into();
+    subject.set_activity("working");
     subject.demand = String::new();
     subject.unread = false;
     assert_eq!(
@@ -736,7 +736,7 @@ fn kept_by_tool(agent: SidebarAgentSnapshot) -> (Runtime, String) {
 fn a_tools_agent_waiting_on_a_person_stays_in_progress_in_the_tools_cell() {
     use crate::agent_state::tally::tasks::TaskState;
     let mut agent = row(Owner::Operator, Doing::HumanTurn);
-    agent.activity = "stopped".into();
+    agent.set_activity("stopped");
     agent.completed = true;
     agent.unread = true;
     let declared = agent.declared_human_turn.clone().unwrap();

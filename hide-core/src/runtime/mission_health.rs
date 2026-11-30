@@ -1238,7 +1238,10 @@ impl Runtime {
         let row = self
             .agent_row(&record.pane_on(self.node.as_str()))
             .filter(|row| row.lineage_session == record.actor.session)?;
-        let rests = row.activity == "stopped"
+        // The turn rests, with nothing of its own left (a wait is not a
+        // stop), and no pull request's checks hold it, which are not the
+        // turn's.
+        let rests = row.turn.phase == crate::model::TurnPhase::Resting
             && !matches!(row.demand.as_str(), "question" | "approval")
             && !row.blocked
             && row.wait.is_none()
@@ -2391,8 +2394,10 @@ impl Runtime {
             return false;
         }
         self.agent_row(&actor.pane_id).is_some_and(|row| {
-            row.activity == "stopped"
-                && !matches!(row.demand.as_str(), "question" | "approval")
+            matches!(
+                row.turn.phase,
+                crate::model::TurnPhase::Resting | crate::model::TurnPhase::Waiting
+            ) && !matches!(row.demand.as_str(), "question" | "approval")
                 && !row.blocked
                 && row.human_turn.is_none()
                 && row.declared_human_turn.is_none()

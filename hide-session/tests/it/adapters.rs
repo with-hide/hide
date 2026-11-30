@@ -2748,11 +2748,19 @@ pub(crate) mod pi {
             transcript.confirmed.native_session_id.as_deref(),
             Some("pi-native-a")
         );
-        assert!(transcript.turns.is_none());
+        // Pi reports its turns, so a stop reads as interrupted
+        // (`a_pi_turn_stopped_in_its_terminal_reads_as_interrupted`); this
+        // history stopped none.
+        assert!(transcript.turns.is_some());
         assert!(transcript.subagents.is_empty());
         let parsed =
             hide_session::parse_events(Agent::Pi, &fs::read_to_string(&native.path).unwrap());
-        assert!(parsed.turn_marks.is_empty());
+        assert!(
+            parsed
+                .turn_marks
+                .iter()
+                .all(|(_, mark)| *mark != hide_session::turns::TurnMark::Interrupted)
+        );
         assert_eq!(parsed.links.cwd.as_deref(), native.cwd.to_str());
         assert_eq!(parsed.links.interactive, None);
         assert_eq!(parsed.links.forked_from, None);
@@ -6228,4 +6236,51 @@ fn a_look_moves_its_write_mark_only_when_a_record_is_written() {
         look(home.path(), &label).wrote_since(first.mark()),
         "OpenCode: a message written again inside its turn"
     );
+}
+
+/// mission-115 turn-readers: Pi 1.0.4 records a turn the operator stopped as
+/// an assistant message whose `stopReason` is `aborted` (a real session,
+/// stopped in its terminal on 2026-11-27, its long fields cut). Its read
+/// ends the turn interrupted, as Claude Code's and Codex's do, so how a turn
+/// ended is one answer for every agent, and a new prompt starts the next.
+#[test]
+fn a_pi_turn_stopped_in_its_terminal_reads_as_interrupted() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().join("checkout");
+    std::fs::create_dir(&cwd).unwrap();
+    let cwd = std::fs::canonicalize(cwd).unwrap();
+    let encoded = cwd
+        .to_string_lossy()
+        .trim_start_matches(['/', '\\'])
+        .replace(['/', '\\', ':'], "-");
+    let path = home
+        .path()
+        .join(".pi/agent/sessions")
+        .join(format!("--{encoded}--"))
+        .join("2026-11-27T10-10-45-982Z_session.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let fixture = std::fs::read_to_string(fixtures().join("pi-1.0.4/interrupted.jsonl")).unwrap();
+    let mut lines = fixture.lines();
+    let mut header: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    header["cwd"] = serde_json::json!(cwd);
+    let body = lines.collect::<Vec<_>>().join("\n");
+    std::fs::write(&path, format!("{header}\n{body}\n")).unwrap();
+    let mut request = request(Agent::Pi);
+    request.cwd = Some(cwd.display().to_string());
+    let ended = |request: &LabelTranscriptRequest| {
+        read(&hide_session::Accounts::new(home.path()), request)
+            .unwrap()
+            .turns
+            .expect("Pi reports its turns")
+            .ended()
+    };
+    assert_eq!(
+        ended(&request),
+        Some(hide_session::turns::TurnEnded::Interrupted)
+    );
+    let next = serde_json::json!({"type":"message","id":"b0000001","parentId":"a82319ea",
+        "timestamp":"2026-11-27T10:12:00.000Z",
+        "message":{"role":"user","content":[{"type":"text","text":"go on"}],"timestamp":1795774320000_u64}});
+    std::fs::write(&path, format!("{header}\n{body}\n{next}\n")).unwrap();
+    assert_eq!(ended(&request), None, "a new prompt runs its own turn");
 }

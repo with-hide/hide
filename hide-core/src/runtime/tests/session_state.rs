@@ -473,7 +473,7 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
     // counted on the row with the request, the count the sidebar row says,
     // beside a children wait too and after a finished turn not looked at.
     agent.row_facts = Some(crate::request_view::RowFacts {
-        wake_devices: 1,
+        record: crate::agent_state::agent_turn::Record::default().wake(1, 0, false),
         ..Default::default()
     });
     let background = head(&agent);
@@ -526,7 +526,7 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
     agent.wait = Some(crate::model::AgentWait::Background);
     assert_eq!(head(&agent).waiting_on_subagents, None);
     agent.subagents = 0;
-    agent.activity = activity;
+    agent.set_activity(activity);
     agent.wait = None;
     // A pane whose terminal is not live shows no turn.
     agent.state.verb = RequestVerb::Working;

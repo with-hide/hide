@@ -1,13 +1,12 @@
 //! Lifecycle, completion, read and ownership axes, including lineage.
+use super::agent_turn::reports_nothing;
 pub(crate) use super::agent_turn::{
-    TurnProjection, agent_activity, agent_blocked, native_user_turn,
+    TurnProjection, agent_activity, agent_blocked, agent_demand, background_left, native_user_turn,
 };
-use super::agent_turn::{hook_turn, native_question, reports_nothing};
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
 use crate::labels::analysis::LabelEnd;
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};
 use crate::sidebar::SessionAgentPayload;
-use hide_node_link::panes::HookTurn;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// What an agent needs from the operator.
@@ -437,19 +436,6 @@ fn background_wait(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
     quiet(agent, laid_aside) && background_left(agent) > 0 && !turn_read_finished(agent)
 }
 
-/// How many background tasks the row's session proves still run that are
-/// not subagents: a stopped Claude Code turn's running subagent is one it
-/// launched in the background, so its session proves it as a task too, and
-/// it is counted once, as a subagent. Both counts are the same read's; the
-/// hook's subagent count moves before that read, and taking it away from the
-/// read's tasks dropped a running shell from the count until the read caught
-/// up.
-pub(crate) fn background_left(agent: &SidebarAgentSnapshot) -> u32 {
-    agent.row_facts.as_ref().map_or(0, |facts| {
-        facts.wake_devices.saturating_sub(facts.wake_subagents)
-    })
-}
-
 /// A quiet row whose session still runs subagents inside itself, by its
 /// hook's count. Like its children, they do not hide a finished turn the
 /// operator has not read yet, which `settle_wait` decides with the read axis.
@@ -595,7 +581,7 @@ pub(crate) fn stop_verdict(agent: &SidebarAgentSnapshot) -> Option<StopVerdict> 
 /// How the label read a turn's end, whatever the row now waits on.
 fn verdict_of(facts: &crate::request_view::RowFacts) -> Option<StopVerdict> {
     let end = facts.end?;
-    if facts.wake_vanished {
+    if super::agent_turn::work_vanished(facts) {
         return Some(StopVerdict::Unfinished);
     }
     match end {
@@ -623,7 +609,7 @@ pub(crate) fn wake_vanished(agent: &SidebarAgentSnapshot) -> bool {
         && agent
             .row_facts
             .as_ref()
-            .is_some_and(|facts| facts.wake_vanished)
+            .is_some_and(super::agent_turn::work_vanished)
 }
 
 /// What one descendant contributes to its ancestors' badges.
@@ -654,22 +640,26 @@ impl DescendantState {
 }
 
 /// The one state a descendant counts under: its demand first, then whether
-/// it is running or waits on its own (`own_wait`), then whether it reported a
-/// completion. The order is the badge's own, worst first (PRD D-08).
+/// its turn has not finished, then whether it reported a completion. The
+/// order is the badge's own, worst first (PRD D-08). The lineage pass counts
+/// before the row's wait is settled, so an unfinished descendant is the one
+/// the row settles to (`agent_turn::unfinished`): working, or waiting on its
+/// own work (`own_wait`: background tasks, its pull request's checks, a
+/// reply) or its subagents.
 fn descendant_state(agent: &SidebarAgentSnapshot, own_wait: Option<AgentWait>) -> DescendantState {
-    let (demand, activity, _) = axes_of(agent);
+    use crate::model::TurnPhase;
+    let (demand, _, _) = axes_of(agent);
+    let waits = own_wait.is_some() || subagents_running(agent);
     match demand {
         AgentDemand::Error => DescendantState::Error,
         AgentDemand::Approval => DescendantState::Approval,
         AgentDemand::Question => DescendantState::Question,
-        AgentDemand::None => match activity {
-            AgentActivity::Working => DescendantState::Working,
-            AgentActivity::Stopped if own_wait.is_some() || subagents_running(agent) => {
-                DescendantState::Working
-            }
-            AgentActivity::Stopped if agent.completed => DescendantState::Done,
-            AgentActivity::Stopped => DescendantState::Ready,
-            AgentActivity::Unknown => DescendantState::Unknown,
+        AgentDemand::None => match agent.turn.phase {
+            TurnPhase::Working => DescendantState::Working,
+            TurnPhase::Unknown => DescendantState::Unknown,
+            _ if waits => DescendantState::Working,
+            _ if agent.completed => DescendantState::Done,
+            _ => DescendantState::Ready,
         },
     }
 }
@@ -1525,22 +1515,6 @@ pub(crate) fn derive_read_state(
     sort_agents(agents);
 }
 
-/// The demand axis. A block outranks a question and a question an approval,
-/// so the worse thing waiting is the one the row names.
-pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
-    if reports_nothing(agent) {
-        AgentDemand::None
-    } else if agent.label.as_ref().is_some_and(|label| label.blocked) {
-        AgentDemand::Error
-    } else if native_question(agent) || agent.label.as_ref().is_some_and(|label| label.question) {
-        AgentDemand::Question
-    } else if agent_blocked(agent) {
-        AgentDemand::Approval
-    } else {
-        AgentDemand::None
-    }
-}
-
 /// Where an agent stands in the start the engine made of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AgentStart {
@@ -1573,26 +1547,6 @@ pub(crate) fn agent_starting(agent: &SessionAgentPayload) -> bool {
         && agent.launch_pending
         && agent.completion_seq.is_none()
         && agent_activity(agent) != AgentActivity::Working
-}
-
-/// Whether this stopped pane has actually completed work: its hook saying the
-/// turn ended, or, without a hook's turn, the engine's `done`, or its `idle` with
-/// the completion it keeps (`completion_seq`) after its tab-scoped seen turned
-/// `done` into `idle`. A ready pane has no completion. It is deliberately
-/// separate from activity and read state; the engine's tab-scoped seen value never
-/// decides Hide's pane-level read axis.
-pub(crate) fn agent_completed(agent: &SessionAgentPayload) -> bool {
-    if reports_nothing(agent) {
-        return false;
-    }
-    if let Some(turn) = hook_turn(agent) {
-        return turn == HookTurn::Done;
-    }
-    match agent.agent_status.as_deref() {
-        Some("done") => true,
-        Some("idle") => agent.completion_seq.is_some(),
-        _ => false,
-    }
 }
 
 /// A tab holding only delegated agent children stays out of the operator strip.

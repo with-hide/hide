@@ -435,7 +435,11 @@ pub(crate) trait Engine: Send + Sync {
     /// The value of a pane's metadata `token`.
     fn pane_token(&self, wait: Wait, pane: &str, token: &str) -> Answer<Option<String>>;
     /// The agent status the engine shows for a pane.
-    fn pane_agent_status(&self, wait: Wait, pane: &str) -> Answer<String>;
+    fn pane_agent_status(
+        &self,
+        wait: Wait,
+        pane: &str,
+    ) -> Answer<crate::agent_state::agent_turn::Screen>;
     /// How far a pane is scrolled, when the engine reports it.
     fn pane_scroll(&self, wait: Wait, pane: &str) -> Answer<Option<crate::find::pane::PaneScroll>>;
     /// Sets Hide's metadata tokens on a pane; a `None` value clears one.

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-30
-- Code: `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs`
+- Code: `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs`, `hide-core/src/runtime/delivery.rs`, `hide-core/src/delivery/doorbell.rs`
 
 ## Context
 
@@ -94,17 +94,22 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - The materials rank as `turn_projection` ranks them today: the hook's turn first, then the session record, then the engine's screen; what differs between agents (whether a hook reports waits, whether an agent asks while working, the keys that interrupt) is read from the agent definition files only, never a branch on an agent's name.
 - A turn starts when the phase leaves `Resting` for `Working`, in that pass; `Asking` or `Waiting` back to `Working` is the same turn.
   Whether a pane waits is settled on its row, after the turn is laid, so the next pass reads it from the rows last published, this machine's and each device's: a rest shown as a wait keeps the start of the turn that rested.
-  The operator's words begin a new turn even then, at 0 s: words Hide typed for them that no turn has taken yet (`Turns::typing`), or a request of theirs the session's read records after the turn rested (`RowFacts::operator_request`), which starts the new turn at the request's own time when the read lands after the turn went on.
-  A wake the agent's runtime makes (a background task's notice, a subagent's hand-back) is no request in the read (`hide_session::INJECTED_PREFIXES`), and a child's letter rings as another's request, so both go on with the turn that waited.
+  New words begin a new turn even then, at 0 s: words Hide typed for the operator that no turn has taken yet (`Turns::typing`), or a request the session's read records after the turn rested, the operator's or a letter's (`RowFacts::operator_request`, `other_request`), which starts the new turn at the request's own time when the read lands after the turn went on; a request the read records after the agent rested that finds it resting again is a turn that ran wholly between two passes.
+  A wake the agent's runtime makes (a background task's notice, a subagent's hand-back) is no request in the read (`hide_session::INJECTED_PREFIXES`), so it goes on with the turn that waited; a parent a child's letter wakes begins a new turn.
+- Each turn has a number (`AgentTurnSnapshot::number`, made by the core whose pane it is and carried on its rows, so a machine showing a device's rows announces by it; no screen draws it): the core's clock when the turn began, moved only by a new turn and past every number the pane had, so no two turns share one, in this core's life or another's.
 - A turn the core did not see begin has no start of the core's, and its start is the session's own request: one running when this core, or a device's next engine after its link ended, first shows the pane; one a new agent or session in the pane brought; one first seen asking or unreadable right after rest, since it may have begun and asked within one pass.
 - A turn ends at `Resting`, and so does an engine turn end whose session is not read yet, which the row still shows working (#902), so a prompt that lands first starts its own turn.
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
 - The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn takes the session's request as its start.
-- The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the session's request; the phone's header and list rows read that one start while the turn works.
+- The turn keeps three times, and each reader reads one:
+  - The start (`started_at_unix_ms`, at rest `rested_start_unix_ms`), the one clock every screen shows (`agent_turn::row_time`): the running turn's start the core saw; at rest the session's request that began the last turn, else, while no read made after the core saw it begin has landed, the start the core saw, so a row that rests before its read lands never shows the turn before's request; a turn the core did not see begin, the session's request.
+    The phone's header and list rows read the same two fields of the turn.
+  - When the agent last took input and set to work (`AgentTurn::took_input_at_unix_ms`): a turn's start, or the turn going on after its ask was answered or after its wait; a pass the engine could not read between two working ones takes nothing. Only the letter doorbell's draft clock reads it (`Observation::unsent_draft`), and no screen shows it.
+  - When the turn rested (`AgentTurn::rested_at_unix_ms`), for delivery's quiet period.
 - A stop's end is the agent's own record.
   Hide's stop asks for the pane's session to be read when its keys land (`interrupt_answered`), and a read that finds the turn's end not written yet reads again when the session file is next written, not on a clock: Claude Code writes `[Request interrupted by user]` about 90 ms after its screen rests.
   The node that holds the file watches it, this machine's and a device's alike (`Call::SessionWatch`, asked by `labels::session_watch` only while a stop waits for its record, at most `SESSION_WATCH_LIMIT` files per node); a node too old to know the call, a file past the limit, and a file the node says it cannot watch (`session_watch.unwatched`, such as a folder past the system's watch capacity) are read again on the clock, `FOLLOW_UP_READ` and then `READ_RETRY_BACKOFF`.
-- What the session record says (how the turn ended, the operator's question, the calls answered, the background tasks left) holds until a newer read replaces it, tagged with the engine state it was read under (`RowFacts::record_seq`), never only for that state: a key, a resize or a tab switched to moves the state without writing the session.
+- What the session record says (how the turn ended, the operator's question, the calls answered, the background tasks left) holds until a newer read replaces it, tagged with the engine state it was read under (`agent_turn::Record`), never only for that state: a key, a resize or a tab switched to moves the state without writing the session.
   A read made under the state the turn began in, or before, says nothing of how that turn ended (`forget_end_read_before`).
 
 ### The screen is the last look, not a source
@@ -124,18 +129,39 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 - The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`, whatever the hook's turn says but its own finished turn; a file read once and gone since is refused as any read is, its retries too (`PaneRecord::found_reference`, which a refusal does not forget, and which a record an earlier build saved takes from its `read_reference` when loaded).
 - Delivery's projection: `runtime/delivery.rs` reads the laid turn (`delivery_turns`) instead of making one, and keeps its phase beside it (`ProjectedTurn::phase`).
 
-### Readers left for node `turn-readers`
+### Readers moved by node `turn-readers`
 
-- Letter delivery and the input line's "may keys be typed now": the doorbell (`delivery/doorbell.rs`), `delivery/typed.rs`, `runtime/typed_input.rs`, `delivery/worker.rs`, the mailbox's `BellTurn`.
-- The label worker's engine-only turn reads (`labels/worker.rs` `ran`, `turn_end_owed`, `notice_owed`) and the overlay's working check (`labels/overlay.rs`).
-- The finished notice gate (`agent_state/turn.rs`), mission health (`runtime/mission_health.rs`), the working descendant counts (`agent_state/escalation.rs`, `agent_state/tally/lineage.rs`, `agent_state/tally/tasks.rs`), the operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`).
-- The engine-only rests (`agent_sleep_engine.rs`, `fork/worker.rs`, `recent_closed/capture.rs`, `runtime/delivery.rs`) and the other start clocks (`runtime/delivery.rs` `entered_working_at` and `changed_at`, `request_view.rs`, `labels/worker.rs`, `links/ledger_store.rs`).
-- The two other ways of deciding an interrupt (`agent_hooks/facts.rs` `end_by_session_read`, `labels/analysis.rs`).
-- Last, the materials become private to the turn's module, so no new feature can decide a turn of its own.
+- Letter delivery and the input line's "may keys be typed now" (`delivery/doorbell.rs`, `delivery/typed.rs`, `runtime/typed_input.rs`, `delivery/worker.rs`, `runtime/session_thread.rs`): a letter rings at `Resting` or `Waiting`, waits at `Working` until its mid-turn wait has passed since the turn's start, and holds at `Asking` or `Unknown`; the screen is read only as the last look before keys (`agent_turn::screen_unsettled`, `keys_refused`).
+- The watch's quiet and its moved state (`delivery/watch.rs`) and mission health (`runtime/mission_health.rs`): a worker stopped is a turn `Resting` with nothing left, and a Conductor at rest is one `Resting` or `Waiting`; a turn that waits on its own shell or child is not a stop.
+- The request view's time (`request_view.rs`): a working row counts from its turn's start, the time its row shows.
+- The escalation's working child (`agent_state/escalation.rs`): a child working is its turn's phase; a child that took up a later request is one whose session recorded a request after the letter, never a turn a runtime's wake or a screen's flap began.
+- One start clock: delivery's own `entered_working_at` and the projection's `changed_at` are gone; delivery reads the turn's start (`agent_turn::row_time`) for a letter's mid-turn wait, the time the agent last took input for its draft clock (`ProjectedTurn::took_input_at_unix_ms`), and the time it rested (`ProjectedTurn::rested_at_unix_ms`).
+- Whether a pane's turn waits for a session read (`agent_turn::record_reports_turns`): its format reports turns and its node advertises that reader, so a pane on a node of an older build is read on the screen's word and never held for a read its node cannot make.
+- One interrupt decision: the hook facts' end by a session read (`agent_hooks/facts.rs` `end_by_session_read`) asks the module how the read ends the hook's turn (`agent_turn::read_ends_hook_turn`), and the label worker spends no summary on a turn the session record ends interrupted (`labels/worker.rs`), instead of scanning its events for one; Pi's read reports its turns for that, its stopped turn read as interrupted like the others' (`hide_session` `turns::native::omp`, the format Pi and omp share).
+  A stop the agent's own hook reports (Claude Code's `Stop`, Codex's `Interrupt`) rests the turn at once, as it always did; no read of the session decides it, because the read lags the hook (Claude Code writes the turn's end record 250 to 390 ms after its `Stop`), so any rule that holds a stop for a read leaves the row working or announces it twice at the instant it matters.
+  What a turn leaves running comes with the stop where the agent says it: Claude Code 2.1.332 lists its running tasks in the `Stop` input, the helper reports how many are not subagents (`HookStatusReport::background`), and the turn rests as waiting on them at once, with no finished notice until the turn the end of that work woke ends with nothing running (`Hook::background`, `agent_turn::background_left`; `docs/agent-hooks/turn-and-subagents.md`, The tasks a turn end lists).
+  The list is raised by the stop and lowered by the next turn end's list or by the session read proving the work died with its process; the read adds to it and never lowers it.
+  Where no list comes (Claude Code before 2.1.332, a helper or device node of an earlier build, Codex, Grok, Pi, omp, Cursor) the turn rests at the stop's word and a shell it left shows as a wait when the session read finds it.
+- The row's time at rest: the start of the last turn (`AgentTurnSnapshot::rested_start_unix_ms`, else the session's latest request), on the wire, so the phone's rows count from the same start as the desktop's, for every agent.
+- The finished notice (`sidebar.rs` `completed`, `agent_state/turn.rs` `push`): a row is finished only when its turn ended `Done`, so a turn cancelled or never run is no finished notice; a turn ends `Done` only where the materials show it finished (`agent_turn::completion_shown`: the hook's finished turn, else the screen's `done` or its kept completion), and a stop they show no completion of has no end. A Done row stands for that turn by its number (`done:<number>` in `RowState::ask_keys`), never empty on a row this build makes; the number rides the row to a machine that shows a device's rows, and a row from a device of an older build, which numbers no turn, is announced on its move as that build did. So each turn is announced once however often the row comes back to Done, a turn a letter began after the last one finished is announced again, and a turn that rests waiting on its own work is not finished until it rests for good.
+  A restart seeds the notices from the first look and a device's row coming back keeps its last state, so neither announces a turn again, and the next turn's number is past the old ones.
+- Every count of a row's unfinished descendants (`agent_state/escalation.rs` `lift`, `agent_state/tally/lineage.rs` badges, `agent_state/axes.rs` `descendant_state`): a descendant counts while its turn is `Working` or `Waiting`, or its pull request's checks still run (`agent_turn::unfinished`); the lineage pass, which counts before a row's wait is settled, counts the waits that settle it: its own background tasks, its checks, a reply or its subagents.
+
+### The materials are private to the module
+
+The screen status (`agent_turn::Screen`), the hook's turn (`agent_turn::Hook`) and the session record's turn facts (`agent_turn::Record`, on `RowFacts::record`) are types whose values only `agent_turn` reads: every other module carries them, writes them, or compares two for a move, and asks the module what they mean, so a feature that decides a turn of its own does not build.
+A `Screen` written to the ledger reads back as written, `unknown` and an absent state being one state.
+No other module makes a `Screen` from a word: the engine's answer enters the core as one (`Screen::reported`, the engine's `agent_state`, `delivery_agent` and `pane_agent_status`), and the questions a fresh look asks before keys or before a process ends are the module's (`screen_at_rest`, `screen_holds_prompt`, `close_allows`).
+One exception is named in the module: the label worker produces the session record rather than reading a turn, so it reads the screen, not the turn, whose end waits for that very read (#902); it takes a closed reading of it (`agent_turn::ScreenRead`, through `screen_for_record_reader`, which takes a `labels::worker::RecordReader` that only that module can make) to decide when to read the session again, to date what it read and to word its summary, never to make a turn's phase or end, and the engine's own word only for the link ledger's native state (`screen_word_for_ledger`).
+The overlay's mask of a judged end the agent has worked past asks the module too (`agent_turn::label_end_past`).
+
+### Readers left
+
+- The operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`): the ledger keeps the session's history, its requests and its analysed ends, and judges no live turn.
 
 ### Earlier decisions this edits
 
-- ADR 0021, Time: the row's time while a turn runs is this turn's start; the session's request stays the time at rest and for a turn the core did not see begin.
+- ADR 0021, Time: the row's time while a turn runs is this turn's start, and at rest the start of the turn it rested from; the session's request stays the time for a turn the core did not see begin.
 - `docs/status-model/quiet-row-and-sources.md`, Where each axis comes from: the ranks are decided once, in the turn's module, and the axes read the turn.
 - `docs/delivery/input-ladder.md` and `docs/delivery/intake.md` name the turn instead of `turn_projection`; what delivery reads moves with `turn-readers`.
 - No earlier decision is reversed: the row's group (`agent_state/turn.rs` `row_state`, which draws a row waiting on its children among the working ones) stays a way of drawing the row, not the turn.
@@ -143,6 +169,6 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 ## Consequences
 
 The three bugs that started this end together: ■ and the conversation read one phase, waiting is not working, and the line and its time come from one start.
-A feature that needs to know whether an agent works asks the turn, and after `turn-readers` it cannot ask anything else.
+A feature that needs to know whether an agent works asks the turn, and it cannot read the materials to ask anything else.
 Each pass does one map lookup and a few comparisons per agent under the runtime lock, with no I/O; the kept turns are bounded by the panes listed.
 The snapshot and the phone row gain an additive `turn`, which the web reads for the moved readers while the fields the unmoved readers use stay until `turn-readers`.

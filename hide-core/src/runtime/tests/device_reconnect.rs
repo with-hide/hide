@@ -104,6 +104,7 @@ fn hook(runtime: &mut Runtime, turn: HookTurn) {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -192,7 +193,7 @@ impl Labels {
             account: Default::default(),
             pane_id: DEVICE_PANE.to_owned(),
             agent: Some("claude".to_owned()),
-            status: Some(status.to_owned()),
+            status: status.into(),
             reference: Some(("id".to_owned(), SESSION.to_owned())),
             cwd: Some(PATH.to_owned()),
             state_change_seq: seq,

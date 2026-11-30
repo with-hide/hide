@@ -1624,7 +1624,7 @@ impl Runtime {
                 changed = true;
             }
         }
-        if row.activity == "working" {
+        if crate::agent_state::is_running(&row) {
             self.automations.worked.insert(key.clone());
         }
         match crate::agent_state::rest_refusal(&row) {

@@ -327,7 +327,7 @@ mod reader_tests {
     }
 
     #[test]
-    fn pi_has_its_complete_reader_but_no_structured_wait_or_content() {
+    fn pi_has_its_complete_reader_with_turns_only_on_current_helpers() {
         let facts = ReaderFeatures::implemented();
         for feature in [
             ReaderFeature::Identity,
@@ -341,8 +341,12 @@ mod reader_tests {
             assert!(facts.supports("pi", feature), "{feature:?}");
             assert!(!ReaderFeatures::protocol24().supports("pi", feature));
         }
+        // Pi's records read with omp's turn reader (a real Pi 1.0.4 record,
+        // `hide-session` adapter fixtures): its stopped turn reads as
+        // interrupted. A protocol 24 helper predates it.
         for feature in [ReaderFeature::Turns, ReaderFeature::UserTurnContent] {
-            assert!(!facts.supports("pi", feature));
+            assert!(facts.supports("pi", feature), "{feature:?}");
+            assert!(!ReaderFeatures::protocol24().supports("pi", feature));
         }
         assert!(facts.supports("cursor", ReaderFeature::Identity));
     }

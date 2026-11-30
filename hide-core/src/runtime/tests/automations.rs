@@ -881,18 +881,18 @@ impl Harness {
 }
 
 fn working(row: &mut SidebarAgentSnapshot) {
-    row.activity = "working".into();
+    row.set_activity("working");
     row.group = "working".into();
 }
 
 /// The turn ended with no answer and no refusal.
 fn stopped(row: &mut SidebarAgentSnapshot) {
-    row.activity = "stopped".into();
+    row.set_activity("stopped");
     row.group = "seen".into();
 }
 
 fn answered(row: &mut SidebarAgentSnapshot) {
-    row.activity = "stopped".into();
+    row.set_activity("stopped");
     row.completed = true;
     row.group = "done".into();
 }
@@ -2083,7 +2083,7 @@ fn a_turn_refused_for_the_usage_limit_skips_the_run_without_a_retry() {
     harness.show(&pane, working);
     harness.tick(1);
     harness.show(&pane, |row| {
-        row.activity = "stopped".into();
+        row.set_activity("stopped");
         row.group = "seen".into();
         row.refused = Some(TurnRefused {
             refusal: HookRefusal {
@@ -3307,7 +3307,7 @@ fn a_once_time_at_the_usage_limit_starts_and_a_refusal_for_it_ends_the_run_faile
     harness.show(&pane, working);
     harness.tick(1);
     harness.show(&pane, |row| {
-        row.activity = "stopped".into();
+        row.set_activity("stopped");
         row.group = "seen".into();
         row.refused = Some(TurnRefused {
             refusal: HookRefusal {

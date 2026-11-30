@@ -2818,6 +2818,10 @@ pub struct SidebarAgentSnapshot {
     /// block is built from (PRD overview-request-view D-14).
     #[serde(skip_serializing)]
     pub(crate) row_facts: Option<crate::request_view::RowFacts>,
+    /// What the agent's hook reported of its turn, carried to the turn alone
+    /// (`agent_state::agent_turn`): the tasks its end listed as running.
+    #[serde(skip_serializing)]
+    pub(crate) hook: crate::agent_state::agent_turn::Hook,
     /// Notification delivery waits for the final turn-end analysis; the
     /// visible row continues to follow its own activity and demand facts.
     pub notification_pending: bool,
@@ -3481,19 +3485,51 @@ pub struct AgentTurnSnapshot {
     /// session's request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at_unix_ms: Option<u64>,
-    /// The start of the turn the agent rested from, which it counts from
-    /// again if the row settles waiting on work it started
-    /// (`agent_turn::settle`); the core's own, never on the wire.
-    #[serde(skip)]
+    /// At rest, the start of the last turn: the one the agent rested from,
+    /// else the session's latest request. A resting row counts its time from
+    /// it on every screen (`agent_turn::row_time`), and a row that settles
+    /// waiting on work it started counts from it again (`agent_turn::settle`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rested_start_unix_ms: Option<u64>,
     /// How the last turn ended, while the phase is `resting`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<TurnEnd>,
     pub left: WorkLeft,
+    /// The turn's number: the core's clock when it began, moved only by a
+    /// new turn (the operator's words, a letter, a request the session
+    /// recorded), never by an answer to its ask or the end of its wait, and
+    /// past every number the pane had before, in this core's life or an
+    /// earlier one's. A finished turn is announced by it, once
+    /// (`turn::row_state`), on this machine and on one that shows a
+    /// device's row; no screen draws it. Zero from a device of an older
+    /// build, which numbers no turn.
+    #[serde(default, skip_serializing_if = "turn_unnumbered")]
+    pub number: u64,
+}
+
+fn turn_unnumbered(number: &u64) -> bool {
+    *number == 0
+}
+
+#[cfg(test)]
+impl SidebarAgentSnapshot {
+    /// Sets a hand-made row's activity with the turn phase the core shows
+    /// beside it, since every reader asks the turn (ADR 0064).
+    pub(crate) fn set_activity(&mut self, activity: impl AsRef<str>) {
+        let activity = activity.as_ref();
+        self.turn.phase = match activity {
+            "working" => TurnPhase::Working,
+            "unknown" => TurnPhase::Unknown,
+            _ => TurnPhase::Resting,
+        };
+        self.activity = activity.into();
+    }
 }
 
 /// Where a turn stands.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnPhase {
     Working,

@@ -208,10 +208,12 @@ impl StateFacts {
         let resting = matches!(life, Some(Life::Asleep | Life::Closed | Life::Ended));
         let activity = match &row {
             _ if resting => Activity::Stopped,
-            Some(row) if !unknown => match row.activity.as_str() {
-                "working" => Activity::Working,
-                "stopped" => Activity::Stopped,
-                _ => Activity::Unknown,
+            Some(row) if !unknown => match row.turn.phase {
+                crate::model::TurnPhase::Working => Activity::Working,
+                crate::model::TurnPhase::Unknown => Activity::Unknown,
+                crate::model::TurnPhase::Resting
+                | crate::model::TurnPhase::Waiting
+                | crate::model::TurnPhase::Asking => Activity::Stopped,
             },
             _ => Activity::Unknown,
         };

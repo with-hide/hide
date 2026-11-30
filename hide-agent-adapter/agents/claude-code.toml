@@ -380,3 +380,8 @@ efforts = ["low", "medium", "high", "xhigh", "max"]
 # Esc interrupts a turn, as its working line says (`esc to interrupt`).
 [interrupt]
 keys = ["esc"]
+
+# Claude Code's session records prove which background tasks still run and
+# when a new process began (PRD agent-blocked-state B18, D-26).
+[session]
+wake_devices = true

@@ -406,7 +406,7 @@ fn state(root: &Place<'_>, stage: Option<u8>, rows: &[&Place<'_>]) -> TaskState 
             "done" => return TaskState::Done,
             _ => {}
         }
-        if agent.activity == "working" {
+        if crate::agent_state::is_running(agent) {
             return TaskState::Working;
         }
     }

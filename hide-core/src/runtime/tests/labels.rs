@@ -114,7 +114,7 @@ fn an_operator_submit_is_recorded_for_the_agent_pane_and_an_approval_enter_is_no
         .iter_mut()
         .find(|agent| agent.pane_id.as_deref() == Some(PANE))
         .unwrap();
-    agent.agent_status = Some("blocked".to_owned());
+    agent.agent_status = "blocked".into();
     agent.state_change_seq = Some(5);
     runtime.ingest_session(Ok(blocked));
     typed_into(&mut runtime, PANE, true);
@@ -150,7 +150,7 @@ fn runtime_with_record(record: PaneRecord, status: &str, summaries: bool) -> Run
     let mut payload = projection(SESSION);
     for agent in &mut payload.agents {
         if agent.pane_id.as_deref() == Some(PANE) {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
         }
     }
     runtime.ingest_session(Ok(payload));
@@ -669,7 +669,7 @@ fn codex_projection(status: &str, seq: u64) -> SessionSnapshotPayload {
     for agent in &mut payload.agents {
         if agent.pane_id.as_deref() == Some(PANE) {
             agent.agent = Some("codex".to_owned());
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
     }
@@ -1190,7 +1190,7 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1208,6 +1208,7 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
@@ -1271,7 +1272,7 @@ fn a_hook_turn_whose_session_left_no_record_ends_at_rest() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1303,6 +1304,7 @@ fn a_hook_turn_whose_session_left_no_record_ends_at_rest() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1349,7 +1351,7 @@ fn an_interruption_the_session_file_reads_closes_the_open_approvals() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1377,6 +1379,7 @@ fn an_interruption_the_session_file_reads_closes_the_open_approvals() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1471,7 +1474,7 @@ fn a_hook_turn_ends_on_the_session_files_interruption_with_summaries_off() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1501,6 +1504,7 @@ fn a_hook_turn_ends_on_the_session_files_interruption_with_summaries_off() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1591,7 +1595,7 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1614,6 +1618,7 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
                     account: None,
                     refused: None,
                     asked: None,
+                    background: None,
                 },
             )
             .unwrap();
@@ -1729,7 +1734,7 @@ fn an_approval_ends_when_the_session_file_reads_the_refused_calls_result() {
     let claude = |status: &str, seq: u64| {
         let mut payload = projection(SESSION);
         for agent in &mut payload.agents {
-            agent.agent_status = Some(status.to_owned());
+            agent.agent_status = status.into();
             agent.state_change_seq = Some(seq);
         }
         payload
@@ -1759,6 +1764,7 @@ fn an_approval_ends_when_the_session_file_reads_the_refused_calls_result() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();

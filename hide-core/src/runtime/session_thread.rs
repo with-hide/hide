@@ -198,7 +198,7 @@ struct OpenThread {
     /// `None` while the agent has not reported a session a thread reads; one
     /// reported later, in the same terminal, is taken up then.
     reference: Option<ThreadReference>,
-    status: String,
+    status: crate::agent_state::agent_turn::Screen,
     state_change_seq: Option<u64>,
     /// Where the live page begins; `None` until the newest page is read.
     tail_start: Option<ThreadCursor>,
@@ -292,7 +292,7 @@ impl OpenThread {
             raw_pane: String::new(),
             terminal_id: None,
             reference,
-            status: String::new(),
+            status: Default::default(),
             state_change_seq: None,
             tail_start: None,
             tail_end: None,
@@ -944,11 +944,11 @@ impl Runtime {
         // door for a state that moves after this read. Words in the input
         // that were never sent are someone's: the line would follow them
         // and send them with it (`Hold::Draft`).
-        let busy = match observation.status.as_str() {
-            "blocked" => Some("agent_asking"),
-            "working" => Some("agent_busy"),
-            _ if observation.unsent_draft() => Some("draft"),
-            _ => None,
+        let busy = match crate::agent_state::agent_turn::keys_refused(&observation.status, true) {
+            Some(crate::agent_state::agent_turn::KeysRefused::Prompt) => Some("agent_asking"),
+            Some(crate::agent_state::agent_turn::KeysRefused::Working) => Some("agent_busy"),
+            None if observation.unsent_draft() => Some("draft"),
+            None => None,
         };
         if let Some(reason) = busy {
             return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
@@ -3453,7 +3453,7 @@ mod tests {
                 .delivery_observations
                 .get_mut("w1:p1")
                 .unwrap()
-                .status = status.to_owned();
+                .status = status.into();
         };
         // A permission or plan question on screen (its Enter would allow
         // it) and a turn under way, as the core reads the pane: the engine

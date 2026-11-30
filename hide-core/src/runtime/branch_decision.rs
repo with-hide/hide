@@ -11,6 +11,7 @@
 
 use super::memory_promotion::{Retire, retire_attempt};
 use super::worktree_retire::{agents_listed, panes_in, worktree_path};
+use crate::model::TurnPhase;
 use crate::node::NodeId;
 use crate::node_access::{LinkError, NodeLink};
 use crate::suggestions::lifecycle::{BranchFileSummary, BranchSummary};
@@ -480,23 +481,24 @@ pub(super) fn read_ready(base: &str, facts: &BranchFacts) -> ReadyReading {
     summary(base, facts).map_or(ReadyReading::Unchanged, ReadyReading::Ready)
 }
 
-/// Whether a Project's agent stopped its turn: the engine says its stop finished
-/// work, and it asks nothing (a question, an approval or an error is still
-/// its turn). A fresh agent waiting for its first prompt is stopped without
-/// having worked, and its branch, still at the base, is not its answer.
-pub(super) fn agent_stopped(activity: &str, demand: &str, completed: bool) -> bool {
-    activity == "stopped" && completed && !matches!(demand, "error" | "question" | "approval")
+/// Whether a Project's agent stopped its turn: its turn rests and ended done,
+/// and it asks nothing (a question, an approval or an error is still its
+/// turn). A fresh agent waiting for its first prompt rests without having
+/// worked, and its branch, still at the base, is not its answer.
+pub(super) fn agent_stopped(phase: TurnPhase, demand: &str, completed: bool) -> bool {
+    phase == TurnPhase::Resting && completed && !matches!(demand, "error" | "question" | "approval")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::agent_stopped;
+    use super::{TurnPhase, agent_stopped};
 
     #[test]
     fn a_fresh_agent_waiting_for_its_prompt_has_not_stopped_its_turn() {
-        assert!(!agent_stopped("stopped", "none", false));
-        assert!(agent_stopped("stopped", "none", true));
-        assert!(!agent_stopped("working", "none", true));
-        assert!(!agent_stopped("stopped", "question", true));
+        assert!(!agent_stopped(TurnPhase::Resting, "none", false));
+        assert!(agent_stopped(TurnPhase::Resting, "none", true));
+        assert!(!agent_stopped(TurnPhase::Working, "none", true));
+        assert!(!agent_stopped(TurnPhase::Waiting, "none", true));
+        assert!(!agent_stopped(TurnPhase::Resting, "question", true));
     }
 }

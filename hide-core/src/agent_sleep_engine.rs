@@ -107,7 +107,7 @@ pub(crate) fn end_agent(
     let state = engine
         .agent_state(Wait::Each(REQUEST_TIMEOUT), pane_id)
         .map_err(|error| EndError::Failed(error.within("agent.get failed")))?;
-    if !matches!(state.status.as_str(), "idle" | "done") {
+    if !crate::agent_state::agent_turn::screen_at_rest(&state.status) {
         return Err(EndError::Busy(format!("the agent is {} now", state.status)));
     }
     if !state.agent.as_deref().is_some_and(|agent| {

@@ -1156,7 +1156,7 @@ impl Runtime {
             // A working row, or one its own demand leads, carries its
             // questions unlaid, so the read ones stay known to it.
             if agent.user_turn.is_some()
-                || agent.activity == "working"
+                || crate::agent_state::is_running(agent)
                 || crate::agent_state::demand_of(agent) != crate::agent_state::AgentDemand::None
             {
                 agent.held_asks = mine.iter().map(|(.., id)| id.clone()).collect();

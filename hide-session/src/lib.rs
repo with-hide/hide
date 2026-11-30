@@ -381,7 +381,7 @@ impl Agent {
     pub const fn reads_tool_failures(self) -> bool {
         !matches!(self, Self::Antigravity | Self::Cursor)
     }
-    pub const fn reports_wake_devices(self) -> bool {
+    pub fn reports_wake_devices(self) -> bool {
         self.format().reports_wake_devices()
     }
     pub const fn has_session_file(self) -> bool {
@@ -1411,10 +1411,10 @@ impl Format {
                 extract: |item, _| native_file::parse_line(Agent::Pi, item),
                 link: links::pi_line,
                 turns: Turns {
-                    parser: None,
+                    parser: Some(turns::native::omp),
                     wake: None,
                     tools: Some(tools::pi as tools::Parser),
-                    human_starts_turn: false,
+                    human_starts_turn: true,
                     replies: false,
                 },
             },

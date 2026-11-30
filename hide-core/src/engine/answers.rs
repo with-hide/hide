@@ -62,7 +62,8 @@ pub(crate) struct CreatedWorktree {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AgentState {
     pub(crate) agent: Option<String>,
-    pub(crate) status: String,
+    /// The engine's screen, which only the turn module reads.
+    pub(crate) status: crate::agent_state::agent_turn::Screen,
     pub(crate) state_change_seq: u64,
 }
 
@@ -72,7 +73,8 @@ pub(crate) struct DeliveryAgent {
     pub name: String,
     pub kind: Option<String>,
     pub session: Option<String>,
-    pub status: String,
+    /// The engine's screen, which only the turn module reads.
+    pub status: crate::agent_state::agent_turn::Screen,
     pub state_change_seq: u64,
     pub readiness: Readiness,
     /// What the screen rule its screen last matched asks, as its definition
@@ -92,7 +94,8 @@ impl DeliveryAgent {
         match self.asks {
             Some(Asks::FolderTrust) => Some("folder_trust"),
             Some(Asks::SignIn) => Some("sign_in"),
-            None => (self.status == "blocked").then_some("question"),
+            None => crate::agent_state::agent_turn::screen_holds_prompt(&self.status)
+                .then_some("question"),
         }
     }
 }
