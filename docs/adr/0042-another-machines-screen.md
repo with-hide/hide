@@ -53,8 +53,15 @@ The desktop sets that session proxy before its first load, with no direct fallba
 The host registry derives at most eight live device endpoints from its existing display routes and shares each endpoint across that device's window and screen displays; ended displays and owners are pruned before admission, and a ninth live device is `browser_route_limit`.
 The guest separately admits eight device listeners and eight screen listeners, pruning ended owners first; all use the existing pair's tunnel and relay budget.
 A device endpoint checks the live owner and current device display on each connection and periodically while carried; its route ends with its display, seat and node link.
+It reuses `Places` and `pipe`: 16 tunnels per route owner across devices, reclaiming the quietest after one idle minute, otherwise 64 waiting requests for at most 30 seconds before `503 busy`, with closed tunnels freeing room.
+A same-load HTTP(S) move retains its route; a new load, file or blank page ends its authority.
+The core owns disconnected-device and device-limit refusals; both window forms translate those causes in the existing page failure row.
+The existing node reader-queue loss is an I/O error, carried through the browser bridge to reset the local TCP.
+The paired carrier still has no failure ending for opaque CONNECT bodies without inner framing; INSTALL records the existing loopback gap until `link-flow`.
 Device web origins share their existing device session across navigation, apart from file pages; no new storage kind or persistent record is introduced.
-The route request announces `hide-device-proxy: 1`; an old guest of a new host, or a new guest of a host without a device proxy answer, gets the existing update failure before loading a device page.
+LAN and public pages that previously used shared web storage ask for sign-in again because those cookies are not migrated.
+One wire capability flag, `hide-device-proxy: 1`, announces that the guest accepts device proxy answers.
+A new host refuses an older guest without it as `remote_update_here`; a newer guest refuses an older host's proxyless device answer as `unsupported_there`, before loading any device page.
 The node contract advances to 108, so an older node and newer core use the existing kit update path before any new stream; an older core refuses the newer node at Hello.
 The reach and caller rules remain owned by with-hide/hide-private's `docs/device-connection-security.md`, section 8.1.
 The guest's answer names the pairing (a hash of the host's grant), and the desktop names the pages' login storage by machine, key and pairing, so storage an ended pairing filled is never read by a later one, whatever its clear left.

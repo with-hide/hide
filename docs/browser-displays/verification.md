@@ -59,6 +59,8 @@ Playwright dismisses a dialog no listener handles, so that test listens and answ
 Both candidates and the private sshd run on one Mac, so reachability alone proves nothing: the server's peer port must equal the device node's dial diagnostic, and the kernel must name the isolated device node as that socket's owner.
 It captures only the candidate's window and ends both candidates and the sshd after each run.
 A physical device's distinct network and a `.local` resolver are separate native checks; the current gaps live in [INSTALL.md, What each system supports](../INSTALL.md#what-each-system-supports).
-`hided/src/browser_routes.rs` tests every approved web address row through one device endpoint, owner and device credential isolation, forged checkout/view/load refusals, ended owners, eight live devices refusing a ninth and reclaiming finished displays first.
-`hided/src/screen_net_tests.rs` carries a device-bound listener over the existing pair stream, keeps its eight-device cap apart from the screen cap, refuses a stale release, and proves a public name resolved to loopback and unspecified addresses dial on the page owner.
-Its WebSocket upgrade test carries bytes in both directions and ends with its connection.
+`hided/src/browser_routes.rs` tests every approved web address row through one device endpoint, owner and device credential isolation, forged checkout/view/load refusals, ended owners, eight live devices refusing a ninth and reclaiming finished displays first, same-load web moves retaining their route, and a route owner's cross-device tunnel cap, isolation and recovery.
+`hided/src/screen_net_tests.rs` carries a binary POST body and a device-bound credential over the existing pair stream without altering body bytes, keeps its eight-device cap apart from the screen cap, refuses a stale release, and proves a public name resolved to loopback and unspecified addresses dial on the page owner.
+The existing CONNECT tests carry upgraded bytes without adding an HTTP Upgrade proxy path.
+The slow reader tests offer 50 MiB, require an explicit node read failure and a reset browser socket, and pin the paired carrier's existing opaque close-delimited boundary.
+Desktop tests prove the core's disconnected-device and device-limit causes reach the same existing failure row in each window.

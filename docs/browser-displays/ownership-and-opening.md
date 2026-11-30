@@ -24,13 +24,15 @@ Only checkouts in the current connected catalog contribute to that inventory; a 
 ## A device's network
 
 `BrowserRoutes` in `hided/src/browser_routes.rs` answers whose page it is, its load address and its proxy, for the owning window and a paired screen alike.
-A device's HTTP or HTTPS page keeps its source address and uses that device's node proxy for every HTTP, HTTPS and WebSocket request, including a navigation, redirect, popup and service worker.
+A device's HTTP or HTTPS page keeps its source address and uses that device's node proxy for every HTTP, HTTPS and WebSocket request, including a navigation, redirect and popup.
+A service worker uses that same proxy; a worker request without a document cannot reach a literal local address, and a device session with no live device page refuses every request with the existing `remote_no_page` failure.
 Names are resolved by that node once for each connection and the resulting numeric addresses are dialed there; the showing computer never resolves them or tries a direct connection.
 A WSL distribution uses its Linux network namespace and resolver, including that distribution's NAT or mirrored networking, with no fallback to the Windows host's resolver or sockets.
 The reach and caller rules are owned by with-hide/hide-private's `docs/device-connection-security.md`, section 8.1.
 
 All web origins of one device share the existing device web session with its loopback pages: `persist:hide-browser-loopback-<device hash>` in the owning window, and the existing in-memory session per pair and device in a paired screen.
 Keeping that session across origins preserves the device's sign-ins without sharing this computer's, another device's, or another pairing's storage.
+Existing LAN and public-site sign-ins in the shared web session are not migrated: those device pages ask for sign-in again in the device session.
 File pages retain their separate boundary and session.
 The desktop consumes the route answer, sets its session proxy before loading, and refuses an incomplete answer; it does not classify the address to choose a network.
 An old node is refused by the node protocol handshake and uses the existing device update flow; a paired screen of an older host uses the existing page failure asking to update Hide on that computer.
@@ -38,6 +40,9 @@ An old node is refused by the node protocol handshake and uses the existing devi
 The registry shares one authenticated endpoint among a device's live web displays, at most eight distinct devices per daemon.
 Before refusing a ninth with `browser_route_limit`, it removes ended displays and owners; it never evicts a live page.
 An endpoint has no life without its displays and link, and each connection checks the credential's current owner and device again.
+The existing `Places` and `pipe` policy counts 16 tunnels per route owner, shared across that owner's devices: the quietest tunnel idle for a minute gives its place first, otherwise up to 64 requests wait at most 30 seconds and receive `503 busy` when no place frees.
+A different window process or guest seat has its own places; a closed tunnel frees its place immediately.
+A same-load web navigation retains the route, while a new load or a move to a file or blank page ends it.
 The existing reverse-core numeric loopback route remains separate: a node's window can reach its remote core's loopback but gains no new reach into the core's LAN.
 
 ## Opening a page

@@ -31,7 +31,9 @@ Closing a screen (trimmed past three, another key, every screen closed) closes i
 | Popups | 2 of the screen's within `MAX_POPUPS` | refused and logged |
 
 No page of a screen loads off screen, enters CDP, or reads an outside file.
-A slot that got no page (its proxy, its storage or the bound) has a Reload that applies the screen's last sync again, and Reload on a page whose link failed asks that machine's core again for the display's address, never the link that failed.
+A slot that got no page (its proxy, its storage or the bound) has a Reload that applies the screen's last sync again, and Reload on a routed page, in either window, asks the owning core again for the display's current address.
+The core's `host_unavailable` uses the existing device-not-connected failure; `browser_route_limit` asks the operator to close another device's page, in the same existing failure row in both windows.
+A screen can select another device or project and close its core-owned display, which also releases that display's route in the host window.
 
 **Where a page loads from.**
 Before each load the core asks for, the desktop asks that machine's core through this machine's daemon (`POST /peer-screen/<device>/page-route?key=`), which carries the question over one `screen_bulk` stream to the host's `POST /page-route`, naming the view open now; the host answers only while that view lives and is this guest's, from the same decision its own window's routes use (`browser_route_source`).
@@ -39,9 +41,10 @@ A web page of that machine loads its address through that machine's proxy; a dev
 `BrowserRoutes` is the same owner and egress decision used by that machine's own window.
 The answer names the source device, load, address and, for a device web page, its authenticated endpoint (`proxy_port`, `proxy_secret`); no page loads before this answer or after a refusal.
 The guest daemon binds that endpoint to the answering host, its key, the desktop process and the source device, and answers its own loopback proxy to the desktop.
-`remoteRouteAddress` validates that a web proxy answer keeps the source address and has a complete endpoint; numeric loopback rewriting remains only for the reverse-core compatibility path.
+`remoteRouteAddress` validates that a web proxy answer keeps the source address and has a complete endpoint; a reverse-core window retains its existing numeric loopback rewriting in its separate local request path.
 A file answer remains plain HTTP on numeric loopback with a port.
-A missing current display is `view_unavailable`; a host without the device proxy contract is `unsupported_there`, using the existing words asking to update Hide on that computer.
+A missing current display is `view_unavailable`; a host without the device proxy contract is `unsupported_there`, asking to update Hide on that computer.
+A new host answers a guest that omits `hide-device-proxy: 1` with `remote_update_here`, asking to update Hide here, before any device page loads.
 
 **Its checkout files.**
 An HTML file an agent of that machine opens from its checkout (`hide browser open report.html`) is a `file:` display that machine's own window loads from disk; the screen loads it from that machine over HTTP, the way this window loads a device's file page.
@@ -59,12 +62,14 @@ The ninth of a view is refused `browser_route_limit` (`Too many pages are open i
 A device's web page, on any address, loads in the existing in-memory session of that device's own here, one per machine, key, pairing and device (`remoteDevicePartition`, `hide-remote-device-<hash>`), apart from the screen's logins and file pages.
 It shares that device's loopback session rather than creating another session for its LAN or public sites, as the owning window does with `persist:hide-browser-loopback-<device hash>` (with-hide/hide#3086).
 Only the route answer names the source device, including a page of Desk's desk opened by another machine's session; the page loads nothing until made again in that device's session (`BrowserViews.remake`).
+A device LAN or public site previously loaded in the screen's host login session asks for sign-in again; those cookies are not copied into a device session.
 It stays in that session across web origins, links, redirects and history changes, and returns to the host's login session only when the answer says the page is the host's own.
 
 The session proxy is a device-bound listener of the guest's existing `ScreenNet`, set before loading by `RemoteEgress.devicePartition`.
 Each connection rides the existing pair's `page` stream to the host proxy, connects to the route's host-loopback endpoint, then rides the owning device's `PageProxy` node stream to the same HTTP proxy implementation on the device.
 The host endpoint credential belongs to that screen's seat and device; another device's, another seat's, a closed display's and an uncredentialed connection are refused before opening a node stream.
-The guest replaces its local listener credential with the host endpoint's on that inner hop; neither credential is sent to the origin.
+The guest replaces its local listener credential with the host endpoint's on that inner hop; the host removes that credential before the node stream, preserving every request-body byte.
+Neither credential is sent to the origin.
 A listener never chooses its host endpoint from page bytes.
 The current display, seat and device link own the forward; Reload asks for a fresh route after the tile or link ends.
 When the last live page of a device closes, the desktop releases its device listener; the in-memory sign-ins remain for a later page until the pair or app ends.
@@ -74,8 +79,8 @@ Every device session is cleared and dropped with the pair and disappears with th
 The guest daemon separately admits eight live device listeners and eight screen listeners, so a device page cannot take another screen's place.
 Ended owners are pruned before either cap is judged; a ninth live listener in its group is `net_limit`.
 The host registry's eight live device endpoints are shared across its window and screens; its route and build caps still apply.
-A guest asks for this route contract with `hide-device-proxy: 1`; a new host refuses an old guest's device page with `unsupported_there`, and a new guest refuses an old host's device answer without a proxy.
-Both use the existing update sentence rather than loading from the showing computer.
+A guest asks for this route contract with `hide-device-proxy: 1`; a new host refuses an old guest's device page with `remote_update_here`, and a new guest refuses an old host's device answer without a proxy with `unsupported_there`.
+The existing wording asks to update the guest in the first case and the host in the second, before loading any device page.
 
 **Every request leaves through that machine.**
 A screen's pages keep one persistent session per machine, the key it was paired under and the pairing (`remotePagePartition`, `persist:hide-remote-page-<hash>`), whose proxy is set before its first page is made: `fixed_servers` to a listener this machine's daemon keeps on `127.0.0.1` for that machine and key, with `<-loopback>`, so `localhost` goes to the proxy too, and no `direct` entry; until it is set every request of the session is cancelled, and a session of an ended pairing has every request cancelled.
@@ -89,6 +94,9 @@ Those three hold by the policies set; Chromium's own DNS prediction and the whol
 
 The listener is kept for its owner, the desktop process that asked, while it lives and the machine stays paired under the key; a drop, a pause or a moved generation ends tunnels, never the listener, so a page loaded before a sleep loads its next request after it with no reload.
 A daemon holds at most eight screen listeners, apart from its device listeners (`503 net_limit` for a ninth live owner, after ended owners are pruned and never by closing one a page points at), checks each one's owner and pairing on every connection and every 5 s, and the desktop lets go of one with its screen (`DELETE`) whenever an ask of it reached the daemon, answered or not and whether or not its proxy could be set, after an ask still on its way has its answer, so no listener an ask opened is left; a failed accept fails that one connection and keeps the listener and its port.
+The node link's existing pending-chunk bound can cut a reader roughly 3 MiB behind.
+A lost queue is an I/O failure, delivered through the existing browser bridge; this window resets its browser TCP instead of reporting a short response as complete.
+The paired carrier still carries an ending without a failure code, so an opaque CONNECT response without its own length or chunks can end short as complete; [INSTALL.md](../INSTALL.md#what-each-system-supports) records this existing loopback limitation and the next `link-flow` work.
 A pair has 16 tunnels at once (the `page` stream's cap on the host); a seventeenth connection takes the place of the tunnel quiet longest once it moved no byte for 60 s, or waits up to 30 s with at most 64 waiting, else `503`; a waiting connection that goes gives its wait back, and a stream the host refuses for its own count is asked for again until one of the pair's ends there, within 10 s, else `503 busy`.
 A host whose build has no handler for the kind takes the stream and closes it with nothing written back; the listener then answers `unsupported_there` for that connection between the two machines, which the page words `Update Hide on that computer to open this page here.`, and the first byte back from a later one clears it.
 On the relay, a pair's page bytes are held to 2 GiB a UTC day, both ways counted together: a tunnel reads, at most 64 KiB at a time, only while the day's bytes are under the budget, and counts what it read before it writes it, a request head included; so the day passes the budget by at most one chunk for each copy reading at that moment (2 x 16 x 64 KiB = 2 MiB for a pair's sixteen tunnels), and what the other machine sends ahead of the reads crosses the relay by at most one stream receive window per tunnel more (1,250,000 bytes on the direct transport's default, 256 KiB on a link's mux). The day is spent while its bytes are at the budget or past it, read each time: every relay tunnel of the pair ends at its next read and new ones answer `relay_budget` until the day turns or the path is direct; a read that is cancelled counts nothing, a direct path is never counted, and a daemon that restarts counts from zero.
