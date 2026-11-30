@@ -3,7 +3,7 @@
 // and the screen in each state it carries. `table` is three automations, one
 // running, one paused and one whose last run failed; `empty` has none;
 // `unreadable` is the table under the line for a book set aside; `detail` is
-// one automation's facts and runs; `form` makes a new one, its schedule read
+// one automation's facts and runs; `detail-long` is the same detail with a task taller than the window; `form` makes a new one, its schedule read
 // back by a stand-in core; `run` is a finished run whose terminal is closed, its summary with the agent's last answer and the results its agent opened (shown, not pressable: the run has no tab);
 // `loading` is the section not yet sent; `once` is the table with its done once automations unfolded (mission-104 S-1). The
 // table also holds a once automation a week ahead, one paused three days ahead (its date stays) and one done. No daemon is used.
@@ -20,7 +20,7 @@ import { AUTOMATION_ENTRY, useUiStore, type AutomationPlace } from "../ui";
 import { REFERENCE_FOLDS, sidebarScene } from "./sceneData";
 import { sceneParams, type SceneParams } from "./SidebarScene";
 
-const STATES = ["table", "once", "empty", "unreadable", "detail", "form", "run", "loading"] as const;
+const STATES = ["table", "once", "empty", "unreadable", "detail", "detail-long", "form", "run", "loading"] as const;
 type AutomationScreenState = (typeof STATES)[number];
 
 type AutomationScreenParams = SceneParams & { state: AutomationScreenState };
@@ -32,6 +32,8 @@ export function automationScreenSceneParams(params: URLSearchParams): Automation
 }
 
 const HOUR = 3_600_000;
+/** A task written as a long prompt: steps, rules and a report form, taller than the window. */
+const LONG_TASK = Array.from({ length: 12 }, (_, step) => `${step + 1}. 새로 올라온 이슈를 읽고 같은 원인끼리 묶은 뒤, 이미 열린 PR이 있는지 확인하고 없으면 담당 후보와 우선순위를 정리해 줘.\n   - 재현 방법과 로그가 있는 이슈를 먼저 보고, 없는 이슈에는 필요한 정보를 묻는 답글 초안을 남겨 줘.`).join("\n\n");
 const ROOT = "/Users/me/hide/automations";
 
 function automations(project: string, now: number): Automation[] {
@@ -116,7 +118,8 @@ export function AutomationScreenScene({ theme, scale, content, state }: Automati
     const now = Date.now();
     const scene = sidebarScene(content, REFERENCE_FOLDS, now, "one");
     const hide = scene.rest.navigator!.workspaces!.find((project) => project.id === "hide")!;
-    const items = state === "empty" ? [] : automations(hide.checkouts[0]!.path, now);
+    const made = state === "empty" ? [] : automations(hide.checkouts[0]!.path, now);
+    const items = state === "detail-long" ? made.map((item) => (item.id === "a-issues" ? { ...item, task: LONG_TASK } : item)) : made;
     const section: AutomationsSection | null = state === "loading" ? null : {
       items,
       unseen: items.reduce((sum, item) => sum + item.unseen, 0),
@@ -126,7 +129,7 @@ export function AutomationScreenScene({ theme, scale, content, state }: Automati
     };
     const place: AutomationPlace = {
       ...AUTOMATION_ENTRY,
-      selected: state === "detail" || state === "run" ? "a-issues" : null,
+      selected: state === "detail" || state === "detail-long" || state === "run" ? "a-issues" : null,
       run: state === "run" ? 4 : null,
       form: state === "form" ? "new" : null,
       doneOpen: state === "once",
