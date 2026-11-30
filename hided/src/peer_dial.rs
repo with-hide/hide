@@ -200,7 +200,7 @@ impl Dialer {
         })?;
         // Heard from before the link is read, so the grant its machine
         // tells is not missed between the two.
-        let told = peers.events();
+        let mut told = peers.events();
         // The operator opened a distribution of this PC: the dial that
         // keeps its connection may start it, and is made now rather than
         // at its next turn (B43). Anything else is only waited for.
@@ -265,6 +265,10 @@ impl Dialer {
         let link = match update {
             Some(update) if update.update(key, theirs.clone()).await => {
                 step("updated");
+                // The grant read next is the new link's: what the link the
+                // update ended told is left behind, or its grant would stand
+                // for the new link's before that one is told.
+                told = peers.events();
                 match connected(&peers, &key, CONNECTED_WITHIN, theirs.as_deref(), &|_| None).await
                 {
                     Ok(Reached::Link(link)) => Ok(link),

@@ -1742,20 +1742,26 @@ impl Pairing {
                 // One that restarts the core there drops the node's link,
                 // and the core's own attempt (below) waits for the new one.
                 let failed = lock(&self.raises).ask_again(paired.key);
-                if failed && let Some(link) = peers.link(&paired.key) {
-                    let theirs = link.their_hello().build.clone();
-                    let pairing = Arc::clone(self);
-                    tokio::spawn(async move { pairing.update(paired.key, Some(theirs)).await });
-                }
+                let updating = failed
+                    && peers.link(&paired.key).is_some_and(|link| {
+                        let theirs = link.their_hello().build.clone();
+                        let pairing = Arc::clone(self);
+                        tokio::spawn(async move { pairing.update(paired.key, Some(theirs)).await });
+                        true
+                    });
                 peers.network_changed();
                 self.look.send_modify(|count| *count += 1);
                 let mut answer = json!({ "device_id": paired.machine.device_id });
                 // The work this machine runs there has a link of its own,
                 // which a connected machine can still have lost: it is
                 // tried again with the machine, as the core answers it.
+                // An update begun on the live connection is an attempt
+                // this press started, as a new dial is.
                 if let Some(retried) = self.retry_device(&paired.machine.device_id).await {
-                    answer["started"] = retried["started"].clone();
+                    answer["started"] = json!(updating || retried["started"] == true);
                     answer["device"] = retried["device"].clone();
+                } else if updating {
+                    answer["started"] = json!(true);
                 }
                 Ok(answer)
             }
