@@ -563,6 +563,10 @@ pub(crate) struct LabelWorker {
     /// The node does not know the watch (a node older than protocol 107):
     /// the stops are read again on the backoff, and it was logged once.
     watch_failed: bool,
+    /// The session files the node could not watch (a folder past the
+    /// system's watch capacity): their stops are read on the clock, and the
+    /// set keeps only the files a stop still waits on.
+    unwatchable: std::collections::BTreeSet<String>,
 }
 
 impl LabelWorker {
@@ -621,6 +625,7 @@ impl LabelWorker {
             watch_sessions: config.watch_sessions,
             session_watches: Default::default(),
             watch_failed: false,
+            unwatchable: Default::default(),
         })
     }
 
@@ -1135,6 +1140,10 @@ impl LabelWorker {
                 WorkerResult::Analysis(outcome) => self.handle_analysis(*outcome, now),
                 WorkerResult::Watch(super::session_watch::Told::Written(path)) => {
                     self.read_written(path.as_deref());
+                    false
+                }
+                WorkerResult::Watch(super::session_watch::Told::Unwatched(files)) => {
+                    self.unwatched(files);
                     false
                 }
                 WorkerResult::Watch(super::session_watch::Told::Ended {
@@ -2310,10 +2319,9 @@ impl LabelWorker {
         };
         // The session file's node says when the record is written: it is
         // read again then, and no clock is needed while the watch holds.
-        let watched = record
-            .native_source_path
-            .clone()
-            .filter(|_| self.watch_sessions && !self.watch_failed);
+        let watched = record.native_source_path.clone().filter(|path| {
+            self.watch_sessions && !self.watch_failed && !self.unwatchable.contains(path)
+        });
         if watched.is_none() && wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1
         {
             crate::diagnostic!(json!({
@@ -2360,6 +2368,14 @@ impl LabelWorker {
         if !self.watch_sessions || self.watch_failed {
             return;
         }
+        let waiting: std::collections::BTreeSet<&str> = self
+            .panes
+            .iter()
+            .filter(|(_, pane)| pane.answer_unwritten.is_some())
+            .filter_map(|(pane_id, _)| self.records.get(pane_id)?.native_source_path.as_deref())
+            .collect();
+        self.unwatchable
+            .retain(|path| waiting.contains(path.as_str()));
         let mut wanted: std::collections::BTreeSet<String> = self
             .panes
             .values()
@@ -2407,6 +2423,25 @@ impl LabelWorker {
         self.watch_failed |= unsupported;
         self.session_watches.stop();
         self.read_on_clock(|_| true);
+    }
+
+    /// The node could not watch these session files: the cause is logged,
+    /// and the stops waiting on them are read on the clock until each ends.
+    fn unwatched(&mut self, files: Vec<(String, String)>) {
+        let reasons: std::collections::BTreeSet<&str> =
+            files.iter().map(|(_, reason)| reason.as_str()).collect();
+        crate::diagnostic!(json!({
+            "component": "labels",
+            "kind": "session_watch.unwatched",
+            "target": self.target,
+            "files": files.len(),
+            "reasons": reasons,
+        }));
+        self.unwatchable
+            .extend(files.into_iter().map(|(path, _)| path));
+        let unwatchable = std::mem::take(&mut self.unwatchable);
+        self.read_on_clock(|watched| unwatchable.contains(watched));
+        self.unwatchable = unwatchable;
     }
 
     /// The stops waiting on a file `which` names are read again after

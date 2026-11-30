@@ -183,6 +183,8 @@ fn owed_ids(input: &str) -> Vec<String> {
 /// Counts the reads it passes on to this machine's files.
 pub(crate) struct CountingSource {
     inner: super::NodeTranscripts,
+    /// The node the session watch goes to, when a test stands one in.
+    watch_node: Option<Arc<dyn crate::node_access::NodeLink>>,
     reads: AtomicUsize,
     completed: AtomicUsize,
     held: Mutex<bool>,
@@ -202,7 +204,10 @@ impl CountingSource {
 
 impl TranscriptSource for CountingSource {
     fn node(&self) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
-        self.inner.node()
+        match &self.watch_node {
+            Some(node) => Ok(Arc::clone(node)),
+            None => self.inner.node(),
+        }
     }
 
     fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {
@@ -244,6 +249,9 @@ pub(crate) struct Harness {
     /// written: off, so a test reads again on its own ticks, unless it is
     /// about the watch.
     watch_sessions: bool,
+    /// The node the worker's session watch goes to instead of this
+    /// machine's, when a test is about what a node reports.
+    watch_node: Option<Arc<dyn crate::node_access::NodeLink>>,
 }
 
 impl Harness {
@@ -284,6 +292,7 @@ impl Harness {
             input: Arc::new(super::input::OperatorInput::new(LOCAL_TARGET)),
             start_delay: Duration::ZERO,
             watch_sessions: false,
+            watch_node: None,
         }
     }
 
@@ -317,6 +326,7 @@ impl Harness {
                     Arc::new(hide_node::Local::new(Some(self.home.path().to_path_buf())));
                 super::NodeTranscripts::new(Box::new(move || Ok(Arc::clone(&node))))
             },
+            watch_node: self.watch_node.clone(),
             reads: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
             held: Mutex::new(false),
@@ -5026,6 +5036,7 @@ fn a_failed_same_state_follow_up_forgets_structured_question_without_ai() {
                     Ok(Arc::clone(&node))
                 }
             })),
+            watch_node: None,
             reads: AtomicUsize::new(0),
             completed: AtomicUsize::new(0),
             held: Mutex::new(false),
@@ -5521,6 +5532,98 @@ fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written(
         worker.drain(Instant::now(), unix_now_ms());
     }
     assert!(source.reads.load(Ordering::SeqCst) > reads);
+}
+
+/// A node that starts a session watch once the test lets it, can watch
+/// none of its files (a folder past the system's watch capacity), and then
+/// reports nothing.
+struct UnwatchingNode(Mutex<Receiver<()>>);
+
+impl crate::node_access::NodeLink for UnwatchingNode {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: Duration,
+    ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+        panic!("only the session watch comes here: {call:?}")
+    }
+
+    fn call_with_progress(
+        &self,
+        call: hide_node_link::protocol::Call,
+        _: Duration,
+        progress: &mut dyn FnMut(Value) -> bool,
+    ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
+        let hide_node_link::protocol::Call::SessionWatch { paths } = call else {
+            panic!("only the session watch comes here: {call:?}");
+        };
+        if self.0.lock().unwrap().recv().is_err() {
+            return Ok(json!(null).into());
+        }
+        let unwatched = paths
+            .into_iter()
+            .map(|path| (path, "the system's watch limit is reached".to_owned()))
+            .collect();
+        let report = |report| serde_json::to_value(report).unwrap();
+        let (_open, heartbeat) = channel::<()>();
+        let mut next = report(hide_node_link::sessions::SessionWatchReport::Watching { unwatched });
+        while progress(next) {
+            // wait-ok: the node's next report, until the watch is stopped
+            let _ = heartbeat.recv_timeout(Duration::from_millis(50));
+            next = report(hide_node_link::sessions::SessionWatchReport::Quiet);
+        }
+        Ok(json!(null).into())
+    }
+}
+
+/// Mission-115 stop-restore R6: a session file the node cannot watch is
+/// read on the clock, so a stop whose end record lands later still ends.
+/// Before, the node's word that it could not watch the file was dropped,
+/// the stop waited on a write no report would carry, and the turn read as
+/// working until something unrelated read the session again.
+#[test]
+fn a_stop_whose_session_file_cannot_be_watched_ends_on_the_clock() {
+    let mut harness = Harness::new();
+    harness.watch_sessions = true;
+    let (go, gate) = channel();
+    harness.watch_node = Some(Arc::new(UnwatchingNode(Mutex::new(gate))));
+    let (mut worker, woken, source, _links) = harness.linked_worker();
+    let (path, stopped) = stopped_before_its_answer(&harness, &mut worker, &woken, "unwatched");
+    // The watch begins: every waiting stop is read again once, and the
+    // node says it watches none of the files.
+    let reads = source.reads.load(Ordering::SeqCst);
+    go.send(()).unwrap();
+    drain_until(&mut worker, &woken, |_| {
+        source.reads.load(Ordering::SeqCst) > reads
+    });
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
+        Some(hide_session::turns::TurnEnded::Unanswered),
+        "the reads under the stop find the request alone"
+    );
+
+    // The agent writes its record of the stop after both reads.
+    append_line(
+        &path,
+        &json!({"type":"assistant","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"# 강"}]}}),
+    );
+    append_line(
+        &path,
+        &json!({"type":"user","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended)
+        != Some(hide_session::turns::TurnEnded::Interrupted)
+    {
+        assert!(Instant::now() < deadline, "the stop was never read again");
+        let _ = woken.recv_timeout(Duration::from_millis(200));
+        worker.drain(Instant::now(), unix_now_ms());
+        // Two reads are spent; the next is the backoff's first.
+        worker.tick(Instant::now() + super::worker::READ_RETRY_BACKOFF[0]);
+    }
 }
 
 /// Mission-115 stop-restore: a background task the record shows started and

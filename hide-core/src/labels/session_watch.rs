@@ -36,6 +36,9 @@ pub(super) enum Told {
     /// A written path, or `None` when any watched file may have been
     /// written: changes were lost, or the watch just began.
     Written(Option<String>),
+    /// The session files the node could not watch, each with why: their
+    /// stops are read on the clock instead.
+    Unwatched(Vec<(String, String)>),
     /// The watch ended; `unsupported` when the node does not know the call
     /// (a node older than protocol 107), which no later watch would change.
     Ended { reason: String, unsupported: bool },
@@ -124,9 +127,13 @@ fn watch(node: &dyn NodeLink, paths: Vec<String>, stop: &AtomicBool, told: &dyn 
                 return false;
             }
             match report {
-                SessionWatchReport::Watching { .. } | SessionWatchReport::Overflow { .. } => {
+                SessionWatchReport::Watching { unwatched } => {
                     told(Told::Written(None));
+                    if !unwatched.is_empty() {
+                        told(Told::Unwatched(unwatched));
+                    }
                 }
+                SessionWatchReport::Overflow { .. } => told(Told::Written(None)),
                 SessionWatchReport::Written { paths } => {
                     for path in paths {
                         told(Told::Written(Some(path)));
