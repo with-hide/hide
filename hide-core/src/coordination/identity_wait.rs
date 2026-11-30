@@ -775,7 +775,7 @@ mod tests {
             json!({"settled": "held"}),
             "an ending decided before the run took the line"
         );
-        assert_eq!(ledger.identity_waits, [wait.clone()]);
+        assert_eq!(ledger.identity_waits, std::slice::from_ref(&wait));
         drop(line);
 
         assert_eq!(

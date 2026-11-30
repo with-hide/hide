@@ -178,8 +178,8 @@ fn agent_row(session: Option<&str>, shows: bool) -> Value {
 /// and message, `list_fails` is how many agent lists after the start the
 /// engine fails to answer, and while `full` the device's node holds the
 /// most pane holders it keeps, so no pane starts there. `screen` is what the
-/// started agent shows when asked whether it takes input, and a prompt typed
-/// to it is taken. While `terminal_fails` the next read of a pane's terminal
+/// started agent shows when asked whether it takes input, an agent that ended
+/// no longer listed, and a prompt typed to it is taken. While `terminal_fails` the next read of a pane's terminal
 /// is not answered.
 #[allow(clippy::too_many_arguments)] // each the test's own control of the engine
 fn device_engine(
@@ -276,12 +276,14 @@ fn device_engine(
             }
             "session" => {
                 let shows = shows.load(Ordering::SeqCst);
-                let agents =
-                    if started.load(Ordering::SeqCst) && (shows || held.load(Ordering::SeqCst)) {
-                        vec![agent_row(session.lock().unwrap().as_deref(), shows)]
-                    } else {
-                        Vec::new()
-                    };
+                let agents = if started.load(Ordering::SeqCst)
+                    && (shows || held.load(Ordering::SeqCst))
+                    && screen.load(Ordering::SeqCst) != SCREEN_ENDED
+                {
+                    vec![agent_row(session.lock().unwrap().as_deref(), shows)]
+                } else {
+                    Vec::new()
+                };
                 reply(fake::session(json!({"agents": agents})))
             }
             "delivery_agent" if screen.load(Ordering::SeqCst) == SCREEN_ENDED => {
@@ -2339,9 +2341,10 @@ fn a_child_whose_first_agent_list_fails_after_its_start_is_still_registered() {
     assert_eq!(spawner.count("start_agent"), 1);
 }
 
-/// The caller asking again after the session showed binds the child itself;
-/// the core's settle of the same wait then finds that child and registers
-/// nothing more, so either order leaves one registration and no wait.
+/// The caller asking again after the session showed binds the child itself,
+/// which ends the wait its start wrote; the core then finds no wait to settle
+/// and registers nothing more, so either order leaves one registration and
+/// no wait.
 #[test]
 fn a_retry_that_binds_first_and_the_cores_settle_converge_on_one_child() {
     let spawner = spawner();
@@ -2353,13 +2356,17 @@ fn a_retry_that_binds_first_and_the_cores_settle_converge_on_one_child() {
     );
     *spawner.session.lock().unwrap() = Some("device-child-session".into());
     let answer = ask().expect("the retry binds the child");
-    assert_eq!(spawner.published().identity_waits.len(), 1);
+    assert!(
+        spawner.published().identity_waits.is_empty(),
+        "the bind ends the wait its start wrote"
+    );
     let mut writer = spawner.writer();
     spawner.refresh(&mut writer);
-    wait_for("the core settles the wait", || {
-        spawner.published().identity_waits.is_empty()
-    });
+    wait_for("the writer's worker takes its batch", || writer.taken());
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes its batch", || writer.taken());
     let ledger = spawner.published();
+    assert!(ledger.identity_waits.is_empty());
     assert_eq!(ledger.agents.len(), 2);
     assert_eq!(ledger.spawns[0].child.as_deref(), answer["id"].as_str());
     assert_eq!(ask().unwrap()["id"], answer["id"]);
@@ -3152,8 +3159,9 @@ fn end_parent(spawner: &Spawner) {
 }
 
 /// An agent that ends before it takes its brief is said to have ended, not
-/// to be late; nothing was typed, and no wait is left for an agent that is
-/// gone.
+/// to be late; nothing was typed, and the wait its start wrote before the
+/// agent ran ends once the core sees from a list read after the run that
+/// the agent is gone, so no place is held for it.
 #[test]
 fn a_spawn_whose_agent_ended_before_its_brief_says_so_and_types_nothing() {
     let spawner = spawner();
@@ -3170,7 +3178,16 @@ fn a_spawn_whose_agent_ended_before_its_brief_says_so_and_types_nothing() {
     assert!(logged.iter().any(|record| record["kind"] == "brief.agent_ended"
         && record["cause"] == "agent_ended"));
     assert_eq!(spawner.count("prompt_agent"), 0);
-    assert!(spawner.published().identity_waits.is_empty());
+    assert_eq!(spawner.published().identity_waits.len(), 1);
+    let mut writer = spawner.writer();
+    // The first list after the run is not judged: it may predate the agent.
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes its batch", || writer.taken());
+    spawner.refresh(&mut writer);
+    wait_for("the core ends the wait of the agent that ended", || {
+        spawner.published().identity_waits.is_empty()
+    });
+    assert!(!spawner.published().spawns[0].going(&spawner.published(), None));
 }
 
 /// The wait for a spawn's agent says, when the agent ends, what became of
