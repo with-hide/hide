@@ -1337,12 +1337,14 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
             // A machine's connection can be up while the device this
             // machine opens on it is not: what that device waits on or
             // failed with is said under the machine's line, which is the
-            // only line the device has.
+            // only line the device has. A machine that is not connected
+            // has said why its device is not.
             let stopped = |peer: &Value| -> String {
                 devices
                     .iter()
                     .filter(|device| {
-                        !device["connection_id"].is_null()
+                        peer["connected"] == true
+                            && !device["connection_id"].is_null()
                             && device["connection_id"] == peer["connection_id"]
                             && !(device["failure"].is_null() && device["waits_on"].is_null())
                     })
@@ -2083,8 +2085,8 @@ mod tests {
 
     /// A paired machine's connection can be up while the device this
     /// machine opens on it failed: the list says so under the machine's
-    /// line, and a retry's answer names the device without an alias it
-    /// does not have.
+    /// line and adds nothing under a machine that is not connected, and a
+    /// retry's answer names the device without an alias it does not have.
     #[test]
     fn a_paired_machines_failed_device_is_said_under_its_line_and_by_its_retry() {
         let device = json!({
@@ -2102,12 +2104,18 @@ mod tests {
                     {"id": "studio", "label": "Studio", "ssh_alias": null, "connection_id": "bb",
                         "state": "connected", "waits_on": null, "failure": null,
                         "next_action": null},
+                    {"id": "away", "label": "Away", "ssh_alias": null, "connection_id": "cc",
+                        "state": "failed", "waits_on": null,
+                        "failure": {"action": "retry", "cause": null, "detail": "disconnected"},
+                        "next_action": "Fix what detail names, or ask the operator to, then run hide device retry away"},
                 ],
                 "peers": [
                     {"id": "laptop", "name": "Laptop", "connection_id": "aa", "connected": true,
                         "path": "direct", "opens": "active"},
                     {"id": "studio", "name": "Studio", "connection_id": "bb", "connected": true,
                         "path": "direct", "opens": "active"},
+                    {"id": "away", "name": "Away", "connection_id": "cc", "connected": false,
+                        "path": null, "opens": "active"},
                 ],
                 "guest_panes": [],
             }),
@@ -2115,7 +2123,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "laptop  Laptop  connected · direct\n  this machine opens it: active\n{stopped}studio  Studio  connected · direct\n  this machine opens it: active\n"
+                "laptop  Laptop  connected · direct\n  this machine opens it: active\n{stopped}studio  Studio  connected · direct\n  this machine opens it: active\naway  Away  not connected\n  this machine opens it: active\n"
             )
         );
         assert_eq!(
