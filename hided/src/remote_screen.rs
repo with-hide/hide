@@ -510,13 +510,42 @@ async fn page_route(headers: HeaderMap, State(route): State<ViewRoute>, body: By
         .screens
         .admitted(&guest, &view, route.viewer.generation)
         .map(|seat| crate::browser_routes::Owner::Screen { guest, seat });
+    let device_proxy = headers
+        .get("hide-device-proxy")
+        .is_some_and(|value| value == "1");
     answer_page_route(owner.is_some(), &body, move |ask| async move {
         let owner = owner.ok_or("view_unavailable")?;
-        routes
-            .resolve_for_screen(ask.device, ask.checkout, ask.view, ask.load, owner)
-            .await
+        let answer = routes
+            .resolve_for_screen(
+                ask.device.clone(),
+                ask.checkout.clone(),
+                ask.view.clone(),
+                ask.load,
+                owner.clone(),
+            )
+            .await?;
+        if let Err(reason) = route_capability(device_proxy, &answer.0) {
+            routes
+                .release_for_screen(&ask.device, &ask.checkout, &ask.view, ask.load, owner)
+                .await;
+            return Err(reason);
+        }
+        Ok(answer)
     })
     .await
+}
+
+/// A guest must announce that it can apply the device proxy before the
+/// host hands it an address whose direct load would use the wrong network.
+fn route_capability(
+    device_proxy: bool,
+    route: &crate::browser_routes::Resolved,
+) -> Result<(), &'static str> {
+    if route.proxy_port.is_some() && !device_proxy {
+        Err("remote_update_here")
+    } else {
+        Ok(())
+    }
 }
 
 /// `DELETE /page-route`: the guest closed a page of its view, whose route
@@ -581,6 +610,10 @@ where
                 "url": resolved.url, "source_url": resolved.source_url,
                 "load": resolved.load, "own": own, "device": resolved.device,
             });
+            if let (Some(port), Some(secret)) = (resolved.proxy_port, resolved.proxy_secret) {
+                answer["proxy_port"] = json!(port);
+                answer["proxy_secret"] = json!(secret);
+            }
             if let Some(root) = resolved.root {
                 answer["root"] = json!(root);
             }
@@ -591,11 +624,17 @@ where
             )
                 .into_response()
         }
+        Err("unsupported_there") => refusal(StatusCode::CONFLICT, "unsupported_there"),
+        Err("remote_update_here") => refusal(StatusCode::CONFLICT, "remote_update_here"),
         Err("view_unavailable") => refusal(StatusCode::GONE, "view_unavailable"),
         Err("browser_route_limit") => refusal(StatusCode::TOO_MANY_REQUESTS, "browser_route_limit"),
+        Err("browser_device_limit") => {
+            refusal(StatusCode::TOO_MANY_REQUESTS, "browser_device_limit")
+        }
         // Every guest's builds are under way: a passing state, not a full view.
         Err("browser_route_build_limit") => refusal(StatusCode::SERVICE_UNAVAILABLE, "route_busy"),
         Err("core_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"),
+        Err("host_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "host_unavailable"),
         Err(reason) => {
             hide_core::diagnostic!(json!({
                 "component": "remote_screen", "kind": "page_route.refused", "reason": reason,
@@ -1026,7 +1065,10 @@ pub async fn guest_page_route(
     };
     let release = method == axum::http::Method::DELETE;
     let screens = Arc::clone(&state.remote_screens);
-    let Some(view) = lock(&screens.open_views).get(&(device, host)).cloned() else {
+    let Some(view) = lock(&screens.open_views)
+        .get(&(device.clone(), host))
+        .cloned()
+    else {
         return if release {
             StatusCode::NO_CONTENT.into_response()
         } else {
@@ -1041,6 +1083,51 @@ pub async fn guest_page_route(
         Err(reason) => return unavailable(reason),
     };
     match ask(io, method, "/page-route", &view, body).await {
+        Ok((status, answer)) if !release && status.is_success() => {
+            let Ok(mut route) = serde_json::from_slice::<serde_json::Value>(&answer) else {
+                return unavailable("not_connected");
+            };
+            if let (Some(port), Some(secret), Some(page)) = (
+                route["proxy_port"]
+                    .as_u64()
+                    .and_then(|port| u16::try_from(port).ok())
+                    .filter(|port| *port != 0),
+                route["proxy_secret"].as_str(),
+                route["device"].as_str(),
+            ) {
+                let Some(owner) = query_value(query.as_deref(), "owner")
+                    .and_then(|pid| pid.parse::<i32>().ok())
+                    .filter(|pid| *pid > 0)
+                else {
+                    return StatusCode::BAD_REQUEST.into_response();
+                };
+                match state
+                    .screen_net
+                    .ensure_page(
+                        &device,
+                        host,
+                        owner,
+                        Some((page.to_owned(), port, secret.to_owned())),
+                    )
+                    .await
+                {
+                    Ok(listener) => {
+                        route["proxy_port"] = json!(listener.port);
+                        route["proxy_secret"] = json!(listener.secret);
+                    }
+                    Err(reason) => return unavailable(reason),
+                }
+            } else if route["own"] == false
+                && !route["source_url"]
+                    .as_str()
+                    .is_some_and(hide_platform::path::is_file_url)
+            {
+                // A host from before device proxies rewrites loopback and
+                // passes LAN addresses. Neither answer authorizes a dial.
+                return unavailable("unsupported_there");
+            }
+            json_answer(status, Bytes::from(route.to_string()))
+        }
         Ok((status, answer)) => json_answer(status, answer),
         Err(()) => unavailable("not_connected"),
     }
@@ -1066,7 +1153,17 @@ pub async fn guest_net(
         return StatusCode::BAD_REQUEST.into_response();
     };
     if method == axum::http::Method::DELETE {
-        state.screen_net.release(&device, key, owner);
+        let page = query_value(query.as_deref(), "page")
+            .and_then(|page| {
+                percent_encoding::percent_decode_str(page)
+                    .decode_utf8()
+                    .ok()
+            })
+            .map(|page| page.into_owned());
+        let port = query_value(query.as_deref(), "port").and_then(|port| port.parse::<u16>().ok());
+        state
+            .screen_net
+            .release_page(&device, key, owner, page, port);
         return StatusCode::NO_CONTENT.into_response();
     }
     match state.screen_net.ensure(&device, key, owner).await {
@@ -1112,6 +1209,7 @@ where
         .header(header::HOST, "hide")
         .header(header::CONTENT_TYPE, "application/json")
         .header(VIEW_HEADER, view)
+        .header("hide-device-proxy", "1")
         .body(Full::new(body))
         .map_err(drop)?;
     let response = tokio::time::timeout(OPEN_WITHIN, sender.send_request(request))
@@ -1206,6 +1304,8 @@ mod tests {
             load: 7,
             root: Some("/srv/host".to_owned()),
             device: "host".to_owned(),
+            proxy_port: None,
+            proxy_secret: None,
         };
         let (status, body) = answered(Ok((file, true))).await;
         assert_eq!(status, StatusCode::OK);
@@ -1221,39 +1321,59 @@ mod tests {
             load: 7,
             root: None,
             device: "host".to_owned(),
+            proxy_port: None,
+            proxy_secret: None,
         };
         let (status, body) = answered(Ok((web, false))).await;
         assert_eq!(body["device"], "host");
         let device_page = crate::browser_routes::Resolved {
-            url: "http://127.0.0.1:5001/".to_owned(),
-            source_url: "http://localhost:5173/".to_owned(),
+            url: "http://printer.local/".to_owned(),
+            source_url: "http://printer.local/".to_owned(),
             load: 7,
             root: None,
             device: "device-c".to_owned(),
+            proxy_port: Some(5001),
+            proxy_secret: Some("ab".repeat(16)),
         };
+        assert_eq!(
+            route_capability(false, &device_page),
+            Err("remote_update_here")
+        );
+        assert_eq!(route_capability(true, &device_page), Ok(()));
         let (_, routed) = answered(Ok((device_page, false))).await;
         assert_eq!(
-            (
-                routed["url"].as_str(),
-                routed["own"].as_bool(),
-                routed["device"].as_str()
-            ),
-            (
-                Some("http://127.0.0.1:5001/"),
-                Some(false),
-                Some("device-c")
-            )
+            routed,
+            json!({
+                "url": "http://printer.local/", "source_url": "http://printer.local/",
+                "load": 7, "device": "device-c", "own": false,
+                "proxy_port": 5001, "proxy_secret": "ab".repeat(16),
+            })
         );
         assert_eq!(
             (status, body["own"].as_bool(), body.get("root")),
             (StatusCode::OK, Some(false), None)
         );
         for (outcome, status, reason) in [
+            (
+                "remote_update_here",
+                StatusCode::CONFLICT,
+                "remote_update_here",
+            ),
+            (
+                "unsupported_there",
+                StatusCode::CONFLICT,
+                "unsupported_there",
+            ),
             ("view_unavailable", StatusCode::GONE, "view_unavailable"),
             (
                 "browser_route_limit",
                 StatusCode::TOO_MANY_REQUESTS,
                 "browser_route_limit",
+            ),
+            (
+                "browser_device_limit",
+                StatusCode::TOO_MANY_REQUESTS,
+                "browser_device_limit",
             ),
             (
                 "browser_route_build_limit",
@@ -1272,8 +1392,8 @@ mod tests {
             ),
             (
                 "host_unavailable",
-                StatusCode::CONFLICT,
-                "route_unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "host_unavailable",
             ),
         ] {
             let (answer, body) = answered(Err(outcome)).await;

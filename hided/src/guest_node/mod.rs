@@ -458,22 +458,25 @@ pub fn run(dir: &str) -> ! {
         // The link's end closes its stream (`LinkEnd::Shut`), whichever end
         // ended the link.
         let ending = stream.shutdown_handle();
-        let served = hide_host::serve::serve_with(
-            reader,
-            stream,
-            Services {
-                end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
-                terminals: Some(terminals.as_ref()),
-                // A call the host handed to this guest's `hide` is in no
-                // pane: the node proves it by its folder, and the guest's
-                // core binds it to its checkout or refuses, finally (D-55).
-                checkout_callers: true,
-                opened_roots: None,
-                browser: None,
-                worktree_facts: Some(worktree_facts.clone()),
-                panes: Some(slot.clone()),
-            },
-        );
+        let served = crate::screen_net::with_node_proxy(|proxy| {
+            hide_host::serve::serve_with(
+                reader,
+                stream,
+                Services {
+                    end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
+                    terminals: Some(terminals.as_ref()),
+                    // A call the host handed to this guest's `hide` is in no
+                    // pane: the node proves it by its folder, and the guest's
+                    // core binds it to its checkout or refuses, finally (D-55).
+                    checkout_callers: true,
+                    opened_roots: None,
+                    browser: None,
+                    page_proxy: Some(proxy),
+                    worktree_facts: Some(worktree_facts.clone()),
+                    panes: Some(slot.clone()),
+                },
+            )
+        });
         life.end();
         record(
             "guest_node.link_ended",

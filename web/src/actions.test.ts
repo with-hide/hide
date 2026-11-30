@@ -172,15 +172,10 @@ describe("a link of another computer's screen", () => {
   });
 });
 
-// A ⌘-click (Ctrl off macOS) on an SSH device's `localhost` in its pane opens
-// a page in the Workspace in front, whose loopback page reaches the device
-// through its link, never this machine's default browser, which would read
-// `localhost` as this machine's. The device's LAN and local names have no
-// way through the device yet (#3086), so they keep the default browser, as
-// a public link of the device's pane and a link of this machine's own pane
-// do.
+// A modified local-network link belongs beside the device pane.
+// Public modified links still use the showing computer's default browser.
 describe("a link of an SSH device's pane", () => {
-  it("opens the device's loopback as a page in front, and its LAN, a public or this machine's link in the default browser", () => {
+  it("opens device local-network links beside the pane and public modified links externally", () => {
     const saved = useShellStore.getState();
     const savedUi = useUiStore.getState();
     const opened = vi.fn();
@@ -191,18 +186,19 @@ describe("a link of an SSH device's pane", () => {
       useUiStore.setState({ screen: { kind: "workspace" } as never });
       const sent: Parameters<DispatchFn>[0][] = [];
       const actions = createActions((event) => { sent.push(event); return true; });
-      for (const url of ["http://localhost:5173/", "http://127.0.0.1:8080/x", "http://[::1]:3000/"]) actions.openLink(url, true, "w2:p1");
+      for (const url of ["http://localhost:5173/", "http://127.0.0.1:8080/x", "http://[::1]:3000/", "http://192.168.0.4:8080/", "http://printer.local/", "http://printer/", "http://100.64.0.1/", "http://169.254.169.254/", "http://0.0.0.0:8080/"]) actions.openLink(url, true, "w2:p1");
       const pages = sent.filter((event) => event.kind === "browser_open").map((event) => event.payload as { url: string; workspace: { device_id: string }; opener_pane?: string });
       expect(pages.map((page) => [page.url, page.workspace.device_id, page.opener_pane])).toEqual([
         ["http://localhost:5173/", "devbox", "w2:p1"],
         ["http://127.0.0.1:8080/x", "devbox", "w2:p1"],
         ["http://[::1]:3000/", "devbox", "w2:p1"],
+        ...["http://192.168.0.4:8080/", "http://printer.local/", "http://printer/", "http://100.64.0.1/", "http://169.254.169.254/", "http://0.0.0.0:8080/"].map((url) => [url, "devbox", "w2:p1"]),
       ]);
       expect(opened).not.toHaveBeenCalled();
-      for (const url of ["http://192.168.0.4:8080/", "http://printer.local/", "https://github.com/with-hide/hide"]) actions.openLink(url, true, "w2:p1");
+      for (const url of ["https://github.com/with-hide/hide"]) actions.openLink(url, true, "w2:p1");
       actions.openLink("http://localhost:5173/", true, "w1:p1");
-      expect(opened.mock.calls.map(([url]) => url)).toEqual(["http://192.168.0.4:8080/", "http://printer.local/", "https://github.com/with-hide/hide", "http://localhost:5173/"]);
-      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(3);
+      expect(opened.mock.calls.map(([url]) => url)).toEqual(["https://github.com/with-hide/hide", "http://localhost:5173/"]);
+      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(9);
 
       // In Desk's room a page of its desk opened from here would load this
       // machine's loopback, and on another screen there is no Workspace to
@@ -213,8 +209,8 @@ describe("a link of an SSH device's pane", () => {
         useUiStore.setState({ screen: { kind: screen } as never });
         for (const external of [true, false]) actions.openLink("http://localhost:5173/", external, "w2:p1");
       }
-      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(3);
-      expect(opened).toHaveBeenCalledTimes(4);
+      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(9);
+      expect(opened).toHaveBeenCalledTimes(2);
     } finally {
       useShellStore.setState(saved, true);
       useUiStore.setState(savedUi, true);
