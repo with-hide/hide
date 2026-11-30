@@ -44,7 +44,7 @@ So a delegated child that asks its parent in prose and whose line Hide AI left e
 A block with no line names no cause and ends with work left; any other end stands as Hide AI answered it.
 A turn Hide AI could not judge (its provider failed, timed out or is not signed in, or its answer was refused) has no end at all: it is the unjudged stop, never done and never a question ([marks-and-lineage.md](marks-and-lineage.md)), and a watching parent is told of it as quiet, once, after the full window.
 Hide AI's answer of done stands even when it lists a new ask for the parent: that ask is kept folded in the child's record ([below](#a-question-still-waiting)), and the parent hears of the stop only as quiet.
-Older records carried over (a v3 record, a Herdr pane state) keep the end they were saved with; they decide no live turn.
+Older records carried over (a v3 record, an imported pane state) keep the end they were saved with; they decide no live turn.
 Regression owners: `a_stopped_turns_end_is_settled_by_its_asks_then_its_line_in_one_order` in `labels/context_label.rs` and `a_childs_written_question_reaches_its_parent_once_with_an_empty_line_and_a_courtesy_line_does_not` in `delivery/worker.rs`.
 
 ### A question still waiting
