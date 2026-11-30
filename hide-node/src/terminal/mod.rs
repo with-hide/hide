@@ -265,11 +265,14 @@ struct Attachment {
 }
 
 /// A pane's input to the holder that runs it now (with-hide/hide-private#646):
-/// the writers of its sessions that still write, and whether any write to
-/// this holder failed, which stays until the holder changes, since what
-/// reached the holder is then not known. A writer that ended having
-/// written everything leaves no trace, so it holds no more than the
-/// writers that run and one flag.
+/// the writers of its sessions that still write or whose connection the
+/// holder still reads, and whether any write to this holder failed, which
+/// stays until the holder changes, since what reached the holder is then
+/// not known. A session whose writer ended having written everything and
+/// whose connection ended leaves no trace, so it holds no more than those
+/// sessions and one flag. The pane's next session opens only once the
+/// connections counted here have ended (`Shared::spawn`): the holder drops
+/// what an earlier connection sent once a later one takes it over.
 #[derive(Default)]
 struct HolderInput {
     running: Vec<session::WriterLife>,
@@ -277,23 +280,33 @@ struct HolderInput {
 }
 
 /// The most writers of one pane's sessions counted at once. A released or
-/// replaced session's writer ends within its release's bound
-/// (`Session::drop`), so more than this many still writing means attaches
-/// came faster than writers end; the pane's input is then counted as not
+/// replaced session's writer and connection end within its release's bound
+/// (`Session::drop`), so more than this many still counted means attaches
+/// came faster than sessions end; the pane's input is then counted as not
 /// known rather than counted further.
 const MAX_HOLDER_WRITERS: usize = 8;
 
 impl HolderInput {
-    /// Takes the ended writers out, keeping a failure.
+    /// Takes out the sessions whose writer and connection both ended,
+    /// keeping a failure.
     fn fold(&mut self) {
-        self.running.retain(|life| match life.end() {
-            session::WriterEnd::Running => true,
-            session::WriterEnd::Settled => false,
-            session::WriterEnd::Failed => {
-                self.failed = true;
-                false
+        self.running.retain(|life| {
+            match life.end() {
+                session::WriterEnd::Running => return true,
+                session::WriterEnd::Settled => {}
+                session::WriterEnd::Failed => self.failed = true,
             }
+            !life.let_go()
         });
+    }
+
+    /// The sessions whose connection the holder may still read.
+    fn open_connections(&self) -> Vec<session::WriterLife> {
+        self.running
+            .iter()
+            .filter(|life| !life.let_go())
+            .cloned()
+            .collect()
     }
 
     /// Counts `life`, a new session's writer, within [`MAX_HOLDER_WRITERS`].
@@ -772,7 +785,11 @@ impl Inner {
         let Some(held) = entry.letter.take() else {
             return;
         };
-        let keys = held.keys.take_in_order(pane, now);
+        let (keys, stale) = held.keys.take_in_order(now);
+        self.refuse_discarded(pane, stale, now);
+        let Some(entry) = self.panes.get_mut(pane) else {
+            return;
+        };
         if let Some(replay) = entry.replay.as_mut() {
             if replay.put_first(pane, keys) {
                 let request = replay.request.clone();
@@ -876,7 +893,7 @@ impl Service {
                 for (receipt, _) in &session.commands {
                     receipt.cancel("Terminal service closed");
                 }
-                session.hold.discard(pane, "service_closed");
+                log_discarded(pane, session.hold.discard("service_closed"));
                 if let Some(replay) = session.replay.take() {
                     replay.discard(pane, "service_closed");
                 }
@@ -1147,6 +1164,46 @@ impl Shared {
         value
     }
 
+    /// Waits until the holder has let go of `pane`'s earlier connections,
+    /// up to their release's bound: a holder that a new connection takes
+    /// over drops what an earlier one sent and it had not read yet. Past
+    /// the bound the next session opens anyway; keys an earlier session
+    /// wrote may then not have arrived, which is told to whoever typed
+    /// them.
+    fn wait_for_earlier_connections(
+        self: &Arc<Self>,
+        pane: &str,
+        earlier: Vec<session::WriterLife>,
+    ) {
+        let deadline = Instant::now() + session::RELEASE_BOUND;
+        let open: Vec<_> = earlier
+            .into_iter()
+            .filter(|life| !life.let_go_by(deadline))
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        crate::diagnostic!(json!({
+            "component": "terminal_session",
+            "kind": "terminal.earlier_connection_open",
+            "pane_id": pane,
+            "connections": open.len(),
+            "bound_ms": session::RELEASE_BOUND.as_millis(),
+        }));
+        if open.iter().any(session::WriterLife::typed) {
+            self.run(|inner, _| {
+                inner.refuse(
+                    pane,
+                    "terminal.input_unconfirmed",
+                    format!(
+                        "Pane {pane} reconnected before its earlier connection ended, so keys typed just before may not have arrived"
+                    ),
+                    Instant::now(),
+                )
+            });
+        }
+    }
+
     fn spawn(self: &Arc<Self>, request: SpawnRequest, child: ChildHold) {
         let shared = Arc::downgrade(self);
         let pane = request.pane.clone();
@@ -1157,9 +1214,18 @@ impl Shared {
                 let Some(shared) = shared.upgrade() else {
                     return;
                 };
-                if !shared.lock().spawn_current(&request) {
-                    return;
-                }
+                let earlier = {
+                    let inner = shared.lock();
+                    if !inner.spawn_current(&request) {
+                        return;
+                    }
+                    inner
+                        .holder_input
+                        .get(&request.pane)
+                        .map(HolderInput::open_connections)
+                        .unwrap_or_default()
+                };
+                shared.wait_for_earlier_connections(&request.pane, earlier);
                 let began = Instant::now();
                 let opened = shared.attacher.open_transport(&request.pane, request.size);
                 // The pane lease spans the actual open, not just its result.
@@ -1208,6 +1274,21 @@ impl Shared {
                 )
             });
         }
+    }
+}
+
+/// Logs held keys a pane will not be given. Alone, it is for a pane whose
+/// screen already says it takes no input: one closed, one whose session
+/// failed, or a service that closed.
+fn log_discarded(pane: &str, lost: Option<input::Discarded>) {
+    if let Some(input::Discarded { reason, bytes, .. }) = lost {
+        crate::diagnostic!(json!({
+            "component": "terminal_input",
+            "kind": "terminal.input_discarded",
+            "pane_id": pane,
+            "reason": reason,
+            "bytes": bytes,
+        }));
     }
 }
 
@@ -1353,6 +1434,24 @@ impl Inner {
     /// A refusal of a key, reported at most once a window per pane and
     /// kind, whether this node knows the pane or not; the rest of the
     /// window's are counted and logged when it passes ([`Inner::tick`]).
+    /// Held keys `pane` will not be given: logged, and told to whoever typed
+    /// them, since nothing on the screen says they went nowhere.
+    fn refuse_discarded(&mut self, pane: &str, lost: Option<input::Discarded>, now: Instant) {
+        let Some(lost) = lost else {
+            return;
+        };
+        let typed = lost.typed;
+        log_discarded(pane, Some(lost));
+        if typed {
+            self.refuse(
+                pane,
+                "terminal.input_discarded",
+                format!("Keys typed into pane {pane} could not be given to it and were not sent"),
+                now,
+            );
+        }
+    }
+
     fn refuse(&mut self, pane: &str, kind: &'static str, message: String, now: Instant) {
         match self.refusals.refuse(pane, kind, now) {
             Refusal::Report => self.error(pane, kind, message),
@@ -1437,7 +1536,7 @@ impl Inner {
                     for (receipt, _) in &entry.commands {
                         receipt.cancel("Pane was forgotten");
                     }
-                    entry.hold.discard(&pane, "pane_gone");
+                    log_discarded(&pane, entry.hold.discard("pane_gone"));
                     if let Some(replay) = entry.replay.take() {
                         replay.discard(&pane, "pane_gone");
                     }
@@ -1563,7 +1662,8 @@ impl Inner {
                 self.expire_fork_input(now);
                 let fork = self.requests.is_fork(&request);
                 let held = self.requests.resolve(&request, &pane, now);
-                let held = input::fresh_chunks(&pane, held, now);
+                let (held, stale) = input::fresh_chunks(held, now);
+                self.refuse_discarded(&pane, stale, now);
                 if held.is_empty() {
                     return;
                 }
@@ -1889,7 +1989,8 @@ impl Inner {
                 .get_mut(pane)
                 .and_then(|entry| entry.letter.as_mut())
         {
-            letter.keys.hold(pane, chunk);
+            let lost = letter.keys.hold(chunk);
+            self.refuse_discarded(pane, lost, now);
             return;
         }
         self.write_now(pane, chunk, focus, now);
@@ -1919,11 +2020,13 @@ impl Inner {
                 // Earlier desktop keys still await their controller. Keep
                 // the permission behind them, without requiring an attach
                 // when there is no earlier input to order against.
-                self.panes
+                let lost = self
+                    .panes
                     .get_mut(pane)
                     .expect("checked above")
                     .hold
-                    .hold(pane, chunk);
+                    .hold(chunk);
+                self.refuse_discarded(pane, lost, now);
                 self.wake_clock = true;
             } else if let Some(session) = self
                 .panes
@@ -2078,7 +2181,10 @@ impl Inner {
 
     /// Tells the core what the pane's keys amount to, and leaves a record of
     /// the input that moved the doorbell's draft clock when its window has
-    /// passed: counts and the path, never a byte of what was typed.
+    /// passed: counts and the path, never a byte of what was typed. Its
+    /// `submitted` means this node took an Enter typed on a screen and
+    /// handed it on toward the pane's writer, not that the holder or the
+    /// program read it.
     fn report_input(&mut self, pane: String, fact: InputFact) {
         if let Some(trace) = &fact.trace {
             crate::diagnostic!(json!({
@@ -2113,7 +2219,8 @@ impl Inner {
             && self.opening(pane)
         {
             let entry = self.panes.get_mut(pane).expect("checked above");
-            entry.hold.hold(pane, chunk);
+            let lost = entry.hold.hold(chunk);
+            self.refuse_discarded(pane, lost, now);
             return;
         }
         self.write_control(pane, chunk.input, chunk.by, chunk.command, now);
@@ -2585,7 +2692,9 @@ impl Inner {
             );
         }
         let entry = self.panes.get_mut(pane).expect("checked above");
-        for chunk in entry.hold.take_chunks(pane, now) {
+        let (held, stale) = entry.hold.take_chunks(now);
+        self.refuse_discarded(pane, stale, now);
+        for chunk in held {
             if let Err(refused) = Self::write_session_chunk(&session, chunk) {
                 self.error(pane, "terminal.write_failed", refused.message(pane));
             }
@@ -2593,7 +2702,7 @@ impl Inner {
         let reader_shared = Arc::downgrade(shared);
         let reader_pane = pane.to_owned();
         let echo = session.echo();
-        let reader_started = session::spawn_reader(pane, reader, move |event| {
+        let reader_started = session::spawn_reader(pane, session.life(), reader, move |event| {
             if matches!(event, SessionEvent::Frame { .. }) {
                 echo.frame();
             }
@@ -2685,6 +2794,8 @@ impl Inner {
     }
 
     /// One event from a session's reader; answers whether it keeps reading.
+    /// A reader reads to its session's end, a retired session's too, so its
+    /// connection is marked let go only once the holder has let it go.
     fn session_event(
         &mut self,
         shared: &Arc<Shared>,
@@ -2698,8 +2809,8 @@ impl Inner {
                 height,
                 full,
                 bytes,
-            } => self
-                .frame(
+            } => {
+                self.frame(
                     pane,
                     generation,
                     bytes,
@@ -2708,9 +2819,13 @@ impl Inner {
                         cols: width,
                     },
                     full,
-                )
-                .is_some(),
-            SessionEvent::Clipboard { text } => self.clipboard(pane, generation, text),
+                );
+                true
+            }
+            SessionEvent::Clipboard { text } => {
+                self.clipboard(pane, generation, text);
+                true
+            }
             SessionEvent::Ended { category, message } => {
                 self.closed(shared, pane, generation, category, message);
                 false
@@ -2719,13 +2834,13 @@ impl Inner {
     }
 
     /// Hands the screen what the current session's program wrote to the
-    /// clipboard, once; answers whether the session is still current.
-    fn clipboard(&mut self, pane: &str, generation: u64, text: Vec<u8>) -> bool {
+    /// clipboard, once; a session no longer current hands nothing.
+    fn clipboard(&mut self, pane: &str, generation: u64, text: Vec<u8>) {
         let Some(entry) = self.panes.get(pane) else {
-            return false;
+            return;
         };
         if entry.current_generation != Some(generation) || entry.session.is_none() {
-            return false;
+            return;
         }
         // A pane attached only to take input has no screen looking at it.
         if entry.release_after_input.is_none() {
@@ -2734,12 +2849,11 @@ impl Inner {
                 text,
             });
         }
-        true
     }
 
     /// Hands a frame of the current session to the screen, unless its grid
-    /// is not the one the view draws at or a full frame is awaited. `None`
-    /// retires the reader.
+    /// is not the one the view draws at or a full frame is awaited; a session no
+    /// longer current hands nothing.
     #[allow(clippy::too_many_arguments)]
     fn frame(
         &mut self,
@@ -2748,10 +2862,12 @@ impl Inner {
         bytes: Vec<u8>,
         arrived: GridSize,
         full: bool,
-    ) -> Option<bool> {
-        let entry = self.panes.get_mut(pane)?;
+    ) {
+        let Some(entry) = self.panes.get_mut(pane) else {
+            return;
+        };
         if entry.current_generation != Some(generation) || entry.session.is_none() {
-            return None;
+            return;
         }
         let expected = entry.view.or(entry.size);
         if expected != Some(arrived) {
@@ -2763,11 +2879,11 @@ impl Inner {
                     "expected": expected.map(|size| [size.cols, size.rows]),
                 }));
             }
-            return Some(false);
+            return;
         }
         entry.foreign_grid = None;
         if entry.need_full && !full {
-            return Some(false);
+            return;
         }
         // The replacement full frame resets the screen's parser itself, so no
         // empty canvas is ever shown between the two.
@@ -2817,7 +2933,6 @@ impl Inner {
                 at_unix_ms: unix_ms(),
             });
         }
-        Some(true)
     }
 
     /// A session's close, with the category its transport gave it. A close
@@ -3055,10 +3170,7 @@ impl Inner {
         self.retired.extend(entry.session.take());
         entry.awaiting_size = false;
         entry.recovery = None;
-        entry.hold.discard(pane, "released");
-        if let Some(replay) = entry.replay.take() {
-            replay.discard(pane, "released");
-        }
+        let lost = entry.hold.discard("released");
         entry.lifecycle = Lifecycle {
             state: "released",
             message: Some(message),
@@ -3068,6 +3180,8 @@ impl Inner {
             retry_decision: "on_next_visit",
         };
         self.sync(pane);
+        self.refuse_discarded(pane, lost, Instant::now());
+        self.drop_replay(pane, "released");
         self.deliveries.push(Delivery::Forget {
             pane: pane.to_owned(),
         });
@@ -3221,7 +3335,7 @@ impl Inner {
                 entry.current_generation = None;
                 // The pane is no longer connecting; keys held for it would
                 // run whenever the operator reconnects, so they end here.
-                entry.hold.discard(pane, "session_failed");
+                log_discarded(pane, entry.hold.discard("session_failed"));
                 if let Some(replay) = entry.replay.take() {
                     replay.discard(pane, "session_failed");
                 }

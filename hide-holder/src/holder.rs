@@ -253,6 +253,9 @@ struct InputPath {
 enum Taken {
     /// Read on.
     Next,
+    /// Not written: the connection of this generation holds the pane now.
+    /// Read on, to the connection's end.
+    Stale(u64),
     /// The connection is to be closed: its input passed the cap.
     Full,
 }
@@ -277,7 +280,7 @@ impl InputPath {
     fn take(&self, generation: u64, outbox: &Outbox, message: ClientMessage) -> Taken {
         let holding = self.holding();
         if *holding != generation {
-            return Taken::Next;
+            return Taken::Stale(*holding);
         }
         let (write, moved) = {
             let mut pane = self.pane.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2099,6 +2102,7 @@ fn read_connection(
     input: &InputPath,
     outbox: &Outbox,
 ) {
+    let mut stale_logged = false;
     loop {
         match read_client(&mut stream) {
             Ok(message) => {
@@ -2116,6 +2120,22 @@ fn read_connection(
                     | ClientMessage::Submit(_)) => {
                         match input.take(generation, outbox, input_message) {
                             Taken::Next => continue,
+                            Taken::Stale(holding) => {
+                                // Its sender's node let go of it or is gone:
+                                // nothing is left to tell, so the log keeps
+                                // it, once a connection.
+                                if !stale_logged {
+                                    stale_logged = true;
+                                    input.log.event(
+                                        "holder.input_after_takeover",
+                                        &[
+                                            ("generation", generation.into()),
+                                            ("holding", holding.into()),
+                                        ],
+                                    );
+                                }
+                                continue;
+                            }
                             Taken::Full => return,
                         }
                     }

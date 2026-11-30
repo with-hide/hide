@@ -371,10 +371,27 @@ pub(super) enum WriterEnd {
     Failed,
 }
 
+/// How long a released session's connection is given to end at its holder:
+/// its writer's release acknowledged, then the holder's answer read, before
+/// its cleanup closes it and the pane's next session opens regardless.
+pub(super) const RELEASE_BOUND: Duration = Duration::from_secs(1);
+
 #[derive(Debug)]
 struct WriterState {
-    end: Mutex<WriterEnd>,
+    end: Mutex<LifeState>,
     moved: Condvar,
+    /// Its writer wrote typed input (keys, a paste, a submission) to the
+    /// holder.
+    typed: AtomicBool,
+}
+
+#[derive(Debug)]
+struct LifeState {
+    writer: WriterEnd,
+    /// Its connection has ended: the session's reader read its last event,
+    /// the holder's answer to its release or the connection's end, so the
+    /// holder reads nothing more of what it sent.
+    let_go: bool,
 }
 
 /// A session's writer as its pane's node remembers it after the session is
@@ -386,8 +403,12 @@ pub(super) struct WriterLife(Arc<WriterState>);
 impl WriterLife {
     pub(super) fn new() -> Self {
         Self(Arc::new(WriterState {
-            end: Mutex::new(WriterEnd::Running),
+            end: Mutex::new(LifeState {
+                writer: WriterEnd::Running,
+                let_go: false,
+            }),
             moved: Condvar::new(),
+            typed: AtomicBool::new(false),
         }))
     }
 
@@ -395,7 +416,35 @@ impl WriterLife {
     /// decides from this one value, never from two reads a writer's end can
     /// fall between.
     pub(super) fn end(&self) -> WriterEnd {
-        *self.0.end.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.end.lock().unwrap_or_else(|e| e.into_inner()).writer
+    }
+
+    /// Whether its connection has ended at the holder ([`LifeState::let_go`]).
+    pub(super) fn let_go(&self) -> bool {
+        self.0.end.lock().unwrap_or_else(|e| e.into_inner()).let_go
+    }
+
+    /// Whether its writer wrote typed input to the holder.
+    pub(super) fn typed(&self) -> bool {
+        self.0.typed.load(Ordering::Acquire)
+    }
+
+    /// Waits until its connection has ended at the holder, up to
+    /// `deadline`: whether it did.
+    pub(super) fn let_go_by(&self, deadline: Instant) -> bool {
+        let mut state = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
+        while !state.let_go {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            state = self
+                .0
+                .moved
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
     }
 
     /// Whether `self` and `other` are the same session's writer.
@@ -408,7 +457,7 @@ impl WriterLife {
     pub(super) fn settled_by(&self, deadline: Instant) -> Result<(), &'static str> {
         let mut end = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            match *end {
+            match end.writer {
                 WriterEnd::Settled => return Ok(()),
                 WriterEnd::Failed => return Err("failed"),
                 WriterEnd::Running => {}
@@ -436,6 +485,11 @@ impl WriterLife {
             failed,
         });
     }
+
+    /// Marks its connection ended, as its reader would on leaving.
+    pub(super) fn let_go_now(&self) {
+        drop(LetGo(self.clone()));
+    }
 }
 
 /// Marks its writer ended when the writer thread leaves, on every way out.
@@ -446,12 +500,33 @@ struct Ends {
 
 impl Drop for Ends {
     fn drop(&mut self) {
-        *self.life.0.end.lock().unwrap_or_else(|e| e.into_inner()) = if self.failed {
+        self.life
+            .0
+            .end
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .writer = if self.failed {
             WriterEnd::Failed
         } else {
             WriterEnd::Settled
         };
         self.life.0.moved.notify_all();
+    }
+}
+
+/// Marks its session's connection ended when the session's reader leaves,
+/// on every way out, or when a reader that could not start is dropped.
+struct LetGo(WriterLife);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0
+            .0
+            .end
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .let_go = true;
+        self.0.0.moved.notify_all();
     }
 }
 
@@ -773,6 +848,7 @@ fn spawn_session_writer(
                     }
                     WriterCommand::Input(bytes) => {
                         echo.input();
+                        ends.life.0.typed.store(true, Ordering::Release);
                         (writer.input(&bytes), None, None)
                     }
                     WriterCommand::Engine { input, command } => {
@@ -781,6 +857,7 @@ fn spawn_session_writer(
                             continue;
                         }
                         echo.input();
+                        ends.life.0.typed.store(true, Ordering::Release);
                         let result = match input {
                             super::input::Typed::Bytes(bytes) => writer.input(&bytes),
                             super::input::Typed::Paste(text) => writer.paste(&text),
@@ -797,14 +874,17 @@ fn spawn_session_writer(
                     }
                     WriterCommand::Submit(submit) => {
                         echo.input();
+                        ends.life.0.typed.store(true, Ordering::Release);
                         (writer.submit(&submit), None, None)
                     }
                     WriterCommand::Paste(text) => {
                         echo.input();
+                        ends.life.0.typed.store(true, Ordering::Release);
                         (writer.paste(&text), None, None)
                     }
                     WriterCommand::Keys(keys) => {
                         echo.input();
+                        ends.life.0.typed.store(true, Ordering::Release);
                         (writer.keys(&keys), None, None)
                     }
                     WriterCommand::Mouse(mouse) => (writer.mouse(&mouse), None, None),
@@ -840,14 +920,18 @@ fn spawn_session_writer(
 /// Reads `events` until the session ends, handing each event to `on_event`,
 /// which answers whether to keep reading. The stream's end, a malformed
 /// message and a read failure are each the session closing, with the reason.
+/// `life` is marked let go when the reader leaves, however it leaves.
 pub(super) fn spawn_reader(
     pane_id: &str,
+    life: WriterLife,
     mut events: Box<dyn SessionEvents>,
     mut on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
+    let let_go = LetGo(life);
     thread::Builder::new()
         .name(format!("hide-node-terminal-{pane_id}"))
         .spawn(move || {
+            let _let_go = let_go;
             loop {
                 let event = events.next_event();
                 let closed = matches!(event, SessionEvent::Ended { .. });
@@ -882,9 +966,7 @@ impl Drop for Session {
             .name(format!("hide-node-terminal-reaper-{pane_id}"))
             .spawn(move || {
                 if let Some(acknowledgement) = acknowledgement
-                    && acknowledgement
-                        .recv_timeout(Duration::from_secs(1))
-                        .is_err()
+                    && acknowledgement.recv_timeout(RELEASE_BOUND).is_err()
                 {
                     crate::diagnostic!(json!({
                         "component": "terminal_session",
@@ -972,7 +1054,7 @@ mod tests {
     ) -> Result<Sender<WriterCommand>, String> {
         spawn_session_writer(
             pane_id,
-            Box::new(FakeWriter(stdin)),
+            Box::new(FakeWriter::into(stdin)),
             WriterLife::new(),
             unwritten,
             Arc::new(EchoClock::new(pane_id)),
@@ -986,7 +1068,7 @@ mod tests {
         let (_, events) = channel::<SessionEvent>();
         Transport {
             events: Box::new(FakeEvents(events)),
-            writer: Box::new(FakeWriter(stdin)),
+            writer: Box::new(FakeWriter::into(stdin)),
             cleanup: Cleanup::None,
             size: None,
             reads_keys: false,

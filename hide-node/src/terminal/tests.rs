@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use super::*;
@@ -8,15 +9,29 @@ pub(super) const WAIT: Duration = Duration::from_secs(5);
 /// What a stand-in session writes, one JSON value per call, in the form the
 /// tests read: its input, its pastes, its resizes and redraws, its wheels
 /// and its release. Named keys are refused, as by a transport that does not
-/// read them.
-pub(super) struct FakeWriter(pub(super) Box<dyn Write + Send>);
+/// read them. A release is answered by the session's end, as a holder
+/// answers it, unless the test holds the answer back.
+pub(super) struct FakeWriter {
+    sink: Box<dyn Write + Send>,
+    answer: Sender<SessionEvent>,
+    holds_release: Arc<AtomicBool>,
+}
 
 impl FakeWriter {
+    /// A stand-in writer into `sink` whose release no one answers.
+    pub(super) fn into(sink: Box<dyn Write + Send>) -> Self {
+        Self {
+            sink,
+            answer: channel().0,
+            holds_release: Default::default(),
+        }
+    }
+
     fn line(&mut self, value: serde_json::Value) -> std::io::Result<()> {
         let mut line = value.to_string();
         line.push('\n');
-        self.0.write_all(line.as_bytes())?;
-        self.0.flush()
+        self.sink.write_all(line.as_bytes())?;
+        self.sink.flush()
     }
 }
 
@@ -63,7 +78,14 @@ impl SessionWriter for FakeWriter {
     }
 
     fn release(&mut self) -> std::io::Result<()> {
-        self.line(json!({"type": "terminal.release"}))
+        self.line(json!({"type": "terminal.release"}))?;
+        if !self.holds_release.load(Ordering::Acquire) {
+            let _ = self.answer.send(SessionEvent::Ended {
+                category: "released",
+                message: "released".to_owned(),
+            });
+        }
+        Ok(())
     }
 
     /// Refused, as by a holder built before submissions; [`holder_like`]
@@ -73,7 +95,7 @@ impl SessionWriter for FakeWriter {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
+        self.sink.flush()
     }
 }
 
@@ -202,6 +224,9 @@ impl Opened {
 pub(super) struct FakeAttacher {
     pub(super) opened: Mutex<Sender<Opened>>,
     pub(super) refuse: Mutex<Option<String>>,
+    /// Its sessions leave a release unanswered, as a holder that has not
+    /// read it yet.
+    pub(super) holds_release: Arc<AtomicBool>,
 }
 
 impl Attacher for FakeAttacher {
@@ -213,6 +238,7 @@ impl Attacher for FakeAttacher {
             OpenFailure::retried(format!("Pane {pane} has no reported terminal size"))
         })?;
         let (output, events) = channel();
+        let answer = output.clone();
         let (written, input) = channel();
         let writes = Writes::default();
         self.opened
@@ -228,11 +254,15 @@ impl Attacher for FakeAttacher {
             .unwrap();
         Ok(Transport {
             events: Box::new(FakeEvents(events)),
-            writer: Box::new(FakeWriter(Box::new(LineSink {
-                lines: written,
-                pending: Vec::new(),
-                writes,
-            }))),
+            writer: Box::new(FakeWriter {
+                sink: Box::new(LineSink {
+                    lines: written,
+                    pending: Vec::new(),
+                    writes,
+                }),
+                answer,
+                holds_release: Arc::clone(&self.holds_release),
+            }),
             cleanup: Cleanup::None,
             size: None,
             reads_keys: false,
@@ -403,6 +433,7 @@ fn harness_taking(
     let attacher = Arc::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     });
     let outputs = Arc::new(Outputs::default());
     struct Shared<C>(Arc<FakeAttacher>, C, session::Submissions);
@@ -1920,6 +1951,7 @@ fn a_frame_on_its_way_to_the_screens_holds_up_no_control() {
             Box::new(FakeAttacher {
                 opened: Mutex::new(opened_tx),
                 refuse: Mutex::new(None),
+                holds_release: Default::default(),
             }),
             Arc::new(HeldOutput {
                 first: Mutex::new(true),
@@ -1996,6 +2028,7 @@ fn reports_reach_the_core_in_the_order_the_service_made_them() {
             Box::new(FakeAttacher {
                 opened: Mutex::new(opened_tx),
                 refuse: Mutex::new(None),
+                holds_release: Default::default(),
             }),
             Arc::new(Outputs::default()),
             Arc::clone(&sink) as Arc<dyn ReportSink>,
@@ -2552,7 +2585,7 @@ fn a_failed_write_keeps_the_panes_writes_unsettled_until_its_holder_changes() {
 /// A pane's input state decides each writer from one reading of how it
 /// ended: one seen running is kept, one that failed after that reading is
 /// counted failed at the next fold whatever else it is, and one that wrote
-/// everything leaves no trace.
+/// everything leaves no trace once the holder has let its connection go.
 #[test]
 fn a_writer_that_fails_after_it_was_seen_running_is_counted_failed() {
     let mut input = super::HolderInput::default();
@@ -2565,12 +2598,20 @@ fn a_writer_that_fails_after_it_was_seen_running_is_counted_failed() {
     assert!(!input.failed);
     settling.end_as(false);
     input.fold();
+    assert_eq!(
+        input.running.len(),
+        2,
+        "the holder may still read what it wrote"
+    );
+    settling.let_go_now();
+    input.fold();
     assert_eq!(input.running.len(), 1);
     assert!(
         !input.failed,
         "a writer that wrote everything leaves no trace"
     );
     failing.end_as(true);
+    failing.let_go_now();
     input.fold();
     assert!(input.running.is_empty());
     assert!(input.failed, "the failure is kept once its writer is gone");
@@ -2979,6 +3020,7 @@ fn holder_harness() -> (Harness, Arc<HolderPanes>) {
     let fake = Arc::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     });
     let panes = Arc::new(HolderPanes {
         fake: Arc::clone(&fake),
@@ -3135,4 +3177,99 @@ fn a_holder_started_during_an_old_open_attaches_once_that_open_ends_without_retr
     let opened = harness.opened();
     assert_eq!(opened.size, VIEW);
     harness.state("w1:p1", "controlling");
+}
+
+/// A Reconnect hands the pane to a new connection only once the holder has
+/// let the earlier one go: a holder applies what a connection sent before
+/// it was taken over and drops the rest, so a key the earlier session wrote
+/// and the holder had not read yet would be lost (with-hide/hide#2710). The
+/// holder's answer to the earlier session's release is its end.
+#[test]
+fn a_reconnect_opens_its_session_once_the_holder_let_the_earlier_one_go() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    while first.next_line()["type"] != "terminal.release" {}
+    assert!(
+        harness
+            .opened
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "the next connection opened while the holder still read the earlier one"
+    );
+    first.close("released", "released");
+    let again = harness.opened();
+    harness.state("w1:p1", "controlling");
+    harness.key("w1:p1", b"pwd\r");
+    assert_eq!(input_bytes(&again, 4), b"pwd\r");
+}
+
+/// A holder that has not let the earlier connection go within the release's
+/// bound does not hold the pane's next session back for longer: it opens,
+/// and whoever typed into the earlier one is told their keys may not have
+/// arrived.
+#[test]
+fn a_reconnect_past_the_release_bound_tells_the_keys_may_not_have_arrived() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    let asked = Instant::now();
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let again = harness.opened();
+    assert!(asked.elapsed() >= session::RELEASE_BOUND);
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_unconfirmed")
+    });
+    harness.state("w1:p1", "controlling");
+    harness.key("w1:p1", b"pwd\r");
+    assert_eq!(input_bytes(&again, 4), b"pwd\r");
+    drop(first);
+}
+
+/// Keys held for a pane that is released before it attaches are refused to
+/// whoever typed them, never dropped with only a log line.
+#[test]
+fn keys_held_for_a_pane_released_before_it_attached_are_refused() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.state("w1:p1", "waiting_size");
+    harness.key("w1:p1", b"make\r");
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "hidden".into(),
+    });
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_discarded")
+    });
+}
+
+/// Keys past what one pane's hold keeps are refused to whoever typed them.
+#[test]
+fn keys_past_a_panes_hold_are_refused() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.state("w1:p1", "waiting_size");
+    harness.paste(
+        "w1:p1",
+        &vec![b'x'; hide_node_link::terminal::INPUT_HOLD_LIMIT_BYTES + 1],
+    );
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_discarded")
+    });
 }

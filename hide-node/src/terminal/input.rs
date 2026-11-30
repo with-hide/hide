@@ -173,23 +173,53 @@ impl Typist {
     }
 }
 
-/// The keys a pane can still be given at `now`, in order; those held longer
-/// than [`HELD_INPUT_MAX_AGE`] are discarded with one diagnostic.
-pub(super) fn fresh_chunks(pane_id: &str, chunks: Vec<HeldChunk>, now: Instant) -> Vec<HeldChunk> {
+/// Held keys a pane will not be given, and why: handed to the node, which
+/// logs them and tells whoever typed them (`Inner::discarded`).
+#[must_use]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Discarded {
+    pub(super) reason: &'static str,
+    pub(super) bytes: usize,
+    /// Some of them were typed on a screen, with no command or permit of
+    /// their own to answer for them.
+    pub(super) typed: bool,
+}
+
+impl Discarded {
+    fn of(reason: &'static str, chunks: &[HeldChunk]) -> Option<Self> {
+        let bytes = chunks.iter().map(|chunk| chunk.input.len()).sum::<usize>();
+        (!chunks.is_empty()).then(|| Self {
+            reason,
+            bytes,
+            typed: chunks.iter().any(|chunk| {
+                chunk.by == Typist::Operator && chunk.command.is_none() && chunk.permit.is_none()
+            }),
+        })
+    }
+
+    /// `self` and `later` as one: the later reason, both counts.
+    pub(super) fn and(self, later: Option<Self>) -> Self {
+        match later {
+            None => self,
+            Some(later) => Self {
+                reason: later.reason,
+                bytes: self.bytes + later.bytes,
+                typed: self.typed || later.typed,
+            },
+        }
+    }
+}
+
+/// The keys a pane can still be given at `now`, in order, and those held
+/// longer than [`HELD_INPUT_MAX_AGE`], discarded.
+pub(super) fn fresh_chunks(
+    chunks: Vec<HeldChunk>,
+    now: Instant,
+) -> (Vec<HeldChunk>, Option<Discarded>) {
     let (fresh, stale): (Vec<_>, Vec<_>) = chunks
         .into_iter()
         .partition(|chunk| now.saturating_duration_since(chunk.typed_at) <= HELD_INPUT_MAX_AGE);
-    let bytes = stale.iter().map(|chunk| chunk.input.len()).sum::<usize>();
-    if bytes > 0 {
-        crate::diagnostic!(json!({
-            "component": "terminal_input",
-            "kind": "terminal.input_discarded",
-            "pane_id": pane_id,
-            "reason": "stale",
-            "bytes": bytes,
-        }));
-    }
-    fresh
+    (fresh, Discarded::of("stale", &stale))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -578,9 +608,10 @@ pub(super) enum PaneHold {
 }
 
 impl PaneHold {
-    /// Keeps `chunk` for `pane_id`, first discarding held keys already too
-    /// old to be written, so they never push fresh ones over the cap.
-    pub(super) fn hold(&mut self, pane_id: &str, chunk: HeldChunk) -> bool {
+    /// Keeps `chunk`, first discarding held keys already too old to be
+    /// written, so they never push fresh ones over the cap; answers what it
+    /// discarded, `chunk` among them when it did not keep it.
+    pub(super) fn hold(&mut self, chunk: HeldChunk) -> Option<Discarded> {
         if matches!(self, Self::Empty) {
             *self = Self::Holding {
                 chunks: Vec::new(),
@@ -594,25 +625,26 @@ impl PaneHold {
             permit_deadline,
         } = self
         else {
-            return false;
+            return Discarded::of("limit", std::slice::from_ref(&chunk));
         };
+        let mut stale = None;
         if chunks.first().is_some_and(|first| {
             chunk.typed_at.saturating_duration_since(first.typed_at) > HELD_INPUT_MAX_AGE
         }) {
-            *chunks = fresh_chunks(pane_id, std::mem::take(chunks), chunk.typed_at);
+            let fresh;
+            (fresh, stale) = fresh_chunks(std::mem::take(chunks), chunk.typed_at);
+            *chunks = fresh;
             *bytes = chunks.iter().map(|chunk| chunk.input.len()).sum();
         }
         if *bytes + chunk.input.len() > INPUT_HOLD_LIMIT_BYTES {
-            let dropped = *bytes + chunk.input.len();
+            let mut dropped = std::mem::take(chunks);
+            dropped.push(chunk);
             *self = Self::Overflowed;
-            crate::diagnostic!(json!({
-                "component": "terminal_input",
-                "kind": "terminal.input_discarded",
-                "pane_id": pane_id,
-                "reason": "limit",
-                "bytes": dropped,
-            }));
-            return false;
+            let limit = Discarded::of("limit", &dropped);
+            return Some(match stale {
+                Some(stale) => stale.and(limit),
+                None => limit.expect("the chunk itself"),
+            });
         }
         *bytes += chunk.input.len();
         if let Some(permit) = &chunk.permit {
@@ -620,7 +652,7 @@ impl PaneHold {
                 Some(permit_deadline.map_or(permit.deadline(), |at| at.min(permit.deadline())));
         }
         chunks.push(chunk);
-        true
+        stale
     }
 
     pub(super) fn discard_finished_commands(&mut self) {
@@ -635,12 +667,14 @@ impl PaneHold {
         }
     }
 
-    /// What the pane's control session, open at `now`, writes first.
-    pub(super) fn take_chunks(&mut self, pane_id: &str, now: Instant) -> Vec<HeldChunk> {
+    /// What the pane's control session, open at `now`, writes first, and
+    /// what was held too long to be written.
+    pub(super) fn take_chunks(&mut self, now: Instant) -> (Vec<HeldChunk>, Option<Discarded>) {
         match std::mem::take(self) {
             Self::Holding { chunks, .. } => {
                 let mut writes: Vec<HeldChunk> = Vec::new();
-                for chunk in fresh_chunks(pane_id, chunks, now) {
+                let (fresh, stale) = fresh_chunks(chunks, now);
+                for chunk in fresh {
                     match (writes.last_mut(), chunk) {
                         (
                             Some(HeldChunk {
@@ -659,25 +693,26 @@ impl PaneHold {
                         (_, chunk) => writes.push(chunk),
                     }
                 }
-                writes
+                (writes, stale)
             }
-            Self::Empty | Self::Overflowed => Vec::new(),
+            Self::Empty | Self::Overflowed => (Vec::new(), None),
         }
     }
 
     /// Every chunk it holds that is still fresh at `now`, each as it was
     /// typed, in order: a letter's hold hands them back one by one, so each
-    /// is judged as the key it was.
-    pub(super) fn take_in_order(self, pane_id: &str, now: Instant) -> Vec<HeldChunk> {
+    /// is judged as the key it was; and what was held too long.
+    pub(super) fn take_in_order(self, now: Instant) -> (Vec<HeldChunk>, Option<Discarded>) {
         match self {
-            Self::Holding { chunks, .. } => fresh_chunks(pane_id, chunks, now),
-            Self::Empty | Self::Overflowed => Vec::new(),
+            Self::Holding { chunks, .. } => fresh_chunks(chunks, now),
+            Self::Empty | Self::Overflowed => (Vec::new(), None),
         }
     }
 
     #[cfg(test)]
-    fn take(&mut self, pane_id: &str, now: Instant) -> Vec<u8> {
-        self.take_chunks(pane_id, now)
+    fn take(&mut self, now: Instant) -> Vec<u8> {
+        self.take_chunks(now)
+            .0
             .into_iter()
             .flat_map(|chunk| chunk.input.into_bytes())
             .collect()
@@ -715,16 +750,12 @@ impl PaneHold {
         }
     }
 
-    /// The pane will not get a control session for this input.
-    pub(super) fn discard(&mut self, pane_id: &str, reason: &str) {
-        if let Self::Holding { bytes, .. } = std::mem::take(self) {
-            crate::diagnostic!(json!({
-                "component": "terminal_input",
-                "kind": "terminal.input_discarded",
-                "pane_id": pane_id,
-                "reason": reason,
-                "bytes": bytes,
-            }));
+    /// The pane will not get a control session for this input: what it
+    /// held.
+    pub(super) fn discard(&mut self, reason: &'static str) -> Option<Discarded> {
+        match std::mem::take(self) {
+            Self::Holding { chunks, .. } => Discarded::of(reason, &chunks),
+            Self::Empty | Self::Overflowed => None,
         }
     }
 }
@@ -1216,7 +1247,8 @@ mod tests {
         let ready = start + Duration::from_secs(10);
         assert!(requests.expire_forks(ready).is_empty());
         let held = requests.resolve("fork-1", "w1:p2", ready);
-        let delivered: Vec<u8> = fresh_chunks("w1:p2", held, ready)
+        let delivered: Vec<u8> = fresh_chunks(held, ready)
+            .0
             .into_iter()
             .flat_map(|chunk| chunk.input.into_bytes())
             .collect();
@@ -1329,28 +1361,53 @@ mod tests {
     fn an_attaching_pane_keeps_keys_in_order_up_to_the_cap() {
         let now = Instant::now();
         let mut hold = PaneHold::default();
-        assert!(hold.hold("p", chunk(b"one", now)));
-        assert!(hold.hold("p", chunk(b"two", now)));
-        assert_eq!(hold.take("p", now), b"onetwo".to_vec());
+        assert_eq!(hold.hold(chunk(b"one", now)), None);
+        assert_eq!(hold.hold(chunk(b"two", now)), None);
+        assert_eq!(hold.take(now), b"onetwo".to_vec());
         let big = vec![b'x'; INPUT_HOLD_LIMIT_BYTES];
-        assert!(hold.hold("p", chunk(&big, now)));
-        assert!(!hold.hold("p", chunk(b"y", now)));
-        assert!(
-            !hold.hold("p", chunk(b"z", now)),
+        assert_eq!(hold.hold(chunk(&big, now)), None);
+        assert_eq!(
+            hold.hold(chunk(b"y", now)),
+            Some(Discarded {
+                reason: "limit",
+                bytes: INPUT_HOLD_LIMIT_BYTES + 1,
+                typed: true,
+            }),
+            "what it held goes with the key past the cap"
+        );
+        assert_eq!(
+            hold.hold(chunk(b"z", now)),
+            Some(Discarded {
+                reason: "limit",
+                bytes: 1,
+                typed: true,
+            }),
             "the tail of a lost paste is dropped too"
         );
-        assert!(hold.take("p", now).is_empty());
+        assert!(hold.take(now).is_empty());
     }
 
     #[test]
     fn an_attaching_pane_gets_keys_held_up_to_the_age_limit_and_not_older_ones() {
         let now = Instant::now();
         let mut hold = PaneHold::default();
-        hold.hold("p", chunk(b"old", now));
-        hold.hold("p", chunk(b"new", now + Duration::from_secs(2)));
+        assert_eq!(hold.hold(chunk(b"old", now)), None);
+        assert_eq!(hold.hold(chunk(b"new", now + Duration::from_secs(2))), None);
+        let (fresh, stale) = hold.take_chunks(now + Duration::from_millis(3_500));
         assert_eq!(
-            hold.take("p", now + Duration::from_millis(3_500)),
+            fresh
+                .into_iter()
+                .flat_map(|chunk| chunk.input.into_bytes())
+                .collect::<Vec<_>>(),
             b"new".to_vec()
+        );
+        assert_eq!(
+            stale,
+            Some(Discarded {
+                reason: "stale",
+                bytes: 3,
+                typed: true,
+            })
         );
     }
 
