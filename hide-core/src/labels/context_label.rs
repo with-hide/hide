@@ -365,9 +365,10 @@ struct EndAnswer {
     closed_result: String,
     requests: Vec<RequestAnswer>,
     /// For a question, the one action the operator is asked to take, and for
-    /// a block its cause, written before the verdict. Either without one is
-    /// self-contradictory: a question is read as done and a block as an
-    /// unfinished turn.
+    /// a block its cause, written before the verdict. A block without one is
+    /// read as an unfinished turn; a question without one stands only on a
+    /// new ask quoted from the answer or a repeated one
+    /// ([`JudgedWork::stopped_end`]).
     line: String,
     end: StoppedEnd,
     work: JudgedWork,
@@ -404,6 +405,17 @@ struct MissedAnswer {
     ask_type: Option<AskType>,
     #[serde(deserialize_with = "Option::<Addressee>::deserialize")]
     addressed_to: Option<Addressee>,
+}
+
+impl MissedAnswer {
+    /// Whether this line is a question asked in the turn's answer: an ask
+    /// whose quoted sentence is in `answer`, which the caller has already
+    /// put in [`quote_form`]. The one check every reading of the turn's
+    /// questions makes.
+    fn asked_in(&self, answer: &str) -> bool {
+        let quote = quote_form(&self.quote);
+        self.kind == MissedKind::Ask && !quote.is_empty() && answer.contains(&quote)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -454,10 +466,7 @@ impl JudgedWork {
         let answer = quote_form(answer);
         let mut again: Vec<String> = Vec::new();
         for line in &self.missed {
-            let quote = quote_form(&line.quote);
-            if line.kind == MissedKind::Ask
-                && !quote.is_empty()
-                && answer.contains(&quote)
+            if line.asked_in(&answer)
                 && let Some(id) = &line.same_as
                 && !again.contains(id)
             {
@@ -479,8 +488,10 @@ impl JudgedWork {
     ///    again (`only_asks_again`, which [`Self::asked_only_again`] keeps
     ///    quiet), and the turn ends with work left when it did not, since a
     ///    repeated question is never a new demand nor a finished turn.
-    /// 3. With no ask, the line decides: a stated action keeps the question,
-    ///    and none makes it a greeting or a courtesy offer, a done turn.
+    /// 3. With no new ask found in the answer and no repeated one (no ask at
+    ///    all, or one whose sentence is not in the answer), the line decides:
+    ///    a stated action keeps the question, and none makes it a greeting or
+    ///    a courtesy offer, a done turn.
     ///
     /// A block with no line names no cause, so its turn ends with work left.
     /// Any other end stands.
@@ -489,18 +500,17 @@ impl JudgedWork {
         match end {
             LabelEnd::Question => {
                 let answer = quote_form(answer);
-                let asks = || {
-                    self.missed
-                        .iter()
-                        .filter(|line| line.kind == MissedKind::Ask)
-                };
-                let asked_new = asks().any(|line| {
-                    let quote = quote_form(&line.quote);
-                    line.same_as.is_none() && !quote.is_empty() && answer.contains(&quote)
-                });
+                let asked_new = self
+                    .missed
+                    .iter()
+                    .any(|line| line.same_as.is_none() && line.asked_in(&answer));
+                let repeated = self
+                    .missed
+                    .iter()
+                    .any(|line| line.kind == MissedKind::Ask && line.same_as.is_some());
                 if asked_new {
                     LabelEnd::Question
-                } else if asks().any(|line| line.same_as.is_some()) {
+                } else if repeated {
                     if self.only_asks_again {
                         LabelEnd::Question
                     } else {
@@ -538,8 +548,7 @@ impl JudgedWork {
                 // the question line can show where it was asked; one asked again
                 // brings its new sentence. One longer than [`QUOTE_CHARS`] still
                 // proves the question but is not kept: its line shows the summary.
-                let form = quote_form(&line.quote);
-                let found = ask && !form.is_empty() && answer.contains(&form);
+                let found = line.asked_in(&answer);
                 let quote = line.quote.trim();
                 let quote =
                     (found && quote.chars().count() <= QUOTE_CHARS).then(|| quote.to_owned());
