@@ -26,11 +26,12 @@ pub enum TurnEnded {
     /// The operator interrupted it (Claude Code's `[Request interrupted`
     /// record, Codex's aborted turn).
     Interrupted,
-    /// The person's message has no agent record after it, in a format that
-    /// records the agent's every reply (Claude Code): read under an agent at
-    /// rest, the turn never ran. Claude Code 2.1.314 puts a prompt
-    /// interrupted before its first output back in the composer and records
-    /// nothing of the interruption.
+    /// The turn has no agent record after its start, in a format that
+    /// records the agent's every reply (Claude Code, Codex): it never ran.
+    /// Claude Code 2.1.332 records nothing of a prompt interrupted before its
+    /// first output, so its turn reads so only under an agent at rest;
+    /// Codex 0.172.0 records the turn aborted with nothing of the agent's
+    /// before it.
     Unanswered,
 }
 
@@ -110,6 +111,8 @@ pub enum WakeMark {
         id: String,
         /// When the source says the task expires on its own.
         expires_at_unix_ms: Option<u64>,
+        /// The task is a subagent the agent launched to run on its own.
+        subagent: bool,
     },
     Ended {
         id: String,
@@ -174,6 +177,8 @@ struct WakeDevice {
     id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expires_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    subagent: bool,
 }
 
 /// A call whose result has not been read: one to a tool that can start
@@ -512,13 +517,22 @@ impl TurnTracker {
     /// that does not); empty when none is proven. Counting the ones left at a
     /// time is the caller's, because the answer changes with the clock alone.
     pub fn wake_expiries(&self) -> Vec<Option<u64>> {
-        if !self.booted || self.wake_loss.is_some() {
-            return Vec::new();
-        }
-        self.wake
-            .iter()
+        self.proven()
             .map(|device| device.expires_at_unix_ms)
             .collect()
+    }
+
+    /// How many of the devices proven alive are subagents, which never
+    /// expire on their own: the same read's answer, so a count of the others
+    /// never mixes it with another source's.
+    pub fn wake_subagents(&self) -> u32 {
+        let subagents = self.proven().filter(|device| device.subagent).count();
+        u32::try_from(subagents).unwrap_or(u32::MAX)
+    }
+
+    fn proven(&self) -> impl Iterator<Item = &WakeDevice> {
+        let proven = self.booted && self.wake_loss.is_none();
+        self.wake.iter().filter(move |_| proven)
     }
 
     /// How the last turn the records read ended, while no one has written
@@ -531,9 +545,28 @@ impl TurnTracker {
         let turn = self.last.as_ref().filter(|turn| !turn.answered)?;
         match turn.end {
             Some(End::Completed) => Some(TurnEnded::Completed),
+            // Codex records a turn stopped before the agent did anything as
+            // aborted with nothing of the agent's in it. Claude Code records
+            // nothing of such a turn; its interruption right after a prompt
+            // is one of a turn that thought and wrote nothing yet.
+            Some(End::Aborted) if turn.unreplied && !turn.records_each => {
+                Some(TurnEnded::Unanswered)
+            }
             Some(End::Aborted) => Some(TurnEnded::Interrupted),
             None => turn.unreplied.then_some(TurnEnded::Unanswered),
         }
+    }
+
+    /// Whether the last turn's end is still to be recorded, in a format that
+    /// records every turn's end (Claude Code writes `turn_duration` for a
+    /// finished turn and `[Request interrupted` for a stopped one): read
+    /// under an agent at rest, the record of its end has not been written
+    /// yet. `false` where the records cannot say.
+    pub fn end_unrecorded(&self) -> bool {
+        !self.unreadable
+            && self.last.as_ref().is_some_and(|turn| {
+                turn.records_each && !turn.answered && turn.end.is_none() && !turn.unreplied
+            })
     }
 
     /// Whether the records read hold something a dialog could ask the
@@ -647,6 +680,7 @@ impl TurnTracker {
                 WakeMark::Started {
                     id,
                     expires_at_unix_ms,
+                    subagent,
                 } => {
                     if !self.booted || self.wake_loss.is_some() {
                         continue;
@@ -660,6 +694,7 @@ impl TurnTracker {
                         self.wake.push(WakeDevice {
                             id: id.clone(),
                             expires_at_unix_ms: *expires_at_unix_ms,
+                            subagent: *subagent,
                         });
                     }
                 }
@@ -738,14 +773,21 @@ impl TurnTracker {
                     plan_content: None,
                     end: None,
                     answered: false,
-                    unreplied: false,
+                    // A format with a start record (Codex) marks each of
+                    // the agent's records after it (`TurnMark::Reply`).
+                    unreplied: true,
                     records_each: false,
                 });
                 self.end_turn_calls();
             }
-            TurnMark::Plan { turn } => self.current(turn).plan = true,
+            TurnMark::Plan { turn } => {
+                let current = self.current(turn);
+                current.plan = true;
+                current.unreplied = false;
+            }
             TurnMark::PlanContent { turn, content } => {
                 let current = self.current(turn);
+                current.unreplied = false;
                 current.plan = true;
                 current.plan_content = Some(content.clone());
             }
@@ -1076,10 +1118,10 @@ mod tests {
         let (next_end, _) = named("t2");
         let cases = [
             (
-                vec![started("t1")],
+                vec![started("t1"), TurnMark::Reply],
                 named_end,
                 named_abort,
-                vec![started("t2")],
+                vec![started("t2"), TurnMark::Reply],
                 next_end,
             ),
             (
@@ -1264,6 +1306,7 @@ mod tests {
         WakeMark::Started {
             id: id.into(),
             expires_at_unix_ms: None,
+            subagent: false,
         }
     }
 
@@ -1272,6 +1315,34 @@ mod tests {
             call: call.into(),
             outcome,
         }
+    }
+
+    #[test]
+    fn the_read_that_proves_the_tasks_alive_says_which_are_subagents() {
+        let subagent = WakeMark::Started {
+            id: "a1".into(),
+            expires_at_unix_ms: None,
+            subagent: true,
+        };
+        let tracker = wake(&[WakeMark::Boot, started("bg1"), subagent.clone()]);
+        assert_eq!(
+            (tracker.wake_expiries().len(), tracker.wake_subagents()),
+            (2, 1)
+        );
+        let ended = wake(&[
+            WakeMark::Boot,
+            started("bg1"),
+            subagent,
+            WakeMark::Ended { id: "a1".into() },
+        ]);
+        assert_eq!(
+            (ended.wake_expiries().len(), ended.wake_subagents()),
+            (1, 0)
+        );
+        // A tracker that saved its devices before subagents were told apart
+        // reads each of them as a task of its own.
+        let saved: WakeDevice = serde_json::from_str(r#"{"id":"bg1"}"#).unwrap();
+        assert!(!saved.subagent);
     }
 
     #[test]

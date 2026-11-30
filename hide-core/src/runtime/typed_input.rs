@@ -701,6 +701,11 @@ impl Runtime {
             return;
         }
         self.plans.session_rereads.push(pane);
+        // The reader takes the list on its next wake: a stop's read is owed
+        // now, not at the next state the engine reads.
+        if let Some(services) = self.label_services.as_ref() {
+            services.wake_local();
+        }
     }
 
     /// Whether the agent in `pane_id` has a source for its own record of

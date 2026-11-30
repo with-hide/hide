@@ -132,6 +132,12 @@ pub(crate) trait TranscriptSource: Send + Sync {
     fn resolve(&self, _pane: &str, _agent: Agent) -> Result<Option<(String, String)>, ReadFailure> {
         Ok(None)
     }
+    /// The node that holds the session files, which watches them for a stop
+    /// waiting on its record (`super::session_watch`); a source with none
+    /// has those stops read again on the clock.
+    fn node(&self) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
+        Err("session_watch_unavailable".to_owned())
+    }
 }
 
 /// A pull request address a read found in a session's tool output that the
@@ -206,6 +212,11 @@ pub(crate) struct WorkerConfig {
     pub(crate) language: hide_ai::OutputLanguage,
     /// How long a turn works before its start is asked; see [`START_DELAY`].
     pub(crate) start_delay: Duration,
+    /// Whether a stop waiting for its record is read again when its session
+    /// file's node says the file was written (`super::session_watch`), on
+    /// this machine and on a device alike; off only where a test reads again
+    /// on its own ticks.
+    pub(crate) watch_sessions: bool,
 }
 
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -315,6 +326,9 @@ enum WorkerResult {
         write: Box<MetadataWrite>,
         result: Result<SessionMetadata, String>,
     },
+    /// What the node's watch of the session files saw
+    /// (`super::session_watch`).
+    Watch(super::session_watch::Told),
 }
 
 /// What an analysis was asked under, carried back with its answer.
@@ -468,8 +482,12 @@ struct AnswerWait {
     /// The reads made for it so far, counted against `FOLLOW_UP_READ` and
     /// then `READ_RETRY_BACKOFF`.
     spent: u8,
-    /// When its next read is due; `None` once the schedule is spent.
+    /// When its next read is due; `None` once the schedule is spent, or
+    /// while the session file is watched (`watched`).
     due: Option<Instant>,
+    /// The session file whose next write reads it again, for this machine's
+    /// panes (`super::session_watch`).
+    watched: Option<String>,
 }
 
 impl PaneState {
@@ -534,6 +552,21 @@ pub(crate) struct LabelWorker {
     language: hide_ai::OutputLanguage,
     /// How long a turn works before its start is asked.
     start_delay: Duration,
+    /// The source the reads go through, whose node watches the session
+    /// files the stops wait on.
+    source: Arc<dyn TranscriptSource>,
+    /// Whether stops wait on their session file's next write; see
+    /// [`WorkerConfig::watch_sessions`].
+    watch_sessions: bool,
+    /// The node's watch of those files (`super::session_watch`).
+    session_watches: super::session_watch::SessionWatches,
+    /// The node does not know the watch (a node older than protocol 107):
+    /// the stops are read again on the backoff, and it was logged once.
+    watch_failed: bool,
+    /// The session files the node could not watch (a folder past the
+    /// system's watch capacity): their stops are read on the clock, and the
+    /// set keeps only the files a stop still waits on.
+    unwatchable: std::collections::BTreeSet<String>,
 }
 
 impl LabelWorker {
@@ -550,7 +583,7 @@ impl LabelWorker {
             record.forget_engine_state();
         }
         let reader = Reader::spawn(
-            source,
+            Arc::clone(&source),
             sender.clone(),
             Arc::clone(&wake),
             Arc::clone(&config.ledger),
@@ -588,6 +621,11 @@ impl LabelWorker {
             summaries_on_since: 0,
             language: config.language,
             start_delay: config.start_delay,
+            source,
+            watch_sessions: config.watch_sessions,
+            session_watches: Default::default(),
+            watch_failed: false,
+            unwatchable: Default::default(),
         })
     }
 
@@ -1100,6 +1138,21 @@ impl LabelWorker {
                     (now, now_unix_ms),
                 ),
                 WorkerResult::Analysis(outcome) => self.handle_analysis(*outcome, now),
+                WorkerResult::Watch(super::session_watch::Told::Written(path)) => {
+                    self.read_written(path.as_deref());
+                    false
+                }
+                WorkerResult::Watch(super::session_watch::Told::Unwatched(files)) => {
+                    self.unwatched(files);
+                    false
+                }
+                WorkerResult::Watch(super::session_watch::Told::Ended {
+                    reason,
+                    unsupported,
+                }) => {
+                    self.watch_lost(&reason, unsupported);
+                    false
+                }
                 WorkerResult::Metadata { write, result } => {
                     self.metadata_in_flight = false;
                     match result {
@@ -1448,6 +1501,7 @@ impl LabelWorker {
         if !self.generator.held() {
             return;
         }
+        self.follow_watch();
         self.schedule_read();
         self.schedule_metadata(now);
         self.schedule_analysis(now);
@@ -1902,6 +1956,7 @@ impl LabelWorker {
             .and_then(hide_session::turns::TurnTracker::wake_loss);
         record.turns = transcript.turns.clone();
         record.turns_seq = asked_seq.filter(|_| !transcript.has_more);
+        record.turns_at_rest = record.at_rest_under(asked_seq);
         changed |= record.unrecorded.take().is_some();
         changed |= (
             record.turn_read(),
@@ -2262,7 +2317,13 @@ impl LabelWorker {
             0 => Some(FOLLOW_UP_READ),
             spent => READ_RETRY_BACKOFF.get(spent - 1).copied(),
         };
-        if wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1 {
+        // The session file's node says when the record is written: it is
+        // read again then, and no clock is needed while the watch holds.
+        let watched = record.native_source_path.clone().filter(|path| {
+            self.watch_sessions && !self.watch_failed && !self.unwatchable.contains(path)
+        });
+        if watched.is_none() && wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1
+        {
             crate::diagnostic!(json!({
                 "component": "labels",
                 "kind": "turn_end.unwritten",
@@ -2278,8 +2339,123 @@ impl LabelWorker {
             owner: owner.clone(),
             stop: seq,
             spent: spent.saturating_add(1),
-            due: wait.map(|wait| now + wait),
+            due: wait.filter(|_| watched.is_none()).map(|wait| now + wait),
+            watched,
         });
+    }
+
+    /// A watched session file was written, or any may have been (`None`):
+    /// each stop waiting on it is read again now.
+    fn read_written(&mut self, path: Option<&str>) {
+        for pane in self.panes.values_mut() {
+            let Some(watched) = pane
+                .answer_unwritten
+                .as_ref()
+                .and_then(|wait| wait.watched.as_deref())
+            else {
+                continue;
+            };
+            if path.is_none_or(|path| path == watched) {
+                pane.needs_read = true;
+            }
+        }
+    }
+
+    /// Has the node watch the session files the waiting stops wait on, and
+    /// no others; past the node's limit the rest are read again on the
+    /// clock. A watch that cannot start goes the way of one that ended.
+    fn follow_watch(&mut self) {
+        if !self.watch_sessions || self.watch_failed {
+            return;
+        }
+        let waiting: std::collections::BTreeSet<&str> = self
+            .panes
+            .iter()
+            .filter(|(_, pane)| pane.answer_unwritten.is_some())
+            .filter_map(|(pane_id, _)| self.records.get(pane_id)?.native_source_path.as_deref())
+            .collect();
+        self.unwatchable
+            .retain(|path| waiting.contains(path.as_str()));
+        let mut wanted: std::collections::BTreeSet<String> = self
+            .panes
+            .values()
+            .filter_map(|pane| pane.answer_unwritten.as_ref()?.watched.clone())
+            .collect();
+        let over: Vec<String> = wanted
+            .iter()
+            .skip(hide_node_link::sessions::SESSION_WATCH_LIMIT)
+            .cloned()
+            .collect();
+        if !over.is_empty() {
+            for path in &over {
+                wanted.remove(path);
+            }
+            self.read_on_clock(|watched| over.iter().any(|path| path == watched));
+        }
+        let sender = self.sender.clone();
+        let wake = Arc::clone(&self.wake);
+        let source = Arc::clone(&self.source);
+        let followed = self.session_watches.follow(
+            &wanted,
+            || source.node(),
+            move |told| {
+                if sender.send(WorkerResult::Watch(told)).is_ok() {
+                    wake();
+                }
+            },
+        );
+        if let Err(reason) = followed {
+            self.watch_lost(&reason, false);
+        }
+    }
+
+    /// The node's watch ended or could not start: the stops it watched for
+    /// are read again on the clock, and a later stop starts another watch,
+    /// unless the node does not know the call, which no later watch changes.
+    fn watch_lost(&mut self, reason: &str, unsupported: bool) {
+        crate::diagnostic!(json!({
+            "component": "labels",
+            "kind": "session_watch.failed",
+            "target": self.target,
+            "error": reason,
+            "unsupported": unsupported,
+        }));
+        self.watch_failed |= unsupported;
+        self.session_watches.stop();
+        self.read_on_clock(|_| true);
+    }
+
+    /// The node could not watch these session files: the cause is logged,
+    /// and the stops waiting on them are read on the clock until each ends.
+    fn unwatched(&mut self, files: Vec<(String, String)>) {
+        let reasons: std::collections::BTreeSet<&str> =
+            files.iter().map(|(_, reason)| reason.as_str()).collect();
+        crate::diagnostic!(json!({
+            "component": "labels",
+            "kind": "session_watch.unwatched",
+            "target": self.target,
+            "files": files.len(),
+            "reasons": reasons,
+        }));
+        self.unwatchable
+            .extend(files.into_iter().map(|(path, _)| path));
+        let unwatchable = std::mem::take(&mut self.unwatchable);
+        self.read_on_clock(|watched| unwatchable.contains(watched));
+        self.unwatchable = unwatchable;
+    }
+
+    /// The stops waiting on a file `which` names are read again after
+    /// [`FOLLOW_UP_READ`] rather than on the file's write.
+    fn read_on_clock(&mut self, which: impl Fn(&str) -> bool) {
+        let now = Instant::now();
+        for pane in self.panes.values_mut() {
+            if let Some(wait) = pane.answer_unwritten.as_mut()
+                && wait.watched.as_deref().is_some_and(&which)
+            {
+                wait.watched = None;
+                wait.due = Some(now + FOLLOW_UP_READ);
+            }
+        }
     }
 
     /// A read that found no session file for `reference`, which no read has
@@ -2303,7 +2479,11 @@ impl LabelWorker {
         let Some(record) = self.records.get_mut(pane_id) else {
             return changed;
         };
-        let found = asked_seq.map(|seq| (reference.to_owned(), seq));
+        // Read while the agent works, a missing file is a first record still
+        // to come, not a turn that never ran.
+        let found = asked_seq
+            .filter(|_| record.at_rest_under(asked_seq))
+            .map(|seq| (reference.to_owned(), seq));
         let moved = record.unrecorded != found;
         record.unrecorded = found;
         changed || moved
@@ -3461,7 +3641,10 @@ fn stop_unwritten(
     turns: Option<&hide_session::turns::TurnTracker>,
 ) -> bool {
     match status {
-        "idle" | "done" => newest_user_is_last(events),
+        "idle" | "done" => {
+            newest_user_is_last(events)
+                || turns.is_some_and(hide_session::turns::TurnTracker::end_unrecorded)
+        }
         "blocked" => turns.is_some_and(|turns| !turns.holds_open_call()),
         _ => false,
     }

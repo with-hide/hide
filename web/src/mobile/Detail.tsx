@@ -57,6 +57,7 @@ import {
   type DetailTab,
   type LookKind,
   type PhoneAgent,
+  agentSince,
 } from "./protocol";
 import { agentOf, openMission, usePhone } from "./store";
 import { agentLinks, progress } from "./missionModel";
@@ -276,7 +277,7 @@ function AgentStrip({ agent }: { agent: PhoneAgent }) {
   // An agent asking the operator reads as their turn, not as the core's idle.
   const word = parts?.lead ?? (agent.mark === "turn" ? t("agents.mark.turn") : statusText(t, agent.status_code));
   // The children chip leads the strip, as it leads the desktop pane header's turn row.
-  return <StatusStrip lead={<DetailChildrenChip agent={agent} />} word={word} tone={STRIP_TONE[agent.mark] ?? "text-muted-foreground"} line={line} since={agent.changed_at_unix_ms} />;
+  return <StatusStrip lead={<DetailChildrenChip agent={agent} />} word={word} tone={STRIP_TONE[agent.mark] ?? "text-muted-foreground"} line={line} since={agentSince(agent)} />;
 }
 
 /** The strip's word takes the colour of the row's mark. */

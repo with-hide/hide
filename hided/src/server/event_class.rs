@@ -365,6 +365,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("pane_find_open", Screen),
     ("pane_input_sent", Daemon),
     ("pane_input_submitted", Daemon),
+    ("pane_input_unsent", Daemon),
     ("pane_move", Screen),
     ("pane_move_check", Screen),
     ("pane_move_preview", Screen),

@@ -983,6 +983,11 @@ impl Runtime {
         if choice.is_none() {
             self.note_delivery_key_at(&payload.pane_id, unix_milliseconds());
         }
+        // Before the write too, so the turn the words begin is never read
+        // before the core knows it is the operator's (`Turns::typing`).
+        if choice.is_none() {
+            self.turns.typing(&payload.pane_id);
+        }
         let command = choice.is_some();
         let request_id = payload.request_id.clone();
         self.set_session_thread(|thread| {
@@ -1422,6 +1427,9 @@ impl Runtime {
                 "kind": "session_thread.input_refused", "pane_id": pane_id,
                 "request_id": request_id, "reason": reason,
             }));
+            if choice.is_none() && reason != crate::operator_input::Unwritten::Uncertain.reason() {
+                self.turns.untyped(&pane_id);
+            }
         }
         self.settle_thread_input(request_id, sent)
     }

@@ -1240,6 +1240,7 @@ mod tests {
             .unwrap();
             snapshot.agents[0].facts = Some(crate::request_view::RowFacts {
                 turn_ended: ended,
+                record_seq: Some(agent.live.seq),
                 ..Default::default()
             });
             snapshot

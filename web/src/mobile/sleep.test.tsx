@@ -170,10 +170,15 @@ it("draws the state strip from the row and a thinking line while the agent works
     expect(strip.getAttribute("data-phone-status-strip")).toBe("Working");
     // The list's line leads with its word (`Working · Reading holder.log`); the strip says that word once, as its own.
     expect(strip.querySelector("[data-phone-status-line]")!.textContent).toBe("Reading holder.log");
-    expect(strip.textContent).toContain("1m");
+    // The strip counts from the turn's one start while it works (`agentSince`), not the row's older change.
+    expect(strip.textContent).toContain("30s");
     // The working line, the desktop's, names what the turn does after the agent's last word and counts from the turn's
     // start the row carries, as the desktop's does, not from that word or the row's older change.
     expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·30s");
+    // Stopped while a shell it started runs: the turn waits on it and keeps its start, so the strip goes on at 30s
+    // rather than over at 0s from the engine's newer change.
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working, status_code: "done", changed_at_unix_ms: now, turn: { phase: "waiting", waits_on: "background", started_at_unix_ms: now - 30_000, left: { background: 1, children: 0, subagents: 0 } } }] }], devices: [], interface_language: "en", color_theme: null });
+    expect(container.querySelector("[data-phone-status-strip]")!.textContent).toContain("30s");
     await serve({ type: "agents", groups: [{ group: "done", count: 1, rows: [{ kind: "agent", ...working, group: "done", mark: "done", status_code: "done", changed_at_unix_ms: now, turn: { phase: "resting", ended: "done", left: { background: 0, children: 0, subagents: 0 } } }] }], devices: [], interface_language: "en", color_theme: null });
     expect(container.querySelector("[data-working-line]")).toBeNull();
     expect(container.querySelector("[data-phone-status-strip]")!.getAttribute("data-phone-status-strip")).toBe("Done");

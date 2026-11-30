@@ -42,7 +42,9 @@ pub struct AgentTurnSnapshot {
     pub waits_on: Option<TurnWait>,
     /// When this turn began, in epoch ms: the pass where the phase left
     /// `Resting` for `Working`; for a turn the core did not see begin, the
-    /// session's own request. `None` while resting.
+    /// session's own request; kept while the turn waits on work it
+    /// started, so a stop that leaves it waiting counts on. `None` while
+    /// resting.
     pub started_at_unix_ms: Option<u64>,
     /// How the last turn ended, while `Resting`.
     pub ended: Option<TurnEnd>,
@@ -70,8 +72,9 @@ pub enum TurnEnd {
     /// A key in the terminal or Hide's ■ stopped it, as the hook's idle turn
     /// or the session's interrupted end says.
     Interrupted,
-    /// The agent was given the turn and recorded nothing of it: a prompt
-    /// cancelled before its first output leaves no session record.
+    /// The agent was given the turn and did nothing of it: Claude Code
+    /// records nothing after the prompt, Codex records the turn aborted
+    /// with nothing of the agent's in it.
     NeverRan,
 }
 
@@ -82,7 +85,7 @@ pub struct WorkLeft { pub background: u32, pub children: u32, pub subagents: u32
 pub(crate) struct AgentTurn { pub shown: AgentTurnSnapshot, pub projection: TurnProjection }
 ```
 
-Whose turn it is (the pane, the agent kind and the native session's value) is the key the module keeps a pane's turn under: a change of any part is a new turn, never this one's.
+Whose turn it is (the pane, the agent kind and the native session's value) is the key the module keeps a pane's turn under: a change of any part is a new turn, never this one's, except a session named where none was, which is this turn's own (a fresh Codex names its session only once its first turn is under way).
 The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`), and the phone's row the same turn beside its `working` value made from it; both are additive, so `PHONE_PROTOCOL` stays as it is and an older phone ignores them.
 A screen given a row with no turn, from a core that predates it, reads that row's own working value and time as before.
 
@@ -91,11 +94,18 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - The materials rank as `turn_projection` ranks them today: the hook's turn first, then the session record, then the engine's screen; what differs between agents (whether a hook reports waits, whether an agent asks while working, the keys that interrupt) is read from the agent definition files only, never a branch on an agent's name.
 - A turn starts when the phase leaves `Resting` for `Working`, in that pass; `Asking` or `Waiting` back to `Working` is the same turn.
   Whether a pane waits is settled on its row, after the turn is laid, so the next pass reads it from the rows last published, this machine's and each device's: a rest shown as a wait keeps the start of the turn that rested.
+  The operator's words begin a new turn even then, at 0 s: words Hide typed for them that no turn has taken yet (`Turns::typing`), or a request of theirs the session's read records after the turn rested (`RowFacts::operator_request`), which starts the new turn at the request's own time when the read lands after the turn went on.
+  A wake the agent's runtime makes (a background task's notice, a subagent's hand-back) is no request in the read (`hide_session::INJECTED_PREFIXES`), and a child's letter rings as another's request, so both go on with the turn that waited.
 - A turn the core did not see begin has no start of the core's, and its start is the session's own request: one running when this core, or a device's next engine after its link ended, first shows the pane; one a new agent or session in the pane brought; one first seen asking or unreadable right after rest, since it may have begun and asked within one pass.
 - A turn ends at `Resting`, and so does an engine turn end whose session is not read yet, which the row still shows working (#902), so a prompt that lands first starts its own turn.
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
 - The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn takes the session's request as its start.
-- The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the session's request.
+- The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the session's request; the phone's header and list rows read that one start while the turn works.
+- A stop's end is the agent's own record.
+  Hide's stop asks for the pane's session to be read when its keys land (`interrupt_answered`), and a read that finds the turn's end not written yet reads again when the session file is next written, not on a clock: Claude Code writes `[Request interrupted by user]` about 90 ms after its screen rests.
+  The node that holds the file watches it, this machine's and a device's alike (`Call::SessionWatch`, asked by `labels::session_watch` only while a stop waits for its record, at most `SESSION_WATCH_LIMIT` files per node); a node too old to know the call, a file past the limit, and a file the node says it cannot watch (`session_watch.unwatched`, such as a folder past the system's watch capacity) are read again on the clock, `FOLLOW_UP_READ` and then `READ_RETRY_BACKOFF`.
+- What the session record says (how the turn ended, the operator's question, the calls answered, the background tasks left) holds until a newer read replaces it, tagged with the engine state it was read under (`RowFacts::record_seq`), never only for that state: a key, a resize or a tab switched to moves the state without writing the session.
+  A read made under the state the turn began in, or before, says nothing of how that turn ended (`forget_end_read_before`).
 
 ### The screen is the last look, not a source
 

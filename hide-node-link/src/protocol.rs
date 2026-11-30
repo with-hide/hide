@@ -469,7 +469,13 @@ use crate::error::HostError;
 /// program's paste mode (with-hide/hide issue 2952); a node on 105 would type it as
 /// keys, every line break an Enter, so it is refused at Hello and upgraded
 /// with its core.
-pub const PROTOCOL_VERSION: u32 = 106;
+/// 107: a node watches the session files whose stopped turn waits for its
+/// record and reports each write (`Call::SessionWatch`), on a third
+/// background worker, so a stop rests when the agent writes it on a device
+/// as on the core's machine. A node on 106 does not know the call, so it is
+/// refused at Hello and upgraded with its core; a core that meets one reads
+/// the stop again on its clock.
+pub const PROTOCOL_VERSION: u32 = 107;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1362,6 +1368,15 @@ pub enum Call {
     GitWatch {
         common_dirs: Vec<String>,
     },
+    /// Watches each session file in `paths`, at most
+    /// `sessions::SESSION_WATCH_LIMIT`, each one an agent's session file as a
+    /// session read names it, reporting `sessions::SessionWatchReport` at
+    /// least once a second until the caller answers a report with false; the
+    /// call then answers nothing. A core keeps it open only while a stopped
+    /// turn waits for the agent's record of the stop.
+    SessionWatch {
+        paths: Vec<String>,
+    },
     /// The session file's size and modification time (`sessions::SessionStat`).
     SessionStat {
         path: String,
@@ -1502,7 +1517,10 @@ impl Call {
     /// finish (the Git watch). A link that drains stops these; any other
     /// call, a clone included, settles to its own result.
     pub fn runs_until_stopped(&self) -> bool {
-        matches!(self, Self::GitWatch { .. } | Self::PaneWatch)
+        matches!(
+            self,
+            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::PaneWatch
+        )
     }
 
     /// Whether this request is the core's engine asking the node's pane
@@ -1538,11 +1556,15 @@ impl Call {
         )
     }
 
-    /// Background Git work a core keeps out on a link for long: a device's
-    /// Git watch and a background fetch. It runs on a lane of its own at
-    /// both ends, so it never takes a worker an ordinary call needs.
+    /// Background work a core keeps out on a link for long: a device's Git
+    /// watch, a session watch and a background fetch. It runs on a lane of
+    /// its own at both ends, so it never takes a worker an ordinary call
+    /// needs.
     pub fn is_background(&self) -> bool {
-        matches!(self, Self::GitWatch { .. } | Self::FetchRemote { .. })
+        matches!(
+            self,
+            Self::GitWatch { .. } | Self::SessionWatch { .. } | Self::FetchRemote { .. }
+        )
     }
 
     /// Whether a device's node answers this request. A device answers the
@@ -1640,6 +1662,7 @@ impl Call {
             | Self::UsageRead { .. }
             | Self::ProjectSessions { .. }
             | Self::GitWatch { .. }
+            | Self::SessionWatch { .. }
             | Self::SessionStat { .. }
             | Self::SessionText { .. }
             | Self::SessionConversation { .. }

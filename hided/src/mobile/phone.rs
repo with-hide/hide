@@ -2664,7 +2664,7 @@ async fn input(
                 // Before the write, so the doorbell cannot judge the pane
                 // clean while the input is landing; a refused write only
                 // holds the pane.
-                writer.note_input(&core_pane_id);
+                writer.note_input(&core_pane_id, reply);
                 Ok(engine)
             };
             let sent = operator_input::write(
@@ -2677,6 +2677,9 @@ async fn input(
             );
             if reply && sent.is_ok() {
                 writer.note_submit(&core_pane_id);
+            }
+            if reply && sent.is_err_and(|unwritten| unwritten.certain()) {
+                writer.note_unsent(&core_pane_id);
             }
             // ■'s answer, as the write came back: the core pauses the pane's
             // waiting words when the keys may have landed, and takes the

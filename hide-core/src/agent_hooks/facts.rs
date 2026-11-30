@@ -760,24 +760,32 @@ fn engine_session(agent: &SessionAgentPayload) -> Option<&str> {
         .map(|session| session.value.as_str())
 }
 
+/// The engine state the session's last complete read was made under: the
+/// record facts on the row (`RowFacts::turn_ended`, `answered_calls`) are
+/// that read's, and hold while the engine's state moves on.
+fn record_seq(agent: &SessionAgentPayload) -> Option<u64> {
+    agent.facts.as_ref().and_then(|facts| facts.record_seq)
+}
+
 /// Ends the hook's running or waiting turn when the session read, made under
-/// a later engine state than the one the turn was first laid under and with
-/// the engine reading the agent at rest, finds the session's last turn ended. The
-/// read is the later fact, so the turn stands until the session's next hook
-/// event or that read, and no timer is involved (D-9).
+/// a later engine state than the one the turn was first laid under, finds
+/// the session's last turn ended while the engine reads the agent at rest.
+/// The read is the later fact, so the turn stands until the session's next
+/// hook event or that read, and no timer is involved (D-9); a state the
+/// engine moved to after the read (a key, a resize) does not take it back.
 fn end_by_session_read(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     close_answered_waits(fact, agent);
     if fact.turn.is_some() && fact.turn_seq.is_none() {
         fact.turn_seq = agent.state_change_seq.map(Laid::At);
     }
-    let (Some(HookTurn::Working | HookTurn::Waiting), Some(since), Some(now)) =
-        (fact.turn, fact.turn_seq, agent.state_change_seq)
+    let (Some(HookTurn::Working | HookTurn::Waiting), Some(since), Some(read)) =
+        (fact.turn, fact.turn_seq, record_seq(agent))
     else {
         return;
     };
     let at_rest = matches!(agent.agent_status.as_deref(), Some("idle" | "done"));
     let ended = agent.facts.as_ref().and_then(|facts| facts.turn_ended);
-    if since.before(now) && at_rest {
+    if since.before(read) && at_rest {
         fact.turn = match ended {
             Some(hide_session::turns::TurnEnded::Completed) => Some(HookTurn::Done),
             // An interrupt closes every dialog of the turn, a subagent's too.
@@ -805,13 +813,13 @@ fn close_answered_waits(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     if fact.waiting_seq.is_none() {
         fact.waiting_seq = agent.state_change_seq.map(Laid::At);
     }
-    let (Some(since), Some(now)) = (fact.waiting_seq, agent.state_change_seq) else {
+    let (Some(since), Some(read)) = (fact.waiting_seq, record_seq(agent)) else {
         return;
     };
     let Some(answered) = agent.facts.as_ref().map(|facts| &facts.answered_calls) else {
         return;
     };
-    if since.before(now) && !answered.is_empty() {
+    if since.before(read) && !answered.is_empty() {
         fact.waiting.retain(|open| !answered.contains(open));
     }
 }
@@ -999,6 +1007,7 @@ mod tests {
         read.agents[0].facts = Some(crate::request_view::RowFacts {
             turn_ended: ended,
             answered_calls: answered.iter().map(|call| (*call).to_owned()).collect(),
+            record_seq: Some(seq),
             ..Default::default()
         });
         read

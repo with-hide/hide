@@ -29,7 +29,7 @@ import { AgentStatusMark, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, Plac
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { ROW_INSET, TwoLineRow } from "./layout";
 import { TreeChipFace } from "../components/tree-chip";
-import { keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
+import { agentSince, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, setChildrenOpen, usePhone } from "./store";
 
 /** A group's rows: the first few, then the folded ones once "더 보기" opened them (B7). */
@@ -239,7 +239,7 @@ function RowMarks({ links }: { links: AgentLinks }) {
  */
 function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean; chip: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const elapsed = useElapsed(agent.changed_at_unix_ms);
+  const elapsed = useElapsed(agentSince(agent));
   // Opening a row on the phone does not wake it, so the desktop's "wakes when opened" is not said here.
   const words = agent.status_code === "sleeping" && agent.mark === "asleep" ? t("panes.sleep.sleeping") : markWords(t, agent);
   const links = useRowLinks(agent);
@@ -338,7 +338,7 @@ export function GatheredRowItem({ item, dim }: { item: GatheredRow; dim: boolean
 
 function GatheredAgentRow({ agent, item }: { agent: PhoneAgent; item: GatheredRow }) {
   const { t } = useInterfaceTranslation();
-  const elapsed = useElapsed(agent.changed_at_unix_ms);
+  const elapsed = useElapsed(agentSince(agent));
   const words = agent.status_code === "sleeping" && agent.mark === "asleep" ? t("panes.sleep.sleeping") : markWords(t, agent);
   const turn = agent.human_turn ? humanTurnText(t, agent.human_turn) : null;
   const label = [words, agent.title, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");

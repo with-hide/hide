@@ -437,16 +437,17 @@ fn background_wait(agent: &SidebarAgentSnapshot, laid_aside: bool) -> bool {
     quiet(agent, laid_aside) && background_left(agent) > 0 && !turn_read_finished(agent)
 }
 
-/// How many background tasks the row's session proves still run, less the
-/// subagents its hook counts: a stopped Claude Code turn's running subagent
-/// is always one it launched in the background, so its session proves it as
-/// a task too, and it is counted once, as a subagent.
+/// How many background tasks the row's session proves still run that are
+/// not subagents: a stopped Claude Code turn's running subagent is one it
+/// launched in the background, so its session proves it as a task too, and
+/// it is counted once, as a subagent. Both counts are the same read's; the
+/// hook's subagent count moves before that read, and taking it away from the
+/// read's tasks dropped a running shell from the count until the read caught
+/// up.
 pub(crate) fn background_left(agent: &SidebarAgentSnapshot) -> u32 {
-    agent
-        .row_facts
-        .as_ref()
-        .map_or(0, |facts| facts.wake_devices)
-        .saturating_sub(agent.subagents)
+    agent.row_facts.as_ref().map_or(0, |facts| {
+        facts.wake_devices.saturating_sub(facts.wake_subagents)
+    })
 }
 
 /// A quiet row whose session still runs subagents inside itself, by its
