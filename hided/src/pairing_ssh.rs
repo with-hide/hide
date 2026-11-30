@@ -1099,11 +1099,14 @@ pub(crate) fn ready_there(
         // Older, and opened by an app there, which updates it: the one
         // thing to do is on that computer.
         Looked::UpdateThere => {
+            // One that answered no line this build reads says nothing of an
+            // app: it is left as one from before the look.
             hide_core::diagnostic!(serde_json::json!({
                 "component": "pairing",
                 "kind": "ssh.update_left_to_app",
                 "alias": login.name(),
                 "app": app,
+                "read": if app.is_some() { "app" } else { "unread" },
             }));
             return Err("ssh_update_there");
         }
