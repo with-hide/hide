@@ -239,6 +239,7 @@ impl Attacher for FakeAttacher {
         })?;
         let (output, events) = channel();
         let answer = output.clone();
+        let cut = output.clone();
         let (written, input) = channel();
         let writes = Writes::default();
         self.opened
@@ -263,7 +264,14 @@ impl Attacher for FakeAttacher {
                 answer,
                 holds_release: Arc::clone(&self.holds_release),
             }),
-            cleanup: Cleanup::None,
+            // Its connection cut, as a holder transport's shutdown cuts it:
+            // the session's reader reads the end.
+            cleanup: Cleanup::Other(Box::new(move || {
+                let _ = cut.send(SessionEvent::Ended {
+                    category: "transport_eof",
+                    message: "The stand-in session was cut".to_owned(),
+                });
+            })),
             size: None,
             reads_keys: false,
             submissions: session::Submissions::Refused,
@@ -444,7 +452,12 @@ fn harness_taking(
             size: Option<GridSize>,
         ) -> Result<Transport, OpenFailure> {
             let mut transport = self.0.open_transport(pane, size)?;
-            transport.cleanup = (self.1)();
+            let cut = std::mem::replace(&mut transport.cleanup, Cleanup::None);
+            let also = (self.1)();
+            transport.cleanup = Cleanup::Other(Box::new(move || {
+                session::run_cleanup(also);
+                session::run_cleanup(cut);
+            }));
             Ok(match self.2 {
                 session::Submissions::Whole => holder_like(transport),
                 session::Submissions::Refused => transport,
@@ -3238,6 +3251,122 @@ fn a_reconnect_past_the_release_bound_tells_the_keys_may_not_have_arrived() {
     harness.key("w1:p1", b"pwd\r");
     assert_eq!(input_bytes(&again, 4), b"pwd\r");
     drop(first);
+}
+
+/// Reports until `pane` reads `wanted`, failing on a may-not-have-arrived
+/// refusal before it.
+fn tells_nothing_until(harness: &Harness, pane: &str, wanted: &str) {
+    harness.report_where(|report| {
+        assert!(
+            !matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_unconfirmed"),
+            "told the keys may not have arrived: {report:?}"
+        );
+        matches!(report, TerminalReport::State { pane: p, state } if p == pane && state.state == wanted)
+    });
+}
+
+/// A key the holder sent something after is not in doubt: a release left
+/// unanswered past the bound then tells nothing at the reconnect.
+#[test]
+fn a_key_the_holder_answered_with_output_is_not_told_after_an_unanswered_release() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    first.frame(SIZE, true, b"ls");
+    harness.wait_written(1);
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    tells_nothing_until(&harness, "w1:p1", "controlling");
+    drop(first);
+}
+
+/// A connection the holder's side ended right after a key, before any
+/// release, leaves the key in doubt: the pane's next session tells it.
+#[test]
+fn a_connection_that_ended_right_after_a_key_tells_it_at_the_reconnect() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    first.close("transport_eof", "The pane's holder connection ended");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_unconfirmed")
+    });
+}
+
+/// A pane whose program exits on the last key typed, `exit` and Enter, ended
+/// as asked: opening it again tells nothing.
+#[test]
+fn a_pane_whose_program_exited_on_its_last_key_tells_nothing() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"exit\r");
+    assert_eq!(input_bytes(&first, 5), b"exit\r");
+    first.close("program_exited", "The program exited");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    tells_nothing_until(&harness, "w1:p1", "controlling");
+}
+
+/// A pane closed from the screen right after a key, with its holder slow to
+/// answer the release, tells nothing: no session follows it to be told.
+#[test]
+fn a_pane_closed_right_after_a_key_tells_nothing() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    harness
+        .service
+        .control(TerminalControl::Forget { pane: "w1:p1".into() });
+    let until = Instant::now() + session::RELEASE_BOUND + Duration::from_millis(300);
+    while let Ok(report) = harness
+        .reports
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
+        assert!(
+            !matches!(&report, TerminalReport::Error { kind, .. } if kind == "terminal.input_unconfirmed"),
+            "told the keys may not have arrived: {report:?}"
+        );
+    }
+    drop(first);
+}
+
+/// A pane whose holder is gone right after a key tells nothing when it is
+/// opened again: what was written to that holder is no longer anyone's.
+#[test]
+fn a_pane_whose_holder_went_right_after_a_key_tells_nothing() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    first.close("transport_eof", "The pane's holder connection ended");
+    harness.service.holder_gone("w1:p1");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    tells_nothing_until(&harness, "w1:p1", "controlling");
 }
 
 /// Keys held for a pane that is released before it attaches are refused to

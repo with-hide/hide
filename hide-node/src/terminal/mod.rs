@@ -310,15 +310,17 @@ impl HolderInput {
                 session::WriterEnd::Settled => {}
                 session::WriterEnd::Failed => self.failed = true,
             }
-            !life.let_go()
+            !life.decided_clear()
         });
     }
 
-    /// The sessions whose connection the holder may still read.
+    /// The sessions the pane's next one waits on: those whose connection is
+    /// not decided yet, which the holder may still read, and those that left
+    /// a doubt for it to tell.
     fn open_connections(&self) -> Vec<session::WriterLife> {
         self.running
             .iter()
-            .filter(|life| !life.let_go())
+            .filter(|life| !life.decided_clear())
             .cloned()
             .collect()
     }
@@ -1178,44 +1180,42 @@ impl Shared {
         value
     }
 
-    /// Waits until the holder has let go of `pane`'s earlier connections,
-    /// up to their release's bound: a holder that a new connection takes
-    /// over drops what an earlier one sent and it had not read yet. Past
-    /// the bound the next session opens anyway; keys an earlier session
-    /// wrote may then not have arrived, which is told to whoever typed
-    /// them.
+    /// Waits until each of `pane`'s earlier connections is decided: a
+    /// holder that a new connection takes over drops what an earlier one
+    /// sent and it had not read yet, so the next session opens only once the
+    /// holder answered the earlier release, or the earlier session's reaper
+    /// decided it at its bound ([`session::RELEASE_BOUND`]), which is this
+    /// wait's only bound. An earlier connection decided without the
+    /// holder's answer while a key it wrote was in doubt tells the keys may
+    /// not have arrived.
     fn wait_for_earlier_connections(
         self: &Arc<Self>,
         pane: &str,
         earlier: Vec<session::WriterLife>,
     ) {
-        let deadline = Instant::now() + session::RELEASE_BOUND;
-        let open: Vec<_> = earlier
-            .into_iter()
-            .filter(|life| !life.let_go_by(deadline))
-            .collect();
-        if open.is_empty() {
+        let in_doubt = earlier
+            .iter()
+            .filter(|life| life.take_doubt_once_decided())
+            .count();
+        if in_doubt == 0 {
             return;
         }
         crate::diagnostic!(json!({
             "component": "terminal_session",
-            "kind": "terminal.earlier_connection_open",
+            "kind": "terminal.earlier_connection_unanswered",
             "pane_id": pane,
-            "connections": open.len(),
-            "bound_ms": session::RELEASE_BOUND.as_millis(),
+            "connections": in_doubt,
         }));
-        if open.iter().any(session::WriterLife::typed) {
-            self.run(|inner, _| {
-                inner.refuse(
-                    pane,
-                    "terminal.input_unconfirmed",
-                    format!(
-                        "Pane {pane} reconnected before its earlier connection ended, so keys typed just before may not have arrived"
-                    ),
-                    Instant::now(),
-                )
-            });
-        }
+        self.run(|inner, _| {
+            inner.refuse(
+                pane,
+                "terminal.input_unconfirmed",
+                format!(
+                    "Pane {pane} reconnected after its earlier connection ended without the holder's answer, so keys typed just before may not have arrived"
+                ),
+                Instant::now(),
+            )
+        });
     }
 
     fn spawn(self: &Arc<Self>, request: SpawnRequest, child: ChildHold) {
@@ -1240,6 +1240,12 @@ impl Shared {
                         .unwrap_or_default()
                 };
                 shared.wait_for_earlier_connections(&request.pane, earlier);
+                // A later spawn may have taken the pane's turn during the
+                // wait: this one opening now would take the holder over
+                // from it.
+                if !shared.lock().spawn_current(&request) {
+                    return;
+                }
                 let began = Instant::now();
                 let opened = shared.attacher.open_transport(&request.pane, request.size);
                 // The pane lease spans the actual open, not just its result.
