@@ -1617,6 +1617,8 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
             owner: hide_session::label_reference_token("claude", "id", SESSION),
             turns: turns(records),
             turns_seq: Some(5),
+            // Read under state 5, where the engine reads the agent at rest.
+            turns_at_rest: true,
             ..PaneRecord::default()
         };
         runtime.set_label_overlay(LabelOverlay::of_records(
