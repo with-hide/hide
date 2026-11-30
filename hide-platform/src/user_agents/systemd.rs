@@ -487,7 +487,7 @@ mod tests {
             environment: &[("HIDE_KEEP_ALIVE", "1")],
             log: Path::new("/home/example/a b/state/Logs/core.log"),
             description: "hide: keeps 100% of it running",
-            app: None,
+            app: "dev.example.app",
         };
         let unit = unit(&agent, Path::new("/home/example/a b/state/keep-alive"));
         assert!(

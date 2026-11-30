@@ -364,11 +364,11 @@ pub struct LoginAgent<'a> {
     /// `Description`. Read by people only: nothing matches or parses it.
     pub description: &'a str,
     /// The bundle identifier of the app the agent belongs to, which macOS
-    /// lists it under in Login Items and in its Background Items Added
-    /// notice (`AssociatedBundleIdentifiers`); without one macOS lists it
-    /// under the name of whoever signed its program. systemd and Task
-    /// Scheduler keep no such tie and write nothing of it.
-    pub app: Option<&'a str>,
+    /// lists it under in Login Items (`AssociatedBundleIdentifiers`); an
+    /// agent that names none, or names an app that is not installed, is
+    /// listed under the name of whoever signed its program. systemd and
+    /// Task Scheduler keep no such tie and write nothing of it.
+    pub app: &'a str,
 }
 
 /// The account's home from the user database, independent of HOME overrides.

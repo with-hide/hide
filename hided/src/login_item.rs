@@ -97,7 +97,7 @@ fn put_in(
         environment: &environment,
         log: &log,
         description: &description,
-        app: Some(app.identifier),
+        app: app.identifier,
     };
     name_core(program, &app);
     keep(state_dir)?;

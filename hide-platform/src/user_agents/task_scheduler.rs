@@ -370,7 +370,7 @@ mod tests {
             environment: &[],
             log: Path::new("C:\\unused"),
             description: "hide: keeps a&b running",
-            app: None,
+            app: "dev.example.app",
         };
         let task = task(
             &agent,
