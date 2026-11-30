@@ -1956,8 +1956,9 @@ fn convert_links(
 ///   (`node_migration.backup_trim_failed`) and the start goes on; a plan
 ///   that cannot be read keeps every folder.
 /// - Filled by `backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own`,
-///   `a_start_that_converts_and_renames_keeps_the_cap` and
-///   `a_renaming_keeps_the_resumed_conversion_folder`.
+///   `a_start_that_converts_and_renames_keeps_the_cap`,
+///   `a_renaming_keeps_the_resumed_conversion_folder` and
+///   `a_backup_folder_that_cannot_be_listed_is_logged_and_left`.
 const BACKUPS_KEPT: usize = 3;
 
 /// The start of a renaming's backup folder name, before its time.
@@ -2035,8 +2036,14 @@ impl Backup {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
             Err(error) => return failed(format!("the backup folder is unreadable: {error}")),
         };
+        // A listing cut short could hide the newest conversion folder or
+        // miscount the cap, so a failed entry stops the trim.
+        let entries = match entries.collect::<Result<Vec<_>, _>>() {
+            Ok(entries) => entries,
+            Err(error) => return failed(format!("the backup folder's listing failed: {error}")),
+        };
         let mut hide_made: Vec<(u128, PathBuf, String)> = entries
-            .flatten()
+            .into_iter()
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
                 Some((made_at(&name)?, entry.path(), name))
@@ -2938,7 +2945,13 @@ mod tests {
         )
         .unwrap();
 
-        Backup::new(&legacy.state, false);
+        let (_, records) = crate::diagnostics::capture(|| Backup::new(&legacy.state, false));
+        let removed: Vec<&str> = records
+            .iter()
+            .filter(|record| record["kind"] == "node_migration.backup_removed")
+            .filter_map(|record| record["folder"].as_str())
+            .collect();
+        assert_eq!(removed, ["100", "200", "300"], "oldest first, each logged");
         let looked = backup_folders(&legacy.state);
         assert_eq!(
             looked,
@@ -2952,6 +2965,22 @@ mod tests {
         );
         Backup::new(&legacy.state, false);
         assert_eq!(backup_folders(&legacy.state), looked);
+    }
+
+    /// A backup folder that cannot be listed is logged and nothing is
+    /// removed; the start goes on.
+    #[test]
+    fn a_backup_folder_that_cannot_be_listed_is_logged_and_left() {
+        let legacy = legacy();
+        std::fs::write(legacy.state.join(BACKUP_DIR), b"not a folder").unwrap();
+        let (_, records) = crate::diagnostics::capture(|| Backup::new(&legacy.state, false));
+        assert!(
+            records
+                .iter()
+                .any(|record| record["kind"] == "node_migration.backup_trim_failed"),
+            "{records:?}"
+        );
+        assert!(legacy.state.join(BACKUP_DIR).is_file());
     }
 
     /// A start that converts and renames makes two folders and leaves no
