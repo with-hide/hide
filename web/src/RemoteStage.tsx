@@ -159,8 +159,8 @@ export function RemoteStage({ actions }: { actions: Actions }) {
             <span className="text-headline font-semibold text-foreground">{name ?? ""}</span>
             <span className="text-body text-muted-foreground">{t(screenStateKey(why))}</span>
             {why === "not_connected" ? <span className="text-caption text-muted-foreground">{t("remoteScreen.reconnects")}</span> : null}
-            {/* Which side must update is acted on in the window's notice (PeerUpdateNotice), so the stage only says it. */}
-            {why !== "not_connected" && why !== "confirming" && why !== "update_here" && why !== "update_there" ? (
+            {/* Which side must update is acted on in the window's notice (PeerUpdateNotice), and an update under way asks nothing of the operator, so the stage only says them. */}
+            {why !== "not_connected" && why !== "confirming" && why !== "update_here" && why !== "update_there" && why !== "updating" ? (
               <Button variant="secondary" size="sm" onClick={() => actions.openSettings("devices")} data-remote-settings="true">
                 {t("remoteScreen.openSettings")}
               </Button>

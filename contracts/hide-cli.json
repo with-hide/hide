@@ -7319,6 +7319,7 @@
                 "pairing_ended",
                 "ssh_hide_absent",
                 "ssh_update_there",
+                "ssh_not_updated",
                 "ssh_refused_there",
                 "ssh_hide_not_running",
                 "ssh_not_reached",
@@ -7756,6 +7757,7 @@
                 "ssh_mac_from_mac_only",
                 "ssh_mac_signed_out",
                 "ssh_update_there",
+                "ssh_not_updated",
                 "ssh_refused_there",
                 "ssh_hide_not_running",
                 "wsl_not_reached",
@@ -12559,7 +12561,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:a8db226942dc3d6365eb1deb50e98fb388988725b133fb58a9d0478b5feb986a",
+    "digest": "sha256:9869d3da23f78cd11b64dc5ceb6faf6a3a1e031f9bde17687f153ea24febe0e3",
     "envelopes": {
         "access": {
             "answer": "value",

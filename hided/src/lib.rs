@@ -694,6 +694,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         shutdown.clone(),
     );
     pairing.follow_guests(Arc::clone(&guests));
+    peer_dial.take_update(Arc::new(pairing::Updates(Arc::downgrade(&pairing))));
     {
         let peers = Arc::clone(&peers);
         let pairing = Arc::clone(&pairing);

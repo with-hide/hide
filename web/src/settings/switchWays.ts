@@ -55,7 +55,6 @@ export type SwitchOutcome = { kind: "held"; by: string; terminals: number | null
 export function switchFailureKey(reason: string): MessageKey {
   switch (reason) {
     case "ssh_core_not_started":
-    case "ssh_hide_not_running":
       return "devices.ways.failed.start";
     // A press whose own read did not sign in (the login asked, or the
     // machine went away, after the row read it) is tried again like any

@@ -730,8 +730,8 @@ impl Runtime {
             let problem = host
                 .and_then(|host| {
                     host.problem.map(crate::model::DeviceProblem::of).or(host
-                        .not_started_on_windows
-                        .then_some(crate::model::DeviceProblem::WindowsNotStarted))
+                        .start_refused
+                        .and_then(crate::model::DeviceProblem::of_start_refused))
                 })
                 .filter(|_| state != "ready")
                 .map(|problem| problem.code().to_owned());
@@ -1251,10 +1251,12 @@ impl Runtime {
             .iter()
             .find(|status| status.target_id == device.id)
             .map(|status| status.state.as_str());
-        let problem = self
-            .device_hosts
-            .get(&device.id)
-            .and_then(|host| host.problem);
-        crate::device_command::device_answer(device, remote_state, problem)
+        let host = self.device_hosts.get(&device.id);
+        crate::device_command::device_answer(
+            device,
+            remote_state,
+            host.and_then(|host| host.problem),
+            host.and_then(|host| host.start_refused),
+        )
     }
 }

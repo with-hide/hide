@@ -522,17 +522,32 @@ function Step-Put([string]$relative, [string]$digest, [string]$size, [bool]$pack
 }
 
 # Starts $program with $words on the link's own handles, from the account's
-# home, after the answer that hands the link over, and ends with it: the
-# POSIX script's `exec`, which Windows has no form of.
-function Hand-Over([string]$program, $words, [string]$answer) {
+# home, and ends with it: the POSIX script's `exec`, which Windows has no
+# form of. The answer that hands the link over comes before the start, so
+# nothing the program writes can come ahead of it; for a program that writes
+# nothing until the node asks ($quiet: the helper, whose first line unasked
+# is a ping a heartbeat after it starts), the answer comes after the start,
+# and a start Windows refuses is answered `blocked` with the system's own
+# error code (ERROR_BAD_EXE_FORMAT 193, Smart App Control's 4551, a policy's
+# 1260) in its place.
+function Hand-Over([string]$program, $words, [string]$answer, [bool]$quiet) {
     if ($state.At -lt $state.End) { Say fail 'the node sent more than the step'; exit 65 }
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $program
     $info.Arguments = Command-Line $words
     $info.UseShellExecute = $false
     if ($env:USERPROFILE -and [IO.Directory]::Exists($env:USERPROFILE)) { $info.WorkingDirectory = $env:USERPROFILE }
-    Say $answer
-    $child = [Diagnostics.Process]::Start($info)
+    if (-not $quiet) { Say $answer }
+    try {
+        $child = [Diagnostics.Process]::Start($info)
+    } catch {
+        if (-not $quiet) { throw }
+        $refused = $_.Exception
+        while ($refused -and -not ($refused -is [ComponentModel.Win32Exception])) { $refused = $refused.InnerException }
+        if ($refused) { Say blocked $refused.NativeErrorCode } else { Say fail "$(Wire $program) could not be started" }
+        exit 65
+    }
+    if ($quiet) { Say $answer }
     $child.WaitForExit()
     exit $child.ExitCode
 }
@@ -581,13 +596,13 @@ function Step-Start([string]$relative, [string]$homeWire) {
             }
         } catch { Say fail "the home $homeWire could not be made"; exit 65 }
     }
-    Hand-Over $helper @('node', 'serve') 'start'
+    Hand-Over $helper @('node', 'serve') 'start' $true
 }
 
 function Step-Attach([string]$program, [string]$stateDir) {
     if (-not (Absolute $program) -or -not [IO.File]::Exists((Native $program))) { Say fail "$program is missing"; exit 65 }
     if ($stateDir -eq '-') { $words = @('attach') } else { $words = @('attach', '--state-dir', (Native $stateDir)) }
-    Hand-Over (Native $program) $words 'attach'
+    Hand-Over (Native $program) $words 'attach' $false
 }
 
 # Starts the program the node names, with its words, in the script's place:
@@ -601,7 +616,7 @@ function Step-Carry([string]$count) {
     if (-not (Absolute $program) -or -not [IO.File]::Exists((Native $program))) { Say fail '@CARRY_ABSENT@'; exit 65 }
     $rest = @()
     if ($words.Count -gt 1) { $rest = $words.GetRange(1, $words.Count - 1).ToArray() }
-    Hand-Over (Native $program) $rest 'carry'
+    Hand-Over (Native $program) $rest 'carry' $false
 }
 
 # Runs the command with no input and answers its status and both outputs,

@@ -115,25 +115,27 @@ pub fn look(access: &WslAccess, reach: &Reach, distro: &str) -> Looked {
 
 fn woken(login: &Wsl<'_>, reach: &Reach) -> Looked {
     match pairing_ssh::look_on(login, reach) {
-        Looked::NotRunning { system } => match pairing_ssh::start_core(login, reach) {
+        Looked::NotRunning { system, app } => match pairing_ssh::start_core(login, reach) {
             Ok(()) => pairing_ssh::look_on(login, reach),
-            Err(_) => Looked::NotRunning { system },
+            Err(_) => Looked::NotRunning { system, app },
         },
         looked => looked,
     }
 }
 
 /// Has the Hide `distro` runs save a pending grant for this machine under
-/// `request`, and answers what it said (`pairing_ssh::accept`).
+/// `request`, and answers what it said (`pairing_ssh::pair_on`), after
+/// the step that starts or updates the Hide there (`pairing_ssh::ready_there`).
 pub fn accept(
     access: &WslAccess,
     reach: &Reach,
+    packages: &hide_node::ssh::host::HelperPackages,
     distro: &str,
     request: &str,
     me: &Me,
     key: &PeerKey,
 ) -> Result<Paired, &'static str> {
-    pairing_ssh::pair_on(&Wsl { access, distro }, reach, request, me, key)
+    pairing_ssh::pair_on(&Wsl { access, distro }, reach, packages, request, me, key)
 }
 
 /// One switch of the helper device `distro` is (`pairing_ssh::switch`); a
@@ -407,8 +409,16 @@ esac
         std::fs::write(pc.dir.path().join("home/key"), theirs.to_hex()).unwrap();
         assert_eq!(look(&pc.access, &pc.reach, "Ubuntu"), Looked::Ready);
         let mine = hide_peer::MachineKey::generate().unwrap().public();
-        let paired = accept(&pc.access, &pc.reach, "Ubuntu", "req-1", &me(), &mine)
-            .unwrap_or_else(|code| panic!("{code}"));
+        let paired = accept(
+            &pc.access,
+            &pc.reach,
+            &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
+            "Ubuntu",
+            "req-1",
+            &me(),
+            &mine,
+        )
+        .unwrap_or_else(|code| panic!("{code}"));
         assert_eq!(paired.accepted.key, theirs);
         assert_eq!(
             paired.first,
@@ -467,6 +477,7 @@ esac
                     admitted: &|_| true,
                     install: false,
                     step: &|_| {},
+                    packages: &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
                 },
             )
             .unwrap_or_else(|code| panic!("{code}"))
@@ -540,6 +551,7 @@ esac
                     admitted: &|_| admitted,
                     install,
                     step: &|_| {},
+                    packages: &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
                 },
             )
         };
@@ -723,6 +735,7 @@ esac
                 admitted: &|_| true,
                 install: true,
                 step: &|step| steps.lock().unwrap().push(step),
+                packages: &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
             },
         );
         let Ok(Switched::Paired { paired, .. }) = switched else {
@@ -766,7 +779,8 @@ esac
         assert_eq!(
             look(&broken.access, &broken.reach, "Ubuntu"),
             Looked::NotRunning {
-                system: "linux".to_owned()
+                system: "linux".to_owned(),
+                app: None,
             }
         );
     }
@@ -782,7 +796,7 @@ esac
             Looked::Absent
         );
         let old = pc(Some("#!/bin/sh\necho 'usage: hide device list'\nexit 2\n"));
-        assert_eq!(look(&old.access, &old.reach, "Ubuntu"), Looked::UpdateThere);
+        assert_eq!(look(&old.access, &old.reach, "Ubuntu"), Looked::Unread);
 
         let gone = pc(Some(HIDE));
         std::fs::remove_file(gone.dir.path().join("wsl.exe")).unwrap();
@@ -791,7 +805,15 @@ esac
             Looked::NotReached
         );
         let mine = hide_peer::MachineKey::generate().unwrap().public();
-        let refused = accept(&gone.access, &gone.reach, "Ubuntu", "r", &me(), &mine);
+        let refused = accept(
+            &gone.access,
+            &gone.reach,
+            &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
+            "Ubuntu",
+            "r",
+            &me(),
+            &mine,
+        );
         assert_eq!(refused.err(), Some("wsl_not_reached"));
         // A name `wsl.exe` would read as something else never reaches it.
         assert_eq!(

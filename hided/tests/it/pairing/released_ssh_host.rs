@@ -23,11 +23,11 @@ use serde_json::{Value, json};
 use super::{GUEST, SshOnly};
 
 /// The secrets the two machine keys are made from: the test's own.
-const HOST_SECRET: [u8; 32] = [0x5a; 32];
-const GUEST_SECRET: [u8; 32] = [0xa5; 32];
+pub(super) const HOST_SECRET: [u8; 32] = [0x5a; 32];
+pub(super) const GUEST_SECRET: [u8; 32] = [0xa5; 32];
 
 /// The grant the host gave the guest, as the guest's record names it.
-const GRANT: &str = "6d0f3c2a9e81b7454c1fa2d38e60b917";
+pub(super) const GRANT: &str = "6d0f3c2a9e81b7454c1fa2d38e60b917";
 
 /// `peers/known.json` at v1.2.12: `hide_peer::store::KnownRecord` at version
 /// 2 (`KNOWN_VERSION`), saved by `Known::commit` with
@@ -65,7 +65,7 @@ const KNOWN: &str = r#"{
 /// `serde_json::to_vec_pretty`. Its one `Grant` is the guest's, made pending
 /// by `hide device accept-ssh` (`Via::Ssh`) and made active by the guest's
 /// confirm (`Grants::confirm`: the first generation of the record).
-const GRANTS: &str = r#"{
+pub(super) const GRANTS: &str = r#"{
   "version": 1,
   "epoch": 1,
   "grants": [
@@ -88,7 +88,7 @@ const GRANTS: &str = r#"{
 /// 32 byte secret, then the machine id it was made on, one byte of length
 /// and its bytes. A key made on another machine id is replaced at start, so
 /// each is made on the id its daemon runs under.
-fn machine_key(state: &Path, secret: &[u8; 32], machine: &str) {
+pub(super) fn machine_key(state: &Path, secret: &[u8; 32], machine: &str) {
     let mut bytes = b"HIDEKEY1".to_vec();
     bytes.extend_from_slice(secret);
     bytes.push(u8::try_from(machine.len()).unwrap());
@@ -103,7 +103,7 @@ fn machine_key(state: &Path, secret: &[u8; 32], machine: &str) {
     .unwrap();
 }
 
-fn hex(secret: &[u8; 32]) -> String {
+pub(super) fn hex(secret: &[u8; 32]) -> String {
     MachineKey::from_secret(secret).public().to_hex()
 }
 
