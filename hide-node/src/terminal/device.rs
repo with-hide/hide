@@ -983,7 +983,54 @@ impl TerminalNode for NodeTerminals {
 pub trait DeviceSink: Send + Sync {
     fn output(&self, device: &str, pane: &str, bytes: &[u8], full: bool);
     fn clipboard(&self, device: &str, pane: &str, text: &[u8]);
+    /// A report the device sent up its link.
     fn report(&self, device: &str, report: TerminalReport);
+    /// This machine's own refusal of keys it typed into `device`'s pane,
+    /// not a line from the device: told whether or not the pane is still
+    /// attached, since a link tells what it left only after its device was
+    /// let go.
+    fn keys_refused(&self, device: &str, refusal: KeyRefusal);
+}
+
+/// This machine's own refusal of keys it typed into one of a device's
+/// panes. Only the device's proxy makes one, from its own record of the
+/// keys typed here ([`KeyRefusal::new`] is this crate's), and nothing reads
+/// one from a line: it has no `Deserialize`, and its kind is one of this
+/// crate's own words. So a device cannot have this machine tell a refusal
+/// it did not make, whatever it sends up its link.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KeyRefusal {
+    pane: String,
+    kind: &'static str,
+    message: String,
+}
+
+impl KeyRefusal {
+    pub(crate) fn new(pane: String, kind: &'static str, message: String) -> Self {
+        Self {
+            pane,
+            kind,
+            message,
+        }
+    }
+
+    /// The pane as the device names it.
+    pub fn pane(&self) -> &str {
+        &self.pane
+    }
+
+    pub fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// The error the screens are told, about `pane` as they name it.
+    pub fn report(self, pane: String) -> TerminalReport {
+        TerminalReport::Error {
+            pane,
+            kind: self.kind.to_owned(),
+            message: self.message,
+        }
+    }
 }
 
 /// Why a link did not write a line.
@@ -1593,14 +1640,9 @@ impl TerminalNode for DeviceTerminals {
                     },
                 );
             }
-            self.shared.sink.report(
-                &self.shared.device,
-                TerminalReport::Error {
-                    pane,
-                    kind: kind.to_owned(),
-                    message,
-                },
-            );
+            self.shared
+                .sink
+                .keys_refused(&self.shared.device, KeyRefusal::new(pane, kind, message));
             return;
         }
         self.shared.ready.notify_one();
@@ -1660,14 +1702,13 @@ impl ProxyShared {
         };
         self.log_unwritten(unsent, reason);
         for pane in told {
-            self.sink.report(
+            self.sink.keys_refused(
                 &self.device,
-                TerminalReport::Error {
+                KeyRefusal::new(
                     pane,
-                    kind: "terminal.input_discarded".to_owned(),
-                    message: "The connection to the device closed before these keys were sent"
-                        .to_owned(),
-                },
+                    "terminal.input_discarded",
+                    "The connection to the device closed before these keys were sent".to_owned(),
+                ),
             );
         }
         for pane in unheard {
@@ -1692,13 +1733,13 @@ impl ProxyShared {
                 "pane_id": pane,
                 "reason": reason,
             }));
-            self.sink.report(
+            self.sink.keys_refused(
                 &self.device,
-                TerminalReport::Error {
+                KeyRefusal::new(
                     pane,
-                    kind: "terminal.input_unconfirmed".to_owned(),
-                    message: "The connection to the device closed before anything came back after these keys, so they may not have arrived".to_owned(),
-                },
+                    "terminal.input_unconfirmed",
+                    "The connection to the device closed before anything came back after these keys, so they may not have arrived".to_owned(),
+                ),
             );
         }
         log_refusals(refused);

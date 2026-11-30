@@ -620,6 +620,14 @@ impl DeviceSink for Heard {
     fn report(&self, device: &str, report: TerminalReport) {
         self.reports.lock().unwrap().push((device.into(), report));
     }
+
+    fn keys_refused(&self, device: &str, refusal: KeyRefusal) {
+        let pane = refusal.pane().to_owned();
+        self.reports
+            .lock()
+            .unwrap()
+            .push((device.into(), refusal.report(pane)));
+    }
 }
 
 /// A screen's keys for `pane`, as [`TerminalNode::type_into`] takes them.

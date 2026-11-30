@@ -29,7 +29,7 @@ use hide_node_link::terminal::{
 use serde_json::json;
 
 use super::OutputSink;
-use super::device::DeviceSink;
+use super::device::{DeviceSink, KeyRefusal};
 use super::input::{INPUT_REPORT_WINDOW, Refusal, Refusals, Unreported};
 
 /// How long after a screen key a device's word that the key moved the
@@ -773,6 +773,36 @@ impl DeviceSink for Router {
             self.reports.report(report);
         }
     }
+
+    /// Told for a pane whose id names `device`, attached or not: a link
+    /// that ended tells the keys it left after its device was let go, and
+    /// what it tells is about keys typed on this machine.
+    /// The device's own budget of reports a window does not count it: a
+    /// device that filled its budget would otherwise silence this
+    /// machine's word; the proxy tells once a window per pane and kind.
+    fn keys_refused(&self, device: &str, refusal: KeyRefusal) {
+        let pane = scoped_pane_id(device, refusal.pane());
+        let owned = Router::device_of(&pane).is_some_and(|(owner, _)| owner == device);
+        let mut report = refusal.report(pane);
+        let refused = if !owned {
+            Some(LINE_UNADMITTED)
+        } else if !bound_device_report(&mut report) {
+            Some(REPORT_MALFORMED)
+        } else {
+            None
+        };
+        let mut routes = lock(&self.routes);
+        let due = routes.due();
+        let logged = refused.filter(|&kind| routes.refused_line(device, kind));
+        drop(routes);
+        log_due(due);
+        if let Some(kind) = logged {
+            log_refused_line(device, kind, "keys_refused");
+        }
+        if refused.is_none() {
+            self.reports.report(report);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -980,6 +1010,202 @@ mod tests {
             reports.0.lock().unwrap().as_slice(),
             [TerminalReport::Error { kind, .. }] if kind == "terminal.device_disconnected"
         ));
+    }
+
+    /// A device link that holds its first pane's key on the way down, and
+    /// writes every other line at once.
+    #[derive(Default)]
+    struct HeldLink {
+        lines: Mutex<Vec<Vec<u8>>>,
+        open: Mutex<bool>,
+        opened: std::sync::Condvar,
+    }
+
+    impl crate::terminal::device::LineLink for HeldLink {
+        fn send_line(&self, line: &[u8]) -> Result<(), crate::terminal::device::LineRefused> {
+            self.lines.lock().unwrap().push(line.to_vec());
+            if line.windows(5).any(|word| word == b"w1:p1") {
+                let open = self.open.lock().unwrap();
+                drop(self.opened.wait_while(open, |open| !*open).unwrap());
+            }
+            Ok(())
+        }
+
+        fn end(&self, _reason: &str) {}
+    }
+
+    /// A device taken off this machine while keys typed here were on their
+    /// way to it: the pane whose key was written with nothing heard after
+    /// is told the keys may not have arrived, and the pane whose key was
+    /// never written is told it was not sent. The device's link ends after
+    /// the router let the device go, and what it says of keys typed here
+    /// is this machine's own word, not a line from the device.
+    #[test]
+    fn a_removed_devices_link_tells_the_keys_it_left_through_the_router() {
+        use crate::terminal::device::{DeviceSink, DeviceTerminals, LineLink};
+        let (router, _local, _hub, reports) = router();
+        let router = Arc::new(router);
+        let link = Arc::new(HeldLink::default());
+        let proxy = DeviceTerminals::start(
+            "mini",
+            Arc::clone(&link) as Arc<dyn LineLink>,
+            Arc::clone(&router) as Arc<dyn DeviceSink>,
+        )
+        .unwrap();
+        router.install_device("mini", Arc::new(proxy) as Arc<dyn TerminalNode>);
+        for (pane, keys) in [("w1:p1", b"ls\r"), ("w1:p2", b"pw\r")] {
+            router.type_into(
+                KeyTarget::Pane(scoped_pane_id("mini", pane)),
+                ScreenInput::Keys(keys.to_vec()),
+                1,
+            );
+        }
+        // The first key is being written and the second waits behind it.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !link
+            .lines
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.windows(5).any(|word| word == b"w1:p1"))
+        {
+            assert!(Instant::now() < deadline, "the first key was never written");
+            std::thread::yield_now();
+        }
+
+        router.remove_device("mini");
+        *link.open.lock().unwrap() = true;
+        link.opened.notify_all();
+
+        let told = |kind: &str| {
+            reports
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|report| match report {
+                    TerminalReport::Error {
+                        pane, kind: told, ..
+                    } if told == kind => Some(pane.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        while told("terminal.input_unconfirmed").is_empty()
+            || told("terminal.input_discarded").is_empty()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the link's end told nothing: {:?}",
+                reports.0.lock().unwrap()
+            );
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            told("terminal.input_unconfirmed"),
+            [scoped_pane_id("mini", "w1:p1")]
+        );
+        assert_eq!(
+            told("terminal.input_discarded"),
+            [scoped_pane_id("mini", "w1:p2")]
+        );
+        // The same words in a line from the device are the device's, and a
+        // device let go speaks for no pane.
+        DeviceSink::report(
+            router.as_ref(),
+            "mini",
+            TerminalReport::Error {
+                pane: "w1:p3".into(),
+                kind: "terminal.input_unconfirmed".into(),
+                message: "from the device".into(),
+            },
+        );
+        assert_eq!(
+            told("terminal.input_unconfirmed"),
+            [scoped_pane_id("mini", "w1:p1")]
+        );
+    }
+
+    /// A device that filled its window's budget of reports does not
+    /// silence this machine's refusal of the keys typed into its pane.
+    #[test]
+    fn a_devices_full_report_budget_leaves_the_refusal_of_keys_typed_here() {
+        use crate::terminal::device::{DeviceSink, DeviceTerminals, LineLink};
+        let (router, _local, _hub, reports) = router();
+        let router = Arc::new(router);
+        let link = Arc::new(HeldLink::default());
+        let proxy = DeviceTerminals::start(
+            "mini",
+            Arc::clone(&link) as Arc<dyn LineLink>,
+            Arc::clone(&router) as Arc<dyn DeviceSink>,
+        )
+        .unwrap();
+        router.install_device("mini", Arc::new(proxy) as Arc<dyn TerminalNode>);
+        let pane = scoped_pane_id("mini", "w1:p1");
+        // Attached, and its attach is held on the link, so its keys wait.
+        router.control(attach(&pane));
+        let device_says = |n: u32| TerminalReport::Error {
+            pane: "w1:p1".into(),
+            kind: "terminal.device_word".into(),
+            message: format!("report {n}"),
+        };
+        let mut sent = 0;
+        while reports.0.lock().unwrap().len() == usize::try_from(sent).unwrap() {
+            DeviceSink::report(router.as_ref(), "mini", device_says(sent));
+            sent += 1;
+            assert!(
+                sent <= DEVICE_REPORTS_PER_WINDOW + 1,
+                "the budget never filled"
+            );
+        }
+        let heard = reports.0.lock().unwrap().len();
+        assert_eq!(heard, usize::try_from(DEVICE_REPORTS_PER_WINDOW).unwrap());
+
+        let chunk = vec![b'k'; 16 * 1024];
+        let overflow = |reports: &Reports| {
+            reports.0.lock().unwrap().iter().any(|report| {
+                matches!(report, TerminalReport::Error { pane: told, kind, .. }
+                    if *told == pane && kind == "terminal.device_input_overflow")
+            })
+        };
+        let mut typed = 0;
+        while !overflow(&reports) {
+            router.type_into(
+                KeyTarget::Pane(pane.clone()),
+                ScreenInput::Keys(chunk.clone()),
+                1,
+            );
+            typed += 1;
+            assert!(typed < 64, "the pane's cap was never reached");
+        }
+        *link.open.lock().unwrap() = true;
+        link.opened.notify_all();
+    }
+
+    /// This machine's refusal for a device's pane is told only under that
+    /// device's own pane: a pane spelled as another device's is never told
+    /// as that device's.
+    #[test]
+    fn a_refusal_names_only_a_pane_of_the_device_whose_keys_it_refused() {
+        let (router, _local, _hub, reports) = router();
+        router.keys_refused(
+            "mini",
+            KeyRefusal::new(
+                "remote:other:pane:w1:p1".into(),
+                "terminal.input_unconfirmed",
+                "keys".into(),
+            ),
+        );
+        for report in reports.0.lock().unwrap().iter() {
+            let TerminalReport::Error { pane, .. } = report else {
+                panic!("only errors are told: {report:?}");
+            };
+            assert_eq!(
+                Router::device_of(pane).map(|(device, _)| device),
+                Some("mini"),
+                "told under {pane}"
+            );
+        }
     }
 
     /// PRD device-connect-iroh D-77 (5): a guest's pane on this machine is
