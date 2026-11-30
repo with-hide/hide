@@ -6,12 +6,14 @@
 // Which tile shows a screen and in what state it is are read here, from the
 // snapshot, so the rail, the number keys and the stage agree.
 
+import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { railDeviceIds } from "./devices";
 import { numberedPanes } from "./numbering";
 import { openedMachines, pairedMachines, type Peer } from "./pairing";
+import { machineName } from "./screenMachine";
 import type { Digit } from "./shortcuts";
-import type { SnapshotRest } from "./snapshot";
+import type { Device, SnapshotRest } from "./snapshot";
 
 /**
  * One computer tile: `id` is what it is selected by, a device id or, for a
@@ -40,15 +42,23 @@ export function computerTiles(rest: SnapshotRest | null | undefined): ComputerTi
 
 /**
  * The paired computer whose own screen this window shows (`remoteScreen`,
- * a device id), or null for none: the one place its name is read, by the
- * window's top row, the stage under it and the name that computer's page
- * calls itself by (`RemoteStage`), as the rail's tile reads the same row
- * (with-hide/hide issue 3081). Its name is its pairing's here, the one the
- * operator chose, else its own; This Mac over it would name this window's
- * machine.
+ * a device id), or null for none (with-hide/hide issue 3081); This Mac over
+ * it would name this window's machine.
  */
 export function shownComputer(rest: SnapshotRest | null | undefined, device: string | null): Peer | null {
   return device === null ? null : (pairedMachines(rest).find((row) => row.device_id === device) ?? null);
+}
+
+/**
+ * The one name of a paired computer, read by its rail tile, the window's top
+ * row and the stage while its screen is in front, the name its page calls
+ * itself by, and its Settings row: the device it is here when the core made
+ * one of it (`peer_key`), whose name a switched device keeps as its
+ * operator chose it (B36), else its pairing's.
+ */
+export function computerName(devices: readonly Device[] | undefined, peer: Peer, t: TFunction<"translation">): string {
+  const device = devices?.find((row) => row.peer_key === peer.key);
+  return device ? machineName(devices, device.id, t) : peer.name;
 }
 
 /** The tile id at each number ⌥⌘n selects; a tile drawn before the core named its machine has none. */

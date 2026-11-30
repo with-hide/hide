@@ -1,5 +1,5 @@
 import { useCenterReconnect } from "./centerReconnect";
-import { shownComputer } from "./computers";
+import { computerName, shownComputer } from "./computers";
 import { hostLook, hostRepository, projectHost, pullHost, pullLabel } from "./codeHost";
 import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
@@ -269,7 +269,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // A tool's cell in front is named by the tool, an external tool (PRD hide-external-control B40).
   const title = useMemo(() => {
-    if (remoteScreen !== null) return { name: shown?.name ?? "", note: null };
+    if (remoteScreen !== null) return { name: shown ? computerName(devices, shown, t) : "", note: null };
     if (tool) return { name: tool.name, note: t("devices.rail.tool") };
     return frontTitle(devices, frontId, t);
     // `viewer` is read through `machineName`; it stays a dependency so a name that arrives redraws the title.
