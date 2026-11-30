@@ -10,8 +10,9 @@ import type { SshLook, SwitchCondition } from "../pairing";
 
 /**
  * What hided answered about the chosen Host: nothing yet, its look (none
- * when it refused to look), the system it read, for a Host with no Hide why
- * none can be started there, and for one that runs Hide where it stands on
+ * when it refused to look), the system it read, for a Host with no Hide or a
+ * stopped one no app opens why none can be started there, and for one that
+ * runs Hide where it stands on
  * the switch rule (`pairing_ssh::HostLook`).
  */
 export type HostAnswer = { answered: false } | { answered: true; looked: SshLook | null; system: string | null; leaves: string | null; condition: SwitchCondition | null };
@@ -51,11 +52,12 @@ export function addWay(answer: HostAnswer): AddWay {
     case "refused":
       return { kind: "ssh", reason: "pairing.ssh.refusedThere" };
     // A Hide no app opens there was started over a login, and connecting
-    // starts it again (with-hide/hide issue 2854); a Mac nobody is logged in to
-    // starts none, and one an app opens is opened there.
+    // starts it again (with-hide/hide issue 2854), where a Hide may be
+    // started at all (`leaves`, the rule an absent one follows); one an app
+    // opens is opened there, on a Mac by logging in to it.
     case "not_running":
-      if (looked.system === "macos") return { kind: "ssh", reason: "pairing.ssh.signInMac" };
-      return looked.app === false ? { kind: "connect", system, signInAfterRestart: false, then: "start" } : { kind: "ssh", reason: "pairing.ssh.notRunning" };
+      if (looked.app === false) return leaves === null ? { kind: "connect", system, signInAfterRestart: false, then: "start" } : { kind: "ssh", reason: leavesKey(leaves) };
+      return { kind: "ssh", reason: looked.system === "macos" ? "pairing.ssh.signInMac" : "pairing.ssh.notRunning" };
   }
 }
 

@@ -542,8 +542,8 @@ pub struct HostLook {
     /// As `std::env::consts::OS` spells it; none for a login that did not
     /// sign in.
     pub system: Option<String>,
-    /// For [`Looked::Absent`] alone: the code of why no Hide is started
-    /// there.
+    /// For [`Looked::Absent`], and for a stopped Hide no app opens, which
+    /// a press starts again: the code of why no Hide is started there.
     pub leaves: Option<&'static str>,
     /// For [`Looked::Ready`] alone: where the machine stands on the rule
     /// every switch passes, as a look reads it ([`may_move`]), so a Mac
@@ -581,6 +581,14 @@ fn host_look(login: &dyn Login, reach: &Reach, looked: Looked) -> HostLook {
     let leaves = match (&looked, system.as_deref()) {
         (Looked::Absent, Some(system)) => takes_no_hide(login, system),
         (Looked::Absent, None) => Some(login.channel().not_reached()),
+        // A stopped Hide no app opens is started as an absent one is, under
+        // the same rule for a Mac (`install_refusal`).
+        (
+            Looked::NotRunning {
+                app: Some(false), ..
+            },
+            Some(system),
+        ) => install_refusal(system, std::env::consts::OS, None),
         _ => None,
     };
     let condition = match looked {

@@ -922,11 +922,15 @@ fn alias_way(alias: &str, looked: Option<&Value>) -> AliasWay {
     let line = match (state, leaves) {
         (Some("ready" | "update_here"), _) => return AliasWay::Pair,
         // A stopped Hide no app opens: the pairing starts it again, as the
-        // Add dialog's does (with-hide/hide issue 2854).
-        (Some("not_running"), _)
+        // Add dialog's does (with-hide/hide issue 2854), where a Hide may be
+        // started at all, the rule an absent one follows.
+        (Some("not_running"), leaves)
             if looked.is_some_and(|looked| looked["looked"]["app"] == false) =>
         {
-            return AliasWay::Pair;
+            match leaves {
+                None => return AliasWay::Pair,
+                Some(code) => leaves_line(alias, code),
+            }
         }
         (Some("absent"), None) => return AliasWay::Server,
         (Some("absent"), Some(code)) => leaves_line(alias, code),
@@ -1906,6 +1910,11 @@ mod tests {
         );
         let stopped = json!({"alias": "box", "looked": {"state": "not_running", "system": "linux", "app": false}, "system": "linux", "leaves": null});
         assert_eq!(alias_way("box", Some(&stopped)), AliasWay::Pair);
+        let stopped_mac = json!({"alias": "box", "looked": {"state": "not_running", "system": "macos", "app": false}, "system": "macos", "leaves": "ssh_mac_from_mac_only"});
+        assert_eq!(
+            alias_way("box", Some(&stopped_mac)),
+            AliasWay::OverSsh(Some(leaves_line("box", "ssh_mac_from_mac_only")))
+        );
         assert_eq!(alias_way("box", None), AliasWay::OverSsh(None));
         assert_eq!(
             alias_way("box", Some(&look("absent", Some("windows")))),

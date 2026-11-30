@@ -257,6 +257,8 @@ it("says in one line why a Host is not connected as a server, and makes SSH the 
   expect(await reason("studio", { looked: { state: "not_running", system: "macos" }, system: "macos", leaves: null })).toBe("Log in on that Mac");
   // A stopped Hide an app opens is opened there; one no app opens is started by Connect (with-hide/hide issue 2854).
   expect(await reason("box", { looked: { state: "not_running", system: "linux", app: true }, system: "linux", leaves: null })).toBe("Open Hide on that computer");
+  // A stopped Mac Hide no app opens follows the rule an absent one does: from a PC it is not started.
+  expect(await reason("studio", { looked: { state: "not_running", system: "macos", app: false }, system: "macos", leaves: "ssh_mac_from_mac_only" })).toBe("A Mac takes a Hide only from a Mac · to use it as a server, install Hide on that Mac and connect with a link");
   expect(await reason("win", { looked: { state: "absent" }, system: "windows", leaves: "windows" })).toBe("Windows can't be connected as a server with a button yet · to use it as a server, install Hide on that PC and connect with a link");
   expect(await reason("edge", { looked: { state: "not_reached" }, system: null, leaves: null })).toBe("SSH could not sign in without asking, so it cannot be connected as a server");
   expect(await reason("box", { looked: { state: "absent" }, system: "linux", leaves: "no_systemd" })).toBe("This device has no systemd, so it cannot be connected as a server");
