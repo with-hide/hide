@@ -729,8 +729,15 @@ where
     // typed, as a screen's of this machine are when it goes; nothing else
     // they sent acts now.
     crate::server::read_received(&mut stream, |text| {
-        if is_key_line(text) {
-            let _ = take_down(text, terminals.as_ref(), &own_node);
+        if is_key_line(text)
+            && let Err(reason) = take_down(text, terminals.as_ref(), &own_node)
+        {
+            hide_core::diagnostic!(json!({
+                "component": "node_relay",
+                "kind": "relay.terminals_line_refused",
+                "node": node,
+                "reason": reason,
+            }));
         }
     });
     tap.close();

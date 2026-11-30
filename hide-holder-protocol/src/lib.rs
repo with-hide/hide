@@ -107,6 +107,21 @@ pub const MAX_INPUT: usize = 64 * 1024;
 /// The most bytes one [`ClientMessage::Paste`] carries.
 pub const MAX_PASTE: usize = 512 * 1024;
 
+/// The most input bytes a holder keeps waiting for its program to take;
+/// past it the connection that sent them is closed (`input_queue_full`)
+/// and what did not fit is dropped.
+pub const MAX_QUEUED_INPUT: usize = 1024 * 1024;
+
+/// What bracketed paste adds around each [`ClientMessage::Paste`]: the
+/// start and end markers, six bytes each.
+pub const PASTE_MARKER_BYTES: usize = 12;
+
+/// The longest paste a node sends: what a holder with an empty queue takes
+/// whole, its [`MAX_PASTE`] pieces each with its markers. A longer one is
+/// refused whole by the node, never sent in part.
+pub const MAX_WHOLE_PASTE: usize =
+    MAX_QUEUED_INPUT - MAX_QUEUED_INPUT.div_ceil(MAX_PASTE) * PASTE_MARKER_BYTES;
+
 /// The most bytes a [`Submit`]'s submitting part carries, and the most its
 /// text carries beyond [`MAX_PASTE`]: a focus report before it and a paste
 /// boundary after it, as an agent prompt sends them.

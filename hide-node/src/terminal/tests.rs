@@ -3369,6 +3369,59 @@ fn a_pane_whose_holder_went_right_after_a_key_tells_nothing() {
     tells_nothing_until(&harness, "w1:p1", "controlling");
 }
 
+/// A paste longer than a holder takes whole is refused whole and nothing of
+/// it reaches the writer; one at the bound goes as one paste.
+#[test]
+fn a_paste_longer_than_a_holder_takes_whole_is_refused_and_nothing_is_sent() {
+    let harness = harness(RetryPolicy::Automatic);
+    let session = harness.controlling("w1:p1");
+    harness.paste(
+        "w1:p1",
+        &vec![b'a'; hide_holder_protocol::MAX_WHOLE_PASTE + 1],
+    );
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_overflow")
+    });
+    harness.paste("w1:p1", &vec![b'b'; hide_holder_protocol::MAX_WHOLE_PASTE]);
+    let line = loop {
+        let line = session.next_line();
+        assert_ne!(line["type"], "terminal.input", "{line}");
+        if line["type"] == "terminal.paste" {
+            break line;
+        }
+    };
+    // The first paste written is the one at the bound: the refused one
+    // wrote nothing.
+    let text = protocol::decode_base64(line["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text.len(), hide_holder_protocol::MAX_WHOLE_PASTE);
+    assert!(text.iter().all(|byte| *byte == b'b'));
+}
+
+/// A paste the holder dropped when it closed a connection the pane had
+/// already left for a newer one is still refused: the close is counted as
+/// answered, so nothing else would tell it.
+#[test]
+fn input_a_holder_dropped_on_a_connection_the_pane_already_left_is_refused() {
+    let harness = harness(RetryPolicy::Automatic);
+    // The earlier connection's release waits for the holder, so its reader
+    // is still there when the holder closes it.
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.paste("w1:p1", b"a long paste");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    first.close("input_queue_full", "the holder closed the connection");
+    let _again = harness.opened();
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_overflow")
+    });
+}
+
 /// A holder that closes a connection for input its program could not take
 /// in time drops that input, so the pane refuses it as an overflow; one that
 /// closes it for input the pane's terminal refused, as discarded.

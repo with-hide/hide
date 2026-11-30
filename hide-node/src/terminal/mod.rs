@@ -73,6 +73,16 @@ pub trait OutputSink: Send + Sync {
     /// sink that draws for a screen with no view of its own listens (a
     /// guest node's tap).
     fn grid(&self, _pane: &str, _rows: u16, _cols: u16) {}
+    /// The node refused typed input for `pane` ([`KEYS_NOT_SENT`]): the sink
+    /// tells the screens it serves that typed there, and answers whether the
+    /// node's linked core is told too. Asked whether a core is linked or
+    /// not, so a screen that typed hears it either way. Called with the
+    /// service's lock held, unlike [`OutputSink::output`]: it takes only its
+    /// own locks and never calls the service. A sink that serves no screen
+    /// of its own leaves it to the core.
+    fn key_refused(&self, _pane: &str, _kind: &'static str) -> bool {
+        true
+    }
 }
 
 pub use hide_node_link::terminal::ReportSink;
@@ -85,10 +95,11 @@ const MAX_UNATTACHED_PANES: usize = 2 * MAX_ATTACHED_PANES;
 
 /// The refusals of typed input the operator can act on while the pane
 /// stays connected: keys a pane's hold or writer could not take, keys a
-/// link or tap never sent, and keys sent just before a link ended that may
-/// not have arrived. A node reports them as errors; a device's and a
-/// guest's reach the operator's screen as this node's do, and the screen
-/// shows each as the input-lost notice (`web/src/errorNotice.ts`,
+/// link or tap never sent, and keys a link ended on before anything came
+/// back after them, which may not have arrived. A node reports them as
+/// errors; a device's and a guest's reach the operator's screen as this
+/// node's do, and the screen shows each as the input-lost notice
+/// (`web/src/errorNotice.ts`,
 /// `KEYS_LOST`, which also holds the core's own hold failure). Every other
 /// error a device sends stays a note in the log.
 pub const KEYS_NOT_SENT: [&str; 3] = [
@@ -991,6 +1002,29 @@ impl TerminalNode for Service {
     }
 
     fn type_into(&self, target: KeyTarget, input: ScreenInput, typed_at_unix_ms: u64) {
+        // A paste the pane's holder could not queue whole would reach the
+        // program cut, with its first lines entered, so it is refused whole
+        // and nothing is sent.
+        if let ScreenInput::Paste(text) = &input
+            && text.len() > hide_holder_protocol::MAX_WHOLE_PASTE
+        {
+            let subject = match &target {
+                KeyTarget::Pane(pane) | KeyTarget::Request(pane) => pane.clone(),
+            };
+            let bytes = text.len();
+            self.shared.run(|inner, _| {
+                inner.refuse(
+                    &subject,
+                    "terminal.input_overflow",
+                    format!(
+                        "A paste of {bytes} bytes into {subject} is more than its pane takes at once ({} bytes); nothing was sent",
+                        hide_holder_protocol::MAX_WHOLE_PASTE
+                    ),
+                    Instant::now(),
+                )
+            });
+            return;
+        }
         let typed = match input {
             ScreenInput::Keys(bytes) => Typed::Bytes(bytes),
             ScreenInput::Paste(text) => Typed::Paste(text),
@@ -1223,7 +1257,7 @@ impl Shared {
                 pane,
                 "terminal.input_unconfirmed",
                 format!(
-                    "Pane {pane} reconnected after its earlier connection ended without the holder's answer, so keys typed just before may not have arrived"
+                    "Pane {pane} reconnected after its earlier connection ended without the holder's answer, so keys nothing came back after may not have arrived"
                 ),
                 Instant::now(),
             )
@@ -2993,11 +3027,10 @@ impl Inner {
         let Some(entry) = self.panes.get_mut(pane) else {
             return;
         };
-        if entry.current_generation != Some(generation) {
-            return;
-        }
         // Told even when the writer's failure on the cut connection retired
-        // the session first: the holder's close is what names the keys.
+        // the session first, or a reconnect already moved the pane to a
+        // newer connection: the holder's close is what names the keys, and
+        // the reader counted it as answered, so nothing else tells them.
         if let Some(kind) = dropped_input(category)
             && !entry.closing
         {
@@ -3011,7 +3044,7 @@ impl Inner {
         let Some(entry) = self.panes.get_mut(pane) else {
             return;
         };
-        if entry.session.is_none() {
+        if entry.current_generation != Some(generation) || entry.session.is_none() {
             return;
         }
         self.retired.extend(entry.session.take());

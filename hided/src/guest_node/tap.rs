@@ -374,11 +374,7 @@ impl TapHub {
             match frame {
                 ToNode::Hello { .. } => {}
                 ToNode::Input { pane, bytes } => {
-                    self.typists.typed(
-                        &pane,
-                        super::typists::Side::Host,
-                        std::time::Instant::now(),
-                    );
+                    self.typists.typed(&pane, super::typists::Side::Host);
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Keys(bytes),
@@ -386,11 +382,7 @@ impl TapHub {
                     );
                 }
                 ToNode::Paste { pane, text } => {
-                    self.typists.typed(
-                        &pane,
-                        super::typists::Side::Host,
-                        std::time::Instant::now(),
-                    );
+                    self.typists.typed(&pane, super::typists::Side::Host);
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Paste(text),
@@ -551,6 +543,19 @@ impl OutputSink for TapHub {
     /// from the guest's own machine; the tap carries none.
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
 
+    /// A key refusal goes to each side that typed into the pane since its
+    /// last refusal: the host's window through the tap's `refused` frame,
+    /// and the guest's core when it typed or the host did not (the answer).
+    /// Under the service's lock: it takes the typists' lock and the tap
+    /// state's, and calls nothing of the node.
+    fn key_refused(&self, pane: &str, kind: &'static str) -> bool {
+        let told = self.typists.refused(pane);
+        if told.host {
+            self.refused_to_host(pane, kind);
+        }
+        told.guest
+    }
+
     fn grid(&self, pane: &str, rows: u16, cols: u16) {
         {
             let mut state = lock(&self.state);
@@ -603,6 +608,45 @@ mod tests {
             rows: 0,
             cols: 0,
         }
+    }
+
+    /// A key refusal for a pane the host typed into reaches the host over
+    /// the tap as a `refused` frame, with no guest core linked (the node's
+    /// report sink asks the tap first, `key_refused`), and the core is not
+    /// told; a pane only the guest typed into goes to its core alone.
+    #[test]
+    fn a_refusal_of_the_hosts_keys_reaches_the_host_without_the_guests_core() {
+        let root = short_root();
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let hub = Arc::new(TapHub::default());
+        {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || hub.accept(&listener));
+        }
+        let mut host = host(&endpoint);
+        assert!(matches!(told(&mut host), ToHost::Welcome { .. }));
+        hub.typists
+            .typed("w1:p1", super::super::typists::Side::Host);
+        hub.typists
+            .typed("w1:p2", super::super::typists::Side::Guest);
+        assert!(!OutputSink::key_refused(
+            hub.as_ref(),
+            "w1:p1",
+            "terminal.input_discarded"
+        ));
+        assert!(OutputSink::key_refused(
+            hub.as_ref(),
+            "w1:p2",
+            "terminal.input_discarded"
+        ));
+        assert_eq!(
+            told(&mut host),
+            ToHost::Refused {
+                pane: "w1:p1".to_owned(),
+                kind: "terminal.input_discarded".to_owned(),
+            }
+        );
     }
 
     /// D-55: the host is told the folder each pane was started in, once

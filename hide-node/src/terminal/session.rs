@@ -302,6 +302,15 @@ pub(super) enum WriterCommand {
 }
 
 impl WriterCommand {
+    /// Input the operator or the engine typed, which a holder that cuts the
+    /// connection before reading it would lose.
+    fn typed(&self) -> bool {
+        matches!(
+            self,
+            Self::Input(_) | Self::Paste(_) | Self::Keys(_) | Self::Submit(_) | Self::Engine { .. }
+        )
+    }
+
     fn input(bytes: &[u8]) -> Self {
         Self::Input(bytes.to_vec())
     }
@@ -380,12 +389,18 @@ pub(super) const RELEASE_BOUND: Duration = Duration::from_secs(1);
 struct WriterState {
     end: Mutex<LifeState>,
     moved: Condvar,
-    /// When its writer last wrote typed input (keys, a paste, a submission)
-    /// that nothing the holder sent has followed since, in milliseconds
-    /// from `born` plus one; 0 when every typed write was followed. The
-    /// reader clears it at each frame or copy it reads.
-    unheard_at: AtomicU64,
-    born: Instant,
+    /// Typed commands (keys, a paste, a submission, an engine's input) the
+    /// session handed its writer whose write has not returned yet: in
+    /// doubt whatever the reader hears, since nothing heard can follow a
+    /// write that has not happened.
+    in_flight: AtomicU64,
+    /// How many typed writes returned, a number each, so two writes in one
+    /// instant are told apart.
+    written: AtomicU64,
+    /// The highest of `written` the reader had seen when it read a frame or
+    /// a copy: every typed write up to it was followed by something the
+    /// holder sent.
+    heard: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -418,8 +433,9 @@ impl WriterLife {
                 doubt: false,
             }),
             moved: Condvar::new(),
-            unheard_at: AtomicU64::new(0),
-            born: Instant::now(),
+            in_flight: AtomicU64::new(0),
+            written: AtomicU64::new(0),
+            heard: AtomicU64::new(0),
         }))
     }
 
@@ -437,29 +453,40 @@ impl WriterLife {
         state.let_go && !state.doubt
     }
 
-    /// Its writer wrote typed input to the holder.
-    fn wrote_typed(&self) {
-        let at = self.0.born.elapsed().as_millis() as u64 + 1;
-        self.0.unheard_at.store(at, Ordering::Release);
+    /// The session handed its writer a typed command.
+    fn accepted_typed(&self) {
+        self.0.in_flight.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// Its reader read something the holder sent after what was written.
+    /// A typed command the writer was handed and will not write (the send
+    /// failed, or the engine's command ended before its turn).
+    fn dropped_typed(&self) {
+        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Its writer's write of a typed command returned.
+    fn wrote_typed(&self) {
+        self.0.written.fetch_add(1, Ordering::AcqRel);
+        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    /// Its reader read something the holder sent: every typed write that
+    /// had returned when it looked was followed. One load when nothing was
+    /// written since.
     fn heard(&self) {
-        if self.0.unheard_at.load(Ordering::Relaxed) != 0 {
-            self.0.unheard_at.store(0, Ordering::Release);
+        let written = self.0.written.load(Ordering::Acquire);
+        if written > self.0.heard.load(Ordering::Relaxed) {
+            self.0.heard.fetch_max(written, Ordering::AcqRel);
         }
     }
 
-    /// Whether a typed write is in doubt: nothing the holder sent has
-    /// followed it, and it is younger than the oldest key a pane is given
-    /// ([`super::input::HELD_INPUT_MAX_AGE`]). A key older than that is not
-    /// one the operator still waits on, so a connection that ends long
-    /// after the last key tells nothing.
+    /// Whether typed input is in doubt: a typed command still waits for its
+    /// write, or a write returned and nothing the holder sent has followed
+    /// it. No time ends a doubt: a holder or link that stalls for long
+    /// before it ends is the case the doubt is for.
     fn in_doubt(&self) -> bool {
-        let at = self.0.unheard_at.load(Ordering::Acquire);
-        at != 0
-            && (self.0.born.elapsed().as_millis() as u64 + 1).saturating_sub(at)
-                < super::input::HELD_INPUT_MAX_AGE.as_millis() as u64
+        self.0.in_flight.load(Ordering::Acquire) > 0
+            || self.0.written.load(Ordering::Acquire) > self.0.heard.load(Ordering::Acquire)
     }
 
     /// Decides its connection unless its reader already did: `answered`
@@ -700,8 +727,15 @@ impl Session {
             return command.refused(WriteRefused::Full);
         }
         self.unwritten.bytes.fetch_add(cost, Ordering::AcqRel);
+        let typed = command.typed();
+        if typed {
+            self.life.accepted_typed();
+        }
         writer.send(command).or_else(|SendError(command)| {
             self.unwritten.bytes.fetch_sub(cost, Ordering::AcqRel);
+            if typed {
+                self.life.dropped_typed();
+            }
             command.refused(WriteRefused::Failed(
                 "terminal control input channel is closed".to_owned(),
             ))
@@ -910,6 +944,7 @@ fn spawn_session_writer(
                     WriterCommand::Engine { input, command } => {
                         if !command.begin() {
                             unwritten.bytes.fetch_sub(cost, Ordering::AcqRel);
+                            ends.life.dropped_typed();
                             continue;
                         }
                         echo.input();
@@ -1116,6 +1151,54 @@ mod tests {
     use std::io::Write;
     use std::sync::Mutex;
     use std::sync::mpsc::Receiver;
+
+    /// A typed command still waiting for its write stays in doubt whatever the
+    /// reader hears, in a review's order: handed to the writer, its write
+    /// blocked, a frame read, the reaper deciding at its bound, then the write
+    /// returning.
+    #[test]
+    fn a_typed_write_still_in_flight_is_in_doubt_when_the_reaper_decides() {
+        let life = WriterLife::new();
+        life.accepted_typed();
+        life.heard();
+        life.decide(false);
+        life.wrote_typed();
+        assert!(life.take_doubt_once_decided());
+    }
+
+    /// A frame read clears only the writes that had returned when the reader
+    /// looked: a write that returns between the look and the clearing stays in
+    /// doubt, and two writes are two numbers however close in time.
+    #[test]
+    fn a_frame_clears_only_the_writes_returned_before_it_was_read() {
+        let life = WriterLife::new();
+        life.accepted_typed();
+        life.wrote_typed();
+        life.accepted_typed();
+        life.wrote_typed();
+        life.heard();
+        assert!(!life.in_doubt());
+        // The reader looks, then a write returns, then the reader clears what
+        // it saw.
+        let seen = life.0.written.load(Ordering::Acquire);
+        life.accepted_typed();
+        life.wrote_typed();
+        life.0.heard.fetch_max(seen, Ordering::AcqRel);
+        assert!(life.in_doubt());
+        life.heard();
+        assert!(!life.in_doubt());
+    }
+
+    /// No time ends a doubt: a key written and never followed is still in doubt
+    /// however long the connection stays silent before it ends.
+    #[test]
+    fn a_typed_write_never_followed_stays_in_doubt() {
+        let life = WriterLife::new();
+        life.accepted_typed();
+        life.wrote_typed();
+        life.decide(false);
+        assert!(life.take_doubt_once_decided());
+    }
 
     /// A pipe end that hands each flushed batch of lines to the test.
     struct Sink {

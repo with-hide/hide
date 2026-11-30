@@ -473,11 +473,23 @@ impl OutputSink for UplinkOutputs {
     }
 }
 
-struct UplinkReports(Arc<Uplink>);
+/// The service's reports, up the link; a key refusal is first offered to
+/// the node's own screen sink, which may tell a screen of its own and keep
+/// it from the core ([`OutputSink::key_refused`]).
+struct UplinkReports {
+    uplink: Arc<Uplink>,
+    screen: Option<Arc<dyn OutputSink>>,
+}
 
 impl ReportSink for UplinkReports {
     fn report(&self, report: TerminalReport) {
-        self.0.push_report(report);
+        if let (Some(screen), TerminalReport::Error { pane, kind, .. }) = (&self.screen, &report)
+            && let Some(listed) = super::KEYS_NOT_SENT.iter().find(|listed| **listed == kind)
+            && !screen.key_refused(pane, listed)
+        {
+            return;
+        }
+        self.uplink.push_report(report);
     }
 }
 
@@ -691,6 +703,15 @@ impl NodeTerminals {
     /// core-host-node-remote-core D-06): its panes run in its pane holders,
     /// and their output reaches its own `screen` always, and its link only
     /// while the core says a screen of the core's own draws them.
+    /// The service's report sink: up the link, a key refusal offered to
+    /// the node's screen sink first.
+    fn reports(&self) -> Arc<dyn ReportSink> {
+        Arc::new(UplinkReports {
+            uplink: Arc::clone(&self.uplink),
+            screen: self.screen.clone(),
+        })
+    }
+
     pub fn for_screen(screen: Arc<dyn OutputSink>, install: hide_host::kit::Installation) -> Self {
         let mut terminals = Self::new(install);
         terminals.uplink.withhold(true);
@@ -705,7 +726,7 @@ impl NodeTerminals {
         let started = Service::start(
             attacher,
             self.outputs(),
-            Arc::new(UplinkReports(Arc::clone(&self.uplink))),
+            self.reports(),
             super::RetryPolicy::Automatic,
         )
         .map_err(|error| format!("The device's terminal service could not start: {error}"))?;
@@ -805,7 +826,7 @@ impl hide_host::serve::Terminals for NodeTerminals {
                 state_dir: &state_dir,
             },
             self.outputs(),
-            Arc::new(UplinkReports(Arc::clone(&self.uplink))),
+            self.reports(),
         )?;
         *lock(&self.local) = Some(Arc::clone(&opened));
         let panes = super::engine_panes::LocalPanes::for_account(
@@ -1056,26 +1077,25 @@ struct ProxyState {
 }
 
 /// The panes whose keys a link wrote after the last line it brought back
-/// from the device, with when it last wrote one: if the link ends, those
-/// keys may not have arrived (D-19 sends nothing again, so they are told),
-/// as a session's in its holder connection are ([`super::session`]). Any
-/// terminal line heard counts (output, a report, a diagnostic); a device
-/// sends none on a timer, so a key that echoes nothing stays in doubt only
-/// until it is older than the bound below. The
-/// writer adds a pane and a heard line empties the set under the proxy's
-/// one lock, so a key the writer added is never lost between the two; a
-/// line already on its way when a key was written still empties it, which
-/// D-19 accepts. A key older than the oldest a pane is given
-/// ([`super::input::HELD_INPUT_MAX_AGE`]) is no longer one the operator
-/// waits on, so a link that ends long after the last key tells nothing.
-/// Past [`REMEMBERED_PANES`] panes the rest share one entry.
+/// from the device, each with the number of its last key line written: if
+/// the link ends, those keys may not have arrived (D-19 sends nothing
+/// again, so they are told), as a session's in its holder connection are
+/// ([`super::session`]). Any terminal line on the link counts as heard
+/// (output, a report, a diagnostic, of any pane): the doubt asks whether
+/// the link carried anything back after the key, since a key may echo
+/// nothing in its own pane. No time ends a doubt: a link that stalls for
+/// long before it ends is the case it is for, and a key into a program
+/// that stays silent is told once when the link ends. A heard line clears
+/// only the keys numbered up to what the writer had written when the line
+/// was read, so a key written after that stays. Past [`REMEMBERED_PANES`]
+/// panes the rest share one entry.
 #[derive(Default)]
-struct Unheard(HashMap<String, Instant>);
+struct Unheard(HashMap<String, u64>);
 
 impl Unheard {
-    fn wrote(&mut self, pane: &str, now: Instant) {
-        if let Some(at) = self.0.get_mut(pane) {
-            *at = now;
+    fn wrote(&mut self, pane: &str, number: u64) {
+        if let Some(last) = self.0.get_mut(pane) {
+            *last = number;
             return;
         }
         let pane = if self.0.len() >= REMEMBERED_PANES {
@@ -1083,20 +1103,17 @@ impl Unheard {
         } else {
             pane
         };
-        self.0.insert(pane.to_owned(), now);
+        self.0.insert(pane.to_owned(), number);
     }
 
-    fn heard(&mut self) {
-        self.0.clear();
+    /// A line was read when the writer had written up to `seen`.
+    fn heard(&mut self, seen: u64) {
+        self.0.retain(|_, last| *last > seen);
     }
 
-    /// The panes whose keys are still in doubt now.
-    fn take(&mut self, now: Instant) -> HashSet<String> {
-        std::mem::take(&mut self.0)
-            .into_iter()
-            .filter(|(_, at)| now.saturating_duration_since(*at) < super::input::HELD_INPUT_MAX_AGE)
-            .map(|(pane, _)| pane)
-            .collect()
+    /// The panes whose keys are still in doubt.
+    fn take(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.0).into_keys().collect()
     }
 }
 
@@ -1290,9 +1307,12 @@ struct ProxyShared {
     /// The log records this link's lines made in the current second.
     records: Mutex<RecordWindow>,
     permits: Arc<std::sync::atomic::AtomicUsize>,
-    /// [`ProxyState::unheard`] may name a pane: a line heard takes the
-    /// state's lock only then, never for every frame.
-    keys_unheard: std::sync::atomic::AtomicBool,
+    /// Key lines the writer wrote, each one number ([`Unheard`]).
+    keys_written: std::sync::atomic::AtomicU64,
+    /// The most of `keys_written` a heard line has cleared: a line heard
+    /// takes the state's lock only when the writer wrote past it, never for
+    /// every frame.
+    keys_heard: std::sync::atomic::AtomicU64,
 }
 
 /// How many log records, and how many bytes of them, a device's lines may
@@ -1376,7 +1396,8 @@ impl DeviceTerminals {
             ready: Condvar::new(),
             records: Mutex::default(),
             permits: Arc::default(),
-            keys_unheard: Default::default(),
+            keys_written: Default::default(),
+            keys_heard: Default::default(),
             sink,
         });
         let writer = Arc::clone(&shared);
@@ -1676,7 +1697,7 @@ impl ProxyShared {
                 TerminalReport::Error {
                     pane,
                     kind: "terminal.input_unconfirmed".to_owned(),
-                    message: "The connection to the device closed just after these keys were sent, so they may not have arrived".to_owned(),
+                    message: "The connection to the device closed before anything came back after these keys, so they may not have arrived".to_owned(),
                 },
             );
         }
@@ -1727,14 +1748,15 @@ impl ProxyShared {
     }
 
     fn inbound(&self, line: &[u8]) {
-        // The writer sets the flag and the set under the state's lock, and
-        // this clears both under it, so the lock is taken only after keys
-        // were written and nothing written in between is cleared unseen.
-        if self.keys_unheard.load(std::sync::atomic::Ordering::Acquire) {
+        // What the writer had written when this line was read: one load,
+        // and the lock only when it wrote past what was cleared. A key it
+        // writes after this load has a larger number and stays.
+        let seen = self.keys_written.load(std::sync::atomic::Ordering::Acquire);
+        if seen > self.keys_heard.load(std::sync::atomic::Ordering::Acquire) {
             let mut state = lock(&self.state);
-            state.unheard.heard();
-            self.keys_unheard
-                .store(false, std::sync::atomic::Ordering::Release);
+            state.unheard.heard(seen);
+            self.keys_heard
+                .fetch_max(seen, std::sync::atomic::Ordering::AcqRel);
         }
         let up = match serde_json::from_slice::<TerminalLine<TerminalUp>>(line) {
             Ok(line) => line.terminal,
@@ -1924,7 +1946,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
                 if state.stopping {
                     state.permits.clear();
                     let unsent = unwritten_keys(state.lines.drain(..));
-                    let unheard = state.unheard.take(Instant::now());
+                    let unheard = state.unheard.take();
                     let refused = state.refusals.close();
                     drop(state);
                     shared.link_left(unsent, unheard, refused, "stopped", true);
@@ -1935,7 +1957,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
                     let reason = state.failed.clone().unwrap_or_else(|| STALLED.to_owned());
                     // What waited was dropped and logged by the stall; keys
                     // written before it are told, as a failed link's are.
-                    let unheard = state.unheard.take(Instant::now());
+                    let unheard = state.unheard.take();
                     drop(state);
                     link.end(&reason);
                     shared.link_left(HashMap::new(), unheard, Vec::new(), &reason, false);
@@ -1985,10 +2007,11 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
             Ok(()) => {
                 state.sent(&next);
                 if let Waiting::Keys { pane, .. } = &next {
-                    state.unheard.wrote(pane, Instant::now());
-                    shared
-                        .keys_unheard
-                        .store(true, std::sync::atomic::Ordering::Release);
+                    let number = shared
+                        .keys_written
+                        .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                        + 1;
+                    state.unheard.wrote(pane, number);
                 }
                 continue;
             }
@@ -2023,7 +2046,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
         state.end_link = false;
         state.failed = Some(reason.clone());
         state.permits.clear();
-        let unheard = state.unheard.take(Instant::now());
+        let unheard = state.unheard.take();
         drop(state);
         // The pane's state reads the link's end, so keys it never wrote go
         // to the log; keys it wrote are told, since nothing says whether

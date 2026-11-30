@@ -94,8 +94,9 @@ const LOGGED_RETURN_BYTES: u64 = 1024 * 1024;
 const ANSWER_QUEUE_CAP: usize = 64 * 1024;
 
 /// The most input bytes waiting for the program to take them; past it the
-/// connection that sent them is closed (`input_queue_full`).
-const INPUT_QUEUE_CAP: usize = 1024 * 1024;
+/// connection that sent them is closed (`input_queue_full`). One constant
+/// both ends read: a node refuses a paste that could not fit it whole.
+const INPUT_QUEUE_CAP: usize = hide_holder_protocol::MAX_QUEUED_INPUT;
 
 /// The least a queued submission counts against [`INPUT_QUEUE_CAP`]: it
 /// holds the writer for its gap whatever its size, so at most 256 wait,

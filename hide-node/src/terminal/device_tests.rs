@@ -58,7 +58,10 @@ fn reports_go_up_first_and_panes_take_turns() {
 #[test]
 fn a_device_past_its_unsent_reports_keeps_each_panes_last_state() {
     let uplink = Arc::new(Uplink::default());
-    let reports = UplinkReports(Arc::clone(&uplink));
+    let reports = UplinkReports {
+        uplink: Arc::clone(&uplink),
+        screen: None,
+    };
     for at in 0..2 * MAX_UNSENT_REPORT_LINES as u64 {
         reports.report(TerminalReport::Input {
             pane: "w1:p1".into(),
@@ -322,6 +325,74 @@ fn a_resident_nodes_pane_goes_up_only_while_its_core_has_it_attached() {
         1,
     );
     assert_eq!(pane.next_input(), b"typed");
+}
+
+/// A resident node's screen sink that records each key refusal it is
+/// offered and keeps them from the core.
+#[derive(Default)]
+struct RefusalsSeen(Mutex<Vec<(String, &'static str)>>);
+
+impl OutputSink for RefusalsSeen {
+    fn output(&self, _pane: &str, _bytes: &[u8], _full: bool) {}
+    fn forget(&self, _pane: &str) {}
+    fn clipboard(&self, _pane: &str, _text: &[u8]) {}
+    fn key_refused(&self, pane: &str, kind: &'static str) -> bool {
+        lock(&self.0).push((pane.to_owned(), kind));
+        false
+    }
+}
+
+/// A key a pane's hold refuses (here: the pane released before it
+/// attached) reaches the node's own screen sink with no core linked (the
+/// guest away), so the host that typed it hears it; the sink kept it from
+/// the core, so nothing waits to go up. No time decides who is told.
+#[test]
+fn a_key_refusal_reaches_a_resident_nodes_screen_with_no_core_linked() {
+    let (opened_tx, _opened) = channel();
+    let seen = Arc::new(RefusalsSeen::default());
+    let node = NodeTerminals::resident(
+        Arc::clone(&seen) as Arc<dyn OutputSink>,
+        ResidentFolders {
+            state_dir: std::path::PathBuf::new(),
+            holders_home: std::path::PathBuf::new(),
+        },
+        hide_host::kit::Installation::default(),
+    );
+    node.start_service(Box::new(FakeAttacher {
+        opened: Mutex::new(opened_tx),
+        refuse: Mutex::new(None),
+        holds_release: Default::default(),
+    }))
+    .unwrap();
+    // Asked to attach with no size and none from this attacher, the pane
+    // waits for one, holding the host's key.
+    TerminalNode::control(
+        &node,
+        TerminalControl::Attach {
+            pane: "w1:p1".into(),
+            size: None,
+            manual: false,
+        },
+    );
+    TerminalNode::type_into(
+        &node,
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"ls\r".to_vec()),
+        1,
+    );
+    TerminalNode::control(
+        &node,
+        TerminalControl::Release {
+            pane: "w1:p1".into(),
+            message: "hidden".into(),
+        },
+    );
+    wait_for(|| {
+        lock(&seen.0)
+            .iter()
+            .any(|(pane, kind)| pane == "w1:p1" && *kind == "terminal.input_discarded")
+    });
+    assert!(lock(&node.uplink.state).reports.is_empty());
 }
 
 /// PRD device-connect-iroh B10, D-74: a screen on the host's tap sizes a
@@ -1092,6 +1163,23 @@ fn a_line_heard_while_a_key_is_on_its_way_leaves_that_key_unheard() {
     assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p2"]);
 }
 
+/// A heard line clears only the keys written before it was read, in a
+/// review's order: the reader looks, the writer writes a key, the reader
+/// clears what it saw; and two keys written at once are two numbers.
+#[test]
+fn a_key_written_after_a_line_was_read_stays_unheard() {
+    let mut unheard = Unheard::default();
+    unheard.wrote("w1:p1", 1);
+    let seen = 1;
+    unheard.wrote("w1:p2", 2);
+    unheard.heard(seen);
+    assert_eq!(unheard.take(), HashSet::from(["w1:p2".to_owned()]));
+    unheard.wrote("w1:p1", 3);
+    unheard.wrote("w1:p2", 4);
+    unheard.heard(3);
+    assert_eq!(unheard.take(), HashSet::from(["w1:p2".to_owned()]));
+}
+
 /// A link the writer ends because it fell behind tells the panes whose keys
 /// it wrote unheard before it stalled, as a link that failed does.
 #[test]
@@ -1263,7 +1351,8 @@ fn held_proxy() -> (ProxyShared, Arc<Heard>) {
         device: "mini".into(),
         link: 7,
         permits: Arc::default(),
-        keys_unheard: Default::default(),
+        keys_written: Default::default(),
+        keys_heard: Default::default(),
         state: Mutex::default(),
         ready: Condvar::new(),
         sink: Arc::clone(&heard) as Arc<dyn DeviceSink>,

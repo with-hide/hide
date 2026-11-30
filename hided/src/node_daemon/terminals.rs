@@ -49,10 +49,12 @@ pub struct ScreenTerminals {
     ready: Notify,
     /// Keys each screen typed for the core's panes that were not sent.
     pub(super) unsent: Arc<UnsentNotices>,
-    /// [`HeldLines::unheard`] may name a screen: a line heard takes the
-    /// held lines' lock only then, never for every frame. Set and cleared
-    /// under that lock.
-    keys_unheard: std::sync::atomic::AtomicBool,
+    /// Key lines that went up the relay, each one number
+    /// ([`HeldLines::unheard`]).
+    keys_written: std::sync::atomic::AtomicU64,
+    /// The most of `keys_written` a heard line has cleared: a line heard
+    /// takes the held lines' lock only when keys went up past it.
+    keys_heard: std::sync::atomic::AtomicU64,
 }
 
 /// Why a key a screen typed for one of the core's panes was not sent.
@@ -186,7 +188,7 @@ impl UnsentScreen {
             notices.push((
                 "terminal.input_unconfirmed",
                 format!(
-                    "The relay to the core ended just after {unconfirmed} key lines for its panes were sent, so they may not have arrived"
+                    "The relay to the core ended before anything came back after {unconfirmed} key lines for its panes, so they may not have arrived"
                 ),
             ));
         }
@@ -207,12 +209,12 @@ struct HeldLines {
     lines: VecDeque<HeldLine>,
     bytes: usize,
     /// The screens whose key lines went up the relay after the last line
-    /// the core sent down it, with when the last one went: if the relay
-    /// ends, those keys may not have arrived, unless they are older than
-    /// the oldest key a pane is given (`HELD_INPUT_MAX_AGE_MS`), which the
-    /// operator no longer waits on. Bounded by the screen connections, and
-    /// emptied by each line heard.
-    unheard: HashMap<u64, Instant>,
+    /// the core sent down it, with the number of the last one: if the relay
+    /// ends, those keys may not have arrived, however long ago they went (a
+    /// relay that stalls before it ends is the case this is for). Bounded by
+    /// the screen connections; a line heard clears the keys numbered up to
+    /// what had gone up when it was read.
+    unheard: HashMap<u64, u64>,
 }
 
 struct HeldLine {
@@ -321,36 +323,28 @@ impl ScreenTerminals {
             held: Mutex::new(HeldLines::default()),
             ready: Notify::new(),
             unsent: Arc::default(),
-            keys_unheard: Default::default(),
+            keys_written: Default::default(),
+            keys_heard: Default::default(),
         }
     }
 
     /// A line came down the relay from the core: the key lines written
     /// before it are no longer in doubt.
     fn heard(&self) {
-        if self.keys_unheard.load(std::sync::atomic::Ordering::Acquire) {
+        let seen = self.keys_written.load(std::sync::atomic::Ordering::Acquire);
+        if seen > self.keys_heard.load(std::sync::atomic::Ordering::Acquire) {
             let mut held = lock(&self.held);
-            held.unheard.clear();
-            self.keys_unheard
-                .store(false, std::sync::atomic::Ordering::Release);
+            held.unheard.retain(|_, last| *last > seen);
+            self.keys_heard
+                .fetch_max(seen, std::sync::atomic::Ordering::AcqRel);
         }
     }
 
     /// The relay ended: each screen whose keys went up after the last line
     /// heard is told they may not have arrived (D-19 sends nothing again).
     fn relay_left(&self) {
-        let unheard = {
-            let mut held = lock(&self.held);
-            self.keys_unheard
-                .store(false, std::sync::atomic::Ordering::Release);
-            std::mem::take(&mut held.unheard)
-        };
-        let doubt = Duration::from_millis(hide_node_link::terminal::HELD_INPUT_MAX_AGE_MS);
-        let now = Instant::now();
-        for (connection, _) in unheard
-            .into_iter()
-            .filter(|(_, at)| now.saturating_duration_since(*at) < doubt)
-        {
+        let unheard = std::mem::take(&mut lock(&self.held).unheard);
+        for connection in unheard.into_keys() {
             hide_core::diagnostic!(json!({
                 "component": "node_daemon",
                 "kind": "terminals.keys_unconfirmed",
@@ -615,12 +609,12 @@ where
             return;
         }
         if let Some(connection) = in_flight.connection.take() {
-            lock(&terminals.held)
-                .unheard
-                .insert(connection, Instant::now());
-            terminals
-                .keys_unheard
-                .store(true, std::sync::atomic::Ordering::Release);
+            let mut held = lock(&terminals.held);
+            let number = terminals
+                .keys_written
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+                + 1;
+            held.unheard.insert(connection, number);
         }
     }
 }
