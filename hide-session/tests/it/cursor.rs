@@ -801,8 +801,9 @@ fn a_session_whose_folder_cannot_be_confirmed_is_skipped_not_refused() {
 /// store or its sidecar, which moves their times alone, does not.
 #[test]
 fn a_cursor_look_moves_its_write_mark_with_a_step_and_not_with_a_touch() {
-    if ran_in_default_root_child("a_cursor_look_moves_its_write_mark_with_a_step_and_not_with_a_touch")
-    {
+    if ran_in_default_root_child(
+        "a_cursor_look_moves_its_write_mark_with_a_step_and_not_with_a_touch",
+    ) {
         return;
     }
     let fixture = Fixture::new();

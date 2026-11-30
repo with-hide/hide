@@ -1025,7 +1025,12 @@ mod tests {
                     tick(&mut ledger, &[active(now)], now).unwrap();
                 }
                 now += TICK_MS;
-                tick(&mut ledger, &[back(reading(&watch.id, 10), now - TICK_MS)], now).unwrap();
+                tick(
+                    &mut ledger,
+                    &[back(reading(&watch.id, 10), now - TICK_MS)],
+                    now,
+                )
+                .unwrap();
                 assert!(
                     summaries(&ledger).is_empty(),
                     "{source} at {now} is told: {:?}",
@@ -1276,7 +1281,12 @@ mod tests {
         let mut ledger = Ledger::default();
         let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
         for minute in 1..=30 {
-            tick(&mut ledger, &[resting(&watch.id, 100)], 10 + minute * TICK_MS).unwrap();
+            tick(
+                &mut ledger,
+                &[resting(&watch.id, 100)],
+                10 + minute * TICK_MS,
+            )
+            .unwrap();
         }
         let saved = ledger.bytes().unwrap();
 
@@ -1290,12 +1300,21 @@ mod tests {
         // The same file as an older core wrote it, with no write mark.
         let mut value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
         for watch in value["watches"].as_array_mut().unwrap() {
-            watch.as_object_mut().unwrap().remove("last_write_mark").unwrap();
+            watch
+                .as_object_mut()
+                .unwrap()
+                .remove("last_write_mark")
+                .unwrap();
         }
         let mut older: Ledger = serde_json::from_value(value).unwrap();
         let mut told = Vec::new();
         for minute in 50..=70 {
-            tick(&mut older, &[resting(&watch.id, 200)], 10 + minute * TICK_MS).unwrap();
+            tick(
+                &mut older,
+                &[resting(&watch.id, 200)],
+                10 + minute * TICK_MS,
+            )
+            .unwrap();
             if told.is_empty() && older.watches[0].warning_count == 1 {
                 told.push((minute, summaries(&older)));
             }

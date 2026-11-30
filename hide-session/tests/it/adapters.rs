@@ -6078,7 +6078,9 @@ fn a_look_moves_its_write_mark_only_when_a_record_is_written() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 file_of_length(&path, bytes, found);
-            } else if path.extension().is_some_and(|extension| extension == "jsonl")
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
                 && std::fs::metadata(&path).unwrap().len() == bytes
             {
                 found.push(path);
