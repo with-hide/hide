@@ -1,4 +1,4 @@
-// How a bot looks (an external tool that ran `hide access request`): one of
+// How a bot looks (an external tool that ran `hide bot request`): one of
 // seven owls on one of seven tile colours, both read from its name, so the
 // same bot looks the same on the rail, in Settings, on a pane head and on the
 // phone without the core storing a choice. Every surface draws it through

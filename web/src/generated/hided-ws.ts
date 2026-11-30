@@ -948,7 +948,7 @@ export interface AutomationResult {
   code?: string;
 }
 /**
- * A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide access join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.
+ * A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.
  */
 export interface AccessCall {
   request_id: string;
@@ -993,7 +993,7 @@ export interface AccessSnapshot {
    */
   pending: AccessPending[];
   /**
-   * Bots the operator made in Settings that wait for a program to join with their one-time code (`hide access join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.
+   * Bots the operator made in Settings that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.
    */
   invites: AccessInvite[];
   /**

@@ -225,14 +225,14 @@ Making a bot and the bots waiting for their AI are this machine's own window's a
 
 봇 만들기, a secondary button at the head of 연결된 봇, opens the make dialog: the name the AI will use in Hide (영문·숫자·`. _ -`, 64자까지) with the owl it gets drawn beside the field as it is typed, and the two modes with one line each, 봇 공간 · 봇이 띄운 일은 봇 칸에 따로 모이고, 확인할 것도 봇이 받아요. 내 작업은 못 건드려요 and 전체 · 봇이 띄운 일도 내 목록에 들어오고, 확인할 것은 나에게 와요. 내 작업도 다룰 수 있어요, with 봇 공간 chosen, the narrower.
 만들기 is off until the name is one the core takes; a name the core refuses says why under the field (같은 이름의 봇이 이미 있어요, the 16 bots full, four bots already waiting).
-The core answers with the bot and a one-time code, and the dialog gives way to the sentence for the AI that will use it, `Hide의 <name> 봇으로 일해 주세요. <machine>에서 \`hide access join <code>\` 명령을 실행하고, 연결되면 \`hide guide\`의 Bots 부분을 읽고 그대로 따라 주세요.`, where the machine is the core's by its own name, never This Mac, since the reader is on another machine's screen; 복사 copies it, and the note says 코드는 10분 안에 한 번만 쓸 수 있어요.
+The core answers with the bot and a one-time code, and the dialog gives way to the sentence for the AI that will use it, `Hide의 <name> 봇으로 일해 주세요. <machine>에서 \`hide bot join <code>\` 명령을 실행하고, 연결되면 \`hide guide\`의 Bots 부분을 읽고 그대로 따라 주세요.`, where the machine is the core's by its own name, never This Mac, since the reader is on another machine's screen; 복사 copies it, and the note says 코드는 10분 안에 한 번만 쓸 수 있어요.
 The sentence closes on its own once its bot no longer waits: joined, taken back, or gone with a restart.
 
 연결 기다리는 봇 (with its count) lists the bots made here whose AI has not joined yet, at most four: the owl dimmed, the name with its mode as a pill, and `n분 남음` from the code's expiry; 문장 복사 reads the live code again from the core and copies the sentence, and 취소 takes the bot back.
 A bot whose code ran out keeps its row and its name, holds none of the 16 places, and says 코드 만료 with 새 코드, which opens the sentence with a new code and ten more minutes.
-The bot moves to 연결된 봇 when its AI runs `hide access join` with the code; the codes live in the daemon's memory only, so a restart drops the bots still waiting.
+The bot moves to 연결된 봇 when its AI runs `hide bot join` with the code; the codes live in the daemon's memory only, so a restart drops the bots still waiting.
 
-승인 대기 (with its count) lists the requests a program put up itself with `hide access request --name <name>`, one row per request: the owl the bot will get and the name it asked under, then the machine, the program that asked (or 알 수 없는 프로그램 when the system did not say) and when it asked.
+승인 대기 (with its count) lists the requests a program put up itself with `hide bot request --name <name>`, one row per request: the owl the bot will get and the name it asked under, then the machine, the program that asked (or 알 수 없는 프로그램 when the system did not say) and when it asked.
 Under them the same two modes, with 봇 공간 chosen; the approve button names the choice, 봇 공간으로 승인 or 전체로 승인, a secondary button beside 거절; the core's answer takes the request out of the group, and an approved one appears in the list below.
 
 연결된 봇 · n / 16 lists the approved bots in the order they were approved.

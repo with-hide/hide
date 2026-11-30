@@ -12,7 +12,7 @@ import type { HideRunner } from "../../web/e2e/engine-fixture";
 import { corePaneFocus, withControl } from "../../web/e2e/daemon-actions";
 import type { Daemon } from "../../web/e2e/hided-fixture";
 
-export type SpawnedAgent = { id: string; pane: string; machine: string; parent: string | null; origin: string | null; watch: string | null; session: string };
+export type SpawnedAgent = { id: string; pane: string; device_id: string; parent: string | null; origin: string | null; watch: string | null; session: string };
 
 /**
  * A repository `<root>/repo` on `main` with one commit and a linked

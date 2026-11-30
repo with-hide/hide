@@ -430,7 +430,7 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
     for args in [&["automation", "list"][..], &["automation", "pause", &id]] {
         let ran = held.run(args);
         assert!(
-            !ran.ok && ran.out.contains("access_not_own_work"),
+            !ran.ok && ran.out.contains("bot_not_own_work"),
             "{args:?}: {}",
             ran.out
         );
@@ -443,6 +443,86 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
     refused(
         &tool.run(&["automation", "show", &id]),
         "automation_unknown",
+    );
+    running.stop();
+}
+
+/// The edge's automation paths (`cli_answer::RENAMES`) against what the
+/// real `hide` prints: a run the core recorded as stopped because the core
+/// moved to another device (`automation_machine_changed`, kept so in the
+/// saved book) prints its new code at `automation.records[].reason` for
+/// `show` and at `items[].last_record.reason` for `list`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_the_moved_core_stopped_prints_its_new_code_where_the_edge_renames_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut env = daemon_env(dir.path());
+    env.keep_alive = true;
+    env.idle_secs = 600;
+    let running = hided::start_daemon(env.clone()).await.unwrap();
+    let mut settings = crate::access::Window::open(&running).await;
+    let tool = acting_tool(dir.path(), &mut settings, "mover", json!({"kind": "all"})).await;
+    let made = tool.run(&[
+        "automation",
+        "add",
+        "--name",
+        "Moved",
+        "--brief",
+        "Sort the issues",
+        "--schedule",
+        "daily 09:00",
+        "--kind",
+        "claude",
+    ]);
+    assert!(made.ok, "{}", made.out);
+    let id = made.json()["value"]["automation"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(settings);
+    // Dropped, not only stopped: the drop saves the core's state, the
+    // automations' book among it, and lets go of the state folder.
+    drop(running);
+
+    let store = hide_kit::layout::automations_store(&env.state_dir);
+    let mut book: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    let automation = book["automations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|automation| automation["id"] == id.as_str())
+        .expect("the book keeps the automation");
+    automation["records"] = json!([{
+        "kind": "run", "number": 1, "trigger": "manual", "started_at_unix_ms": 1_000,
+        "ended_at_unix_ms": 2_000, "state": "failed", "attempt": 1,
+        "reason": hide_core::automations::MACHINE_CHANGED,
+    }]);
+    automation["next_run_number"] = json!(2);
+    std::fs::write(&store, serde_json::to_vec_pretty(&book).unwrap()).unwrap();
+
+    let running = hided::start_daemon(env).await.unwrap();
+    let shown = tool.run(&["automation", "show", &id]);
+    assert!(shown.ok, "{}", shown.out);
+    let shown = shown.json();
+    assert_eq!(
+        shown["value"]["automation"]["records"][0]["reason"], "automation_device_changed",
+        "{shown}"
+    );
+    let listed = tool.run(&["automation", "list"]);
+    assert!(listed.ok, "{}", listed.out);
+    let listed = listed.json();
+    assert_eq!(
+        listed["value"]["items"][0]["last_record"]["reason"], "automation_device_changed",
+        "{listed}"
+    );
+    assert!(
+        !shown.to_string().contains("\"automation_machine_changed\""),
+        "{shown}"
+    );
+    assert!(
+        !listed
+            .to_string()
+            .contains("\"automation_machine_changed\""),
+        "{listed}"
     );
     running.stop();
 }

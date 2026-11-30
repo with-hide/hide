@@ -205,10 +205,20 @@ impl Ran {
         serde_json::from_str(line.unwrap_or_else(|| panic!("no JSON line: {}", self.out))).unwrap()
     }
 
-    /// Asserts a refusal with `code` and the next action that code says.
+    /// Asserts a refusal with the core's `code` and the next action that code
+    /// says; the command line prints the code in its current spelling
+    /// (`hided::cli_answer`), never in the old one.
     fn refused(&self, code: &str) {
         assert!(!self.ok, "{code} expected, the command ran: {}", self.out);
-        assert!(self.out.contains(code), "{code} expected: {}", self.out);
+        let printed = hided::cli_answer::code(code);
+        assert!(
+            self.out.contains(printed),
+            "{printed} expected: {}",
+            self.out
+        );
+        if printed != code {
+            assert!(!self.out.contains(code), "{code} printed: {}", self.out);
+        }
         if let Some(next) = hided::access::next_action(code) {
             assert!(
                 self.out.contains(next),
@@ -345,7 +355,7 @@ impl Tool {
             value["next_action"]
                 .as_str()
                 .unwrap()
-                .contains(&format!("hide access request --name {name}")),
+                .contains(&format!("hide bot request --name {name}")),
             "{}",
             ran.out
         );
@@ -774,7 +784,8 @@ async fn a_request_waits_for_its_answer_and_a_later_command_picks_up_the_key() {
     running.stop();
 }
 
-/// B19: a home with two keys runs as neither until `HIDE_ACCESS` picks one.
+/// B19: a home with two keys runs as neither until `HIDE_BOT`, or its first
+/// name `HIDE_ACCESS`, picks one; the two naming different bots refuse.
 // The daemon runs on this test's runtime while a fake tool's `hide` blocks
 // a thread of it, so it needs threads of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -797,6 +808,22 @@ async fn a_home_with_two_keys_needs_hide_access_to_choose() {
     );
     assert!(chosen.ok, "{}", chosen.out);
     assert_eq!(chosen.json()["value"]["name"], "second");
+    let chosen = tool.run_with(&["bot", "status", "--json"], &[("HIDE_BOT", "first")]);
+    assert!(chosen.ok, "{}", chosen.out);
+    assert_eq!(chosen.json()["value"]["name"], "first");
+    let both = tool.run_with(
+        &["bot", "status", "--json"],
+        &[("HIDE_BOT", "first"), ("HIDE_ACCESS", "second")],
+    );
+    both.refused("environment_invalid");
+    let next = both.json()["next_action"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        next.contains("HIDE_BOT") && next.contains("HIDE_ACCESS"),
+        "{next}"
+    );
     running.stop();
 }
 
@@ -906,11 +933,7 @@ fn a_project(env: &Env) -> PathBuf {
 /// The refusal an own-mode bot gets for what is not its own work.
 fn not_own(ran: Ran, what: &str) {
     assert!(!ran.ok, "{what} ran: {}", ran.out);
-    assert!(
-        ran.out.contains("access_not_own_work"),
-        "{what}: {}",
-        ran.out
-    );
+    assert!(ran.out.contains("bot_not_own_work"), "{what}: {}", ran.out);
     assert!(
         ran.out
             .contains(hide_core::access::NOT_OWN_WORK_NEXT_ACTION),

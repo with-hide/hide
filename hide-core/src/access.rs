@@ -1,7 +1,7 @@
 //! External tools' connections to this core (PRD hide-external-control).
 //!
 //! A program outside every Hide pane on the core's own machine (a chat
-//! gateway, a cron job, a script) asks once with `hide access request
+//! gateway, a cron job, a script) asks once with `hide bot request
 //! --name <name>`; the operator approves it as a bot from Settings, in one
 //! of two modes, the whole Hide or its own work, and from then on the bot
 //! runs the ordinary `hide` commands as that connection.
@@ -15,7 +15,7 @@
 //!
 //! The operator can also make a bot first, in Settings: a name and a mode
 //! that wait, as an invite, for a program to join with the one-time code
-//! the screen shows (`hide access join <code>`). The invite and its code
+//! the screen shows (`hide bot join <code>`). The invite and its code
 //! live in memory alone, like a request: a restart drops them, and the
 //! operator makes the bot again.
 //!
@@ -188,7 +188,7 @@ pub struct Pending {
 }
 
 /// A bot the operator made in Settings that waits for a program to join it
-/// with its code (`hide access join`). Memory only: never in the store and
+/// with its code (`hide bot join`). Memory only: never in the store and
 /// never in the snapshot, which carry its name, mode and time alone.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Invite {
@@ -254,7 +254,7 @@ impl Ended {
     }
 }
 
-/// Where a key stands, as `hide access request` and `status` answer it.
+/// Where a key stands, as `hide bot request` and `status` answer it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Standing {
     Pending {
@@ -334,7 +334,7 @@ pub fn access_context(node: &str, connection: &str) -> crate::workspace_control:
 /// alone; hided hashes the key the tool sent and forgets it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Call {
-    /// `hide access request`: put up, or answer where the key stands.
+    /// `hide bot request`: put up, or answer where the key stands.
     Request {
         name: String,
         key_sha256: String,
@@ -342,9 +342,9 @@ pub enum Call {
         /// The id a request this call puts up takes ([`valid_id`]).
         id: String,
     },
-    /// `hide access status`: where the key stands, putting nothing up.
+    /// `hide bot status`: where the key stands, putting nothing up.
     Status { key_sha256: String },
-    /// `hide access join <code>`: the bot the operator made with this code
+    /// `hide bot join <code>`: the bot the operator made with this code
     /// becomes the connection of this key, or a key already joined answers
     /// where it stands.
     Join {
@@ -365,14 +365,14 @@ pub enum Call {
     /// A made bot's code again, while it is live, for the sentence the
     /// window copies.
     Code { id: String },
-    /// `hide access leave`: the tool ends its own connection (B14).
+    /// `hide bot leave`: the tool ends its own connection (B14).
     Leave { key_sha256: String },
     /// A tool's command: the connection its key proves, for a credential.
     Prove { key_sha256: String },
     /// A command run on that credential: the connection's mode now (B12,
     /// B13), which also moves its last use (B34).
     Check { id: String },
-    /// `hide access list`: the section as the screen reads it (B17).
+    /// `hide bot list`: the section as the screen reads it (B17).
     List,
 }
 
@@ -570,7 +570,7 @@ impl Access {
         found
     }
 
-    /// `hide access request` for `name` with the key whose hash is
+    /// `hide bot request` for `name` with the key whose hash is
     /// `key_sha256`. A key already known answers where it stands, so the
     /// same command asked again converges (engineering 11); a new key is
     /// put up for the operator, merged with a waiting request of the same
@@ -756,7 +756,7 @@ impl Access {
         Ok(self.invites.remove(index))
     }
 
-    /// `hide access join <code>` with the key whose hash is `key_sha256`. A
+    /// `hide bot join <code>` with the key whose hash is `key_sha256`. A
     /// key already known answers where it stands, so a join whose answer was
     /// lost converges when run again (engineering 11); otherwise the made
     /// bot whose live code this is becomes the key's connection, under the
@@ -829,7 +829,7 @@ impl Access {
     }
 
     /// Ends connection `id`: the operator's disconnect, or the tool's own
-    /// `hide access leave`, which is the same (D-32).
+    /// `hide bot leave`, which is the same (D-32).
     pub fn revoke(&mut self, id: &str) -> Result<Connection, &'static str> {
         let index = self
             .connections
@@ -1018,7 +1018,7 @@ pub enum CoreStanding {
 pub const MACHINE_NOT_PERMITTED: &str = "machine_not_permitted";
 
 /// What an agent refused with [`MACHINE_NOT_PERMITTED`] does next.
-pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to: an agent on the machine that connected (hide device list) lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; an agent there answers with hide letter reply and reports to the agent that started it, and writes nothing first. An agent on a connected device cannot use --machine";
+pub const MACHINE_NOT_PERMITTED_NEXT: &str = "Another machine's core does this only for a machine it opened itself to: an agent on the machine that connected (hide device list) lists, shows, reads and starts agents there, writes to them and types into their panes with hide pane send; an agent there answers with hide letter reply and reports to the agent that started it, and writes nothing first. An agent on a connected device cannot use --device";
 
 /// Where `machine` stands: it opens this machine while its grant here is
 /// active, and otherwise it only answers while this machine's grant there

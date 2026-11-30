@@ -576,7 +576,10 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             Ok(())
         }
         Ok(Output::Json(value)) => {
-            println!("{}", printable(&value.to_string()));
+            println!(
+                "{}",
+                printable(&crate::cli_answer::printed(value).to_string())
+            );
             Ok(())
         }
         Err(failure) => {
@@ -590,7 +593,10 @@ pub fn run(env: &Env, command: Command) -> Result<(), String> {
             if let Some(detail) = failure.detail {
                 answer["detail"] = json!(detail);
             }
-            println!("{}", printable(&answer.to_string()));
+            println!(
+                "{}",
+                printable(&crate::cli_answer::printed(answer).to_string())
+            );
             Err(printable(&reason))
         }
     }

@@ -137,6 +137,25 @@ fn a_retired_spelling_counts_as_the_command_it_is_now() {
     assert_eq!(hide_step("hide plan show"), Step::Sessions);
     assert_eq!(hide_step("hide view status view-2"), Step::Sessions);
     assert_eq!(hide_step("hide view show view-2"), Step::Sessions);
+    // `--machine` is `--device`, and `access` is `bot`, read the same way.
+    for (old, now) in [
+        (
+            "hide agent list --machine m1",
+            "hide agent list --device m1",
+        ),
+        (
+            "hide agent spawn --machine m1 --name a --intent k",
+            "hide agent spawn --device m1 --name a --intent k",
+        ),
+        ("hide access list", "hide bot list"),
+    ] {
+        assert_eq!(hide_step(old), hide_step(now), "{old}");
+    }
+    assert_eq!(hide_step("hide agent list --machine m1"), Step::Sessions);
+    assert_eq!(
+        hide_step("hide agent spawn --machine m1 --name a"),
+        Step::Start
+    );
 }
 
 #[test]
