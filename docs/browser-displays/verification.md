@@ -63,4 +63,6 @@ A physical device's distinct network and a `.local` resolver are separate native
 `hided/src/screen_net_tests.rs` carries a binary POST body and a device-bound credential over the existing pair stream without altering body bytes, keeps its eight-device cap apart from the screen cap, refuses a stale release, and proves a public name resolved to loopback and unspecified addresses dial on the page owner.
 The existing CONNECT tests carry upgraded bytes without adding an HTTP Upgrade proxy path.
 The slow reader tests offer 50 MiB, require an explicit node read failure and a reset browser socket, and pin the paired carrier's existing opaque close-delimited boundary.
+The bridge test gates both orders of the blocking failure and the consumer read, requiring delivered bytes followed by the same read error twice, and separately preserves buffered clean EOF.
+Proxy framing tests use HTTP/1.0 and HTTP/1.1 close-delimited origins with clean endings, origin resets and cut streams: HTTP/1.1 clients require chunks and a final chunk only on a clean ending, HTTP/1.0 clients keep close framing, and a known Content-Length is preserved without chunking.
 Desktop tests prove the core's disconnected-device and device-limit causes reach the same existing failure row in each window.

@@ -56,7 +56,9 @@ A device endpoint checks the live owner and current device display on each conne
 It reuses `Places` and `pipe`: 16 tunnels per route owner across devices, reclaiming the quietest after one idle minute, otherwise 64 waiting requests for at most 30 seconds before `503 busy`, with closed tunnels freeing room.
 A same-load HTTP(S) move retains its route; a new load, file or blank page ends its authority.
 The core owns disconnected-device and device-limit refusals; both window forms translate those causes in the existing page failure row.
-The existing node reader-queue loss is an I/O error, carried through the browser bridge to reset the local TCP.
+The existing node reader-queue loss is an I/O error; the browser bridge drains its delivered bytes and returns that error on every later read, so this window resets the browser TCP instead of accepting a clean end.
+The HTTP proxy frames unknown-length origin responses as HTTP/1.1 chunks on its own hop, whatever the origin version, and hyper downgrades only for an HTTP/1.0 client; an origin or stream failure then omits the final chunk.
+This framing applies to host and device pages through the shared proxy.
 The paired carrier still has no failure ending for opaque CONNECT bodies without inner framing; INSTALL records the existing loopback gap until `link-flow`.
 Device web origins share their existing device session across navigation, apart from file pages; no new storage kind or persistent record is introduced.
 LAN and public pages that previously used shared web storage ask for sign-in again because those cookies are not migrated.

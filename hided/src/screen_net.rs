@@ -1014,15 +1014,13 @@ pub(crate) async fn listen_device<F, R>(
                 Ok(Ok(stream)) => stream,
                 _ => { answer(&mut near, "503 Service Unavailable", Some("not_connected")).await; return; }
             };
-            let Ok((far, failed)) = crate::browser_relay::bridge(stream) else { return; };
+            let Ok(far) = crate::browser_relay::bridge(stream) else { return; };
             let Ok(request) = proxy_head(&head, None) else { return; };
             let (recv, send) = tokio::io::split(far);
             // The guest hop already charges its pair's relay budget; a
             // local node hop has no relay bytes to charge again.
             let relay = || false;
             let answered = || {};
-            let failed = crate::browser_relay::read_failure(failed);
-            tokio::pin!(failed);
             let reset = {
                 let carried = pipe(&mut near, &request, recv, send, &budget, &relay, &place.slot, &answered);
                 tokio::pin!(carried);
@@ -1030,7 +1028,6 @@ pub(crate) async fn listen_device<F, R>(
                 loop {
                     tokio::select! {
                         biased;
-                        () = &mut failed => break true,
                         (outcome, _) = &mut carried => break outcome == Piped::Failed,
                         _ = check.tick() => if admitted(head.clone()).await.is_none() { break false; },
                     }
@@ -1084,16 +1081,11 @@ pub(crate) fn with_node_proxy<T>(
         let (near, far) = hide_platform::ipc::LocalStream::pair().map_err(|error| {
             hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
         })?;
-        let (far, failed) = crate::browser_relay::bridge_local(far).map_err(|error| {
+        let far = crate::browser_relay::bridge_local(far).map_err(|error| {
             hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
         })?;
         let tunnel = tunnels.fetch_add(1, Ordering::Relaxed);
-        handle.spawn(async move {
-            tokio::select! {
-                () = crate::browser_relay::read_failure(failed) => {},
-                () = serve_proxy(far, tunnel, Arc::new(HashMap::new())) => {},
-            }
-        });
+        handle.spawn(serve_proxy(far, tunnel, Arc::new(HashMap::new())));
         Ok(near)
     };
     serve(&proxy)
@@ -1174,6 +1166,9 @@ async fn forward(
         Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_by_hop(&mut parts.headers);
+            // This hop frames unknown lengths as chunks, so a downstream cut
+            // is not a clean close. Hyper downgrades for an HTTP/1.0 client.
+            parts.version = hyper::Version::HTTP_11;
             Response::from_parts(parts, body.boxed())
         }
         Err(_) => status(StatusCode::BAD_GATEWAY),

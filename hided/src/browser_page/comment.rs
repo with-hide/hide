@@ -350,7 +350,7 @@ async fn run(
         .await
         .map_err(|_| Failure::new("browser_control_unavailable", None))?
         .map_err(|(reason, _)| Failure::new(reason, None))?;
-    let (socket, _) = crate::browser_relay::connect(&ws)
+    let socket = crate::browser_relay::connect(&ws)
         .await
         .map_err(|(reason, _)| Failure::new(reason, None))?;
     let mut page = Page::attach(Cdp::listening(socket, EVENTS), &request.display_id, true).await?;

@@ -586,6 +586,134 @@ fn proxy_stream(hosts: HashMap<String, IpAddr>) -> DuplexStream {
     guest
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ResponseEnd {
+    Clean,
+    OriginReset,
+    StreamCut,
+}
+
+// The proxy's client speaks HTTP/1.1 even when the origin speaks HTTP/1.0.
+// Hold the origin open until its first body bytes have reached the client,
+// then end it cleanly, reset it, or cut the proxy's downstream stream.
+async fn proxy_response(
+    origin_version: &str,
+    client_version: &str,
+    known_length: bool,
+    end: ResponseEnd,
+) -> Vec<u8> {
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = origin.local_addr().unwrap().port();
+    let (finish, finished) = tokio::sync::oneshot::channel();
+    let length = if known_length {
+        "Content-Length: 15\r\n"
+    } else {
+        ""
+    };
+    let response =
+        format!("{origin_version} 200 OK\r\nConnection: close\r\n{length}\r\nBODY-BEFORE-END");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = origin.accept().await.unwrap();
+        read_head(&mut socket).await.unwrap();
+        socket.write_all(response.as_bytes()).await.unwrap();
+        finished.await.unwrap();
+        if matches!(end, ResponseEnd::OriginReset) {
+            socket.set_zero_linger().unwrap();
+        } else {
+            socket.shutdown().await.unwrap();
+        }
+    });
+    let (mut client, near) = tokio::io::duplex(4 * CHUNK);
+    let proxy = tokio::spawn(serve_proxy(near, 1, Arc::new(HashMap::new())));
+    client
+        .write_all(format!("GET http://127.0.0.1:{port}/ {client_version}\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    within("the first body bytes reached the proxy client", async {
+        let mut bytes = [0; CHUNK];
+        while !answer.windows(15).any(|part| part == b"BODY-BEFORE-END") {
+            let count = client.read(&mut bytes).await.unwrap();
+            assert_ne!(count, 0, "the response ended before its held body");
+            answer.extend_from_slice(&bytes[..count]);
+        }
+    })
+    .await;
+    if matches!(end, ResponseEnd::StreamCut) {
+        proxy.abort();
+    }
+    finish.send(()).unwrap();
+    within("the proxy response ended", client.read_to_end(&mut answer))
+        .await
+        .unwrap();
+    within("the origin ended", server).await.unwrap();
+    let result = within("the proxy ended", proxy).await;
+    if matches!(end, ResponseEnd::StreamCut) {
+        assert!(result.unwrap_err().is_cancelled());
+    } else {
+        result.unwrap();
+    }
+    answer
+}
+
+async fn assert_close_delimited_framing(version: &str) {
+    for end in [
+        ResponseEnd::Clean,
+        ResponseEnd::OriginReset,
+        ResponseEnd::StreamCut,
+    ] {
+        let answer = proxy_response(version, "HTTP/1.1", false, end).await;
+        let head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(
+            head.starts_with("http/1.1 200"),
+            "{version} {end:?}: {head}"
+        );
+        assert!(
+            head.contains("\r\ntransfer-encoding: chunked\r\n"),
+            "{version} {end:?}: {head}"
+        );
+        assert!(!head.contains("\r\ncontent-length:"), "{head}");
+        assert_eq!(
+            answer.ends_with(b"\r\n0\r\n\r\n"),
+            matches!(end, ResponseEnd::Clean),
+            "{version} {end:?}: {head}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_http10_close_delimited_origin_is_framed_by_the_proxy_hop() {
+    assert_close_delimited_framing("HTTP/1.0").await;
+}
+
+#[tokio::test]
+async fn an_http11_close_delimited_origin_is_framed_by_the_proxy_hop() {
+    assert_close_delimited_framing("HTTP/1.1").await;
+}
+
+#[tokio::test]
+async fn an_http10_proxy_client_keeps_close_delimited_framing() {
+    for version in ["HTTP/1.0", "HTTP/1.1"] {
+        let answer = proxy_response(version, "HTTP/1.0", false, ResponseEnd::Clean).await;
+        let text = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(text.starts_with("http/1.0 200"), "{text}");
+        assert!(!text.contains("\r\ntransfer-encoding:"), "{text}");
+        assert!(!text.contains("\r\ncontent-length:"), "{text}");
+        assert!(answer.ends_with(b"\r\n\r\nBODY-BEFORE-END"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn the_proxy_preserves_a_known_body_length_without_chunking() {
+    for version in ["HTTP/1.0", "HTTP/1.1"] {
+        let answer = proxy_response(version, "HTTP/1.1", true, ResponseEnd::Clean).await;
+        let text = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(text.contains("\r\ncontent-length: 15\r\n"), "{text}");
+        assert!(!text.contains("\r\ntransfer-encoding:"), "{text}");
+        assert!(answer.ends_with(b"\r\n\r\nBODY-BEFORE-END"), "{text}");
+    }
+}
+
 // The host's proxy sends an absolute-form request to its origin in origin
 // form, without the proxy's credentials or the connection's own headers.
 #[tokio::test]
