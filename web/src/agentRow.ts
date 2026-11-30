@@ -35,6 +35,11 @@ export type { LineMode };
 /** `pull_reference` is the line's pull request as its host named it, which the phone's line carries (`tally::Line`); the desktop finds it in the row's own list. */
 export type RowLine = { text: string; mode: LineMode; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject; look?: number };
 
+/** Whether the agent works: its turn's phase, the core's one answer; a Mac that predates the turn says it by the row's status. */
+export function turnWorks(agent: Pick<AgentRow, "turn" | "status_code">): boolean {
+  return agent.turn ? agent.turn.phase === "working" : agent.status_code === "working";
+}
+
 /** A row as a list draws its line when the View it opened rides a chip of its own, which names and counts it (operator decision 2026-11-23). */
 export function withoutLook<T extends { look?: unknown }>(agent: T): Omit<T, "look"> {
   const rest: Partial<T> = { ...agent };

@@ -6,6 +6,7 @@
 // a card already says.
 
 import type { TaskCardScope } from "./agentScope";
+import { turnWorks } from "./agentRow";
 import { frontDeviceId } from "./devices";
 import { rowPulls } from "./prMark";
 import type { BoardProject } from "./projectBoard";
@@ -118,7 +119,7 @@ export function cardLine(card: TaskCardScope, rows: ReadonlyMap<string, AgentRow
   if (card.stage === 4) return { kind: "merged", cleanup: card.state === "cleanup" };
   const open = cardPulls(card, rows).find((pull) => pull.state !== "merged" && pull.state !== "closed");
   if (open) return { kind: "pr", number: open.number, state: open.state };
-  if (card.state === "working") return { kind: "working", agents: card.members.filter((pane) => rows.get(pane)?.activity === "working").length };
+  if (card.state === "working") return { kind: "working", agents: card.members.filter((pane) => { const row = rows.get(pane); return row !== undefined && turnWorks(row); }).length };
   if (card.state === "done") return { kind: "done", status: root?.status_code ?? null };
   return { kind: "resting" };
 }
