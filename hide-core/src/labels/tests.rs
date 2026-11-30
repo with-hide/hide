@@ -485,7 +485,7 @@ fn agent(path: &Path, status: &str, seq: u64) -> ObservedAgent {
         account: Default::default(),
         pane_id: "w1:p1".to_owned(),
         agent: Some("claude".to_owned()),
-        status: Some(status.to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some(status.to_owned())),
         reference: Some(("path".to_owned(), path.display().to_string())),
         cwd: None,
         state_change_seq: seq,
@@ -631,7 +631,7 @@ fn an_opencode_refusal_recovers_native_proof_without_another_state_report() {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("opencode".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
         cwd: Some("/work/app".into()),
         state_change_seq: 1,
@@ -681,7 +681,7 @@ fn an_opencode_transaction_keeps_proof_and_caps_its_pending_reread() {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("opencode".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
         cwd: Some("/work/app".into()),
         state_change_seq: 1,
@@ -759,7 +759,7 @@ fn agy_conversation(harness: &Harness, id: &str) -> ObservedAgent {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("agy".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), id.into())),
         cwd: Some(cwd.to_str().unwrap().into()),
         state_change_seq: 1,
@@ -875,7 +875,7 @@ fn a_titles_only_opencode_session_keeps_its_native_title_and_generated_goal() {
         account: Default::default(),
         pane_id: "w1:p1".into(),
         agent: Some("opencode".into()),
-        status: Some("idle".into()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".into())),
         reference: Some(("id".into(), "ses_0a1b2c3d4e5f60718293a4b5c6".into())),
         cwd: Some("/work/app".into()),
         state_change_seq: 1,
@@ -2609,7 +2609,7 @@ fn an_imported_label_shows_only_for_the_session_it_was_proven_for() {
         account: Default::default(),
         pane_id: pane.to_owned(),
         agent: Some("claude".to_owned()),
-        status: Some("idle".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         reference: Some(("id".to_owned(), id.to_owned())),
         cwd: None,
         state_change_seq: 4,
@@ -4777,7 +4777,7 @@ fn a_codex_plan_wait_is_known_only_for_the_state_it_was_read_under() {
 
     // The engine moves on before the read of the new state lands.
     let working = ObservedAgent {
-        status: Some("working".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
         state_change_seq: 6,
         ..done.clone()
     };
@@ -5293,7 +5293,7 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
         account: Default::default(),
         pane_id: "w1:p1".to_owned(),
         agent: Some("codex".to_owned()),
-        status: Some("idle".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         reference: Some((
             "id".to_owned(),
             "0199a000-0000-7000-8000-0000000000b2".to_owned(),
@@ -5474,7 +5474,7 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     assert_eq!(activity_shown(&worker, &working), "working");
 
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -6015,7 +6015,7 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                 observe(
                     &mut worker,
                     &ObservedAgent {
-                        status: Some("working".to_owned()),
+                        status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
                         state_change_seq: 6,
                         ..done.clone()
                     },
@@ -6127,7 +6127,7 @@ fn a_read_that_finds_no_task_releases_the_turn_end_and_publishes_it() {
     settle(&mut worker, &woken);
 
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -6154,7 +6154,7 @@ fn a_read_that_fails_releases_the_turn_end_and_says_so() {
 
     source.fail.store(true, Ordering::SeqCst);
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -6184,7 +6184,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     let path = claude_background_session(&harness, "seen", "c0000000-0000-4000-8000-000000000004");
     let working = agent(&path, "working", 4);
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working.clone()
     };
@@ -6195,7 +6195,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     assert_eq!(activity_shown(&worker, &done), "stopped");
 
     let seen = ObservedAgent {
-        status: Some("idle".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("idle".to_owned())),
         state_change_seq: 6,
         ..done.clone()
     };
@@ -6222,7 +6222,7 @@ fn a_stop_that_is_not_a_turn_just_ended_is_not_held() {
     worker.set_summaries(false, Instant::now());
     let (_, codex_done) = codex_plan_session(&other, "done", 5);
     let codex_working = ObservedAgent {
-        status: Some("working".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
         state_change_seq: 4,
         ..codex_done.clone()
     };
@@ -6250,7 +6250,7 @@ fn held_turn_end(
     observe(worker, &working);
     settle(worker, woken);
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working
     };
@@ -6308,7 +6308,7 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
 
     std::fs::remove_file(&path).unwrap();
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working
     };
@@ -6447,7 +6447,7 @@ fn a_backlog_read_in_several_polls_holds_the_turn_end_until_the_last() {
         writeln!(file, "{record}").unwrap();
     }
     let done = ObservedAgent {
-        status: Some("done".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(Some("done".to_owned())),
         state_change_seq: 5,
         ..working
     };
@@ -7123,7 +7123,7 @@ fn a_pane_hands_its_failed_tools_and_its_stops_to_the_suggestions() {
     );
 
     for seq in [2, 3] {
-        observed.status = Some("blocked".into());
+        observed.status = "blocked".into();
         observed.state_change_seq = seq;
         observe(&mut worker, &observed);
         settle(&mut worker, &woken);

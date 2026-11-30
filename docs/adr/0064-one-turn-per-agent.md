@@ -100,7 +100,7 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - A turn ends at `Resting`, and so does an engine turn end whose session is not read yet, which the row still shows working (#902), so a prompt that lands first starts its own turn.
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
 - The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn takes the session's request as its start.
-- The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the session's request; the phone's header and list rows read that one start while the turn works.
+- The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the start of the turn it rested from, else the session's request; the phone's header and list rows read the same two fields of the turn.
 - A stop's end is the agent's own record.
   Hide's stop asks for the pane's session to be read when its keys land (`interrupt_answered`), and a read that finds the turn's end not written yet reads again when the session file is next written, not on a clock: Claude Code writes `[Request interrupted by user]` about 90 ms after its screen rests.
   The node that holds the file watches it, this machine's and a device's alike (`Call::SessionWatch`, asked by `labels::session_watch` only while a stop waits for its record, at most `SESSION_WATCH_LIMIT` files per node); a node too old to know the call, a file past the limit, and a file the node says it cannot watch (`session_watch.unwatched`, such as a folder past the system's watch capacity) are read again on the clock, `FOLLOW_UP_READ` and then `READ_RETRY_BACKOFF`.
@@ -131,23 +131,23 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 - The request view's time (`request_view.rs`): a working row counts from its turn's start, the time its row shows.
 - The escalation's working child (`agent_state/escalation.rs`): a child working is its turn's phase, and a child that took up a later request began a turn after the letter (`last_prompt_at_unix_ms`, `agent_turn::row_time`).
 - One start clock: delivery's own `entered_working_at` and the projection's `changed_at` are gone; delivery reads the turn's `started_at_unix_ms` and the time it rested (`ProjectedTurn::rested_at_unix_ms`, from the turn's kept rest).
-- The hook facts' end by a session read (`agent_hooks/facts.rs` `end_by_session_read`) asks the module how the read ends the hook's turn (`agent_turn::read_ends_hook_turn`) instead of reading the record itself.
+- One interrupt decision: the hook facts' end by a session read (`agent_hooks/facts.rs` `end_by_session_read`) asks the module how the read ends the hook's turn (`agent_turn::read_ends_hook_turn`), and the label worker spends no summary on a turn the session record ends interrupted (`labels/worker.rs`), instead of scanning its events for one; Pi's read reports its turns for that, its stopped turn read as interrupted like the others' (`hide_session` `turns::native::omp`, the format Pi and omp share).
+- The row's time at rest: the start of the last turn (`AgentTurnSnapshot::rested_start_unix_ms`, else the session's latest request), on the wire, so the phone's rows count from the same start as the desktop's, for every agent.
 
 ### The materials are private to the module
 
 The screen status (`agent_turn::Screen`), the hook's turn (`agent_turn::Hook`) and the session record's turn facts (`agent_turn::Record`, on `RowFacts::record`) are types whose values only `agent_turn` reads: every other module carries them, writes them, or compares two for a move, and asks the module what they mean, so a feature that decides a turn of its own does not build.
 A `Screen` written to the ledger reads back as written, `unknown` and an absent state being one state.
-One exception is named in the module: the label worker produces the session record rather than reading a turn, and takes the screen's state only to decide when to read the session again and to date what it read (`agent_turn::screen_for_record_reader`).
+One exception is named in the module: the label worker produces the session record rather than reading a turn, and takes the screen's state only to decide when to read the session again and to date what it read, never to make a turn's phase or end (`agent_turn::screen_for_record_reader`, which takes a `labels::worker::RecordReader` that only that module can make).
 The overlay's mask of a judged end the agent has worked past asks the module too (`agent_turn::label_end_past`).
 
 ### Readers left
 
 - The finished notice gate (`agent_state/turn.rs`), the working descendant counts (`agent_state/tally/lineage.rs`, `agent_state/tally/tasks.rs`), the operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`).
-- The label analysis's own interrupt (`labels/analysis.rs` `interrupted`), which Pi needs until its session read reports a turn's end.
 
 ### Earlier decisions this edits
 
-- ADR 0021, Time: the row's time while a turn runs is this turn's start; the session's request stays the time at rest and for a turn the core did not see begin.
+- ADR 0021, Time: the row's time while a turn runs is this turn's start, and at rest the start of the turn it rested from; the session's request stays the time for a turn the core did not see begin.
 - `docs/status-model/quiet-row-and-sources.md`, Where each axis comes from: the ranks are decided once, in the turn's module, and the axes read the turn.
 - `docs/delivery/input-ladder.md` and `docs/delivery/intake.md` name the turn instead of `turn_projection`; what delivery reads moves with `turn-readers`.
 - No earlier decision is reversed: the row's group (`agent_state/turn.rs` `row_state`, which draws a row waiting on its children among the working ones) stays a way of drawing the row, not the turn.

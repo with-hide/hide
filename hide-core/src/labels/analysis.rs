@@ -766,21 +766,6 @@ pub(crate) fn newest_user_is_last(events: &[LabelEvent]) -> bool {
         .is_some_and(|event| event.kind == LabelEventKind::Human)
 }
 
-/// The user tore the current turn down: the newest human-side event is an
-/// interruption.
-pub(crate) fn interrupted(events: &[LabelEvent]) -> bool {
-    events
-        .iter()
-        .rev()
-        .find(|event| {
-            matches!(
-                event.kind,
-                LabelEventKind::Human | LabelEventKind::Interrupted
-            )
-        })
-        .is_some_and(|event| event.kind == LabelEventKind::Interrupted)
-}
-
 fn strip_code_fences(text: &str) -> String {
     let mut inside = false;
     text.lines()

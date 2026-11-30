@@ -259,6 +259,7 @@ impl SessionFormat {
             Self::Claude
                 | Self::Codex
                 | Self::Grok
+                | Self::Pi
                 | Self::Omp
                 | Self::OpenCode
                 | Self::Antigravity
@@ -274,12 +275,11 @@ impl SessionFormat {
         matches!(self, Self::Grok)
     }
     /// Whether the session records prove which background tasks are still
-    /// running and when a new process began. Claude Code's do; Codex writes no
-    /// record when a session's command ends, and no other format keeps a
-    /// process boundary, so their waits are the screen's alone (PRD
-    /// agent-blocked-state B18, D-26).
-    pub const fn reports_wake_devices(self) -> bool {
-        matches!(self, Self::Claude)
+    /// running and when a new process began: the agent definition file's
+    /// `[session] wake_devices` (PRD agent-blocked-state B18, D-26). An agent
+    /// whose file does not say so waits on the screen's word alone.
+    pub fn reports_wake_devices(self) -> bool {
+        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.wake_devices)
     }
     /// Whether Hide's integration reports the agent's session as its session
     /// file's path rather than the id its resume names: Pi 1.0.4 and omp

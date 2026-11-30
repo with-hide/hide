@@ -837,7 +837,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(&agent))
         .shown;
     // The turn's answer for the row's time (`agent_turn::row_time`).
-    let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&agent, &turn);
+    let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&turn);
     let projected = SidebarAgentSnapshot {
         turn,
         thread_capability,

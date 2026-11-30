@@ -1258,9 +1258,11 @@ fn a_hook_started_turn_dates_the_row_in_the_publish_that_shows_it_working() {
     publish(&mut runtime);
     assert_eq!(row(&runtime).1, started);
 
+    // At rest the row counts from the turn it rested from (mission-115
+    // turn-readers, the one rule for every agent and screen).
     turn(&mut runtime, HookTurn::Done);
     publish(&mut runtime);
-    assert_eq!(row(&runtime), ("stopped".into(), None));
+    assert_eq!(row(&runtime), ("stopped".into(), started));
 }
 
 /// D-10: an approval is a call's, not the turn's. A background subagent's

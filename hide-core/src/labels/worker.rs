@@ -30,10 +30,11 @@ use hide_session::label_transcript::{
 use hide_session::{Agent, PrSighting, label_reference_token};
 use serde_json::json;
 
+use crate::agent_state::agent_turn::{self, Screen};
 use super::analysis::{AnalysisFailure, LabelEnd};
 use super::analysis::{
     AnalysisPhase, GoalUpdate, OwedLine, TURN_HEAD_CHARS, analysis_context, analysis_phase,
-    context_fingerprint, goal_evidence, interrupted, message_before, newest_user_is_last,
+    context_fingerprint, goal_evidence, message_before, newest_user_is_last,
     retain_bounded, rolling_analysis_context, task_input_cursor, turn_key,
 };
 use super::analyzer::{AnalysisJob, AnalysisResult, LabelAnalyzer};
@@ -187,7 +188,10 @@ pub(crate) struct MemoryHandoff {
 pub(crate) struct ObservedAgent {
     pub(crate) pane_id: String,
     pub(crate) agent: Option<String>,
-    pub(crate) status: Option<String>,
+    /// The engine's screen, which the turn alone reads; the worker takes
+    /// its state only to know when to read the session again
+    /// ([`RecordReader`]).
+    pub(crate) status: Screen,
     /// The engine's `agent_session` as `(kind, value)`.
     pub(crate) reference: Option<(String, String)>,
     pub(crate) cwd: Option<String>,
@@ -196,6 +200,13 @@ pub(crate) struct ObservedAgent {
     /// the pane's launch record (PRD agent-profiles B19).
     pub(crate) account: hide_agent_adapter::AccountKey,
 }
+
+/// The session record's reader, and no other module: the one that may take
+/// the engine screen's state from the turn's module, to know when to read
+/// the session again and to date what it read by the state it was read
+/// under. It makes no turn's phase or end; those are the turn's (ADR 0064).
+/// Its field is private, so only this module makes one.
+pub(crate) struct RecordReader(());
 
 pub(crate) struct WorkerConfig {
     pub(crate) ledger: Arc<std::sync::Mutex<Option<LinkClient>>>,
@@ -667,9 +678,7 @@ impl LabelWorker {
             let seq_moved = !recount && record.state_change_seq != observed.state_change_seq;
             let was_stopped = matches!(record.agent_status.as_deref(), Some("idle" | "done"));
             let was_working = record.agent_status.as_deref() == Some("working");
-            let status = observed
-                .status
-                .clone()
+            let status = agent_turn::screen_for_record_reader(RecordReader(()), &observed.status)
                 .unwrap_or_else(|| "unknown".to_owned());
             let restoring = record.status_before_engine.is_some();
             if record.state_change_seq != observed.state_change_seq {
@@ -2598,8 +2607,12 @@ impl LabelWorker {
         let events = pane.events.make_contiguous();
         let working = pane.status == "working";
         // An interruption is the user's own act, not a new task: the turn is
-        // settled and no request is spent on it.
-        if !working && interrupted(events) {
+        // settled and no request is spent on it. How the turn ended is the
+        // session record's one answer, the one the turn reads (ADR 0064).
+        let stopped = record
+            .turn_ended()
+            .is_some_and(|(_, ended)| ended == hide_session::turns::TurnEnded::Interrupted);
+        if !working && stopped {
             let turn = turn_key(events);
             if record.analysis_turn_start != turn || record.analysis_turn_end != turn {
                 record.analysis_turn_start = turn;

@@ -24,6 +24,7 @@ use crate::model::{
     AgentTurnSnapshot, AgentWait, SidebarAgentSnapshot, TurnAsk, TurnEnd, TurnPhase, TurnWait,
     WorkLeft,
 };
+use crate::labels::worker::RecordReader;
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 use hide_node_link::panes::HookTurn;
 
@@ -201,11 +202,12 @@ pub(crate) fn screen_valid_as(screen: &Screen, valid: impl Fn(&str) -> bool) -> 
 }
 
 /// The screen's state as the engine named it, for the session record's own
-/// reader (`labels::worker`) alone: it reads the session when the screen
-/// moves and dates and labels what it read by the state it was read under,
-/// so it produces the record the turn reads rather than reading a turn. No
-/// other place takes the screen's state; they ask the turn.
-pub(crate) fn screen_for_record_reader(screen: &Screen) -> Option<String> {
+/// reader alone, which only it can prove to be ([`RecordReader`]): it
+/// reads the session when the screen moves and dates what it read by the
+/// state it was read under, so it produces the record the turn reads and
+/// never a turn's phase or end. No other place takes the screen's state;
+/// they ask the turn.
+pub(crate) fn screen_for_record_reader(_: RecordReader, screen: &Screen) -> Option<String> {
     screen.0.clone()
 }
 
@@ -742,7 +744,7 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
             asks,
             waits_on: None,
             started_at_unix_ms: started(agent, kept, phase),
-            rested_start_unix_ms: None,
+            rested_start_unix_ms: rested_start(agent, kept, phase),
             ended,
             left: WorkLeft::default(),
         },
@@ -758,6 +760,19 @@ fn started(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<
         Kept::Unseen if phase == TurnPhase::Resting => None,
         _ => turn_start(agent, kept),
     }
+}
+
+/// The start of the last turn, for an agent at rest: the turn it rested
+/// from, else the session's own latest request, for a turn the core did not
+/// see begin or for no turn since this core started. Every agent and every
+/// screen counts a resting row from it alike.
+fn rested_start(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<u64> {
+    let start = match kept {
+        Kept::Resting { .. } => turn_start(agent, kept),
+        Kept::Unseen if phase == TurnPhase::Resting => None,
+        _ => return None,
+    };
+    start.or_else(|| session_request_at(agent))
 }
 
 /// The start of the turn `kept` follows, the one running or the one the
@@ -806,13 +821,10 @@ fn operator_request_at(agent: &SessionAgentPayload) -> Option<u64> {
 }
 
 /// The time a row counts from: the running turn's start, else, at rest,
-/// the session's latest request. Every screen's row time reads this.
-pub(crate) fn row_time(agent: &SessionAgentPayload, turn: &AgentTurnSnapshot) -> Option<u64> {
-    turn.started_at_unix_ms.or_else(|| {
-        (turn.phase == TurnPhase::Resting)
-            .then(|| session_request_at(agent))
-            .flatten()
-    })
+/// the start of the last turn (`rested_start`). Every screen's row time
+/// reads this, and the phone reads the same two fields of the turn.
+pub(crate) fn row_time(turn: &AgentTurnSnapshot) -> Option<u64> {
+    turn.started_at_unix_ms.or(turn.rested_start_unix_ms)
 }
 
 /// Where the agent's own turn stands, before what it waits on is known.
@@ -1154,9 +1166,7 @@ impl Turns {
                 }
             }
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
-            turn.shown.rested_start_unix_ms = matches!(kept.kept, Kept::Resting { .. })
-                .then(|| turn_start(agent, kept.kept))
-                .flatten();
+            turn.shown.rested_start_unix_ms = rested_start(agent, kept.kept, turn.shown.phase);
             turn.rested_at_unix_ms = match kept.kept {
                 Kept::Resting { since, .. } => Some(since),
                 _ => None,
@@ -1432,6 +1442,41 @@ mod tests {
         turn_after(&mut starts, payload("idle", 8, None), false, 93_000);
         let next = turn_after(&mut starts, payload("working", 9, None), false, 95_000);
         assert_eq!(next.started_at_unix_ms, Some(95_000));
+    }
+
+    /// mission-115 turn-readers 6c: a resting row counts from the start of
+    /// the turn it rested from, by one rule for every agent, and the phone
+    /// reads the same field of the turn; a row first seen at rest counts from
+    /// the session's latest request.
+    #[test]
+    fn a_resting_row_counts_from_its_last_turns_start_for_every_agent() {
+        for kind in ["claude", "codex"] {
+            let mut starts = Turns::default();
+            let pass = |status, seq| payload_of(kind, "native-a", status, seq, None);
+            turn(&mut starts, pass("idle", 1), 1_000);
+            turn(&mut starts, pass("working", 2), 2_000);
+            let rested = turn(&mut starts, pass("idle", 3), 9_000);
+            assert_eq!(rested.phase, TurnPhase::Resting, "{kind}");
+            assert_eq!(row_time(&rested), Some(2_000), "{kind}");
+            let wire = serde_json::to_value(rested).unwrap();
+            assert_eq!(wire["rested_start_unix_ms"], 2_000, "{kind}");
+
+            let mut fresh = Turns::default();
+            let mut seen = pass("idle", 1);
+            seen.agents[0].facts = Some(crate::request_view::RowFacts {
+                operator_request: Some(crate::labels::facts::Request {
+                    text: "go".into(),
+                    offset: None,
+                    cut: false,
+                    images: 0,
+                    at_unix_ms: 500,
+                    requester: crate::labels::facts::Requester::Operator,
+                    first: true,
+                }),
+                ..Default::default()
+            });
+            assert_eq!(row_time(&turn(&mut fresh, seen, 1_000)), Some(500), "{kind}");
+        }
     }
 
     /// The pane's pass at `seq` whose session read recorded the operator's

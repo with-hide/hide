@@ -1201,7 +1201,7 @@ fn observe_labels(worker: &mut LabelWorker, state: &ProjectionState) {
         .map(|agent| ObservedAgent {
             pane_id: agent.pane_id.clone(),
             agent: agent.agent.clone(),
-            status: crate::agent_state::agent_turn::screen_for_record_reader(&agent.agent_status),
+            status: agent.agent_status.clone(),
             reference: agent
                 .agent_session
                 .as_ref()

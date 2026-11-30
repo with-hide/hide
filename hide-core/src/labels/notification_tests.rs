@@ -29,7 +29,7 @@ fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
         ],
     );
     ObservedAgent {
-        status: Some("done".into()),
+        status: "done".into(),
         state_change_seq: 2,
         ..working.clone()
     }
@@ -402,7 +402,7 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
         .backend
         .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
     let stopped = ObservedAgent {
-        status: Some("done".into()),
+        status: "done".into(),
         state_change_seq: 5,
         ..working.clone()
     };
