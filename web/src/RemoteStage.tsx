@@ -13,10 +13,10 @@ import type { Actions } from "./actions";
 import { overlayRects, intersects } from "./browserViews";
 import { DeviceRail } from "./components/device-rail";
 import { Button } from "./components/ui/button";
-import { computerName, screenState, screenStateKey, shownComputer, type ScreenState } from "./computers";
+import { computerName, drawnComputer, screenState, screenStateKey, shownComputer, type ScreenState } from "./computers";
 import { ownDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { railShown } from "./devices";
-import { hostBridge, type BrowserRect, type RemoteScreenState } from "./host";
+import { hostBridge, type BrowserRect } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -59,7 +59,8 @@ export function RemoteStage({ actions }: { actions: Actions }) {
   const rail = useShellStore((s) => railShown(s.rest));
   const bridge = hostBridge()?.remoteScreens ?? null;
   const stage = useRef<HTMLDivElement>(null);
-  const [loaded, setLoaded] = useState<RemoteScreenState | null>(null);
+  const loaded = useUiStore((s) => s.remoteScreenState);
+  const setLoaded = useUiStore((s) => s.setRemoteScreenState);
   const [attempt, setAttempt] = useState(0);
   const state = peer ? screenState(peer) : "no_grant";
 
@@ -72,10 +73,11 @@ export function RemoteStage({ actions }: { actions: Actions }) {
   useEffect(() => {
     setLoaded(null);
     if (!bridge || device === null) return undefined;
-    return bridge.onState((reported) => {
-      if (reported.device === device) setLoaded(reported);
+    const unsubscribe = bridge.onState((reported) => {
+      if (reported.device === device && shown.current !== null) setLoaded(reported);
     });
-  }, [bridge, device]);
+    return () => { unsubscribe(); setLoaded(null); };
+  }, [bridge, device, setLoaded]);
 
   // A page that could not load while its machine reads as reachable is
   // asked again, and again when the machine's state moves (B21).
@@ -94,6 +96,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
     if (!bridge) return undefined;
     if (!showing || device === null || key === null) {
       shown.current = null;
+      setLoaded(null);
       bridge.show(null);
       return undefined;
     }
@@ -110,6 +113,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
       if (placed === last) return;
       last = placed;
       shown.current = covered ? null : { device, key, rect, name, display: display.current };
+      if (covered) setLoaded(null);
       bridge.show(shown.current);
     };
     const schedule = () => {
@@ -127,9 +131,10 @@ export function RemoteStage({ actions }: { actions: Actions }) {
       layers.disconnect();
       window.removeEventListener("resize", schedule);
       shown.current = null;
+      setLoaded(null);
       bridge.show(null);
     };
-  }, [bridge, showing, device, key, name, attempt]);
+  }, [bridge, showing, device, key, name, attempt, setLoaded]);
 
   // A choice changed in this window's View menu reaches the screen it shows at once.
   useEffect(() => {
@@ -141,7 +146,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
 
   const why = state !== "ready" ? state : failed ? failedState(loaded?.reason) : null;
   // Opening: the machine can show and its screen has not shown yet.
-  const opening = why === null && loaded?.state !== "shown";
+  const opening = why === null && !drawnComputer(peer, loaded);
   const [slow, setSlow] = useState(false);
   // Another computer chosen while one opens stays opening, so its device starts the count over.
   useEffect(() => {

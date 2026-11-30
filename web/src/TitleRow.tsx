@@ -4,7 +4,8 @@
 // its left end (`useButtonsCover`), at the same place whether the sidebar shows
 // or not, so a hidden sidebar has a way back that is not a chord. Over the rail
 // and the sidebar it names the device in front; over the center it carries the
-// Workspace's path and icons, and nothing on any other screen.
+// Workspace's path and icons, and nothing on any other screen. While another
+// computer's native view draws, only this row's drag strip remains.
 // The row is where the desktop window is dragged from (`.window-drag`), and
 // every control in it takes a press instead.
 
@@ -13,6 +14,7 @@ import type { Actions } from "./actions";
 import { DeviceTitle } from "./components/sidebar-header";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
+import { drawnComputer, shownComputer } from "./computers";
 import { railShown } from "./devices";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
@@ -29,25 +31,32 @@ export function TitleRow({ actions }: { actions: Actions }) {
   const rail = useShellStore((s) => railShown(s.rest));
   const { title, deviceMenu } = useDeviceTitle(actions);
   const remoteScreen = useUiStore((s) => s.remoteScreen);
+  const loaded = useUiStore((s) => s.remoteScreenState);
+  const peer = useShellStore((s) => shownComputer(s.rest, remoteScreen));
+  const drawn = drawnComputer(peer, loaded);
   // The device's part spans the rail and the sidebar under it, one edge for both.
   const columns = useSidebarColumns();
   // The switch's glyph stands where the device name used to start: a step after the window's buttons, or at the row's own inset without them.
   const start = buttons ? `calc(${buttons} + var(--spacing-xs))` : "var(--spacing-sm)";
   return (
     <header className="window-drag flex h-(--size-tab-strip) shrink-0 border-b border-border bg-sidebar" style={columns} data-title-row="true" data-traffic-lights={buttons ? "true" : "false"}>
-      {/* One box in both states, so the switch keeps its place and its keyboard focus when it hides the sidebar. */}
-      <div
-        className={cn("flex shrink-0 items-center gap-xs", sidebar && "w-(--sidebar-total) border-r border-input pr-xs")}
-        style={{ paddingLeft: start }}
-        data-sidebar-title={sidebar ? "true" : undefined}
-      >
-        <SidebarSwitch visible={sidebar} actions={actions} />
-        {sidebar ? <DeviceTitle rail={rail} title={title} deviceMenu={deviceMenu} /> : null}
-      </div>
-      <div className="flex min-w-0 flex-1 items-stretch" data-title-center="true">
-        {/* Another computer's screen in front is no Workspace of this window's: its own top row is drawn over this one. */}
-        {remoteScreen === null ? <WorkspaceTitle actions={actions} /> : null}
-      </div>
+      {drawn ? null : (
+        <>
+          {/* One box in both states, so the switch keeps its place and its keyboard focus when it hides the sidebar. */}
+          <div
+            className={cn("flex shrink-0 items-center gap-xs", sidebar && "w-(--sidebar-total) border-r border-input pr-xs")}
+            style={{ paddingLeft: start }}
+            data-sidebar-title={sidebar ? "true" : undefined}
+          >
+            <SidebarSwitch visible={sidebar} actions={actions} />
+            {sidebar ? <DeviceTitle rail={rail} title={title} deviceMenu={deviceMenu} /> : null}
+          </div>
+          <div className="flex min-w-0 flex-1 items-stretch" data-title-center="true">
+            {/* Another computer's screen in front is no Workspace of this window's: its own top row is drawn over this one. */}
+            {remoteScreen === null ? <WorkspaceTitle actions={actions} /> : null}
+          </div>
+        </>
+      )}
     </header>
   );
 }
