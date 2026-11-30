@@ -318,6 +318,17 @@ fn a_working_link_ends_its_attempt_only_once_its_ssh_is_reaped() {
     let device = Device::start();
     let ssh = device_ssh_processes(&device.local);
     assert_eq!(ssh.len(), 1, "one ssh per device: {ssh:?}");
+    // Every link forwards no agent, X11 or credential, whatever the alias's
+    // configuration says: the one form of the link's arguments.
+    let args = Command::new("ps")
+        .args(["-o", "args=", "-p", &ssh[0].to_string()])
+        .output()
+        .unwrap();
+    let args = String::from_utf8_lossy(&args.stdout);
+    assert!(
+        args.contains(" -T -a -x -k "),
+        "the device link forwards something: {args}"
+    );
     assert!(!device.attempt.ended());
     device.attempt.cancel();
     assert!(

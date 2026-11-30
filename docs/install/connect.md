@@ -75,7 +75,7 @@ Sharing, adding a link, allowing, resuming, asking the other way, asking for an 
 
 hide can run panes and agents on another machine and show its files and Git.
 Open Settings, choose Devices, and add the machine with a label and the alias `~/.ssh/config` already knows it by; that alias is the only thing hide stores about it.
-If `ssh <alias>` works in your terminal, the machine connects the same way: hide runs your system's `ssh` with that alias, so its keys, ssh-agent, ProxyJump, certificates and Tailscale SSH all apply as they do there.
+If `ssh <alias>` works in your terminal, the machine connects the same way: hide runs your system's `ssh` with that alias, so its keys, ssh-agent, ProxyJump, certificates and Tailscale SSH all apply as they do there for signing in; the link itself forwards neither your agent nor X11 (nor a GSSAPI credential) to the machine, whatever your `ssh` configuration says for that alias.
 When ssh asks for something, the machine's row in Settings › Devices asks you: a password, a key's passphrase or a one-time code in a masked field, a server it has not met with its key fingerprint to trust or cancel, a security key to touch, or a page to confirm in your browser, which it waits five minutes for.
 hide hands the answer to that ssh and keeps it nowhere, so a later connection asks again; for a key's passphrase the row shows the `ssh-add` command (`ssh-add --apple-use-keychain <key>` on a Mac) that puts the key in your agent so it is not asked again.
 A reconnect hide starts on its own asks nothing and stops at Sign in on the row until you press it; a server whose key no longer matches `known_hosts` is refused without asking, with the `ssh <alias>` to check it in a terminal.

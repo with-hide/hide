@@ -67,22 +67,16 @@ pub trait Signer: Send + Sync + 'static {
     fn carry(&self, alias: &str, stop: &Stop) -> Result<AttachChannel, SessionError>;
 }
 
-/// The `ssh` a carrier's alias is dialed with: the account's own, forwarding
-/// nothing of it (R7).
-pub(crate) fn carrier_target(reach: &Reach, alias: &str) -> SshTarget {
-    SshTarget::new(&reach.home, alias).forwarding_nothing()
-}
-
 /// The system `ssh`, as a device link signs in.
 struct SystemSsh {
     reach: Reach,
 }
 
-/// The connection a carrier signs in on: forwarding nothing, and asking
-/// nobody (R1), since nobody pressed for it, so a question, an unknown
-/// server key or a browser check ends it as a sign-in needed.
+/// The connection a carrier signs in on, asking nobody (R1), since nobody
+/// pressed for it, so a question, an unknown server key or a browser check
+/// ends it as a sign-in needed.
 fn carrier_upstream(reach: &Reach, alias: &str) -> Upstream {
-    let upstream = Upstream::new(carrier_target(reach, alias));
+    let upstream = Upstream::new(SshTarget::new(&reach.home, alias));
     upstream.may_ask(None);
     upstream
 }

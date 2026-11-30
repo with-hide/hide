@@ -50,12 +50,6 @@ pub struct SshProgram {
     /// it as `HOME`. `None` reads exactly what a terminal's `ssh` reads,
     /// `/etc/ssh/ssh_config` included.
     private_home: Option<PathBuf>,
-    /// The connection forwards nothing of this account's, whatever the
-    /// configuration says: no agent, no X11, no GSSAPI credential
-    /// (`-a -x -k`). The carrier of a connection two Hides keep lasts days,
-    /// and a forwarded agent would be the far account's
-    /// for that long.
-    forwards_nothing: bool,
 }
 
 /// The release of OpenSSH a program reported.
@@ -259,18 +253,7 @@ impl SshProgram {
         Self {
             path,
             private_home: (!own).then(|| home.to_owned()),
-            forwards_nothing: false,
         }
-    }
-
-    /// This `ssh`, forwarding nothing of the account's (`-a -x -k`).
-    pub fn forwarding_nothing(mut self) -> Self {
-        self.forwards_nothing = true;
-        self
-    }
-
-    pub fn forwards_nothing(&self) -> bool {
-        self.forwards_nothing
     }
 
     pub fn path(&self) -> &Path {
@@ -354,6 +337,10 @@ impl SshProgram {
     }
 
     /// The arguments that open the link to `alias`, its remote command last.
+    /// Every link Hide opens forwards nothing of this account's, whatever
+    /// its configuration says (`-a -x -k`: no agent, no X11, no GSSAPI
+    /// credential): a link lasts as long as its device or peer is kept, and a
+    /// forwarded agent would be the far account's for that long.
     pub fn link_args(
         &self,
         alias: &str,
@@ -361,10 +348,7 @@ impl SshProgram {
         version: Version,
         remote_command: &str,
     ) -> Vec<OsString> {
-        let mut args: Vec<OsString> = vec!["-T".into()];
-        if self.forwards_nothing {
-            args.extend(["-a".into(), "-x".into(), "-k".into()]);
-        }
+        let mut args: Vec<OsString> = vec!["-T".into(), "-a".into(), "-x".into(), "-k".into()];
         for option in resolved.link_options(version) {
             args.push("-o".into());
             args.push(option.into());
@@ -761,29 +745,23 @@ mod tests {
         );
     }
 
-    /// A carrier's `ssh` forwards nothing of the account's whatever the
-    /// configuration says; every other connection's leaves it to the
-    /// configuration.
+    /// Every link Hide opens forwards no agent, no X11 and no credential
+    /// whatever the configuration says, in one form of its arguments: the
+    /// alias a configuration turns `ForwardAgent`, `ForwardX11` or
+    /// `GSSAPIDelegateCredentials` on for gets `-a -x -k` all the same.
     #[test]
-    fn a_carrier_forwards_no_agent_no_x11_and_no_credential() {
+    fn every_link_forwards_no_agent_no_x11_and_no_credential() {
         let home = tempfile::tempdir().unwrap();
         let program = SshProgram::new(PathBuf::from("ssh"), home.path());
-        let words = |program: &SshProgram| -> Vec<String> {
-            program
-                .link_args("studio", &resolved(""), CURRENT, "cmd")
-                .iter()
-                .map(|word| word.to_string_lossy().into_owned())
-                .collect()
-        };
-        let plain = words(&program);
-        assert!(
-            !plain
-                .iter()
-                .any(|word| ["-a", "-x", "-k"].contains(&word.as_str()))
-        );
-        let carrier = words(&program.forwarding_nothing());
-        assert_eq!(carrier[..4], ["-T", "-a", "-x", "-k"]);
-        assert_eq!(carrier[carrier.len() - 3..], ["--", "studio", "cmd"]);
+        let forwarding =
+            resolved("forwardagent yes\nforwardx11 yes\ngssapidelegatecredentials yes\n");
+        let words: Vec<String> = program
+            .link_args("studio", &forwarding, CURRENT, "cmd")
+            .iter()
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(words[..4], ["-T", "-a", "-x", "-k"]);
+        assert_eq!(words[words.len() - 3..], ["--", "studio", "cmd"]);
     }
 
     #[test]
