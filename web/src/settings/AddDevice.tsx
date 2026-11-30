@@ -324,7 +324,7 @@ function HostWay({ way, name, running, step }: { way: Exclude<AddWay, { kind: "l
   const [ref, playing] = useOnScreen<HTMLDivElement>();
   const server = way.kind !== "ssh";
   const system = way.kind === "ssh" ? null : systemName(way.system);
-  const read = way.kind === "connect" ? t("pairing.add.hasHide") : way.kind === "install" ? t("pairing.add.noHide", { device: name }) : null;
+  const read = way.kind === "connect" ? t(way.then === "start" ? "pairing.add.hasHideStopped" : way.then === "update" ? "pairing.add.hasHideOlder" : "pairing.add.hasHide") : way.kind === "install" ? t("pairing.add.noHide", { device: name }) : null;
   return (
     <div ref={ref} className="dw-ways" data-playing={playing ? "true" : "false"} data-add-way={way.kind}>
       <WayCard

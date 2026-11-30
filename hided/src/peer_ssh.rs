@@ -196,7 +196,11 @@ impl Outcome {
         if let Ok(said) = serde_json::from_str::<Value>(line) {
             return match said["reason"].as_str()? {
                 "hide_not_running" => Some(Self::NotRunning),
-                "ssh_update_there" | "hide_unavailable" => Some(Self::UpdateThere),
+                "ssh_update_there" => Some(Self::UpdateThere),
+                // The core there went away before it answered, as one an
+                // update restarts does: it is tried again, never parked for
+                // an update (with-hide/hide#3181).
+                "hide_unavailable" => Some(Self::Lost),
                 _ => None,
             };
         }

@@ -17,6 +17,13 @@ export function notConnectedText(remote: readonly RemoteStatus[] | undefined, de
   return !state || state === "not_connected" || state === "stale" ? t("devices.rail.notConnected") : remoteStateText(state, machineName(devices, device, t), t);
 }
 
+/** The existing offline band explains why a device pane accepts no new input. */
+export function paneAcceptsInput(pane: string): boolean {
+  const state = useShellStore.getState();
+  const device = remoteTargetOfPane(state.rest, pane);
+  return device === null || deviceConnected(state.rest, device);
+}
+
 /** Why a pane on a device that is not connected cannot be opened now, or null when it can (B8). */
 export function useUnreachable(target: { device: string | null } | { pane: string } | null): string | null {
   const { t } = useInterfaceTranslation();

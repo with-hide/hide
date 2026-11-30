@@ -201,6 +201,7 @@ export class RemoteScreens {
     // earlier one loaded goes before the later one's is loaded (S1).
     if (kept && kept.key !== request.key) {
       this.deps.log.event("remote.key_changed", { device: request.device });
+      this.hide(kept);
       this.destroy(kept, window);
       kept = undefined;
     }
@@ -584,8 +585,12 @@ export class RemoteScreens {
   private async fetchPage(url: string, device: string, key: string): Promise<Response> {
     const where = fetchPath(url, device, key);
     const daemon = this.deps.daemon();
-    if (!where || !daemon) return new Response("", { status: 404 });
+    if (!where) return new Response("", { status: 404 });
     const page = where === pagePath(device, key);
+    if (!daemon) {
+      if (page) this.failed(device, key, "not_connected");
+      return new Response("", { status: 503 });
+    }
     try {
       const answer = await fetch(`${daemon.origin}${where}`, { headers: { authorization: `Bearer ${daemon.token}` } });
       if (!answer.ok && page) {
@@ -720,6 +725,9 @@ export class RemoteScreens {
   }
 
   private destroy(screen: Screen, window: BrowserWindow | null): void {
+    // A kept shell must hear that a view went away. An already hidden view
+    // has no drawing to end, and a closed window is refused by report().
+    if (screen.visible) this.report(screen.device, "failed");
     this.forget(screen.device, "closed");
     this.closeSocket(screen, null);
     this.screens.delete(screen.device);

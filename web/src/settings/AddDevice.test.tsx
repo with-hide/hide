@@ -100,6 +100,20 @@ it("connects a Host whose own Hide runs as a server, and installs nothing there 
   expect(paired).toHaveBeenCalledTimes(1);
   await unmount();
 });
+it("says on the card that Connect starts a stopped Hide no app opens, or updates an older one, and connects the same way (with-hide/hide issues 2854, 3267)", async () => {
+  const { events, q, answer, unmount } = await mount(hosts([host("box"), host("old")]));
+  const card = async (alias: string, looked: Record<string, unknown>) => {
+    await act(async () => { q(`[data-ssh-host="${alias}"] [role="radio"]`)?.click(); });
+    await answer("look_ssh", { ok: true, alias, looked, system: "linux", leaves: null });
+    return q('[data-add-way-read="connect"]')?.textContent;
+  };
+  expect(await card("box", { state: "not_running", system: "linux", app: false })).toBe("Linux · Hide is there and stopped → started again, then connected");
+  expect(await card("old", { state: "update_here" })).toBe("Linux · An older Hide is there → updated to this version, then connected");
+  // The press is the same pairing; hided starts or updates the Hide there first.
+  await act(async () => { q('[data-add-device="connect"]')?.click(); });
+  expect(sent(events, "pairing_pair_ssh").map((event) => event.payload.alias)).toEqual(["old"]);
+  await unmount();
+});
 it("says before the press that a Mac running Hide with automatic login off needs one login after a restart (operator decision 2026-11-28)", async () => {
   const { q, answer, unmount } = await mount(hosts([host("lab"), host("studio")]));
   const restart = async (alias: string, how: boolean) => {
@@ -241,6 +255,10 @@ it("says in one line why a Host is not connected as a server, and makes SSH the 
   };
   expect(await reason("lab", { looked: { state: "update_there" }, system: "windows", leaves: null })).toBe("Update Hide on that PC");
   expect(await reason("studio", { looked: { state: "not_running", system: "macos" }, system: "macos", leaves: null })).toBe("Log in on that Mac");
+  // A stopped Hide an app opens is opened there; one no app opens is started by Connect (with-hide/hide issue 2854).
+  expect(await reason("box", { looked: { state: "not_running", system: "linux", app: true }, system: "linux", leaves: null })).toBe("Open Hide on that computer");
+  // A stopped Mac Hide no app opens follows the rule an absent one does: from a PC it is not started.
+  expect(await reason("studio", { looked: { state: "not_running", system: "macos", app: false }, system: "macos", leaves: "ssh_mac_from_mac_only" })).toBe("A Mac takes a Hide only from a Mac · to use it as a server, install Hide on that Mac and connect with a link");
   expect(await reason("win", { looked: { state: "absent" }, system: "windows", leaves: "windows" })).toBe("Windows can't be connected as a server with a button yet · to use it as a server, install Hide on that PC and connect with a link");
   expect(await reason("edge", { looked: { state: "not_reached" }, system: null, leaves: null })).toBe("SSH could not sign in without asking, so it cannot be connected as a server");
   expect(await reason("box", { looked: { state: "absent" }, system: "linux", leaves: "no_systemd" })).toBe("This device has no systemd, so it cannot be connected as a server");

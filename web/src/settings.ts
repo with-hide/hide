@@ -245,7 +245,14 @@ export function deviceState(device: Device, remote: RemoteStatus | undefined): {
   // An attempt that stopped on a reason is not connected, whatever the
   // link's own status still says: one state at a time.
   if (device.problem != null && device.sign_in == null) return { state: "unavailable", tone: "warn" };
-  if (remote?.state === "not_connected" || remote?.state === "connecting") return { state: "connecting", tone: "pending" };
+  // A link not connected is waited on only while an attempt runs: the
+  // helper's link is being made, or it is made and the session has not
+  // answered. One whose attempt ended is not connected, with Retry, as the
+  // core answers `hide device list` (`device_command::connection`); a core
+  // that says nothing of the helper is read as before.
+  const host = device.host?.state;
+  const waiting = remote?.state === "not_connected" || remote?.state === "connecting";
+  if (host === "connecting" || (waiting && (host === "ready" || host === undefined))) return { state: "connecting", tone: "pending" };
   return { state: "unavailable", tone: "warn" };
 }
 
@@ -480,7 +487,17 @@ export function kitRefusalLine(refusal: KitRefusal, t: Translate): string {
  * the terminal check as its one action: a retry before it is refused again.
  */
 export function canRetryDevice(device: Device, remote: RemoteStatus | undefined): boolean {
-  return device.kind === "remote" && device.state !== "ready" && device.sign_in == null && retryCanHelp(device.problem) && deviceState(device, remote).tone !== "pending";
+  return device.kind === "remote" && device.state !== "ready" && device.sign_in == null && retryCanHelp(device.problem) && deviceState(device, remote).tone !== "pending" && !helperRetries(device);
+}
+
+/**
+ * Whether the row's one retry is its helper's (`Retry helper`): a helper
+ * that failed under granted consent, with no ssh problem or sign-in, is
+ * started again by itself, and the device's Retry does not stand beside it.
+ */
+export function helperRetries(device: Device): boolean {
+  const host = device.host;
+  return device.kind === "remote" && device.dials_in !== true && host?.state === "unavailable" && host.consent === "granted" && device.problem == null && device.sign_in == null;
 }
 
 /**

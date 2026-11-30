@@ -4,6 +4,11 @@
 - Date: 2026-11-22
 - Code: `hided/src/remote_screen.rs`, `hided/src/screen_net.rs`, `desktop/src/main/remoteScreens.ts`, `desktop/src/preload/remote.ts`
 
+## Context
+
+Another computer's screen is a native view over the shell, whose own top row stays available whenever that view stands aside or ends.
+The shell needs the host's load result even when its daemon disappears while the shell keeps its last snapshot.
+
 ## Decision
 
 ### Another machine's screen
@@ -55,4 +60,10 @@ The reach and caller rules remain owned by with-hide/hide-private's `docs/device
 The guest's answer names the pairing (a hash of the host's grant), and the desktop names the pages' login storage by machine, key and pairing, so storage an ended pairing filled is never read by a later one, whatever its clear left.
 A listener outlives drops and pauses, a pair has 16 tunnels with a quiet one giving its place, and on the relay a pair's page bytes are held to 2 GiB a UTC day: a tunnel reads only while the day is under it and counts each read before writing it, so the day passes it by at most one chunk per copy.
 The page's handshake says `draws_pages` when the guest's app draws them, and the host counts such a view beside its desktop windows (`page_renderers`), while page control and the gateway still need a desktop window of the host's own (`desktop_renderers`); `hide browser open` and a pane's page states also pass while a guest that may open the host is connected with its view closed, as the host's View commands do ([BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md#a-page-in-another-computers-screen), A machine with no window of its own).
-The guest keeps at most three machines' pages loaded, the one hidden longest closed first, and every view closes when its window or its daemon goes.
+The guest keeps at most three machines' pages loaded, the one hidden longest closed first, and every view closes when its window or its daemon goes; destroying a visible view reports `failed` to a surviving shell on the existing load-state channel, while hidden views and a destroyed window receive no failure report.
+An index load without an attached daemon fails as `not_connected` before its error document can finish loading, so the stage's existing retry cannot call an empty page shown.
+
+## Consequences
+
+The stage keeps its load report and placement separately: a covered loaded page stays loaded, while only a placed and loaded view makes the window's own top row stand aside.
+Choosing this machine, another computer or an unpaired machine hides the earlier view without adding a failure; the surviving stage handles an unexpected end through its existing failed display and retry.

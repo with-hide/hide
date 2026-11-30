@@ -7,10 +7,11 @@
 // snapshot, so the rail, the number keys and the stage agree.
 
 import type { TFunction } from "i18next";
+import type { RemoteScreenState } from "./host";
 import type { MessageKey } from "./i18n/catalogs";
 import { railDeviceIds } from "./devices";
 import { numberedPanes } from "./numbering";
-import { openedMachines, pairedMachines, type Peer } from "./pairing";
+import { grantStop, openedMachines, pairedMachines, peerState, type Peer } from "./pairing";
 import { machineName } from "./screenMachine";
 import type { Digit } from "./shortcuts";
 import type { Device, SnapshotRest } from "./snapshot";
@@ -49,6 +50,11 @@ export function shownComputer(rest: SnapshotRest | null | undefined, device: str
   return device === null ? null : (pairedMachines(rest).find((row) => row.device_id === device) ?? null);
 }
 
+/** Whether the chosen computer's native view draws now, never a previous computer's loaded page. */
+export function drawnComputer(peer: Peer | null, loaded: RemoteScreenState | null, placed: string | null): boolean {
+  return peer !== null && screenState(peer) === "ready" && placed === peer.device_id && loaded?.device === peer.device_id && loaded.state === "shown";
+}
+
 /**
  * The one name of a paired computer, read by its rail tile, the window's top
  * row and the stage while its screen is in front, the name its page calls
@@ -71,18 +77,37 @@ export function numberedComputers(tiles: readonly ComputerTile[]): Map<Digit, st
  * each reason has its own words, and none is a failure of this window.
  * `no_grant`: it does not let this computer in (it never did, took it back,
  * or is being removed). `update`: one side must update first (B22).
+ * `updating`: this computer is bringing the Hide there to its build, whose
+ * core restarts (B23), so its screen waits as the row does (`peerState`).
  */
-export type ScreenState = "ready" | "not_connected" | "confirming" | "paused" | "paused_there" | "update_here" | "update_there" | "no_grant";
+export type ScreenState = "ready" | "not_connected" | "confirming" | "paused" | "paused_there" | "update_here" | "update_there" | "updating" | "no_grant";
 
 export function screenState(peer: Peer): ScreenState {
+  // A screen is shown only where this computer opens the other one.
   if (peer.opens == null || peer.opens === "unpaired" || peer.opens === "removing") return "no_grant";
-  // An ask to update changes who is asked, not which side must update (B22).
-  if (peer.update === "here" || peer.update === "here_asked") return "update_here";
-  if (peer.update === "there" || peer.update === "there_asked") return "update_there";
-  if (peer.opens === "paused") return "paused";
-  if (peer.opens === "paused_there") return "paused_there";
-  if (peer.opens === "confirming") return "confirming";
-  return peer.connected ? "ready" : "not_connected";
+  // The machine's one state, read in the order its row says it (`peerState`).
+  const { state } = peerState(peer);
+  switch (state) {
+    // An ask changes who is asked, not which side must update (B22).
+    case "update_here_asked":
+      return "update_here";
+    case "update_there_asked":
+      return "update_there";
+    case "unpaired":
+    case "removing":
+      return "no_grant";
+    // What leaves this computer's screen to its own grant, then its
+    // connection: a failed update, after which the connection goes on with
+    // the Hide there, and a direction only the other computer opens, which
+    // the row names before a grant of this computer's that stops the screen.
+    case "update_failed":
+    case "paused_incoming":
+    case "connected":
+    case "not_connected":
+      return grantStop(peer) ?? (peer.connected ? "ready" : "not_connected");
+    default:
+      return state;
+  }
 }
 
 /** The words a tile's hint and the stage say for a screen that cannot show. */
@@ -100,6 +125,8 @@ export function screenStateKey(state: Exclude<ScreenState, "ready">): MessageKey
       return "pairing.state.updateHere";
     case "update_there":
       return "pairing.state.updateThere";
+    case "updating":
+      return "pairing.state.updating";
     case "no_grant":
       return "remoteScreen.noGrant";
   }

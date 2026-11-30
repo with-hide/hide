@@ -426,6 +426,15 @@ fn built_node_and_holders(
 
     struct Nowhere;
     impl OutputSink for Nowhere {
+        fn key_refused(
+            &self,
+            _pane: &str,
+            _kind: &'static str,
+            _senders: hide_node::terminal::KeySenders,
+        ) -> bool {
+            true
+        }
+
         fn output(&self, _: &str, _: &[u8], _: bool) {}
         fn forget(&self, _: &str) {}
         fn clipboard(&self, _: &str, _: &[u8]) {}

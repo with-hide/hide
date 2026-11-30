@@ -464,7 +464,7 @@ pub fn run(dir: &str) -> ! {
                 stream,
                 Services {
                     end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
-                    terminals: Some(&*terminals),
+                    terminals: Some(terminals.as_ref()),
                     // A call the host handed to this guest's `hide` is in no
                     // pane: the node proves it by its folder, and the guest's
                     // core binds it to its checkout or refuses, finally (D-55).

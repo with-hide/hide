@@ -83,6 +83,15 @@ struct Screens {
 }
 
 impl OutputSink for Screens {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], full: bool) {
         self.lock()
             .entry(pane.to_owned())
