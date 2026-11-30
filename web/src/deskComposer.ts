@@ -327,8 +327,9 @@ export function useComposerTray(): ComposerTray {
  * them while the page lives (B41). A file a device staged under a name Hide
  * made (`hide-<request>-<index>.<ext>`, `hide-host`'s staging) is found by the
  * same stage. A bubble whose stage is not here, after a reload or for a file
- * sent from another window, draws the name its path has and no picture. Each
- * URL is the registry's own, and the oldest go past `SENT_KEPT`.
+ * sent from another window, draws the name its path has, and a picture read
+ * back by the name Hide gave it (`useSentPictures`). Each URL is the
+ * registry's own, and the oldest go past `SENT_KEPT`.
  */
 const SENT_KEPT = 32;
 const sentFiles = new Map<string, { name: string; preview: string | null }>();
@@ -342,8 +343,12 @@ export function keepSent(stage: string, name: string, image: Blob | null): void 
   }
 }
 
-/** A sent file named by its staged path or its stage: the name the operator's file had, and this window's thumbnail of it when it kept one. */
-export type SentAttachment = { name: string; size: number | null; preview: string | null };
+/**
+ * A sent file named by its staged path or its stage: the name the operator's file had, this window's thumbnail of it
+ * when it kept one, and the name Hide gave the file when its path has one, by which a picture is read back
+ * (`useSentPictures`).
+ */
+export type SentAttachment = { name: string; size: number | null; preview: string | null; stored: string | null };
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /** The staged file name hided makes: `<stage>-<name>`, the stage a UUID and, from a composer, the file's place in its send. */
@@ -357,7 +362,7 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
   const staged = STAGED.exec(base);
   const stage = staged?.[1] ?? DEVICE_STAGED.exec(base)?.[1];
   const kept = stage ? sentFiles.get(stage) : undefined;
-  return { name: kept?.name ?? staged?.[2] ?? base, size, preview: kept?.preview ?? null };
+  return { name: kept?.name ?? staged?.[2] ?? base, size, preview: kept?.preview ?? null, stored: stage ? base : null };
 }
 
 /** An operator's words in a session's record and the files a composer put before them as quoted paths, read as the phone reads them (`attachedOf`). */

@@ -29,6 +29,7 @@ import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
+import { useSentPictures } from "../../sentPictures";
 import { LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
@@ -67,7 +68,8 @@ export type ThreadPartActions = {
 
 /** How the thread draws the agent's words: the clipboard its `복사` writes to, and its file paths as chips; kept stable between renders. */
 /** `place` is where the session's relative paths are read (null when its file paths stay words), `file` what a file chip's press does. */
-type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath) => void };
+/** `machine` is where the session runs, from which a picture the operator sent it is read back (this one when null). */
+type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath) => void; machine: string | null };
 
 /**
  * A line a Hide part takes in the thread: an icon and its words, with no box.
@@ -151,12 +153,14 @@ function AgentWords({ line, words, lit, live }: { line: Extract<ThreadLine, { ki
 }
 
 /** The operator's words, the one thing drawn as a bubble (D-75); the first one carries `Desk가 맡김` when Desk handed the task. */
-function UserLine({ line, handed }: { line: Extract<ThreadLine, { kind: "user" }>; handed: boolean }) {
+function UserLine({ line, handed, device }: { line: Extract<ThreadLine, { kind: "user" }>; handed: boolean; device: string | null }) {
   const { t } = useInterfaceTranslation();
-  // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41).
+  // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41); a picture
+  // this window holds no thumbnail of is read back from the pane's machine.
   const sent = useMemo(() => sentWords(line.text), [line.text]);
+  const files = useSentPictures(sent.files, device);
   // Its pictures open large over the window, one after another, held by the conversation rather than this row.
-  const pictures = useMemo(() => messagePictures(sent.files, line.images, t("desk.thread.image")), [sent.files, line.images, t]);
+  const pictures = useMemo(() => messagePictures(files, line.images, t("desk.thread.image")), [files, line.images, t]);
   const openPicture = useOpenPicture();
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   // Whatever an agent records when its turn was cut short is one quiet word, never the operator's bubble (D-75).
@@ -164,7 +168,7 @@ function UserLine({ line, handed }: { line: Extract<ThreadLine, { kind: "user" }
   return (
     <div className="flex min-w-0 flex-col items-end gap-xxs" data-desk-thread-line="user" data-origin={line.origin}>
       {handed ? <span className="text-micro text-muted-foreground" data-desk-thread-handed="true">{t("desk.thread.handedByDesk")}</span> : null}
-      <SentAttachments files={sent.files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
+      <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {sent.words ? (
         <p data-desk-thread-bubble="true" className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">{sent.words}</p>
       ) : null}
@@ -184,7 +188,7 @@ const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", me
 function RowBody({ row, words, lit, actions, open, onToggle, foot }: { row: ConversationRow; words: Words; lit: Lit | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode }) {
   switch (row.kind) {
     case "user":
-      return <UserLine line={row.line} handed={row.handed} />;
+      return <UserLine line={row.line} handed={row.handed} device={words.machine} />;
     case "letter": {
       const peer = row.letter.peer;
       return <LetterBand letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} name={peer ? <SessionChip session={peer} look="band" onPress={() => actions.onSession(peer)} /> : undefined} />;
@@ -438,12 +442,12 @@ type Lit = { id: string; sentence: MarkdownMark | null; ask: string };
 const NO_ASKS: readonly AskLine[] = [];
 
 /** The thread's clipboard and file chips, kept stable, so a message's Markdown is drawn again only when its words change. */
-function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"]): Words {
+function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null): Words {
   const latest = useRef({ onCopy, onFile });
   latest.current = { onCopy, onFile };
   const copy = useCallback<CopyText>((text, what) => latest.current.onCopy(text, what), []);
   const file = useCallback((found: FoundAnswerPath) => latest.current.onFile?.(found), []);
-  return useMemo(() => ({ copy, place: onFile ? place : null, file }), [copy, place, onFile, file]);
+  return useMemo(() => ({ copy, place: onFile ? place : null, file, machine }), [copy, place, onFile, file, machine]);
 }
 
 /**
@@ -456,7 +460,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, scrollKey = null, ...actions }: {
+export function ThreadView({ job, running = false, lines, reading = false, failure = null, startedByDesk = false, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, scrollKey = null, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent works now, as its sidebar row says (`ThreadPanel` decides it): the working line and the live fold follow it. */
   running?: boolean;
@@ -491,13 +495,15 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   olderLeft?: boolean;
   /** Which conversation this is, so the place it was left at comes back with it; none keeps no place. */
   scrollKey?: string | null;
+  /** The machine the session runs on, from which a picture the operator sent it is read back; this one when absent. */
+  machine?: string | null;
 } & ThreadPartActions) {
   const { t } = useInterfaceTranslation();
   const box = useRef<HTMLDivElement>(null);
   const selected = useSelectedRows(box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
-  const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile);
+  const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine);
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
   // A run is open by any key it was known by (`runKeys`), so a fold takes them all away and an unfold adds its own.

@@ -441,6 +441,11 @@ fn serve_in(
                             .remove(&request)
                             .map(|()| Value::Null)
                             .map_err(|reason| HostError::new(ErrorCode::Io, reason)),
+                        Call::AttachmentBytes {
+                            name,
+                            offset,
+                            length,
+                        } => staging.read(&name, offset, length).and_then(to_value),
                         Call::LinkClose { stream } => {
                             link.close(stream);
                             Ok(Value::Null)
@@ -2078,7 +2083,9 @@ pub fn handle_with_progress(
             "Only a device node's link carries its panes' credentials and commands",
         )),
         Call::LinkOpen { end, .. } => Err(crate::link_bridge::unreached(end)),
-        Call::StageAttachment { .. } | Call::RemoveAttachments { .. } => Err(HostError::new(
+        Call::StageAttachment { .. }
+        | Call::RemoveAttachments { .. }
+        | Call::AttachmentBytes { .. } => Err(HostError::new(
             ErrorCode::Unsupported,
             "A node answered in its core's process stages nothing: its panes take a picked file's own path",
         )),

@@ -171,14 +171,17 @@ describe("a composer's tray (desk-2-ui B41, B42)", () => {
 
   it("names a sent file by the name the operator's file had, whichever machine staged it", () => {
     const stage = "0b7a3c52-9a1e-4f7d-8c2b-1a2b3c4d5e6f";
-    expect(sentAttachment(`/Users/me/.hide/state/attachments/${stage}-0-화면 1.png`, 10)).toEqual({ name: "화면 1.png", size: 10, preview: null });
+    // Each keeps the name Hide gave the file, by which a picture is read back after a reload.
+    expect(sentAttachment(`/Users/me/.hide/state/attachments/${stage}-0-화면 1.png`, 10)).toEqual({ name: "화면 1.png", size: 10, preview: null, stored: `${stage}-0-화면 1.png` });
     expect(sentAttachment(`C:\\Users\\me\\.hide\\state\\attachments\\${stage}-1-a-b.log`).name).toBe("a-b.log");
     // A device stages a file under a name Hide makes; this window knows the file it sent under that stage.
     expect(sentAttachment(`C:/Users/me/.hide/state/terminal-attachments/hide-${stage}-1.log`).name).toBe(`hide-${stage}-1.log`);
     keepSent(`${stage}-1`, "설치 로그.log", null);
     expect(sentAttachment(`C:/Users/me/.hide/state/terminal-attachments/hide-${stage}-1.log`).name).toBe("설치 로그.log");
-    expect(sentAttachment(`/home/me/notes-${stage}.md`).name).toBe(`notes-${stage}.md`);
-    expect(sentWords(`"/s/attachments/${stage}-0-x.png" 봐 줘`)).toEqual({ files: [{ name: "x.png", size: null, preview: null }], words: "봐 줘" });
+    expect(sentAttachment(`C:/Users/me/.hide/state/terminal-attachments/hide-${stage}-1.log`).stored).toBe(`hide-${stage}-1.log`);
+    // A path Hide did not name is the operator's own file, never read back.
+    expect(sentAttachment(`/home/me/notes-${stage}.md`)).toMatchObject({ name: `notes-${stage}.md`, stored: null });
+    expect(sentWords(`"/s/attachments/${stage}-0-x.png" 봐 줘`)).toEqual({ files: [{ name: "x.png", size: null, preview: null, stored: `${stage}-0-x.png` }], words: "봐 줘" });
     expect(sentWords("그냥 말")).toEqual({ files: [], words: "그냥 말" });
   });
 });

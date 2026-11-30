@@ -2,9 +2,10 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { configureAttachments } from "../../attachments";
-import { configureFileBytes, receiveBytes } from "../../fileBytes";
+import { clearPending, configureFileBytes, receiveBytes, receiveBytesRefusal } from "../../fileBytes";
+import { forgetSentPictures } from "../../sentPictures";
 import { keepSent } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
@@ -78,6 +79,9 @@ afterEach(async () => {
   clearPreviews();
   for (const root of mounted) await act(async () => root.unmount());
   mounted = [];
+  // Pictures read back and reads still out are the module's, which every test shares.
+  clearPending("test_cleanup");
+  forgetSentPictures();
   useShellStore.setState(saved, true);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -555,6 +559,58 @@ it("keeps a picture open while the row that opened it leaves the rows the conver
   await scrollConversation(container, "end");
   expect(container.querySelector('[data-desk-attachment-open="shot.png"]')).toBeNull();
   expect(shownPicture()).toEqual({ at: "0", name: "shot.png", src: "blob:shot", count: undefined });
+});
+
+/** Answers one `file_bytes` read with `bytes`, the whole file, as hided does. */
+async function answerRead(read: Record<string, unknown>, bytes: number[]) {
+  const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: read.path, offset: 0, total: bytes.length, eof: true }));
+  const frame = new Uint8Array(4 + header.length + bytes.length);
+  new DataView(frame.buffer).setUint32(0, header.length, false);
+  frame.set(header, 4);
+  frame.set(bytes, 4 + header.length);
+  await act(async () => receiveBytes(frame.buffer));
+}
+
+it("draws a picture the operator sent again after a reload, read back from the session's machine by the name Hide gave it", async () => {
+  const reads: Record<string, unknown>[] = [];
+  configureFileBytes((event) => { reads.push(event.payload as Record<string, unknown>); });
+  // A test window makes no object addresses; one stands in, and is let go of with the pictures read back.
+  const made = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
+  Object.assign(URL, { createObjectURL: () => "blob:read-back", revokeObjectURL: () => undefined });
+  onTestFinished(() => {
+    forgetSentPictures();
+    Object.assign(URL, made);
+  });
+  const { container } = await mount();
+  const stage = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+  const folder = "/home/me/.hide/state/terminal-attachments";
+  const sent = operator(`"${folder}/hide-${stage}-0.png" "${folder}/hide-${stage}-1.log" 봐 줘`);
+  await act(async () => useShellStore.setState({ sessionThread: section({ machine: "mini", tail: { record: "r1", start: 0, updates: [sent, said("봤어요")], parts: {}, sessions: {} } }) }));
+  // Only the picture is asked, by its name alone, from the machine the session runs on.
+  expect(reads).toEqual([{ request_id: expect.any(String), path: `hide-${stage}-0.png`, sent: true, offset: 0, length: 20 * 1024 * 1024, device_id: "mini" }]);
+  await answerRead(reads[0]!, [1, 2, 3]);
+  const picture = () => container.querySelector(`[data-desk-attachment-open="hide-${stage}-0.png"] img`)?.getAttribute("src");
+  expect(picture()).toBe("blob:read-back");
+  // The same picture drawn again is not asked again, and opens large as one this window sent does.
+  await act(async () => useShellStore.setState({ sessionThread: section({ machine: "mini", tail: { record: "r1", start: 0, updates: [sent, said("봤어요"), sent], parts: {}, sessions: {} } }) }));
+  expect(reads).toHaveLength(1);
+  await act(async () => container.querySelector<HTMLButtonElement>(`[data-desk-attachment-open="hide-${stage}-0.png"]`)!.click());
+  expect(shownPicture().src).toBe("blob:read-back");
+});
+
+it("leaves a sent picture that is gone as its name and does not ask for it again", async () => {
+  const reads: Record<string, unknown>[] = [];
+  configureFileBytes((event) => { reads.push(event.payload as Record<string, unknown>); });
+  const { container } = await mount();
+  const name = "5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a-0-old.png";
+  const sent = operator(`"/Users/me/.hide/state/input-attachments/${name}" 이거`);
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [sent], parts: {}, sessions: {} } }) }));
+  expect(reads).toMatchObject([{ path: name, sent: true, device_id: "mac" }]);
+  await act(async () => receiveBytesRefusal(name, "not_found"));
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [sent, said("네"), sent], parts: {}, sessions: {} } }) }));
+  expect(reads).toHaveLength(1);
+  const tile = container.querySelector("[data-desk-sent-attachments] [data-desk-attachment]");
+  expect([tile?.querySelector('[role="img"]')?.getAttribute("aria-label"), tile?.querySelector("img")]).toEqual(["old.png", null]);
 });
 
 it("draws an image the session showed as its tile's picture, made from the file's bytes as every tile makes one (feedback 2 frame M 나)", async () => {

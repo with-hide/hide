@@ -105,6 +105,19 @@ fn safe_component(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
+/// Whether `name` has the shape `begin` gives a stage's file: a UUID the
+/// web made for the stage, `-`, and the rest of one plain component.
+fn sent_name(name: &str) -> bool {
+    name.len() <= 255
+        && name.is_char_boundary(36)
+        && valid_request_id(&name[..36])
+        && name[36..].len() > 1
+        && name.as_bytes()[36] == b'-'
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
+}
+
 /// One staged file a commit hands on with its name (`commit_named`).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CommittedFile {
@@ -902,6 +915,30 @@ impl Attachments {
             Some(_) => Err("stage_incomplete"),
             None => Err("unknown_stage"),
         }
+    }
+
+    /// The picture a window sent under `name`, the name `begin` gave it
+    /// (`<stage>-<name>`), opened from one of hided's own folders of sent
+    /// files, so a conversation draws a sent picture again after a reload.
+    /// Only that shape of name of a picture is looked up, and only directly
+    /// in those folders, a link there refused as not a file; a file their
+    /// bounds removed is not found. Blocks on the disk.
+    pub fn open_sent(&self, name: &str) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
+        use crate::boundary::Refusal;
+        if !sent_name(name) || !hide_node_link::attachments::picture_name(name) {
+            return Err(Refusal::OutsideCheckout);
+        }
+        for folder in [&self.input_dir, &self.desk_dir, &self.dir] {
+            let path = folder.join(name);
+            let opened = hide_platform::fs::open_regular(&path)
+                .and_then(|file| Ok((file.metadata()?.len(), file)));
+            match opened {
+                Ok((bytes, file)) => return Ok((path, file, bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(Refusal::NotAFile),
+            }
+        }
+        Err(Refusal::NotFound)
     }
 
     /// Removes a stage and its file whatever its state: a node whose screen
