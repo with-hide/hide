@@ -436,6 +436,11 @@ fn serve_in(
                             .remove(&request)
                             .map(|()| Value::Null)
                             .map_err(|reason| HostError::new(ErrorCode::Io, reason)),
+                        Call::AttachmentBytes {
+                            name,
+                            offset,
+                            length,
+                        } => staging.read(&name, offset, length).and_then(to_value),
                         // On a machine lane: it waits on the gateway's answer.
                         Call::BrowserGateway { scope, relay } => match browser {
                             Some(browser) => browser
@@ -2066,7 +2071,9 @@ pub fn handle_with_progress(
             ErrorCode::Unsupported,
             "Only a device node's link carries its panes' credentials and commands",
         )),
-        Call::StageAttachment { .. } | Call::RemoveAttachments { .. } => Err(HostError::new(
+        Call::StageAttachment { .. }
+        | Call::RemoveAttachments { .. }
+        | Call::AttachmentBytes { .. } => Err(HostError::new(
             ErrorCode::Unsupported,
             "A node answered in its core's process stages nothing: its panes take a picked file's own path",
         )),

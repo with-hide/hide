@@ -1,0 +1,172 @@
+// A picture the operator sent, drawn again when this window holds no
+// thumbnail of its own (after a reload, or sent from another window): read by
+// the name Hide gave the file, from Hide's own folders of sent files on the
+// machine the pane runs on (docs/ui-behavior/session-thread.md, Session
+// thread). The reads live here, so every row that draws the same picture
+// shares one, and the pictures kept are bounded.
+
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { SentAttachment } from "./deskComposer";
+import { blobUrl, requestSentFileBytes } from "./fileBytes";
+
+/**
+ * The pictures a page draws, by the extension of the file's name; any other sent file stays its name. The daemon
+ * reads back only these (`hide_node_link::attachments::PICTURE_EXTENSIONS`).
+ */
+const PICTURES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", avif: "image/avif", bmp: "image/bmp" };
+/** One sent file's cap (`hided/src/attachments.rs`, `MAX_FILE_BYTES`): a longer file is not one Hide sent, and is not drawn. */
+const MAX_PICTURE_BYTES = 20 * 1024 * 1024;
+/** Pictures read back and kept, and their bytes together; past either the one read longest ago that no row draws goes first. */
+export const KEPT_PICTURES = 32;
+export const KEPT_PICTURE_BYTES = 64 * 1024 * 1024;
+/** Answers that say the file is not there to read; any other failure is asked again after `RETRY_AFTER_MS`, then given up. */
+const GONE = new Set(["not_found", "outside_checkout", "not_a_file", "too_large", "invalid_path"]);
+const RETRY_AFTER_MS = [2_000, 8_000, 30_000];
+/** A read that has no answer by then is counted as failed, so it never holds the reads behind it. */
+const READ_TIMEOUT_MS = 30_000;
+
+type Read =
+  | { state: "reading"; tries: number }
+  | { state: "drawn"; url: string; bytes: number }
+  | { state: "waiting"; tries: number; until: number }
+  | { state: "gone" };
+/** Each read by machine and name, oldest first; a picture that is gone stays gone, so it is never asked again. */
+const reads = new Map<string, Read>();
+/** How many drawn rows show each picture now; one shown is never let go of. */
+const held = new Map<string, number>();
+const listeners = new Set<() => void>();
+let version = 0;
+
+function changed(): void {
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function pictureType(name: string): string | null {
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? null : (PICTURES[name.slice(dot + 1).toLowerCase()] ?? null);
+}
+
+const keyOf = (device: string | null, name: string) => `${device ?? ""}\n${name}`;
+
+/** Lets go of the pictures read longest ago that no row shows until the room asked for is free; false when it is not. */
+function makeRoom(count: number, bytes: number): boolean {
+  let kept = 0;
+  for (const read of reads.values()) if (read.state === "drawn") kept += read.bytes;
+  for (const [key, read] of reads) {
+    if (reads.size + count <= KEPT_PICTURES && kept + bytes <= KEPT_PICTURE_BYTES) break;
+    if (held.has(key) || read.state === "reading") continue;
+    if (read.state === "drawn") {
+      URL.revokeObjectURL(read.url);
+      kept -= read.bytes;
+    }
+    reads.delete(key);
+  }
+  return reads.size + count <= KEPT_PICTURES && kept + bytes <= KEPT_PICTURE_BYTES;
+}
+
+type Job = { key: string; name: string; device: string | null; type: string; reading: Read };
+/** One read at a time: a hided client holds two device reads and a view four, and a newer read ends an older one. */
+const waiting: Job[] = [];
+let running = false;
+
+/** Asks for one sent picture, once per machine and name, again after a failure that may pass, and never past the bound. */
+function readBack(name: string, device: string | null): void {
+  const type = pictureType(name);
+  const key = keyOf(device, name);
+  const known = reads.get(key);
+  if (!type || (known && (known.state !== "waiting" || Date.now() < known.until))) return;
+  if (!known && !makeRoom(1, 0)) return;
+  const reading: Read = { state: "reading", tries: known?.state === "waiting" ? known.tries : 0 };
+  reads.set(key, reading);
+  waiting.push({ key, name, device, type, reading });
+  next();
+}
+
+function next(): void {
+  if (running) return;
+  const job = waiting.shift();
+  if (!job) return;
+  // A read let go of before it began is not asked.
+  if (reads.get(job.key) !== job.reading) return next();
+  running = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), READ_TIMEOUT_MS); });
+  void Promise.race([requestSentFileBytes(job.name, job.device, MAX_PICTURE_BYTES), late])
+    .then(
+      ({ bytes, total }) => settle(job, total > bytes.byteLength || bytes.byteLength === 0 ? { state: "gone" } : { state: "drawn", url: blobUrl(bytes, job.type), bytes: bytes.byteLength }),
+      (error: unknown) => settle(job, failed(job, error instanceof Error ? error.message : "")),
+    )
+    .finally(() => {
+      clearTimeout(timer);
+      running = false;
+      next();
+    });
+}
+
+/** What a failed read leaves: gone when the file is not there, else asked again later while tries remain. */
+function failed({ reading }: Job, reason: string): Read {
+  const tries = reading.state === "reading" ? reading.tries : 0;
+  if (GONE.has(reason) || tries >= RETRY_AFTER_MS.length) return { state: "gone" };
+  const after = RETRY_AFTER_MS[tries]!;
+  setTimeout(changed, after);
+  return { state: "waiting", tries: tries + 1, until: Date.now() + after };
+}
+
+/** Keeps what a read answered, past the bound only while rows show it. */
+function settle({ key, reading }: Job, read: Read): void {
+  if (reads.get(key) !== reading) {
+    if (read.state === "drawn") URL.revokeObjectURL(read.url);
+    return;
+  }
+  reads.delete(key);
+  if (read.state === "drawn" && !makeRoom(1, read.bytes) && !held.has(key)) URL.revokeObjectURL(read.url);
+  else reads.set(key, read);
+  changed();
+}
+
+function hold(key: string): () => void {
+  held.set(key, (held.get(key) ?? 0) + 1);
+  return () => {
+    const count = (held.get(key) ?? 1) - 1;
+    if (count > 0) held.set(key, count);
+    else held.delete(key);
+  };
+}
+
+/**
+ * A message's sent files with a picture for each one this window holds no thumbnail of, read back from `device`
+ * (this machine when null) by the name Hide gave it; a file it cannot read, gone past its folder's bounds, stays
+ * its name.
+ */
+export function useSentPictures(files: readonly SentAttachment[], device: string | null): readonly SentAttachment[] {
+  const seen = useSyncExternalStore(subscribe, () => version);
+  useEffect(() => {
+    const wanted = files.flatMap((file) => (!file.preview && file.stored && pictureType(file.stored) ? [file.stored] : []));
+    const releases = wanted.map((name) => hold(keyOf(device, name)));
+    for (const name of wanted) readBack(name, device);
+    return () => { for (const release of releases) release(); };
+  }, [files, device, seen]);
+  return useMemo(() => {
+    void seen;
+    return files.map((file) => {
+      const read = !file.preview && file.stored ? reads.get(keyOf(device, file.stored)) : undefined;
+      return read?.state === "drawn" ? { ...file, preview: read.url } : file;
+    });
+  }, [files, device, seen]);
+}
+
+/** Forgets every picture read back, for a test. */
+export function forgetSentPictures(): void {
+  for (const read of reads.values()) if (read.state === "drawn") URL.revokeObjectURL(read.url);
+  reads.clear();
+  held.clear();
+  waiting.length = 0;
+  running = false;
+  changed();
+}

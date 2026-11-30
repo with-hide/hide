@@ -93,7 +93,7 @@ use crate::error::HostError;
 /// 28: a node may dial its core (PRD core-host-node-remote-core D-04): the
 /// core reaches such a node's Herdr and its desktop's browser gateway
 /// through streams inside the link (`link_open`, `link_write`, `link_close`
-/// and the `link_data` event, until 109), asks that gateway for a
+/// and the `link_data` event, until 110), asks that gateway for a
 /// capability (`browser_gateway`), takes a label generator's lock on the
 /// node that owns the Herdr server, and terminal lines name the screen a
 /// view or a key came from. A node on 27 would refuse the first as unknown,
@@ -480,16 +480,20 @@ use crate::error::HostError;
 /// and network. The old numeric-only device stream is retired. A node on
 /// 107 is refused at Hello and upgraded with its core before any page dial;
 /// an older core also refuses 108 and never asks it for this new reach.
-/// 109: from the byte after a node's answer to its first `Hello`, a link's
+/// 109: a node reads back a picture it staged by the name it gave it
+/// (`Call::AttachmentBytes`), so a window draws a picture sent to a device's
+/// pane again after a reload. A node on 108 or older does not know the call,
+/// so it is refused at Hello and upgraded with its core.
+/// 110: from the byte after a node's answer to its first `Hello`, a link's
 /// carrier is the streams of `hide_peer::mux` rather than lines: the lines
 /// are its first stream, and each page or browser relay connection is a
 /// stream of its own whose first byte names its end ([`LinkEnd::byte`]), so
 /// a sender waits for its reader instead of the stream being ended. The
 /// `link_open`, `link_write` and `link_close` calls and the `link_data` and
-/// `link_closed` events are gone with the queue they fed. A node on 108
+/// `link_closed` events are gone with the queue they fed. A node on 109
 /// keeps writing lines after its answer, so it is refused at Hello and
-/// upgraded with its core, and an older core refuses 109.
-pub const PROTOCOL_VERSION: u32 = 109;
+/// upgraded with its core, and an older core refuses 110.
+pub const PROTOCOL_VERSION: u32 = 110;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -1192,6 +1196,16 @@ pub enum Call {
     RemoveAttachments {
         request: String,
     },
+    /// At most `hide_host::bytes::MAX_RANGE` bytes from `offset` of a file
+    /// this node staged ([`Call::StageAttachment`]), named by the name the
+    /// node gave it, so a window draws a sent picture again after a reload.
+    /// Only a name the node makes, in its own staging folder, is read; any
+    /// other name is refused as an invalid path.
+    AttachmentBytes {
+        name: String,
+        offset: u64,
+        length: u64,
+    },
     /// Ends the job `leader` leads, a pane's foreground job, for agent sleep
     /// (`hide_platform::process::terminate_group`): `SIGTERM` to its process
     /// group on Unix, and on Windows, where the job is named by its first
@@ -1679,6 +1693,7 @@ impl Call {
             | Self::Feedback { .. }
             | Self::StageAttachment { .. }
             | Self::RemoveAttachments { .. }
+            | Self::AttachmentBytes { .. }
             // An agent signed in on the device runs Hide AI there with its
             // own login; no credential crosses the link (PRD wsl-device
             // D-03, D-06).

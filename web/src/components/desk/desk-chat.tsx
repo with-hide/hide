@@ -30,6 +30,7 @@ import { WorkingLine } from "./working-line";
 import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
+import { useSentPictures } from "../../sentPictures";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
@@ -62,7 +63,9 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
 
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
 export function DeskUserMessage({ text, mentions, attachments = [], onMention }: { text: string; mentions: readonly DeskMention[]; attachments?: readonly DeskAttachment[]; onMention?: (mention: DeskMention) => void }) {
-  const files = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
+  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
+  // Desk's files are kept on this machine; a picture this window holds no thumbnail of is read back from there.
+  const files = useSentPictures(sent, null);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
   const bubble = text ? (
