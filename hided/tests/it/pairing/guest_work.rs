@@ -378,6 +378,10 @@ pub(super) async fn types_at(machine: &Machine, pane: &str, line: &str, grid: (u
     window
         .send("key", json!({"pane_id": pane, "bytes_base64": keys}))
         .await;
+    // The screen goes once the daemon has read the key: a socket dropped with
+    // frames unread is reset, and the reset can take the key with it
+    // (with-hide/hide#2710).
+    window.read_through().await;
 }
 
 /// The process whose command line names `words`, each of them.
@@ -433,6 +437,11 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
             account: Vec::new(),
         }
     };
+    // Both daemons, and the guest's node under the host's HOME, end with this
+    // test however it ends, so a run the runner killed leaves no node for a
+    // repeat to find (with-hide/hide#2833). Taken first, so it is let go
+    // after each machine's own cleanup.
+    let _owners = [at("hh"), at("gh")].map(|home| crate::fixtures::own_fixture_home(&home));
     let host = machine("hh", "h", HOST, format!("127.0.0.1:{}", free_port()));
     let guest = machine("gh", "g", GUEST, "127.0.0.1:0".to_owned());
 
