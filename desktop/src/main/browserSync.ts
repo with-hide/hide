@@ -275,18 +275,18 @@ export function popupBounds(asked: { width?: number; height?: number }, parent: 
 /**
  * Web logins are shared across Workspaces; file previews and each remote
  * device's web pages stay separate, including its existing loopback logins.
- * The authoritative route owner overrides the checkout's machine; only
- * the core's own node (`node`, null until named) uses the shared session.
+ * An authoritative proxy answer chooses device storage. Without one the
+ * reverse-core window retains its existing loopback/storage rule.
  */
-export function browserPartition(workspace: string, url: string, node: string | null, owner?: string): string {
+export function browserPartition(workspace: string, url: string, node: string | null, route?: Pick<PageRoute, "device" | "proxy_port">): string {
   const separator = workspace.indexOf("\u0000");
   if (separator < 1) throw new Error("Browser Workspace key is missing its device");
-  const device = owner ?? workspace.slice(0, separator);
+  const device = route?.device ?? workspace.slice(0, separator);
   const address = new URL(url);
   if (address.protocol === "file:") {
     return `persist:hide-browser-file-${createHash("sha256").update(workspace).digest("hex").slice(0, 32)}`;
   }
-  if (device !== node) {
+  if (route?.proxy_port !== undefined || (device !== node && isLoopbackHost(address.hostname))) {
     return `persist:hide-browser-loopback-${createHash("sha256").update(device).digest("hex").slice(0, 32)}`;
   }
   return "persist:hide-browser-web";
@@ -340,20 +340,18 @@ function pairHash(device: string, key: string, pairing: string): string {
 
 /**
  * A screen preserves a web page's address and validates the core's device
- * proxy answer as a whole. File and reverse-core loopback routes keep the
- * existing numeric-loopback boundary; no address is selected by the screen.
+ * proxy answer as a whole. File routes keep the existing numeric-loopback
+ * boundary; no address is selected by the screen.
  */
 export function remoteRouteAddress(route: PageRoute): boolean {
   if (!validPageProxy(route)) return false;
   const file = protocolOf(route.source_url) === "file:";
   if (route.url === route.source_url) return !file;
   try {
-    const source = new URL(route.source_url);
-    if (!file && !isLoopbackHost(source.hostname)) return false;
+    if (!file) return false;
     const address = new URL(route.url);
     const loopback = /^127(?:\.\d{1,3}){3}$/.test(address.hostname) || address.hostname === "[::1]";
-    const scheme = file ? address.protocol === "http:" : address.protocol === source.protocol;
-    return scheme && loopback && address.port !== "" && address.username === "" && address.password === "";
+    return address.protocol === "http:" && loopback && address.port !== "" && address.username === "" && address.password === "";
   } catch {
     return false;
   }
@@ -467,17 +465,6 @@ export function sameFileAddress(a: string, b: string): boolean {
     const one = new URL(a);
     const other = new URL(b);
     return one.protocol === "file:" && other.protocol === "file:" && one.host === other.host && decodeURIComponent(one.pathname) === decodeURIComponent(other.pathname);
-  } catch {
-    return false;
-  }
-}
-
-/** Whether two web addresses share an origin (scheme, host and port): a page's move inside its own site. */
-export function sameWebOrigin(a: string | undefined, b: string): boolean {
-  try {
-    const one = new URL(a ?? "");
-    const other = new URL(b);
-    return (one.protocol === "http:" || one.protocol === "https:") && one.origin === other.origin;
   } catch {
     return false;
   }

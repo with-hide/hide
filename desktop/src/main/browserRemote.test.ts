@@ -828,9 +828,18 @@ describe("a remote screen's device pages", () => {
     expect(views[1]!.contents.loadURL.mock.calls.at(-1)?.[0]).toBe(moved);
   });
 
+  it("asks to update here when this guest cannot apply a device route", async () => {
+    const { sync, display, views, route, events, settle } = screen();
+    route.mockResolvedValue({ refused: "remote_update_here" });
+    sync([display("d1", true, RECT, PAGE)]);
+    await settle();
+    expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remoteUpdateHere"));
+  });
+
   it("asks to update an older host instead of loading its direct device answer", async () => {
     const { sync, display, views, route, events, settle } = screen();
-    route.mockResolvedValue({ url: PAGE, source_url: PAGE, load: 3, own: false, device: "dev-1" });
+    route.mockResolvedValue({ refused: "unsupported_there" });
     sync([display("d1", true, RECT, PAGE)]);
     await settle();
     expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);
@@ -1027,9 +1036,45 @@ describe("a remote screen's keyboard", () => {
 // The owning window uses the same reach policy as a paired screen, including
 // workers that have no document and a session whose last display closed.
 describe("a device session in the owning window", () => {
+  it("keeps reverse-core public and loopback requests usable without a device proxy", () => {
+    const { subject, sessions } = screen();
+    const workspace = "core\u0000/repo";
+    const pages = Reflect.get(subject, "pages") as Map<string, unknown>;
+    for (const [source, target] of [["https://public.example/", "https://public.example/"], ["http://localhost:3000/", "http://127.0.0.1:5000/"]]) {
+      const partition = browserPartition(workspace, source!, "viewing-node");
+      pages.set("reverse", { source: Reflect.get(subject, "local"), contentsId: 10, partition, workspace, route: { url: target, source_url: source, device: "core" }, remoteRefusals: new Set<string>() });
+      Reflect.get(subject, "sessionFor").call(subject, partition);
+      let answer: { cancel: boolean } | undefined;
+      sessions.get(partition)!.beforeRequest({ url: target, webContentsId: 10, resourceType: "mainFrame" }, (given) => { answer = given; });
+      expect(answer?.cancel, source).not.toBe(true);
+    }
+  });
+
+  it("disables direct UDP before a device page or its popup loads", async () => {
+    const { subject, views, window, contentsOf, settle } = screen();
+    const source = Reflect.get(subject, "local");
+    const workspace = "device-a\u0000/repo";
+    const url = "http://printer.local/";
+    const route = { url, source_url: url, load: 1, device: "device-a", proxy_port: 5001, proxy_secret: "ab".repeat(16) };
+    Reflect.set(subject, "resolve", vi.fn(async () => route));
+    const partition = browserPartition(workspace, "http://localhost/", "local");
+    const page = Reflect.get(subject, "construct").call(subject, source, window, workspace, { id: "device", url, load: 1 }, partition);
+    // Its already configured session needs no new proxy setup for a load.
+    page.route = route;
+    Reflect.get(subject, "load").call(subject, page, url);
+    await settle();
+    const contents = views[0]!.contents;
+    const policy = contents.setWebRTCIPHandlingPolicy as ReturnType<typeof vi.fn>;
+    expect(policy).toHaveBeenCalledWith("disable_non_proxied_udp");
+    expect(policy.mock.invocationCallOrder[0]).toBeLessThan(contents.loadURL.mock.invocationCallOrder[0]!);
+    const popup = Object.assign(new EventEmitter(), { webContents: contentsOf(900), isVisible: () => true });
+    Reflect.get(subject, "adopt").call(subject, page, popup, false);
+    expect(popup.webContents.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith("disable_non_proxied_udp");
+  });
+
   it("refuses public-document local requests and workers without a live display", () => {
     const { subject, sessions, contentsOf, log } = screen();
-    const partition = browserPartition("device-a\u0000/repo", "http://printer.local/", "local");
+    const partition = browserPartition("device-a\u0000/repo", "http://printer.local/", "local", { device: "device-a", proxy_port: 5001 });
     const pages = Reflect.get(subject, "pages") as Map<string, unknown>;
     pages.set("device-page", { source: Reflect.get(subject, "local"), contentsId: 10, partition, route: { url: "http://printer.local/", source_url: "http://printer.local/", device: "device-a", proxy_port: 5001, proxy_secret: "ab".repeat(16) }, remoteRefusals: new Set<string>() });
     Reflect.get(subject, "sessionFor").call(subject, partition);

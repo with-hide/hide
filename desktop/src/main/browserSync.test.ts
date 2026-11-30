@@ -188,10 +188,13 @@ describe("what the shell may ask of the browser views (issue 155)", () => {
     const otherDevice = "ssh-b\u0000/a";
     const web = browserPartition(localA, "https://example.com/", "local");
     expect(browserPartition(localB, "https://example.com/", "local")).toBe(web);
-    expect(browserPartition(remoteA, "https://example.com/", "local")).not.toBe(web);
+    expect(browserPartition(remoteA, "https://example.com/", "local")).toBe(web);
     expect(browserPartition(localA, "http://localhost:3000/", "local")).toBe(web);
     const remoteLoopback = browserPartition(remoteA, "http://localhost:3000/", "local");
-    for (const url of ["http://192.168.0.4/", "http://printer.local/", "https://example.com/"]) expect(browserPartition(remoteA, url, "local")).toBe(remoteLoopback);
+    for (const url of ["http://192.168.0.4/", "http://printer.local/", "https://example.com/"]) {
+      expect(browserPartition(remoteA, url, "local", { device: "ssh-a", proxy_port: 5001 })).toBe(remoteLoopback);
+      expect(browserPartition(remoteA, url, "local", { device: "ssh-a" })).toBe(web);
+    }
     expect(browserPartition(remoteB, "http://127.0.0.1:3000/", "local")).toBe(remoteLoopback);
     expect(browserPartition(remoteB, "http://[::ffff:127.0.0.1]:3000/", "local")).toBe(remoteLoopback);
     expect(browserPartition(otherDevice, "http://localhost:3000/", "local")).not.toBe(remoteLoopback);
@@ -384,10 +387,10 @@ describe("another computer's screen's pages", () => {
     }
     expect(remoteRouteAddress({ url: "https://a.example/", source_url: "https://a.example/" })).toBe(true);
     expect(remoteRouteAddress({ url: "http://127.0.0.1:5000/", source_url: "https://a.example/" })).toBe(false);
-    // The reverse-core loopback route retains its numeric boundary.
+    // Screen web answers preserve their address; reverse-core rewriting belongs to remoteRequest.
     const page = "http://localhost:5173/";
-    for (const url of ["http://127.0.0.1:5001/", "http://[::1]:5001/"]) expect(remoteRouteAddress({ url, source_url: page }), url).toBe(true);
-    expect(remoteRouteAddress({ url: "https://127.0.0.1:5001/", source_url: "https://127.0.0.1:8443/" })).toBe(true);
+    for (const url of ["http://127.0.0.1:5001/", "http://[::1]:5001/"]) expect(remoteRouteAddress({ url, source_url: page }), url).toBe(false);
+    expect(remoteRouteAddress({ url: "https://127.0.0.1:5001/", source_url: "https://127.0.0.1:8443/" })).toBe(false);
     for (const url of ["http://localhost:5001/", "https://127.0.0.1:5001/", "http://127.0.0.1/", "http://10.0.0.2:5001/", "http://u:p@127.0.0.1:5001/"]) {
       expect(remoteRouteAddress({ url, source_url: page }), url).toBe(false);
     }
