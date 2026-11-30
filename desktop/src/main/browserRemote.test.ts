@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
 import { BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
 import { BrowserViews, type RemoteRoute, type RemoteSource } from "./browser";
-import { placeIn, REMOTE_DEVICE_PARTITION, remoteDevicePartition, remoteFilePartition, remotePagePartition } from "./browserSync";
+import { browserPartition, placeIn, REMOTE_DEVICE_PARTITION, remoteDevicePartition, remoteFilePartition, remotePagePartition } from "./browserSync";
 import { session } from "electron";
 import { ExternalFiles } from "./externalFiles";
 import type { HostLog } from "./log";
@@ -1021,5 +1021,37 @@ describe("a remote screen's keyboard", () => {
     // The screen's own close, which the host makes after this, finds nothing left to close.
     expect(() => subject.removeRemote(remote)).not.toThrow();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// The owning window uses the same reach policy as a paired screen, including
+// workers that have no document and a session whose last display closed.
+describe("a device session in the owning window", () => {
+  it("refuses public-document local requests and workers without a live display", () => {
+    const { subject, sessions, contentsOf, log } = screen();
+    const partition = browserPartition("device-a\u0000/repo", "http://printer.local/", "local");
+    const pages = Reflect.get(subject, "pages") as Map<string, unknown>;
+    pages.set("device-page", { source: Reflect.get(subject, "local"), contentsId: 10, partition, route: { url: "http://printer.local/", source_url: "http://printer.local/", device: "device-a", proxy_port: 5001, proxy_secret: "ab".repeat(16) }, remoteRefusals: new Set<string>() });
+    Reflect.get(subject, "sessionFor").call(subject, partition);
+    let document = "https://public.example/";
+    native.fromId = (id) => id === 10 ? contentsOf(id, document) : null;
+    const ask = (url: string, webContentsId?: number, resourceType = "xhr") => {
+      let answer: { cancel: boolean } | undefined;
+      sessions.get(partition)!.beforeRequest({ url, webContentsId, resourceType }, (given) => { answer = given; });
+      return answer?.cancel;
+    };
+    for (const local of ["http://127.0.0.1/", "http://10.0.0.1/", "http://100.64.0.1/", "http://169.254.169.254/", "http://printer.local/", "http://printer/", "http://0.0.0.0/"]) {
+      expect(ask(local, 10), local).toBe(true);
+      expect(ask(local), `worker ${local}`).toBe(true);
+      expect(ask(local, 10, "mainFrame"), `navigation ${local}`).toBe(false);
+    }
+    expect(ask("https://public.example/resource")).toBe(false);
+    document = "http://printer.local/";
+    expect(ask("http://10.0.0.1/resource", 10)).toBe(false);
+    expect(ask("ws://printer/socket", 10)).toBe(false);
+    expect(ask("file:///secret", 10)).toBe(true);
+    pages.delete("device-page");
+    expect(ask("https://public.example/resource")).toBe(true);
+    expect(log.event).toHaveBeenCalledWith("browser.request_refused", { reason: "remote_no_page", scheme: "https:" });
   });
 });
