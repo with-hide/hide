@@ -697,8 +697,8 @@ impl NodeTerminals {
             .map(|reservation| reservation.cwd)
     }
 
-    /// The service's report sink: up the link, a key refusal offered to
-    /// the node's screen sink first.
+    /// Ordinary service reports go up the link. Key refusals reach the
+    /// service's output sink before this report sink.
     fn reports(&self) -> Arc<dyn ReportSink> {
         Arc::new(UplinkReports(Arc::clone(&self.uplink)))
     }

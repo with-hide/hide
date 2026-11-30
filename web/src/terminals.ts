@@ -1115,15 +1115,29 @@ export async function terminalLinkAt(paneId: string, point: { clientX: number; c
   return { ...link, inCheckout: !!owner, sourceInHide: !!owner || (owner === null && outsideFilesShown(useShellStore.getState().rest)) };
 }
 
-/** The one typed entrance, before an IME hold takes ownership of the key. */
-function sendKey(instance: Instance, bytes: Uint8Array, paste = false) {
-  const payload = keyPayload(instance.paneId, bytesBase64(bytes));
+/** Resolve and admit the input before any asynchronous owner takes it. */
+function takeKeyPayload(paneId: string, bytes = "") {
+  const payload = keyPayload(paneId, bytes);
   // Creation requests name the local core's new pane, even while the old
   // terminal still holds DOM focus on another device.
-  if ("pane_id" in payload && !paneAcceptsInput(payload.pane_id)) return;
-  afterComposition(instance, () => instance.dispatch({
+  return "pane_id" in payload && !paneAcceptsInput(payload.pane_id) ? null : payload;
+}
+
+function dispatchKey(instance: Instance, payload: ReturnType<typeof keyPayload>, paste = false) {
+  instance.dispatch({
     schema_version: 2, kind: "key", payload: paste ? { ...payload, paste: true } : payload,
-  }));
+  });
+}
+
+/** Shell-handled input waits behind xterm's own composition commit. */
+function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>, paste = false) {
+  if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
+}
+
+function pasteInput(instance: Instance, text: string, target = takeKeyPayload(instance.paneId)) {
+  if (!target || !text) return;
+  const bytes = new TextEncoder().encode(text.replace(/\r?\n/g, "\r"));
+  sendKey(instance, { ...target, bytes_base64: bytesBase64(bytes) }, true);
 }
 
 /**
@@ -1135,16 +1149,14 @@ function sendKey(instance: Instance, bytes: Uint8Array, paste = false) {
  */
 export function pasteText(paneId: string, text: string) {
   const instance = instances.get(paneId);
-  if (!instance || !text) return;
-  const bytes = new TextEncoder().encode(text.replace(/\r?\n/g, "\r"));
-  sendKey(instance, bytes, true);
+  if (instance) pasteInput(instance, text);
 }
 
 /** Types `text` into the pane as keys, as if each were pressed: a carriage return is Enter. */
 export function typeText(paneId: string, text: string) {
   const instance = instances.get(paneId);
   if (!instance || !text) return;
-  sendKey(instance, new TextEncoder().encode(text));
+  sendKey(instance, takeKeyPayload(paneId, bytesBase64(new TextEncoder().encode(text))));
 }
 
 /** Types an agent reference (`agentReference.ts`) as input, with a space to keep typing after it and never Enter. */
@@ -1154,27 +1166,44 @@ export function typeReference(paneId: string, text: string) {
 
 /** Explorer Copy retains file identity only while the system text still matches. */
 export function pasteExplorerCopy(paneId: string, text: string): boolean {
-  const held = useUiStore.getState().explorerClipboard;
-  const item = copiedExplorerFile(held, text);
-  if (!item) {
-    if (held?.terminalCopy) useUiStore.getState().setExplorerClipboard({ ...held, terminalCopy: false });
-    return false;
-  }
+  const item = explorerCopy(text);
+  if (!item) return false;
   pasteExplorerFile(paneId, item);
   return true;
 }
 
+function explorerCopy(text: string): ExplorerDrag | null {
+  const held = useUiStore.getState().explorerClipboard;
+  const item = copiedExplorerFile(held, text);
+  if (!item) {
+    if (held?.terminalCopy) useUiStore.getState().setExplorerClipboard({ ...held, terminalCopy: false });
+    return null;
+  }
+  return item;
+}
+
 /** Drag and Copy share one path/image decision and the existing terminal ingress. */
 export function pasteExplorerFile(paneId: string, item: ExplorerDrag): void {
-  if (!paneAcceptsInput(paneId)) return;
+  const instance = instances.get(paneId);
+  const target = takeKeyPayload(paneId);
+  if (instance && target) pasteExplorerInput(instance, item, target);
+}
+
+function pasteExplorerInput(instance: Instance, item: ExplorerDrag, target: ReturnType<typeof keyPayload>): void {
+  const paneId = instance.paneId;
+  const image = isImageDrag(item);
+  // Images attach to an existing pane; text follows the effective key target.
+  if (image && !paneAcceptsInput(paneId)) return;
   const state = useShellStore.getState();
-  if (item.device !== (remoteTargetOfPane(state.rest, paneId) ?? localDeviceId(state.rest))) {
+  const device = image ? remoteTargetOfPane(state.rest, paneId)
+    : "pane_id" in target ? remoteTargetOfPane(state.rest, target.pane_id) : null;
+  if (item.device !== (device ?? localDeviceId(state.rest))) {
     state.setAttachmentRefusal({ pane_id: paneId, reason: "source_device" });
     return;
   }
-  if (isImageDrag(item)) void submitExplorerImage(paneId, item);
+  if (image) void submitExplorerImage(paneId, item);
   else {
-    try { pasteText(paneId, terminalPathText(item.path)); }
+    try { pasteInput(instance, terminalPathText(item.path), target); }
     catch { state.setAttachmentRefusal({ pane_id: paneId, reason: "invalid_request_id" }); }
   }
 }
@@ -1197,11 +1226,15 @@ export async function copySelection(paneId: string, where: string): Promise<bool
  * as one paste, which the pane's holder brackets when the program asked for it.
  */
 export async function pasteClipboard(paneId: string, where: string): Promise<void> {
-  if (!paneAcceptsInput(paneId)) return;
-  const content = await instances.get(paneId)?.actions.readClipboard(where);
+  const instance = instances.get(paneId);
+  const target = takeKeyPayload(paneId);
+  if (!instance || !target) return;
+  const content = await instance.actions.readClipboard(where);
   if (!content) return;
   if (content.kind === "image") return void submitFiles(paneId, [content.file], true);
-  if (content.text && !pasteExplorerCopy(paneId, content.text)) pasteText(paneId, content.text);
+  const item = explorerCopy(content.text);
+  if (item) pasteExplorerInput(instance, item, target);
+  else pasteInput(instance, content.text, target);
 }
 
 /** Selects the pane's whole text, for Copy to take; the pane keeps no scrollback, so that is what it shows. */
@@ -1286,7 +1319,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   };
   // Right after a new tab or split was asked for, keys go to that request's
   // pane rather than this one (`keyTarget.ts`).
-  const send = (bytes: Uint8Array) => sendKey(instance, bytes);
+  const send = (bytes: Uint8Array) => sendKey(instance, takeKeyPayload(instance.paneId, bytesBase64(bytes)));
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
@@ -1303,13 +1336,16 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       send(action.bytes);
       return false;
     }
+    if (action.kind === "paste") {
+      // Read now so the accepted target survives focus changes; the text
+      // itself waits behind the composition commit in `pasteInput`.
+      void pasteClipboard(instance.paneId, "terminal");
+      return false;
+    }
     const run = () => {
-      // The page's own Ctrl+Shift+V is paste-as-plain-text, which drops an
-      // image, so the chord reads the clipboard itself.
-      if (action.kind === "paste") void pasteClipboard(instance.paneId, "terminal");
       // Clearing the selection once it is copied lets the next Ctrl+C
       // interrupt; a refused copy keeps it. Nothing selected copies nothing.
-      else if (hasCopyText(instance)) {
+      if (hasCopyText(instance)) {
         void copySelection(instance.paneId, "terminal").then((copied) => {
           if (!copied) return;
           clearSelection(instance);
@@ -1330,7 +1366,11 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
-  term.onData((data) => send(new TextEncoder().encode(data)));
+  term.onData((data) => {
+    const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
+    // xterm's composition commit is what the shell's held keys wait for.
+    if (payload) dispatchKey(instance, payload);
+  });
   const linkProvider = registerTerminalLinks(term, () => instance.paneId, link, () => instance.actions);
   const wheel = (event: WheelEvent) => onWheel(instance.paneId, instance, event);
   const down = (event: MouseEvent) => onMouseDown(instance, event);

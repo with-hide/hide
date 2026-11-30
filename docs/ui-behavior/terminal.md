@@ -9,7 +9,8 @@ The existing device-canvas band (`panes.workspace.stale`) and offline pane mark 
 The band says “{{device}} is not connected. Showing the last state it reported; nothing is sent until it reconnects.” in English and “{{device}}에 연결되어 있지 않아요. 마지막으로 받은 상태를 보여 주고 있고, 다시 연결될 때까지 아무것도 보내지 않아요.” in Korean.
 A pane already shown as offline accepts no new key, text paste, clipboard or file drop at the page, before reading or staging files, so those actions create no downstream hold or second refusal notice.
 The three desktop key sources share one typed entrance; a creation request uses the local core's new pane rather than the old terminal that still holds focus.
-Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition, keeps its order and receives the downstream outcome even if the terminal is disposed.
+Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition or a clipboard read, keeps its original target and order and receives the downstream outcome even if the terminal is disposed.
+The composed text goes first, followed by the keys waiting for it; a new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
 

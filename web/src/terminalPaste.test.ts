@@ -4,7 +4,7 @@ import { createActions } from "./actions";
 import { useShellStore } from "./store";
 import type { SnapshotRest } from "./snapshot";
 import { armKeyTarget, disarmKeyTarget } from "./keyTarget";
-import { attachTerminal, pasteClipboard, pasteText, terminalFor, typeText } from "./terminals";
+import { attachTerminal, pasteClipboard, pasteExplorerFile, pasteText, terminalFor, typeText } from "./terminals";
 
 // jsdom has no canvas: answer xterm's capability probe at the browser
 // boundary and keep real terminals.
@@ -20,6 +20,7 @@ afterEach(() => {
   detach();
   disarmKeyTarget();
   useShellStore.setState({ rest: null });
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -100,4 +101,56 @@ it("a local creation receives keys while its old DOM focus is on an offline devi
   armKeyTarget("new-local-pane");
   typeText(pane, "new");
   expect(sent()).toEqual([{ pending_request: "new-local-pane", bytes_base64: "new" }]);
+});
+
+it("a local creation receives clipboard paste while its old DOM focus is offline", async () => {
+  const pane = "remote:other:pane:w1:p1";
+  const sent = terminal(pane, { ...createActions(() => true), readClipboard: async () => ({ kind: "text", text: "new\npaste" }) });
+  devicePane(pane, false);
+  armKeyTarget("new-local-pane");
+  await pasteClipboard(pane, "terminal");
+  expect(sent()).toEqual([{ pending_request: "new-local-pane", bytes_base64: "new\rpaste", paste: true }]);
+});
+
+it.each([null, "first-local-pane"])("an accepted clipboard paste keeps target %s after focus changes, offline and detach", async (request) => {
+  const pane = "remote:other:pane:w1:p1";
+  let finish!: (content: { kind: "text"; text: string }) => void;
+  const clipboard = new Promise<{ kind: "text"; text: string }>((resolve) => { finish = resolve; });
+  const sent = terminal(pane, { ...createActions(() => true), readClipboard: () => clipboard });
+  devicePane(pane, true);
+  if (request) armKeyTarget(request);
+  const pasting = pasteClipboard(pane, "terminal");
+  disarmKeyTarget();
+  armKeyTarget("later-local-pane");
+  devicePane(pane, false);
+  detach();
+  finish({ kind: "text", text: "first" });
+  await pasting;
+  expect(sent()).toEqual([{ ...(request ? { pending_request: request } : { pane_id: pane }), bytes_base64: "first", paste: true }]);
+});
+
+it("a local creation receives an Explorer path while its old DOM focus is offline", () => {
+  const pane = "remote:other:pane:w1:p1";
+  const sent = terminal(pane);
+  devicePane(pane, false);
+  armKeyTarget("new-local-pane");
+  pasteExplorerFile(pane, { path: "/work/file.txt", directory: false, device: "", root: "/work" });
+  expect(sent()).toEqual([{ pending_request: "new-local-pane", bytes_base64: '"/work/file.txt" ', paste: true }]);
+});
+
+it("xterm commits the composed syllable before the custom Shift+Enter waiting for it", async () => {
+  const sent = terminal("w1:p1");
+  vi.useFakeTimers();
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "녕";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", shiftKey: true, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent()).toEqual([
+    { pane_id: "w1:p1", bytes_base64: "녕" },
+    { pane_id: "w1:p1", bytes_base64: "\x1b\r" },
+  ]);
 });
