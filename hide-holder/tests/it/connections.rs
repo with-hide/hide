@@ -75,6 +75,36 @@ fn a_new_connection_takes_the_pane_over_and_the_old_ones_input_no_longer_applies
     assert!(!seen.contains("stale-input"), "{seen}");
 }
 
+/// A release is answered only once what its connection sent before it is
+/// the program's: input the node handed over just before letting go runs,
+/// ahead of the next connection's, which is the order a node relies on when
+/// it opens a pane's next connection after this answer (with-hide/hide#2710).
+#[test]
+fn input_sent_just_before_a_release_runs_before_the_next_connections() {
+    let home = Home::new();
+    let holder = shell_holder(&home);
+    let mut first = holder.open();
+    first.send(ClientMessage::Input(print_ok().to_vec())).unwrap();
+    first.wait_for_text("hide-ok");
+    first.send(ClientMessage::Input(kept_line().to_vec())).unwrap();
+    first.send(ClientMessage::Release).unwrap();
+    assert_eq!(first.wait_closed().reason, CloseReason::Released);
+
+    let mut next = holder.open();
+    next.send(ClientMessage::Input(print_ok().to_vec())).unwrap();
+    let seen = wait_for_count(&mut next, "hide-ok", 2);
+    let kept = seen.find("kept-input").expect("the line sent before the release ran");
+    assert!(kept < seen.rfind("hide-ok").unwrap(), "{seen}");
+}
+
+fn kept_line() -> &'static [u8] {
+    if cfg!(windows) {
+        b"set K=kept& call echo %K%-input\r"
+    } else {
+        b"K=kept; echo \"$K-input\"\r"
+    }
+}
+
 /// Waits until the pane's text holds `text` `count` times, and answers it.
 fn wait_for_count(connection: &mut crate::support::Connection, text: &str, count: usize) -> String {
     let mut seen = String::new();
