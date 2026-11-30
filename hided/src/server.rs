@@ -1657,7 +1657,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
         }
         "machine_unknown" => {
-            "Use the device id from hide checkout show or hide agent list with --machine, then retry"
+            "Use the device id from hide checkout show or hide agent list with --device, then retry"
         }
         // `hide agent ask-human` (PRD ask-human B2, B3).
         "human_kind_unknown" => {
@@ -1710,7 +1710,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "machine_not_permitted" => hide_core::access::MACHINE_NOT_PERMITTED_NEXT,
         "recipient_not_agent" => {
-            "A letter to another machine goes to an agent, not a pane; find the agent with hide agent list --machine <device> and send to core:<device>:agent:<id>"
+            "A letter to another machine goes to an agent, not a pane; find the agent with hide agent list --device <device> and send to core:<device>:agent:<id>"
         }
         "sender_not_registered" => {
             "Another machine answers an agent Hide knows, and Hide could read no agent session from this pane yet; run the command again from the agent's own turn once hide agent show here names it"
@@ -1788,19 +1788,19 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "The operator has not approved the mission's plan; show it to them and run hide mission start once they approve"
         }
         "mission_machine_node_refused" => {
-            "On another machine than the project's, a mission runs only a pull-request change node's worker and its checkers; leave out --machine, or name the project's machine, for this node's worker"
+            "On another machine than the project's, a mission runs only a pull-request change node's worker and its checkers; leave out --device, or name the project's machine, for this node's worker"
         }
         "mission_other_repository" => {
             "A mission node's worker works in the mission's project only, and --repo names another repository (the detail names both); spawn again with --repo naming the mission's project folder or a worktree of it"
         }
         "mission_machine_unavailable" => {
-            "That machine is not connected; reconnect it in Settings > Devices and run the same command again, or leave out --machine to start the worker on the project's machine"
+            "That machine is not connected; reconnect it in Settings > Devices and run the same command again, or leave out --device to start the worker on the project's machine"
         }
         "mission_projects_loading" => {
             "Hide is still reading that machine's projects; run the same command again in a few seconds"
         }
         "mission_machine_no_repository" => {
-            "Hide knows no project of the mission's GitHub repository on that machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the mission's own (its pull requests show once it is), then run the same command again with --repo naming it; or leave out --machine"
+            "Hide knows no project of the mission's GitHub repository on that machine: register a checkout of it there as a project, or wait while GitHub is still being read for that project or for the mission's own (its pull requests show once it is), then run the same command again with --repo naming it; or leave out --device"
         }
         // A spawn whose agent would start without Hide's hook on its
         // machine (`runtime::start_hook`): nothing was made or typed, and the
@@ -1830,7 +1830,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "--beside opens an agent only in the checkout you work in; pass that checkout's --repo and --branch, or run the command again without --beside to open it in a new tab"
         }
         "beside_other_machine" => {
-            "--beside opens an agent only on your own machine; leave out --machine, or run the command again without --beside to open it in a new tab"
+            "--beside opens an agent only on your own machine; leave out --device, or run the command again without --beside to open it in a new tab"
         }
         "beside_too_narrow" => {
             "Your pane is too narrow to split: the agent's input box would not be readable beside you, so nothing was opened; run the command again without --beside to open the agent in a new tab"
@@ -1945,7 +1945,7 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         ),
         (code @ "machine_unknown", Some(connected)) => (
             code.to_owned(),
-            format!("Use one of the connected device ids with --machine: {connected}"),
+            format!("Use one of the connected device ids with --device: {connected}"),
         ),
         // Every other detail names the step, node, field or evidence to fix:
         // a plan's (PRD hide-plan B1, B2; hide-plan-delegate B5, B10-B13) and
@@ -1994,7 +1994,7 @@ enum ScopedRequest {
     Session(hide_core::links::session_command::SessionCommand),
     /// `hide memory`: Project Memory's own store, which needs no shell.
     Memory(hide_core::memory_command::MemoryCommand),
-    /// `hide workspace memory`: a hook's Project Memory, which needs no
+    /// The `Memory` hook request: a hook's Project Memory, which needs no
     /// shell.
     MemoryHook(hide_core::memory_hook::Ask),
     /// `hide mission`: a Conductor's mission record, the core's own.
@@ -2046,7 +2046,7 @@ enum ScopedRequest {
     /// `hide checkout remove`: the delete dialog's removal of a worktree,
     /// run by the core, which needs no shell.
     WorktreeRemove(hide_core::worktree_command::WorktreeRemove),
-    /// `hide access list`: an external tool reads the tools connected and
+    /// `hide bot list`: an external tool reads the tools connected and
     /// the requests waiting (PRD hide-external-control B17).
     AccessList,
 }
@@ -7072,7 +7072,7 @@ mod tests {
         let reason = "machine_unknown\u{1f}mini, studio".to_owned();
         let (code, next) = refusal_answer(reason, delivery_next_action("machine_unknown"));
         assert_eq!(code, "machine_unknown");
-        assert!(next.ends_with("--machine: mini, studio"), "{next}");
+        assert!(next.ends_with("--device: mini, studio"), "{next}");
         let (_, none) = refusal_answer(
             "machine_unknown\u{1f}".to_owned(),
             delivery_next_action("machine_unknown"),

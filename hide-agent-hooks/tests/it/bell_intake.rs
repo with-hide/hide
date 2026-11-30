@@ -30,9 +30,9 @@ fn fake_hide() -> String {
         r#"#!/bin/sh
 echo "$@" >> "$FAKE_HIDE_LOG"
 case "$*" in
-  "inbox --hook --prompt-digest {LINE_DIGEST} --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "inbox --hook --prompt-digest "*" --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTERS-WAITING","ids":[],"remaining":0}}}}' ;;
-  "inbox --confirm letter-1") echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
+  "hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
+  "hook letter_pull --prompt-digest "*" --session fixture-session") echo '{{"ok":true,"result":{{"context":"LETTERS-WAITING","ids":[],"remaining":0}}}}' ;;
+  "hook letter_confirm letter-1") echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}' ;;
   *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
 esac
 "#
@@ -149,8 +149,8 @@ fn the_bell_turn_receives_the_letter_bodies_and_confirms_them() {
     assert_eq!(
         kit.asked(),
         [
-            format!("inbox --hook --prompt-digest {LINE_DIGEST} --session fixture-session"),
-            "inbox --confirm letter-1".into()
+            format!("hook letter_pull --prompt-digest {LINE_DIGEST} --session fixture-session"),
+            "hook letter_confirm letter-1".into()
         ]
     );
 }
@@ -164,7 +164,7 @@ fn an_operator_prompt_receives_only_the_count_and_confirms_nothing() {
     assert_eq!(
         kit.asked(),
         [format!(
-            "inbox --hook --prompt-digest {OPERATOR_DIGEST} --session fixture-session"
+            "hook letter_pull --prompt-digest {OPERATOR_DIGEST} --session fixture-session"
         )]
     );
 }
@@ -183,7 +183,7 @@ echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
     );
     let stdout = kit.run("UserPromptSubmit", None, &[]);
     assert_eq!(stdout, "");
-    assert_eq!(kit.asked(), ["inbox --hook"]);
+    assert_eq!(kit.asked(), ["hook letter_pull"]);
     let recorded: serde_json::Value = serde_json::from_slice(
         &std::fs::read(kit.daemon.records().join("delivery-diagnostics.json")).unwrap(),
     )
@@ -211,7 +211,7 @@ fn late_confirm_hide() -> String {
 echo "$@" >> "$FAKE_HIDE_LOG"
 case "$*" in
   *"--prompt-digest {LINE_DIGEST} "*) echo '{{"ok":true,"result":{{"context":"LETTER-BODY","ids":["letter-1"],"remaining":0}}}}' ;;
-  "inbox --confirm letter-1")
+  "hook letter_confirm letter-1")
     if [ -e "$FAKE_HIDE_LOG.late" ]; then echo '{{"ok":false,"reason":"request_timeout"}}'
     else echo '{{"ok":true,"result":{{"confirmed":["letter-1"]}}}}'; fi ;;
   *) echo '{{"ok":false,"reason":"unexpected"}}' ;;
@@ -239,7 +239,7 @@ fn a_confirmation_the_prompt_hook_missed_is_kept_for_the_node_and_no_hook_sends_
     let confirms = || {
         kit.asked()
             .into_iter()
-            .filter(|asked| asked.starts_with("inbox --confirm"))
+            .filter(|asked| asked.starts_with("hook letter_confirm"))
             .count()
     };
     assert_eq!(confirms(), 1, "{:?}", kit.asked());

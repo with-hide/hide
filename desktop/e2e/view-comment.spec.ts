@@ -110,8 +110,8 @@ test("Comment on a page: the operator picks an element in the page and its agent
     return answer.out;
   };
   const url = `${origin}/login`;
-  const opened = JSON.parse(ok(await agent(["browser", "open", url, "--wait"])).trim().split("\n").at(-1)!) as { result: { view_id: string } };
-  const display = opened.result.view_id;
+  const opened = JSON.parse(ok(await agent(["browser", "open", url, "--wait"])).trim().split("\n").at(-1)!) as { value: { view_id: string } };
+  const display = opened.value.view_id;
   const front = shell.locator('[data-view-tab-bar] [role="tab"][aria-selected="true"]');
 
   // The selected page's toolbar keeps the agent's identity outside its tab.

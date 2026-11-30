@@ -125,8 +125,9 @@ async function fromPane(args: string[], succeeds = true): Promise<Record<string,
   catch { throw new Error("Invalid isolated Workspace command reply"); }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("Invalid isolated Workspace command reply");
   const reply = parsed as Record<string, unknown>;
-  // Report only the finite reason identifier, never capability-bearing output.
-  const reason = typeof reply.reason === "string" && /^[a-z_]{1,64}$/.test(reply.reason) ? reply.reason : "unclassified";
+  const error = (reply.error ?? {}) as { code?: unknown; page?: unknown };
+  // Report only the finite refusal code, never capability-bearing output.
+  const reason = typeof error.code === "string" && /^[a-z_]{1,64}$/.test(error.code) ? error.code : "unclassified";
   if (succeeds && Number(fs.readFileSync(status, "utf8")) !== 0 && app) {
     const native = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
       .filter((window) => window.getParentWindow() === null)
@@ -136,7 +137,7 @@ async function fromPane(args: string[], succeeds = true): Promise<Record<string,
         const url = contents.getURL();
         return { protocol: url.split(":", 1)[0], loading: contents.isLoading(), manual: contents.getTitle() === "Manual local file" };
       }))).catch(() => [{ unavailable: true }]);
-    const page = reply.page as { state?: string; load?: number } | undefined;
+    const page = error.page as { state?: string; load?: number } | undefined;
     console.log("Workspace page failure", JSON.stringify({ reason, state: page?.state, load: page?.load, native,
       events: hostLog(run.env).filter((row) => row.event.startsWith("browser.")).slice(-12).map((row) => ({ event: row.event, reason: row.reason, protocol: row.protocol, method: row.method, code: row.code })),
       core: coreLog(run.env).filter((row) => String(row.kind ?? "").startsWith("browser.")).slice(-12).map((row) => ({ kind: row.kind, scheme: row.scheme })) }));
@@ -145,7 +146,7 @@ async function fromPane(args: string[], succeeds = true): Promise<Record<string,
   return reply;
 }
 async function coreViews(): Promise<CoreView[]> {
-  return ((await fromPane(["view", "list"])).result as { views: CoreView[] }).views;
+  return ((await fromPane(["view", "list"])).value as { views: CoreView[] }).views;
 }
 async function targets(capability: Capability): Promise<Target[]> {
   const response = await fetch(`${capability.cdp_http_url}/json/list`, { signal: AbortSignal.timeout(10_000) });
@@ -273,11 +274,11 @@ test("browser CDP: standard Playwright controls the scoped native page and disco
   await fitWindow(app, { width: 1024, height: 640 });
   await enterWorkspaceWithLane(launched.page, "fixture");
   const opened = await fromPane(["browser", "open", `${origin}/fixture`, "--wait"]);
-  const displayId = (opened.result as { view_id: string }).view_id;
+  const displayId = (opened.value as { view_id: string }).view_id;
   expect(typeof displayId).toBe("string");
   await expect.poll(() => fromPane(["browser", "connect", "--display", displayId]).then((answer) => answer.ok), { timeout: 20_000 }).toBe(true);
   const connected = await fromPane(["browser", "connect", "--display", displayId]);
-  const result = connected.result as { cdp_http_url: string; browser_ws_url: string };
+  const result = connected.value as { cdp_http_url: string; browser_ws_url: string };
   expect(typeof result.cdp_http_url).toBe("string");
   expect((await fetch(`${new URL(result.cdp_http_url).origin}/json/version`)).status).toBe(404);
   const inventory = await (await fetch(`${result.cdp_http_url}/json/list`)).json() as { type: string; title: string; id: string }[];
@@ -446,14 +447,14 @@ test("browser CDP: creation stays in its originating area while another area is 
   await enterWorkspaceWithLane(launched.page, "fixture");
   const first = await fromPane(["browser", "open", `${origin}/first`, "--wait"]);
   await expandViews(launched.page);
-  const firstId = (first.result as { view_id: string }).view_id;
+  const firstId = (first.value as { view_id: string }).view_id;
   const originalArea = (await coreViews()).find((view) => view.view_id === firstId)!.area_id;
   const connected = await fromPane(["browser", "connect"]);
-  const result = connected.result as Capability;
+  const result = connected.value as Capability;
   const foreign = await fromPane(["browser", "open", `${origin}/foreign`, "--wait"]);
-  const foreignId = (foreign.result as { view_id: string }).view_id;
+  const foreignId = (foreign.value as { view_id: string }).view_id;
   const split = await fromPane(["view", "split", foreignId, "--area", originalArea, "--edge", "right"]);
-  const foreignArea = (split.result as { area_id: string }).area_id;
+  const foreignArea = (split.value as { area_id: string }).area_id;
   expect(foreignArea).not.toBe(originalArea);
   await fromPane(["view", "select", foreignId]);
   await expect.poll(() => coreViews().then((views) => views.find((view) => view.view_id === foreignId)?.active_area)).toBe(true);
@@ -492,8 +493,8 @@ test("browser CDP: selected-display and direct-page close replies arrive before 
   await enterWorkspaceWithLane(launched.page, "fixture");
   for (const mode of ["browser", "page"] as const) {
     const opened = await fromPane(["browser", "open", `${origin}/close-${mode}`, "--wait"]);
-    const displayId = (opened.result as { view_id: string }).view_id;
-    const capability = (await fromPane(["browser", "connect", "--display", displayId])).result as Capability;
+    const displayId = (opened.value as { view_id: string }).view_id;
+    const capability = (await fromPane(["browser", "connect", "--display", displayId])).value as Capability;
     const inventory = await targets(capability);
     expect(inventory).toHaveLength(1);
     await withCdp(mode === "browser" ? capability.browser_ws_url : inventory[0]!.webSocketDebuggerUrl, async (send, socket) => {
@@ -518,9 +519,9 @@ test("browser CDP: injected incarnation-only sync revokes old URLs without repla
   await enterWorkspaceWithLane(launched.page, "fixture");
   const url = `${origin}/incarnation`;
   const opened = await fromPane(["browser", "open", url, "--wait"]);
-  const displayId = (opened.result as { view_id: string }).view_id;
+  const displayId = (opened.value as { view_id: string }).view_id;
   const areaId = (await coreViews()).find((view) => view.view_id === displayId)!.area_id;
-  const capability = (await fromPane(["browser", "connect", "--display", displayId])).result as Capability;
+  const capability = (await fromPane(["browser", "connect", "--display", displayId])).value as Capability;
   const identity = () => app!.evaluate(({ BrowserWindow }, address) => {
     const contents = BrowserWindow.getAllWindows()[0]!.contentView.children.flatMap((view) => {
       const page = (view as { webContents?: Electron.WebContents }).webContents;
@@ -565,7 +566,7 @@ test("browser CDP: injected incarnation-only sync revokes old URLs without repla
     expect(await identity()).toBe(contentsId);
     expect((await fetch(`${capability.cdp_http_url}/json/version`)).status).toBe(404);
     expect(await refusedWebSocket(capability.browser_ws_url)).toBe(403);
-    const fresh = (await fromPane(["browser", "connect", "--display", displayId])).result as Capability;
+    const fresh = (await fromPane(["browser", "connect", "--display", displayId])).value as Capability;
     expect(fresh.browser_ws_url === capability.browser_ws_url).toBe(false);
     await withCdp(fresh.browser_ws_url, async (send) => {
       const inventory = await targets(fresh);
@@ -589,7 +590,7 @@ test("browser CDP: the native guard cancels a pending preattach file load and re
   app = launched.app;
   await enterWorkspaceWithLane(launched.page, "fixture");
   const opened = await fromPane(["browser", "open", `${origin}/pending-preload`]);
-  const displayId = (opened.result as { view_id: string }).view_id;
+  const displayId = (opened.value as { view_id: string }).view_id;
   const refusals = (id: string) => hostLog(run.env).filter((line) => line.event === "browser.request_refused" && line.reason === "cdp_file_boundary" && line.display_id === id);
   await expect.poll(() => pendingPreload !== null).toBe(true);
   const contentsId = await app.evaluate(({ BrowserWindow }) => {
@@ -628,8 +629,8 @@ test("browser CDP: the native guard cancels a pending preattach file load and re
   // generation. Test normal HTTP and post-lease behavior on a fresh page.
   await fromPane(["view", "close", displayId]);
   const later = await fromPane(["browser", "open", `${origin}/post-lease-guard`, "--wait"]);
-  const laterId = (later.result as { view_id: string }).view_id;
-  const capability = (await fromPane(["browser", "connect", "--display", laterId])).result as Capability;
+  const laterId = (later.value as { view_id: string }).view_id;
+  const capability = (await fromPane(["browser", "connect", "--display", laterId])).value as Capability;
   const inventory = await targets(capability);
   expect(inventory).toHaveLength(1);
   expect(inventory[0]!.id).toMatch(/^page-\d+$/);
@@ -650,9 +651,9 @@ test("browser CDP: native files cannot be read through runtime, frames, redirect
   app = launched.app;
   await enterWorkspaceWithLane(launched.page, "fixture");
   const opened = await fromPane(["browser", "open", `${origin}/protected`, "--wait"]);
-  const displayId = (opened.result as { view_id: string }).view_id;
+  const displayId = (opened.value as { view_id: string }).view_id;
   const connected = await fromPane(["browser", "connect"]);
-  const capability = connected.result as { browser_ws_url: string; cdp_http_url: string };
+  const capability = connected.value as { browser_ws_url: string; cdp_http_url: string };
   try { browser = await chromium.connectOverCDP(capability.browser_ws_url, { noDefaults: true, timeout: 20_000 }); }
   catch { throw new Error("The scoped Playwright connection could not initialize"); }
   const context = browser.contexts()[0]!;
@@ -711,7 +712,7 @@ test("browser CDP: native files cannot be read through runtime, frames, redirect
   }, `${origin}/protected`);
   expect((await nativeState()).some((url) => url.startsWith("file:"))).toBe(false);
   const again = await fromPane(["browser", "connect", "--display", displayId]);
-  try { browser = await chromium.connectOverCDP((again.result as { browser_ws_url: string }).browser_ws_url, { noDefaults: true, timeout: 20_000 }); }
+  try { browser = await chromium.connectOverCDP((again.value as { browser_ws_url: string }).browser_ws_url, { noDefaults: true, timeout: 20_000 }); }
   catch { throw new Error("The scoped Playwright reconnection could not initialize"); }
   await expect(browser.contexts()[0]!.pages()[0]!.getByRole("heading")).toHaveText("Scoped browser fixture");
   await browser.close();
@@ -719,8 +720,8 @@ test("browser CDP: native files cannot be read through runtime, frames, redirect
   // A fresh native generation records redirect denial without sharing the
   // earlier attempts' finite diagnostic categories.
   const redirectOpened = await fromPane(["browser", "open", `${origin}/redirect-guard`, "--wait"]);
-  const redirectId = (redirectOpened.result as { view_id: string }).view_id;
-  const redirectCapability = (await fromPane(["browser", "connect", "--display", redirectId])).result as Capability;
+  const redirectId = (redirectOpened.value as { view_id: string }).view_id;
+  const redirectCapability = (await fromPane(["browser", "connect", "--display", redirectId])).value as Capability;
   const redirectInventory = await targets(redirectCapability);
   expect(redirectInventory).toHaveLength(1);
   expect(redirectInventory[0]!.id).toMatch(/^page-\d+$/);
@@ -762,7 +763,7 @@ test("browser CDP: a manual file page is reached by a pane's file capability alo
   app = launched.app;
   await enterWorkspaceWithLane(launched.page, "fixture");
   await fromPane(["browser", "open", `${origin}/protected`, "--wait"]);
-  const capability = (await fromPane(["browser", "connect"])).result as Capability;
+  const capability = (await fromPane(["browser", "connect"])).value as Capability;
   // A manual file display retains ordinary native behavior. Only a pane's
   // file capability reaches it (operator decision 2026-11-28); the web
   // capability and its clients never list or attach it, even when its source
@@ -771,8 +772,8 @@ test("browser CDP: a manual file page is reached by a pane's file capability alo
   const manual = path.join(checkout, "manual-cdp-file.html");
   fs.writeFileSync(manual, "<title>Manual local file</title><h1>Manual local file</h1>");
   const manualOpened = await fromPane(["browser", "open", pathToFileURL(manual).href, "--wait"]);
-  const manualId = (manualOpened.result as { view_id: string }).view_id;
-  const fileCapability = (await fromPane(["browser", "connect", "--display", manualId])).result as Capability;
+  const manualId = (manualOpened.value as { view_id: string }).view_id;
+  const fileCapability = (await fromPane(["browser", "connect", "--display", manualId])).value as Capability;
   const fileInventory = await targets(fileCapability);
   expect(fileInventory).toHaveLength(1);
   expect(fileInventory[0]!.url).toMatch(/^file:\/\/\/.*\/fixture\/manual-cdp-file\.html$/);
@@ -789,7 +790,7 @@ test("browser CDP: a manual file page is reached by a pane's file capability alo
     execFile(HIDE_CLI, ["browser", "connect", "--display", manualId], { cwd: checkout, env: shellEnv, encoding: "utf8" }, (error, stdout) => resolve({ failed: error !== null, stdout }));
   });
   expect(outsidePane.failed).toBe(true);
-  expect(JSON.parse(outsidePane.stdout.trim().split("\n").at(-1)!)).toMatchObject({ ok: false, reason: "file_page_pane_only" });
+  expect(JSON.parse(outsidePane.stdout.trim().split("\n").at(-1)!)).toMatchObject({ ok: false, error: { code: "file_page_pane_only" } });
 });
 
 test("browser CDP: the owned native iframe request is causally canceled before file content", async () => {
@@ -798,8 +799,8 @@ test("browser CDP: the owned native iframe request is causally canceled before f
   await enterWorkspaceWithLane(launched.page, "fixture");
   const url = `${origin}/frame-guard`;
   const opened = await fromPane(["browser", "open", url, "--wait"]);
-  const displayId = (opened.result as { view_id: string }).view_id;
-  const capability = (await fromPane(["browser", "connect", "--display", displayId])).result as Capability;
+  const displayId = (opened.value as { view_id: string }).view_id;
+  const capability = (await fromPane(["browser", "connect", "--display", displayId])).value as Capability;
   const refusals = () => hostLog(run.env).filter((line) => line.event === "browser.request_refused" && line.reason === "cdp_file_boundary" && line.display_id === displayId && line.resource_type === "subFrame");
   await withCdp(capability.browser_ws_url, async (send) => {
     const inventory = await targets(capability);
@@ -855,8 +856,8 @@ test("browser CDP: controlled downloads are always canceled and log once after d
   app = launched.app;
   await enterWorkspaceWithLane(launched.page, "fixture");
   const opened = await fromPane(["browser", "open", `${origin}/download-guard`, "--wait"]);
-  const displayId = (opened.result as { view_id: string }).view_id;
-  const capability = (await fromPane(["browser", "connect", "--display", displayId])).result as Capability;
+  const displayId = (opened.value as { view_id: string }).view_id;
+  const capability = (await fromPane(["browser", "connect", "--display", displayId])).value as Capability;
   const inventory = await targets(capability);
   expect(inventory).toHaveLength(1);
   const contentsId = Number(inventory[0]!.id.slice("page-".length));

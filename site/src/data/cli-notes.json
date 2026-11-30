@@ -71,8 +71,8 @@
     "line": "Adds an agent that you started yourself in a Hide pane to Hide's list of agents, with the parent you name if you name one."
   },
   "agent list": {
-    "line": "Lists the agents Hide knows, with the machine each runs on and whether it is running, asleep or ended.",
-    "example": "hide agent list"
+    "line": "Lists the agents Hide knows that have not ended, with the machine each runs on and whether it is running or asleep; --all adds the ended ones.",
+    "example": "hide agent list --all"
   },
   "agent show": {
     "line": "Shows one agent: its id, its parent, its machine, and what it is doing and waiting on now.",
@@ -159,7 +159,7 @@
     "example": "hide mcp show github"
   },
   "mcp add": {
-    "line": "Adds an MCP server once the operator confirms it in Needs You and types its keys there; --env and --header take a key's name only, and Hide's options, --machine among them, come before --.",
+    "line": "Adds an MCP server once the operator confirms it in Needs You and types its keys there; --env and --header take a key's name only, and Hide's options, --device among them, come before --.",
     "example": "hide mcp add github --env GITHUB_TOKEN -- npx -y @modelcontextprotocol/server-github"
   },
   "mcp edit": {
@@ -179,7 +179,7 @@
     "example": "hide mcp remove github"
   },
   "agent spawn": {
-    "line": "Starts a new agent in a tab of its own, or beside your pane with --beside (your own checkout only), and gives it a brief to start on; --machine starts it on a device, and only the machine that runs Hide may do that.",
+    "line": "Starts a new agent in a tab of its own, or beside your pane with --beside (your own checkout only), and gives it a brief to start on; --device starts it on a device, and only the machine that runs Hide may do that.",
     "example": "hide agent spawn --parent here --name review-1 --intent review-1 --kind claude --repo ~/projects/app --branch review-1 --brief 'Review the diff and report.'"
   },
   "ps": {
@@ -202,25 +202,25 @@
     "line": "Starts a new attempt to connect a device, which may ask the operator; a device that is connected, connecting or waiting on the operator gets no new attempt, and only the machine that runs Hide may ask. With --wait it waits until the device connects, needs the operator, the attempt fails or five minutes pass.",
     "example": "hide device retry mini --wait"
   },
-  "access join": {
+  "bot join": {
     "line": "Connects this program, outside Hide's panes, as a bot the operator made in Settings > Bots, with the one-time code from the sentence the operator sent; the code works once, within ten minutes, and the program's later hide commands then run as that bot, in the mode the operator chose. Run again after a lost answer, it finishes with the same key.",
-    "example": "hide access join K7Q4-MZ2P-X3RD"
+    "example": "hide bot join K7Q4-MZ2P-X3RD"
   },
-  "access request": {
+  "bot request": {
     "line": "Asks the operator to let this program, outside Hide's panes, use hide, and waits up to ten minutes for the answer in Settings > Bots (--no-wait answers at once); once approved the program's later hide commands run as this bot, in the mode the operator chose, the whole Hide or its own work, with no second request.",
-    "example": "hide access request --name nightly-bot"
+    "example": "hide bot request --name nightly-bot"
   },
-  "access status": {
+  "bot status": {
     "line": "Says where this program's connection stands (not connected, waiting, connected and in which mode, refused or disconnected) without asking anything new.",
-    "example": "hide access status --json"
+    "example": "hide bot status --json"
   },
-  "access leave": {
+  "bot leave": {
     "line": "Disconnects this bot, as the operator's Disconnect does, and removes its key; the agents it started run on as the operator's.",
-    "example": "hide access leave"
+    "example": "hide bot leave"
   },
-  "access list": {
+  "bot list": {
     "line": "Lists the connected bots with their mode, last use and the agents and missions they started, and the requests waiting for the operator; a bot of the whole Hide runs it.",
-    "example": "hide access list --json"
+    "example": "hide bot list --json"
   },
   "mission help": {
     "line": "Prints the guide for a mission's Conductor, the agent that plans a mission and starts the agents that do its work.",

@@ -44,7 +44,7 @@ test("a spawned child appears in the native delegation tree", async () => {
       const spawned = await command(["agent", "spawn", "--parent", "here", "--name", name!, "--intent", name!, "--kind", "claude", "--repo", repo, "--branch", branch!]);
       // The spawn registers its caller as the child's parent; its own record is read back by `show here`.
       registered ??= await command(["agent", "show", "here"]);
-      if (children.length === 0) expect(registered.machine).toBe(nodeOf(run.env));
+      if (children.length === 0) expect(registered.device_id).toBe(nodeOf(run.env));
       expect(spawned.parent).toBe(registered.id);
       expect(spawned.origin).toBe(registered.id);
       expect(spawned.pane.split(":")[0]).not.toBe(parent.split(":")[0]);

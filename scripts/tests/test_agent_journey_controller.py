@@ -43,9 +43,9 @@ class ControllerCommand(unittest.TestCase):
         self.assertEqual(err, b"controlled refusal")
 
     def test_nonzero_structured_refusal_keeps_its_answer(self):
-        status, result, out, _ = self.execute("import sys; print('{\"ok\":false,\"reason\":\"request_timeout\"}'); sys.exit(1)")
+        status, result, out, _ = self.execute("import sys; print('{\"ok\":false,\"error\":{\"code\":\"request_timeout\"}}'); sys.exit(1)")
         self.assertEqual((status, result["phase"]), (1, "exited"))
-        self.assertEqual(json.loads(out), {"ok": False, "reason": "request_timeout"})
+        self.assertEqual(json.loads(out), {"ok": False, "error": {"code": "request_timeout"}})
 
     def test_missing_executable_records_the_os_error(self):
         status, result, out, _ = self.execute("", executable=str(DRIVER.parent / "missing-controller-child"))
@@ -84,7 +84,7 @@ class PaneRead(unittest.TestCase):
 
     def test_a_truncated_or_refused_screen_cannot_be_judged_as_empty(self):
         for answer, code in [({"ok": True, "value": {"text": "", "truncated": True}}, 0),
-                             ({"ok": False, "reason": "pane_unavailable"}, 1),
+                             ({"ok": False, "error": {"code": "pane_unavailable"}}, 1),
                              ({"ok": True, "value": {}}, 0)]:
             with self.subTest(answer=answer), self.assertRaises(ProcessError):
                 self.controller(answer, code).read_pane("child", visible=True)
@@ -97,8 +97,8 @@ class ControllerAnswer(unittest.TestCase):
                 "driver": {"id": 7, "exit": 1, "phase": "exited"}}
 
     def test_nonzero_structured_refusal_is_not_replaced(self):
-        self.assertEqual(command_answer(self.diagnostic(), '{"ok":false,"reason":"request_timeout"}'),
-                         {"ok": False, "reason": "request_timeout"})
+        self.assertEqual(command_answer(self.diagnostic(), '{"ok":false,"error":{"code":"request_timeout"}}'),
+                         {"ok": False, "error": {"code": "request_timeout"}})
 
     def test_empty_output_retains_stderr_size_and_exit(self):
         answer = command_answer(self.diagnostic(), "")

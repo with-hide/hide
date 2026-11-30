@@ -2,10 +2,10 @@
 //! (`hide_agent_hooks::hook_request`). Each request is answered by the test's
 //! stand-in `hide` program ([`serve`](StandInDaemon::serve)), or by a table the
 //! test keeps in code ([`serve_table`](StandInDaemon::serve_table)), the one
-//! form a Windows test can use. A program is run with the arguments of the `hide` command that
-//! sends the same request and with the request's input on its stdin, so a
-//! test keeps one table of answers, keyed by the command an operator would
-//! type, for everything the hook asks the daemon.
+//! form a Windows test can use. A program is run with words that name the
+//! request (`hook <kind>` and its fields, [`as_hide_command`]) and with the
+//! request's input on its stdin, so a test keeps one table of answers, keyed
+//! by those words, for everything the hook asks the daemon.
 //!
 //! The service lives in a state folder of its own, which [`route`] hands the
 //! hook through `HIDE_STATE_DIR`, so no test's hook can reach the account's
@@ -267,13 +267,16 @@ impl Served {
     }
 }
 
-/// The `hide` command line and stdin that send `command`.
+/// The words the stand-in program is run with for `command`, and its stdin:
+/// `hook <kind>` and the request's fields as options, since a hook asks the
+/// daemon over its socket and no `hide` command sends these requests;
+/// `workspace bootstrap` for a registration, the command that asks the same.
 fn as_hide_command(command: &Value) -> (Vec<String>, String) {
     let text = |key: &str| command[key].as_str().unwrap_or_default().to_owned();
     match command["kind"].as_str() {
         Some("memory") => (
             [
-                "workspace",
+                "hook",
                 "memory",
                 "--event",
                 &text("event"),
@@ -287,17 +290,15 @@ fn as_hide_command(command: &Value) -> (Vec<String>, String) {
             text("prompt"),
         ),
         Some("workspace_info") => (
-            ["workspace", "info", "--hook"].map(str::to_owned).to_vec(),
+            ["hook", "workspace_info"].map(str::to_owned).to_vec(),
             String::new(),
         ),
         Some("status") => (
-            ["workspace", "status", "--hook"]
-                .map(str::to_owned)
-                .to_vec(),
+            ["hook", "status"].map(str::to_owned).to_vec(),
             command["report"].to_string(),
         ),
         Some("letter_pull") => {
-            let mut arguments = vec!["inbox".to_owned(), "--hook".to_owned()];
+            let mut arguments = vec!["hook".to_owned(), "letter_pull".to_owned()];
             if let Some(digest) = command["prompt_digest"].as_str() {
                 arguments.extend(["--prompt-digest".to_owned(), digest.to_owned()]);
             }
@@ -312,7 +313,7 @@ fn as_hide_command(command: &Value) -> (Vec<String>, String) {
             (arguments, String::new())
         }
         Some("letter_confirm") => {
-            let mut arguments = vec!["inbox".to_owned(), "--confirm".to_owned()];
+            let mut arguments = vec!["hook".to_owned(), "letter_confirm".to_owned()];
             arguments.extend(
                 command["ids"]
                     .as_array()

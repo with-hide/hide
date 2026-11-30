@@ -335,7 +335,9 @@ class Scenario:
         if machine is None:
             raise NotInRelease("the core opens no paired machine")
         device = machine["device_id"]
+        # retired-spellings: kept from here: this drives a released core's own hide, which knows a device's option only by this spelling
         listed = self.checked("core-a", f"hide agent list --machine {device}")
+        # retired-spellings: kept to here
         agent = next((row.get("id") for row in listed.get("items") or [] if row.get("id")), None)
         if agent is None:
             raise Stop(f"{device} lists no agent to write to")
@@ -371,7 +373,7 @@ class Scenario:
         worker on another machine than the mission's needs the project's
         GitHub repository read, which no run without GitHub can give."""
         created = self.checked("dev-a", "hide mission create --title 'Release state'")
-        mission = (created.get("result") or {}).get("mission", {}).get("id") or (created.get("result") or {}).get("id")
+        mission = answered(created).get("mission", {}).get("id") or answered(created).get("id")
         plan = {"scope": "pr", "strength": "fast",
                 "nodes": [{"key": "look", "title": "notes check", "kind": "research",
                            "criteria": ["notes.md is named with what it holds"],
@@ -416,7 +418,7 @@ class Scenario:
         answer = result.get("json") or {}
         if answer.get("ok") is True:
             return
-        code = (answer.get("error") or {}).get("code")
+        code = refused_code(answer)
         if result["rc"] != 0 and (code in (None, "invalid_request", "usage") or "--show" in result["err"]):
             raise NotInRelease(f"rc={result['rc']} {result['err'][-300:]}")
         raise Stop(f"{what} was refused: {result['out'][-800:]} {result['err'][-300:]}")
@@ -458,7 +460,7 @@ class Scenario:
             created = self.checked(agent, f"hide mission create --title '{title}'")
             self.checked(agent, f"hide mission plan --json '{json.dumps(plan)}'")
             self.checked(agent, "hide mission start")
-            return (created.get("result") or {}).get("mission", {}).get("id")
+            return answered(created).get("mission", {}).get("id")
 
         def met(agent, node):
             self.checked(agent, f"hide mission record {node} c1 --pass --evidence 'read in notes.md'")
@@ -492,7 +494,7 @@ class Scenario:
         gated = [dict(node, gate=f"the {node['key']} page") if node["key"] in ("seen", "look") else node for node in nodes]
         # A release before gates refuses a plan that names one.
         running = self.checked("core-a", "hide mission create --title 'States running'")
-        running = (running.get("result") or {}).get("mission", {}).get("id")
+        running = answered(running).get("mission", {}).get("id")
         planned = self.run("core-a", f"hide mission plan --json '{json.dumps({'nodes': gated})}'")
         gates = (planned.get("json") or {}).get("ok") is True
         if not gates:
@@ -837,6 +839,21 @@ def published_mission(mission):
         row["hold"] = (node.get("hold") or {}).get("why")
         cut["nodes"].append(row)
     return cut
+
+
+def answered(answer):
+    """What a `hide` success answered: `value`, the one shape since contract
+    format 2, or `result`, which a released core's own `hide` printed for
+    missions and tasks before it (1.2.13), since this scenario runs both."""
+    answer = answer or {}
+    return answer.get("value") or answer.get("result") or {}
+
+
+def refused_code(answer):
+    """A `hide` refusal's code, in the one shape (`error.code`) or the one a
+    released core's own `hide` printed for missions and tasks (`reason`)."""
+    answer = answer or {}
+    return (answer.get("error") or {}).get("code") or answer.get("reason")
 
 
 def _records(value):

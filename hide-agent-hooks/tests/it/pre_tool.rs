@@ -30,7 +30,7 @@ const FAKE_HIDE: &str = r#"#!/bin/sh
 [ "$1" = --help ] && exit 0
 fixture="${HOME%/*}"
 # A status report is kept apart from the calls, with the report it carried.
-if [ "$1 $2 $3" = "workspace status --hook" ]; then
+if [ "$1 $2" = "hook status" ]; then
   { /bin/cat; echo; } >> "$fixture/hide-status"
   if [ -f "$fixture/status-down" ]; then
     echo '{"ok":false,"reason":"hide_unavailable","next_action":"Start Hide"}'
@@ -42,7 +42,7 @@ fi
 echo "$@" >> "$fixture/hide-calls"
 mode="$(/bin/cat "$fixture/mode")"
 # A daemon with no letter for the pane answers a tool event's ask with nothing.
-if [ "$1 $2" = "inbox --hook" ] && [ "$mode" != letters ] && [ "$mode" != letters-once ] && [ "$mode" != letters-confirm-fails ]; then
+if [ "$1 $2" = "hook letter_pull" ] && [ "$mode" != letters ] && [ "$mode" != letters-once ] && [ "$mode" != letters-confirm-fails ]; then
   echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
   exit 0
 fi
@@ -55,13 +55,13 @@ case "$mode" in
   slow) exec /bin/sleep 30 ;;
   letters-once|letters-confirm-fails)
     case "$*" in
-      "inbox --hook"*)
+      "hook letter_pull"*)
         if [ -f "$fixture/confirmed" ]; then
           echo '{"ok":true,"result":{"context":"","ids":[],"remaining":0}}'
         else
           echo '{"ok":true,"result":{"context":"BODY-ONCE","ids":["letter-1"],"remaining":0}}'
         fi ;;
-      "inbox --confirm"*)
+      "hook letter_confirm"*)
         if [ "$mode" = letters-confirm-fails ]; then
           echo '{"ok":true,"result":{"confirmed":[]}}'
           exit 0
@@ -71,8 +71,8 @@ case "$mode" in
     esac ;;
   letters)
     case "$*" in
-      "inbox --hook"*) printf '%s\n' '{"ok":true,"result":{"context":"Hide letter letter-1 from lead (claude) [request]\nBODY-1\n","ids":["letter-1"],"remaining":0}}' ;;
-      "inbox --confirm"*) printf '%s\n' '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
+      "hook letter_pull"*) printf '%s\n' '{"ok":true,"result":{"context":"Hide letter letter-1 from lead (claude) [request]\nBODY-1\n","ids":["letter-1"],"remaining":0}}' ;;
+      "hook letter_confirm"*) printf '%s\n' '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
       *) echo '{"ok":true,"reference":"/x"}' ;;
     esac ;;
 esac
@@ -230,7 +230,7 @@ impl Machine {
             .collect()
     }
 
-    /// The status reports the hooks sent to `hide workspace status --hook`.
+    /// The status reports the hooks sent to the status report request.
     pub(crate) fn status_reports(&self) -> Vec<serde_json::Value> {
         std::fs::read_to_string(self.root.join("hide-status"))
             .unwrap_or_default()

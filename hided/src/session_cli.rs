@@ -95,9 +95,8 @@ fn period(value: &str) -> Result<u64, String> {
 
 pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
     let refusal = |reason: &str, next_action: &str| {
-        println!(
-            "{}",
-            json!({"ok": false, "reason": reason, "next_action": next_action})
+        crate::cli_answer::print(
+            &json!({"ok": false, "reason": reason, "next_action": next_action}),
         );
         Err(reason.to_owned())
     };
@@ -119,7 +118,7 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
         fold_record(&mut value, RECORD_TEXT_BYTES);
     }
     if cli.json {
-        println!("{}", json!({"ok": true, "value": value}));
+        crate::cli_answer::print(&json!({"ok": true, "value": value}));
     } else {
         print!("{}", draw(&value));
     }

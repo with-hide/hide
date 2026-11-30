@@ -549,7 +549,7 @@ async fn a_core_moved_before_1_2_0_becomes_two_hides_and_its_work_goes_on() {
             quote(&core.hide)
         ))
         .unwrap()
-        .json()
+        .value()
         .unwrap();
     let mission = created["mission"]["id"]
         .as_str()
@@ -565,7 +565,7 @@ async fn a_core_moved_before_1_2_0_becomes_two_hides_and_its_work_goes_on() {
     let before = worker
         .run_in_pane(&sends("before-the-split", "sent before the split"))
         .unwrap()
-        .json()
+        .value()
         .unwrap();
 
     // The connection can be made: the daemon starts anew with an address it
@@ -726,13 +726,13 @@ async fn a_core_moved_before_1_2_0_becomes_two_hides_and_its_work_goes_on() {
     let after = worker
         .run_in_pane(&sends("after-the-split", "sent after the split"))
         .unwrap()
-        .json()
+        .value()
         .unwrap();
     assert_ne!(after, before);
     let inbox = lead
         .run_in_pane(&format!("{} inbox", quote(&core.hide)))
         .unwrap()
-        .json()
+        .value()
         .unwrap()
         .to_string();
     for letter in [&before, &after] {
@@ -745,7 +745,7 @@ async fn a_core_moved_before_1_2_0_becomes_two_hides_and_its_work_goes_on() {
     let missions = lead
         .run_in_pane(&format!("{} mission list", quote(&core.hide)))
         .unwrap()
-        .json()
+        .value()
         .unwrap();
     assert!(missions.to_string().contains(&mission), "{missions}");
 

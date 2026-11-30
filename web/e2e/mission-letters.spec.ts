@@ -17,13 +17,14 @@ import { enterWorkspace } from "./wire";
 test.describe.configure({ timeout: 240_000 });
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
-type Answer = { ok: boolean; reason?: string; error?: { code?: string }; value?: Record<string, unknown>; result?: Record<string, unknown> };
+type Node = { key: string; criteria: { checkers?: Record<string, unknown>[] }[] } & Record<string, unknown>;
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 
 /** The last JSON line one `hide` command printed. */
 async function answer(hide: Hide, args: string[]): Promise<Answer> {
   const ran = await hide(args);
   const line = ran.out.trim().split("\n").at(-1) ?? "";
-  if (!line) return { ok: ran.status === 0, reason: ran.status === 0 ? undefined : `exit ${ran.status}` };
+  if (!line) return ran.status === 0 ? { ok: true } : { ok: false, error: { code: `exit ${ran.status}` } };
   return JSON.parse(line) as Answer;
 }
 
@@ -33,14 +34,14 @@ async function ok(hide: Hide, args: string[]): Promise<Answer> {
   return got;
 }
 
-/** What a failed command refused with, wherever the answer keeps the code. */
+/** What a failed command refused with. */
 function refusal(got: Answer): string | undefined {
-  return got.ok ? undefined : (got.error?.code ?? got.reason);
+  return got.ok ? undefined : got.error?.code;
 }
 
 /** The id a send answered with. */
 function idOf(got: Answer): string {
-  return ((got.value ?? got.result) as { id: string }).id;
+  return (got.value as { id: string }).id;
 }
 
 test("the worker of a mission node reads its node's reviewer's letter and another node's worker is refused", async ({ page }) => {
@@ -79,8 +80,28 @@ test("the worker of a mission node reads its node's reviewer's letter and anothe
       { key: "docs", title: "문서", kind: "change", delivery: "pr", criteria: ["적었다"] },
     ] })]);
     await ok(conductor, ["mission", "start"]);
-    await ok(conductor, ["mission", "node", "fix", "--status", "working", "--agent-id", agents.worker.id, "--reviewer", agents.reviewer.id]);
+    const bound = await ok(conductor, ["mission", "node", "fix", "--status", "working", "--agent-id", agents.worker.id, "--reviewer", agents.reviewer.id]);
     await ok(conductor, ["mission", "node", "docs", "--status", "working", "--agent-id", agents.neighbor.id]);
+
+    // The real answers of `mission node`, `mission show` and `mission show <node>` name each node's and each
+    // checker's device as `device_id`, never as the core's `machine`: the paths `hided/src/cli_answer.rs`
+    // lists for these commands (`mission.nodes[]`, `node` and their `criteria[].checkers[]`) are where the
+    // answer has them. A node always carries its device, empty for this machine; a checker carries it once bound.
+    const nodesOf = (got: Answer) => ((got.value as { mission: { nodes: Node[] } }).mission.nodes);
+    const shown = await ok(conductor, ["mission", "show", "--json"]);
+    const shownNode = (await ok(conductor, ["mission", "show", "fix", "--json"])).value as { node: Node };
+    for (const nodes of [nodesOf(bound), nodesOf(shown), [shownNode.node]]) {
+      expect(nodes.length).toBeGreaterThan(0);
+      for (const node of nodes) {
+        expect(Object.keys(node), JSON.stringify(node)).toContain("device_id");
+        expect(Object.keys(node)).not.toContain("machine");
+        for (const checker of node.criteria.flatMap((line) => line.checkers ?? [])) {
+          expect(Object.keys(checker), JSON.stringify(checker)).not.toContain("machine");
+        }
+      }
+      const fix = nodes.find((node) => node.key === "fix")!;
+      expect(fix.criteria.flatMap((line) => line.checkers ?? []).length, JSON.stringify(fix)).toBeGreaterThan(0);
+    }
 
     // The reviewer writes its verdict to the Conductor, and the worker reads it.
     const verdict = idOf(await ok(as("reviewer"), ["letter", "send", conductorId, "--intent", "verdict", "--kind", "report", "--body", "리뷰 결과: 고칠 곳 하나"]));

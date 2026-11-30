@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 /// at: how a Conductor works with the operator and what Hide holds it to.
 pub const HELP: &str = include_str!("../assets/mission/help.md");
 
-pub const USAGE: &str = "hide mission help\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>)\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
+pub const USAGE: &str = "hide mission help\nhide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]\nhide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]\nhide mission node <key> [--mission <id>] [--status <status>] [--agent-id <id> | --no-agent-id] [--pr <n> | --no-pr] [--base-pr <n> | --no-base-pr] [--branch <name> | --no-branch] [--attempts <n>] [--line <text> | --no-line] [--change <text> | --no-change] [--review <text> | --no-review] [--commit <sha> | --no-commit] [--verdict pass|fail | --no-verdict] [--checks <passed>/<total> | --no-checks]\nhide mission node <key> [--mission <id>] [--reviewer <agent-id>] [--verifier <agent-id>]\nhide mission node <key> [--mission <id>] (--hold <why> --for <30m|2h> | --no-hold)\nhide mission record <node> <line> [--mission <id>] (--pass | --fail) --evidence <text> [--summary <text>] [--commit <sha>] [--rerun]\nhide mission skip <node> <line> [--mission <id>] --reason <text> [--decision <key>] [--follow-up <node>]\nhide mission defect <node> [--mission <id>] --found-by <node> --line <text>\nhide mission gate <node> [--mission <id>] ((--pass | --fix) --said <the operator's words> | --show <view-id|path>...)\nhide mission start [--mission <id>]\nhide mission decide [--mission <id>] (--line <text> [--why <text>] [--option <text>]... [--recommend <n>] [--node <key>]... [--show <view-id|path>]... | --clear)\nhide mission delay [--mission <id>] (--line <text> --for <30m|2h> | --clear)\nhide mission close [--mission <id>] --as done|merge_wait|cancelled [--report <text> | --report-file <path>]\nhide mission reopen [--mission <id>]\nhide mission take <id> [--handover <token>]\nhide mission show [<node-or-mission-id>] [--mission <id>] [--json]\nhide mission list\nhide mission settings";
 
 /// The largest plan or report file read from disk; the daemon refuses a
 /// frame past its own limit anyway.
@@ -58,7 +58,7 @@ pub enum MissionCli {
 /// is the one given more than once).
 pub const FLAGS: &[(&str, &[&str], &[&str])] = &[
     ("create", &["--title", "--scope", "--cap", "--github"], &[]),
-    ("plan", &["--mission", "--file", "--inline"], &[]),
+    ("plan", &["--mission", "--file", "--inline"], &["--json"]),
     (
         "node",
         &[
@@ -743,12 +743,13 @@ fn read_file(path: &str) -> Result<String, String> {
 }
 
 fn refuse(reason: &str, next: &str) -> Result<(), String> {
-    println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+    crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
     Err(reason.to_owned())
 }
 
 /// Runs a parsed `hide mission` command and prints its answer as one JSON
-/// line: `{"ok":true,"result":…}`, or the refusal's reason and next action.
+/// line, the core's `{"ok":true,"result":…}` or its refusal, which the
+/// command line's edge prints in the one shape (`cli_answer`).
 /// `show` prints its answer as text unless `--json` asks for that line.
 pub fn run(env: &Env, command: MissionCli) -> Result<(), String> {
     let command = match command {
@@ -850,7 +851,7 @@ fn request(env: &Env, command: &MissionCommand) -> Result<Value, String> {
     crate::workspace_cli::request_mission(&mut credential, command)
 }
 
-/// `hide agent catalog [--machine <id>]`, printed in the agent topic's
+/// `hide agent catalog [--device <id>]`, printed in the agent topic's
 /// envelope.
 pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
     let answer = (|| {
@@ -859,7 +860,7 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
     })();
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -868,16 +869,12 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
                 .unwrap_or("catalog_unavailable")
                 .to_owned();
             let message = answer["next_action"].as_str().unwrap_or(&code);
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message}}));
             Err(code)
         }
         Err(code) => {
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":crate::cli::request_next_action(&code)}})
+            crate::cli_answer::print(
+                &json!({"ok":false,"error":{"code":code,"message":crate::cli::request_next_action(&code)}}),
             );
             Err(code)
         }
@@ -887,7 +884,7 @@ pub fn run_catalog(env: &Env, machine: Option<String>) -> Result<(), String> {
 fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"result":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"result":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -899,7 +896,7 @@ fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
                 .as_str()
                 .map(str::to_owned)
                 .unwrap_or_else(|| next_action(&reason).to_owned());
-            println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+            crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
             Err(reason)
         }
         Err(reason) => {
@@ -910,7 +907,7 @@ fn print_answer(answer: Result<Value, String>) -> Result<(), String> {
             } else {
                 next_action(&reason)
             };
-            println!("{}", json!({"ok":false,"reason":reason,"next_action":next}));
+            crate::cli_answer::print(&json!({"ok":false,"reason":reason,"next_action":next}));
             Err(reason)
         }
     }

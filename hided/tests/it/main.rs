@@ -8,6 +8,7 @@
 mod access;
 mod agent_exec;
 mod always_on_update;
+mod answer_shape;
 mod arguments;
 mod automations;
 mod browser_control;

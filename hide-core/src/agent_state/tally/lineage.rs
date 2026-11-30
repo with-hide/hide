@@ -71,7 +71,7 @@ pub struct TreeRow {
 }
 
 /// Every row of every device, indexed once per refresh by pane: what a tree
-/// opens a child from. A delegation crosses machines (`spawn --machine`), so
+/// opens a child from. A delegation crosses machines (`spawn --device`), so
 /// a parent's child is looked up here and not in the parent's device alone;
 /// a device that stopped answering keeps its last rows, which the shell dims,
 /// so a parent's badge and its tree agree. All scopes share it, which keeps

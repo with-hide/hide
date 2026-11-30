@@ -61,7 +61,7 @@
       }
     },
     "memoryHookAsk": {
-      "description": "`hide workspace memory`: an agent hook's Project Memory, answered by the core from the one store it owns whichever machine the agent runs on, as a workspace_result without a shell. The Project is the one holding the caller pane's attested checkout, read by that checkout's own node; the request never names it. The core's own node and any registered linked device have Memory through that device's node, regardless of connection direction; a link that is down or a helper without a Memory reader refuses immediately with a diagnostic reason, and a disconnected node refuses its callers with hide_unavailable. No store is copied to the device. result is {context, outcome, count?}: context is the Memory text or null, a prompt's cards with their signed receipt and a session start's card index without one, and outcome one of provided (with count), empty, disabled, unavailable, deadline, project_unresolved. The prompt is at most its first 8 KiB, and the core spends at most 1 s on the answer.",
+      "description": "The `Memory` hook request: an agent hook's Project Memory, answered by the core from the one store it owns whichever machine the agent runs on, as a workspace_result without a shell. The Project is the one holding the caller pane's attested checkout, read by that checkout's own node; the request never names it. The core's own node and any registered linked device have Memory through that device's node, regardless of connection direction; a link that is down or a helper without a Memory reader refuses immediately with a diagnostic reason, and a disconnected node refuses its callers with hide_unavailable. No store is copied to the device. result is {context, outcome, count?}: context is the Memory text or null, a prompt's cards with their signed receipt and a session start's card index without one, and outcome one of provided (with count), empty, disabled, unavailable, deadline, project_unresolved. The prompt is at most its first 8 KiB, and the core spends at most 1 s on the answer.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "request_id", "event", "runtime", "session"],
@@ -1072,7 +1072,7 @@
         "machine": { "description": "The core's machine, where every bot runs.", "type": "string" },
         "limit": { "description": "How many bots may connect.", "type": "integer", "minimum": 0 },
         "pending": { "description": "Requests waiting for the operator, oldest first.", "type": "array", "items": { "$ref": "#/$defs/accessPending" } },
-        "invites": { "description": "Bots the operator made in Settings that wait for a program to join with their one-time code (`hide access join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
+        "invites": { "description": "Bots the operator made in Settings that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
         "connections": { "description": "Approved bots, in the order they were approved.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
       }
     },
@@ -1395,7 +1395,7 @@
       }
     },
     "accessCall": {
-      "description": "A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide access join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.",
+      "description": "A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {

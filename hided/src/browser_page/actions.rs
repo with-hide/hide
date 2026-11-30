@@ -1851,6 +1851,7 @@ mod tests {
                 interactive: false,
                 diff: false,
                 grep: None,
+                json: false,
             },
         )
         .await

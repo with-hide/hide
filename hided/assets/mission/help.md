@@ -9,7 +9,7 @@ The examples in this guide are in Korean, as Hide's Korean screens word them; wh
 
 ```
 hide mission create --title <title> [--scope pr|merge] [--cap <n>] [--github <account>]
-hide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>)
+hide mission plan [--mission <id>] (--file <plan.json> | --inline <plan>) [--json]
 hide mission node <key> [--status <status>] [--agent-id <id>] [--pr <n>] [--base-pr <n>] [--branch <name>]
                         [--attempts <n>] [--line <text>] [--change <text>] [--review <text>]
                         [--commit <sha>] [--verdict pass|fail] [--checks <passed>/<total>]
@@ -29,10 +29,10 @@ hide mission take <id> [--handover <token>]
 hide mission show [<node>] [--mission <id>] [--json]
 hide mission list
 hide mission settings
-hide agent catalog [--machine <device id>]
+hide agent catalog [--device <device id>]
 ```
 
-Every command prints one JSON line: `{"ok":true,"result":…}` or `{"ok":false,"reason":…,"next_action":…}`; `hide mission show` without `--json` is the one that prints text, and a refusal is still that JSON line.
+Every command prints one JSON line: `{"ok":true,"value":…}` or `{"ok":false,"error":{"code":…,"message":…}}`; `hide mission show` without `--json` is the one that prints text, and a refusal is still that JSON line.
 A command that names no `--mission` acts on the open mission you conduct, else the one open mission whose node you work or check (section 9), else the mission you conducted that was last closed as done.
 Working or checking nodes of two open missions, such a command is refused as `mission_ambiguous`: name the one you mean with `--mission <id>`.
 `hide mission show <mission id>`, the command Hide's letters name, reads that whole mission; a key that is also a node of the mission you mean reads that node.
@@ -329,9 +329,9 @@ Every worker's brief, code or general, says in its first line what the node is, 
 - When a spawn answers anything but an agent (`request_timeout`, `native_identity_unavailable`, `spawn_busy`), run the same command again until it answers the agent's id, and only then record or bind it.
   An agent whose pane is up but whose spawn never answered its id is not registered: the mission cannot bind it, and its `hide mission record` is refused (`participant_unavailable`).
 - Then record it: `hide mission node <key> --agent-id <agent-N>`; naming a planned node's worker, pull request or branch starts it, so it reads `working` without `--status working`.
-- A worker runs on the machine the project is on, or, for a `change` node delivered by `pr` and its checkers only, on another connected device (`--machine <device id>`, with `--repo` and `--path` that device's paths) that has a project of the mission's repository on its host.
-  Hide refuses it there with its reason: a node that is not a pull-request change (`mission_machine_node_refused`; a direct change or a general node runs on the project's machine), a device that is not connected (`mission_machine_unavailable`), a device whose projects Hide is still reading (`mission_projects_loading`, retry), or no project of the same repository there that Hide has read from its host (`mission_machine_no_repository`; also while the host is still being read for the mission's own project, so wait and retry; when the host's read failed, the refusal says what to fix, such as a `gh` or `glab` too old or signed out on the core's machine, so tell the operator rather than retry).
-  Binding an agent from another machine with `--agent-id`, `--reviewer` or `--verifier` is refused for the same reasons, since a checker's intent need not name its node; an agent the node already holds stays while its machine is away, and only a replan that would make its node one the project's machine runs is refused (`mission_machine_node_refused`).
+- A worker runs on the machine the project is on, or, for a `change` node delivered by `pr` and its checkers only, on another connected device (`--device <device id>`, with `--repo` and `--path` that device's paths) that has a project of the mission's repository on its host.
+  Hide refuses it there with its reason: a node that is not a pull-request change (`mission_device_node_refused`; a direct change or a general node runs on the project's machine), a device that is not connected (`mission_device_unavailable`), a device whose projects Hide is still reading (`mission_projects_loading`, retry), or no project of the same repository there that Hide has read from its host (`mission_device_no_repository`; also while the host is still being read for the mission's own project, so wait and retry; when the host's read failed, the refusal says what to fix, such as a `gh` or `glab` too old or signed out on the core's machine, so tell the operator rather than retry).
+  Binding an agent from another machine with `--agent-id`, `--reviewer` or `--verifier` is refused for the same reasons, since a checker's intent need not name its node; an agent the node already holds stays while its machine is away, and only a replan that would make its node one the project's machine runs is refused (`mission_device_node_refused`).
   A worker there records its `check` line from its own checkout on that device, and Hide holds the line against that checkout while the device answers; while it is away the line shows open.
 - At most the mission's cap of workers run at once, reviewers and verifiers included and you not counted; Hide refuses one more (`mission_cap_reached`).
   Start every reviewer and verifier yourself, as a worker of the mission, so the cap counts it; tell a worker not to start agents of its own.
