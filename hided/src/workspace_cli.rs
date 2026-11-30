@@ -1035,10 +1035,12 @@ fn request_with_token(
             origin_port: port,
         },
     };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "request_unavailable".to_owned())?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "request_unavailable".to_owned())?,
+    );
     runtime.block_on(async {
         tokio::time::timeout(within, async {
             let mut socket = connect(&reference).await.map_err(reported)?;
@@ -1475,10 +1477,12 @@ fn run_exchange_within(
     timeout: Duration,
     after: AfterAnswer,
 ) -> Result<Value, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "request_unavailable".to_owned())?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "request_unavailable".to_owned())?,
+    );
     let (value, mut socket) = runtime.block_on(async {
         tokio::time::timeout(timeout, exchange_response(reference, payload, request_id))
             .await
