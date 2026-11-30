@@ -37,9 +37,6 @@ enum Read {
     Interrupted,
     /// A turn that began and has written nothing of the agent's yet.
     Begun,
-    /// A turn stopped before anything of the agent's was written: Codex
-    /// records it aborted with no reply, a turn that never ran.
-    StoppedUnanswered,
 }
 
 fn marks(reads: &[Read]) -> Vec<TurnMark> {
@@ -74,13 +71,6 @@ fn marks(reads: &[Read]) -> Vec<TurnMark> {
                 turn: turn.clone(),
                 mode: TurnMode::Other,
             }],
-            Read::StoppedUnanswered => vec![
-                TurnMark::Started {
-                    turn: turn.clone(),
-                    mode: TurnMode::Other,
-                },
-                TurnMark::Aborted { turn: turn.clone() },
-            ],
             Read::AsyncQuestion => vec![
                 TurnMark::Started {
                     turn: turn.clone(),
@@ -571,7 +561,7 @@ fn a_stop_that_lists_a_running_shell_rests_waiting_at_once_and_is_announced_when
         (waiting.turn.phase, waiting.turn.waits_on),
         (TurnPhase::Waiting, Some(TurnWait::Background))
     );
-    assert_eq!(waiting.background_left, 1);
+    assert_eq!(waiting.wait_count, 1);
     assert!(
         waiting.group != "done" && waiting.state.ask_keys.is_empty(),
         "no finished notice while the shell runs"
@@ -590,7 +580,7 @@ fn a_stop_that_lists_a_running_shell_rests_waiting_at_once_and_is_announced_when
     );
     let done = row(&runtime);
     assert_eq!(
-        (done.turn.phase, done.turn.ended, done.background_left),
+        (done.turn.phase, done.turn.ended, done.wait_count),
         (TurnPhase::Resting, Some(TurnEnd::Done), 0)
     );
     assert_eq!(done.group, "done");

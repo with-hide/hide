@@ -484,7 +484,12 @@ use crate::error::HostError;
 /// (`Call::AttachmentBytes`), so a window draws a picture sent to a device's
 /// pane again after a reload. A node on 108 or older does not know the call,
 /// so it is refused at Hello and upgraded with its core.
-pub const PROTOCOL_VERSION: u32 = 109;
+/// 110: a hook's report of a Claude Code turn end carries how many tasks
+/// other than subagents the agent's own list says still run
+/// (`panes::HookStatusReport::background`), so the turn rests as waiting on
+/// them at once; a core on 109 refuses a report with a field it does not
+/// know, so a helper upgrades with its core.
+pub const PROTOCOL_VERSION: u32 = 110;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
