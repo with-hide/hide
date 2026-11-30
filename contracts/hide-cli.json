@@ -9465,6 +9465,7 @@
                 "mission_ambiguous",
                 "mission_commit_required",
                 "mission_rerun_spent",
+                "mission_relook_spent",
                 "mission_evidence_missing",
                 "mission_evidence_too_long",
                 "mission_summary_invalid",
@@ -12561,7 +12562,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:9869d3da23f78cd11b64dc5ceb6faf6a3a1e031f9bde17687f153ea24febe0e3",
+    "digest": "sha256:91f9594c6a6864963b84ba84e2d7661d2400a046b98eae09908c66ae480c9326",
     "envelopes": {
         "access": {
             "answer": "value",
