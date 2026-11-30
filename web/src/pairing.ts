@@ -229,40 +229,48 @@ export function directionKey(peer: Peer): MessageKey {
 export type PeerAction = "retry" | "resume_outgoing" | "resume_incoming" | "remove_outgoing" | "update_there" | null;
 
 /**
+ * Where a paired machine stands, first what the operator would act on: the
+ * one state its Settings row says and its screen's stage reads
+ * (`screenState`). `paused` is the direction this computer opens,
+ * `paused_incoming` the one the other computer opens.
+ */
+export type MachineState = "update_here" | "update_here_asked" | "update_there" | "update_there_asked" | "updating" | "update_failed" | "unpaired" | "removing" | "paused" | "paused_incoming" | "paused_there" | "confirming" | "not_connected" | "connected";
+
+/**
  * A paired machine's one state line (B21, B25, B27): the state the operator
  * would act on first, said once. A machine that connects says only how.
  */
-export function peerState(peer: Peer): { key: MessageKey; tone: "ok" | "muted" | "warn"; action: PeerAction; reason: MessageKey | null } {
-  const line = (key: MessageKey, tone: "ok" | "muted" | "warn", action: PeerAction = null, reason: MessageKey | null = null) => ({ key, tone, action, reason });
+export function peerState(peer: Peer): { state: MachineState; key: MessageKey; tone: "ok" | "muted" | "warn"; action: PeerAction; reason: MessageKey | null } {
+  const line = (state: MachineState, key: MessageKey, tone: "ok" | "muted" | "warn", action: PeerAction = null, reason: MessageKey | null = null) => ({ state, key, tone, action, reason });
   // Two Hides too far apart to connect (B22): the older one updates. This
   // computer's own app does it here, from its notice (`PeerUpdateNotice`)
   // or because the other computer, which opens this one, asked; the other
   // computer is asked from here only by a computer that opens it.
-  if (peer.update === "here") return line("pairing.state.updateHere", "warn");
-  if (peer.update === "here_asked") return line("pairing.state.updateHereAsked", "warn");
-  if (peer.update === "there") return line("pairing.state.updateThere", "warn", peer.opens === "active" ? "update_there" : null);
-  if (peer.update === "there_asked") return line("pairing.state.updateThereAsked", "muted");
+  if (peer.update === "here") return line("update_here", "pairing.state.updateHere", "warn");
+  if (peer.update === "here_asked") return line("update_here_asked", "pairing.state.updateHereAsked", "warn");
+  if (peer.update === "there") return line("update_there", "pairing.state.updateThere", "warn", peer.opens === "active" ? "update_there" : null);
+  if (peer.update === "there_asked") return line("update_there_asked", "pairing.state.updateThereAsked", "muted");
   // The Hide this machine started there is this machine's to update: the
   // row says it is doing so, or why it did not and offers it again (B23).
-  if (peer.update === "updating") return line("pairing.state.updating", "muted");
+  if (peer.update === "updating") return line("updating", "pairing.state.updating", "muted");
   const failed = updateFailure(peer.update);
-  if (failed) return line("pairing.state.updateFailed", "warn", "retry", failed);
-  if (peer.opens === "unpaired") return line("pairing.state.unpaired", "warn", "remove_outgoing");
-  if (peer.opens === "removing") return line("pairing.state.removing", "warn");
+  if (failed) return line("update_failed", "pairing.state.updateFailed", "warn", "retry", failed);
+  if (peer.opens === "unpaired") return line("unpaired", "pairing.state.unpaired", "warn", "remove_outgoing");
+  if (peer.opens === "removing") return line("removing", "pairing.state.removing", "warn");
   // A pair with two directions says which one is paused: "paused" beside
   // "each opens the other" would leave the operator to guess.
   const both = peer.opens != null && peer.opened_by != null;
-  if (peer.opens === "paused") return line(both ? "pairing.state.pausedOutgoing" : "pairing.state.paused", "muted", "resume_outgoing");
-  if (peer.opened_by === "paused") return line(both ? "pairing.state.pausedIncoming" : "pairing.state.paused", "muted", "resume_incoming");
-  if (peer.opens === "paused_there") return line("pairing.state.pausedThere", "muted");
-  if (peer.opens === "confirming") return line("pairing.state.confirming", "muted");
+  if (peer.opens === "paused") return line("paused", both ? "pairing.state.pausedOutgoing" : "pairing.state.paused", "muted", "resume_outgoing");
+  if (peer.opened_by === "paused") return line("paused_incoming", both ? "pairing.state.pausedIncoming" : "pairing.state.paused", "muted", "resume_incoming");
+  if (peer.opens === "paused_there") return line("paused_there", "pairing.state.pausedThere", "muted");
+  if (peer.opens === "confirming") return line("confirming", "pairing.state.confirming", "muted");
   if (!peer.connected) {
     const reason: MessageKey | null = peer.reason === "relay_monthly_limit" ? "pairing.reason.relayMonthlyLimit" : peer.reason === "relay_unreachable" ? "pairing.reason.relayUnreachable" : null;
-    return line("pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);
+    return line("not_connected", "pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);
   }
   // Connected says only that: the path it takes is the row's Connection
   // details (`peerRouteKey`), and a relay path adds its tip (`relayTip`).
-  return line("pairing.state.connected", "ok");
+  return line("connected", "pairing.state.connected", "ok");
 }
 
 /** The path a connected machine's connection takes now, in one word (D-86); null while it is not connected. */

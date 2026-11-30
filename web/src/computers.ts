@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { railDeviceIds } from "./devices";
 import { numberedPanes } from "./numbering";
-import { openedMachines, pairedMachines, type Peer } from "./pairing";
+import { openedMachines, pairedMachines, peerState, type Peer } from "./pairing";
 import { machineName } from "./screenMachine";
 import type { Digit } from "./shortcuts";
 import type { Device, SnapshotRest } from "./snapshot";
@@ -77,15 +77,30 @@ export function numberedComputers(tiles: readonly ComputerTile[]): Map<Digit, st
 export type ScreenState = "ready" | "not_connected" | "confirming" | "paused" | "paused_there" | "update_here" | "update_there" | "updating" | "no_grant";
 
 export function screenState(peer: Peer): ScreenState {
+  // A screen is shown only where this computer opens the other one.
   if (peer.opens == null || peer.opens === "unpaired" || peer.opens === "removing") return "no_grant";
-  // An ask to update changes who is asked, not which side must update (B22).
-  if (peer.update === "here" || peer.update === "here_asked") return "update_here";
-  if (peer.update === "there" || peer.update === "there_asked") return "update_there";
-  if (peer.update === "updating") return "updating";
-  if (peer.opens === "paused") return "paused";
-  if (peer.opens === "paused_there") return "paused_there";
-  if (peer.opens === "confirming") return "confirming";
-  return peer.connected ? "ready" : "not_connected";
+  // The machine's one state, read in the order its row says it (`peerState`).
+  const { state } = peerState(peer);
+  switch (state) {
+    // An ask changes who is asked, not which side must update (B22).
+    case "update_here_asked":
+      return "update_here";
+    case "update_there_asked":
+      return "update_there";
+    case "unpaired":
+    case "removing":
+      return "no_grant";
+    // What leaves this computer's screen as its connection is: a failed
+    // update, after which the connection goes on with the Hide there, and
+    // a direction only the other computer opens.
+    case "update_failed":
+    case "paused_incoming":
+    case "connected":
+    case "not_connected":
+      return peer.connected ? "ready" : "not_connected";
+    default:
+      return state;
+  }
 }
 
 /** The words a tile's hint and the stage say for a screen that cannot show. */

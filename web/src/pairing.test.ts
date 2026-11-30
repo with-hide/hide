@@ -15,7 +15,7 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
   });
 
   it("says a connected machine is connected, and how only in its details, with the relay tip on a relayed row alone (operator review 2026-11-23)", () => {
-    expect(peerState(peer())).toEqual({ key: "pairing.state.connected", tone: "ok", action: null, reason: null });
+    expect(peerState(peer())).toEqual({ state: "connected", key: "pairing.state.connected", tone: "ok", action: null, reason: null });
     expect(peerState(peer({ path: "relay" })).key).toBe("pairing.state.connected");
     expect(peerRouteKey(peer())).toBe("pairing.state.direct");
     expect(peerRouteKey(peer({ path: "relay" }))).toBe("pairing.state.relay");
@@ -45,7 +45,7 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
   });
 
   it("offers Retry with the relay's reason for a machine it opens and cannot reach, and nothing for one that only opens it", () => {
-    expect(peerState(peer({ connected: false, path: null, reason: "relay_monthly_limit" }))).toEqual({ key: "pairing.state.notConnected", tone: "warn", action: "retry", reason: "pairing.reason.relayMonthlyLimit" });
+    expect(peerState(peer({ connected: false, path: null, reason: "relay_monthly_limit" }))).toEqual({ state: "not_connected", key: "pairing.state.notConnected", tone: "warn", action: "retry", reason: "pairing.reason.relayMonthlyLimit" });
     expect(peerState(peer({ connected: false, reason: "relay_unreachable" })).reason).toBe("pairing.reason.relayUnreachable");
     expect(peerState(peer({ opens: null, opened_by: "active", connected: false })).action).toBeNull();
   });
@@ -68,7 +68,7 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
       ["update_rolled_back", "pairing.update.rolledBack"],
       ["update_busy", "pairing.update.busy"],
     ] as const) {
-      expect(peerState(peer({ update }))).toEqual({ key: "pairing.state.updateFailed", tone: "warn", action: "retry", reason });
+      expect(peerState(peer({ update }))).toEqual({ state: "update_failed", key: "pairing.state.updateFailed", tone: "warn", action: "retry", reason });
     }
     // A cause Retry cannot change while the two connect stays off the row:
     // the row says how the machine connects, the log and the list say why.
