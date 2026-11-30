@@ -779,7 +779,9 @@ impl DeviceSink for Router {
     /// what it tells is about keys typed on this machine.
     /// The device's own budget of reports a window does not count it: a
     /// device that filled its budget would otherwise silence this
-    /// machine's word; the proxy tells once a window per pane and kind.
+    /// machine's word. The proxy bounds what it tells itself: a pane past
+    /// its cap once until it is attached again, a failed link's pane once
+    /// per pane, and a link's end once per pane it names.
     fn keys_refused(&self, device: &str, refusal: KeyRefusal) {
         let pane = scoped_pane_id(device, refusal.pane());
         let owned = Router::device_of(&pane).is_some_and(|(owner, _)| owner == device);
@@ -1196,7 +1198,12 @@ mod tests {
                 "keys".into(),
             ),
         );
-        for report in reports.0.lock().unwrap().iter() {
+        router.keys_refused(
+            "mini",
+            KeyRefusal::new("w1:p1".into(), "terminal.input_unconfirmed", "keys".into()),
+        );
+        let told = reports.0.lock().unwrap().clone();
+        for report in &told {
             let TerminalReport::Error { pane, .. } = report else {
                 panic!("only errors are told: {report:?}");
             };
@@ -1206,6 +1213,11 @@ mod tests {
                 "told under {pane}"
             );
         }
+        assert!(
+            told.iter().any(|report| matches!(report,
+                TerminalReport::Error { pane, .. } if *pane == scoped_pane_id("mini", "w1:p1"))),
+            "the device's own pane is told: {told:?}"
+        );
     }
 
     /// PRD device-connect-iroh D-77 (5): a guest's pane on this machine is
