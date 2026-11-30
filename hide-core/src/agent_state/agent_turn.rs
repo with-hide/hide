@@ -400,6 +400,10 @@ pub struct Record {
     /// the engine not yet reading the agent at rest: a stop the agent's hook
     /// reports is not read yet.
     runs_unsettled: bool,
+    /// The read that stands was made under the engine state the pane's turn
+    /// began in or an earlier one, so it says nothing of this turn; laid by
+    /// the turn's own pass (`date_read`), never by the record's reader.
+    before_turn: bool,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the facts above were read under.
@@ -833,16 +837,23 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
 }
 
 /// Whether a stop the agent's hook reported (Claude Code's `Stop`, the Codex
-/// CLI's `Interrupt`) is not read yet: the read that stands saw the turn
-/// running and was made before the engine read the agent at rest. The read
-/// after the stop says how the turn ended and what it waits on, so until it
-/// lands the turn still works (#902). A read that finds the end, or any read
-/// made at rest, settles it, so a format that records no end holds it only
-/// until the read the engine's rest asks for; a read that fails takes the
-/// hold with it, as it takes every fact of the read, so the hold ends on
-/// every path of the read; a session never read never holds it.
+/// CLI's `Interrupt`) is not read yet. The read after the stop says how the
+/// turn ended and what it waits on, so until it lands the turn still works
+/// (#902). The read that stands does not read the stop when it saw the turn
+/// running and was made before the engine read the agent at rest, or when it
+/// was made before this turn began, while the engine has moved on since, so
+/// a read of the state it is in now is due. A read of this turn that finds
+/// the end, or that was made at rest, settles it, so a format that records
+/// no end holds it only until the read the engine's rest asks for; a read
+/// that fails takes the hold with it, as it takes every fact of the read; an
+/// engine that has not moved since the read that stands asks no read, and a
+/// session never read holds nothing. So the hold ends on every path of the
+/// read.
 fn stop_read_owed(agent: &SessionAgentPayload) -> bool {
-    record(agent).is_some_and(|record| record.runs_unsettled)
+    record(agent).is_some_and(|record| {
+        record.runs_unsettled
+            || (record.before_turn && record.seq.is_some() && record.seq != agent.state_change_seq)
+    })
 }
 
 /// Whether the engine ended the agent's turn and its session is not read yet:
@@ -1329,7 +1340,7 @@ impl Turns {
                 self.panes.remove(&pane);
             }
             if let Some(kept) = self.panes.get_mut(&pane) {
-                forget_end_read_before(agent, kept.began);
+                date_read(agent, kept.began);
                 kept.who = Who::of(agent);
             }
             let mut turn = make(agent, Kept::Unseen);
@@ -1440,16 +1451,17 @@ impl Turns {
 
 /// A session read made under the engine state the pane's turn `began` in,
 /// or an earlier one, may hold the turn before it: what it says of how the
-/// last turn ended is not this turn's, so the turn is made without it.
-fn forget_end_read_before(agent: &mut SessionAgentPayload, began: Option<u64>) {
+/// last turn ended is not this turn's, so the turn is made without it, and
+/// it reads no stop of this turn (`stop_read_owed`).
+fn date_read(agent: &mut SessionAgentPayload, began: Option<u64>) {
     let Some(record) = agent.facts.as_mut().map(|facts| &mut facts.record) else {
         return;
     };
-    if record.ended.is_some()
-        && began.is_some_and(|began| record.seq.is_none_or(|read| read <= began))
-    {
+    let before = began.is_some_and(|began| record.seq.is_none_or(|read| read <= began));
+    if before {
         record.ended = None;
     }
+    record.before_turn = before && record.seq.is_some();
 }
 
 /// Lays the screen's refusal on a turn shown working. The engine looked at

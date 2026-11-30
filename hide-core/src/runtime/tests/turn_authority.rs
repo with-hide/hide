@@ -687,6 +687,91 @@ fn a_stop_the_agent_s_hook_reports_is_no_finish_until_its_read_lands() {
     assert_eq!(finished(&settled), 1);
 }
 
+/// Verify round 3 of #3298: a short Claude Code turn starts a background
+/// shell and stops before any read of its own lands, so the read that
+/// stands is the last turn's, made at rest. That read says nothing of this
+/// turn: the stop is held until the read of the state the engine moved to
+/// lands, so no finished notice goes out before the wait, and that read
+/// settles it, whatever it holds. Where the engine has not moved since the
+/// read that stands, no read is due and the hook's word stands at once.
+#[test]
+fn a_stop_before_any_read_of_its_turn_waits_for_that_read() {
+    use crate::model::{TurnEnd, TurnPhase};
+    let rested = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let row = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .expect("the agent is a row")
+            .clone()
+    };
+    let notices = |row: &crate::model::SidebarAgentSnapshot| {
+        row.state
+            .ask_keys
+            .iter()
+            .filter(|key| key.starts_with("done:"))
+            .count()
+    };
+    // The last turn's read, made at rest under the engine's state 4.
+    let last_turn = read_record(&rested, 4, 4, false);
+    assert!(last_turn.turns_at_rest);
+
+    let (mut runtime, _) = synced(&rested);
+    hook_reports(&mut runtime, "claude", HookTurn::Working);
+    let working = Witnesses {
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        ..rested
+    };
+    let (payload, overlay) = sync_inputs_of(&working, 5, last_turn.clone());
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    assert_eq!(row(&runtime).turn.phase, TurnPhase::Working);
+    hook_reports(&mut runtime, "claude", HookTurn::Done);
+    let (payload, overlay) = sync_inputs_of(&rested, 6, last_turn.clone());
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let held = row(&runtime);
+    assert_eq!(
+        (held.turn.phase, held.turn.ended),
+        (TurnPhase::Working, None)
+    );
+    assert_eq!(notices(&held), 0, "no finished notice before the read");
+    ingest_at(&mut runtime, &rested, 6, false);
+    let settled = row(&runtime);
+    assert_eq!(
+        (
+            settled.turn.phase,
+            settled.turn.ended,
+            settled.group.as_str()
+        ),
+        (TurnPhase::Resting, Some(TurnEnd::Done), "done")
+    );
+    assert_eq!(notices(&settled), 1);
+
+    // The hook reports the turn begun and stopped while the engine still
+    // reads the state the last read was made under: no read is due.
+    let (mut runtime, _) = synced(&rested);
+    hook_reports(&mut runtime, "claude", HookTurn::Working);
+    let (payload, overlay) = sync_inputs_of(&rested, 4, last_turn.clone());
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    assert_eq!(row(&runtime).turn.phase, TurnPhase::Working);
+    hook_reports(&mut runtime, "claude", HookTurn::Done);
+    let (payload, overlay) = sync_inputs_of(&rested, 4, last_turn);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let unmoved = row(&runtime);
+    assert_eq!(
+        (unmoved.turn.phase, unmoved.turn.ended),
+        (TurnPhase::Resting, Some(TurnEnd::Done))
+    );
+}
+
 /// Review of #3298, round 3: the read a stop asks for can fail (unavailable,
 /// pending, refused, its retries spent), and a failed read takes every fact
 /// of the read with it. The hold the read gave the stop ends with it: the
