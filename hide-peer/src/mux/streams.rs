@@ -39,6 +39,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -100,10 +101,6 @@ pub const MAX_CHUNK: usize = 16 * 1024;
 /// Frames of one priority that wait for the connection's one writer; a
 /// stream that would add one past it waits.
 pub(super) const CLASS_ROOM: usize = 16;
-
-/// Streams the other end opened that wait to be accepted; one past it is
-/// refused.
-const BACKLOG: usize = 16;
 
 /// How long a close waits for its last frame to be written before the
 /// carrier is ended without it, and how long an end whose write failed
@@ -293,9 +290,17 @@ pub(super) fn frame_in(
             let (entry, send, recv) = halves(shared, stream, priority);
             streams.insert(stream, entry);
             drop(streams);
-            // Nobody accepts as fast as the other end opens: the halves are
-            // dropped, which ends both directions for it.
-            let _ = incoming.try_send((send, recv));
+            // Nobody accepts: the halves are dropped, which ends both
+            // directions for it. Full only behind an opener that opened and
+            // let go that many streams unaccepted.
+            if let Err(mpsc::error::TrySendError::Full(_)) = incoming.try_send((send, recv)) {
+                crate::diagnostic!(json!({
+                    "component": "link_mux",
+                    "kind": "stream.unaccepted",
+                    "stream": stream,
+                    "waiting": MAX_THEIRS,
+                }));
+            }
         }
         PEER_DATA => {
             // A writer puts at most `MAX_CHUNK` in a frame, which is what
@@ -386,7 +391,10 @@ impl Pipe {
         dialed: bool,
         spawn: super::Spawn<'_>,
     ) -> io::Result<(Self, mpsc::Receiver<(PipeSend, PipeRecv)>)> {
-        let (incoming, accepted) = mpsc::channel(BACKLOG);
+        // Room for every stream the other end may have open: a stream that
+        // waits to be accepted holds a place among them, so an end that
+        // accepts late is still handed each one its opener opened.
+        let (incoming, accepted) = mpsc::channel(MAX_THEIRS);
         let shared = start_with(
             Side::Peer { dialed },
             carrier,
@@ -938,6 +946,32 @@ mod tests {
         within("its byte", their_recv.read_exact(&mut taken))
             .await
             .unwrap();
+    }
+
+    /// An end that accepts late is handed every stream its opener opened
+    /// meanwhile, each with what was written on it: a stream that waits to
+    /// be accepted is not ended for waiting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn streams_opened_before_any_is_accepted_are_all_handed_over() {
+        let (dialer, _dialer_accepts, acceptor, mut acceptor_accepts) = joined();
+        let mut opened = Vec::new();
+        for number in 0..MAX_STREAMS as u8 {
+            let (mut send, recv) = dialer.open(0).unwrap();
+            send.write_all(&[number]).await.unwrap();
+            opened.push((send, recv));
+        }
+        until("every open to arrive", || acceptor.streams() == MAX_STREAMS).await;
+        let mut numbers = Vec::new();
+        for _ in 0..MAX_STREAMS {
+            let (_send, mut recv) = within("a stream", acceptor_accepts.recv()).await.unwrap();
+            let mut number = [0_u8; 1];
+            within("its byte", recv.read_exact(&mut number))
+                .await
+                .expect("a stream that waited to be accepted was ended");
+            numbers.push(number[0]);
+        }
+        numbers.sort_unstable();
+        assert_eq!(numbers, (0..MAX_STREAMS as u8).collect::<Vec<_>>());
     }
 
     /// A data frame is at most [`MAX_CHUNK`], which is what makes a window
