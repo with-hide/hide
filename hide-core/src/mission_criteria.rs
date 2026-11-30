@@ -1365,7 +1365,9 @@ mod tests {
             commit: Some("a1b2c3d4e5f6".into()),
             ..Answer::default()
         };
-        review.record_checker(0, false, again, (4, u32::MAX)).unwrap();
+        review
+            .record_checker(0, false, again, (4, u32::MAX))
+            .unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         // With no head named by anyone, every answer counts.
         let mut unnamed = bound(lines[1].clone());
