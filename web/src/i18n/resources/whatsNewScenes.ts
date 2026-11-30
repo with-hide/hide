@@ -5,9 +5,10 @@ import type { Catalog, Catalogs } from "../schema";
 // shares with the screen it shows (the automation screen's title, an example
 // automation) come from that screen's own catalog.
 export const whatsNewScenesEnglish = {
-  "whatsNewScene.conversation.title": "Check the sign-in flow",
-  "whatsNewScene.conversation.prompt": "List the next steps.",
-  "whatsNewScene.conversation.reply": "Next, check the sign-in flow.",
+  "whatsNewScene.conversation.title": "Fix the sign-in error",
+  "whatsNewScene.conversation.prompt": "Look at the sign-in error.",
+  "whatsNewScene.conversation.reply": "The session expiry was set to 5 minutes. I fixed it and the tests pass.",
+  "whatsNewScene.conversation.ask": "Should I raise it to 30 minutes?",
 
   "whatsNewScene.connect.here": "Fix the checkout 500",
   "whatsNewScene.connect.mini": "Mac mini",
@@ -99,9 +100,10 @@ export const whatsNewScenesEnglish = {
 };
 
 const ko: Catalog<typeof whatsNewScenesEnglish> = {
-  "whatsNewScene.conversation.title": "로그인 흐름 확인",
-  "whatsNewScene.conversation.prompt": "다음 할 일을 알려줘.",
-  "whatsNewScene.conversation.reply": "다음은 로그인 흐름 확인이에요.",
+  "whatsNewScene.conversation.title": "로그인 오류 고치기",
+  "whatsNewScene.conversation.prompt": "로그인 오류 좀 봐 줘.",
+  "whatsNewScene.conversation.reply": "세션 만료가 5분으로 들어가 있었어요. 고쳤고 테스트도 통과했어요.",
+  "whatsNewScene.conversation.ask": "만료를 30분으로 늘릴까요?",
 
   "whatsNewScene.connect.here": "결제 500 오류 고치기",
   "whatsNewScene.connect.mini": "Mac mini",
@@ -193,9 +195,10 @@ const ko: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const zh: Catalog<typeof whatsNewScenesEnglish> = {
-  "whatsNewScene.conversation.title": "检查登录流程",
-  "whatsNewScene.conversation.prompt": "列出接下来的步骤。",
-  "whatsNewScene.conversation.reply": "下一步检查登录流程。",
+  "whatsNewScene.conversation.title": "修复登录错误",
+  "whatsNewScene.conversation.prompt": "看一下登录错误。",
+  "whatsNewScene.conversation.reply": "会话过期时间被设成了 5 分钟。我已经改好，测试也通过了。",
+  "whatsNewScene.conversation.ask": "要把它改成 30 分钟吗？",
 
   "whatsNewScene.connect.here": "修复结账 500",
   "whatsNewScene.connect.mini": "Mac mini",
@@ -287,9 +290,10 @@ const zh: Catalog<typeof whatsNewScenesEnglish> = {
 };
 
 const ja: Catalog<typeof whatsNewScenesEnglish> = {
-  "whatsNewScene.conversation.title": "ログインの流れを確認",
-  "whatsNewScene.conversation.prompt": "次の手順を教えて。",
-  "whatsNewScene.conversation.reply": "次はログインの流れを確認します。",
+  "whatsNewScene.conversation.title": "ログインエラーを直す",
+  "whatsNewScene.conversation.prompt": "ログインエラーを見て。",
+  "whatsNewScene.conversation.reply": "セッションの有効期限が 5 分になっていました。直して、テストも通りました。",
+  "whatsNewScene.conversation.ask": "30 分に延ばしますか？",
 
   "whatsNewScene.connect.here": "決済の 500 を直す",
   "whatsNewScene.connect.mini": "Mac mini",
