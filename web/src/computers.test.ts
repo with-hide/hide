@@ -61,3 +61,11 @@ it("says on the stage what the machine's row says first", () => {
     expect(screenStateKey(state), JSON.stringify(row)).toBe(peerState(machine).key);
   }
 });
+
+it("stops the stage at this computer's own grant when the row says a failed update or the other direction first", () => {
+  // Each stage state is the one these machines had before the stage read the row's state.
+  expect(screenState(peer({ opens: "paused", update: "update_not_reached" }))).toBe("paused");
+  expect(screenState(peer({ opens: "paused_there", opened_by: "paused" }))).toBe("paused_there");
+  expect(screenState(peer({ opens: "confirming", opened_by: "paused", connected: false }))).toBe("confirming");
+  expect(screenState(peer({ opens: "confirming", opened_by: "paused" }))).toBe("confirming");
+});

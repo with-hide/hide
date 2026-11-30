@@ -237,6 +237,16 @@ export type PeerAction = "retry" | "resume_outgoing" | "resume_incoming" | "remo
 export type MachineState = "update_here" | "update_here_asked" | "update_there" | "update_there_asked" | "updating" | "update_failed" | "unpaired" | "removing" | "paused" | "paused_incoming" | "paused_there" | "confirming" | "not_connected" | "connected";
 
 /**
+ * What stops this computer's own way into the machine, from its grant:
+ * paused here, paused there, or waiting for the other computer to confirm.
+ * The row says it in its order (`peerState`) and the stage reads it before
+ * the connection whatever the row said first (`screenState`).
+ */
+export function grantStop(peer: Peer): "paused" | "paused_there" | "confirming" | null {
+  return peer.opens === "paused" || peer.opens === "paused_there" || peer.opens === "confirming" ? peer.opens : null;
+}
+
+/**
  * A paired machine's one state line (B21, B25, B27): the state the operator
  * would act on first, said once. A machine that connects says only how.
  */
@@ -260,10 +270,11 @@ export function peerState(peer: Peer): { state: MachineState; key: MessageKey; t
   // A pair with two directions says which one is paused: "paused" beside
   // "each opens the other" would leave the operator to guess.
   const both = peer.opens != null && peer.opened_by != null;
-  if (peer.opens === "paused") return line("paused", both ? "pairing.state.pausedOutgoing" : "pairing.state.paused", "muted", "resume_outgoing");
+  const stop = grantStop(peer);
+  if (stop === "paused") return line("paused", both ? "pairing.state.pausedOutgoing" : "pairing.state.paused", "muted", "resume_outgoing");
   if (peer.opened_by === "paused") return line("paused_incoming", both ? "pairing.state.pausedIncoming" : "pairing.state.paused", "muted", "resume_incoming");
-  if (peer.opens === "paused_there") return line("paused_there", "pairing.state.pausedThere", "muted");
-  if (peer.opens === "confirming") return line("confirming", "pairing.state.confirming", "muted");
+  if (stop === "paused_there") return line("paused_there", "pairing.state.pausedThere", "muted");
+  if (stop === "confirming") return line("confirming", "pairing.state.confirming", "muted");
   if (!peer.connected) {
     const reason: MessageKey | null = peer.reason === "relay_monthly_limit" ? "pairing.reason.relayMonthlyLimit" : peer.reason === "relay_unreachable" ? "pairing.reason.relayUnreachable" : null;
     return line("not_connected", "pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);

@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { railDeviceIds } from "./devices";
 import { numberedPanes } from "./numbering";
-import { openedMachines, pairedMachines, peerState, type Peer } from "./pairing";
+import { grantStop, openedMachines, pairedMachines, peerState, type Peer } from "./pairing";
 import { machineName } from "./screenMachine";
 import type { Digit } from "./shortcuts";
 import type { Device, SnapshotRest } from "./snapshot";
@@ -90,14 +90,15 @@ export function screenState(peer: Peer): ScreenState {
     case "unpaired":
     case "removing":
       return "no_grant";
-    // What leaves this computer's screen as its connection is: a failed
-    // update, after which the connection goes on with the Hide there, and
-    // a direction only the other computer opens.
+    // What leaves this computer's screen to its own grant, then its
+    // connection: a failed update, after which the connection goes on with
+    // the Hide there, and a direction only the other computer opens, which
+    // the row names before a grant of this computer's that stops the screen.
     case "update_failed":
     case "paused_incoming":
     case "connected":
     case "not_connected":
-      return peer.connected ? "ready" : "not_connected";
+      return grantStop(peer) ?? (peer.connected ? "ready" : "not_connected");
     default:
       return state;
   }
