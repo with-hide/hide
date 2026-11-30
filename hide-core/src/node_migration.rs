@@ -1947,10 +1947,13 @@ fn convert_links(
 ///   renaming plan names (`device-ids.json`), which a resumed start still
 ///   needs; never removed. The rest are finished and age by their name's
 ///   time.
-/// - Full: a start's first look trims to the cap, and making a new folder
-///   first removes the oldest finished one to make room; a folder that
-///   cannot be removed is logged (`node_migration.backup_trim_failed`) and
-///   the start goes on. A plan that cannot be read keeps every folder.
+/// - Full: a start's first look removes the oldest finished folders until
+///   they fit beside the ones in use, this start's own counted before it is
+///   made; a folder that cannot be removed is logged
+///   (`node_migration.backup_trim_failed`) and the start goes on. A plan that
+///   cannot be read keeps every folder. A start that both converts and
+///   plans a renaming makes two folders, one past the cap until the next
+///   start's look.
 /// - Filled by `backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own`.
 const BACKUPS_KEPT: usize = 3;
 
@@ -1983,15 +1986,16 @@ impl Backup {
         let backup = Self {
             directory: root.join(started.to_string()),
         };
-        backup.trim(0);
+        backup.trim();
         backup
     }
 
-    /// Removes the oldest finished folders until `room` more fit under
-    /// [`BACKUPS_KEPT`]. A plan that cannot be read keeps every folder, since
-    /// its own may be among them; a folder that cannot be removed is
+    /// Removes the oldest finished folders until they fit under
+    /// [`BACKUPS_KEPT`] beside the ones in use, this start's counted whether
+    /// it made it yet or not. A plan that cannot be read keeps every folder,
+    /// since its own may be among them; a folder that cannot be removed is
     /// recorded and left.
-    fn trim(&self, room: usize) {
+    fn trim(&self) {
         let Some(root) = self.directory.parent() else {
             return;
         };
@@ -2005,19 +2009,20 @@ impl Backup {
             return;
         };
         let own = self.directory.file_name().and_then(|name| name.to_str());
-        let mut in_use = room;
+        let mut in_use = 1;
         let mut finished: Vec<(u128, PathBuf)> = Vec::new();
+        // Hide makes only folders here, each named with its time.
         for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
-            }
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
             let Some(at) = name.rsplit('-').next().and_then(|at| at.parse().ok()) else {
                 continue;
             };
-            if Some(name.as_str()) == own || plan.as_deref() == Some(name.as_str()) {
+            if Some(name.as_str()) == own {
+                continue;
+            }
+            if plan.as_deref() == Some(name.as_str()) {
                 in_use += 1;
             } else {
                 finished.push((at, entry.path()));
@@ -2053,9 +2058,6 @@ impl Backup {
         let destination = self.directory.join(kept_as);
         if destination.exists() {
             return Ok(());
-        }
-        if !self.directory.exists() {
-            self.trim(1);
         }
         hide_platform::fs::private::create_dir_all(&self.directory)
             .map_err(|error| format!("the backup folder could not be made: {error}"))?;
@@ -2871,14 +2873,15 @@ mod tests {
         )
         .unwrap();
 
-        // The first look leaves the cap's count, the plan's folder among them.
+        // The first look keeps room for this start's own folder beside the
+        // plan's, and the newest finished one.
         let backup = Backup::new(&legacy.state, false);
         assert_eq!(
             backup_folders(&legacy.state),
-            ["500", "device-ids-150", "device-ids-400", "kept-by-hand"]
+            ["500", "device-ids-150", "kept-by-hand"]
         );
 
-        // Making this start's folder makes room for it, oldest first.
+        // Making this start's folder fills the cap and removes nothing.
         backup
             .copy_with(CORE_STATE, |destination| {
                 std::fs::write(destination, b"{}").map_err(|error| error.to_string())
