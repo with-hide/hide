@@ -88,7 +88,7 @@ pub struct WorkLeft { pub background: u32, pub children: u32, pub subagents: u32
 pub(crate) struct AgentTurn { pub shown: AgentTurnSnapshot, pub projection: TurnProjection }
 ```
 
-Whose turn it is (the pane, the agent kind and the native session's value) is the key the module keeps a pane's turn under: a change of any part is a new turn, never this one's.
+Whose turn it is (the pane, the agent kind and the native session's value) is the key the module keeps a pane's turn under: a change of any part is a new turn, never this one's, except a session named where none was, which is this turn's own (a fresh Codex names its session only once its first turn is under way).
 The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`), and the phone's row the same turn beside its `working` value made from it; both are additive, so `PHONE_PROTOCOL` stays as it is and an older phone ignores them.
 A screen given a row with no turn, from a core that predates it, reads that row's own working value and time as before.
 

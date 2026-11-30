@@ -450,6 +450,14 @@ impl Who {
                 .map(|session| session.value.clone()),
         }
     }
+
+    /// Whether `next` is still this agent and session. A session named
+    /// where none was is this one's first: an agent such as Codex names its
+    /// session only once its first turn is under way, and that turn is the
+    /// one already kept.
+    fn goes_on_as(&self, next: &Self) -> bool {
+        self.agent == next.agent && (self.session.is_none() || self.session == next.session)
+    }
 }
 
 /// What is kept of a pane's turn between passes.
@@ -562,11 +570,16 @@ impl Turns {
             let pane = key(pane);
             let who = Who::of(agent);
             // Another agent or session in the pane is a pane seen anew.
-            if self.panes.get(&pane).is_some_and(|kept| kept.who != who) {
+            if self
+                .panes
+                .get(&pane)
+                .is_some_and(|kept| !kept.who.goes_on_as(&who))
+            {
                 self.panes.remove(&pane);
             }
-            if let Some(kept) = self.panes.get(&pane) {
+            if let Some(kept) = self.panes.get_mut(&pane) {
                 forget_end_read_before(agent, kept.began);
+                kept.who = Who::of(agent);
             }
             let mut turn = make(agent, Kept::Unseen);
             let mut first = false;
@@ -1346,6 +1359,42 @@ mod tests {
         );
         let cleared = payload_of("claude", "native-c", "working", 7, None);
         assert_eq!(laid(&mut again, cleared, 5_000), None);
+    }
+
+    /// Mission-115 stop-restore: a fresh Codex names its session only once
+    /// its first turn is under way. That turn is the one the pane began: it
+    /// keeps its start, and the words that began it are still owed back when
+    /// a stop ends it before Codex did anything.
+    #[test]
+    fn a_session_named_during_its_first_turn_keeps_that_turn_and_its_words() {
+        use hide_session::turns::TurnEnded::Unanswered;
+        let unnamed = |status: &str, seq: u64| {
+            let mut payload = payload_of("codex", "-", status, seq, None);
+            payload.agents[0].agent_session = None;
+            payload
+        };
+        let mut starts = Turns::default();
+        laid(&mut starts, unnamed("idle", 3), 1_000);
+        starts.typing(PANE, "이 폴더의 파일 목록을 보여 줘");
+        assert_eq!(laid(&mut starts, unnamed("working", 4), 2_000), Some(2_000));
+        let named = payload_of("codex", "native-n", "working", 5, None);
+        assert_eq!(laid(&mut starts, named, 2_400), Some(2_000));
+        starts.stopped(PANE);
+        let mut ended = payload_of("codex", "native-n", "idle", 6, None);
+        ended.agents[0].facts = Some(crate::request_view::RowFacts {
+            turn_ended: Some(Unanswered),
+            record_seq: Some(6),
+            ..Default::default()
+        });
+        assert_eq!(turn(&mut starts, ended, 2_600).ended, Some(TurnEnd::NeverRan));
+        assert_eq!(
+            starts.owed(),
+            [(PANE.to_owned(), "이 폴더의 파일 목록을 보여 줘".to_owned())]
+        );
+        // A session named after another one is still another session.
+        let cleared = payload_of("codex", "native-o", "working", 7, None);
+        assert_eq!(laid(&mut starts, cleared, 3_000), None);
+        assert!(starts.owed().is_empty());
     }
 
     #[test]
