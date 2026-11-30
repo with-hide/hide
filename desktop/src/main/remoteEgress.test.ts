@@ -7,9 +7,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { remoteDevicePartition, remoteFilePartition, remotePagePartition } from "./browserSync";
 import type { HostLog } from "./log";
-import { MAX_DEVICE_PARTITIONS, MAX_STORED, RemoteEgress, RemoteStorage, type Clearable } from "./remoteEgress";
+import { egressWords, MAX_DEVICE_PARTITIONS, MAX_STORED, RemoteEgress, RemoteStorage, type Clearable } from "./remoteEgress";
 
 vi.mock("electron", () => ({ session: {} }));
+
+// Older windows pass an unknown route cause to this unchanged fallback.
+it("keeps an existing sentence for a device cap unknown to an older window", () => {
+  expect(egressWords("browser_device_limit")).toBe("remoteNetUnavailable");
+});
 
 const KEY = "ab".repeat(32);
 const P1 = "11".repeat(16);
@@ -85,7 +90,7 @@ describe("a remote screen's device storage", () => {
     await subject.ensure("mini", KEY);
     for (let n = 1; n <= MAX_DEVICE_PARTITIONS; n++) expect(await subject.devicePartition("mini", KEY, `dev-${n}`, { port: 4333, secret: "device-secret" })).toBe(dev(n));
     busy = new Set(Array.from({ length: MAX_DEVICE_PARTITIONS }, (_, at) => dev(at + 1)));
-    expect(await subject.devicePartition("mini", KEY, "dev-9", { port: 4333, secret: "device-secret" })).toEqual({ refused: "browser_route_limit" });
+    expect(await subject.devicePartition("mini", KEY, "dev-9", { port: 4333, secret: "device-secret" })).toEqual({ refused: "browser_device_limit" });
     expect(log.event).toHaveBeenCalledWith("remote.device_storage_full", { device: "mini" });
     // dev-1 used again is the newest; dev-2 and dev-3 have no page now, and dev-2 is the oldest of them.
     expect(await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" })).toBe(dev(1));

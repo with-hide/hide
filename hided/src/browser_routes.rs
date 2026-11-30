@@ -54,7 +54,7 @@ const MAX_SCREEN_ROUTE_BUILDS: usize = 4;
 /// Distinct devices with live web displays, across desktop processes and
 /// screen seats. Displays of one device share its endpoint. Ended routes
 /// go before admission; with eight live devices only the ninth is refused
-/// `browser_route_limit`, never an existing display.
+/// `browser_device_limit`, never an existing display.
 const MAX_DEVICE_ENDPOINTS: usize = 8;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_REQUESTS: usize = 8;
@@ -258,21 +258,36 @@ impl RouteEntry {
     }
 }
 
-/// Only a device's proxy follows the display's mutable web URL. A file or
-/// a numeric loopback forward retains its exact address boundary.
+/// A route belongs to a display/load, not its mutable address. Device
+/// proxies retain web authority, file routes retain their checkout, and a
+/// reverse-Core forward keeps its fixed destination through public-site
+/// visits and Back, as it did before device proxying.
 fn same_source(held: &BrowserRouteSource, current: &BrowserRouteSource, web_proxy: bool) -> bool {
-    held == current
-        || (web_proxy
-            && held.device_id == current.device_id
-            && held.checkout_path == current.checkout_path
-            && held.load == current.load
-            && current
-                .url
-                .split('#')
-                .next()
-                .unwrap_or(&current.url)
-                .parse::<Uri>()
-                .is_ok_and(|uri| matches!(uri.scheme_str(), Some("http" | "https"))))
+    if held.device_id != current.device_id
+        || held.checkout_path != current.checkout_path
+        || held.load != current.load
+    {
+        return false;
+    }
+    if web_proxy {
+        return current
+            .url
+            .split('#')
+            .next()
+            .unwrap_or(&current.url)
+            .parse::<Uri>()
+            .is_ok_and(|uri| {
+                matches!(uri.scheme_str(), Some("http" | "https")) && uri.host().is_some()
+            });
+    }
+    if hide_platform::path::is_file_url(&held.url) {
+        return hide_platform::path::from_file_url(&current.url)
+            .and_then(|(path, _)| {
+                hide_platform::path::wire_relative(&held.checkout_path, &path).ok()
+            })
+            .is_some_and(|relative| !relative.is_root());
+    }
+    true
 }
 
 impl Route {
@@ -442,7 +457,8 @@ impl BrowserRoutes {
         self.prune_finished().await;
         let mut routes = self.routes.lock().await;
         if let Some(entry) = routes.get_mut(&key)
-            && same_source(entry.source(), &source, entry.web_proxy())
+            && (entry.source() == &source
+                || (entry.web_proxy() && same_source(entry.source(), &source, true)))
             && entry.live()
         {
             match entry {
@@ -695,7 +711,7 @@ impl BrowserRoutes {
                 .map(|entry| &entry.source().device_id)
                 .collect();
             if devices.len() >= MAX_DEVICE_ENDPOINTS {
-                return Err("browser_route_limit");
+                return Err("browser_device_limit");
             }
             let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
                 .await
@@ -779,9 +795,8 @@ impl BrowserRoutes {
         None
     }
 
-    /// A web display owns its route throughout same-load HTTP(S)
-    /// navigation. Its URL is mutable state, not its identity. File routes
-    /// retain their exact source boundary.
+    /// The one lifetime boundary for collection and device authentication;
+    /// resolving a non-proxy address still requires an exact source match.
     async fn current(
         &self,
         key: &Key,
@@ -1224,7 +1239,7 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
             .source(&key.device, &key.checkout, &key.view, source.load)
             .ok()
             .flatten()
-            .is_none()
+            .is_none_or(|current| !same_source(&source, &current, false))
         {
             return Err("view_unavailable");
         }
@@ -1628,7 +1643,7 @@ mod tests {
             .await
             .unwrap();
         let serving = tokio::spawn(async move {
-            for _ in 0..6 {
+            for _ in 0..12 {
                 let (mut socket, _) = server.accept().await.unwrap();
                 let mut head = [0; 4096];
                 assert!(socket.read(&mut head).await.unwrap() > 0);
@@ -1665,9 +1680,12 @@ mod tests {
                     .unwrap()
             };
             for moved in [
+                "http://localhost:3000/app#fragment",
                 "http://device.local/redirect",
                 "https://other.example/link",
-                "http://device.local/history",
+                "http://192.168.1.9/query?v=2",
+                "https://other.example/history",
+                "http://localhost:3000/app#back",
             ] {
                 pages.displays.lock().unwrap().get_mut("d1").unwrap().url = moved.into();
                 routes
@@ -1953,7 +1971,7 @@ mod tests {
                 first = Some(resolved.proxy_port);
             }
         }
-        assert_eq!(ask(8).await.err(), Some("browser_route_limit"));
+        assert_eq!(ask(8).await.err(), Some("browser_device_limit"));
         assert_eq!(ask(0).await.unwrap().proxy_port, first.unwrap());
         pages.displays.lock().unwrap().remove("d1");
         assert!(
@@ -2166,6 +2184,8 @@ mod tests {
     /// other display is `others`' by its id. Device `device-c`'s files are
     /// read the same way, standing in for its node link.
     struct OneDisplay {
+        core: Option<Arc<Mux>>,
+        observed: watch::Sender<u64>,
         source: std::sync::Mutex<Option<BrowserRouteSource>>,
         others: std::sync::Mutex<HashMap<String, BrowserRouteSource>>,
     }
@@ -2189,10 +2209,14 @@ mod tests {
                 .get(view)
                 .cloned()
                 .or_else(|| self.source.lock().unwrap().clone());
+            self.observed.send_modify(|count| *count += 1);
             Ok(source.filter(|source| source.load == load))
         }
 
         fn way(&self, device: &str) -> Result<Way, &'static str> {
+            if let Some(core) = &self.core {
+                return Ok(Way::Core(core.clone()));
+            }
             if device == "host" || device == "device-c" {
                 Ok(Way::Own(Arc::new(hide_node::Local::of_process())))
             } else {
@@ -2238,6 +2262,8 @@ mod tests {
         open: &[u64],
     ) -> (Arc<BrowserRoutes>, Arc<OneDisplay>, Arc<Views>) {
         let pages = Arc::new(OneDisplay {
+            core: None,
+            observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(source)),
             others: std::sync::Mutex::default(),
         });
@@ -2290,6 +2316,239 @@ mod tests {
         let path = url.split_once("://").unwrap().1;
         let secret = path.split('/').nth(1).unwrap();
         format!("/{secret}/")
+    }
+
+    // The core reports the page's current address without replacing its
+    // load. The collector must keep the page's existing endpoint, including
+    // when the report of a move arrives after the file request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_file_route_survives_its_pages_same_load_moves() {
+        for (device, in_screen) in [("host", true), ("device-c", false), ("device-c", true)] {
+            let place = tempfile::tempdir().unwrap();
+            std::fs::write(
+                place.path().join("a.html"),
+                "<link rel='stylesheet' href='style.css'>",
+            )
+            .unwrap();
+            std::fs::write(place.path().join("style.css"), "body {}").unwrap();
+            std::fs::write(place.path().join("sibling.html"), "sibling").unwrap();
+            let root = hide_platform::path::to_wire_lossy(place.path());
+            let page = hide_platform::path::to_file_url(&format!("{root}/a.html"), "");
+            let (routes, pages, _views) = registry(display(device, &root, &page, 3), &[1]);
+            let pid = std::process::id() as i32;
+            let resolved = if in_screen {
+                routes
+                    .resolve_for_screen(device.into(), root.clone(), "d1".into(), 3, screen(1, 1))
+                    .await
+                    .unwrap()
+                    .0
+            } else {
+                routes
+                    .resolve(device.into(), root.clone(), "d1".into(), 3, pid)
+                    .await
+                    .unwrap()
+            };
+            let at = prefix(&resolved.url);
+            assert_eq!(fetch(&resolved.url, &format!("{at}a.html")).await.0, 200);
+            // A sibling's address may be reported by history, but declaring
+            // it as the current URL grants no additional file read.
+            for target in [
+                format!("{page}#section"),
+                format!("{page}?v=2"),
+                hide_platform::path::to_file_url(&format!("{root}/sibling.html"), "#next"),
+            ] {
+                // Request before core report: retained source still works.
+                assert_eq!(fetch(&resolved.url, &format!("{at}style.css")).await.0, 200);
+                pages.source.lock().unwrap().as_mut().unwrap().url = target;
+                routes.prune_finished().await;
+                assert_eq!(fetch(&resolved.url, &format!("{at}a.html")).await.0, 200);
+                assert_eq!(fetch(&resolved.url, &format!("{at}style.css")).await.0, 200);
+                assert_eq!(
+                    fetch(&resolved.url, &format!("{at}sibling.html")).await.0,
+                    403
+                );
+            }
+            // Observe two real collector ticks, not a fixed sleep. No file
+            // request or route resolution contributes to this observation.
+            let mut seen = pages.observed.subscribe();
+            let baseline = *seen.borrow();
+            let end = crate::ending::Ending::new();
+            let reaper = routes.spawn_reaper(Arc::new(AtomicUsize::new(1)), end.clone());
+            let _abort = crate::owned_task::AbortOnDrop(reaper.abort_handle());
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                seen.wait_for(|count| *count >= baseline + 2),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(fetch(&resolved.url, &format!("{at}style.css")).await.0, 200);
+            // A kind change is refused immediately, before collection.
+            pages.source.lock().unwrap().as_mut().unwrap().url = "https://example.test/".into();
+            assert_eq!(fetch(&resolved.url, &format!("{at}a.html")).await.0, 410);
+            routes.prune_finished().await;
+            end.end();
+            reaper.await.unwrap();
+            let address = resolved
+                .url
+                .strip_prefix("http://")
+                .unwrap()
+                .split('/')
+                .next()
+                .unwrap();
+            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_core_route_survives_its_pages_same_load_moves_and_back() {
+        use hide_platform::ipc::LocalStream;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (node_end, core_end) = LocalStream::pair().unwrap();
+        let (_served, _core_link) = hide_peer::mux::serve(core_end).unwrap();
+        let (mux, _node_link) = Mux::start(node_end, Vec::new()).unwrap();
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let original = format!("{address}/page");
+        let pages = Arc::new(OneDisplay {
+            core: Some(Arc::new(mux)),
+            observed: watch::channel(0).0,
+            source: std::sync::Mutex::new(Some(display("core", "/repo", &original, 1))),
+            others: std::sync::Mutex::default(),
+        });
+        let routes = BrowserRoutes::new(pages.clone(), None);
+        let pid = std::process::id() as i32;
+        let resolved = routes
+            .resolve("core".into(), "/repo".into(), "d1".into(), 1, pid)
+            .await
+            .unwrap();
+        let serving = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut head = [0; 4096];
+                assert!(socket.read(&mut head).await.unwrap() > 0);
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nCORE",
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        let _server_abort = crate::owned_task::AbortOnDrop(serving.abort_handle());
+        for moved in [
+            format!("{original}#fragment"),
+            format!("{address}/sibling?q=1"),
+            "https://public.example/away".into(),
+            original.clone(),
+        ] {
+            pages.source.lock().unwrap().as_mut().unwrap().url = moved;
+            routes.prune_finished().await;
+            assert_eq!(fetch(&resolved.url, "/page").await.1, b"CORE");
+        }
+        // Collection while the public page is current must not retire the
+        // fixed forward that browser history will return to.
+        pages.source.lock().unwrap().as_mut().unwrap().url = "https://public.example/away".into();
+        let mut seen = pages.observed.subscribe();
+        let baseline = *seen.borrow();
+        let end = crate::ending::Ending::new();
+        let reaper = routes.spawn_reaper(Arc::new(AtomicUsize::new(1)), end.clone());
+        let _abort = crate::owned_task::AbortOnDrop(reaper.abort_handle());
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            seen.wait_for(|count| *count >= baseline + 2),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(fetch(&resolved.url, "/page").await.1, b"CORE");
+        pages.source.lock().unwrap().as_mut().unwrap().url = original;
+        assert_eq!(fetch(&resolved.url, "/page").await.1, b"CORE");
+        // A new load ends the retained endpoint; public-away and Back did not.
+        pages.source.lock().unwrap().as_mut().unwrap().load = 2;
+        routes.prune_finished().await;
+        end.end();
+        reaper.await.unwrap();
+        let address = resolved
+            .url
+            .strip_prefix("http://")
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap();
+        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    }
+
+    #[test]
+    fn route_lifetimes_follow_their_owner_and_address_boundary() {
+        for (root, file, sibling, outside) in [
+            (
+                "/repo",
+                "file:///repo/a.html",
+                "file:///repo/sub/b.html?q=1#next",
+                "file:///other/a.html",
+            ),
+            (
+                "C:/repo",
+                "file:///C:/repo/a.html",
+                "file:///C:/repo/b.html?q=1#next",
+                "file:///D:/repo/a.html",
+            ),
+            (
+                "//server/share/repo",
+                "file:////server/share/repo/a.html",
+                "file:////server/share/repo/b.html#next",
+                "file:////server/other/a.html",
+            ),
+        ] {
+            let held = display("device", root, file, 1);
+            for target in [file.to_owned(), format!("{file}#fragment"), sibling.into()] {
+                assert!(
+                    same_source(&held, &display("device", root, &target, 1), false),
+                    "{target}"
+                );
+            }
+            for target in [
+                outside,
+                "https://public.example/",
+                "file:///repo/%2e%2e/secret",
+            ] {
+                assert!(
+                    !same_source(&held, &display("device", root, target, 1), false),
+                    "{target}"
+                );
+            }
+            for changed in [
+                display("other", root, file, 1),
+                display("device", "/other", file, 1),
+                display("device", root, file, 2),
+            ] {
+                assert!(!same_source(&held, &changed, false));
+            }
+        }
+        let held = display("device", "/repo", "http://localhost:3000/a", 1);
+        for target in [
+            "http://localhost:3000/a#fragment",
+            "http://192.168.1.2/path",
+            "https://public.example/",
+            "http://localhost:3000/a",
+        ] {
+            assert!(same_source(
+                &held,
+                &display("device", "/repo", target, 1),
+                true
+            ));
+            assert!(same_source(
+                &held,
+                &display("device", "/repo", target, 1),
+                false
+            ));
+        }
+        assert!(!same_source(
+            &held,
+            &display("device", "/repo", "file:///repo/a.html", 1),
+            true
+        ));
     }
 
     // docs/BROWSER_DISPLAYS.md, Its checkout files: a file page of this
@@ -2659,6 +2918,8 @@ mod tests {
         std::fs::write(place.path().join("a.html"), "a").unwrap();
         let page = hide_platform::path::to_file_url(&format!("{root}/a.html"), "");
         let pages = Arc::new(OneDisplay {
+            core: None,
+            observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(display("host", &root, &page, 1))),
             others: std::sync::Mutex::default(),
         });

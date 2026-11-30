@@ -2434,6 +2434,8 @@ function routeWords(reason: string): string {
     case "remote_update_there":
       return "native.browser.remoteUpdateThere";
     case "browser_route_limit":
+      return "native.browser.remotePageLimit";
+    case "browser_device_limit":
       return "native.browser.devicePageLimit";
     case "host_unavailable":
       return "coreError.deviceNotConnected";

@@ -628,6 +628,9 @@ where
         Err("remote_update_here") => refusal(StatusCode::CONFLICT, "remote_update_here"),
         Err("view_unavailable") => refusal(StatusCode::GONE, "view_unavailable"),
         Err("browser_route_limit") => refusal(StatusCode::TOO_MANY_REQUESTS, "browser_route_limit"),
+        Err("browser_device_limit") => {
+            refusal(StatusCode::TOO_MANY_REQUESTS, "browser_device_limit")
+        }
         // Every guest's builds are under way: a passing state, not a full view.
         Err("browser_route_build_limit") => refusal(StatusCode::SERVICE_UNAVAILABLE, "route_busy"),
         Err("core_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"),
@@ -1366,6 +1369,11 @@ mod tests {
                 "browser_route_limit",
                 StatusCode::TOO_MANY_REQUESTS,
                 "browser_route_limit",
+            ),
+            (
+                "browser_device_limit",
+                StatusCode::TOO_MANY_REQUESTS,
+                "browser_device_limit",
             ),
             (
                 "browser_route_build_limit",

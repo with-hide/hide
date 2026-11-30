@@ -32,7 +32,8 @@ Closing a screen (trimmed past three, another key, every screen closed) closes i
 
 No page of a screen loads off screen, enters CDP, or reads an outside file.
 A slot that got no page (its proxy, its storage or the bound) has a Reload that applies the screen's last sync again, and Reload on a routed page, in either window, asks the owning core again for the display's current address.
-The core's `host_unavailable` uses the existing device-not-connected failure; `browser_route_limit` asks the operator to close another device's page, in the same existing failure row in both windows.
+The core's `host_unavailable` uses the existing device-not-connected failure; `browser_device_limit` asks the operator to close another device's page, in the same existing failure row in both windows; the separate route-count `browser_route_limit` keeps the screen-page-limit words.
+An older window that does not recognize the device-limit cause uses its existing `remoteNetUnavailable` sentence rather than an empty failure.
 A screen can select another device or project and close its core-owned display, which also releases that display's route in the host window.
 
 **Where a page loads from.**
@@ -74,7 +75,7 @@ A listener never chooses its host endpoint from page bytes.
 The current display, seat and device link own the forward; Reload asks for a fresh route after the tile or link ends.
 When the last live page of a device closes, the desktop releases its device listener; the in-memory sign-ins remain for a later page until the pair or app ends.
 
-A pair keeps at most eight devices' sessions (`MAX_DEVICE_PARTITIONS`): a ninth clears and drops the oldest one no page uses, and with all eight in use it is refused `browser_route_limit` with the existing page failure.
+A pair keeps at most eight devices' sessions (`MAX_DEVICE_PARTITIONS`): a ninth clears and drops the oldest one no page uses, and with all eight in use it is refused `browser_device_limit` with the existing page failure.
 Every device session is cleared and dropped with the pair and disappears with the app.
 The guest daemon separately admits eight live device listeners and eight screen listeners, so a device page cannot take another screen's place.
 Ended owners are pruned before either cap is judged; a ninth live listener in its group is `net_limit`.

@@ -83,7 +83,7 @@ type Pair = {
  * The devices of one pair whose pages keep storage at once: a device's
  * web pages each keep one in-memory session (`remoteDevicePartition`).
  * Past it the oldest one no page uses is cleared and dropped; with all of
- * them in use, a page of another device is refused `browser_route_limit`.
+ * them in use, a page of another device is refused `browser_device_limit`.
  */
 export const MAX_DEVICE_PARTITIONS = 8;
 
@@ -159,7 +159,7 @@ export class RemoteEgress {
    * The partition the web pages of `page`, one of the pair's machine's
    * devices, load in (`remoteDevicePartition`), its proxy set before it is
    * answered: the device-bound listener the core answered. Refused
-   * `not_connected` before the pair is ready, and `browser_route_limit`
+   * `not_connected` before the pair is ready, and `browser_device_limit`
    * when `MAX_DEVICE_PARTITIONS` devices' pages are open; at the cap
    * otherwise the oldest one no page uses is cleared and dropped first.
    */
@@ -178,7 +178,7 @@ export class RemoteEgress {
       const idle = [...pair.devices].find(([, used]) => !this.deps.inUse?.(used.partition));
       if (!idle) {
         this.deps.log.event("remote.device_storage_full", { device });
-        return { refused: "browser_route_limit" };
+        return { refused: "browser_device_limit" };
       }
       pair.devices.delete(idle[0]);
       void this.drop(idle[1].partition);

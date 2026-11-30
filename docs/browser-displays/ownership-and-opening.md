@@ -38,12 +38,12 @@ The desktop consumes the route answer, sets its session proxy before loading, an
 An old node is refused by the node protocol handshake and uses the existing device update flow; a paired screen of an older host uses the existing page failure asking to update Hide on that computer.
 
 The registry shares one authenticated endpoint among a device's live web displays, at most eight distinct devices per daemon.
-Before refusing a ninth with `browser_route_limit`, it removes ended displays and owners; it never evicts a live page.
+Before refusing a ninth with `browser_device_limit`, it removes ended displays and owners; it never evicts a live page.
 An endpoint has no life without its displays and link, and each connection checks the credential's current owner and device again.
 The existing `Places` and `pipe` policy counts 16 tunnels per route owner, shared across that owner's devices: the quietest tunnel idle for a minute gives its place first, otherwise up to 64 requests wait at most 30 seconds and receive `503 busy` when no place frees.
 A different window process or guest seat has its own places; a closed tunnel frees its place immediately.
 A same-load web navigation retains the route, while a new load or a move to a file or blank page ends it.
-The existing reverse-core numeric loopback route remains separate: a node's window can reach its remote core's loopback but gains no new reach into the core's LAN.
+The existing reverse-core numeric loopback route remains separate: a node's window can reach its remote core's loopback but gains no new reach into the core's LAN; its fixed endpoint survives a same-load public-site visit and Back and ends with its display, load, owner or link.
 
 ## Opening a page
 

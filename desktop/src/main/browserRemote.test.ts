@@ -725,7 +725,9 @@ describe("a remote screen's file pages", () => {
 
   it.each([
     ["host_unavailable", "coreError.deviceNotConnected"],
-    ["browser_route_limit", "native.browser.devicePageLimit"],
+    ["browser_route_limit", "native.browser.remotePageLimit"],
+    ["browser_device_limit", "native.browser.devicePageLimit"],
+    ["a_future_route_cause", "native.browser.remoteNetUnavailable"],
   ] as const)("shows the core's %s cause in the screen's existing failure row", async (cause, words) => {
     const { sync, display, route, events, settle } = screen();
     route.mockResolvedValueOnce({ refused: cause });
@@ -878,7 +880,7 @@ describe("a remote screen's device pages", () => {
     }
     const { sync, display, views, route, remote, events, settle } = screen();
     route.mockImplementation(routed());
-    vi.mocked(remote.devicePartition).mockResolvedValueOnce({ refused: "browser_route_limit" });
+    vi.mocked(remote.devicePartition).mockResolvedValueOnce({ refused: "browser_device_limit" });
     sync([display("d1", true, RECT, PAGE)]);
     await settle();
     expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);

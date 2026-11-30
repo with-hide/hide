@@ -144,7 +144,9 @@ describe("native browser load stages", () => {
 
   it.each([
     ["host_unavailable", "coreError.deviceNotConnected"],
-    ["browser_route_limit", "native.browser.devicePageLimit"],
+    ["browser_route_limit", "native.browser.remotePageLimit"],
+    ["browser_device_limit", "native.browser.devicePageLimit"],
+    ["a_future_route_cause", "native.browser.remoteNetUnavailable"],
   ] as const)("shows the core's %s cause in this window's existing failure row", async (cause, words) => {
     const { page, routes } = stages();
     const shown = page("local\u0000/checkout");

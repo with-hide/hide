@@ -1,6 +1,6 @@
 # Browser display verification
 
-- Code: `desktop/e2e/browser.spec.ts`, `desktop/e2e/device-lan.spec.ts`, `desktop/e2e/remote-browser-agent.spec.ts`, `desktop/src/main/browser.test.ts`, `desktop/src/main/browserSync.test.ts`, `desktop/src/main/browserCdp.test.ts`, `web/src/browserViews.test.ts`
+- Code: `hided/src/browser_routes.rs`, `hided/src/remote_screen.rs`, `desktop/e2e/browser.spec.ts`, `desktop/e2e/device-lan.spec.ts`, `desktop/e2e/remote-browser-agent.spec.ts`, `desktop/src/main/browser.test.ts`, `desktop/src/main/browserSync.test.ts`, `desktop/src/main/browserCdp.test.ts`, `web/src/browserViews.test.ts`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## Verification
@@ -11,6 +11,9 @@ pnpm --dir web test
 pnpm --dir desktop test
 pnpm --dir desktop e2e
 ```
+
+`browser_routes` tests retain real File and reverse-Core listeners across same-load address moves, pruning and observed reaper ticks, including a Core public-site visit followed by Back, and close them on their next load or lost authority.
+The existing route-cap and device-cap tests distinguish what must be closed; the screen response and desktop failure tests preserve each cause and the older window's unknown-cause sentence.
 
 `desktop/e2e/browser.spec.ts` drives a desktop app it launched itself against a private hided and an isolated engine, never the operator's.
 It opens a page with `hide browser open`, checks the native view sits on its slot, posts a sign-in popup's result back to its opener, holds a hostile popup's window features to a framed, closable window on the work area, caps popups and closes them with their page, asks before a navigation, a redirect and a frame hand a link to another app (with macOS's app lookup, sheet and opener stood in for), opens it only on Open and asks nothing more after a Cancel until the page navigates, opens a shift-clicked link as a display beside its page, which stays in view, refuses a popup and an app link from a hidden page, zooms a focused page with the text-size commands and ⌘+ without moving any text size, pinches a page before and after it moves to another renderer, types Hangul into the page, splits and resizes without a reload, freezes the pages under the palette, the Recent Panels list and a divider drag, hides a page with the palette's first frames while the host's capture is held back and turns its still to what the page shows now, hides a page when the lane switches to Sessions and puts it back on its slot when Files shows again, opens a page tab's wrapped hint beside the tab rather than over the page, navigates and goes back, shows a failed load, opens an HTML file from the Explorer, refuses a file outside the checkout, ends a closed page's renderer, restores the page after a relaunch, and shows the notice in a plain browser tab.

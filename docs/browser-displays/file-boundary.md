@@ -53,7 +53,8 @@ The core confirms that the current View belongs to the connected device and chec
 The channel pins the checkout root, refuses traversal and links outside that root, and caps each response at 16 MiB.
 The route serves the opened HTML plus at most 128 declared relative stylesheets, images, scripts, and CSS image or font URLs.
 It refuses undeclared checkout files, including same-directory secrets, and sends a restrictive content security policy that prevents a remote HTML preview from contacting another origin.
-The native page receives a random loopback route for its own View and load stamp; the route URL does not replace the remote address stored in the core or shown in the toolbar.
+The native page receives a random loopback route for its own View and load stamp; it stays live through same-load fragment, query and sibling-path moves within its checkout, without granting undeclared files or requiring the core's address report to arrive before a request.
+The route URL does not replace the remote address stored in the core or shown in the toolbar.
 A connected device's web pages use its node proxy, including loopback, LAN and local names, as [A device's network](ownership-and-opening.md#a-devices-network) describes.
 Their source addresses remain in the Browser toolbar and session, so HTTPS checks the original host and WebSocket requests need no loopback rewrite.
 The file route above remains separate and never gains that web reach.
