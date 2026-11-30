@@ -3199,7 +3199,7 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The node link of the device a spawn names with `--machine`, with the
+    /// The node link of the device a spawn names with `--device`, with the
     /// engine that starts the agent there (its definitions say what the
     /// agent's program is called on that machine), or why it cannot take the
     /// spawn: a refusal code the caller can branch on, with the ids it could

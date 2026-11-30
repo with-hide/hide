@@ -882,6 +882,6 @@ fn note_body(recipient: &str, kind: &str, letter: &str, reason: &str) -> String 
         _ => "that machine refused it",
     };
     format!(
-        "Your {kind} letter {letter} to {recipient} was not delivered: {why} ({reason}). It ended and will not be sent again.\nRead that machine's agents with `hide agent list --machine <device>`, then send again under a new --intent if it still matters."
+        "Your {kind} letter {letter} to {recipient} was not delivered: {why} ({reason}). It ended and will not be sent again.\nRead that machine's agents with `hide agent list --device <device>`, then send again under a new --intent if it still matters."
     )
 }

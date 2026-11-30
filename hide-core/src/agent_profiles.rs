@@ -61,7 +61,7 @@ pub fn next_action(code: &str) -> &'static str {
         UNREAD | UNANSWERED => "Check that the machine is connected, then retry",
         BUSY => "Run the same command again in a moment",
         "machine_unknown" | "machine_unavailable" => {
-            "Name a connected device with --machine (hide device list shows them)"
+            "Name a connected device with --device (hide device list shows them)"
         }
         _ => "Retry; the reason is in Hide's diagnostic log",
     }
@@ -74,7 +74,7 @@ const TEXT_LIMIT: usize = 33 * 1024;
 const ENV_LIMIT: usize = 64;
 
 /// `hide agent profile …` (D-33): the profile named by its agent and name
-/// on the caller's machine, or on `--machine`.
+/// on the caller's machine, or on `--device`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProfileCommand {

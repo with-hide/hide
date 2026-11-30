@@ -51,10 +51,7 @@ pub fn run(env: &Env, options: &Options) -> Result<(), String> {
         crate::workspace_cli::request_ps(&mut credential, options.all)
     })();
     let refusal = |code: String, message: &str| {
-        println!(
-            "{}",
-            json!({"ok":false,"error":{"code":code,"message":message}})
-        );
+        crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message}}));
         Err(code)
     };
     let value = match answer {
@@ -83,7 +80,7 @@ pub fn run(env: &Env, options: &Options) -> Result<(), String> {
         Err(code) => return refusal(code.to_owned(), UNREADABLE),
     };
     if options.json {
-        println!("{}", json!({"ok":true,"value":value}));
+        crate::cli_answer::print(&json!({"ok":true,"value":value}));
     } else {
         match read(&value) {
             Ok(answer) => print!("{}", draw(&answer)),

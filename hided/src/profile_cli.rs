@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::env::Env;
 
-pub const USAGE: &str = "hide agent profile list [--kind <kind>] [--machine <device id>]\nhide agent profile add <kind> <name> [--account <folder|name>] [--program <program>] [--env KEY=VALUE]... [--default] [--machine <device id>]\nhide agent profile edit <kind> <name> [--rename <name>] [--program <program> | --no-program] [--env KEY=VALUE]... [--unset-env KEY]... [--machine <device id>]\nhide agent profile default <kind> <name> [--machine <device id>]\nhide agent profile remove <kind> <name> [--machine <device id>]\nhide agent profile reinstall <kind> <name> [--machine <device id>]";
+pub const USAGE: &str = "hide agent profile list [--kind <kind>] [--device <device id>]\nhide agent profile add <kind> <name> [--account <folder|name>] [--program <program>] [--env KEY=VALUE]... [--default] [--device <device id>]\nhide agent profile edit <kind> <name> [--rename <name>] [--program <program> | --no-program] [--env KEY=VALUE]... [--unset-env KEY]... [--device <device id>]\nhide agent profile default <kind> <name> [--device <device id>]\nhide agent profile remove <kind> <name> [--device <device id>]\nhide agent profile reinstall <kind> <name> [--device <device id>]";
 
 /// The command `args` (the words after `hide agent profile`) name. The
 /// contract has already admitted their shape (`cli_contract::admit`).
@@ -34,7 +34,7 @@ pub fn parse(args: &[String]) -> Result<ProfileCommand, String> {
             "--no-program" => no_program = true,
             "--env" => env.push(value()?),
             "--unset-env" => unset_env.push(value()?),
-            flag @ ("--kind" | "--machine" | "--account" | "--program" | "--rename") => {
+            flag @ ("--kind" | "--device" | "--account" | "--program" | "--rename") => {
                 let taken = value()?;
                 if one.insert(flag, taken).is_some() {
                     return Err(format!("{flag} is given twice"));
@@ -47,7 +47,7 @@ pub fn parse(args: &[String]) -> Result<ProfileCommand, String> {
     if no_program && one.contains_key("--program") {
         return Err("--program and --no-program cannot be given together".to_owned());
     }
-    let machine = one.remove("--machine");
+    let machine = one.remove("--device");
     let command = match (verb, words.as_slice()) {
         ("list", []) => ProfileCommand::List {
             machine,
@@ -105,7 +105,7 @@ pub fn run(env: &Env, command: ProfileCommand) -> Result<(), String> {
     })();
     match answer {
         Ok(answer) if answer["ok"] == true => {
-            println!("{}", json!({"ok":true,"value":answer["result"]}));
+            crate::cli_answer::print(&json!({"ok":true,"value":answer["result"]}));
             Ok(())
         }
         Ok(answer) => {
@@ -114,10 +114,7 @@ pub fn run(env: &Env, command: ProfileCommand) -> Result<(), String> {
                 .unwrap_or(hide_core::agent_profiles::UNANSWERED)
                 .to_owned();
             let message = answer["next_action"].as_str().unwrap_or(&code);
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message}}));
             Err(code)
         }
         Err(code) => {
@@ -126,10 +123,7 @@ pub fn run(env: &Env, command: ProfileCommand) -> Result<(), String> {
             } else {
                 crate::cli::request_next_action(&code)
             };
-            println!(
-                "{}",
-                json!({"ok":false,"error":{"code":code,"message":message}})
-            );
+            crate::cli_answer::print(&json!({"ok":false,"error":{"code":code,"message":message}}));
             Err(code)
         }
     }
@@ -191,7 +185,7 @@ mod tests {
             })
         );
         assert_eq!(
-            parsed(&["list", "--kind", "omp", "--machine", "mini"]),
+            parsed(&["list", "--kind", "omp", "--device", "mini"]),
             Ok(ProfileCommand::List {
                 machine: Some("mini".into()),
                 kind: Some("omp".into()),

@@ -20,6 +20,7 @@ pub mod browser_routes;
 pub mod build_id;
 pub mod build_order;
 pub mod cli;
+pub mod cli_answer;
 pub mod cli_contract;
 pub mod core;
 pub mod core_install;

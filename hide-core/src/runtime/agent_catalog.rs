@@ -1,4 +1,4 @@
-//! `hide agent catalog [--machine <device>]` (PRD software-factory-conductor
+//! `hide agent catalog [--device <device>]` (PRD software-factory-conductor
 //! D-35, B10): the agents a machine has, the models each offers and the
 //! efforts each takes, for any agent that chooses who to start. It reads
 //! what the core already holds, the machine's install kit report and Hide

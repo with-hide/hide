@@ -268,7 +268,7 @@ fn bootstrap_tool(state_dir: &Path, key: String) -> Result<PathBuf, String> {
     read_bootstrap_answer(&mut stream, None)
 }
 
-/// `hide access request|status|leave`: one ask on the bootstrap socket of the
+/// `hide bot request|status|leave`: one ask on the bootstrap socket of the
 /// daemon in `state_dir`, answered with the core's `access` value, or a
 /// refusal's code and the daemon's next action when it gave one.
 pub fn access_bootstrap(
@@ -1073,7 +1073,7 @@ fn request_with_token(
     })
 }
 
-/// `hide access list`: read by a connected tool from what the core holds.
+/// `hide bot list`: read by a connected tool from what the core holds.
 pub fn request_access_list(credential: &mut Credential) -> Result<Value, String> {
     credential.run(|path, after| {
         let reference = read_reference(path)?;

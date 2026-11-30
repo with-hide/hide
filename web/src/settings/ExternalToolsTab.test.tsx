@@ -203,7 +203,7 @@ it("makes a bot from its name and mode and shows the sentence for its AI, which 
   expect(dialog()).toBeNull();
   const sentence = () => document.querySelector("[data-access-sentence-text]")?.textContent ?? null;
   expect(sentence()).toContain("Hide의 hermes 봇으로 일해 주세요.");
-  expect(sentence()).toContain("`hide access join K7Q4-MZ2P-X3RD` 명령을 실행하고");
+  expect(sentence()).toContain("`hide bot join K7Q4-MZ2P-X3RD` 명령을 실행하고");
   // The answer came before the snapshot listing the bot: the sentence stays, and goes once the bot stops waiting.
   await act(async () => useShellStore.setState({ access: section({ invites: [{ id: "inv-1", name: "hermes", mode: { kind: "all" }, created_ms: NOW, expires_ms: MADE.expires_ms }] }) }));
   expect(sentence()).not.toBeNull();
