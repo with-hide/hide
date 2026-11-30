@@ -87,6 +87,8 @@ pub(crate) fn plugin_state(home: &Path) -> BTreeMap<String, PaneRecord> {
             let owner = pane
                 .session_owner
                 .filter(|owner| !owner.trim().is_empty())?;
+            // A saved shape carried over, not a live turn's end, which
+            // `context_label::JudgedWork::stopped_end` settles.
             let question = pane.semantic_attention.as_deref() == Some("question")
                 && !pane.expected_reply.trim().is_empty();
             Some((

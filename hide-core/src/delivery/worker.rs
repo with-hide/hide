@@ -2465,6 +2465,156 @@ mod tests {
         }
     }
 
+    /// docs/delivery.md, Watch activity and completion, and
+    /// docs/status-model/questions.md: a child that asks its parent in prose,
+    /// with no question tool, is read only by Hide AI. When Hide AI judges
+    /// the turn a question and lists a new ask quoted from the answer but
+    /// leaves the line empty, the parent is told once, one tick after the
+    /// stop. Every other stop is told once as quiet after the full window and
+    /// never as a question: a closing courtesy line Hide AI judged a question
+    /// with no ask and no line, a turn whose judgment failed (its end none,
+    /// never done: Hide AI's answer refused), and a turn Hide AI judged done
+    /// although it listed a new ask for the parent. The same for a pane of
+    /// this machine and of a connected device.
+    #[test]
+    fn a_childs_written_question_reaches_its_parent_once_with_an_empty_line_and_a_courtesy_line_does_not()
+     {
+        use crate::labels::analysis::LabelEnd;
+        const ASKED: &str = "Should the next change go on main or dev?";
+        let asks = json!({"goal": "다음 변경 준비", "goal_update": "replace", "line": "",
+            "end": "question", "work": {"missed": [{"kind": "ask",
+                "text": "Whether the next change goes on main or dev", "same_as": null,
+                "quote": ASKED, "ask_type": "decision", "addressed_to": "parent"}],
+                "resolved": []}});
+        let courtesy = json!({"goal": "다음 변경 준비", "goal_update": "replace", "line": "",
+            "end": "question", "work": {"missed": [], "resolved": []}});
+        // Refused by the parser: the turn stays unjudged.
+        let failed = json!({"goal": 3});
+        let mut done_with_ask = asks.clone();
+        done_with_ask["end"] = json!("done");
+        for device in [None, Some("device")] {
+            for (answer, provider, told, end) in [
+                (ASKED, &asks, true, Some(LabelEnd::Question)),
+                (
+                    "The split is committed. Anything else?",
+                    &courtesy,
+                    false,
+                    Some(LabelEnd::Done),
+                ),
+                (ASKED, &failed, false, None),
+                (ASKED, &done_with_ask, false, Some(LabelEnd::Done)),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (runtime, parent, observed, _) = fixture(root.path());
+                let pane = match device {
+                    Some(device) => crate::address::scoped_pane_id(device, "recipient"),
+                    None => "recipient".to_owned(),
+                };
+                let agents = |pane: &str| {
+                    json!({"agents":[
+                        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
+                        {"id":"recipient","pane_id":pane,"agent":"claude","agent_status":"idle","state_change_seq":2,
+                         "lineage_session":"recipient-session","tokens":{}},
+                    ]})
+                };
+                let payload: SessionSnapshotPayload =
+                    crate::sidebar::owned_label_fixture(agents("recipient")).unwrap();
+                let target = {
+                    let mut guard = runtime.lock().unwrap();
+                    match device {
+                        Some(device) => {
+                            guard.observe_delivery_laid(
+                                device,
+                                &payload,
+                                Some("fixture-device"),
+                                None,
+                            );
+                            observed_actor(&guard, &pane)
+                        }
+                        None => observed.actor.clone(),
+                    }
+                };
+                let mut ledger = Ledger::default();
+                watch::start(&mut ledger, &parent, &target, 1).unwrap();
+                // The child's row as the label worker makes it from Hide AI's
+                // raw answer for the turn, the sender's as the engine sends it.
+                // The rule names no agent: the label harness writes a Claude
+                // Code session, asked in prose with no question tool, so
+                // only the label can read it.
+                let mut rows = crate::sidebar::project_agents(
+                    crate::sidebar::owned_label_fixture(agents(&pane)).unwrap(),
+                )
+                .agents;
+                rows.retain(|row| row.pane_id != pane);
+                rows.push(crate::labels::tests::labeled_row(
+                    json!({"id": "recipient", "pane_id": pane, "agent": "claude",
+                           "agent_status": "idle", "state_change_seq": 2,
+                           "lineage_session": "recipient-session"}),
+                    &[
+                        ("user", "[letter] 다음 변경을 시작해 줘"),
+                        ("assistant", answer),
+                    ],
+                    provider.clone(),
+                ));
+                crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+                let child = rows.iter().find(|row| row.pane_id == pane).unwrap();
+                assert_eq!(
+                    (
+                        child.demand == "question",
+                        child.row_facts.as_ref().and_then(|facts| facts.end)
+                    ),
+                    (told, end),
+                    "{device:?}, {provider}"
+                );
+                let mut guard = runtime.lock().unwrap();
+                guard.publish_delivery(Arc::new(ledger.clone()), false);
+                guard.observe_delivery_laid(
+                    device.unwrap_or(crate::node::TEST_NODE),
+                    &payload,
+                    device.map(|_| "fixture-device"),
+                    None,
+                );
+                show_rows(&mut guard, device, rows);
+                let work = guard.delivery_watch_work().into_iter().next().unwrap();
+                drop(guard);
+                let sample = read_activity(work);
+                let stopped = sample.status_changed_at_unix_ms;
+                // Two ticks past the question's window: told on the first,
+                // never again on the next.
+                for at in [1, 2] {
+                    watch::tick(
+                        &mut ledger,
+                        std::slice::from_ref(&sample),
+                        stopped + at * crate::delivery::QUESTION_WINDOW_MS,
+                    )
+                    .unwrap();
+                }
+                assert_eq!(
+                    ledger.watches[0].warning_count,
+                    u8::from(told),
+                    "{device:?}, {provider}"
+                );
+                if !told {
+                    // Any other stop is told as quiet once its full window
+                    // passes, and once.
+                    let quiet = stopped + crate::delivery::INACTIVITY_MS;
+                    for at in [quiet, quiet + crate::delivery::QUESTION_WINDOW_MS] {
+                        watch::tick(&mut ledger, std::slice::from_ref(&sample), at).unwrap();
+                    }
+                    assert_eq!(ledger.watches[0].warning_count, 1, "{device:?}, {provider}");
+                }
+                let line = watch::warning_line(&ledger.watches[0]);
+                let first = if told {
+                    "Stopped with a question"
+                } else {
+                    "No activity for 20 minutes"
+                };
+                assert!(line.starts_with(first), "{device:?}, {provider}: {line}");
+                assert!(ledger.letters.is_empty(), "no warning is a letter");
+            }
+        }
+    }
+
     #[test]
     fn unavailable_store_refuses_all_intake_and_effects_until_validated_restart() {
         let root = tempfile::tempdir().unwrap();

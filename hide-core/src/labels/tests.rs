@@ -2821,16 +2821,6 @@ fn greetings_keep_the_native_title_until_real_work_sets_a_goal() {
 fn the_providers_answer_is_judged_before_it_is_shown() {
     use super::analysis::{AnalysisPhase, LabelEnd};
     use super::context_label::parse_text;
-    let question_without_reply = parse_text(
-        AnalysisPhase::TurnEnd,
-        r#"{"goal":"배포 방식 결정 작업","goal_update":"replace","line":"","end":"question"}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        question_without_reply.end,
-        LabelEnd::Done,
-        "a question needs a reply to ask for"
-    );
     let long = parse_text(
         AnalysisPhase::TurnEnd,
         r#"{"goal":"배포 방식 결정 작업","goal_update":"keep","line":"이 줄은 사십 자를 훌쩍 넘기는 아주 긴 결과 문장이라서 화면 한 줄에 맞게 반드시 잘려야 합니다","end":"done"}"#,
@@ -2839,16 +2829,6 @@ fn the_providers_answer_is_judged_before_it_is_shown() {
     assert_eq!(
         long.line,
         "이 줄은 사십 자를 훌쩍 넘기는 아주 긴 결과 문장이라서 화면 한…"
-    );
-    let block_without_cause = parse_text(
-        AnalysisPhase::TurnEnd,
-        r#"{"goal":"배포 방식 결정 작업","goal_update":"keep","line":"","end":"blocked"}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        block_without_cause.end,
-        LabelEnd::Unfinished,
-        "a block needs a cause to name"
     );
     let block = parse_text(
         AnalysisPhase::TurnEnd,
