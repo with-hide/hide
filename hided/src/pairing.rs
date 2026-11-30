@@ -879,6 +879,11 @@ impl crate::peer_dial::Update for Updates {
             }
         })
     }
+
+    fn behind(&self, key: PeerKey) -> Option<String> {
+        let pairing = self.0.upgrade()?;
+        lock(&pairing.raises).behind.get(&key).cloned()
+    }
 }
 
 /// This build's programs for every system it carries, beside this one: what

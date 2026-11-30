@@ -27,7 +27,7 @@ use hide_node_link::device::{
 use hide_peer::inbox::{Applied, Apply, Inbox, Recorded};
 use hide_peer::protocol::build::FileMessage;
 use hide_peer::protocol::event::Event;
-use hide_peer::protocol::hello::GrantState;
+use hide_peer::protocol::hello::{Behind, GrantState};
 use hide_peer::protocol::manage::{Manage, NodeStop, Release};
 use hide_peer::protocol::{PeerKey, StreamKind, frame, launch};
 use hide_peer::{PeerEvent, limits, wire};
@@ -131,6 +131,12 @@ pub trait Update: Send + Sync {
         key: PeerKey,
         theirs: Option<String>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>;
+
+    /// The build a hello of `key`'s machine named when this build refused
+    /// it as the older one: the one record of a machine that is behind,
+    /// which a dial reads rather than wait for a connection that will not
+    /// come.
+    fn behind(&self, key: PeerKey) -> Option<String>;
 }
 
 impl Dialer {
@@ -238,19 +244,33 @@ impl Dialer {
                 "elapsed_ms": since.elapsed().as_millis() as u64,
             }));
         };
-        let link = connected(&peers, &key, within, None).await;
-        step("connected");
+        let update = self.update.get();
+        let behind = |key: &PeerKey| update.and_then(|update| update.behind(*key));
+        let reached = connected(&peers, &key, within, None, &behind).await;
         // The Hide there is brought to this build before anything is asked
         // of it, so no node starts on a core the update restarts. A refused
-        // hello is updated from the build it named.
-        let theirs = link
-            .as_ref()
-            .ok()
-            .map(|link| link.their_hello().build.clone());
-        let link = match self.update.get() {
+        // hello is updated from the build it named, as soon as it is
+        // refused.
+        let (theirs, link) = match reached {
+            Ok(Reached::Link(link)) => {
+                step("connected");
+                (Some(link.their_hello().build.clone()), Ok(link))
+            }
+            Ok(Reached::Behind(build)) => {
+                step("behind");
+                (Some(build), Err(not_connected()))
+            }
+            Err(away) => (None, Err(away)),
+        };
+        let link = match update {
             Some(update) if update.update(key, theirs.clone()).await => {
                 step("updated");
-                connected(&peers, &key, CONNECTED_WITHIN, theirs.as_deref()).await
+                match connected(&peers, &key, CONNECTED_WITHIN, theirs.as_deref(), &|_| None).await
+                {
+                    Ok(Reached::Link(link)) => Ok(link),
+                    Ok(Reached::Behind(_)) => Err(not_connected()),
+                    Err(away) => Err(away),
+                }
             }
             _ => link,
         };
@@ -403,40 +423,69 @@ fn not_yet(device: &str, away: EstablishError) -> EstablishError {
     }
 }
 
+/// What a dial's wait for its connection ended on.
+enum Reached {
+    Link(Link),
+    /// This build refused the machine's hello as the older one, which
+    /// named this build (`Update::behind`): no connection comes until it
+    /// is updated.
+    Behind(String),
+}
+
 /// The connection to `key`, waited for `within` while the pairing brings
 /// it up: one whose hello names another build than `not`, the build a core
-/// had before an update restarted it.
+/// had before an update restarted it. The wait ends early when this build
+/// refused the machine's hello as the older one, read from the one record
+/// of it (`behind`) at the start and after each event, or from the refusal
+/// itself, which the pairing may record after this reads it.
 async fn connected(
     peers: &HostPeers,
     key: &PeerKey,
     within: Duration,
     not: Option<&str>,
-) -> Result<Link, EstablishError> {
+    behind: &(dyn Fn(&PeerKey) -> Option<String> + Sync),
+) -> Result<Reached, EstablishError> {
     let mut events = peers.events();
     let current = || {
         peers
             .link(key)
             .filter(|link| not != Some(link.their_hello().build.as_str()))
+            .map(Reached::Link)
+            .or_else(|| behind(key).map(Reached::Behind))
     };
-    if let Some(link) = current() {
-        return Ok(link);
+    if let Some(reached) = current() {
+        return Ok(reached);
     }
     let waited = tokio::time::timeout(within, async {
-        while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
-            events.recv().await
-        {
-            if current().is_some() {
-                break;
+        loop {
+            match events.recv().await {
+                Ok(PeerEvent::UpdateNeeded {
+                    key: of,
+                    build,
+                    behind,
+                    ..
+                }) if of == *key && behind != Behind::Ours => {
+                    return Some(Reached::Behind(build));
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+            if let Some(reached) = current() {
+                return Some(reached);
             }
         }
     })
     .await;
-    match (waited, current()) {
-        (_, Some(link)) => Ok(link),
-        _ => Err(EstablishError::Stopped(
-            "That machine is not connected; it connects by itself when it is reachable".to_owned(),
-        )),
+    match waited.ok().flatten().or_else(current) {
+        Some(reached) => Ok(reached),
+        None => Err(not_connected()),
     }
+}
+
+fn not_connected() -> EstablishError {
+    EstablishError::Stopped(
+        "That machine is not connected; it connects by itself when it is reachable".to_owned(),
+    )
 }
 
 /// The grant `link`'s machine gives this one, once that machine said it. A
@@ -1085,6 +1134,29 @@ mod stream_tests {
 mod away_tests {
     use super::*;
 
+    /// A machine whose hello this build refused as the older one is
+    /// updated at once (with-hide/hide#3181): the dial's wait ends on the
+    /// one record of the refusal, even one made before the dial began
+    /// waiting, and does not sit out the connection wait.
+    #[tokio::test]
+    async fn a_refused_hello_ends_the_dials_wait_at_once() {
+        let machine = crate::peer_host::fixture::Machine::new("macbook");
+        let peers = machine.host.open().await.unwrap();
+        let away = PeerKey::from_bytes([7; 32]);
+        let long = Duration::from_secs(30);
+        let refused = |_: &PeerKey| Some("1.2.13".to_owned());
+        let reached = tokio::time::timeout(
+            Duration::from_secs(5),
+            connected(&peers, &away, long, None, &refused),
+        )
+        .await
+        .expect("a refused hello ends the wait before the connection wait does");
+        assert!(matches!(reached, Ok(Reached::Behind(build)) if build == "1.2.13"));
+        // With nothing refused, the wait is the connection's.
+        let reached = connected(&peers, &away, Duration::from_millis(50), None, &|_| None).await;
+        assert!(reached.is_err());
+    }
+
     /// A machine that is not connected after a long sleep is tried again by
     /// the core: before, it stayed stopped although its connection came
     /// back (the release A fault run, D-34 (2)).
@@ -1275,6 +1347,10 @@ mod tests {
                     }
                     false
                 })
+            }
+
+            fn behind(&self, _: PeerKey) -> Option<String> {
+                None
             }
         }
         let programs = tempfile::tempdir().unwrap();
