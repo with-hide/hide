@@ -364,11 +364,13 @@ pub fn pairing_confirmed(state_dir: &Path) -> io::Result<bool> {
 /// Blocks; it runs on a thread no runtime drives, with a runtime of its
 /// own that ends with it.
 pub fn meets(settings: &Settings, to: &PeerAddr, within: Duration) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .map_err(|error| format!("runtime: {error}"))?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .map_err(|error| format!("runtime: {error}"))?,
+    );
     runtime.block_on(async {
         let (peers, mut incoming, _) = settings
             .open()

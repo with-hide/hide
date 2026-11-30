@@ -472,6 +472,27 @@ impl LinkStore {
         self.with_room(|store| store.try_alias_retention(pairs))
     }
 
+    /// Whether [`Self::alias_retention`] of `pairs` would change a row: an
+    /// alias points at an old id, or an old id is not yet recorded as its
+    /// new one.
+    pub fn retention_pending(&self, pairs: &[(String, String)]) -> Result<bool, String> {
+        for (old, new) in pairs.iter().filter(|(old, new)| old != new) {
+            let pending: bool = self
+                .connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM retention_aliases WHERE new=?1) \
+                     OR NOT EXISTS(SELECT 1 FROM retention_aliases WHERE old=?1 AND new=?2)",
+                    [old, new],
+                    |row| row.get(0),
+                )
+                .map_err(failed)?;
+            if pending {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn try_alias_retention(&mut self, pairs: &[(String, String)]) -> Result<usize, String> {
         let tx = self.connection.transaction().map_err(failed)?;
         let mut moved = 0;

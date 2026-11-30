@@ -54,6 +54,7 @@ The first launch of a newer app moves them once:
 
 A build that names this machine by its own id rather than `local` converts the state folder once, when its daemon first starts (see [ARCHITECTURE.md](../ARCHITECTURE.md#the-cores-node-id)).
 The files it rewrites are copied first to `~/.hide/state/node-migration-backup/<time>/`, the Project Memory among them, except the session search index, which is rebuilt from the session files; `~/.hide/state/node.json` records the machine the folder belongs to.
+A start that rewrites nothing copies nothing, and the folder keeps the three newest backups, the oldest removed first.
 An older app started on a converted folder reads this Mac's projects as another device's; to go back, stop the daemon and copy the backup's files over the converted ones.
 A state folder whose `node.json` names another machine is not started, nor is one with a store that cannot be converted: the daemon stops, the app's window names the file, and the log records the reason with both machines.
 A Mac whose machine id changed (a new Mac set up from this one, or a reinstall that changes it) reads its own old folder as another machine's; until a core can read another node's state, start it with a fresh state folder and keep the old one.

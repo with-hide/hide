@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-07
-- Code: `hide-core/src/node.rs`, `hide-core/src/runtime/device_names.rs`, `hide-node/src/opener.rs`, `scripts/check-core-touches-no-machine.py`
+- Code: `hide-core/src/node.rs`, `hide-core/src/node_migration.rs`, `hide-core/src/runtime/device_names.rs`, `hide-node/src/opener.rs`, `scripts/check-core-touches-no-machine.py`
 
 ## Decision
 
@@ -36,7 +36,8 @@ A workspace whose `hide_owner` mark was written for `local` is still read as thi
 
 A state folder written under `local` is converted before the core starts (`hide_core::node_migration::convert`, called from `hided`'s `start_daemon` after it holds the instance lock).
 `core-state.json`, `workspace-views.json` and `labels.json` are rewritten whole through a temporary file and a rename, and the delivery ledger's rows in its store (`delivery.sqlite3`), into which a folder's `delivery-ledger.json` is imported first, as the core's start would import it; that old file is only read, so the build before node ids still finds its own ledger ([delivery.md](../delivery.md#persistence-clocks-and-limits)); Project Memory and the link record (`links.sqlite3`) re-key their project ids, and the link record its device names and records each replaced project id for the old session search file's retention (`retention_aliases`), in one SQLite transaction each; the old session search file is never written.
-The originals are copied under `node-migration-backup/<unix ms>/` first; a start that resumes an unfinished conversion keeps them in that same folder and copies each store once, so retries add no copies, and recording the same replaced ids again changes nothing.
+The originals are copied under `node-migration-backup/<unix ms>/` first, and only a store that will change is copied: the link record is copied only when the store answers that a device row or a retention alias will change (`LinkStore::has_device`, `LinkStore::retention_pending`), so a start that changes nothing copies nothing and makes no folder (with-hide/hide#3154); a start that resumes an unfinished conversion keeps them in that same folder and copies each store once, so retries add no copies, and recording the same replaced ids again changes nothing.
+`node-migration-backup/` keeps at most three of the folders Hide names there (`BACKUPS_KEPT`), `<unix ms>` of a conversion and `device-ids-<unix ms>` of a renaming alike: a start's first look and the making of each folder remove the oldest by the time in their names first, never the folder being written, the one an unfinished renaming plan names or the newest conversion folder (the one a resumed conversion writes into and an older app needs to go back); a folder of any other name is not Hide's and is left alone, and each removal or failure to remove is logged.
 `node.json` is written last, so a start interrupted before it converts again, and a start of an already converted folder writes nothing.
 A store that cannot be converted stops the daemon with the file and the reason, written to the Logs file at once with the daemon's pid; `hide connect`, which sees its daemon exit before answering, reads that record and answers `state_refused` with the file, which the desktop host's failure page shows under the reason. A JSON file its own loader cannot read is left to that loader, which already reports it.
 A store whose loader has a size limit (the delivery ledger's 16 MiB) is checked before anything is written: one the longer node id would push past that limit stops the start with every file as it was, and one already past it is left to its loader.

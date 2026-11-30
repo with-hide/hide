@@ -552,10 +552,12 @@ fn printable(text: &str) -> String {
 }
 
 pub fn run(env: &Env, command: Command) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| "runtime_unavailable".to_owned())?;
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| "runtime_unavailable".to_owned())?,
+    );
     let display = display_of(&command).to_owned();
     let json = matches!(
         command,
