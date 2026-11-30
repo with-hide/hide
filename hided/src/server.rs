@@ -1657,22 +1657,35 @@ fn typed_before_it_went(
     own_screen: bool,
     look_screen: &Option<hide_core::LookScreen>,
 ) {
-    use futures_util::FutureExt as _;
+    read_received(socket, |text| {
+        if screen_event::read(text, &[Kind::Key]).is_some() {
+            let _ = handle_client_text(state, text, connection, client, own_screen, look_screen);
+        }
+    });
+}
+
+/// Hands `take` each text frame a connection that is going already
+/// received, read now without waiting: a screen's or a node's keys sent
+/// just before it went are typed rather than lost with it. Bounded by what
+/// one pane's unsent keys may hold, counting a frame of no other use as one
+/// byte, so a peer still sending cannot keep it.
+pub(crate) fn read_received<R>(stream: &mut R, mut take: impl FnMut(&str))
+where
+    R: futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+{
+    use futures_util::{FutureExt as _, StreamExt as _};
     let mut read = 0;
     while read < hide_node_link::terminal::MAX_UNSENT_KEY_BYTES {
-        let text = match socket.recv().now_or_never() {
+        let text = match stream.next().now_or_never() {
             Some(Some(Ok(Message::Text(text)))) => text,
             Some(Some(Ok(_))) => {
-                // Counted, so frames of no other use cannot keep it either.
                 read += 1;
                 continue;
             }
             _ => return,
         };
         read += text.len();
-        if screen_event::read(&text, &[Kind::Key]).is_some() {
-            let _ = handle_client_text(state, &text, connection, client, own_screen, look_screen);
-        }
+        take(&text);
     }
 }
 

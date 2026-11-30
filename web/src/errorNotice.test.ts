@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { errorNotice, watchErrorNotices } from "./errorNotice";
+import { errorNotice, frameKeysNotice, watchErrorNotices } from "./errorNotice";
 import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -8,6 +8,15 @@ const error = (kind: string, occurredAt: number) => ({ kind, message: `reason fo
 const rest = (lastError: ReturnType<typeof error> | null, device = "local") =>
   ({ navigator: { focused_device_id: device }, status: { last_error: lastError } }) as unknown as SnapshotRest;
 const publish = (next: SnapshotRest) => useShellStore.setState({ rest: next });
+
+describe("a daemon's error frame about the keys it typed", () => {
+  it("words a linked node's key refusals as the core's and leaves every other error frame to the diagnostic log", () => {
+    expect(frameKeysNotice({ payload: { kind: "terminal.input_discarded" }, message: "A key for one of the core's panes was not sent: they waited too long" })).toEqual({ level: "important", text: "Queued input could not be delivered. Type it again once the terminal is ready.", refreshable: false });
+    expect(frameKeysNotice({ payload: { kind: "terminal.input_unconfirmed" }, message: "The relay to the core ended just after 1 key lines for its panes were sent, so they may not have arrived" })).toEqual({ level: "important", text: "The connection dropped just after you typed, so the last keys may not have arrived. Check the terminal before typing them again.", refreshable: false });
+    expect(frameKeysNotice({ payload: { kind: "view_feedback", reason: "busy" }, message: "busy" })).toBeNull();
+    expect(frameKeysNotice({ payload: {}, message: "device listing failed" })).toBeNull();
+  });
+});
 
 describe("the failures the operator is told about", () => {
   it("picks the ones the operator can act on, words each by its kind, and leaves the rest to the diagnostic log (design 13)", () => {

@@ -49,6 +49,10 @@ pub struct ScreenTerminals {
     ready: Notify,
     /// Keys each screen typed for the core's panes that were not sent.
     pub(super) unsent: Arc<UnsentNotices>,
+    /// [`HeldLines::unheard`] may name a screen: a line heard takes the
+    /// held lines' lock only then, never for every frame. Set and cleared
+    /// under that lock.
+    keys_unheard: std::sync::atomic::AtomicBool,
 }
 
 /// Why a key a screen typed for one of the core's panes was not sent.
@@ -92,6 +96,9 @@ pub(super) struct UnsentNotices {
 struct Pending {
     keys: usize,
     causes: u8,
+    /// Key lines written up a relay that ended before the core sent
+    /// anything after them: they may not have arrived.
+    unconfirmed: usize,
     wake: Arc<Notify>,
 }
 
@@ -122,6 +129,14 @@ impl UnsentNotices {
             pending.wake.notify_one();
         }
     }
+
+    fn report_unconfirmed(&self, connection: u64) {
+        let mut screens = lock(&self.screens);
+        if let Some(pending) = screens.get_mut(&connection) {
+            pending.unconfirmed += 1;
+            pending.wake.notify_one();
+        }
+    }
 }
 
 /// One screen connection's not-sent keys.
@@ -137,27 +152,42 @@ impl UnsentScreen {
         self.wake.notified().await;
     }
 
-    /// The one notice for every key not sent since the last, if any.
-    pub(super) fn take(&self) -> Option<String> {
+    /// The notices for the keys not sent, and those that may not have
+    /// arrived, since the last look: each its refusal kind, which the
+    /// screen words as it words a core's (`KEYS_NOT_SENT`), and the
+    /// sentence the log keeps.
+    pub(super) fn take(&self) -> Vec<(&'static str, String)> {
         let mut screens = lock(&self.notices.screens);
-        let pending = screens.get_mut(&self.connection)?;
-        if pending.keys == 0 {
-            return None;
-        }
+        let Some(pending) = screens.get_mut(&self.connection) else {
+            return Vec::new();
+        };
         let keys = std::mem::take(&mut pending.keys);
         let causes = std::mem::take(&mut pending.causes);
+        let unconfirmed = std::mem::take(&mut pending.unconfirmed);
         drop(screens);
-        let why: Vec<&str> = Unsent::ALL
-            .into_iter()
-            .filter(|cause| causes & cause.bit() != 0)
-            .map(Unsent::says)
-            .collect();
-        let what = if keys == 1 {
-            "A key for one of the core's panes was not sent".to_owned()
-        } else {
-            format!("{keys} keys for the core's panes were not sent")
-        };
-        Some(format!("{what}: {}", why.join("; ")))
+        let mut notices = Vec::new();
+        if keys > 0 {
+            let why: Vec<&str> = Unsent::ALL
+                .into_iter()
+                .filter(|cause| causes & cause.bit() != 0)
+                .map(Unsent::says)
+                .collect();
+            let what = if keys == 1 {
+                "A key for one of the core's panes was not sent".to_owned()
+            } else {
+                format!("{keys} keys for the core's panes were not sent")
+            };
+            notices.push(("terminal.input_discarded", format!("{what}: {}", why.join("; "))));
+        }
+        if unconfirmed > 0 {
+            notices.push((
+                "terminal.input_unconfirmed",
+                format!(
+                    "The relay to the core ended just after {unconfirmed} key lines for its panes were sent, so they may not have arrived"
+                ),
+            ));
+        }
+        notices
     }
 }
 
@@ -173,6 +203,11 @@ impl Drop for UnsentScreen {
 struct HeldLines {
     lines: VecDeque<HeldLine>,
     bytes: usize,
+    /// The screens whose key lines went up the relay after the last line
+    /// the core sent down it: if the relay ends now, those keys may not
+    /// have arrived. Bounded by the screen connections, and emptied by
+    /// each line heard.
+    unheard: HashSet<u64>,
 }
 
 struct HeldLine {
@@ -281,6 +316,37 @@ impl ScreenTerminals {
             held: Mutex::new(HeldLines::default()),
             ready: Notify::new(),
             unsent: Arc::default(),
+            keys_unheard: Default::default(),
+        }
+    }
+
+    /// A line came down the relay from the core: the key lines written
+    /// before it are no longer in doubt.
+    fn heard(&self) {
+        if self.keys_unheard.load(std::sync::atomic::Ordering::Acquire) {
+            let mut held = lock(&self.held);
+            held.unheard.clear();
+            self.keys_unheard
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// The relay ended: each screen whose keys went up after the last line
+    /// heard is told they may not have arrived (D-19 sends nothing again).
+    fn relay_left(&self) {
+        let unheard = {
+            let mut held = lock(&self.held);
+            self.keys_unheard
+                .store(false, std::sync::atomic::Ordering::Release);
+            std::mem::take(&mut held.unheard)
+        };
+        for connection in unheard {
+            hide_core::diagnostic!(json!({
+                "component": "node_daemon",
+                "kind": "terminals.keys_unconfirmed",
+                "connection": connection,
+            }));
+            self.unsent.report_unconfirmed(connection);
         }
     }
 
@@ -451,6 +517,7 @@ pub(super) async fn keep_terminals_relay(
             continue;
         };
         let ended = terminals_relay(&link, &mut live, &hub, &terminals).await;
+        terminals.relay_left();
         hide_core::diagnostic!(json!({
             "component": "node_daemon",
             "kind": "terminals.relay_ended",
@@ -502,6 +569,7 @@ async fn terminals_relay(
             _ = &mut writer => return "core_closed".to_owned(),
             from_core = from_core.next() => match from_core {
                 Some(Ok(tungstenite::Message::Text(text))) => {
+                    terminals.heard();
                     ingest(hub, &terminals.own_node, &text);
                 }
                 Some(Ok(tungstenite::Message::Close(_))) | None | Some(Err(_)) => {
@@ -536,7 +604,12 @@ where
         {
             return;
         }
-        in_flight.connection = None;
+        if let Some(connection) = in_flight.connection.take() {
+            lock(&terminals.held).unheard.insert(connection);
+            terminals
+                .keys_unheard
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
     }
 }
 
@@ -592,6 +665,17 @@ fn ingest(hub: &TerminalHub, own_node: &str, text: &str) {
 mod tests {
     use super::*;
 
+    /// The one not-sent notice a screen has, read as its sentence; a
+    /// may-not-have-arrived notice beside it fails the test.
+    fn not_sent_line(screen: &UnsentScreen) -> Option<String> {
+        let mut notices = screen.take();
+        assert!(
+            notices.iter().all(|(kind, _)| *kind == "terminal.input_discarded"),
+            "{notices:?}"
+        );
+        notices.pop().map(|(_, line)| line)
+    }
+
     /// Keys for the core's panes typed while the terminals relay is away
     /// wait in order; past the byte bound the screen is refused at once,
     /// and a key that waited too long is dropped and its screen told (R5).
@@ -616,8 +700,8 @@ mod tests {
         let late = now + HELD_FOR + Duration::from_millis(1);
         assert_eq!(held.next(late, &terminals.unsent), None);
         drop(held);
-        assert_eq!(first_screen.take(), None);
-        let told = second_screen.take().expect("the second screen is told");
+        assert_eq!(not_sent_line(&first_screen), None);
+        let told = not_sent_line(&second_screen).expect("the second screen is told");
         assert!(told.contains("waited too long"), "{told}");
 
         // A paste larger than the bound goes alone; behind it, a key that
@@ -669,7 +753,7 @@ mod tests {
             |(), _: tungstenite::Message| async { Err::<(), ()>(()) },
         ));
         write_held(Arc::clone(&terminals), failing).await;
-        let told = first_screen.take().expect("the failed write is told");
+        let told = not_sent_line(&first_screen).expect("the failed write is told");
         assert!(told.contains("cut off"), "{told}");
 
         terminals
@@ -689,8 +773,61 @@ mod tests {
         .expect("the writer never took the line");
         writer.abort();
         let _ = writer.await;
-        let told = second_screen.take().expect("the cut-off write is told");
+        let told = not_sent_line(&second_screen).expect("the cut-off write is told");
         assert!(told.contains("cut off"), "{told}");
+    }
+
+    /// A key line the relay wrote is in doubt until the core sends a line
+    /// after it: a relay that ends first tells the key's screen it may not
+    /// have arrived, and one that heard the core after it tells nothing.
+    #[tokio::test]
+    async fn keys_the_relay_wrote_before_it_ended_unheard_may_not_have_arrived() {
+        let terminals = Arc::new(ScreenTerminals::new(
+            "screen".to_owned(),
+            watch::channel(None).1,
+        ));
+        let heard_after = terminals.unsent.watch(1);
+        let unheard = terminals.unsent.watch(2);
+        let key = KeyTarget::Pane("core-pane".to_owned());
+        let (sent, mut taken) = tokio::sync::mpsc::unbounded_channel::<tungstenite::Message>();
+        let sink = Box::pin(futures_util::sink::unfold(
+            sent,
+            |sent, line: tungstenite::Message| async move {
+                sent.send(line).map_err(|_| ())?;
+                Ok::<_, ()>(sent)
+            },
+        ));
+        let writer = tokio::spawn(write_held(Arc::clone(&terminals), sink));
+        terminals
+            .key(1, key.clone(), ScreenInput::Keys(b"a".to_vec()), 1)
+            .unwrap();
+        taken.recv().await.expect("the first key went up");
+        let marked = |connection: u64| {
+            let terminals = Arc::clone(&terminals);
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !lock(&terminals.held).unheard.contains(&connection) {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("the key was marked unheard");
+            }
+        };
+        marked(1).await;
+        // A line from the core after the first key, then the second key.
+        terminals.heard();
+        terminals
+            .key(2, key, ScreenInput::Keys(b"b".to_vec()), 2)
+            .unwrap();
+        taken.recv().await.expect("the second key went up");
+        marked(2).await;
+        writer.abort();
+        terminals.relay_left();
+        assert!(heard_after.take().is_empty());
+        let told = unheard.take();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].0, "terminal.input_unconfirmed");
     }
 
     /// A redraw held beside keys is no key: when it expires, is cleared
@@ -711,13 +848,13 @@ mod tests {
         let late = Instant::now() + HELD_FOR + Duration::from_millis(1);
         lock(&terminals.held).expire(late, &terminals.unsent);
         assert_eq!(
-            screen.take().as_deref(),
+            not_sent_line(&screen).as_deref(),
             Some("A key for one of the core's panes was not sent: they waited too long")
         );
 
         terminals.redraw(1, "core-pane");
         lock(&terminals.held).clear(&terminals.unsent);
-        assert_eq!(screen.take(), None, "a cleared redraw");
+        assert_eq!(not_sent_line(&screen), None, "a cleared redraw");
 
         terminals.redraw(1, "core-pane");
         let failing = Box::pin(futures_util::sink::unfold(
@@ -725,7 +862,7 @@ mod tests {
             |(), _: tungstenite::Message| async { Err::<(), ()>(()) },
         ));
         write_held(Arc::clone(&terminals), failing).await;
-        assert_eq!(screen.take(), None, "a redraw whose write failed");
+        assert_eq!(not_sent_line(&screen), None, "a redraw whose write failed");
     }
 
     /// A burst of lost keys, more than any queue of notices held, reaches
@@ -757,15 +894,15 @@ mod tests {
         lock(&terminals.held).clear(&terminals.unsent);
 
         assert_eq!(
-            waiting.take().as_deref(),
+            not_sent_line(&waiting).as_deref(),
             Some("70 keys for the core's panes were not sent: they waited too long")
         );
-        assert_eq!(waiting.take(), None, "told once");
+        assert_eq!(not_sent_line(&waiting), None, "told once");
         assert_eq!(
-            linked.take().as_deref(),
+            not_sent_line(&linked).as_deref(),
             Some("70 keys for the core's panes were not sent: the link to the core ended")
         );
-        assert_eq!(linked.take(), None, "told once");
+        assert_eq!(not_sent_line(&linked), None, "told once");
         assert!(
             lock(&terminals.unsent.screens).len() == 2,
             "the screen that left is not kept"

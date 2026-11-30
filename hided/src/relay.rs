@@ -725,6 +725,14 @@ where
             _ = &mut link_closed => break "link_ended",
         }
     };
+    // The keys the node's screens sent that this side already received are
+    // typed, as a screen's of this machine are when it goes; nothing else
+    // they sent acts now.
+    crate::server::read_received(&mut stream, |text| {
+        if is_key_line(text) {
+            let _ = take_down(text, terminals.as_ref(), &own_node);
+        }
+    });
     tap.close();
     ended();
     let closing = match finished {
@@ -749,6 +757,17 @@ where
         let _ = tokio::time::timeout(WRITER_HANDBACK, sink.send(Message::Close(None))).await;
     }
     reason
+}
+
+/// Whether `text` is a node's key line, read before anything acts on it.
+fn is_key_line(text: &str) -> bool {
+    text.len() <= MAX_DOWN_LINE
+        && matches!(
+            serde_json::from_str::<TerminalLine<TerminalDown>>(text),
+            Ok(TerminalLine {
+                terminal: TerminalDown::Key { .. }
+            })
+        )
 }
 
 /// One line a node's screens sent for a pane of this machine: a key, a view
@@ -969,6 +988,61 @@ mod tests {
             .unwrap();
         assert_eq!(reason, "link_ended");
         assert_eq!(lock(&keys.0).as_slice(), [b"k".to_vec()]);
+    }
+
+    /// The keys a node's screens sent that the relay already received when
+    /// its link ended are typed, not lost with it; a line that is not a key
+    /// does nothing. The stream holds its lines until the link has ended,
+    /// so the relay's loop ends on the link with both still unread.
+    #[tokio::test]
+    async fn keys_a_relay_received_before_its_link_ended_are_typed() {
+        let tap = RelayTap::new("node-b");
+        let keys = Arc::new(Keys::default());
+        let line = |terminal: TerminalDown| {
+            Message::Text(serde_json::to_string(&TerminalLine { terminal }).unwrap().into())
+        };
+        let mut waiting = std::collections::VecDeque::from([
+            line(TerminalDown::Redraw {
+                pane: "core-pane".to_owned(),
+            }),
+            line(TerminalDown::Key {
+                target: hide_node_link::terminal::KeyTarget::Pane("core-pane".to_owned()),
+                data: encode_base64(b"ls\r"),
+                typed_at_unix_ms: 1,
+                paste: false,
+            }),
+        ]);
+        let link_ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ends = Arc::clone(&link_ended);
+        let stream = futures_util::stream::poll_fn(move |_| {
+            if !link_ended.load(std::sync::atomic::Ordering::SeqCst) {
+                return std::task::Poll::Pending;
+            }
+            std::task::Poll::Ready(waiting.pop_front().map(Ok::<_, axum::Error>))
+        });
+        let sink = Box::pin(futures_util::sink::unfold((), |(), _: Message| async {
+            Ok::<(), axum::Error>(())
+        }));
+        let terminals: Arc<dyn TerminalNode> = keys.clone();
+        let reason = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            relay_terminals(
+                sink,
+                Box::pin(stream),
+                &tap,
+                terminals,
+                "node-b",
+                async move {
+                    ends.store(true, std::sync::atomic::Ordering::SeqCst);
+                    "closed".to_owned()
+                },
+                || {},
+            ),
+        )
+        .await
+        .expect("the relay did not end");
+        assert_eq!(reason, "link_ended");
+        assert_eq!(lock(&keys.0).as_slice(), [b"ls\r".to_vec()]);
     }
 
     /// A writer that dies mid-send (a panic in the socket's send) ends the

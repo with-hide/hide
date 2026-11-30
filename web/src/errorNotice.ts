@@ -52,6 +52,17 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   return null;
 }
 
+/**
+ * The notice for an `error` frame a daemon sent this page about the keys it typed, by the frame's kind: a linked
+ * node's daemon refuses a key it could not send up to the core's panes, or says keys may not have arrived, in the
+ * words the core's own refusals take. Every other error frame stays the page's diagnostic note.
+ */
+export function frameKeysNotice(frame: { payload?: unknown; message?: string }): Notice | null {
+  const kind = (frame.payload as { kind?: unknown } | undefined)?.kind;
+  if (typeof kind !== "string" || !KEYS_LOST.has(kind)) return null;
+  return errorNotice({ kind, message: frame.message ?? "" });
+}
+
 /** Raises the notice for each new failure the core publishes, and drops one that was about another device. */
 export function watchErrorNotices(): () => void {
   return useShellStore.subscribe((state, previous) => {

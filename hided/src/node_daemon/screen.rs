@@ -329,8 +329,8 @@ async fn attached(
                 }
             }
             () = unsent.ready() => {
-                if let Some(message) = unsent.take() {
-                    let frame = json!({"type": "error", "payload": {}, "message": message});
+                for (kind, message) in unsent.take() {
+                    let frame = json!({"type": "error", "payload": {"kind": kind}, "message": message});
                     if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
                         return ScreenEnd::Left;
                     }
