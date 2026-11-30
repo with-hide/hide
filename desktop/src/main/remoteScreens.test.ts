@@ -200,6 +200,8 @@ describe("a remote screen's socket", () => {
     const earlier = views.at(-1)!;
     ipc.get(REMOTE_SOCKET_OPEN_CHANNEL)!(fromPage(earlier));
     await until("the first key's socket", () => asked.length === 1);
+    // The server sees the connection before the client's socket opens; hiding before that would close it unopened.
+    await until("the first key's page told its socket opened", () => pageEvents(earlier).some((event) => event.op === "open"));
     expect(asked).toEqual([`/peer-screen/${DEVICE}/ws?key=${KEY}`]);
     screens.show(null);
 
