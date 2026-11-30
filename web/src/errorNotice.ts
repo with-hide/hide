@@ -11,6 +11,9 @@ type Shell = { rest: SnapshotRest | null };
 /** The failures of an open the keyboard may be waiting on, each an open that showed nothing: a file whose read failed, a refused page, and focus mode refused for a View's chip (its pane in no Agent tab, or its Workspace gone). */
 const OPEN_FAILURES: ReadonlySet<string> = new Set(["file.open_failed", "browser.open_refused", "pair_view.no_agent_tab", "pair_view.other_workspace", "agent_group.workspace_unavailable"]);
 
+/** Typed keys a connected pane did not take: held keys that could not be delivered, keys never sent or past a full writer, and keys sent just before a connection dropped that may not have arrived. The node's `KEYS_NOT_SENT` (hide-node/src/terminal/mod.rs) plus the core's hold failure; a Rust test holds the two lists together. */
+const KEYS_LOST: ReadonlySet<string> = new Set(["terminal.input_hold_failed", "terminal.input_discarded", "terminal.input_unconfirmed", "terminal.input_overflow"]);
+
 /** The core's `last_error` when it is new in `state` (a different occurrence than `previous` carried), else null. */
 export function freshError(state: Shell, previous: Shell) {
   const error = state.rest?.status?.last_error;
@@ -33,7 +36,7 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   // Each line is worded by its kind; the core's sentence stays in the log (docs/LOCALIZATION.md, Translation boundary).
   // A notice that offers a status check, or reports typed keys or an agent lost, stays until dismissed; the rest leave on their own.
   const said = (text: string, refreshable = false, important = refreshable): Notice => ({ level: important ? "important" : "info", text, refreshable });
-  if (error.kind === "terminal.input_hold_failed") return said(coreErrorText(error, translate), false, true);
+  if (KEYS_LOST.has(error.kind)) return said(coreErrorText(error, translate), false, true);
   if (error.kind.startsWith("remote.control.")) return said(coreErrorText(error, translate, "coreError.notice.remoteFailed"), error.kind === "remote.control.close_status_unknown");
   if (isViewRefusal(error)) return said(coreErrorText(error, translate, "coreError.view.failed"));
   if (error.kind.startsWith("pane_reopen.")) return said(coreErrorText(error, translate, "coreError.notice.reopenNotRestarted"), false, true);
@@ -47,6 +50,17 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   if (error.kind === "revisit.save_failed") return said(translate("taskLens.revisit.saveFailed"));
   if (error.kind === "revisit.capacity") return said(translate("taskLens.revisit.capacity"));
   return null;
+}
+
+/**
+ * The notice for an `error` frame a daemon sent this page about the keys it typed, by the frame's kind: a linked
+ * node's daemon refuses a key it could not send up to the core's panes, or says keys may not have arrived, in the
+ * words the core's own refusals take. Every other error frame stays the page's diagnostic note.
+ */
+export function frameKeysNotice(frame: { payload?: unknown; message?: string }): Notice | null {
+  const kind = (frame.payload as { kind?: unknown } | undefined)?.kind;
+  if (typeof kind !== "string" || !KEYS_LOST.has(kind)) return null;
+  return errorNotice({ kind, message: frame.message ?? "" });
 }
 
 /** Raises the notice for each new failure the core publishes, and drops one that was about another device. */

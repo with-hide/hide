@@ -671,6 +671,7 @@ pub fn shape() -> Value {
                 "pane": hex_byte(tap::kind::PANE),
                 "gone": hex_byte(tap::kind::GONE),
                 "folder": hex_byte(tap::kind::FOLDER),
+                "refused": hex_byte(tap::kind::REFUSED),
             },
         },
         "panes": {

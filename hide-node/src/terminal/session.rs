@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{SendError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -302,6 +302,15 @@ pub(super) enum WriterCommand {
 }
 
 impl WriterCommand {
+    /// Input the operator or the engine typed, which a holder that cuts the
+    /// connection before reading it would lose.
+    fn typed(&self) -> bool {
+        matches!(
+            self,
+            Self::Input(_) | Self::Paste(_) | Self::Keys(_) | Self::Submit(_) | Self::Engine { .. }
+        )
+    }
+
     fn input(bytes: &[u8]) -> Self {
         Self::Input(bytes.to_vec())
     }
@@ -371,10 +380,32 @@ pub(super) enum WriterEnd {
     Failed,
 }
 
+/// How long a released session's connection is given to end at its holder:
+/// its writer's release acknowledged, then the holder's answer read, before
+/// its cleanup closes it and the pane's next session opens regardless.
+pub(super) const RELEASE_BOUND: Duration = Duration::from_secs(1);
+
 #[derive(Debug)]
 struct WriterState {
-    end: Mutex<WriterEnd>,
+    end: Mutex<LifeState>,
     moved: Condvar,
+    flight: super::flight::Flight,
+    senders: AtomicU8,
+}
+
+#[derive(Debug)]
+struct LifeState {
+    writer: WriterEnd,
+    /// Its connection is decided: the session's reader read its last event,
+    /// or its reaper's bound passed first and the reaper cut it.
+    let_go: bool,
+    /// It was decided without the holder's answer to its release (an end
+    /// of the connection, an error, the reaper's bound) while a key it
+    /// wrote was in doubt ([`WriterLife::in_doubt`]); a pane that ended
+    /// (its program exited, it was terminated or taken over) leaves none.
+    /// The pane's next session takes it and tells the keys may not have
+    /// arrived.
+    doubt: bool,
 }
 
 /// A session's writer as its pane's node remembers it after the session is
@@ -386,8 +417,14 @@ pub(super) struct WriterLife(Arc<WriterState>);
 impl WriterLife {
     pub(super) fn new() -> Self {
         Self(Arc::new(WriterState {
-            end: Mutex::new(WriterEnd::Running),
+            end: Mutex::new(LifeState {
+                writer: WriterEnd::Running,
+                let_go: false,
+                doubt: false,
+            }),
             moved: Condvar::new(),
+            flight: Default::default(),
+            senders: AtomicU8::new(0),
         }))
     }
 
@@ -395,7 +432,93 @@ impl WriterLife {
     /// decides from this one value, never from two reads a writer's end can
     /// fall between.
     pub(super) fn end(&self) -> WriterEnd {
-        *self.0.end.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.end.lock().unwrap_or_else(|e| e.into_inner()).writer
+    }
+
+    /// Whether its connection is decided and nobody has taken a doubt it
+    /// left yet: the pane's next session reads it.
+    pub(super) fn decided_clear(&self) -> bool {
+        let state = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
+        state.let_go && !state.doubt
+    }
+
+    /// The session handed its writer a typed command.
+    fn accepted_typed(&self, senders: super::KeySenders) {
+        self.0.senders.fetch_or(senders.bits(), Ordering::AcqRel);
+        self.0.flight.accepted();
+    }
+
+    pub(super) fn senders(&self) -> super::KeySenders {
+        super::KeySenders::from_bits(self.0.senders.load(Ordering::Acquire))
+    }
+
+    /// A typed command the writer was handed and will not write (the send
+    /// failed, or the engine's command ended before its turn).
+    fn dropped_typed(&self) {
+        self.0.flight.dropped();
+    }
+
+    /// Its writer's write of a typed command returned.
+    fn wrote_typed(&self) {
+        self.0.flight.wrote();
+        self.0.flight.dropped();
+    }
+
+    /// Its reader read something the holder sent: every typed write that
+    /// had returned when it looked was followed. One load when nothing was
+    /// written since.
+    fn heard(&self) {
+        if let Some(seen) = self.0.flight.read() {
+            self.0.flight.heard(seen);
+        }
+    }
+
+    /// Whether typed input is in doubt: a typed command still waits for its
+    /// write, or a write returned and nothing the holder sent has followed
+    /// it. No time ends a doubt: a holder or link that stalls for long
+    /// before it ends is the case the doubt is for.
+    fn in_doubt(&self) -> bool {
+        self.0.flight.in_doubt()
+    }
+
+    /// Decides its connection unless its reader already did: `answered`
+    /// when the holder answered its release or ended the pane.
+    fn decide(&self, answered: bool) {
+        let mut state = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.let_go {
+            state.let_go = true;
+            state.doubt = !answered && self.in_doubt();
+            self.0.moved.notify_all();
+        }
+    }
+
+    /// Waits until its connection is decided, which its reader or its
+    /// reaper does within [`RELEASE_BOUND`] of its session's end; then takes
+    /// the doubt it left, if any.
+    pub(super) fn take_doubt_once_decided(&self) -> bool {
+        let mut state = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
+        while !state.let_go {
+            state = self.0.moved.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        std::mem::take(&mut state.doubt)
+    }
+
+    /// Waits until its connection has ended at the holder, up to
+    /// `deadline`: whether it did.
+    pub(super) fn let_go_by(&self, deadline: Instant) -> bool {
+        let mut state = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
+        while !state.let_go {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return false;
+            };
+            state = self
+                .0
+                .moved
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
     }
 
     /// Whether `self` and `other` are the same session's writer.
@@ -408,7 +531,7 @@ impl WriterLife {
     pub(super) fn settled_by(&self, deadline: Instant) -> Result<(), &'static str> {
         let mut end = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            match *end {
+            match end.writer {
                 WriterEnd::Settled => return Ok(()),
                 WriterEnd::Failed => return Err("failed"),
                 WriterEnd::Running => {}
@@ -436,6 +559,12 @@ impl WriterLife {
             failed,
         });
     }
+
+    /// Marks its connection ended, as its reader would on leaving after
+    /// the holder's answer.
+    pub(super) fn let_go_now(&self) {
+        self.decide(true);
+    }
 }
 
 /// Marks its writer ended when the writer thread leaves, on every way out.
@@ -446,12 +575,32 @@ struct Ends {
 
 impl Drop for Ends {
     fn drop(&mut self) {
-        *self.life.0.end.lock().unwrap_or_else(|e| e.into_inner()) = if self.failed {
+        self.life
+            .0
+            .end
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .writer = if self.failed {
             WriterEnd::Failed
         } else {
             WriterEnd::Settled
         };
         self.life.0.moved.notify_all();
+    }
+}
+
+/// Decides its session's connection when the session's reader leaves, on
+/// every way out, or when a reader that could not start is dropped:
+/// answered only when the last event it read was the holder's answer to the
+/// release, the pane's end, or a close that dropped input the pane refuses.
+struct LetGo {
+    life: WriterLife,
+    answered: bool,
+}
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.life.decide(self.answered);
     }
 }
 
@@ -552,6 +701,14 @@ impl Session {
     /// Hands `command` to the writer within its cap. Only the service, under
     /// its lock, sends, so the check and the count cannot interleave.
     fn send(&self, command: WriterCommand) -> Result<(), WriteRefused> {
+        self.send_from(command, super::KeySenders::default())
+    }
+
+    fn send_from(
+        &self,
+        command: WriterCommand,
+        senders: super::KeySenders,
+    ) -> Result<(), WriteRefused> {
         let Some(writer) = self.writer.as_ref() else {
             return command.refused(WriteRefused::Failed(format!(
                 "Pane {} is read-only because another client owns terminal control",
@@ -570,8 +727,15 @@ impl Session {
             return command.refused(WriteRefused::Full);
         }
         self.unwritten.bytes.fetch_add(cost, Ordering::AcqRel);
+        let typed = command.typed();
+        if typed {
+            self.life.accepted_typed(senders);
+        }
         writer.send(command).or_else(|SendError(command)| {
             self.unwritten.bytes.fetch_sub(cost, Ordering::AcqRel);
+            if typed {
+                self.life.dropped_typed();
+            }
             command.refused(WriteRefused::Failed(
                 "terminal control input channel is closed".to_owned(),
             ))
@@ -590,41 +754,27 @@ impl Session {
         self.send(WriterCommand::Engine { input, command })
     }
 
-    pub(super) fn write(&self, bytes: &[u8]) -> Result<(), WriteRefused> {
-        self.send(WriterCommand::input(bytes))
-    }
-
-    /// Pasted text, which the transport wraps for the pane's paste mode.
-    pub(super) fn paste(&self, text: Vec<u8>) -> Result<(), WriteRefused> {
-        self.send(WriterCommand::Paste(text))
-    }
-
-    /// Named keys, which the transport encodes for the pane's keyboard
-    /// modes; refused, with nothing sent, by a transport that does not read
-    /// them (a holder built before named keys, PRD engine-bundle-3-core-owns
-    /// D-21).
-    pub(super) fn keys(&self, keys: Vec<Key>) -> Result<(), WriteRefused> {
-        if !self.reads_keys {
-            return Err(WriteRefused::Unsupported(format!(
-                "Pane {}'s holder was built before named keys; they were not sent",
-                self.pane_id
-            )));
-        }
-        self.send(WriterCommand::Keys(keys))
-    }
-
-    /// One submission ([`SessionWriter::submit`]); refused, with nothing
-    /// sent, by a transport that does not take it whole.
-    pub(super) fn submit(
+    pub(super) fn input(
         &self,
-        submit: Box<hide_holder_protocol::Submit>,
+        input: super::input::Typed,
+        senders: super::KeySenders,
     ) -> Result<(), WriteRefused> {
-        let submit = super::input::Typed::Submit(submit);
-        self.takes(&submit)?;
-        let super::input::Typed::Submit(submit) = submit else {
-            unreachable!("built above");
+        self.takes(&input)?;
+        let command = match input {
+            super::input::Typed::Bytes(bytes) => WriterCommand::input(&bytes),
+            super::input::Typed::Paste(text) => WriterCommand::Paste(text),
+            super::input::Typed::Keys(keys) => WriterCommand::Keys(keys),
+            super::input::Typed::Submit(submit) => WriterCommand::Submit(submit),
         };
-        self.send(WriterCommand::Submit(submit))
+        self.send_from(command, senders)
+    }
+
+    #[cfg(test)]
+    fn write(&self, bytes: &[u8]) -> Result<(), WriteRefused> {
+        self.input(
+            super::input::Typed::Bytes(bytes.to_vec()),
+            super::KeySenders::CORE,
+        )
     }
 
     /// How the transport takes a submission.
@@ -773,11 +923,14 @@ fn spawn_session_writer(
                     }
                     WriterCommand::Input(bytes) => {
                         echo.input();
-                        (writer.input(&bytes), None, None)
+                        let written = writer.input(&bytes);
+                        ends.life.wrote_typed();
+                        (written, None, None)
                     }
                     WriterCommand::Engine { input, command } => {
                         if !command.begin() {
                             unwritten.bytes.fetch_sub(cost, Ordering::AcqRel);
+                            ends.life.dropped_typed();
                             continue;
                         }
                         echo.input();
@@ -787,6 +940,7 @@ fn spawn_session_writer(
                             super::input::Typed::Keys(keys) => writer.keys(&keys),
                             super::input::Typed::Submit(submit) => writer.submit(&submit),
                         };
+                        ends.life.wrote_typed();
                         let failed = result.as_ref().err().map(|error| error.to_string());
                         command.finish(result);
                         (
@@ -797,15 +951,21 @@ fn spawn_session_writer(
                     }
                     WriterCommand::Submit(submit) => {
                         echo.input();
-                        (writer.submit(&submit), None, None)
+                        let written = writer.submit(&submit);
+                        ends.life.wrote_typed();
+                        (written, None, None)
                     }
                     WriterCommand::Paste(text) => {
                         echo.input();
-                        (writer.paste(&text), None, None)
+                        let written = writer.paste(&text);
+                        ends.life.wrote_typed();
+                        (written, None, None)
                     }
                     WriterCommand::Keys(keys) => {
                         echo.input();
-                        (writer.keys(&keys), None, None)
+                        let written = writer.keys(&keys);
+                        ends.life.wrote_typed();
+                        (written, None, None)
                     }
                     WriterCommand::Mouse(mouse) => (writer.mouse(&mouse), None, None),
                     WriterCommand::Resize(size) => (writer.resize(size), None, None),
@@ -840,16 +1000,35 @@ fn spawn_session_writer(
 /// Reads `events` until the session ends, handing each event to `on_event`,
 /// which answers whether to keep reading. The stream's end, a malformed
 /// message and a read failure are each the session closing, with the reason.
+/// `life` is marked let go when the reader leaves, however it leaves.
 pub(super) fn spawn_reader(
     pane_id: &str,
+    life: WriterLife,
     mut events: Box<dyn SessionEvents>,
     mut on_event: impl FnMut(SessionEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
+    let mut let_go = LetGo {
+        life,
+        answered: false,
+    };
     thread::Builder::new()
         .name(format!("hide-node-terminal-{pane_id}"))
         .spawn(move || {
             loop {
                 let event = events.next_event();
+                match &event {
+                    SessionEvent::Frame { .. } | SessionEvent::Clipboard { .. } => {
+                        let_go.life.heard();
+                    }
+                    SessionEvent::Ended { category, .. } => {
+                        // The holder said what became of the keys: it let
+                        // the connection go, ended the pane, or dropped them,
+                        // which the pane refuses ([`super::dropped_input`]).
+                        let_go.answered = *category == "released"
+                            || super::final_close(category).is_some()
+                            || super::dropped_input(category).is_some();
+                    }
+                }
                 let closed = matches!(event, SessionEvent::Ended { .. });
                 if !on_event(event) || closed {
                     return;
@@ -874,16 +1053,21 @@ impl Drop for Session {
         // gone only once it has exited.
         let child = self.child.take();
         let pane_id = self.pane_id.clone();
+        let life = self.life.clone();
+        // The one bound of this connection's end: the reaper decides it by
+        // then, which also lets the pane's next session open.
+        let deadline = Instant::now() + RELEASE_BOUND;
         // Fields drop in order, so a reaper that cannot start still ends the
         // child before it is counted gone.
         let reaping = Arc::new(Mutex::new(Some(Reaping { cleanup, child })));
         let owned = Arc::clone(&reaping);
+        let reaped = life.clone();
         if let Err(error) = thread::Builder::new()
             .name(format!("hide-node-terminal-reaper-{pane_id}"))
             .spawn(move || {
                 if let Some(acknowledgement) = acknowledgement
                     && acknowledgement
-                        .recv_timeout(Duration::from_secs(1))
+                        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                         .is_err()
                 {
                     crate::diagnostic!(json!({
@@ -891,6 +1075,19 @@ impl Drop for Session {
                         "kind": "terminal.release_unacknowledged",
                         "pane_id": pane_id,
                     }));
+                }
+                // The holder answers the release once it queued what came
+                // before it; its reader reading that answer decides the
+                // connection. Past the bound the reaper decides it, before
+                // its cut can read as an end the holder chose.
+                if !reaped.let_go_by(deadline) {
+                    crate::diagnostic!(json!({
+                        "component": "terminal_session",
+                        "kind": "terminal.release_unanswered",
+                        "pane_id": pane_id,
+                        "bound_ms": RELEASE_BOUND.as_millis(),
+                    }));
+                    reaped.decide(false);
                 }
                 let Reaping { cleanup, child } = owned
                     .lock()
@@ -902,7 +1099,9 @@ impl Drop for Session {
             })
         {
             // Every Session is retired outside the service lock. If no
-            // reaper can start, this caller still owns and completes cleanup.
+            // reaper can start, this caller decides the connection and
+            // completes the cleanup itself.
+            life.decide(false);
             if let Some(Reaping { cleanup, child }) =
                 reaping.lock().unwrap_or_else(|e| e.into_inner()).take()
             {
@@ -924,7 +1123,7 @@ struct Reaping {
     child: Option<ChildHold>,
 }
 
-fn run_cleanup(cleanup: Cleanup) {
+pub(super) fn run_cleanup(cleanup: Cleanup) {
     match cleanup {
         Cleanup::Other(shutdown) => shutdown(),
         Cleanup::None => {}
@@ -938,6 +1137,54 @@ mod tests {
     use std::io::Write;
     use std::sync::Mutex;
     use std::sync::mpsc::Receiver;
+
+    /// A typed command still waiting for its write stays in doubt whatever the
+    /// reader hears, in a review's order: handed to the writer, its write
+    /// blocked, a frame read, the reaper deciding at its bound, then the write
+    /// returning.
+    #[test]
+    fn a_typed_write_still_in_flight_is_in_doubt_when_the_reaper_decides() {
+        let life = WriterLife::new();
+        life.accepted_typed(super::super::KeySenders::CORE);
+        life.heard();
+        life.decide(false);
+        life.wrote_typed();
+        assert!(life.take_doubt_once_decided());
+    }
+
+    /// A frame read clears only the writes that had returned when the reader
+    /// looked: a write that returns between the look and the clearing stays in
+    /// doubt, and two writes are two numbers however close in time.
+    #[test]
+    fn a_frame_clears_only_the_writes_returned_before_it_was_read() {
+        let life = WriterLife::new();
+        life.accepted_typed(super::super::KeySenders::CORE);
+        life.wrote_typed();
+        life.accepted_typed(super::super::KeySenders::CORE);
+        life.wrote_typed();
+        let seen = life.0.flight.read().expect("two completed writes");
+        life.heard();
+        assert!(!life.in_doubt());
+        // The reader looks, then a write returns, then the reader clears what
+        // it saw.
+        life.accepted_typed(super::super::KeySenders::CORE);
+        life.wrote_typed();
+        life.0.flight.heard(seen);
+        assert!(life.in_doubt());
+        life.heard();
+        assert!(!life.in_doubt());
+    }
+
+    /// No time ends a doubt: a key written and never followed is still in doubt
+    /// however long the connection stays silent before it ends.
+    #[test]
+    fn a_typed_write_never_followed_stays_in_doubt() {
+        let life = WriterLife::new();
+        life.accepted_typed(super::super::KeySenders::CORE);
+        life.wrote_typed();
+        life.decide(false);
+        assert!(life.take_doubt_once_decided());
+    }
 
     /// A pipe end that hands each flushed batch of lines to the test.
     struct Sink {
@@ -972,7 +1219,7 @@ mod tests {
     ) -> Result<Sender<WriterCommand>, String> {
         spawn_session_writer(
             pane_id,
-            Box::new(FakeWriter(stdin)),
+            Box::new(FakeWriter::into(stdin)),
             WriterLife::new(),
             unwritten,
             Arc::new(EchoClock::new(pane_id)),
@@ -986,7 +1233,7 @@ mod tests {
         let (_, events) = channel::<SessionEvent>();
         Transport {
             events: Box::new(FakeEvents(events)),
-            writer: Box::new(FakeWriter(stdin)),
+            writer: Box::new(FakeWriter::into(stdin)),
             cleanup: Cleanup::None,
             size: None,
             reads_keys: false,

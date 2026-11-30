@@ -1743,6 +1743,15 @@ mod tests {
         };
         struct NoScreen;
         impl hide_node::terminal::OutputSink for NoScreen {
+            fn key_refused(
+                &self,
+                _pane: &str,
+                _kind: &'static str,
+                _senders: hide_node::terminal::KeySenders,
+            ) -> bool {
+                true
+            }
+
             fn output(&self, _: &str, _: &[u8], _: bool) {}
             fn forget(&self, _: &str) {}
             fn clipboard(&self, _: &str, _: &[u8]) {}

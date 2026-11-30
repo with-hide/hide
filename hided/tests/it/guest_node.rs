@@ -350,6 +350,20 @@ fn a_guests_link_is_served_again_after_it_ends_and_a_new_one_ends_the_one_before
     );
 }
 
+/// A node ends with the test that owns its fixture HOME, whatever still
+/// holds its input: a test the runner killed left its daemons running, each
+/// of them its guest's node, and every later repeat found that node
+/// (with-hide/hide#2833).
+#[test]
+fn a_node_ends_with_the_test_that_owns_its_home_while_its_input_stays_open() {
+    let root = crate::fixtures::fixture_root("hg");
+    let owner = crate::fixtures::own_fixture_home(&root.path().join("home"));
+    let node = Node::start(root.path());
+    node.ready();
+    drop(owner);
+    node.exit();
+}
+
 #[test]
 fn a_node_told_to_end_exits_as_ended() {
     for end in [r#"{"end":"now"}"#, r#"{"end":"after_last_pane"}"#] {

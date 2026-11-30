@@ -19,12 +19,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_core::guest_panes::{MAX_PANES, pane_is_listed};
-use hide_node::terminal::OutputSink;
+use hide_node::terminal::{OutputSink, Refusal, Refusals, ReportSink};
 use hide_node_link::address::guest_pane_id;
-use hide_node_link::terminal::{GridSize, KeyTarget, ScreenInput, TerminalControl, TerminalNode};
+use hide_node_link::terminal::{
+    GridSize, KeyTarget, ScreenInput, TerminalControl, TerminalNode, TerminalReport,
+};
 use hide_peer::protocol::core::Work;
 use hide_peer::protocol::panes::{self, Pane, Panes};
 use hide_peer::protocol::tap::{self, PaneSize, ToHost, ToNode};
@@ -81,6 +83,13 @@ struct State {
     /// stands now, which only a connected guest can say, so it is never
     /// written to the file.
     told: Option<HashMap<String, Work>>,
+    /// Keys no connected tap took: one refused to the screens a window per
+    /// pane, the rest counted, as the router counts keys for a device with
+    /// no link.
+    refused: Refusals,
+    /// The guest is gone and its folder goes: nothing is written into it
+    /// again ([`GuestTap::let_go`]).
+    let_go: bool,
 }
 
 impl State {
@@ -125,6 +134,8 @@ pub struct GuestTap {
     guest: String,
     file: PathBuf,
     hub: Arc<dyn OutputSink>,
+    /// Where a key it could not send is refused, to the screens.
+    reports: Arc<dyn ReportSink>,
     /// Told after a pane joined or left the guest's list.
     changed: Box<dyn Fn() + Send + Sync>,
     state: Mutex<State>,
@@ -139,6 +150,7 @@ impl GuestTap {
         guest: &str,
         file: PathBuf,
         hub: Arc<dyn OutputSink>,
+        reports: Arc<dyn ReportSink>,
         changed: Box<dyn Fn() + Send + Sync>,
     ) -> Arc<Self> {
         let listed = match std::fs::read(&file) {
@@ -161,6 +173,7 @@ impl GuestTap {
             guest: guest.to_owned(),
             file,
             hub,
+            reports,
             changed,
             state: Mutex::new(State {
                 panes: listed
@@ -279,6 +292,27 @@ impl GuestTap {
         }
     }
 
+    /// Ends the connection to the node's tap for good, before the guest's
+    /// folder goes: the pane list is written into it no more. Every write
+    /// runs under the state's lock, so once this returns none is running
+    /// and none starts (with-hide/hide issue 2833).
+    pub fn let_go(&self) {
+        lock(&self.state).let_go = true;
+        self.detach();
+    }
+
+    /// Hands the tap a frame as its reader would.
+    #[cfg(test)]
+    pub(super) fn take_frame(&self, frame: ToHost) {
+        self.take(frame);
+    }
+
+    /// Whether the node's tap welcomed this host on its connection.
+    #[cfg(test)]
+    pub(super) fn welcomed(&self) -> bool {
+        lock(&self.state).version != 0
+    }
+
     /// Ends the connection to the node's tap. The pane list stays: the
     /// panes run in their holders whether or not their node does.
     pub fn detach(&self) {
@@ -311,6 +345,9 @@ impl GuestTap {
             }
             state.writer = Some(writer);
             state.version = 0;
+            for counted in state.refused.close() {
+                counted.log("guest_tap");
+            }
             state.connection
         };
         self.send(&ToNode::Hello {
@@ -432,6 +469,7 @@ impl GuestTap {
                 drop(state);
                 (self.changed)();
             }
+            ToHost::Refused { pane, kind } => self.refused_by_node(&pane, &kind),
             ToHost::Output {
                 pane,
                 full,
@@ -462,6 +500,9 @@ impl GuestTap {
     /// Writes the pane list whole. A list that could not be written is
     /// still the list in memory; the next change writes it again.
     fn save(&self, state: &State) {
+        if state.let_go {
+            return;
+        }
         let listed = Panes {
             version: panes::VERSION,
             panes: state.panes.values().cloned().collect(),
@@ -505,6 +546,62 @@ impl GuestTap {
             reader.shutdown();
         }
         written
+    }
+
+    /// The node refused keys this machine typed into `pane`: told to the
+    /// screens in the node's words, one a window per pane and kind, the rest
+    /// counted. A kind this build does not know stays in the log.
+    fn refused_by_node(&self, pane: &str, kind: &str) {
+        let Some(known) = hide_node::terminal::KEYS_NOT_SENT
+            .iter()
+            .find(|known| **known == kind)
+        else {
+            self.record(
+                "guest_tap.refusal_unknown",
+                json!({"pane": pane, "refusal": kind}),
+            );
+            return;
+        };
+        let tell = {
+            let mut state = lock(&self.state);
+            let now = Instant::now();
+            let tell = state.refused.refuse(pane, known, now) == Refusal::Report;
+            for counted in state.refused.due(now) {
+                counted.log("guest_tap");
+            }
+            tell
+        };
+        if tell {
+            self.reports.report(TerminalReport::Error {
+                pane: guest_pane_id(&self.device, pane),
+                kind: (*known).to_owned(),
+                message: "The guest's node refused keys typed here into this pane".to_owned(),
+            });
+        }
+    }
+
+    /// A key for `pane` that no connected tap took: refused to the screens
+    /// once a window per pane, and counted after that.
+    fn refuse_key(&self, pane: &str) {
+        let tell = {
+            let mut state = lock(&self.state);
+            let now = Instant::now();
+            let tell =
+                state.refused.refuse(pane, "terminal.input_discarded", now) == Refusal::Report;
+            for counted in state.refused.due(now) {
+                counted.log("guest_tap");
+            }
+            tell
+        };
+        if tell {
+            self.record("guest_tap.key_refused", json!({"pane": pane}));
+            self.reports.report(TerminalReport::Error {
+                pane: guest_pane_id(&self.device, pane),
+                kind: "terminal.input_discarded".to_owned(),
+                message: "The guest's terminals are not connected here, so the key was not sent"
+                    .to_owned(),
+            });
+        }
     }
 
     /// Ends the guest's pane for this machine's operator (B10): its node
@@ -595,11 +692,19 @@ impl TerminalNode for GuestTap {
         };
         let frame = match input {
             ScreenInput::Paste(text) if lock(&self.state).version >= tap::PASTE_TAP => {
-                ToNode::Paste { pane, text }
+                ToNode::Paste {
+                    pane: pane.clone(),
+                    text,
+                }
             }
-            ScreenInput::Keys(bytes) | ScreenInput::Paste(bytes) => ToNode::Input { pane, bytes },
+            ScreenInput::Keys(bytes) | ScreenInput::Paste(bytes) => ToNode::Input {
+                pane: pane.clone(),
+                bytes,
+            },
         };
-        self.send(&frame);
+        if !self.send(&frame) {
+            self.refuse_key(&pane);
+        }
     }
 
     fn view(&self, pane: &str, size: GridSize, new_view: bool) {
@@ -635,6 +740,15 @@ pub(crate) mod tests {
     struct Hub(Mutex<Sender<Drawn>>);
 
     impl OutputSink for Hub {
+        fn key_refused(
+            &self,
+            _pane: &str,
+            _kind: &'static str,
+            _senders: hide_node::terminal::KeySenders,
+        ) -> bool {
+            true
+        }
+
         fn output(&self, pane: &str, bytes: &[u8], full: bool) {
             let _ = lock(&self.0).send(Drawn::Output(pane.to_owned(), bytes.to_vec(), full));
         }
@@ -644,21 +758,45 @@ pub(crate) mod tests {
         fn clipboard(&self, _pane: &str, _text: &[u8]) {}
     }
 
+    /// The screens' refusals, as they reached them.
+    struct Refusals(Mutex<Sender<TerminalReport>>);
+
+    impl ReportSink for Refusals {
+        fn report(&self, report: TerminalReport) {
+            let _ = lock(&self.0).send(report);
+        }
+    }
+
     /// A tap over `file` whose hub and list changes a test reads.
     fn tap(file: &Path) -> (Arc<GuestTap>, Receiver<Drawn>, Receiver<()>) {
+        let (tap, drawn, changed, _) = reporting_tap(file);
+        (tap, drawn, changed)
+    }
+
+    /// [`tap`], with what it refused to the screens.
+    fn reporting_tap(
+        file: &Path,
+    ) -> (
+        Arc<GuestTap>,
+        Receiver<Drawn>,
+        Receiver<()>,
+        Receiver<TerminalReport>,
+    ) {
         let (drawn, drawn_here) = mpsc::channel();
         let (changed, changed_here) = mpsc::channel();
+        let (refused, refused_here) = mpsc::channel();
         let changed = Mutex::new(changed);
         let tap = GuestTap::open(
             "macbook",
             "0123456789abcdef",
             file.to_path_buf(),
             Arc::new(Hub(Mutex::new(drawn))),
+            Arc::new(Refusals(Mutex::new(refused))),
             Box::new(move || {
                 let _ = lock(&changed).send(());
             }),
         );
-        (tap, drawn_here, changed_here)
+        (tap, drawn_here, changed_here, refused_here)
     }
 
     /// The next frame the host wrote to the node this test plays.
@@ -693,6 +831,89 @@ pub(crate) mod tests {
             .into_iter()
             .map(|pane| (pane.pane, pane.rows, pane.cols))
             .collect()
+    }
+
+    /// A key for a guest's pane while no tap of its node is connected is
+    /// refused to the screens under the pane's guest address, once a window
+    /// per pane; the keys after it in the window are counted.
+    #[test]
+    fn a_key_no_connected_tap_takes_is_refused_once_a_pane() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let (tap, _drawn, _changed, refused) = reporting_tap(&file);
+        for _ in 0..3 {
+            tap.type_into(
+                KeyTarget::Pane("w1:p1".into()),
+                ScreenInput::Keys(b"ls\r".to_vec()),
+                1,
+            );
+        }
+        let report = refused.recv_timeout(WITHIN).expect("the key was refused");
+        assert!(matches!(
+            &report,
+            TerminalReport::Error { pane, kind, .. }
+                if *pane == guest_pane_id("macbook", "w1:p1") && kind == "terminal.input_discarded"
+        ));
+        assert!(refused.try_recv().is_err(), "told once, then counted");
+        let counted = lock(&tap.state).refused.close();
+        assert_eq!(counted.len(), 1);
+        assert_eq!(counted[0].count, 2);
+    }
+
+    /// A tap let go before its guest's folder goes writes nothing into the
+    /// folder again, whatever its node still sends: a frame taken after it
+    /// leaves no pane list behind.
+    #[test]
+    fn a_tap_let_go_writes_nothing_into_the_guests_folder() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let (tap, _drawn, _changed) = tap(&file);
+        tap.let_go();
+        tap.take(ToHost::Welcome {
+            version: tap::NEWEST_TAP,
+            panes: vec![size("w1:p1", 24, 80)],
+        });
+        tap.take(ToHost::Pane(size("w1:p2", 24, 80)));
+        assert!(!file.exists());
+        assert!(!root.path().join("h").exists());
+    }
+
+    /// The node's refusal of keys this machine typed reaches the screens
+    /// under the pane's guest address, in the node's kind, once a window; a
+    /// kind this build does not know stays in the log.
+    #[test]
+    fn a_nodes_refusal_of_the_keys_typed_here_reaches_the_screens() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let (tap, _drawn, _changed, refused) = reporting_tap(&file);
+        tap.attach(&endpoint);
+        let mut node = listener.accept().unwrap();
+        assert!(matches!(heard(&mut node), ToNode::Hello { .. }));
+        for kind in [
+            "terminal.input_some_later_kind",
+            "terminal.input_discarded",
+            "terminal.input_discarded",
+        ] {
+            say(
+                &mut node,
+                &ToHost::Refused {
+                    pane: "w1:p1".to_owned(),
+                    kind: kind.to_owned(),
+                },
+            );
+        }
+        let report = refused.recv_timeout(WITHIN).expect("the refusal was told");
+        assert!(matches!(
+            &report,
+            TerminalReport::Error { pane, kind, .. }
+                if *pane == guest_pane_id("macbook", "w1:p1") && kind == "terminal.input_discarded"
+        ));
+        assert!(
+            refused.recv_timeout(Duration::from_millis(200)).is_err(),
+            "told once a window"
+        );
     }
 
     /// with-hide/hide issue 2952: a screen's paste reaches a node that welcomed

@@ -125,20 +125,48 @@ impl Window {
             .unwrap();
     }
 
+    /// Waits until the daemon has read everything this screen sent: it reads
+    /// a screen's frames in order, so the pong to a ping sent last proves it,
+    /// as the renderer's events do (`support::remote_delivery::renderer`). A
+    /// socket dropped before then with frames still unread is reset, and the
+    /// daemon's system throws away what it received and had not read yet.
+    async fn read_through(&mut self) {
+        self.0
+            .send(Message::Ping(b"read".to_vec().into()))
+            .await
+            .unwrap();
+        self.frame_of("the pong after what this screen sent", |message| {
+            matches!(message, Message::Pong(_))
+        })
+        .await;
+    }
+
     /// The next frame `wanted` takes, of those the daemon sends this screen.
     async fn frame(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let text = |message: &Message| match message {
+            Message::Text(text) => serde_json::from_str::<Value>(text).ok(),
+            _ => None,
+        };
+        let message = self
+            .frame_of(what, |message| {
+                text(message).is_some_and(|value| wanted(&value))
+            })
+            .await;
+        text(&message).unwrap()
+    }
+
+    /// The next message `wanted` takes, of those the daemon sends this screen.
+    async fn frame_of(&mut self, what: &str, wanted: impl Fn(&Message) -> bool) -> Message {
         let deadline = Instant::now() + WITHIN;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let frame = tokio::time::timeout(left, self.0.next())
+            let message = tokio::time::timeout(left, self.0.next())
                 .await
                 .unwrap_or_else(|_| panic!("no {what} came"))
                 .expect("the connection closed")
                 .unwrap();
-            let Message::Text(text) = frame else { continue };
-            let value: Value = serde_json::from_str(&text).unwrap();
-            if wanted(&value) {
-                return value;
+            if wanted(&message) {
+                return message;
             }
         }
     }

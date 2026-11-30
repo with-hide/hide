@@ -11,13 +11,14 @@ import {
   safeName,
   stageDeskFiles,
   submitAttachments,
+  submitFiles,
   submitExplorerImage,
   submitThreadInput,
   type AttachmentInput,
 } from "./attachments";
 import { useShellStore } from "./store";
 import { configureFileBytes, receiveBytes } from "./fileBytes";
-import type { TerminalPane } from "./snapshot";
+import type { SnapshotRest, TerminalPane } from "./snapshot";
 
 function pane(pane_id: string, transport_generation = 1): TerminalPane {
   return { pane_id, closed: false, exit_code: null, transport_state: "controlling", transport_message: null, transport_generation };
@@ -281,4 +282,42 @@ describe("a Desk message's files (desk-2-ui B41, B42)", () => {
     const staged = stageDeskFiles([{ name: "edge.zip", bytes: new Uint8Array(20 * 1024 * 1024) }]);
     expect(staged && "stages" in staged ? staged.stages : null).toHaveLength(1);
   });
+});
+
+
+it("an already offline device pane neither reads nor stages dropped or pasted files", async () => {
+  const paneId = "remote:other:pane:w1:p1";
+  const { events, binaries } = capture();
+  const reads: string[] = [];
+  useShellStore.setState({ attachmentRefusal: null, rest: { status: { remote: [{ target_id: "other", state: "stale", session: {
+    agents: [{ pane_id: paneId, device_id: "other", device_pane_id: "w1:p1" }], workspaces: [],
+  } }] } } as unknown as SnapshotRest });
+  const file = { name: "photo.png", size: 1, arrayBuffer: async () => { reads.push("file"); return new ArrayBuffer(1); } } as File;
+  await submitFiles(paneId, [file], false);
+  await submitFiles(paneId, [file], true);
+  submitAttachments(paneId, [{ name: "photo.png", bytes: new Uint8Array([9]) }], true);
+  await submitExplorerImage(paneId, { path: "/work/photo.png", device: "other", root: "/work" } as Parameters<typeof submitExplorerImage>[1]);
+  expect(reads).toEqual([]);
+  expect(events).toEqual([]);
+  expect(binaries).toEqual([]);
+  expect(useShellStore.getState().attachmentRefusal).toBeNull();
+});
+
+
+it("a file accepted before the page learns it is offline still reaches staging after its read", async () => {
+  const paneId = "remote:other:pane:w1:p1";
+  const { events, binaries } = capture();
+  const remote = { target_id: "other", state: "connected", session: {
+    agents: [{ pane_id: paneId, device_id: "other", device_pane_id: "w1:p1" }], workspaces: [],
+  } };
+  useShellStore.setState({ attachmentRefusal: null, rest: { status: { remote: [remote] } } as unknown as SnapshotRest });
+  let finishRead!: (bytes: ArrayBuffer) => void;
+  const file = { name: "photo.png", size: 1, arrayBuffer: () => new Promise<ArrayBuffer>((resolve) => { finishRead = resolve; }) } as File;
+  const accepted = submitFiles(paneId, [file], false);
+  useShellStore.setState({ rest: { status: { remote: [{ ...remote, state: "stale" }] } } as unknown as SnapshotRest });
+  finishRead(new Uint8Array([9]).buffer);
+  await accepted;
+  expect(events.map((event) => event.kind)).toEqual(["attachment_stage", "attachment_commit"]);
+  expect(events[1]!.payload.pane_id).toBe(paneId);
+  expect(decodeFrame(binaries[0]!).body).toEqual(new Uint8Array([9]));
 });
