@@ -256,6 +256,11 @@ impl Router {
         }
     }
 
+    /// Where the screens' refusals go: a guest's tap reports its own there.
+    pub fn reports(&self) -> Arc<dyn ReportSink> {
+        Arc::clone(&self.reports)
+    }
+
     /// The device a scoped pane id names, and the device's own id for it.
     fn device_of(pane: &str) -> Option<(&str, &str)> {
         match PaneAddress::parse(pane) {

@@ -999,7 +999,7 @@ pub(super) const MAX_PANE_KEY_LINES: usize = 2048;
 pub(super) const MAX_KEY_PANES: usize = hide_node_link::terminal::MAX_ATTACHED_PANES;
 /// The panes a report-once set remembers by name; past it the rest share
 /// [`OTHER_PANES`], so keys to made-up pane ids cannot grow the set.
-pub(super) const REMEMBERED_PANES: usize = 256;
+pub const REMEMBERED_PANES: usize = 256;
 const OTHER_PANES: &str = "*";
 const STALLED: &str =
     "terminal lines waited past what one device link may hold, so the link is treated as stalled";
@@ -1045,12 +1045,19 @@ struct ProxyState {
     states: HashMap<String, Option<PaneTerminalState>>,
     stopping: bool,
     permits: HashMap<u64, (Instant, super::permit::Permit)>,
+    /// Panes whose keys the link took after the last line it brought back
+    /// from the device: if the link ends now, those keys may not have
+    /// arrived. Remembered by [`first_told`]; emptied by each line heard.
+    unheard: HashSet<String>,
+    /// Keys refused without a report, after their pane was told the link
+    /// failed or while the link stops: counted, and logged when it stops.
+    refused_untold: u64,
 }
 
 /// Notes in a report-once set that `pane` was told: true the first time.
 /// At most [`REMEMBERED_PANES`] panes are remembered by name and the rest
 /// share one entry, so keys to made-up pane ids are told once between them.
-fn first_told(set: &mut HashSet<String>, pane: &str) -> bool {
+pub fn first_told(set: &mut HashSet<String>, pane: &str) -> bool {
     if set.contains(pane) {
         return false;
     }
@@ -1219,6 +1226,9 @@ struct ProxyShared {
     /// The log records this link's lines made in the current second.
     records: Mutex<RecordWindow>,
     permits: Arc<std::sync::atomic::AtomicUsize>,
+    /// [`ProxyState::unheard`] may name a pane: a line heard takes the
+    /// state's lock only then, never for every frame.
+    keys_unheard: std::sync::atomic::AtomicBool,
 }
 
 /// How many log records, and how many bytes of them, a device's lines may
@@ -1302,6 +1312,7 @@ impl DeviceTerminals {
             ready: Condvar::new(),
             records: Mutex::default(),
             permits: Arc::default(),
+            keys_unheard: Default::default(),
             sink,
         });
         let writer = Arc::clone(&shared);
@@ -1364,12 +1375,28 @@ impl Drop for DeviceTerminals {
     fn drop(&mut self) {
         // The writer ends after the line it is writing, if any; nothing
         // waits for it here, since this runs under the core's lock.
-        {
+        let refused_after_failure = {
             let mut state = lock(&self.shared.state);
             state.stopping = true;
             state.permits.clear();
-        }
+            // A writer that saw the link fail has left: the count is logged
+            // here, as a running writer logs it when it stops.
+            if state.failed.is_some() {
+                std::mem::take(&mut state.refused_untold)
+            } else {
+                0
+            }
+        };
         self.shared.ready.notify_all();
+        if refused_after_failure > 0 {
+            self.shared.link_left(
+                HashMap::new(),
+                HashSet::new(),
+                refused_after_failure,
+                "failed",
+                false,
+            );
+        }
     }
 }
 
@@ -1437,6 +1464,7 @@ impl TerminalNode for DeviceTerminals {
             let mut state = lock(&self.shared.state);
             if let Some(reason) = state.failed.clone() {
                 if !first_told(&mut state.told_failed, &pane) {
+                    state.refused_untold += 1;
                     return;
                 }
                 Some(("terminal.device_disconnected", reason, None, "link"))
@@ -1444,6 +1472,7 @@ impl TerminalNode for DeviceTerminals {
                 // Reported once, when the cap was passed.
                 return;
             } else if state.stopping {
+                state.refused_untold += 1;
                 return;
             } else {
                 if let Some(cap) = state.pane_cap_passed(&pane, &input) {
@@ -1538,6 +1567,68 @@ impl ProxyShared {
         self.log_unwritten(stalled.unwritten, STALLED);
     }
 
+    /// What a link that ended or stopped leaves: keys it never wrote,
+    /// logged, and refused to whoever typed them when `tell_unsent` (a link
+    /// that stopped, where no pane may read its end); panes whose keys it
+    /// wrote after the last line it heard, told they may not have arrived;
+    /// and the count of keys refused untold.
+    fn link_left(
+        &self,
+        unsent: HashMap<String, usize>,
+        unheard: HashSet<String>,
+        refused_untold: u64,
+        reason: &str,
+        tell_unsent: bool,
+    ) {
+        let told: Vec<String> = if tell_unsent {
+            unsent.keys().cloned().collect()
+        } else {
+            Vec::new()
+        };
+        self.log_unwritten(unsent, reason);
+        for pane in told {
+            self.sink.report(
+                &self.device,
+                TerminalReport::Error {
+                    pane,
+                    kind: "terminal.input_discarded".to_owned(),
+                    message: "The connection to the device closed before these keys were sent"
+                        .to_owned(),
+                },
+            );
+        }
+        for pane in unheard {
+            if pane == OTHER_PANES {
+                continue;
+            }
+            crate::diagnostic!(json!({
+                "component": "device_terminal",
+                "kind": "terminal.keys_unconfirmed",
+                "device": self.device,
+                "link": self.link,
+                "pane_id": pane,
+                "reason": reason,
+            }));
+            self.sink.report(
+                &self.device,
+                TerminalReport::Error {
+                    pane,
+                    kind: "terminal.input_unconfirmed".to_owned(),
+                    message: "The connection to the device closed just after these keys were sent, so they may not have arrived".to_owned(),
+                },
+            );
+        }
+        if refused_untold > 0 {
+            crate::diagnostic!(json!({
+                "component": "device_terminal",
+                "kind": "terminal.keys_refused_untold",
+                "device": self.device,
+                "link": self.link,
+                "count": refused_untold,
+            }));
+        }
+    }
+
     fn log_unwritten(&self, unwritten: HashMap<String, usize>, reason: &str) {
         for (pane, bytes) in unwritten {
             crate::diagnostic!(json!({
@@ -1582,6 +1673,12 @@ impl ProxyShared {
     }
 
     fn inbound(&self, line: &[u8]) {
+        if self
+            .keys_unheard
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            lock(&self.state).unheard.clear();
+        }
         let up = match serde_json::from_slice::<TerminalLine<TerminalUp>>(line) {
             Ok(line) => line.terminal,
             Err(error) => {
@@ -1740,6 +1837,11 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
                 state.expire_permits(Instant::now());
                 if state.stopping {
                     state.permits.clear();
+                    let unsent = unwritten_keys(state.lines.drain(..));
+                    let unheard = std::mem::take(&mut state.unheard);
+                    let refused = std::mem::take(&mut state.refused_untold);
+                    drop(state);
+                    shared.link_left(unsent, unheard, refused, "stopped", true);
                     return;
                 }
                 if state.end_link {
@@ -1792,6 +1894,12 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
         let reason = match sent {
             Ok(()) => {
                 state.sent(&next);
+                if let Waiting::Keys { pane, .. } = &next {
+                    first_told(&mut state.unheard, pane);
+                    shared
+                        .keys_unheard
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
                 continue;
             }
             Err(LineRefused::Busy) if state.end_link => {
@@ -1825,8 +1933,12 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
         state.end_link = false;
         state.failed = Some(reason.clone());
         state.permits.clear();
+        let unheard = std::mem::take(&mut state.unheard);
         drop(state);
-        shared.log_unwritten(unwritten, &reason);
+        // The pane's state reads the link's end, so keys it never wrote go
+        // to the log; keys it wrote are told, since nothing says whether
+        // they arrived.
+        shared.link_left(unwritten, unheard, 0, &reason, false);
         return;
     }
 }

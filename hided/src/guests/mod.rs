@@ -241,6 +241,10 @@ impl hide_node::terminal::OutputSink for NoScreens {
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
 }
 
+impl hide_node::terminal::ReportSink for NoScreens {
+    fn report(&self, _report: hide_node_link::terminal::TerminalReport) {}
+}
+
 /// What became of the device helper's ask for its folder back
 /// ([`Guests::release_helper`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -506,9 +510,15 @@ impl Guests {
     /// holds, takes this machine's screens to them from now on, and is
     /// connected whenever `node` is ready.
     fn tap_of(self: &Arc<Self>, guest: &PeerKey, device: &str, node: &GuestNode) -> Arc<GuestTap> {
-        let hub: Arc<dyn hide_node::terminal::OutputSink> = match &self.screens {
-            Some(screens) => Arc::clone(&screens.core.outputs) as _,
-            None => Arc::new(NoScreens),
+        let (hub, reports): (
+            Arc<dyn hide_node::terminal::OutputSink>,
+            Arc<dyn hide_node::terminal::ReportSink>,
+        ) = match &self.screens {
+            Some(screens) => (
+                Arc::clone(&screens.core.outputs) as _,
+                screens.core.terminals.reports(),
+            ),
+            None => (Arc::new(NoScreens), Arc::new(NoScreens)),
         };
         let guests = Arc::downgrade(self);
         let listed = *guest;
@@ -517,6 +527,7 @@ impl Guests {
             &guest.short(),
             layout::guest_panes(&self.state_dir, guest),
             hub,
+            reports,
             Box::new(move || {
                 if let Some(guests) = guests.upgrade() {
                     guests.tell_core();
