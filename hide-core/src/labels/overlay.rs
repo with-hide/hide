@@ -263,19 +263,19 @@ impl LabelOverlay {
                 )
             });
             // A session no read found a file of proves no label, but the read
-            // under this state is a fact of its own: no turn of it ran.
+            // is a fact of its own, held as the record's facts are until a
+            // read finds the file: no turn of it ran up to the state it was
+            // asked under.
             let unrecorded = label
                 .unrecorded
                 .as_ref()
-                .is_some_and(|(session, seq)| {
-                    reference.as_deref() == Some(session.as_str())
-                        && agent.state_change_seq == Some(*seq)
-                })
-                .then_some(hide_session::turns::TurnEnded::Unanswered);
+                .filter(|(session, _)| reference.as_deref() == Some(session.as_str()))
+                .map(|(_, seq)| *seq);
             if !label.proves(reference.as_deref()) {
-                if unrecorded.is_some() {
+                if let Some(seq) = unrecorded {
                     agent.facts = Some(RowFacts {
-                        turn_ended: unrecorded,
+                        turn_ended: Some(hide_session::turns::TurnEnded::Unanswered),
+                        record_seq: Some(seq),
                         ..RowFacts::default()
                     });
                 }
@@ -300,22 +300,24 @@ impl LabelOverlay {
             facts.user_turn = label.user_turn.as_ref().and_then(|(seq, fact)| {
                 (agent.state_change_seq == Some(*seq)).then(|| fact.clone())
             });
+            // What the record says of the turn's end, its answered calls and
+            // the background work it left holds until a newer read says
+            // otherwise: the engine's state moving (a key, a resize, a turn
+            // of its screen) writes nothing in the session. The state it was
+            // read under goes with it, so whoever orders it against a turn
+            // (`agent_hooks::facts`, `agent_state::agent_turn`) can.
+            facts.record_seq = label.turn.map(|(seq, _)| seq);
             facts.answered_calls = label
                 .answered_calls
                 .as_ref()
-                .filter(|(seq, _)| agent.state_change_seq == Some(*seq))
                 .map(|(_, calls)| calls.clone())
                 .unwrap_or_default();
-            facts.turn_ended = label
-                .turn_ended
-                .filter(|(seq, _)| agent.state_change_seq == Some(*seq))
-                .map(|(_, ended)| ended)
-                .or(unrecorded);
-            if let Some((_, read)) = label
-                .wake
-                .as_ref()
-                .filter(|(seq, _)| agent.state_change_seq == Some(*seq))
-            {
+            facts.turn_ended = label.turn_ended.map(|(_, ended)| ended);
+            if let Some(seq) = unrecorded.filter(|_| facts.turn_ended.is_none()) {
+                facts.turn_ended = Some(hide_session::turns::TurnEnded::Unanswered);
+                facts.record_seq = Some(seq);
+            }
+            if let Some((_, read)) = label.wake.as_ref() {
                 let live = read
                     .expiries
                     .iter()
@@ -403,6 +405,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         wake_vanished: false,
         turn_ended: None,
         answered_calls: Vec::new(),
+        record_seq: None,
         asks_again: Vec::new(),
     }
 }

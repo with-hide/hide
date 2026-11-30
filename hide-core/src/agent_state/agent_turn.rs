@@ -391,6 +391,10 @@ pub(crate) struct Turns {
 struct Pane {
     who: Who,
     kept: Kept,
+    /// The engine state the running or last turn began in, when the core saw
+    /// it begin: a session read made under it or before says nothing of how
+    /// that turn ended, since the record may still hold the turn before.
+    began: Option<u64>,
     /// The screen's refusal and the engine state it was read under.
     screen: Option<(Option<u64>, ScreenSaw)>,
 }
@@ -463,6 +467,26 @@ impl Kept {
     /// rest the pane was last shown in was a wait (`settle`): its turn was
     /// not over, and working, asking or unreadable again is the same turn.
     fn next(self, moment: Moment, now_unix_ms: u64, waited: bool) -> Self {
+        self.step(moment, now_unix_ms, waited).0
+    }
+
+    /// [`Self::next`], and whether the pass began a turn of its own.
+    fn step(self, moment: Moment, now_unix_ms: u64, waited: bool) -> (Self, bool) {
+        let next = self.follow(moment, now_unix_ms, waited);
+        let resumed = waited
+            && matches!(
+                self,
+                Self::Resting {
+                    before: Some(Some(_))
+                }
+            );
+        let began = matches!(self, Self::Resting { .. })
+            && !matches!(next, Self::Resting { .. })
+            && !resumed;
+        (next, began)
+    }
+
+    fn follow(self, moment: Moment, now_unix_ms: u64, waited: bool) -> Self {
         match (self, moment) {
             (Self::Seen(at), Moment::Resting) => Self::Resting {
                 before: Some(Some(at)),
@@ -508,25 +532,36 @@ impl Turns {
             };
             let pane = key(pane);
             let who = Who::of(agent);
-            let mut turn = make(agent, Kept::Unseen);
             // Another agent or session in the pane is a pane seen anew.
             if self.panes.get(&pane).is_some_and(|kept| kept.who != who) {
                 self.panes.remove(&pane);
             }
+            if let Some(kept) = self.panes.get(&pane) {
+                forget_end_read_before(agent, kept.began);
+            }
+            let mut turn = make(agent, Kept::Unseen);
             let mut first = false;
             let kept = self.panes.entry(pane.clone()).or_insert_with(|| {
                 first = true;
+                let kept = Kept::first(Moment::of(turn.shown.phase));
                 Pane {
                     who,
-                    kept: Kept::first(Moment::of(turn.shown.phase)),
+                    kept,
+                    began: (kept == Kept::Unseen)
+                        .then_some(agent.state_change_seq)
+                        .flatten(),
                     screen: None,
                 }
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
-                kept.kept =
+                let (next, began) =
                     kept.kept
-                        .next(Moment::of(turn.shown.phase), now_unix_ms, waited(&pane));
+                        .step(Moment::of(turn.shown.phase), now_unix_ms, waited(&pane));
+                kept.kept = next;
+                if began {
+                    kept.began = agent.state_change_seq;
+                }
             }
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
             agent.turn = Some(turn);
@@ -553,6 +588,20 @@ impl Turns {
         if let Some(kept) = self.panes.get_mut(pane) {
             kept.screen = Some((seq, saw));
         }
+    }
+}
+
+/// A session read made under the engine state the pane's turn `began` in,
+/// or an earlier one, may hold the turn before it: what it says of how the
+/// last turn ended is not this turn's, so the turn is made without it.
+fn forget_end_read_before(agent: &mut SessionAgentPayload, began: Option<u64>) {
+    let Some(facts) = agent.facts.as_mut() else {
+        return;
+    };
+    if facts.turn_ended.is_some()
+        && began.is_some_and(|began| facts.record_seq.is_none_or(|read| read <= began))
+    {
+        facts.turn_ended = None;
     }
 }
 
@@ -699,6 +748,38 @@ mod tests {
         assert_eq!(hooked.ended, Some(TurnEnd::NeverRan));
         let finished = turn(&mut starts, unrecorded("done", 9, HookTurn::Done), 5_000);
         assert_eq!(finished.ended, Some(TurnEnd::Done));
+    }
+
+    /// The record's word on how a turn ended holds while the engine's state
+    /// moves (a key, a resize), and a read made before a turn began never
+    /// says how that turn ended.
+    #[test]
+    fn a_turn_s_end_holds_over_later_states_and_an_older_read_is_not_the_next_turn_s() {
+        let read = |status: &str, seq: u64, ended, record_seq: u64| {
+            let mut payload = payload(status, seq, None);
+            payload.agents[0].facts = Some(crate::request_view::RowFacts {
+                turn_ended: Some(ended),
+                record_seq: Some(record_seq),
+                ..Default::default()
+            });
+            payload
+        };
+        use hide_session::turns::TurnEnded::{Interrupted, Unanswered};
+        let mut starts = Turns::default();
+        laid(&mut starts, payload("idle", 3, None), 1_000);
+        laid(&mut starts, payload("working", 4, None), 2_000);
+        let cancelled = turn(&mut starts, read("idle", 5, Unanswered, 5), 3_000);
+        assert_eq!(cancelled.ended, Some(TurnEnd::NeverRan));
+        // A resize moves the engine's state; the session holds nothing new.
+        let resized = turn(&mut starts, read("idle", 6, Unanswered, 5), 4_000);
+        assert_eq!(resized.ended, Some(TurnEnd::NeverRan));
+        // The next turn begins under state 7 and rests under 8 before its
+        // read lands: the read under 5 is the last turn's.
+        laid(&mut starts, read("working", 7, Unanswered, 5), 5_000);
+        let unread = turn(&mut starts, read("idle", 8, Interrupted, 7), 6_000);
+        assert_eq!(unread.ended, Some(TurnEnd::Done));
+        let landed = turn(&mut starts, read("idle", 8, Interrupted, 8), 7_000);
+        assert_eq!(landed.ended, Some(TurnEnd::Interrupted));
     }
 
     /// The pane's turn laid by a pass at `now`, whose last shown rest was a

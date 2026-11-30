@@ -5484,6 +5484,55 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     assert_eq!(shown_facts(&worker, &done).unwrap().wake_devices, 1);
 }
 
+/// Mission-115 stop-restore: a background task the record shows started and
+/// not ended stays counted when the engine's state moves with nothing
+/// written in the session (a key in the terminal, a resize, a tab switched
+/// to), and so does how the turn ended; only a newer read changes them.
+/// Before, every record fact was laid only for the state it was read under,
+/// so between the state moving and the next read landing the row waited on
+/// nothing and read as a finished rest.
+#[test]
+fn the_record_s_facts_hold_while_the_engine_state_moves_until_a_newer_read() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let path = claude_background_session(&harness, "held", "c0000000-0000-4000-8000-000000000002");
+    let done = agent(&path, "done", 5);
+    observe(&mut worker, &done);
+    settle(&mut worker, &woken);
+    let read = shown_facts(&worker, &done).expect("the read's facts");
+    assert_eq!((read.wake_devices, read.record_seq), (1, Some(5)));
+
+    // The engine moves on, and no read under the new state has landed.
+    let moved = agent(&path, "done", 6);
+    let facts = shown_facts(&worker, &moved).expect("the facts after the state moved");
+    assert_eq!(facts.wake_devices, 1, "the task is still running");
+    assert_eq!(facts.record_seq, Some(5), "read under the state before");
+    assert_eq!(
+        crate::agent_state::axes::background_left(&shown_row(&worker, &moved)),
+        1
+    );
+
+    // The record says the task ended: the next read takes it off.
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    std::io::Write::write_all(
+        &mut file,
+        format!(
+            "{}\n",
+            json!({"type":"queue-operation","operation":"enqueue","timestamp":"2026-10-01T00:00:09Z",
+                "content":"<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>"})
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    observe(&mut worker, &moved);
+    settle(&mut worker, &woken);
+    assert_eq!(shown_facts(&worker, &moved).unwrap().wake_devices, 0);
+}
+
 /// A turn that asked the operator something and stopped, its answer not yet
 /// in the session file: the engine reads the stop from the screen, and the
 /// agent writes its records after it.
@@ -7197,10 +7246,11 @@ fn a_read_that_finds_no_session_file_says_no_turn_ran_for_its_state() {
         shown_facts(&worker, &rested).and_then(|facts| facts.turn_ended),
         Some(hide_session::turns::TurnEnded::Unanswered)
     );
-    // Another state of the engine has no read of its own yet.
+    // The engine's state moving writes nothing in the session: the read
+    // holds until another lands (mission-115 stop-restore).
     assert_eq!(
         shown_facts(&worker, &agent(&path, "done", 6)).and_then(|facts| facts.turn_ended),
-        None
+        Some(hide_session::turns::TurnEnded::Unanswered)
     );
 
     let written = harness.session(

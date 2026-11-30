@@ -70,10 +70,11 @@ pub struct RowFacts {
     /// A native unanswered question or plan, proven for this current session
     /// and the engine state. Absence conveys no invented question text.
     pub(crate) user_turn: Option<hide_session::turns::UserTurnFact>,
-    /// How many background tasks the session read proves are still running
-    /// and will wake the agent when they end, as read for the agent's current
-    /// the engine state. Zero is "none proven", which for an agent whose session
-    /// cannot report them is every case.
+    /// How many background tasks the session's last complete read proves
+    /// are still running and will wake the agent when they end: the ones its
+    /// record shows started and not ended. It holds until a newer read, so
+    /// the engine's state moving does not change it. Zero is "none proven",
+    /// which for an agent whose session cannot report them is every case.
     pub(crate) wake_devices: u32,
     /// The turn that just ended in the agent's current engine state has not
     /// had its session read yet, so whether a background task will wake the
@@ -82,15 +83,19 @@ pub struct RowFacts {
     /// The devices the agent waited for died with their process and nothing
     /// has begun since (B16).
     pub(crate) wake_vanished: bool,
-    /// How the session's last turn ended, as read for the agent's current
-    /// the engine state; `None` while it runs or the read does not settle it. It
-    /// ends a hook's turn that began before that state
-    /// (`agent_hooks::facts`).
+    /// How the session's last turn ended, as its last complete read says;
+    /// `None` while it runs or the read does not settle it. It ends a hook's
+    /// turn that began before the state it was read under
+    /// (`agent_hooks::facts`), and says how a turn that began before that
+    /// state ended (`agent_state::agent_turn`).
     pub(crate) turn_ended: Option<hide_session::turns::TurnEnded>,
-    /// The keys of the session's last tool calls that have a result, as
-    /// read for the agent's current engine state: a hook's wait on one of
-    /// them that began before that state is over (`agent_hooks::facts`).
+    /// The keys of the session's last tool calls that have a result, as its
+    /// last complete read says: a hook's wait on one of them that began
+    /// before the state it was read under is over (`agent_hooks::facts`).
     pub(crate) answered_calls: Vec<String>,
+    /// The engine's `state_change_seq` the record facts above (`wake_devices`,
+    /// `wake_vanished`, `turn_ended`, `answered_calls`) were read under.
+    pub(crate) record_seq: Option<u64>,
     /// The record ids of the open questions the session's last turn asked
     /// again and did nothing else, as the label's judgment read it while that
     /// turn ended on a question; empty for any other turn. A read of every
