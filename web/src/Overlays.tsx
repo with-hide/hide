@@ -470,7 +470,8 @@ export function FindBar({ actions }: { actions: Actions }) {
   const paneId = useShellStore((s) => s.focusedPaneId);
   // The open thread when it is this pane's conversation, shown over its terminal.
   const thread = useShellStore((s) => (s.sessionThread?.pane_id === paneId && s.sessionThread.state !== "closed" ? s.sessionThread : null));
-  const conversation = useUiStore((s) => paneId !== null && s.paneConversation?.paneId === paneId) && thread !== null;
+  // The same rule ⌘F opened the bar by (`openFind`): the pane shows its conversation, whether or not its record is read yet.
+  const conversation = useUiStore((s) => paneId !== null && s.paneConversation?.paneId === paneId);
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const pending = useUiStore((s) => s.agentFindRequest);
   const [term, setTerm] = useState("");
@@ -494,10 +495,11 @@ export function FindBar({ actions }: { actions: Actions }) {
   // searched, so typing continues where it was (B5).
   const dismiss = useRef(() => {});
   dismiss.current = () => {
-    if (conversation && thread) {
-      actions.findInThread(thread.generation, "", 0);
+    if (conversation) {
+      if (thread) actions.findInThread(thread.generation, "", 0);
       close("find");
-      document.querySelector<HTMLElement>(`[data-pane-conversation="${CSS.escape(paneId ?? "")}"] [data-desk-composer-input]`)?.focus();
+      const cover = Array.from(document.querySelectorAll<HTMLElement>("[data-pane-conversation]")).find((one) => one.dataset.paneConversation === paneId);
+      cover?.querySelector<HTMLElement>("[data-desk-composer-input]")?.focus();
       return;
     }
     if (paneId) actions.find(paneId, "", 0);
@@ -508,8 +510,9 @@ export function FindBar({ actions }: { actions: Actions }) {
   if (!open) return null;
   // `older` is up the page: in a conversation the first Enter lands on the newest hit and each next one goes older.
   const submit = (older: boolean) => {
-    if (conversation && thread) actions.findInThread(thread.generation, term, older ? 1 : -1);
-    else if (paneId) actions.find(paneId, term, older ? -1 : 1);
+    if (conversation) {
+      if (thread) actions.findInThread(thread.generation, term, older ? 1 : -1);
+    } else if (paneId) actions.find(paneId, term, older ? -1 : 1);
   };
   // The core's index is already 1-based, and 0 while nothing matches.
   const found = conversation ? threadFindCount(threadFind, thread?.generation ?? null, term, { searching: t("shell.findSearching"), changed: t("shell.findRecordChanged"), unavailable: t("shell.findUnavailable") }) : null;

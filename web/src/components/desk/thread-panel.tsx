@@ -295,7 +295,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const reachBottom = () => {
     const newer = thread?.newer ?? "idle";
     if (taken || !thread?.detached || (newer !== "idle" && newer !== "failed")) return;
-    const state = `${thread.generation}:${newer}:${history?.pages[0]?.start ?? ""}`;
+    // A page read in below changes the newest kept page, so the next end asks again.
+    const state = `${thread.generation}:${newer}:${history?.pages.length ?? 0}:${history?.pages.at(-1)?.start ?? ""}`;
     if (askedNewer.current === state) return;
     askedNewer.current = state;
     actions.readNewerThread(thread.generation);

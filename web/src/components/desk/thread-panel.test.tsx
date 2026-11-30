@@ -411,6 +411,15 @@ it("reads the pages after a detached conversation at its end, once per state, an
   await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "failed" }) }));
   await scrollConversation(container, "end");
   expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+  // A page read in below, after the oldest kept one: the next end asks for the one after it.
+  const kept = { record: "r1", start: 0, updates: [said("앞")], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [kept] } }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(3);
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "loading" }) }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [kept, { ...kept, start: 500 }] } }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(4);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-thread-latest]")!.click());
   expect(actions.readLatestThread).toHaveBeenCalledWith(4);
 });
