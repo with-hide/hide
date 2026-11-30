@@ -97,6 +97,7 @@ When the operator chose to end that work with the removal (`pairing_remove` with
 A node told to end now reports each pane as gone on its tap and waits up to 2 s for the tap to take that before it exits, so the host's list does not keep panes that no longer run.
 The two words come on two threads and are applied one at a time, and the grant list's word never weakens an "end now" already given.
 Once a guest that was taken off has no pane and its node has stopped, its place among the guests, the screens' way to its panes and its whole `g/<key>` folder are removed; a folder of a guest with no grant that nothing was started from since the daemon's start is removed in the same sweep.
+The host's tap for that guest is let go first (`GuestTap::let_go`), so the pane list it keeps in the folder is written no more before the folder goes, and a frame its node still sends leaves nothing behind; before 2026-11-30 the tap was detached only after the removal, and a frame taken during it made the removal fail with `Directory not empty`.
 A guest that is paired again before that has its mark cleared and its node started again, since the one that was running takes no new link.
 Of a guest's builds the host keeps the one that runs and those it may still run ([A guest's build on the host](#a-guests-build-on-the-host)).
 

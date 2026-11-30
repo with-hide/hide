@@ -87,6 +87,9 @@ struct State {
     /// pane, the rest counted, as the router counts keys for a device with
     /// no link.
     refused: Refusals,
+    /// The guest is gone and its folder goes: nothing is written into it
+    /// again ([`GuestTap::let_go`]).
+    let_go: bool,
 }
 
 impl State {
@@ -289,6 +292,21 @@ impl GuestTap {
         }
     }
 
+    /// Ends the connection to the node's tap for good, before the guest's
+    /// folder goes: the pane list is written into it no more. Every write
+    /// runs under the state's lock, so once this returns none is running
+    /// and none starts (with-hide/hide issue 2833).
+    pub fn let_go(&self) {
+        lock(&self.state).let_go = true;
+        self.detach();
+    }
+
+    /// Whether the node's tap welcomed this host on its connection.
+    #[cfg(test)]
+    pub(super) fn welcomed(&self) -> bool {
+        lock(&self.state).version != 0
+    }
+
     /// Ends the connection to the node's tap. The pane list stays: the
     /// panes run in their holders whether or not their node does.
     pub fn detach(&self) {
@@ -476,6 +494,9 @@ impl GuestTap {
     /// Writes the pane list whole. A list that could not be written is
     /// still the list in memory; the next change writes it again.
     fn save(&self, state: &State) {
+        if state.let_go {
+            return;
+        }
         let listed = Panes {
             version: panes::VERSION,
             panes: state.panes.values().cloned().collect(),
@@ -827,6 +848,24 @@ pub(crate) mod tests {
     /// The node's refusal of keys this machine typed reaches the screens
     /// under the pane's guest address, in the node's kind, once a window; a
     /// kind this build does not know stays in the log.
+    /// A tap let go before its guest's folder goes writes nothing into the
+    /// folder again, whatever its node still sends: a frame taken after it
+    /// leaves no pane list behind.
+    #[test]
+    fn a_tap_let_go_writes_nothing_into_the_guests_folder() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let (tap, _drawn, _changed) = tap(&file);
+        tap.let_go();
+        tap.take(ToHost::Welcome {
+            version: tap::NEWEST_TAP,
+            panes: vec![size("w1:p1", 24, 80)],
+        });
+        tap.take(ToHost::Pane(size("w1:p2", 24, 80)));
+        assert!(!file.exists());
+        assert!(!root.path().join("h").exists());
+    }
+
     #[test]
     fn a_nodes_refusal_of_the_keys_typed_here_reaches_the_screens() {
         let root = short_root();

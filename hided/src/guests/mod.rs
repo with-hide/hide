@@ -908,6 +908,9 @@ impl Guests {
             let dropped = hosted.remove(guest);
             if let Some(dropped) = &dropped {
                 dropped.node.stop();
+                // Its tap writes the pane list into the folder that goes
+                // next: it stops first (with-hide/hide issue 2833).
+                dropped.tap.let_go();
             }
             // Under the lock, as a forgotten guest's folder goes: a guest
             // paired again takes the folder only after this.
@@ -983,6 +986,11 @@ impl Guests {
                 return;
             }
             let dropped = hosted.remove(guest);
+            // Its tap writes the pane list into the folder that goes next:
+            // it stops first (with-hide/hide issue 2833).
+            if let Some(dropped) = &dropped {
+                dropped.tap.let_go();
+            }
             // Under the lock: a guest that is paired again makes its
             // folder, and its node its hook entries, only after these are
             // gone.
@@ -2863,6 +2871,14 @@ mod tests {
         )
         .unwrap();
         until("the pane on this screen", || guests.panes().len() == 1).await;
+        // The earlier run's pane file already lists the pane: the tap's own
+        // welcome, and the pane list it writes, is waited for, not the count.
+        until("the node's tap to welcome this host", || {
+            lock(&guests.hosted)
+                .get(&guest)
+                .is_some_and(|hosted| hosted.tap.welcomed())
+        })
+        .await;
         let node = guests.node(&guest).unwrap();
 
         // Removed with its work left running: the work stays here.
