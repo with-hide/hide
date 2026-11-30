@@ -95,6 +95,16 @@ function ChangeList({ changes, language }: { changes: readonly Change[]; languag
   );
 }
 
+/** A version's summary line (`releases.ts`, `summary`): one line of words above its changes and fixes, with its version when the window shows several. */
+function Summary({ text, version, ...data }: { text: string; version: string | null } & Record<`data-${string}`, string>) {
+  return (
+    <p className="break-keep py-xxs text-caption font-medium text-foreground" {...data}>
+      {text}
+      {version ? <span className="ml-xs font-mono text-micro font-normal text-muted-foreground">{version}</span> : null}
+    </p>
+  );
+}
+
 function Stage({ drawing, playing }: { drawing: string; playing: boolean }) {
   return isDrawing(drawing) ? (
     <div className="shrink-0 overflow-hidden rounded-md border border-border" data-whats-new-stage={drawing}>
@@ -186,14 +196,19 @@ export function WhatsNewDialogBody({ offer, language, auto = true, open: openMor
             );
           })}
         </ol>
-        {offer.changes.length ? (
+        {offer.changes.length || offer.summaries.length ? (
           <div className="border-t border-border pt-xs" data-whats-new-more={more}>
-            <div className="flex items-center gap-sm py-xxs text-caption text-subtle-foreground">
-              <span>{count(offer.changes)}</span>
-              <Button variant="text" size="inline" className="ml-auto text-caption" aria-expanded={more} onClick={() => setMore((was) => !was)} data-whats-new-more-toggle>
-                {t(more ? "whatsNew.less" : "whatsNew.more")}
-              </Button>
-            </div>
+            {offer.summaries.map((row) => (
+              <Summary key={row.version} text={inLanguage(row.text, language)} version={several ? row.version : null} data-whats-new-summary={row.version} />
+            ))}
+            {offer.changes.length ? (
+              <div className="flex items-center gap-sm py-xxs text-caption text-subtle-foreground">
+                <span>{count(offer.changes)}</span>
+                <Button variant="text" size="inline" className="ml-auto text-caption" aria-expanded={more} onClick={() => setMore((was) => !was)} data-whats-new-more-toggle>
+                  {t(more ? "whatsNew.less" : "whatsNew.more")}
+                </Button>
+              </div>
+            ) : null}
             {more ? <div className="pb-sm"><ChangeList changes={offer.changes} language={language} /></div> : null}
           </div>
         ) : null}
@@ -311,10 +326,11 @@ export function UpdateHistoryBody({ rows, appVersion, chosen, language, onChoose
               })}
             </ul>
           ) : null}
-          {entry.changes.length ? (
+          {entry.changes.length || entry.summary ? (
             <div className="flex flex-col gap-sm">
               <h4 className="text-caption text-muted-foreground">{t("whatsNew.listHead")}</h4>
-              <ChangeList changes={entry.changes} language={language} />
+              {entry.summary ? <Summary text={inLanguage(entry.summary, language)} version={null} data-update-history-summary={entry.version} /> : null}
+              {entry.changes.length ? <ChangeList changes={entry.changes} language={language} /> : null}
             </div>
           ) : null}
           <Button variant="text-link" size="inline" className="self-start text-caption" onClick={() => onLink(releaseNotesUrl(entry.version))} data-update-history-github>{t("whatsNew.github")}</Button>

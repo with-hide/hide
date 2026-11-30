@@ -37,6 +37,13 @@ describe("parseReleaseFeed", () => {
     expect(parseReleaseFeed({ schema: 1, versions: [{ ...row, changes: [{ kind: "fix", text: { ko: "고침" } }] }] }).dropped[0]!.reason).toBe("changes");
   });
 
+  it("reads a version's optional summary line in its languages, and drops a version whose line is wrong", () => {
+    const summary = { en: "Much more stable", ko: "안정성이 크게 좋아졌어요", ja: "" };
+    const { feed, dropped } = parseReleaseFeed({ schema: 1, versions: [{ ...version("1.3.0", ["a"]), summary }, version("1.2.13", []), { ...version("1.2.12", []), summary: { ko: "영어 없음" } }] });
+    expect(feed.versions.map((row) => [row.version, row.summary])).toEqual([["1.3.0", { en: "Much more stable", ko: "안정성이 크게 좋아졌어요" }], ["1.2.13", null]]);
+    expect(dropped).toEqual([{ version: "1.2.12", reason: "summary" }]);
+  });
+
   it("keeps the newest hundred versions", () => {
     const many = Array.from({ length: 105 }, (_, at) => version(`1.0.${at}`, []));
     const { feed } = parseReleaseFeed({ schema: 1, versions: many });
@@ -54,6 +61,12 @@ describe("whatsNewOffer", () => {
     const result = whatsNewOffer(feed, "1.2.11", rec("1.2.10", "1.2.10"));
     expect(result).toMatchObject({ kind: "show", offer: { from: null, to: "1.2.11", highlights: [{ version: "1.2.11", text: { en: { title: "eleven" } } }] }, save: { shown: "1.2.11" } });
     expect(whatsNewOffer(feed, "1.2.11", rec("1.2.11", "1.2.10"))).toEqual({ kind: "none" });
+  });
+
+  it("carries each offered version's summary line, newest first, and none for a version without one", () => {
+    const lined = feedOf({ ...version("1.2.9", ["nine"]), summary: { en: "nine line" } } as never, version("1.2.10", ["ten"]), { ...version("1.2.11", ["eleven"]), summary: { en: "eleven line" } } as never);
+    expect(whatsNewOffer(lined, "1.2.11", rec("1.2.8", "1.2.8"))).toMatchObject({ kind: "show", offer: { summaries: [{ version: "1.2.11", text: { en: "eleven line" } }, { version: "1.2.9", text: { en: "nine line" } }] } });
+    expect(whatsNewOffer(lined, "1.2.10", rec("1.2.9", "1.2.9"))).toMatchObject({ kind: "show", offer: { summaries: [] } });
   });
 
   it("opens nothing for a version with no main features and records it, so a later version does not reach back (B6)", () => {

@@ -28,7 +28,12 @@ export type Words<T> = { en: T } & Partial<Record<Exclude<InterfaceLanguage, "en
 /** `settings`: the Settings page that holds a feature no chapter teaches, which its 설정에서 보기 opens (a tab id, `skills`). */
 export type Highlight = { drawing: string; chapter: string | null; settings: string | null; text: Words<{ title: string; line: string }> };
 export type Change = { kind: "change" | "fix"; text: Words<string> };
-export type ReleaseEntry = { version: string; date: string; highlights: Highlight[]; changes: Change[] };
+/**
+ * `summary`: one line that sums up a version's changes and fixes (`안정성이 크게
+ * 좋아졌어요 · ...`), drawn above their count; it is no main feature, and a
+ * version without it draws as before.
+ */
+export type ReleaseEntry = { version: string; date: string; summary: Words<string> | null; highlights: Highlight[]; changes: Change[] };
 export type ReleaseFeed = { versions: ReleaseEntry[] };
 
 /** The versions a release is published under (`releaseKind` in scripts/check-release-assets.mjs). */
@@ -87,6 +92,9 @@ function change(raw: unknown): Change | null {
   return text ? { kind: raw.kind, text } : null;
 }
 
+/** The longest a version's summary line may be, in any language. */
+const SUMMARY_LIMIT = 160;
+
 /** One version, or why it is not read. */
 function entry(raw: unknown): ReleaseEntry | string {
   if (!isObject(raw)) return "not an object";
@@ -94,11 +102,13 @@ function entry(raw: unknown): ReleaseEntry | string {
   if (typeof raw.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) return "date";
   if (!Array.isArray(raw.highlights) || raw.highlights.length > HIGHLIGHT_LIMIT) return "highlights";
   if (!Array.isArray(raw.changes) || raw.changes.length > CHANGE_LIMIT) return "changes";
+  const summary = raw.summary === undefined || raw.summary === null ? null : words(raw.summary, (value) => (isText(value, SUMMARY_LIMIT) ? value : null));
+  if (raw.summary !== undefined && raw.summary !== null && summary === null) return "summary";
   const highlights = raw.highlights.map(highlight);
   if (highlights.some((row) => row === null)) return "highlights";
   const changes = raw.changes.map(change);
   if (changes.some((row) => row === null)) return "changes";
-  return { version: raw.version, date: raw.date, highlights: highlights as Highlight[], changes: changes as Change[] };
+  return { version: raw.version, date: raw.date, summary, highlights: highlights as Highlight[], changes: changes as Change[] };
 }
 
 export type ParsedFeed = { feed: ReleaseFeed; dropped: { version: string | null; reason: string }[] };
@@ -161,7 +171,9 @@ export type WhatsNewRecord = { shown: string | null; seen: string | null; opened
 export type RecordUpdate = { shown?: string; seen?: string; opened?: string };
 
 export type OfferHighlight = Highlight & { version: string };
-export type Offer = { from: string | null; to: string; highlights: OfferHighlight[]; changes: Change[] };
+/** A version's summary line in the window, with the version it sums up. */
+export type OfferSummary = { version: string; text: Words<string> };
+export type Offer = { from: string | null; to: string; highlights: OfferHighlight[]; summaries: OfferSummary[]; changes: Change[] };
 
 /**
  * What the window after an update shows, or why it shows nothing yet:
@@ -192,7 +204,9 @@ export function whatsNewOffer(
   const save: RecordUpdate = before === undefined ? { shown: appVersion } : { shown: appVersion, seen: before };
   const highlights = rows.flatMap((row) => row.highlights.map((item) => ({ ...item, version: row.version }))).slice(0, HIGHLIGHT_LIMIT);
   if (highlights.length === 0) return { kind: "quiet", save };
-  return { kind: "show", offer: { from: rows.length > 1 ? since : null, to: appVersion, highlights, changes: rows.flatMap((row) => row.changes) }, save };
+  // Each version's summary line, newest first, at most as many as the features.
+  const summaries = rows.flatMap((row) => (row.summary ? [{ version: row.version, text: row.summary }] : [])).slice(0, HIGHLIGHT_LIMIT);
+  return { kind: "show", offer: { from: rows.length > 1 ? since : null, to: appVersion, highlights, summaries, changes: rows.flatMap((row) => row.changes) }, save };
 }
 
 /**

@@ -67,6 +67,7 @@ describe("web/src/releases.json", () => {
       for (const [at, change] of row.changes.entries()) {
         for (const language of INTERFACE_LANGUAGES) expect(change.text[language], `${row.version} change ${at} ${language}`).toBeDefined();
       }
+      if (row.summary) for (const language of INTERFACE_LANGUAGES) expect(row.summary[language], `${row.version} summary ${language}`).toBeDefined();
     }
   });
 
@@ -76,6 +77,7 @@ describe("web/src/releases.json", () => {
       const lines = [
         ...row.highlights.flatMap((highlight) => Object.entries(highlight.text).flatMap(([language, words]) => [[language, words!.title], [language, words!.line]] as const)),
         ...row.changes.flatMap((change) => Object.entries(change.text).map(([language, line]) => [language, line!] as const)),
+        ...Object.entries(row.summary ?? {}).map(([language, line]) => [language, line!] as const),
       ];
       for (const [language, line] of lines) if (language !== "ko") expect(line, `${row.version} ${language}`).not.toMatch(hangul);
     }
