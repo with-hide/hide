@@ -32,6 +32,12 @@ const TYPIST_PANES: usize = 256;
 
 const IN_DOUBT: Duration = Duration::from_millis(HELD_INPUT_MAX_AGE_MS);
 
+/// What every kind of [`KEYS_NOT_SENT`] starts with: an up line without it
+/// is passed on unparsed. A filter only; the decision is the parsed kind
+/// against the list, and a test holds every kind of the list to start with
+/// it.
+const KEY_REFUSAL_MARK: &[u8] = b"terminal.input_";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
     /// The host's window, through the tap.
@@ -121,7 +127,9 @@ impl Terminals for GuestTerminals {
             if told.guest {
                 return Some(line);
             }
-            if !told.host {
+            if told == Told::default() {
+                // No side typed into the pane within the hold age, or the
+                // pane is past what the map remembers.
                 record(
                     "guest_node.refusal_untold",
                     json!({"pane": pane, "refusal": kind}),
@@ -155,7 +163,7 @@ fn key_pane(line: &[u8]) -> Option<String> {
 /// The pane and kind of a key refusal on its way up; only a line naming one
 /// is parsed.
 fn key_refusal(line: &[u8]) -> Option<(String, &'static str)> {
-    if !contains(line, b"terminal.input_") {
+    if !contains(line, KEY_REFUSAL_MARK) {
         return None;
     }
     let TerminalUp::Report {
@@ -222,8 +230,19 @@ mod tests {
         );
     }
 
-    /// Past the cap, panes whose typing is old are forgotten first, and a
-    /// pane that still finds no room is not remembered.
+    /// Every kind of the one list passes the up lines' filter, so a kind
+    /// added to the list is never passed on unread.
+    #[test]
+    fn every_key_refusal_kind_passes_the_filter() {
+        for kind in KEYS_NOT_SENT {
+            assert!(kind.as_bytes().starts_with(KEY_REFUSAL_MARK), "{kind}");
+        }
+    }
+
+    /// The map counts panes. Past the cap, panes whose typing is all older
+    /// than the hold age are forgotten first; a pane that still finds no
+    /// room is not remembered, and a refusal for it is told to no side,
+    /// which sends it to the log.
     #[test]
     fn the_typists_kept_stay_within_the_cap() {
         let typists = Typists::default();
@@ -232,7 +251,11 @@ mod tests {
             typists.typed(&format!("w1:p{pane}"), Side::Host, start);
         }
         typists.typed("w2:p1", Side::Host, start);
-        assert_eq!(typists.told("w2:p1", start), Told::default());
+        assert_eq!(
+            typists.told("w2:p1", start),
+            Told::default(),
+            "a pane the full map does not hold is told to no side: the log"
+        );
         let later = start + IN_DOUBT;
         typists.typed("w2:p1", Side::Host, later);
         assert!(typists.told("w2:p1", later).host);
