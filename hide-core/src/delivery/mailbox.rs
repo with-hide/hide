@@ -705,7 +705,12 @@ pub fn apply_in(
             language,
             Bundling::of(command)
         )?)),
-        Command::Pull { .. } => Ok(json!(operator_prompt_intake(ledger, actor)?)),
+        Command::Pull { prompt_digest, .. } => {
+            if prompt_digest.is_none() {
+                note_unidentified_prompt(ledger, actor);
+            }
+            Ok(json!(operator_prompt_intake(ledger, actor)?))
+        }
         Command::Confirm { ids } => {
             recipient_of_all(ledger, actor, ids)?;
             let mut reports = Vec::new();
@@ -938,6 +943,27 @@ fn operator_prompt_intake(ledger: &Ledger, actor: &Actor) -> Result<Intake, Stri
         intake.context = format!("Hide letters waiting: {waiting}, delivered after this turn\n");
     }
     Ok(intake)
+}
+
+/// Says in the log that a prompt whose hook named no digest came while a bell
+/// typed for the caller still waited for its turn. The prompt may be that
+/// bell, read too late by its hook, and it is answered as the operator's: the
+/// mini's journey of 2026-11-30 spent two bells this way and no log line said
+/// why the letter took three.
+fn note_unidentified_prompt(ledger: &Ledger, actor: &Actor) {
+    let rung = ledger
+        .letters
+        .iter()
+        .filter(|letter| {
+            letter.state == State::Pending
+                && letter.recipient.same_identity(actor)
+                && letter.bell_line.is_some()
+        })
+        .count();
+    if rung > 0 {
+        crate::diagnostic!(json!({"component":"delivery","kind":"prompt.unidentified",
+            "pane_id":actor.pane_id,"agent":actor.kind,"rung":rung}));
+    }
 }
 
 /// Whether the kind's hook, plugin or extension takes letters at a tool event
