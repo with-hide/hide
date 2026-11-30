@@ -276,12 +276,20 @@ fn connection(
             ),
         );
     }
-    if device.host.state == "connecting" {
+    // An attempt runs while the link to the device's node is being made, and
+    // from there until its session answers. A link whose last attempt ended
+    // is not one: its session stays not connected for as long as nobody
+    // tries again, whatever kind of link it is.
+    if device.host.state == "connecting"
+        || device.host.state == "ready"
+            && matches!(remote_state, Some("not_connected" | "connecting"))
+    {
         return connecting;
     }
-    if problem.is_none() && matches!(remote_state, Some("not_connected" | "connecting")) {
-        return connecting;
-    }
+    // ssh names its own reason; a link that is not ssh's ends unsupported
+    // with none, and it is the same reason.
+    let problem =
+        problem.or((device.host.state == "unsupported").then_some(SshProblem::Unsupported));
     let action = problem.map_or(FailureAction::Retry, SshProblem::action);
     let alias = device.ssh_alias.as_deref().unwrap_or(id);
     let next_action = match action {
