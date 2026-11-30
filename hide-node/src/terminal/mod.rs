@@ -128,6 +128,18 @@ fn final_close(category: &str) -> Option<&'static str> {
     }
 }
 
+/// The key refusal a holder's close names: the holder drops the input a
+/// connection sent when it closes it for input its program could not take
+/// in time (`input_queue_full`) or that the pane's terminal refused
+/// (`input_failed`), so whoever typed it is told.
+fn dropped_input(category: &str) -> Option<&'static str> {
+    match category {
+        "input_queue_full" => Some("terminal.input_overflow"),
+        "input_failed" => Some("terminal.input_discarded"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Recovery {
     due: Option<Instant>,
@@ -2981,7 +2993,25 @@ impl Inner {
         let Some(entry) = self.panes.get_mut(pane) else {
             return;
         };
-        if entry.current_generation != Some(generation) || entry.session.is_none() {
+        if entry.current_generation != Some(generation) {
+            return;
+        }
+        // Told even when the writer's failure on the cut connection retired
+        // the session first: the holder's close is what names the keys.
+        if let Some(kind) = dropped_input(category)
+            && !entry.closing
+        {
+            self.refuse(
+                pane,
+                kind,
+                format!("Pane {pane}'s holder dropped input it could not deliver: {message}"),
+                now,
+            );
+        }
+        let Some(entry) = self.panes.get_mut(pane) else {
+            return;
+        };
+        if entry.session.is_none() {
             return;
         }
         self.retired.extend(entry.session.take());
@@ -3088,7 +3118,16 @@ impl Inner {
         let Some(entry) = self.panes.get_mut(pane) else {
             return;
         };
-        if entry.current_generation != Some(generation) {
+        // A write on a session its holder already closed fails as a
+        // consequence of that close, which said what happened.
+        if entry.current_generation != Some(generation) || entry.session.is_none() {
+            crate::diagnostic!(json!({
+                "component": "terminal_session",
+                "kind": "terminal.write_failed_after_close",
+                "pane_id": pane,
+                "generation": generation,
+                "message": message,
+            }));
             return;
         }
         self.error(pane, "terminal.write_failed", message.clone());

@@ -573,7 +573,7 @@ impl Drop for Ends {
 /// Decides its session's connection when the session's reader leaves, on
 /// every way out, or when a reader that could not start is dropped:
 /// answered only when the last event it read was the holder's answer to the
-/// release or the pane's end.
+/// release, the pane's end, or a close that dropped input the pane refuses.
 struct LetGo {
     life: WriterLife,
     answered: bool,
@@ -1000,8 +1000,12 @@ pub(super) fn spawn_reader(
                         let_go.life.heard();
                     }
                     SessionEvent::Ended { category, .. } => {
-                        let_go.answered =
-                            *category == "released" || super::final_close(category).is_some();
+                        // The holder said what became of the keys: it let
+                        // the connection go, ended the pane, or dropped them,
+                        // which the pane refuses ([`super::dropped_input`]).
+                        let_go.answered = *category == "released"
+                            || super::final_close(category).is_some()
+                            || super::dropped_input(category).is_some();
                     }
                 }
                 let closed = matches!(event, SessionEvent::Ended { .. });

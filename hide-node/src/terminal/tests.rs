@@ -3369,6 +3369,35 @@ fn a_pane_whose_holder_went_right_after_a_key_tells_nothing() {
     tells_nothing_until(&harness, "w1:p1", "controlling");
 }
 
+/// A holder that closes a connection for input its program could not take
+/// in time drops that input, so the pane refuses it as an overflow; one that
+/// closes it for input the pane's terminal refused, as discarded.
+#[test]
+fn input_a_holder_dropped_when_it_closed_the_connection_is_refused() {
+    for (category, kind) in [
+        ("input_queue_full", "terminal.input_overflow"),
+        ("input_failed", "terminal.input_discarded"),
+    ] {
+        let harness = harness(RetryPolicy::Automatic);
+        let session = harness.controlling("w1:p1");
+        harness.paste("w1:p1", b"a long paste");
+        session.close(category, "the holder closed the connection");
+        harness.report_where(|report| {
+            matches!(report, TerminalReport::Error { pane, kind: told, .. }
+                if pane == "w1:p1" && told == kind)
+        });
+        // Told once: the reconnect does not also say the keys may not have
+        // arrived.
+        harness.service.control(TerminalControl::Attach {
+            pane: "w1:p1".into(),
+            size: Some(SIZE),
+            manual: true,
+        });
+        let _again = harness.opened();
+        tells_nothing_until(&harness, "w1:p1", "controlling");
+    }
+}
+
 /// Keys held for a pane that is released before it attaches are refused to
 /// whoever typed them, never dropped with only a log line.
 #[test]
