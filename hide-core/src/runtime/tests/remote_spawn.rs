@@ -2778,6 +2778,35 @@ fn ending_a_device_start_that_has_not_registered_closes_its_pane_and_frees_its_p
     assert_eq!(spawner.count("close_pane"), 1);
 }
 
+/// `hide agent end <spawn id>` while a run holds the start line is refused
+/// `spawn_busy` and changes nothing: the start keeps its wait and its place,
+/// and the same end goes through once the line is free.
+#[test]
+fn ending_a_start_while_a_run_holds_the_start_line_is_refused_and_changes_nothing() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner
+        .spawn(Some("here"), Some(DEVICE), "busy-end")
+        .expect_err("no session yet");
+    let spawn = spawner.published().spawns[0].id.clone();
+    let line = crate::coordination::executor::hold_start_line(&spawn);
+    assert_eq!(
+        spawner.end(&spawn).expect_err("a run holds the line"),
+        crate::coordination::executor::SPAWN_BUSY
+    );
+    let ledger = spawner.published();
+    assert_eq!(ledger.identity_waits.len(), 1);
+    assert!(ledger.spawns[0].going(&ledger, None));
+    assert_eq!(spawner.count("close_pane"), 0);
+    drop(line);
+    assert_eq!(
+        spawner.end(&spawn).expect("the start ends")["pane"],
+        "closed"
+    );
+    let ledger = spawner.published();
+    assert!(!ledger.spawns[0].going(&ledger, None));
+}
+
 /// A conversation started in a start's shell after its agent ended
 /// unregistered is not the start's, though it runs in the same terminal
 /// under the same name and kind: `hide agent end <spawn id>` leaves its pane

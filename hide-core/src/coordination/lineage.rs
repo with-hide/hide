@@ -1269,6 +1269,37 @@ mod tests {
         assert_eq!(settled_waits(batches.try_recv().unwrap()), ["wait-1"]);
     }
 
+    /// A start's wait the ledger kept across a restart of the core has no
+    /// run any more: the new core's writer judges it from its own lists, the
+    /// first of which may predate the agent, so the second ends it.
+    #[test]
+    fn a_start_wait_a_restart_left_is_judged_by_the_new_cores_lists() {
+        let _turn = super::super::SPAWN_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut writer, batches, _, _, _) = writer_fixture();
+        let ledger = start_wait_ledger();
+        assert_eq!(super::super::executor::running(), None);
+        writer.observe(
+            &ledger,
+            &[],
+            &|_| true,
+            &BTreeMap::new(),
+            true,
+            Instant::now(),
+        );
+        assert!(batches.try_recv().is_err());
+        writer.observe(
+            &ledger,
+            &[],
+            &|_| true,
+            &BTreeMap::new(),
+            false,
+            Instant::now(),
+        );
+        assert_eq!(settled_waits(batches.try_recv().unwrap()), ["wait-1"]);
+    }
+
     /// An ending planned before a start's run took the start line reaches the
     /// store while the run holds it and is answered `held`: the wait is handed
     /// back rather than counted settled, judged nothing of while the run

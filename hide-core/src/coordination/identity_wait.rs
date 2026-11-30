@@ -382,7 +382,9 @@ fn ended(ledger: &Ledger, wait: &IdentityWait, reason: &str) -> Value {
 /// agent as owed and ends the wait; a bind the ledger refuses, and every
 /// end, ends the wait with that reason, so nothing is retried for an agent
 /// that cannot be registered. A wait already gone answers so and changes
-/// nothing, which is what a repeated settle of the same wait reads.
+/// nothing, which is what a repeated settle of the same wait reads; a wait
+/// whose start's run holds the start line answers `held` and changes
+/// nothing, and the writer asks it again ([`held_by_run`]).
 pub(crate) fn apply(
     ledger: &mut Ledger,
     id: &str,
@@ -393,14 +395,13 @@ pub(crate) fn apply(
     let Some(index) = ledger.identity_waits.iter().position(|wait| wait.id == id) else {
         return Ok(json!({"settled": "absent"}));
     };
-    // An ending decided from a list read before a start's run took the
-    // start line never removes the wait that run now launches under.
-    if matches!(settle, Settle::End(_))
-        && held_by_run(
-            &ledger.identity_waits[index],
-            super::executor::running().as_deref(),
-        )
-    {
+    // A settle decided from a list read before a start's run took the start
+    // line never moves the wait that run now answers for: only the run binds
+    // or ends it then, and the writer asks again once the line is let go.
+    if held_by_run(
+        &ledger.identity_waits[index],
+        super::executor::running().as_deref(),
+    ) {
         return Ok(json!({"settled": "held"}));
     }
     let record = match settle {
@@ -742,9 +743,9 @@ mod tests {
     }
 
     /// A start's wait is its run's while that run holds the start line: a
-    /// list read meanwhile judges nothing of it, an ending decided before the
-    /// run took the line leaves it in place, and once the line is let go a
-    /// list read after it is the first to judge it.
+    /// list read meanwhile judges nothing of it, an ending or a bind decided
+    /// before the run took the line leaves it in place, and once the line is
+    /// let go a list read after it is the first to judge it.
     #[test]
     fn a_start_wait_is_left_to_its_run_while_it_holds_the_start_line() {
         let _turn = crate::coordination::SPAWN_TURN
@@ -780,7 +781,14 @@ mod tests {
             json!({"settled": "held"}),
             "an ending decided before the run took the line"
         );
+        let bind = Settle::Bind(Box::new(registration("", "w2:p1", "session-7")));
+        assert_eq!(
+            apply(&mut ledger, &wait.id, &bind, 1, &Held::default()).unwrap(),
+            json!({"settled": "held"}),
+            "a bind decided before the run took the line"
+        );
         assert_eq!(ledger.identity_waits, std::slice::from_ref(&wait));
+        assert!(ledger.agents.is_empty());
         drop(line);
 
         assert_eq!(
