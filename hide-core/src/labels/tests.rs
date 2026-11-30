@@ -201,6 +201,10 @@ impl CountingSource {
 }
 
 impl TranscriptSource for CountingSource {
+    fn node(&self) -> Result<Arc<dyn crate::node_access::NodeLink>, String> {
+        self.inner.node()
+    }
+
     fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let mut held = self.held.lock().unwrap();
@@ -5478,8 +5482,9 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
 /// engine reads the agent at rest before Claude Code writes the turn's text
 /// and its `[Request interrupted by user]` (about 90 ms later on 2.1.332).
 /// The read made for the stop finds the request with nothing after it; the
-/// next read comes when the session file is written, with no clock, and
-/// finds the turn interrupted.
+/// next read comes when the session file's node says it was written
+/// (`Call::SessionWatch`, on an in-process node as on a device's), with no
+/// clock, and finds the turn interrupted.
 #[test]
 fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written() {
     let mut harness = Harness::new();

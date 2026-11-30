@@ -175,10 +175,7 @@ impl LabelServices {
                 suggestions: Arc::clone(&self.suggestions),
                 language,
                 start_delay: worker::START_DELAY,
-                // The device's helper reads its session files and says
-                // nothing when one is written: its stops are read again on
-                // the backoff (`docs/INSTALL.md`, What each system supports).
-                watch_sessions: false,
+                watch_sessions: true,
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),
@@ -284,6 +281,10 @@ impl TranscriptSource for NodeTranscripts {
                 | crate::engine::EngineError::Answer(detail) => ReadFailure::Refused(detail),
                 _ => ReadFailure::Unavailable("session_process_unavailable".into()),
             })
+    }
+
+    fn node(&self) -> Result<Arc<dyn NodeLink>, String> {
+        (self.channel)().map_err(str::to_owned)
     }
 
     fn read(&self, request: &LabelTranscriptRequest) -> Result<LabelTranscript, ReadFailure> {

@@ -1375,6 +1375,54 @@ fn a_device_s_reporting_call_reports_and_stops_when_told() {
     );
 }
 
+/// A device's node watches the session file a stopped turn waits on and
+/// reports its write by the name the core gave, as the core's own node does
+/// (`Call::SessionWatch`, protocol 107), so a device pane's stop rests when
+/// the agent writes it.
+#[test]
+#[ignore = "the system's sshd; the remote mailbox lane runs it"]
+fn a_device_reports_the_session_file_a_stop_waits_on_when_it_is_written() {
+    use std::io::Write as _;
+
+    use hide_node_link::sessions::SessionWatchReport;
+    let device = Device::start();
+    let folder = device.home.join(".claude/projects/-watched");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("c0000000-0000-4000-8000-000000000107.jsonl");
+    fs::write(&file, "{}\n").unwrap();
+    let named = file.to_string_lossy().into_owned();
+    let mut reports = Vec::new();
+    let mut wrote = false;
+    let answer = device.link.call_with_progress(
+        Call::SessionWatch {
+            paths: vec![named.clone()],
+        },
+        Duration::from_secs(30),
+        &mut |report| {
+            let report: SessionWatchReport = serde_json::from_value(report).unwrap();
+            if !wrote {
+                let mut appended = fs::OpenOptions::new().append(true).open(&file).unwrap();
+                appended.write_all(b"{}\n").unwrap();
+                wrote = true;
+            }
+            let written = matches!(report, SessionWatchReport::Written { .. });
+            reports.push(report);
+            !written
+        },
+    );
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(
+        reports.first(),
+        Some(&SessionWatchReport::Watching {
+            unwatched: Vec::new()
+        })
+    );
+    assert_eq!(
+        reports.last(),
+        Some(&SessionWatchReport::Written { paths: vec![named] })
+    );
+}
+
 /// A draining link (consent withdrawn) stops the reporting call it would
 /// otherwise wait out for its whole bound, and closes once it has.
 #[test]

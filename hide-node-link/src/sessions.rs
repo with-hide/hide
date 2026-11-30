@@ -455,6 +455,27 @@ mod reader_tests {
     }
 }
 
+/// The most session files one watch follows ([`crate::protocol::Call::SessionWatch`]):
+/// the stops waiting on their record at once on one machine, which a core
+/// keeps far below; past it the node refuses the call.
+pub const SESSION_WATCH_LIMIT: usize = 16;
+
+/// What a session watch reports while it runs
+/// ([`crate::protocol::Call::SessionWatch`]), at least once a second so its
+/// caller can end it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "report", rename_all = "snake_case")]
+pub enum SessionWatchReport {
+    /// The watch began; each session file it could not watch, with why.
+    Watching { unwatched: Vec<(String, String)> },
+    /// Each of these session files was written.
+    Written { paths: Vec<String> },
+    /// Changes were lost: any watched file may have been written.
+    Overflow { reason: String },
+    /// Nothing was written since the last report.
+    Quiet,
+}
+
 /// A session file's size and modification time, read when asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionStat {
