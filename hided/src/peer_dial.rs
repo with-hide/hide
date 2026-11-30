@@ -422,14 +422,11 @@ async fn connected(
         return Ok(link);
     }
     let waited = tokio::time::timeout(within, async {
-        loop {
-            match events.recv().await {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    if current().is_some() {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
+            events.recv().await
+        {
+            if current().is_some() {
+                break;
             }
         }
     })
