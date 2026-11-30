@@ -105,7 +105,7 @@ type Instance = {
    * textarea holds the final syllable (its `CompositionHelper`).
    */
   commitPending: boolean;
-  /** Keys the custom handler took that wait behind such a send, in order. */
+  /** Inputs waiting behind that commit or an earlier held input, in order. */
   keysWaiting: number;
   disposeHandlers: () => void;
 };
@@ -1129,7 +1129,7 @@ function dispatchKey(instance: Instance, payload: ReturnType<typeof keyPayload>,
   });
 }
 
-/** Shell-handled input waits behind xterm's own composition commit. */
+/** Input waits behind xterm's own composition commit or earlier held input. */
 function sendKey(instance: Instance, payload: ReturnType<typeof takeKeyPayload>, paste = false) {
   if (payload) afterComposition(instance, () => dispatchKey(instance, payload, paste));
 }
@@ -1366,9 +1366,20 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
       setKept(instance, null);
     } else if (instance.selection) instance.selection.drawn = null;
   });
+  // xterm 6 flushes a pending composition before firing onKey, including
+  // when it has no text to send (CompositionHelper.keydown). The ordinary
+  // key's onData can then join input already waiting behind that commit.
+  term.onKey(() => { instance.commitPending = false; });
   term.onData((data) => {
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
-    // xterm's composition commit is what the shell's held keys wait for.
+    // While commitPending, keep xterm's commit and protocol replies direct.
+    // term.open installs xterm's compositionend listener before ours
+    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149;
+    // terminals.ts:1435-1438),
+    // so its flush task precedes our clearing task even without an onKey.
+    // Otherwise every follower uses the same hold, with no new allocation
+    // or task on the ordinary path when nothing is waiting.
+    if (!instance.commitPending && instance.keysWaiting > 0) return sendKey(instance, payload);
     if (payload) dispatchKey(instance, payload);
   });
   const linkProvider = registerTerminalLinks(term, () => instance.paneId, link, () => instance.actions);

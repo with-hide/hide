@@ -10,7 +10,8 @@ The band says “{{device}} is not connected. Showing the last state it reported
 A pane already shown as offline accepts no new key, text paste, clipboard or file drop at the page, before reading or staging files, so those actions create no downstream hold or second refusal notice.
 The three desktop key sources share one typed entrance; a creation request uses the local core's new pane rather than the old terminal that still holds focus.
 Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition or a clipboard read, keeps its original target and order and receives the downstream outcome even if the terminal is disposed.
-The composed text goes first, followed by the keys waiting for it; a new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
+The composed text goes first, followed in typed order by every waiting input, whether xterm sends an ordinary key or the shell sends a chord, paste or typed text; xterm's composition commit stays direct, and the followers share the existing one-task hold.
+A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
 
