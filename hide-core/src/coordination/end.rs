@@ -11,6 +11,13 @@
 //! conversation. The agent's conversation is kept in the session archive,
 //! where 이어가기 resumes it (`Runtime::archive_ended`).
 //!
+//! A start that has not registered is ended by the spawn id its refusal
+//! names (`error.spawn.id`), under the start line: the wait that owed its
+//! registration ends first, so the start holds no place under a cap once
+//! the answer comes (with-hide/hide#2636), then its pane is closed while it
+//! is still the start's. A start that registered meanwhile is ended as its
+//! agent.
+//!
 //! The close is the engine's own, on the agent's machine, as a spawn closes
 //! the panes of its unstarted attempts: it enters no Reopen Closed, and a
 //! tab it empties leaves the screen as one the engine closed. The
@@ -18,8 +25,8 @@
 //! is still there after a close that failed.
 
 use super::executor::{RecordedPane, close_pane, context, mutate, recorded_pane, registrations};
-use super::{AgentRecord, Mutation, agent_view};
-use crate::delivery::answer::{AgentEnd, ConversationEnd, PaneEnd};
+use super::{AgentRecord, Mutation, SpawnRecord, agent_view};
+use crate::delivery::answer::{AgentEnd, ConversationEnd, PaneEnd, SpawnEnd};
 use crate::delivery::{
     Actor,
     worker::{Authority, Client},
@@ -29,7 +36,8 @@ use crate::session_archive::AdmitRefusal;
 use serde_json::{Value, json};
 
 /// Ends registration `id` for `actor`, and closes its pane unless
-/// `keep_pane`.
+/// `keep_pane`; `id` may name a start instead, by its spawn id
+/// ([`end_start`]).
 pub(super) fn end(
     client: &Client,
     authority: &Authority,
@@ -38,6 +46,17 @@ pub(super) fn end(
     asserted: Option<String>,
     keep_pane: bool,
 ) -> Result<Value, String> {
+    let (ledger, _) = registrations(client)?;
+    let id = match ledger.spawns.iter().find(|spawn| spawn.id == id) {
+        Some(spawn) => match &spawn.child {
+            // A start that registered meanwhile ends as its agent.
+            Some(child) => child.clone(),
+            None => {
+                return end_start(client, authority, actor, spawn.clone(), asserted, keep_pane);
+            }
+        },
+        None => id,
+    };
     mutate(
         client,
         authority,
@@ -63,6 +82,112 @@ pub(super) fn end(
         pane,
         conversation,
     }))
+}
+
+/// Ends start `spawn`, which has not registered, for `actor`. It holds the
+/// start line while it does (`executor::StartLine`), so no run of a start
+/// adds a wait or a child under it, and a run that holds the line now
+/// answers it `spawn_busy`. It decides first, in one transaction
+/// (`Mutation::EndStart`): a start the core registered meanwhile is ended
+/// as its agent, which keeps its conversation before its pane closes;
+/// otherwise the wait that owed its registration ends, so no later agent
+/// list binds it and the start holds no place under a cap once this
+/// answers. Only then is its pane closed, unless `keep_pane`, while it still
+/// runs the terminal the start recorded and no other conversation
+/// (`executor::close_spawn_pane`, by whether that wait still owed it). Asked
+/// again it answers the same way, its pane gone by then.
+fn end_start(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+    spawn: SpawnRecord,
+    asserted: Option<String>,
+    keep_pane: bool,
+) -> Result<Value, String> {
+    let (ledger, _) = registrations(client)?;
+    super::may_end(
+        &ledger,
+        actor,
+        None,
+        Some(&spawn.parent),
+        asserted.as_deref(),
+    )?;
+    let line = super::executor::StartLine::take()?;
+    let decided = mutate(
+        client,
+        authority,
+        actor,
+        Mutation::EndStart {
+            id: spawn.id.clone(),
+            actor: asserted.clone(),
+        },
+    )?;
+    let ended: SpawnRecord =
+        serde_json::from_value(decided["spawn"].clone()).map_err(|_| "spawn_unavailable")?;
+    if let Some(child) = ended.child {
+        drop(line);
+        return end(client, authority, actor, child, asserted, keep_pane);
+    }
+    let owed = decided["owed"].as_bool() == Some(true);
+    let (ledger, _) = registrations(client)?;
+    let pane = if keep_pane {
+        PaneEnd::Kept
+    } else {
+        close_start_pane(client, &ledger, &ended, owed)?
+    };
+    drop(line);
+    let node = client
+        .runtime
+        .upgrade()
+        .ok_or("delivery_unavailable")?
+        .lock()
+        .map_err(|_| "delivery_unavailable")?
+        .node()
+        .as_str()
+        .to_owned();
+    crate::diagnostic!(json!({
+        "component": "coordination", "kind": "spawn.ended", "spawn": ended.id,
+        "pane": json!(pane),
+    }));
+    Ok(json!(SpawnEnd {
+        spawn: super::executor::spawn_ref(&ended, &ledger, &node, actor.pane_reader()),
+        pane,
+    }))
+}
+
+/// Closes the pane start `spawn` made while it is still the start's, on
+/// the start's machine; a pane that runs another terminal or another
+/// conversation now, or that the start never recorded one for, is left open.
+fn close_start_pane(
+    client: &Client,
+    ledger: &crate::delivery::ledger::Ledger,
+    spawn: &SpawnRecord,
+    owed: bool,
+) -> Result<PaneEnd, String> {
+    let machine = super::spawn_machine(ledger, spawn).ok_or("machine_unavailable")?;
+    let engine = context(client, machine)
+        .map_err(|reason| {
+            if spawn.machine.is_some() {
+                "machine_unavailable".to_owned()
+            } else {
+                reason
+            }
+        })?
+        .engine;
+    let outcome = super::executor::close_spawn_pane(engine.as_ref(), spawn, owed);
+    crate::diagnostic!(json!({
+        "component": "coordination", "kind": "spawn.end_pane", "spawn": spawn.id,
+        "machine": machine, "pane_id": spawn.pane, "outcome": outcome,
+    }));
+    match outcome {
+        Ok("closed") => Ok(PaneEnd::Closed),
+        // Its pane closed before, or its id names another terminal now.
+        Ok("none" | "gone" | "replaced") => Ok(PaneEnd::Gone),
+        // A conversation started in the start's shell after it.
+        Ok("other_agent") => Ok(PaneEnd::OtherAgent),
+        Ok(_) => Ok(PaneEnd::Left),
+        Err(_) => Err("pane_close_failed".to_owned()),
+    }
 }
 
 /// Closes the pane `record` ran in while it is still the registration's,

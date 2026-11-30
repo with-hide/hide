@@ -1,0 +1,41 @@
+
+  >_ OpenAI Codex (v0.167.0)
+     ~/projects/demo
+
+
+› 1. alpha
+  2. beta
+
+
+• A new account folder starts on "Choose how you want to use Codex." and the first
+  choice there is "Sign in with ChatGPT"; Press enter to continue with it.
+
+  Worked for <1s • 9:36 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  journey-model default · ~/projects/demo
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

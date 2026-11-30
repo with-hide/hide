@@ -614,6 +614,9 @@ impl Harness {
                             refused("pane_not_found", "no such pane")
                         }
                     }
+                    // No agent shows in a run's pane at its cleanup, so
+                    // closing it meets no other conversation there.
+                    "session" => reply(crate::engine::fake::session(json!({"agents": []}))),
                     "close_pane" => {
                         let pane = params["pane"].as_str().unwrap().to_owned();
                         machine.open.remove(&pane);

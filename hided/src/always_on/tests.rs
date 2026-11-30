@@ -126,7 +126,8 @@ impl Machine {
 
 /// B30 / c2: nothing is put in before the first pairing; the first pairing
 /// puts in the login item, which runs a build in the install root with the
-/// marker, once; the last removal takes the item and the marker out.
+/// marker and names the app it belongs to, once; the last removal takes the
+/// item and the marker out.
 #[cfg(unix)]
 #[test]
 fn the_first_pairing_puts_the_login_item_in_and_the_last_removal_takes_it_out() {
@@ -162,6 +163,15 @@ fn the_first_pairing_puts_the_login_item_in_and_the_last_removal_takes_it_out() 
         "{list}"
     );
     assert!(!list.contains("HIDE_KEEP_ALIVE"), "{list}");
+    // Listed under the app in Login Items, by its identifier from the one
+    // statement of the app's identity, not under its signer's name.
+    assert!(
+        list.contains(&format!(
+            "<key>AssociatedBundleIdentifiers</key><string>{}</string>",
+            hide_kit::app_identity::app().identifier
+        )),
+        "{list}"
+    );
 
     assert_eq!(machine.reconcile(false, &installs), Outcome::Kept);
     assert_eq!(installs.get(), 1, "a paired machine's build is put in once");

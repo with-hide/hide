@@ -3613,6 +3613,114 @@
             ],
             "type": "object"
         },
+        "spawn_end": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "definitions": {
+                "PaneEnd": {
+                    "description": "The pane of an ended registration.",
+                    "oneOf": [
+                        {
+                            "description": "Closed: its holder, shell, agent and everything under them ended.",
+                            "enum": [
+                                "closed"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Left open, as `--keep-pane` asked.",
+                            "enum": [
+                                "kept"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "No pane of the registration runs: it closed before, or its id now names another terminal.",
+                            "enum": [
+                                "gone"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Another conversation runs in the pane now, so it was left open.",
+                            "enum": [
+                                "other_agent"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Left open: the registration is from before Hide recorded its pane's terminal, and no agent shows in the pane, so nothing proves the pane is still the registration's.",
+                            "enum": [
+                                "left"
+                            ],
+                            "type": "string"
+                        }
+                    ]
+                },
+                "SpawnRef": {
+                    "description": "A spawn, by its stable id, and the pane it made.",
+                    "properties": {
+                        "child": {
+                            "description": "The child's registration id once it registered.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "device_id": {
+                            "description": "The device the child is on when it is not the caller's own.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+                        "id": {
+                            "type": "string"
+                        },
+                        "intent": {
+                            "type": "string"
+                        },
+                        "kind": {
+                            "type": "string"
+                        },
+                        "name": {
+                            "type": "string"
+                        },
+                        "pane": {
+                            "description": "The pane as the caller passes it to `hide pane send`, written as an agent's `pane` is; absent until the spawn made one.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
+                    },
+                    "required": [
+                        "id",
+                        "intent",
+                        "name",
+                        "kind",
+                        "device_id",
+                        "pane",
+                        "child"
+                    ],
+                    "type": "object"
+                }
+            },
+            "description": "`hide agent end <spawn id>` for a start that has not registered: the start, which holds no place under a cap any more, and what became of the pane it made (`closed`, `gone`, or `left` when nothing proves the pane is still the start's; `kept` with `--keep-pane`).",
+            "properties": {
+                "pane": {
+                    "$ref": "#/definitions/PaneEnd"
+                },
+                "spawn": {
+                    "$ref": "#/definitions/SpawnRef"
+                }
+            },
+            "required": [
+                "spawn",
+                "pane"
+            ],
+            "title": "SpawnEnd",
+            "type": "object"
+        },
         "spawn_show": {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "definitions": {
@@ -6411,7 +6519,8 @@
         },
         {
             "answers": [
-                "agent_end"
+                "agent_end",
+                "spawn_end"
             ],
             "arguments": [
                 {
@@ -6449,7 +6558,8 @@
                 "parent_authority_required",
                 "actor_identity_conflict",
                 "device_unavailable",
-                "pane_close_failed"
+                "pane_close_failed",
+                "spawn_busy"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -6751,6 +6861,7 @@
                 "mission_brief_too_long",
                 "invalid_agent_name",
                 "brief_not_submitted",
+                "spawn_incomplete",
                 "mission_brief_missing",
                 "mission_node_held",
                 "mission_gate_before_start",
@@ -12448,7 +12559,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:cc0b920418a7da9946d185510c3c7954e6310a130c29c92176142b79ca435de9",
+    "digest": "sha256:a8db226942dc3d6365eb1deb50e98fb388988725b133fb58a9d0478b5feb986a",
     "envelopes": {
         "access": {
             "answer": "value",
