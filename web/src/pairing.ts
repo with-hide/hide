@@ -50,7 +50,7 @@ export type PairJoin = {
 export type PairingVerb = "share" | "end_share" | "join" | "compare" | "dismiss_join" | "answer" | "pause" | "resume" | "remove" | "request" | "dismiss_request" | "retry" | "update" | "look_ssh" | "pair_ssh" | "look_wsl" | "pair_wsl" | "rename" | "look_switch" | "switch" | "add_server";
 
 /** What a machine reached over SSH said about pairing that way (hided `pairing_ssh::Looked`). */
-export type SshLook = { state: "ready" | "absent" | "update_there" | "refused" | "not_running" | "not_reached"; system?: string };
+export type SshLook = { state: "ready" | "absent" | "update_there" | "refused" | "not_running" | "not_reached"; system?: string; app?: boolean | null };
 
 /** The daemon's answer to one `pairing_*` event, for the window that sent it. */
 export type PairingResult = {
@@ -391,6 +391,8 @@ export function refusalKey(reason: string | null | undefined): MessageKey | null
       return "pairing.ssh.absent";
     case "ssh_update_there":
       return "pairing.ssh.updateThere";
+    case "ssh_not_updated":
+      return "pairing.ssh.notUpdated";
     case "ssh_refused_there":
       return "pairing.ssh.refusedThere";
     case "ssh_hide_not_running":

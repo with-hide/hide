@@ -115,9 +115,9 @@ pub fn look(access: &WslAccess, reach: &Reach, distro: &str) -> Looked {
 
 fn woken(login: &Wsl<'_>, reach: &Reach) -> Looked {
     match pairing_ssh::look_on(login, reach) {
-        Looked::NotRunning { system } => match pairing_ssh::start_core(login, reach) {
+        Looked::NotRunning { system, app } => match pairing_ssh::start_core(login, reach) {
             Ok(()) => pairing_ssh::look_on(login, reach),
-            Err(_) => Looked::NotRunning { system },
+            Err(_) => Looked::NotRunning { system, app },
         },
         looked => looked,
     }
@@ -467,6 +467,7 @@ esac
                     admitted: &|_| true,
                     install: false,
                     step: &|_| {},
+                    packages: &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
                 },
             )
             .unwrap_or_else(|code| panic!("{code}"))
@@ -540,6 +541,7 @@ esac
                     admitted: &|_| admitted,
                     install,
                     step: &|_| {},
+                    packages: &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
                 },
             )
         };
@@ -723,6 +725,7 @@ esac
                 admitted: &|_| true,
                 install: true,
                 step: &|step| steps.lock().unwrap().push(step),
+                packages: &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
             },
         );
         let Ok(Switched::Paired { paired, .. }) = switched else {
@@ -766,7 +769,8 @@ esac
         assert_eq!(
             look(&broken.access, &broken.reach, "Ubuntu"),
             Looked::NotRunning {
-                system: "linux".to_owned()
+                system: "linux".to_owned(),
+                app: None,
             }
         );
     }

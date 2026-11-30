@@ -397,6 +397,7 @@ pub fn next_action(code: &str) -> &'static str {
             "That machine has no Hide of its own yet: add it over SSH, and once it is connected, hide device switch <device> --install puts Hide there"
         }
         "ssh_update_there" => "Update Hide on that machine, then add it again",
+        "ssh_not_updated" => "Hide on that machine could not be updated to this version; try again",
         "ssh_refused_there" => {
             "Hide on that machine refused the request that came over SSH: this machine's diagnostic log names its reason; try again, or add the machine by a link it shares"
         }
@@ -799,6 +800,17 @@ impl crate::peer_dial::Update for Updates {
     }
 }
 
+/// This build's programs for every system it carries, beside this one: what
+/// a Hide this machine updates on another machine is brought to.
+fn this_build() -> hide_node::ssh::host::HelperPackages {
+    hide_node::ssh::host::HelperPackages::new(
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)),
+        crate::cli::RELEASE,
+    )
+}
+
 /// A failed raise as its row names it.
 fn raise_failure(failure: Failure) -> PeerUpdate {
     match failure {
@@ -1127,14 +1139,7 @@ impl Pairing {
         let (reach, wsl) = (self.ssh.clone(), self.host.wsl().cloned());
         tokio::task::spawn_blocking(move || {
             let _dial = dial;
-            // This build's programs for every system it carries, beside
-            // this one.
-            let packages = hide_node::ssh::host::HelperPackages::new(
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)),
-                crate::cli::RELEASE,
-            );
+            let packages = this_build();
             match &login {
                 Login::Ssh(alias) => pairing_ssh::raise(&reach, alias, &packages),
                 Login::Wsl(distro) => match &wsl {
@@ -2011,6 +2016,7 @@ impl Pairing {
         };
         // What one switch asks, whichever channel carries it, from the
         // thread its login runs on.
+        let packages = this_build();
         let asked = {
             move |run: &dyn Fn(
                 &pairing_ssh::Switch<'_>,
@@ -2025,6 +2031,7 @@ impl Pairing {
                     admitted: &admitted,
                     install,
                     step: &step,
+                    packages: &packages,
                 })
             }
         };

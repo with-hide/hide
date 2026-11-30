@@ -45,8 +45,12 @@ export function addWay(answer: HostAnswer): AddWay {
       return { kind: "ssh", reason: "pairing.ssh.updateThere" };
     case "refused":
       return { kind: "ssh", reason: "pairing.ssh.refusedThere" };
+    // A Hide no app opens there was started over a login, and connecting
+    // starts it again (with-hide/hide#2854); a Mac nobody is logged in to
+    // starts none, and one an app opens is opened there.
     case "not_running":
-      return { kind: "ssh", reason: looked.system === "macos" ? "pairing.ssh.signInMac" : "pairing.ssh.notRunning" };
+      if (looked.system === "macos") return { kind: "ssh", reason: "pairing.ssh.signInMac" };
+      return looked.app === false ? { kind: "connect", system, signInAfterRestart: false } : { kind: "ssh", reason: "pairing.ssh.notRunning" };
   }
 }
 
