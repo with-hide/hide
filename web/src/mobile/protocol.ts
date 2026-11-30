@@ -85,13 +85,13 @@ export function agentWorking(agent: Pick<PhoneAgent, "turn" | "working" | "statu
 }
 
 /**
- * The time an agent's row and strip count from: while its turn works, the turn's one start, as the desktop's row and the
- * conversation's working line count; otherwise when the core last saw it change. A key that stops the turn moves the
- * engine's state before the turn rests, and counting from that would start the working time over at 0 s.
+ * The time an agent's row and strip count from: the turn's one start while it has one (working, asking, or waiting on
+ * work it started), as every desktop screen counts (the core's `row_time`); at rest, when the core last saw it change.
+ * A key that stops the turn moves the engine's state before the turn rests or waits, and counting from that would start
+ * the time over at 0 s.
  */
-export function agentSince(agent: Pick<PhoneAgent, "turn" | "working" | "status_code" | "changed_at_unix_ms">): number | null {
-  const start = agentWorking(agent) ? agent.turn?.started_at_unix_ms : null;
-  return start ?? agent.changed_at_unix_ms;
+export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms">): number | null {
+  return agent.turn?.started_at_unix_ms ?? agent.changed_at_unix_ms;
 }
 
 /** What a parent's descendants are doing: asking the operator, working, finished. */
