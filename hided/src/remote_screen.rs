@@ -575,9 +575,11 @@ where
     };
     match resolve(ask).await {
         Ok((resolved, own)) => {
+            // `device` names whose page it is, which the guest keeps a
+            // device's routed pages apart by; an older guest ignores it.
             let mut answer = json!({
                 "url": resolved.url, "source_url": resolved.source_url,
-                "load": resolved.load, "own": own,
+                "load": resolved.load, "own": own, "device": resolved.device,
             });
             if let Some(root) = resolved.root {
                 answer["root"] = json!(root);
@@ -590,9 +592,6 @@ where
                 .into_response()
         }
         Err("view_unavailable") => refusal(StatusCode::GONE, "view_unavailable"),
-        Err("remote_device_page_unavailable") => {
-            refusal(StatusCode::FORBIDDEN, "remote_device_page_unavailable")
-        }
         Err("browser_route_limit") => refusal(StatusCode::TOO_MANY_REQUESTS, "browser_route_limit"),
         // Every guest's builds are under way: a passing state, not a full view.
         Err("browser_route_build_limit") => refusal(StatusCode::SERVICE_UNAVAILABLE, "route_busy"),
@@ -1206,6 +1205,7 @@ mod tests {
             source_url: "file:///srv/host/report.html".to_owned(),
             load: 7,
             root: Some("/srv/host".to_owned()),
+            device: "host".to_owned(),
         };
         let (status, body) = answered(Ok((file, true))).await;
         assert_eq!(status, StatusCode::OK);
@@ -1213,26 +1213,43 @@ mod tests {
             body,
             json!({"url": "http://127.0.0.1:5000/secret/report.html",
                 "source_url": "file:///srv/host/report.html", "load": 7, "own": true,
-                "root": "/srv/host"})
+                "device": "host", "root": "/srv/host"})
         );
         let web = crate::browser_routes::Resolved {
             url: "https://example.com/".to_owned(),
             source_url: "https://example.com/".to_owned(),
             load: 7,
             root: None,
+            device: "host".to_owned(),
         };
         let (status, body) = answered(Ok((web, false))).await;
+        assert_eq!(body["device"], "host");
+        let device_page = crate::browser_routes::Resolved {
+            url: "http://127.0.0.1:5001/".to_owned(),
+            source_url: "http://localhost:5173/".to_owned(),
+            load: 7,
+            root: None,
+            device: "device-c".to_owned(),
+        };
+        let (_, routed) = answered(Ok((device_page, false))).await;
+        assert_eq!(
+            (
+                routed["url"].as_str(),
+                routed["own"].as_bool(),
+                routed["device"].as_str()
+            ),
+            (
+                Some("http://127.0.0.1:5001/"),
+                Some(false),
+                Some("device-c")
+            )
+        );
         assert_eq!(
             (status, body["own"].as_bool(), body.get("root")),
             (StatusCode::OK, Some(false), None)
         );
         for (outcome, status, reason) in [
             ("view_unavailable", StatusCode::GONE, "view_unavailable"),
-            (
-                "remote_device_page_unavailable",
-                StatusCode::FORBIDDEN,
-                "remote_device_page_unavailable",
-            ),
             (
                 "browser_route_limit",
                 StatusCode::TOO_MANY_REQUESTS,

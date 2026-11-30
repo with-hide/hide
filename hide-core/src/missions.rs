@@ -2512,7 +2512,9 @@ fn default_cap() -> u8 {
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub agent: String,
-    /// The profile, by its id on the mission's machine; `None` for the
+    /// The profile, by its id on the core's machine, where Settings ›
+    /// Mission chose it, and on any other machine its profile of the same
+    /// agent and name (`Runtime::candidate_profile`); `None` for the
     /// agent's built-in default, which is left out of what is kept, so a
     /// value of built-in defaults only is the bytes a build before profiles
     /// wrote and reads (B14). A build before it refuses a value that names

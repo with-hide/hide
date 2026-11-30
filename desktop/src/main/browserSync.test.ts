@@ -383,6 +383,16 @@ describe("another computer's screen's pages", () => {
     }
     expect(remoteRouteAddress({ url: "https://a.example/", source_url: "https://a.example/" })).toBe(true);
     expect(remoteRouteAddress({ url: "http://127.0.0.1:5000/", source_url: "https://a.example/" })).toBe(false);
+    // A device's loopback page (with-hide/hide#3086): a numeric loopback
+    // route of that computer with a port, in the page's own scheme.
+    const page = "http://localhost:5173/";
+    for (const url of ["http://127.0.0.1:5001/", "http://[::1]:5001/"]) expect(remoteRouteAddress({ url, source_url: page }), url).toBe(true);
+    expect(remoteRouteAddress({ url: "https://127.0.0.1:5001/", source_url: "https://127.0.0.1:8443/" })).toBe(true);
+    for (const url of ["http://localhost:5001/", "https://127.0.0.1:5001/", "http://127.0.0.1/", "http://10.0.0.2:5001/", "http://u:p@127.0.0.1:5001/"]) {
+      expect(remoteRouteAddress({ url, source_url: page }), url).toBe(false);
+    }
+    // A public page's answer is its own address, never a route.
+    expect(remoteRouteAddress({ url: "http://127.0.0.1:5001/", source_url: "http://dev.example:5173/" })).toBe(false);
   });
 
   it("are cut to the screen's tile, scaled by its zoom, and hidden when nothing of them is inside", () => {

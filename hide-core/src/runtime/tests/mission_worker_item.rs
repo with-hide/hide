@@ -291,6 +291,82 @@ fn a_plan_names_its_workers_profile_by_its_name() {
     );
 }
 
+/// A mission on a device's project names its workers' profiles as that
+/// device lists them, by the name, whatever id the core's machine gives
+/// its own profile of the same name; the core's id is no profile there,
+/// and its node's worker starts with the device's (with-hide/hide#2589).
+#[test]
+fn a_plan_on_a_devices_project_takes_the_devices_profile_of_the_name() {
+    let spawner = conducting();
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        let mut kit = runtime.kit_state(&runtime.node.to_string());
+        let profiles = kit.profiles.as_mut().unwrap();
+        profiles.profiles[0].id = "d-work".into();
+        runtime.kit_states.insert("dev".into(), kit);
+        runtime.missions.book.missions[0].device_id = "dev".into();
+    }
+    let model = CODEX_DEFAULT_MODEL;
+    plan_worker(
+        &spawner,
+        json!({"agent": "codex", "profile": "work", "model": model}),
+    )
+    .expect("the device's work item is planned");
+    assert_eq!(kept_worker(&spawner)["profile"], "d-work");
+    assert_eq!(
+        plan_worker(
+            &spawner,
+            json!({"agent": "codex", "profile": "p-work", "model": model}),
+        ),
+        Err("mission_profile_unknown\u{1f}fix: Codex · p-work".to_owned())
+    );
+    // The worker's start on the device, named by no `--profile`, picks the
+    // device's profile the plan keeps, never the core's of the same name.
+    let mission = mission_id(&spawner);
+    plan_worker(
+        &spawner,
+        json!({"agent": "codex", "profile": "work", "model": model}),
+    )
+    .unwrap();
+    let runtime = spawner.runtime.lock().unwrap();
+    let request = runtime
+        .planned_request(
+            &spawner.actor,
+            Some("dev"),
+            "codex",
+            &format!("{mission}:fix"),
+        )
+        .expect("the device still lists work")
+        .expect("the planned worker's start");
+    assert_eq!(request.target.profile.0, "d-work");
+    drop(runtime);
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime
+            .kit_states
+            .get_mut("dev")
+            .and_then(|kit| kit.profiles.as_mut())
+            .unwrap()
+            .profiles
+            .clear();
+        assert_eq!(
+            runtime
+                .planned_request(
+                    &spawner.actor,
+                    Some("dev"),
+                    "codex",
+                    &format!("{mission}:fix")
+                )
+                .map(|request| request.map(|request| request.target)),
+            Err(format!(
+                "{}: the plan starts this worker with a profile this machine no longer lists; replan the node with a profile hide agent catalog lists",
+                crate::launch::PROFILE_GONE
+            )),
+            "a device that dropped work refuses the start; the core's work is no stand-in"
+        );
+    }
+}
+
 /// A plan of the built-in default keeps no profile, so its book is the
 /// bytes a build before plan profiles wrote and reads.
 #[test]

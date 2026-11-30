@@ -5,7 +5,7 @@ import type { Actions } from "../actions";
 import { useInterfaceTranslation } from "../i18n/client";
 import { badgeText, deviceConnected, peerCounts, railFrontId, tileCounts, tileHint, tileMonogram, tileName, type TileCounts } from "../devices";
 import { cn } from "../lib/utils";
-import { computerTiles, numberedComputers, screenState, screenStateKey, type ComputerTile } from "../computers";
+import { computerName, computerTiles, numberedComputers, screenState, screenStateKey, type ComputerTile } from "../computers";
 import { numberOf } from "../numbering";
 import { machineName, windowDeviceId, wslPlace } from "../screenMachine";
 import type { Peer } from "../pairing";
@@ -75,7 +75,7 @@ export function DeviceRail({ actions }: { actions: Actions }) {
             icon: computer.id === own ? "local" : "remote",
             place: wslPlace(devices, computer.id, t),
           }
-        : { id: computer.id, label: computer.screen?.name ?? computer.id, icon: "remote" },
+        : { id: computer.id, label: computer.screen ? computerName(devices, computer.screen, t) : computer.id, icon: "remote" },
     }));
   }, [computers, devices, t]);
   // A ⌥⌘ hold numbers the tiles ⌥⌘n selects (`computers.ts`).

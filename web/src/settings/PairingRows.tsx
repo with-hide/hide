@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { Note, Row, Status } from "../components/settings-rows";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
+import { computerName } from "../computers";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../ui";
 import { Hint } from "../components/ui/tooltip";
@@ -421,15 +422,15 @@ export function PeerRows({ actions }: { actions: Actions }) {
   const paired = useShellStore((s) => pairedMachines(s.rest));
   const listed = useMemo(() => machinesWithOwnRow(paired), [paired]);
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
-  // A machine the core made a device of goes by that device's name, as on
-  // the rail and in its tabs: one switched onto it keeps the operator's (B36).
+  // A machine goes by its one name (`computerName`), as on the rail, the
+  // window's top row and its own screen.
   const peers = useMemo(
     () =>
       listed.map((peer) => {
-        const label = devices?.find((device) => device.peer_key === peer.key)?.label;
-        return label && label !== peer.name ? { ...peer, name: label } : peer;
+        const name = computerName(devices, peer, t);
+        return name !== peer.name ? { ...peer, name } : peer;
       }),
-    [listed, devices],
+    [listed, devices, t],
   );
   const requests = useShellStore((s) => s.pairing?.requests);
   const sharing = useShellStore((s) => s.pairing?.offer != null);

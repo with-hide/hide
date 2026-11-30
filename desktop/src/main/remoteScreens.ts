@@ -104,6 +104,8 @@ export class RemoteScreens {
   private readonly shows = new Map<string, string>();
   private readonly sessions = new Set<string>();
   private front: string | null = null;
+  /** The windows whose shell this host watches for a new document (`watchShell`). */
+  private readonly watched = new WeakSet<BrowserWindow>();
   private clock = 0;
 
   constructor(private readonly deps: RemoteScreensDeps) {}
@@ -312,7 +314,17 @@ export class RemoteScreens {
 
   /** Tells a loaded page what this window calls its machine, the language it is in and its display choices. */
   private tellViewer(screen: Screen): void {
-    if (screen.state !== "shown" || screen.view.webContents.isDestroyed()) return;
+    if (screen.state === "shown") this.sendViewer(screen);
+  }
+
+  /**
+   * Says it to the page's document now: each new document is told once it
+   * is ready, the first while the screen still opens, since its preload
+   * starts with nothing and its own top row would name it by itself
+   * meanwhile (with-hide/hide#3081).
+   */
+  private sendViewer(screen: Screen): void {
+    if (screen.view.webContents.isDestroyed()) return;
     screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display });
   }
 
@@ -366,6 +378,7 @@ export class RemoteScreens {
     const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
     screen.source = this.sourceFor(screen);
     this.guard(screen);
+    this.watchShell(window);
     window.contentView.addChildView(view);
     const browsers = this.deps.browsers?.();
     browsers?.viewAdded();
@@ -374,6 +387,23 @@ export class RemoteScreens {
     this.load(screen);
     this.deps.log.event("remote.view_created", { device, live: this.screens.size });
     return screen;
+  }
+
+  /**
+   * The window's shell loading a new document (a reload, a move to another
+   * daemon) starts on this machine with no screen in front, as the browser
+   * displays' pages hide then (`browser.ts`, `attach`): every screen stands
+   * aside until the shell asks for one again, so none stays drawn over a
+   * shell that names this machine (issue 3081).
+   */
+  private watchShell(window: BrowserWindow): void {
+    if (this.watched.has(window)) return;
+    this.watched.add(window);
+    window.webContents.on("did-start-navigation", (details) => {
+      if (!details.isMainFrame || details.isSameDocument) return;
+      this.deps.log.event("remote.shell_reloaded", { front: this.front });
+      this.show(null);
+    });
   }
 
   /** The screen as the browser displays its page places need it. */
@@ -390,6 +420,8 @@ export class RemoteScreens {
       ensure: () => this.deps.egress?.ensure(device, key) ?? Promise.resolve("remote_update_here"),
       partition: () => this.deps.egress?.partition(device, key) ?? null,
       filePartition: () => this.deps.egress?.filePartition(device, key) ?? null,
+      devicePartition: (page) => this.deps.egress?.devicePartition(device, key, page) ?? Promise.resolve({ refused: "remote_update_here" }),
+      holds: (partition) => this.deps.egress?.holds(device, key, partition) ?? false,
       storage: () => {
         const pairing = this.deps.egress?.pairing(device, key) ?? null;
         if (!this.deps.storage) return "live";
@@ -447,9 +479,11 @@ export class RemoteScreens {
     const body: unknown = await answer.json().catch(() => null);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
     if (!answer.ok) return { refused: typeof fields.reason === "string" && fields.reason.length <= 64 ? fields.reason : "not_connected" };
-    const { url, source_url, own, root } = fields;
+    const { url, source_url, own, root, device: page } = fields;
     if (typeof url !== "string" || typeof source_url !== "string" || fields.load !== load || typeof own !== "boolean" || url.length > 8192 || (root !== undefined && (typeof root !== "string" || root.length > 8192))) return { refused: "remote_route_invalid" };
-    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}) };
+    // The device whose page it is, which a routed loopback page keeps its storage by (`devicePartition`); an older core there names none.
+    if (page !== undefined && (typeof page !== "string" || page.length === 0 || page.length > 256)) return { refused: "remote_route_invalid" };
+    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}) };
   }
 
   /**
@@ -573,8 +607,11 @@ export class RemoteScreens {
       if (input.type === "mouseDown" || input.type === "touchStart" || input.type === "gestureTapDown") screen.pressedAt = this.deps.now?.() ?? Date.now();
     });
     contents.on("focus", () => this.deps.browsers?.()?.viewFocused(contents));
-    // A new document has heard nothing of its tile's keyboard.
-    contents.on("dom-ready", () => this.deps.browsers?.()?.remoteDocumentReady(screen.source));
+    // A new document has heard nothing of its tile's keyboard, nor what this window calls its machine.
+    contents.on("dom-ready", () => {
+      this.sendViewer(screen);
+      this.deps.browsers?.()?.remoteDocumentReady(screen.source);
+    });
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
       if (!mainFrame || code === -3) return; // -3: a load another load replaced
       if (screen.state !== "failed") this.failed(device, screen.key, "not_connected");
