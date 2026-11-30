@@ -92,7 +92,7 @@ function put(drafts: SessionDrafts, draft: SessionDraft): SessionDrafts {
  * a device's once that device, connected, no longer lists it. A device not connected, stale or no longer paired keeps
  * its panes' words, since it cannot say whether the pane is gone.
  */
-export function sessionDraftsLeft(drafts: SessionDrafts, local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined): SessionDrafts {
+export function sessionDraftsLeft<T extends { pane: string; device: string | null }>(drafts: readonly T[], local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined): readonly T[] {
   const kept = drafts.filter((draft) => {
     if (draft.device === null) return local.some((row) => row.pane_id === draft.pane);
     const status = remote?.find((one) => one.target_id === draft.device);
@@ -102,8 +102,11 @@ export function sessionDraftsLeft(drafts: SessionDrafts, local: readonly { pane_
   return kept.length === drafts.length ? drafts : kept;
 }
 
-/** The words a stop gave back that this window took, by pane and the moment they were given (`turn.given_back`). */
-export type GivenBackTaken = readonly { pane: string; at: number }[];
+/**
+ * The words a stop gave back that this window took, by pane and the moment they were given (`turn.given_back`): one
+ * per pane, let go only with the pane itself (`sessionDraftsLeft`), so a giving still published is never taken twice.
+ */
+export type GivenBackTaken = readonly { pane: string; device: string | null; at: number }[];
 
 export const NO_GIVEN_BACK: GivenBackTaken = [];
 
@@ -124,8 +127,8 @@ export function givenBackRows(local: readonly AgentRow[], remote: readonly Remot
 
 /**
  * Words given back go into their pane's box once: when the box holds nothing and sends nothing they fill it, and
- * either way they are taken, so the box neither fills twice nor over words written since. At most
- * `SESSION_DRAFTS_KEPT` givings are remembered, the oldest let go first.
+ * either way they are taken, so the box neither fills twice nor over words written since. Each pane keeps its last
+ * giving taken until the pane is gone, which bounds them by the panes listed.
  */
 export function takeGivenBack(drafts: SessionDrafts, taken: GivenBackTaken, rows: readonly GivenBackRow[]): { drafts: SessionDrafts; taken: GivenBackTaken } {
   let next = { drafts, taken };
@@ -133,10 +136,9 @@ export function takeGivenBack(drafts: SessionDrafts, taken: GivenBackTaken, rows
     if (next.taken.some((one) => one.pane === row.pane && one.at === row.at)) continue;
     const box = next.drafts.find((draft) => draft.pane === row.pane);
     const empty = !box || (box.text === "" && !box.sending && !box.uncertain);
-    const kept = [...next.taken.filter((one) => one.pane !== row.pane), { pane: row.pane, at: row.at }];
     next = {
       drafts: empty ? keepSessionDraft(next.drafts, row.pane, row.device, row.words) : next.drafts,
-      taken: kept.length > SESSION_DRAFTS_KEPT ? kept.slice(kept.length - SESSION_DRAFTS_KEPT) : kept,
+      taken: [...next.taken.filter((one) => one.pane !== row.pane), { pane: row.pane, device: row.device, at: row.at }],
     };
   }
   return next;

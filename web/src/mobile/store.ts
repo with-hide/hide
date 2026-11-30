@@ -14,6 +14,7 @@ import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
 import { listScopeOf } from "./gather";
+import { letGivenBackGo } from "./givenBack";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -418,6 +419,8 @@ export function applyFrame(frame: ServerFrame): void {
       patch({ otherPhones: frame.other_phones, otherMachines: frame.machines ?? [] });
       return;
     case "agents":
+      // Givings the list says are over are let go before the frame is drawn (`letGivenBackGo`).
+      letGivenBackGo(frame.groups, frame.omitted ?? 0, frame.devices);
       patch({
         groups: frame.groups,
         // A listed agent's turn tells only that an ask known by an earlier turn ended; a call's ask waits for its own detail.

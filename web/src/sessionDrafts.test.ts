@@ -100,9 +100,21 @@ describe("words a stop gave back", () => {
     const written = keepSessionDraft(NO_SESSION_DRAFTS, "w1:p1", null, "새로 쓴 말");
     const kept = takeGivenBack(written, NO_GIVEN_BACK, rows);
     expect(sessionDraft(kept.drafts, "w1:p1")).toBe("새로 쓴 말");
-    expect(kept.taken).toEqual([{ pane: "w1:p1", at: 10 }]);
+    expect(kept.taken).toEqual([{ pane: "w1:p1", device: null, at: 10 }]);
     const sending = sendSessionDraft(NO_SESSION_DRAFTS, "w1:p1", null, "r1", "보낸 말");
     expect(takeGivenBack(sending, NO_GIVEN_BACK, rows).drafts).toBe(sending);
+  });
+
+  it("take each still-published giving once however many panes give, and let one go only with its pane", () => {
+    const panes = Array.from({ length: SESSION_DRAFTS_KEPT + 1 }, (_, index) => row(`w1:p${index}`, 10));
+    const rows = givenBackRows(panes, undefined);
+    const first = takeGivenBack(NO_SESSION_DRAFTS, NO_GIVEN_BACK, rows);
+    const emptied = keepSessionDraft(first.drafts, "w1:p0", null, "");
+    const again = takeGivenBack(emptied, first.taken, rows);
+    expect(sessionDraft(again.drafts, "w1:p0")).toBe("");
+    expect(again.taken).toBe(first.taken);
+    // The pane gone, its giving taken goes with it.
+    expect(sessionDraftsLeft(first.taken, panes.slice(1), undefined).map((one) => one.pane)).not.toContain("w1:p0");
   });
 
   it("name a device's pane by its device", () => {

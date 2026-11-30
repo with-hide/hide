@@ -346,7 +346,7 @@ type UiStore = {
   sendSessionDraft: (pane: string, device: string | null, request: string, words: string, preserveDraft?: boolean) => void;
   /** The pane answered `request`: taken, its words go; refused, they come back to its box. */
   settleSessionSend: (request: string, taken: boolean) => void;
-  /** Lets go of the drafts whose pane its machine says is gone (`sessionDraftsLeft`). */
+  /** Lets go of the drafts and the givings taken whose pane its machine says is gone (`sessionDraftsLeft`). */
   keepSessionDraftsOf: (local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined) => void;
   /** The words a stop gave back that this window took (`takeGivenBack`). */
   sessionGivenBack: GivenBackTaken;
@@ -630,9 +630,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
     if (next !== drafts) set({ sessionDrafts: next });
   },
   keepSessionDraftsOf: (local, remote) => {
-    const drafts = get().sessionDrafts;
-    const left = sessionDraftsLeft(drafts, local, remote);
-    if (left !== drafts) set({ sessionDrafts: left });
+    const { sessionDrafts, sessionGivenBack } = get();
+    const left = sessionDraftsLeft(sessionDrafts, local, remote);
+    const taken = sessionDraftsLeft(sessionGivenBack, local, remote);
+    if (left !== sessionDrafts || taken !== sessionGivenBack) set({ sessionDrafts: left, sessionGivenBack: taken });
   },
   sessionGivenBack: NO_GIVEN_BACK,
   takeGivenBack: (rows) => {
