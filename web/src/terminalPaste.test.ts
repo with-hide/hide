@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 /** A real terminal for `pane`, and the `key` events it sends, their bytes read back as text. */
-function terminal(pane: string, actions = createActions(() => true)) {
+function terminal(pane: string, actions = createActions(() => true), accepted?: (payload: Record<string, unknown>) => void) {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }));
   document.documentElement.style.setProperty("--text-terminal-base", "14px");
@@ -34,6 +34,7 @@ function terminal(pane: string, actions = createActions(() => true)) {
   const events: { kind: string; payload: Record<string, unknown> }[] = [];
   detach = attachTerminal(pane, document.querySelector<HTMLElement>(`[data-pane-view="${pane}"]`)!, (event) => {
     events.push(event as (typeof events)[number]);
+    if (event.kind === "key") accepted?.(event.payload);
     return true;
   }, actions, 1);
   return () => events
@@ -152,5 +153,131 @@ it("xterm commits the composed syllable before the custom Shift+Enter waiting fo
   expect(sent()).toEqual([
     { pane_id: "w1:p1", bytes_base64: "녕" },
     { pane_id: "w1:p1", bytes_base64: "\x1b\r" },
+  ]);
+});
+
+it.each([
+  { key: "Enter", code: "Enter", keyCode: 13, bytes: "\r" },
+  { key: "Backspace", code: "Backspace", keyCode: 8, bytes: "\x7f" },
+  { key: "a", code: "KeyA", keyCode: 65, bytes: "a" },
+])("xterm keeps ordinary $key behind the Shift+Enter already waiting for composition", async ({ key, code, keyCode, bytes }) => {
+  const sent = terminal("w1:p1");
+  vi.useFakeTimers();
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "녕";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
+  // Browsers finish this earlier update task before the final composition
+  // event; the following keys arrive together before its send task runs.
+  await vi.advanceTimersByTimeAsync(1);
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key, code, keyCode, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent()).toEqual([
+    { pane_id: "w1:p1", bytes_base64: "녕" },
+    { pane_id: "w1:p1", bytes_base64: "\x1b\r" },
+    { pane_id: "w1:p1", bytes_base64: bytes },
+  ]);
+});
+
+// The same page owns input order for both local and connected-device panes.
+it.each(["w1:p1", "remote:other:pane:w1:p1"])("keeps chords, paste and typed text in order behind composition on %s", async (pane) => {
+  const sent = terminal(pane);
+  if (pane.startsWith("remote:")) devicePane(pane, true);
+  vi.useFakeTimers();
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "녕";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
+  for (let i = 0; i < 2; i += 1) {
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true }));
+  }
+  pasteText(pane, "paste");
+  typeText(pane, "typed");
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent()).toEqual([
+    { pane_id: pane, bytes_base64: "녕" },
+    { pane_id: pane, bytes_base64: "\x1b\r" },
+    { pane_id: pane, bytes_base64: "\x1b\r" },
+    { pane_id: pane, bytes_base64: "paste", paste: true },
+    { pane_id: pane, bytes_base64: "typed" },
+    { pane_id: pane, bytes_base64: "\r" },
+  ]);
+});
+
+it("keeps the ordinary key behind a held chord even when the composition commits no text", async () => {
+  const sent = terminal("w1:p1");
+  vi.useFakeTimers();
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  // An empty composition may emit an empty packet; the program's bytes
+  // still have to contain the chord before the ordinary Enter.
+  expect(sent().map((payload) => payload.bytes_base64).join("")).toBe("\x1b\r\r");
+});
+
+it("a terminal query reply before the composition flush does not move the syllable behind the held chord", async () => {
+  const sent = terminal("w1:p1");
+  vi.useFakeTimers();
+  // The first write after user input is parsed synchronously by xterm.
+  terminalFor("w1:p1")!.input("x", true);
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "녕";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true }));
+  // A real parser reply arrives while the composition and chord wait.
+  terminalFor("w1:p1")!.write("\x1b[6n");
+  expect(sent()).toEqual([
+    { pane_id: "w1:p1", bytes_base64: "x" },
+    { pane_id: "w1:p1", bytes_base64: "\x1b[1;1R" },
+  ]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent()).toEqual([
+    { pane_id: "w1:p1", bytes_base64: "x" },
+    { pane_id: "w1:p1", bytes_base64: "\x1b[1;1R" },
+    { pane_id: "w1:p1", bytes_base64: "녕" },
+    { pane_id: "w1:p1", bytes_base64: "\x1b\r" },
+  ]);
+});
+
+it.each([1, 2])("a key emitted while held input drains follows all %s accepted sends", async (count) => {
+  const sent = terminal("w1:p1", createActions(() => true), (payload) => {
+    // The current send has reached its caller before that caller generates
+    // another key, in the same task, with zero or one send still waiting.
+    if (payload.bytes_base64 === btoa("first")) {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", keyCode: 65, bubbles: true }));
+    }
+  });
+  vi.useFakeTimers();
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "녕";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "녕", bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "녕", bubbles: true }));
+  typeText("w1:p1", "first");
+  if (count === 2) typeText("w1:p1", "second");
+  expect(sent()).toEqual([]);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(sent()).toEqual([
+    { pane_id: "w1:p1", bytes_base64: "녕" },
+    { pane_id: "w1:p1", bytes_base64: "first" },
+    ...(count === 2 ? [{ pane_id: "w1:p1", bytes_base64: "second" }] : []),
+    { pane_id: "w1:p1", bytes_base64: "a" },
   ]);
 });
