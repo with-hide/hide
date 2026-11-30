@@ -445,6 +445,7 @@ impl GuestTap {
                 drop(state);
                 (self.changed)();
             }
+            ToHost::Refused { pane, kind } => self.refused_by_node(&pane, &kind),
             ToHost::Output {
                 pane,
                 full,
@@ -518,6 +519,35 @@ impl GuestTap {
             reader.shutdown();
         }
         written
+    }
+
+    /// The node refused keys this machine typed into `pane`: told to the
+    /// screens in the node's words, one a window per pane and kind, the rest
+    /// counted. A kind this build does not know stays in the log.
+    fn refused_by_node(&self, pane: &str, kind: &str) {
+        let Some(known) = hide_node::terminal::KEYS_NOT_SENT
+            .iter()
+            .find(|known| **known == kind)
+        else {
+            self.record("guest_tap.refusal_unknown", json!({"pane": pane, "refusal": kind}));
+            return;
+        };
+        let tell = {
+            let mut state = lock(&self.state);
+            let now = Instant::now();
+            let tell = state.refused.refuse(pane, known, now) == Refusal::Report;
+            for counted in state.refused.due(now) {
+                counted.log("guest_tap");
+            }
+            tell
+        };
+        if tell {
+            self.reports.report(TerminalReport::Error {
+                pane: guest_pane_id(&self.device, pane),
+                kind: (*known).to_owned(),
+                message: "The guest's node refused keys typed here into this pane".to_owned(),
+            });
+        }
     }
 
     /// A key for `pane` that no connected tap took: refused to the screens
@@ -789,6 +819,44 @@ pub(crate) mod tests {
         let counted = lock(&tap.state).refused.close();
         assert_eq!(counted.len(), 1);
         assert_eq!(counted[0].count, 2);
+    }
+
+    /// The node's refusal of keys this machine typed reaches the screens
+    /// under the pane's guest address, in the node's kind, once a window; a
+    /// kind this build does not know stays in the log.
+    #[test]
+    fn a_nodes_refusal_of_the_keys_typed_here_reaches_the_screens() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let (tap, _drawn, _changed, refused) = reporting_tap(&file);
+        tap.attach(&endpoint);
+        let mut node = listener.accept().unwrap();
+        assert!(matches!(heard(&mut node), ToNode::Hello { .. }));
+        for kind in [
+            "terminal.input_some_later_kind",
+            "terminal.input_discarded",
+            "terminal.input_discarded",
+        ] {
+            say(
+                &mut node,
+                &ToHost::Refused {
+                    pane: "w1:p1".to_owned(),
+                    kind: kind.to_owned(),
+                },
+            );
+        }
+        let report = refused.recv_timeout(WITHIN).expect("the refusal was told");
+        assert!(matches!(
+            &report,
+            TerminalReport::Error { pane, kind, .. }
+                if *pane == guest_pane_id("macbook", "w1:p1") && kind == "terminal.input_discarded"
+        ));
+        assert!(
+            refused.recv_timeout(Duration::from_millis(200)).is_err(),
+            "told once a window"
+        );
     }
 
     /// with-hide/hide issue 2952: a screen's paste reaches a node that welcomed

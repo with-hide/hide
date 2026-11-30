@@ -14,6 +14,7 @@
 pub(crate) mod away;
 mod event_box;
 mod tap;
+mod typists;
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -450,6 +451,10 @@ pub fn run(dir: &str) -> ! {
         ),
         None => hide_kit::layout::worktree_facts(&dir),
     };
+    let guest_terminals = typists::GuestTerminals {
+        node: Arc::clone(&terminals),
+        hub: Arc::clone(&hub),
+    };
     for stream in next {
         let session = life.begin(stream.shutdown_handle());
         record("guest_node.link_started", json!({"session": session}));
@@ -463,7 +468,7 @@ pub fn run(dir: &str) -> ! {
             stream,
             Services {
                 end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
-                terminals: Some(&*terminals),
+                terminals: Some(&guest_terminals),
                 // A call the host handed to this guest's `hide` is in no
                 // pane: the node proves it by its folder, and the guest's
                 // core binds it to its checkout or refuses, finally (D-55).

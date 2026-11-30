@@ -105,6 +105,8 @@ pub(super) struct TapHub {
     terminate: OnceLock<Terminate>,
     /// The node's holders' records, read for a pane's folder (D-55).
     folder_of: OnceLock<FolderOf>,
+    /// Which side typed into each pane, for who a refusal is told to.
+    pub(super) typists: super::typists::Typists,
 }
 
 impl TapHub {
@@ -121,6 +123,18 @@ impl TapHub {
 
     fn node(&self) -> Option<Arc<NodeTerminals>> {
         self.node.get().and_then(Weak::upgrade)
+    }
+
+    /// Tells the connected host the node refused keys it typed into `pane`;
+    /// with no host connected there is no one of that side left to tell.
+    pub(super) fn refused_to_host(&self, pane: &str, kind: &str) {
+        let mut state = lock(&self.state);
+        state.fact(ToHost::Refused {
+            pane: pane.to_owned(),
+            kind: kind.to_owned(),
+        });
+        drop(state);
+        self.ready.notify_all();
     }
 
     fn redraw(&self, panes: Vec<String>) {
@@ -357,6 +371,8 @@ impl TapHub {
             match frame {
                 ToNode::Hello { .. } => {}
                 ToNode::Input { pane, bytes } => {
+                    self.typists
+                        .typed(&pane, super::typists::Side::Host, std::time::Instant::now());
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Keys(bytes),
@@ -364,6 +380,8 @@ impl TapHub {
                     );
                 }
                 ToNode::Paste { pane, text } => {
+                    self.typists
+                        .typed(&pane, super::typists::Side::Host, std::time::Instant::now());
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Paste(text),

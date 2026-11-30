@@ -729,6 +729,7 @@
       "gone": "0x92",
       "output": "0x90",
       "pane": "0x91",
+      "refused": "0x94",
       "welcome": "0x81"
     },
     "to_node": {
