@@ -159,6 +159,12 @@ fn refuse(file: &Path, reason: String) -> Refusal {
     }
 }
 
+/// The backup folder an unfinished renaming plan writes into, which a
+/// start that resumes the plan still needs.
+pub(super) fn plan_backup(state_dir: &Path) -> Result<Option<String>, String> {
+    Ok(read_journal(&state_dir.join(JOURNAL))?.map(|journal| journal.backup))
+}
+
 fn read_journal(path: &Path) -> Result<Option<Journal>, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -810,7 +816,7 @@ fn rename_links(
             pending.push((from, to, rows, stamp));
         }
     }
-    let retention = state_dir.join(SESSION_SEARCH).is_file() && !pairs.is_empty();
+    let retention = state_dir.join(SESSION_SEARCH).is_file() && store.retention_pending(pairs)?;
     if pending.is_empty() && !retention {
         return Ok(false);
     }

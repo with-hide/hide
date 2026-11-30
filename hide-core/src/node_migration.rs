@@ -1231,20 +1231,6 @@ pub struct Outcome {
     pub retention_rows: usize,
 }
 
-/// Records each `(old, new)` project id in the link record, so the
-/// retention the old session search file names under `old` follows the
-/// project (`links::store::policies`). The session search file itself is
-/// only ever read (D-20). The link record is kept as it was first.
-fn alias_retention(
-    path: &Path,
-    pairs: &[(String, String)],
-    backup: &Backup,
-) -> Result<usize, String> {
-    let (mut store, _) = crate::links::store::LinkStore::open(path)?;
-    backup.copy_with(LINKS, |destination| store.copy_to(destination))?;
-    store.alias_retention(pairs)
-}
-
 /// Converts the state folder at `state_dir` for `node`, with its Project
 /// Memory database, the one store the core reads and writes and the agent
 /// hooks ask the core for.
@@ -1377,18 +1363,17 @@ pub fn convert(state_dir: &Path, node: &NodeId) -> Result<Outcome, Refusal> {
     }
 
     let links = hide_kit::layout::links_store(state_dir);
-    if state_dir.join(SESSION_SEARCH).is_file() && !project_pairs.is_empty() {
-        outcome.retention_rows = alias_retention(&links, &project_pairs, &backup)
-            .map_err(|reason| refuse(&links, reason))?;
-        if outcome.retention_rows > 0 {
-            outcome.files.push(links.display().to_string());
-        }
-    }
-
-    if links.is_file()
-        && convert_links(&links, node, &backup).map_err(|reason| refuse(&links, reason))?
-        && !outcome.files.contains(&links.display().to_string())
-    {
+    // The retention the old session search file names follows each Project
+    // only while that file exists.
+    let retention: &[(String, String)] = if state_dir.join(SESSION_SEARCH).is_file() {
+        &project_pairs
+    } else {
+        &[]
+    };
+    let (retention_rows, moved) =
+        convert_links(&links, node, retention, &backup).map_err(|reason| refuse(&links, reason))?;
+    outcome.retention_rows = retention_rows;
+    if retention_rows > 0 || moved {
         outcome.files.push(links.display().to_string());
     }
 
@@ -1900,28 +1885,81 @@ fn memory_roots(path: &Path, node: &NodeId) -> Result<Vec<String>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// The link record opens as its worker opens it: one of a newer schema, or
-/// one that does not open, is left for the worker to report, and a damaged
-/// one is set aside and made again, as the worker would on its own start.
-/// The record is rebuilt from session files and GitHub, but its copy keeps
-/// the closed links only it remembers.
-fn convert_links(path: &Path, node: &NodeId, backup: &Backup) -> Result<bool, String> {
-    let Ok((mut store, _)) = crate::links::store::LinkStore::open(path) else {
-        return Ok(false);
+/// Records each `(old, new)` project id of `retention` in the link record,
+/// so the retention the old session search file names under `old` follows
+/// the project (`links::store::policies`), and moves the rows of the
+/// machine's old name to `node`. Answers how many aliases changed and
+/// whether rows moved. The session search file itself is only ever read
+/// (D-20).
+///
+/// The record is copied into the backup only when one of the two will
+/// change a row, as the store answers before anything is written, so a
+/// start that changes nothing copies nothing (with-hide/hide#3154). It is
+/// rebuilt from session files and GitHub, but its copy keeps the closed
+/// links only it remembers.
+///
+/// With no retention to record, the record opens as its worker opens it:
+/// one of a newer schema, or one that does not open, is left for the worker
+/// to report, and a damaged one is set aside and made again, as the worker
+/// would on its own start. Retention to record refuses a record that does
+/// not open.
+fn convert_links(
+    path: &Path,
+    node: &NodeId,
+    retention: &[(String, String)],
+    backup: &Backup,
+) -> Result<(usize, bool), String> {
+    let mut store = if retention.is_empty() {
+        if !path.is_file() {
+            return Ok((0, false));
+        }
+        let Ok((store, _)) = crate::links::store::LinkStore::open(path) else {
+            return Ok((0, false));
+        };
+        store
+    } else {
+        crate::links::store::LinkStore::open(path)?.0
     };
-    if !store.has_device(LEGACY)? {
-        return Ok(false);
+    let aliases = store.retention_pending(retention)?;
+    let rows = store.has_device(LEGACY)?;
+    if !aliases && !rows {
+        return Ok((0, false));
     }
     backup.copy_with(LINKS, |destination| store.copy_to(destination))?;
-    store.convert_device(LEGACY, node.as_str())?;
-    Ok(true)
+    let aliased = if aliases {
+        store.alias_retention(retention)?
+    } else {
+        0
+    };
+    if rows {
+        store.convert_device(LEGACY, node.as_str())?;
+    }
+    Ok((aliased, rows))
 }
+
+/// How many folders `node-migration-backup/` keeps (docs/CODE_REVIEW.md,
+/// Reviewing a cap).
+/// - Counts: every dated folder a start made there, `<unix ms>` of a
+///   conversion and `device-ids-<unix ms>` of a renaming, each made only by
+///   a start that changed a store; a folder whose name carries no time is
+///   not Hide's, is not counted and stays.
+/// - In use: the folder a start writes into, and the one an unfinished
+///   renaming plan names (`device-ids.json`), which a resumed start still
+///   needs; never removed. The rest are finished and age by their name's
+///   time.
+/// - Full: a start's first look trims to the cap, and making a new folder
+///   first removes the oldest finished one to make room; a folder that
+///   cannot be removed is logged (`node_migration.backup_trim_failed`) and
+///   the start goes on. A plan that cannot be read keeps every folder.
+/// - Filled by `backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own`.
+const BACKUPS_KEPT: usize = 3;
 
 /// `node-migration-backup/<started-at>/`, made on the first file it copies.
 /// A start that resumes a conversion an earlier start left unfinished (no
 /// `node.json` yet) keeps its originals in that start's folder, and a store
 /// already copied there is not copied again, so a start retried after a
-/// failure adds no copies (engineering principle 15).
+/// failure adds no copies (engineering principle 15). At most
+/// [`BACKUPS_KEPT`] folders stay.
 struct Backup {
     directory: PathBuf,
 }
@@ -1942,8 +1980,62 @@ impl Backup {
                 .map(|elapsed| elapsed.as_millis())
                 .unwrap_or_default()
         });
-        Self {
+        let backup = Self {
             directory: root.join(started.to_string()),
+        };
+        backup.trim(0);
+        backup
+    }
+
+    /// Removes the oldest finished folders until `room` more fit under
+    /// [`BACKUPS_KEPT`]. A plan that cannot be read keeps every folder, since
+    /// its own may be among them; a folder that cannot be removed is
+    /// recorded and left.
+    fn trim(&self, room: usize) {
+        let Some(root) = self.directory.parent() else {
+            return;
+        };
+        let Some(state_dir) = root.parent() else {
+            return;
+        };
+        let Ok(plan) = devices::plan_backup(state_dir) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        let own = self.directory.file_name().and_then(|name| name.to_str());
+        let mut in_use = room;
+        let mut finished: Vec<(u128, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Some(at) = name.rsplit('-').next().and_then(|at| at.parse().ok()) else {
+                continue;
+            };
+            if Some(name.as_str()) == own || plan.as_deref() == Some(name.as_str()) {
+                in_use += 1;
+            } else {
+                finished.push((at, entry.path()));
+            }
+        }
+        finished.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        for (_, path) in finished
+            .into_iter()
+            .skip(BACKUPS_KEPT.saturating_sub(in_use))
+        {
+            if let Err(error) = std::fs::remove_dir_all(&path) {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "node_migration",
+                    "kind": "node_migration.backup_trim_failed",
+                    "folder": path.display().to_string(),
+                    "error": error.to_string(),
+                }));
+            }
         }
     }
 
@@ -1961,6 +2053,9 @@ impl Backup {
         let destination = self.directory.join(kept_as);
         if destination.exists() {
             return Ok(());
+        }
+        if !self.directory.exists() {
+            self.trim(1);
         }
         hide_platform::fs::private::create_dir_all(&self.directory)
             .map_err(|error| format!("the backup folder could not be made: {error}"))?;
@@ -2716,6 +2811,93 @@ mod tests {
         for (file, bytes) in &after {
             assert!(bytes == &converted[file], "{file} was written again");
         }
+    }
+
+    fn backup_folders(state: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(state.join(BACKUP_DIR))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    /// A start whose link record has nothing to change, though the old
+    /// session search file still names the Projects, copies no
+    /// `links.sqlite3` and makes no backup folder (with-hide/hide#3154).
+    #[test]
+    fn starts_that_change_no_link_row_copy_no_link_record() {
+        let legacy = legacy();
+        convert(&legacy.state, &node()).unwrap();
+        let first = backup_folders(&legacy.state);
+        assert_eq!(first.len(), 1);
+        assert!(legacy.state.join(SESSION_SEARCH).is_file());
+        for start in 0..2 {
+            assert_eq!(convert(&legacy.state, &node()).unwrap(), Outcome::default());
+            assert_eq!(backup_folders(&legacy.state), first, "start {start}");
+        }
+    }
+
+    /// Backup folders past the cap go oldest first, of either kind, and the
+    /// folder an unfinished renaming plan names stays however old it is.
+    #[test]
+    fn backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own() {
+        let legacy = legacy();
+        let root = legacy.state.join(BACKUP_DIR);
+        let made = [
+            "100",
+            "device-ids-150",
+            "200",
+            "300",
+            "device-ids-400",
+            "500",
+        ];
+        for name in made {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join(CORE_STATE), b"{}").unwrap();
+        }
+        std::fs::create_dir_all(root.join("kept-by-hand")).unwrap();
+        // A plan an earlier start left names the oldest renaming folder.
+        let plan = json!({
+            "version": 1, "backup": "device-ids-150", "renames": {}, "named": [],
+            "registrations": {}, "projects": [],
+        });
+        std::fs::write(
+            legacy.state.join(devices::JOURNAL),
+            serde_json::to_vec(&plan).unwrap(),
+        )
+        .unwrap();
+
+        // The first look leaves the cap's count, the plan's folder among them.
+        let backup = Backup::new(&legacy.state, false);
+        assert_eq!(
+            backup_folders(&legacy.state),
+            ["500", "device-ids-150", "device-ids-400", "kept-by-hand"]
+        );
+
+        // Making this start's folder makes room for it, oldest first.
+        backup
+            .copy_with(CORE_STATE, |destination| {
+                std::fs::write(destination, b"{}").map_err(|error| error.to_string())
+            })
+            .unwrap();
+        let own = backup
+            .directory
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut expected = vec![
+            own,
+            "500".into(),
+            "device-ids-150".into(),
+            "kept-by-hand".into(),
+        ];
+        expected.sort();
+        assert_eq!(backup_folders(&legacy.state), expected);
     }
 
     #[test]
