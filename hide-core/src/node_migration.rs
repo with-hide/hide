@@ -1939,23 +1939,39 @@ fn convert_links(
 
 /// How many folders `node-migration-backup/` keeps (docs/CODE_REVIEW.md,
 /// Reviewing a cap).
-/// - Counts: every dated folder a start made there, `<unix ms>` of a
-///   conversion and `device-ids-<unix ms>` of a renaming, each made only by
-///   a start that changed a store; a folder whose name carries no time is
-///   not Hide's, is not counted and stays.
-/// - In use: the folder a start writes into, and the one an unfinished
-///   renaming plan names (`device-ids.json`), which a resumed start still
-///   needs; never removed. The rest are finished and age by their name's
-///   time.
-/// - Full: a start's first look removes the oldest finished folders until
-///   they fit beside the ones in use, this start's own counted before it is
-///   made; a folder that cannot be removed is logged
-///   (`node_migration.backup_trim_failed`) and the start goes on. A plan that
-///   cannot be read keeps every folder. A start that both converts and
-///   plans a renaming makes two folders, one past the cap until the next
-///   start's look.
-/// - Filled by `backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own`.
+/// - Counts: the folders Hide made there, named `<unix ms>` by a conversion
+///   or [`RENAMING_BACKUP`]`<unix ms>` by a renaming ([`made_at`]), each made
+///   only by a start that changed a store; any other name is not Hide's, is
+///   never counted and never removed.
+/// - In use, never removed: the folder being written, the one an unfinished
+///   renaming plan names (`device-ids.json`), and the newest conversion
+///   folder, which a resumed conversion writes into and an older app needs
+///   to go back. The rest are finished and age by their name's time.
+/// - Full: a start's first look ([`Backup::new`]) and the making of a folder,
+///   a conversion's or a renaming's ([`Backup::copy_with`]), remove the
+///   oldest finished folders first until the ones in use fit, the one being
+///   made among them; a start that only looks reserves nothing. Each removal
+///   is logged (`node_migration.backup_removed`), and a folder that cannot be
+///   removed, a listing or a plan that cannot be read, is logged
+///   (`node_migration.backup_trim_failed`) and the start goes on; a plan
+///   that cannot be read keeps every folder.
+/// - Filled by `backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own`,
+///   `a_start_that_converts_and_renames_keeps_the_cap` and
+///   `a_renaming_keeps_the_resumed_conversion_folder`.
 const BACKUPS_KEPT: usize = 3;
+
+/// The start of a renaming's backup folder name, before its time.
+pub(crate) const RENAMING_BACKUP: &str = "device-ids-";
+
+/// The time a backup folder Hide made is named with, or `None` for a name
+/// Hide does not make: only `<digits>` or [`RENAMING_BACKUP`]`<digits>`.
+fn made_at(name: &str) -> Option<u128> {
+    let digits = name.strip_prefix(RENAMING_BACKUP).unwrap_or(name);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
 
 /// `node-migration-backup/<started-at>/`, made on the first file it copies.
 /// A start that resumes a conversion an earlier start left unfinished (no
@@ -1986,60 +2002,78 @@ impl Backup {
         let backup = Self {
             directory: root.join(started.to_string()),
         };
-        backup.trim();
+        backup.trim(false);
         backup
     }
 
-    /// Removes the oldest finished folders until they fit under
-    /// [`BACKUPS_KEPT`] beside the ones in use, this start's counted whether
-    /// it made it yet or not. A plan that cannot be read keeps every folder,
-    /// since its own may be among them; a folder that cannot be removed is
-    /// recorded and left.
-    fn trim(&self) {
-        let Some(root) = self.directory.parent() else {
+    /// The cap's one policy: removes the oldest finished folders, oldest
+    /// first, until the ones in use fit under [`BACKUPS_KEPT`], this one
+    /// among them when it is there or `making` it.
+    fn trim(&self, making: bool) {
+        let failed = |reason: String| {
+            crate::diagnostic!(serde_json::json!({
+                "component": "node_migration",
+                "kind": "node_migration.backup_trim_failed",
+                "reason": reason,
+            }));
+        };
+        let (Some(root), Some(own)) = (
+            self.directory.parent(),
+            self.directory.file_name().and_then(|name| name.to_str()),
+        ) else {
             return;
         };
         let Some(state_dir) = root.parent() else {
             return;
         };
-        let Ok(plan) = devices::plan_backup(state_dir) else {
-            return;
+        let plan = match devices::plan_backup(state_dir) {
+            Ok(plan) => plan,
+            Err(reason) => return failed(format!("the renaming plan is unreadable: {reason}")),
         };
-        let Ok(entries) = std::fs::read_dir(root) else {
-            return;
+        let entries = match std::fs::read_dir(root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => return failed(format!("the backup folder is unreadable: {error}")),
         };
-        let own = self.directory.file_name().and_then(|name| name.to_str());
-        let mut in_use = 1;
-        let mut finished: Vec<(u128, PathBuf)> = Vec::new();
-        // Hide makes only folders here, each named with its time.
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let Some(at) = name.rsplit('-').next().and_then(|at| at.parse().ok()) else {
-                continue;
-            };
-            if Some(name.as_str()) == own {
-                continue;
-            }
-            if plan.as_deref() == Some(name.as_str()) {
-                in_use += 1;
-            } else {
-                finished.push((at, entry.path()));
+        let mut hide_made: Vec<(u128, PathBuf, String)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                Some((made_at(&name)?, entry.path(), name))
+            })
+            .collect();
+        let newest_conversion = hide_made
+            .iter()
+            .filter(|(_, _, name)| !name.starts_with(RENAMING_BACKUP))
+            .max_by_key(|(at, _, _)| *at)
+            .map(|(_, _, name)| name.clone());
+        let mut in_use: Vec<&str> = Vec::new();
+        if making || hide_made.iter().any(|(_, _, name)| name == own) {
+            in_use.push(own);
+        }
+        for name in [plan.as_deref(), newest_conversion.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            if !in_use.contains(&name) {
+                in_use.push(name);
             }
         }
-        finished.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        for (_, path) in finished
-            .into_iter()
-            .skip(BACKUPS_KEPT.saturating_sub(in_use))
-        {
-            if let Err(error) = std::fs::remove_dir_all(&path) {
-                crate::diagnostic!(serde_json::json!({
+        let in_use: Vec<String> = in_use.into_iter().map(str::to_owned).collect();
+        hide_made.retain(|(_, _, name)| !in_use.contains(name));
+        hide_made.sort_by_key(|(at, _, _)| *at);
+        let over = hide_made
+            .len()
+            .saturating_sub(BACKUPS_KEPT.saturating_sub(in_use.len()));
+        for (_, path, name) in hide_made.into_iter().take(over) {
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => crate::diagnostic!(serde_json::json!({
                     "component": "node_migration",
-                    "kind": "node_migration.backup_trim_failed",
-                    "folder": path.display().to_string(),
-                    "error": error.to_string(),
-                }));
+                    "kind": "node_migration.backup_removed",
+                    "folder": name,
+                    "kept": BACKUPS_KEPT,
+                })),
+                Err(error) => failed(format!("{name} could not be removed: {error}")),
             }
         }
     }
@@ -2059,6 +2093,8 @@ impl Backup {
         if destination.exists() {
             return Ok(());
         }
+        // The folder written now counts against the cap before it is made.
+        self.trim(true);
         hide_platform::fs::private::create_dir_all(&self.directory)
             .map_err(|error| format!("the backup folder could not be made: {error}"))?;
         let partial = self.directory.join(format!(".{kept_as}.partial"));
@@ -2843,25 +2879,54 @@ mod tests {
         }
     }
 
-    /// Backup folders past the cap go oldest first, of either kind, and the
-    /// folder an unfinished renaming plan names stays however old it is.
+    fn make_backup_folders(root: &Path, names: &[&str]) {
+        for name in names {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join(CORE_STATE), b"{}").unwrap();
+        }
+    }
+
+    fn keep(backup: &Backup) -> String {
+        backup
+            .copy_with(CORE_STATE, |destination| {
+                std::fs::write(destination, b"{}").map_err(|error| error.to_string())
+            })
+            .unwrap();
+        backup
+            .directory
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn sorted(mut names: Vec<String>) -> Vec<String> {
+        names.sort();
+        names
+    }
+
+    /// A start's first look removes the oldest finished folders first, of
+    /// either kind, though it makes no folder (a start a later step refuses
+    /// still trims); the plan's folder and the newest conversion folder stay
+    /// however old, a folder Hide did not name is neither counted nor
+    /// removed, and a look with nothing over the cap removes nothing.
     #[test]
     fn backups_past_the_cap_go_oldest_first_and_a_plan_keeps_its_own() {
         let legacy = legacy();
         let root = legacy.state.join(BACKUP_DIR);
-        let made = [
-            "100",
-            "device-ids-150",
-            "200",
-            "300",
-            "device-ids-400",
-            "500",
-        ];
-        for name in made {
-            std::fs::create_dir_all(root.join(name)).unwrap();
-            std::fs::write(root.join(name).join(CORE_STATE), b"{}").unwrap();
-        }
-        std::fs::create_dir_all(root.join("kept-by-hand")).unwrap();
+        make_backup_folders(
+            &root,
+            &[
+                "100",
+                "device-ids-150",
+                "200",
+                "300",
+                "device-ids-400",
+                "500",
+                "before-upgrade-150",
+                "kept-by-hand",
+            ],
+        );
         // A plan an earlier start left names the oldest renaming folder.
         let plan = json!({
             "version": 1, "backup": "device-ids-150", "renames": {}, "named": [],
@@ -2873,34 +2938,55 @@ mod tests {
         )
         .unwrap();
 
-        // The first look keeps room for this start's own folder beside the
-        // plan's, and the newest finished one.
-        let backup = Backup::new(&legacy.state, false);
+        Backup::new(&legacy.state, false);
+        let looked = backup_folders(&legacy.state);
+        assert_eq!(
+            looked,
+            [
+                "500",
+                "before-upgrade-150",
+                "device-ids-150",
+                "device-ids-400",
+                "kept-by-hand"
+            ]
+        );
+        Backup::new(&legacy.state, false);
+        assert_eq!(backup_folders(&legacy.state), looked);
+    }
+
+    /// A start that converts and renames makes two folders and leaves no
+    /// more than the cap, both of its own among them.
+    #[test]
+    fn a_start_that_converts_and_renames_keeps_the_cap() {
+        let legacy = legacy();
+        let root = legacy.state.join(BACKUP_DIR);
+        make_backup_folders(&root, &["100", "200", "300"]);
+        let conversion = keep(&Backup::new(&legacy.state, false));
+        let renaming = keep(&Backup {
+            directory: root.join(format!("{RENAMING_BACKUP}{}", u64::MAX)),
+        });
         assert_eq!(
             backup_folders(&legacy.state),
-            ["500", "device-ids-150", "kept-by-hand"]
+            sorted(vec!["300".into(), conversion, renaming])
         );
+    }
 
-        // Making this start's folder fills the cap and removes nothing.
-        backup
-            .copy_with(CORE_STATE, |destination| {
-                std::fs::write(destination, b"{}").map_err(|error| error.to_string())
-            })
-            .unwrap();
-        let own = backup
-            .directory
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let mut expected = vec![
-            own,
-            "500".into(),
-            "device-ids-150".into(),
-            "kept-by-hand".into(),
-        ];
-        expected.sort();
-        assert_eq!(backup_folders(&legacy.state), expected);
+    /// A conversion resumed into an older folder keeps it while the start's
+    /// renaming makes room, though a newer finished folder exists.
+    #[test]
+    fn a_renaming_keeps_the_resumed_conversion_folder() {
+        let legacy = legacy();
+        let root = legacy.state.join(BACKUP_DIR);
+        make_backup_folders(&root, &["100", "200", "300", "device-ids-350"]);
+        let conversion = keep(&Backup::new(&legacy.state, true));
+        assert_eq!(conversion, "300", "the conversion resumes its folder");
+        let renaming = keep(&Backup {
+            directory: root.join(format!("{RENAMING_BACKUP}{}", u64::MAX)),
+        });
+        assert_eq!(
+            backup_folders(&legacy.state),
+            sorted(vec![conversion, "device-ids-350".into(), renaming])
+        );
     }
 
     #[test]

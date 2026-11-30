@@ -310,7 +310,15 @@ pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
     // for it.
     hide_platform::programs::warm_account_path();
     let ran = runtime.block_on(run_daemon(env));
-    runtime.end(EXIT_WITHIN);
+    // The roles ended and saved: work left past the bound is a stop's
+    // abandoned step, recorded once, not a failure of the daemon.
+    if runtime.end(EXIT_WITHIN) {
+        hide_core::diagnostic!(serde_json::json!({
+            "component": "hided",
+            "kind": "daemon.exit_bound_reached",
+            "within_ms": EXIT_WITHIN.as_millis() as u64,
+        }));
+    }
     ran
 }
 

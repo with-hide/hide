@@ -282,7 +282,7 @@ fn plan(
     let projects = project_pairs(&stores, &renames, &[]);
     Ok(Some(Journal {
         version: JOURNAL_VERSION,
-        backup: format!("device-ids-{}", now_ms()),
+        backup: format!("{}{}", super::RENAMING_BACKUP, now_ms()),
         renames,
         named,
         registrations,

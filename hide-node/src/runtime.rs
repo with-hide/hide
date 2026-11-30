@@ -23,12 +23,18 @@ impl OwnedRuntime {
     }
 
     /// Ends the runtime, waiting at most `within` for the blocking work it
-    /// still runs; work past that is left to end with the process. Called
-    /// only where blocking is allowed, outside any runtime.
-    pub fn end(mut self, within: Duration) {
-        if let Some(runtime) = self.0.take() {
-            runtime.shutdown_timeout(within);
-        }
+    /// still runs; work past that is left to end with the process. Answers
+    /// whether the bound ran out, so blocking work was left running: Tokio
+    /// returns as soon as that work ends, and only at the bound otherwise.
+    /// Called only where blocking is allowed, outside any runtime.
+    #[must_use = "a bound that ran out left blocking work running; say so"]
+    pub fn end(mut self, within: Duration) -> bool {
+        let Some(runtime) = self.0.take() else {
+            return false;
+        };
+        let started = std::time::Instant::now();
+        runtime.shutdown_timeout(within);
+        started.elapsed() >= within
     }
 }
 
@@ -85,16 +91,31 @@ mod tests {
         let (ended, returned) = mpsc::channel();
         let exit = std::thread::spawn(move || {
             let started = Instant::now();
-            runtime.end(within);
-            let _ = ended.send(started.elapsed());
+            let ran_out = runtime.end(within);
+            let _ = ended.send((started.elapsed(), ran_out));
         });
         // The state waited for is the end's return; five seconds is far past
         // the bound, so only a wait for the blocking work reaches it.
-        let elapsed = returned.recv_timeout(Duration::from_secs(5));
+        let answer = returned.recv_timeout(Duration::from_secs(5));
         drop(release);
         exit.join().expect("the exit thread");
-        let elapsed = elapsed.expect("the end returned while the blocking work ran");
+        let (elapsed, ran_out) = answer.expect("the end returned while the blocking work ran");
         assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        assert!(ran_out, "the end says it left blocking work running");
+    }
+
+    /// An end with no blocking work left returns at once and says its bound
+    /// did not run out.
+    #[test]
+    fn an_end_with_nothing_left_says_its_bound_did_not_run_out() {
+        let runtime = OwnedRuntime::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .enable_all()
+                .build()
+                .expect("a runtime"),
+        );
+        assert!(!runtime.end(Duration::from_secs(5)));
     }
 
     /// Let go inside another runtime's task, as a link's last clone may be,
