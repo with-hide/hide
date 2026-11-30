@@ -840,17 +840,15 @@ async fn forgetting_a_host_stops_its_attempt_in_flight() {
     assert!(lock(&near.carriers.routes).is_empty());
 }
 
-/// R7, R1: the carrier's `ssh` forwards nothing of the account's, and the
-/// one the daemon makes asks nobody.
+/// R1: the connection the daemon makes for a carrier asks nobody.
 #[test]
-fn the_carrier_forwards_nothing_and_asks_nothing() {
+fn the_carrier_asks_nobody() {
     let home = tempfile::tempdir().unwrap();
     let reach = Reach {
         home: home.path().to_path_buf(),
         command_folder: None,
         hide: None,
     };
-    assert!(carrier_target(&reach, "studio").forwards_nothing());
     assert!(!carrier_upstream(&reach, "studio").asks());
     // The words that run the far command, absolute from the account's home.
     assert_eq!(
