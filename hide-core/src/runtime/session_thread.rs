@@ -983,6 +983,12 @@ impl Runtime {
         if choice.is_none() {
             self.note_delivery_key_at(&payload.pane_id, unix_milliseconds());
         }
+        // Before the write too, so the turn the words begin is never laid
+        // before they are kept (`agent_turn`, words given back). A send with
+        // files is not given back: its files were staged for it alone.
+        if choice.is_none() && payload.paths.is_empty() {
+            self.turns.typing(&payload.pane_id, &payload.text);
+        }
         let command = choice.is_some();
         let request_id = payload.request_id.clone();
         self.set_session_thread(|thread| {
@@ -1422,6 +1428,9 @@ impl Runtime {
                 "kind": "session_thread.input_refused", "pane_id": pane_id,
                 "request_id": request_id, "reason": reason,
             }));
+            if choice.is_none() && reason != crate::operator_input::Unwritten::Uncertain.reason() {
+                self.turns.untyped(&pane_id);
+            }
         }
         self.settle_thread_input(request_id, sent)
     }

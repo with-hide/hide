@@ -84,7 +84,38 @@ struct File {
 pub struct Interrupt {
     /// The keys in order, each a name in [`INTERRUPT_KEY_NAMES`].
     pub keys: Vec<String>,
+    /// How the agent keeps the words of a turn stopped before its first
+    /// output; absent for an agent that does not put them back in its input.
+    #[serde(default)]
+    pub returns_words: Option<ReturnsWords>,
 }
+
+/// An agent that puts the words of a turn stopped before its first output
+/// back in its own input (`[interrupt] returns_words`). Hide gives those
+/// words back to the conversation box the operator sent them from, so it
+/// first clears them from the agent's input, only when the input shows
+/// exactly them: `clear_line` clears the line the cursor is on, and on an
+/// empty line joins it to the line before, so words of `n` lines take
+/// `2n - 1` presses.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnsWords {
+    /// A name in [`CLEAR_LINE_KEY_NAMES`].
+    pub clear_line: String,
+}
+
+impl ReturnsWords {
+    /// The presses that clear `text` from the agent's input.
+    pub fn presses(&self, text: &str) -> Vec<&str> {
+        let lines = text.lines().count().max(1);
+        vec![self.clear_line.as_str(); 2 * lines - 1]
+    }
+}
+
+/// The keys that clear a line of an agent's input: Ctrl+U, which changes
+/// nothing in an empty input, unlike Esc twice (Claude Code's rewind) or
+/// Ctrl+C (which ends an agent there).
+pub const CLEAR_LINE_KEY_NAMES: [&str; 1] = ["ctrl-u"];
 
 /// The most keys an `[interrupt]` table presses.
 pub const MAX_INTERRUPT_KEYS: usize = 4;
@@ -103,6 +134,14 @@ fn check_interrupt(name: &str, interrupt: &Interrupt) -> Result<(), String> {
         return Err(format!(
             "{name}: interrupt.keys holds 1 to {MAX_INTERRUPT_KEYS} of {}",
             INTERRUPT_KEY_NAMES.join(", ")
+        ));
+    }
+    if let Some(returns) = &interrupt.returns_words
+        && !CLEAR_LINE_KEY_NAMES.contains(&returns.clear_line.as_str())
+    {
+        return Err(format!(
+            "{name}: interrupt.returns_words.clear_line is one of {}",
+            CLEAR_LINE_KEY_NAMES.join(", ")
         ));
     }
     Ok(())
@@ -1671,7 +1710,20 @@ mod tests {
         .interrupt
         .unwrap();
         assert_eq!(interrupt.keys, ["esc", "esc"]);
+        assert_eq!(interrupt.returns_words, None);
         assert!(read("x.toml", &file("keys = [\"ctrl-c\"]\n"), Origin::Builtin).is_ok());
+        let returns = read(
+            "x.toml",
+            &file("keys = [\"esc\"]\nreturns_words = { clear_line = \"ctrl-u\" }\n"),
+            Origin::Builtin,
+        )
+        .unwrap()
+        .interrupt
+        .unwrap()
+        .returns_words
+        .unwrap();
+        assert_eq!(returns.presses("하나"), ["ctrl-u"]);
+        assert_eq!(returns.presses("하나\n둘\n셋"), ["ctrl-u"; 5]);
         for refused in [
             "keys = []\n",
             "keys = [\"escape\"]\n",
@@ -1679,6 +1731,8 @@ mod tests {
             "keys = [\"x\"]\n",
             "keys = [\"esc\", \"esc\", \"esc\", \"esc\", \"esc\"]\n",
             "keys = [\"esc\"]\nnow = true\n",
+            "keys = [\"esc\"]\nreturns_words = { clear_line = \"esc\" }\n",
+            "keys = [\"esc\"]\nreturns_words = { clear_line = \"ctrl-c\" }\n",
         ] {
             assert!(
                 read("x.toml", &file(refused), Origin::Builtin).is_err(),

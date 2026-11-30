@@ -439,6 +439,14 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
+/// A phone's write about to be made into a pane, with a reply's words.
+#[derive(Debug, Deserialize)]
+pub(super) struct PaneInputSentPayload {
+    pub(super) pane_id: String,
+    #[serde(default)]
+    pub(super) words: Option<String>,
+}
+
 /// The operator's Done on a person's turn (PRD ask-human B18), by the
 /// declaration it settles.
 #[derive(Debug, Deserialize)]
@@ -1858,7 +1866,8 @@ pub(super) enum Event {
     ArchiveDelete(super::session_archive::ArchiveTargetPayload),
     ArchiveCheck(super::session_archive::ArchiveTargetPayload),
     PaneInputSubmitted(PaneTargetPayload),
-    PaneInputSent(PaneTargetPayload),
+    PaneInputSent(PaneInputSentPayload),
+    PaneInputUnsent(PaneTargetPayload),
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
@@ -2183,7 +2192,8 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "archive_delete" => decode!(super::session_archive::ArchiveTargetPayload, ArchiveDelete),
         "archive_check" => decode!(super::session_archive::ArchiveTargetPayload, ArchiveCheck),
         "pane_input_submitted" => decode!(PaneTargetPayload, PaneInputSubmitted),
-        "pane_input_sent" => decode!(PaneTargetPayload, PaneInputSent),
+        "pane_input_sent" => decode!(PaneInputSentPayload, PaneInputSent),
+        "pane_input_unsent" => decode!(PaneTargetPayload, PaneInputUnsent),
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
@@ -2701,6 +2711,13 @@ impl Runtime {
             Event::StrayHandOff(payload) => self.hand_off_stray(payload),
             Event::PaneInputSent(payload) => {
                 self.note_delivery_key(&payload.pane_id, "phone");
+                if let Some(words) = &payload.words {
+                    self.turns.typing(&payload.pane_id, words);
+                }
+                false
+            }
+            Event::PaneInputUnsent(payload) => {
+                self.turns.untyped(&payload.pane_id);
                 false
             }
             Event::DeliverLettersNow(payload) => self.deliver_letters_now(&payload.pane_id),

@@ -191,6 +191,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         keys={!showsConversation && tab !== "looks"}
         ask={showsConversation ? (detail?.ask ?? null) : null}
         working={agent ? agentWorking(agent) : false}
+        givenBack={agent?.turn?.given_back ?? null}
         onComposing={setComposing}
       />
     </main>
@@ -526,7 +527,24 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void }) {
+/** The words a stop gave back that this phone's box took, by agent and the moment they were given, the newest 32. */
+const givenBackTaken = new Map<string, number>();
+
+/** Whether words given back to `agent` at `at` are new to this phone, taking them if so: each giving fills the box once. */
+function takeGivenBack(agent: string, at: number): boolean {
+  if (givenBackTaken.get(agent) === at) return false;
+  givenBackTaken.delete(agent);
+  givenBackTaken.set(agent, at);
+  const oldest = givenBackTaken.size > 32 ? givenBackTaken.keys().next().value : undefined;
+  if (oldest !== undefined) givenBackTaken.delete(oldest);
+  return true;
+}
+
+/**
+ * `givenBack` is the words a stop gave back because it ended the turn they began before the agent did anything: they
+ * fill the box once, only when it is empty.
+ */
+function ReplyBar({ disabled, about, keys, ask, working, givenBack, onComposing }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; givenBack: { words: string; at_unix_ms: number } | null; onComposing: (composing: boolean) => void }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState("");
   const [composing, setComposingHere] = useState(false);
@@ -554,6 +572,10 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabl
       }),
     [],
   );
+  useEffect(() => {
+    if (!givenBack || !agentKey || !takeGivenBack(sleepTarget(agentKey), givenBack.at_unix_ms)) return;
+    setText((now) => (now === "" ? givenBack.words : now));
+  }, [agentKey, givenBack]);
   const reply = about ? replyAbout(about.name, text) : text;
   const tooLong = useMemo(() => (agentKey ? replyProblem(reply, lines, agentKey, files.length) === "too_long" : false), [reply, lines, agentKey, files.length]);
   const blocked = disabled || pending !== null;

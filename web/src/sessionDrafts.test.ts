@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, SESSION_DRAFT_BYTES, SESSION_DRAFTS_KEPT, sessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, uncertainSessionSends, visitSessionTerminal } from "./sessionDrafts";
-import type { RemoteStatus } from "./snapshot";
+import { givenBackRows, keepSessionDraft, NO_GIVEN_BACK, NO_SESSION_DRAFTS, takeGivenBack, sendSessionDraft, SESSION_DRAFT_BYTES, SESSION_DRAFTS_KEPT, sessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, uncertainSessionSends, visitSessionTerminal } from "./sessionDrafts";
+import type { AgentRow, RemoteStatus } from "./snapshot";
 
 // Operator request 2026-11-27 (mission-109): a session's input keeps its words per pane, capped, the pane written in
 // longest ago let go first, and an emptied box (a send that landed) forgets its pane.
@@ -74,4 +74,39 @@ it("preserves words and marks lost completions uncertain, including a model chan
   const model = sendSessionDraft(keepSessionDraft(NO_SESSION_DRAFTS, "p", null, "unsent"), "p", null, "model", "", true);
   expect(sessionDraft(settleSessionSend(model, "model", false), "p")).toBe("unsent");
   expect(uncertainSessionSends(model)).toEqual([{ pane: "p", device: null, text: "unsent", uncertain: true }]);
+});
+
+// Mission-115 stop-restore: words a stop gave back (the turn ended before the agent did anything) fill the pane's box
+// once, only when it holds nothing and sends nothing, on this machine's panes and a connected device's.
+describe("words a stop gave back", () => {
+  const row = (pane: string, at?: number) => ({ pane_id: pane, turn: at === undefined ? undefined : { given_back: { words: "이름을 바꿔 줘", at_unix_ms: at } } }) as unknown as AgentRow;
+
+  it("fill an empty box once, and not again after the box is emptied", () => {
+    const rows = givenBackRows([row("w1:p1", 10), row("w1:p2")], undefined);
+    expect(rows).toEqual([{ pane: "w1:p1", device: null, words: "이름을 바꿔 줘", at: 10 }]);
+    const first = takeGivenBack(NO_SESSION_DRAFTS, NO_GIVEN_BACK, rows);
+    expect(sessionDraft(first.drafts, "w1:p1")).toBe("이름을 바꿔 줘");
+    const emptied = keepSessionDraft(first.drafts, "w1:p1", null, "");
+    const again = takeGivenBack(emptied, first.taken, rows);
+    expect(sessionDraft(again.drafts, "w1:p1")).toBe("");
+    expect(again.taken).toBe(first.taken);
+    // A later giving fills the box again.
+    const later = takeGivenBack(emptied, first.taken, givenBackRows([row("w1:p1", 20)], undefined));
+    expect(sessionDraft(later.drafts, "w1:p1")).toBe("이름을 바꿔 줘");
+  });
+
+  it("leave a box that holds words or a send untouched, and take the giving anyway", () => {
+    const rows = givenBackRows([row("w1:p1", 10)], undefined);
+    const written = keepSessionDraft(NO_SESSION_DRAFTS, "w1:p1", null, "새로 쓴 말");
+    const kept = takeGivenBack(written, NO_GIVEN_BACK, rows);
+    expect(sessionDraft(kept.drafts, "w1:p1")).toBe("새로 쓴 말");
+    expect(kept.taken).toEqual([{ pane: "w1:p1", at: 10 }]);
+    const sending = sendSessionDraft(NO_SESSION_DRAFTS, "w1:p1", null, "r1", "보낸 말");
+    expect(takeGivenBack(sending, NO_GIVEN_BACK, rows).drafts).toBe(sending);
+  });
+
+  it("name a device's pane by its device", () => {
+    const remote = [{ target_id: "mini", session: { agents: [row("w2:p4", 30)] } }] as unknown as RemoteStatus[];
+    expect(givenBackRows([], remote)).toEqual([{ pane: "w2:p4", device: "mini", words: "이름을 바꿔 줘", at: 30 }]);
+  });
 });

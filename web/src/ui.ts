@@ -15,7 +15,7 @@ import type { NumberedFamily } from "./shortcuts";
 import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
 import { DESK_ROOM_CLOSED, leaveRoom, type DeskRoomWindow } from "./deskRoom";
-import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
+import { keepSessionDraft, NO_GIVEN_BACK, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, takeGivenBack, type GivenBackRow, type GivenBackTaken, type SessionDrafts } from "./sessionDrafts";
 import type { RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
 import type { DeskMention } from "./desk";
@@ -348,6 +348,10 @@ type UiStore = {
   settleSessionSend: (request: string, taken: boolean) => void;
   /** Lets go of the drafts whose pane its machine says is gone (`sessionDraftsLeft`). */
   keepSessionDraftsOf: (local: readonly { pane_id: string }[], remote: readonly RemoteStatus[] | undefined) => void;
+  /** The words a stop gave back that this window took (`takeGivenBack`). */
+  sessionGivenBack: GivenBackTaken;
+  /** Puts words a stop gave back into their pane's empty box, once (`takeGivenBack`). */
+  takeGivenBack: (rows: readonly GivenBackRow[]) => void;
   /** Desk's room in this window: the session open beside Desk and Desk's desk (`deskRoom.ts`); its desk folds each time the room is left (PRD desk-2-ui B26), the session staying (`leaveRoom`). */
   deskRoom: DeskRoomWindow;
   setDeskRoom: (change: (room: DeskRoomWindow) => DeskRoomWindow) => void;
@@ -629,6 +633,12 @@ export const useUiStore = create<UiStore>((set, get) => ({
     const drafts = get().sessionDrafts;
     const left = sessionDraftsLeft(drafts, local, remote);
     if (left !== drafts) set({ sessionDrafts: left });
+  },
+  sessionGivenBack: NO_GIVEN_BACK,
+  takeGivenBack: (rows) => {
+    const { sessionDrafts, sessionGivenBack } = get();
+    const next = takeGivenBack(sessionDrafts, sessionGivenBack, rows);
+    if (next.taken !== sessionGivenBack) set({ sessionDrafts: next.drafts, sessionGivenBack: next.taken });
   },
   deskRoom: DESK_ROOM_CLOSED,
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),

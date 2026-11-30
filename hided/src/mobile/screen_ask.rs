@@ -95,7 +95,7 @@ fn write_choice(mobile: &Arc<Mobile>, payload: &Value) -> Result<(), &'static st
             pane::PaneError::DeviceUnreachable => "device_unreachable",
             _ => "unavailable",
         })?;
-        mobile.note_input(&key.pane_id);
+        mobile.note_input(&key.pane_id, None);
         Ok(engine)
     };
     operator_input::write(

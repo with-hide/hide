@@ -3312,7 +3312,7 @@ fn sidebar_tab_naming<S: serde::Serializer>(
 /// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
 /// screen draws whether the agent works, asks, waits or rests, the time a
 /// turn counts from and what it left, from this alone.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
     /// What the agent asks while the phase is `asking`.
@@ -3329,7 +3329,21 @@ pub struct AgentTurnSnapshot {
     /// How the last turn ended, while the phase is `resting`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<TurnEnd>,
+    /// The words a conversation box sent that began the last turn, given
+    /// back because Hide's stop ended it before the agent did anything:
+    /// each box of the pane fills with them once, if it is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub given_back: Option<GivenBack>,
     pub left: WorkLeft,
+}
+
+/// Words given back to a pane's conversation boxes ([`AgentTurnSnapshot`]).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GivenBack {
+    pub words: String,
+    /// When they were given back, in epoch ms: the one giving, which a box
+    /// fills with once.
+    pub at_unix_ms: u64,
 }
 
 /// Where a turn stands.

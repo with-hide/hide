@@ -2,7 +2,7 @@
 // pane while they open another session or leave Desk, as Desk's own draft is
 // (`deskDraft` in `ui.ts`). The window's memory alone, for the app's life.
 
-import type { RemoteStatus } from "./snapshot";
+import type { AgentRow, RemoteStatus } from "./snapshot";
 
 /**
  * The words written in each pane's input, the one written in last at the end, with the device the pane is on
@@ -100,4 +100,44 @@ export function sessionDraftsLeft(drafts: SessionDrafts, local: readonly { pane_
     return status.session.agents.some((row) => row.pane_id === draft.pane);
   });
   return kept.length === drafts.length ? drafts : kept;
+}
+
+/** The words a stop gave back that this window took, by pane and the moment they were given (`turn.given_back`). */
+export type GivenBackTaken = readonly { pane: string; at: number }[];
+
+export const NO_GIVEN_BACK: GivenBackTaken = [];
+
+/** A row whose turn gave words back, with the device its pane is on (null for this machine's). */
+export type GivenBackRow = { pane: string; device: string | null; words: string; at: number };
+
+/** The rows of this machine and of each connected device whose last turn gave words back. */
+export function givenBackRows(local: readonly AgentRow[], remote: readonly RemoteStatus[] | undefined): GivenBackRow[] {
+  const rows: GivenBackRow[] = [];
+  const add = (row: AgentRow, device: string | null) => {
+    const given = row.turn?.given_back;
+    if (given) rows.push({ pane: row.pane_id, device, words: given.words, at: given.at_unix_ms });
+  };
+  for (const row of local) add(row, null);
+  for (const status of remote ?? []) for (const row of status.session?.agents ?? []) add(row, status.target_id);
+  return rows;
+}
+
+/**
+ * Words given back go into their pane's box once: when the box holds nothing and sends nothing they fill it, and
+ * either way they are taken, so the box neither fills twice nor over words written since. At most
+ * `SESSION_DRAFTS_KEPT` givings are remembered, the oldest let go first.
+ */
+export function takeGivenBack(drafts: SessionDrafts, taken: GivenBackTaken, rows: readonly GivenBackRow[]): { drafts: SessionDrafts; taken: GivenBackTaken } {
+  let next = { drafts, taken };
+  for (const row of rows) {
+    if (next.taken.some((one) => one.pane === row.pane && one.at === row.at)) continue;
+    const box = next.drafts.find((draft) => draft.pane === row.pane);
+    const empty = !box || (box.text === "" && !box.sending && !box.uncertain);
+    const kept = [...next.taken.filter((one) => one.pane !== row.pane), { pane: row.pane, at: row.at }];
+    next = {
+      drafts: empty ? keepSessionDraft(next.drafts, row.pane, row.device, row.words) : next.drafts,
+      taken: kept.length > SESSION_DRAFTS_KEPT ? kept.slice(kept.length - SESSION_DRAFTS_KEPT) : kept,
+    };
+  }
+  return next;
 }

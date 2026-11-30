@@ -532,7 +532,13 @@ impl TurnTracker {
         let turn = self.last.as_ref().filter(|turn| !turn.answered)?;
         match turn.end {
             Some(End::Completed) => Some(TurnEnded::Completed),
-            Some(End::Aborted) if turn.unreplied => Some(TurnEnded::Unanswered),
+            // Codex records a turn stopped before the agent did anything as
+            // aborted with nothing of the agent's in it. Claude Code records
+            // nothing of such a turn; its interruption right after a prompt
+            // is one of a turn that thought and wrote nothing yet.
+            Some(End::Aborted) if turn.unreplied && !turn.records_each => {
+                Some(TurnEnded::Unanswered)
+            }
             Some(End::Aborted) => Some(TurnEnded::Interrupted),
             None => turn.unreplied.then_some(TurnEnded::Unanswered),
         }

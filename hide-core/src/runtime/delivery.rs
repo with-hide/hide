@@ -169,6 +169,7 @@ pub(crate) fn delivery_turns(
             let pane = agent.pane_id.as_deref()?;
             let turn = agent
                 .turn
+                .clone()
                 .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent));
             Some((pane.to_owned(), agent.state_change_seq, turn))
         })

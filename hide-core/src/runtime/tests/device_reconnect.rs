@@ -371,7 +371,7 @@ fn a_device_turn_that_works_again_after_a_wait_keeps_its_start() {
     let session_time = child(&runtime).last_prompt_at_unix_ms;
     reconnect(&mut runtime, &mut labels);
     device_pass(&mut runtime, &mut labels, "working", 2);
-    let unseen = child(&runtime).turn;
+    let unseen = child(&runtime).turn.clone();
     assert_eq!(unseen.phase, crate::model::TurnPhase::Working);
     assert_eq!(unseen.started_at_unix_ms, session_time);
 

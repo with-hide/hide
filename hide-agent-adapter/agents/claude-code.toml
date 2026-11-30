@@ -323,5 +323,11 @@ effort = "/effort {effort}"
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
 # Esc interrupts a turn, as its working line says (`esc to interrupt`).
+# A turn stopped before its first output puts its words back in the input,
+# and the session records nothing after the prompt; Ctrl+U clears the line the
+# cursor is on, joins an empty line to the one before, and changes nothing in
+# an empty input. Each checked in a terminal of Claude Code 2.1.332 on
+# 2026-11-30.
 [interrupt]
 keys = ["esc"]
+returns_words = { clear_line = "ctrl-u" }
