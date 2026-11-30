@@ -57,6 +57,16 @@ pub enum Failure {
     Failed,
 }
 
+/// Whether the Hide a machine runs, which names the build `theirs`, is one
+/// to bring to this build, which names itself `ours`: the one rule every
+/// connection asks before it updates a Hide this machine reached through a
+/// login of its own. A build that is certainly not older is left alone;
+/// the account's own `core-update` decides the rest under its lock
+/// ([`crate::core_update`]): a core an app opens, a newer one, the same one.
+pub(crate) fn to_update(ours: &str, theirs: &str) -> bool {
+    crate::build_order::may_be_older(ours, theirs)
+}
+
 /// Raises the core `login` reaches to this build, from `packages`.
 pub(crate) fn raise_on(login: &dyn Login, packages: &HelperPackages) -> Result<Raised, Failure> {
     let intent = core_update::new_intent();

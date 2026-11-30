@@ -67,10 +67,12 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
       ["update_not_reached", "pairing.update.notReached"],
       ["update_rolled_back", "pairing.update.rolledBack"],
       ["update_busy", "pairing.update.busy"],
-      ["update_failed", "pairing.update.failed"],
     ] as const) {
       expect(peerState(peer({ update }))).toEqual({ key: "pairing.state.updateFailed", tone: "warn", action: "retry", reason });
     }
+    // A cause Retry cannot change while the two connect stays off the row:
+    // the row says how the machine connects, the log and the list say why.
+    expect(peerState(peer({ update: "update_failed" }))).toMatchObject({ key: "pairing.state.connected", action: null });
     expect(peerState(peer({ opens: "unpaired", connected: false }))).toMatchObject({ key: "pairing.state.unpaired", action: "remove_outgoing" });
     expect(peerState(peer({ opens: "removing", connected: false })).key).toBe("pairing.state.removing");
     expect(peerState(peer({ opens: "paused", connected: false }))).toMatchObject({ key: "pairing.state.paused", action: "resume_outgoing" });

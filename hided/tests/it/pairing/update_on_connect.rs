@@ -279,6 +279,9 @@ async fn the_first_connection_to_an_older_hide_this_machine_started_opens_once_a
             "host.closed",
             "host.retry_scheduled",
             "host.establish_stage",
+            "peer_dial.step",
+            "host.attempt_started",
+            "host.connect_failed",
         ],
     );
     eprintln!(

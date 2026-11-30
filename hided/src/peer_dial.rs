@@ -40,7 +40,10 @@ use crate::peer_host::{HostPeers, Link, PeerHost, Stream};
 use crate::peer_inbox::{self, Events};
 
 /// How long a machine that is not connected is waited for: the connection
-/// is kept by the pairing, which dials it again by itself.
+/// is kept by the pairing, which dials it again by itself. A core there
+/// that an update restarted is waited for as long, and one that is not back
+/// by then fails this attempt like any machine not connected yet: the
+/// core's retry dials again on its own schedule.
 const CONNECTED_WITHIN: Duration = Duration::from_secs(10);
 
 /// How long a WSL distribution the operator opened is waited for when it
@@ -112,6 +115,22 @@ pub struct Dialer {
     /// What applies a node's events, handed in once the core exists. With
     /// none, no box is asked for and the node keeps its events.
     events: OnceLock<Arc<dyn Events>>,
+    /// What updates the Hide a machine runs, the step between its
+    /// connection and its node; handed in once the pairing exists. With
+    /// none, nothing is updated.
+    update: OnceLock<Arc<dyn Update>>,
+}
+
+/// The update step of a connection: brings the Hide of `key`'s machine to
+/// this build when it is older and this machine's to update, from the build
+/// its hello named (`theirs`, none when no connection carries a hello), and
+/// answers whether the core there restarted (`crate::pairing::Pairing`).
+pub trait Update: Send + Sync {
+    fn update(
+        &self,
+        key: PeerKey,
+        theirs: Option<String>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>;
 }
 
 impl Dialer {
@@ -129,7 +148,14 @@ impl Dialer {
             held: Mutex::new(HashMap::new()),
             state_dir,
             events: OnceLock::new(),
+            update: OnceLock::new(),
         })
+    }
+
+    /// What updates the Hide of the machines this core opens. Given once,
+    /// at the daemon's start.
+    pub fn take_update(&self, update: Arc<dyn Update>) {
+        let _ = self.update.set(update);
     }
 
     /// What applies the events of this core's nodes. Given once, at the
@@ -201,7 +227,34 @@ impl Dialer {
             ))
             .is_some()
         });
-        let link = connected(&peers, &key, within).await.map_err(|away| {
+        let since = Instant::now();
+        let step = |name: &str| {
+            hide_core::diagnostic!(json!({
+                "component": "peer_dial",
+                "kind": "peer_dial.step",
+                "device": device,
+                "peer": key.short(),
+                "step": name,
+                "elapsed_ms": since.elapsed().as_millis() as u64,
+            }));
+        };
+        let link = connected(&peers, &key, within, None).await;
+        step("connected");
+        // The Hide there is brought to this build before anything is asked
+        // of it, so no node starts on a core the update restarts. A refused
+        // hello is updated from the build it named.
+        let theirs = link
+            .as_ref()
+            .ok()
+            .map(|link| link.their_hello().build.clone());
+        let link = match self.update.get() {
+            Some(update) if update.update(key, theirs.clone()).await => {
+                step("updated");
+                connected(&peers, &key, CONNECTED_WITHIN, theirs.as_deref()).await
+            }
+            _ => link,
+        };
+        let link = link.map_err(|away| {
             if distribution {
                 away
             } else {
@@ -231,6 +284,7 @@ impl Dialer {
             .await
             .map_err(|error| failed("The management stream did not open", error))?;
         let mut management = Management::new(send, recv);
+        step("granted");
 
         management.ask(&self.start(None)).await?;
         let (os, arch) = tokio::time::timeout(PLATFORM_WITHIN, async {
@@ -242,6 +296,7 @@ impl Dialer {
         })
         .await
         .map_err(|_| failed("That machine did not answer", "no platform within the wait"))??;
+        step("platform");
 
         // The build is read whole and digested: off the runtime.
         let build = tokio::task::spawn_blocking(move || packages.guest_build(&os, &arch))
@@ -254,6 +309,7 @@ impl Dialer {
             || upload(&link, &build),
         )
         .await?;
+        step(if placed { "uploaded_ready" } else { "ready" });
 
         let Stream { send, recv, .. } = link
             .open(StreamKind::NodeLink)
@@ -348,22 +404,28 @@ fn not_yet(device: &str, away: EstablishError) -> EstablishError {
 }
 
 /// The connection to `key`, waited for `within` while the pairing brings
-/// it up.
+/// it up: one whose hello names another build than `not`, the build a core
+/// had before an update restarted it.
 async fn connected(
     peers: &HostPeers,
     key: &PeerKey,
     within: Duration,
+    not: Option<&str>,
 ) -> Result<Link, EstablishError> {
     let mut events = peers.events();
-    if let Some(link) = peers.link(key) {
+    let current = || {
+        peers
+            .link(key)
+            .filter(|link| not != Some(link.their_hello().build.as_str()))
+    };
+    if let Some(link) = current() {
         return Ok(link);
     }
     let waited = tokio::time::timeout(within, async {
         loop {
             match events.recv().await {
-                Ok(PeerEvent::Connected { key: connected, .. }) if connected == *key => break,
                 Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    if peers.link(key).is_some() {
+                    if current().is_some() {
                         break;
                     }
                 }
@@ -372,7 +434,7 @@ async fn connected(
         }
     })
     .await;
-    match (waited, peers.link(key)) {
+    match (waited, current()) {
         (_, Some(link)) => Ok(link),
         _ => Err(EstablishError::Stopped(
             "That machine is not connected; it connects by itself when it is reachable".to_owned(),
@@ -1174,6 +1236,83 @@ mod tests {
     /// no build on the next connection. The host asks the guest for it, the
     /// guest sends it, and the node starts from a folder that holds the
     /// build's `hide` again, which its panes' `HIDE_INSTALL_CLI` runs.
+    /// The update step of one machine's connection holds no other
+    /// machine's (with-hide/hide#3181): a machine whose update does not
+    /// end is waited for by its own connection alone, and another
+    /// machine's node link opens meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_machine_whose_update_does_not_end_holds_no_other_machines_connection() {
+        let stuck = Machine::at("mac-studio", short_root());
+        let other = Machine::at("windows-pc", short_root());
+        let guest = Machine::new("macbook");
+        let home = tempfile::tempdir().unwrap();
+        Guests::new(
+            other.dir.path().to_path_buf(),
+            home.path().to_path_buf(),
+            HelperPackages::new(None, crate::cli::RELEASE),
+            None,
+        )
+        .serve(&other.host, other.shutdown.clone());
+        let _stuck_link = paired(&stuck, &guest).await;
+        let _other_link = paired(&other, &guest).await;
+        let stuck_key = stuck.host.peers().unwrap().key();
+        let other_key = other.host.peers().unwrap().key();
+        let guest_key = guest.host.peers().unwrap().key();
+        let node_dir = layout::guest_node_side(other.dir.path(), &guest_key);
+        std::fs::create_dir_all(&node_dir).unwrap();
+        let _listener = LocalListener::bind(&node_dir.join(launch::LINK_ENDPOINT)).unwrap();
+
+        /// An update that never ends for one machine and finds nothing to
+        /// do for any other.
+        struct Stuck(PeerKey);
+        impl Update for Stuck {
+            fn update(
+                &self,
+                key: PeerKey,
+                _: Option<String>,
+            ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> {
+                let stuck = key == self.0;
+                Box::pin(async move {
+                    if stuck {
+                        std::future::pending::<()>().await;
+                    }
+                    false
+                })
+            }
+        }
+        let programs = tempfile::tempdir().unwrap();
+        stand_in::programs(programs.path());
+        let packages =
+            HelperPackages::new(Some(programs.path().to_path_buf()), crate::cli::RELEASE);
+        let dialer = Dialer::new(
+            Handle::current(),
+            "9.9.9".to_owned(),
+            None,
+            guest.dir.path().to_path_buf(),
+        );
+        dialer.attach(Arc::clone(&guest.host));
+        dialer.take_update(Arc::new(Stuck(stuck_key)));
+        let open = |key: PeerKey, cancel: Cancel| {
+            let (dialer, packages) = (Arc::clone(&dialer), packages.clone());
+            tokio::task::spawn_blocking(move || {
+                dialer.open(&key.to_hex(), "device", &packages, Wake::NotAllowed, &cancel)
+            })
+        };
+        let stuck_cancel = Cancel::default();
+        let stuck_dial = open(stuck_key, stuck_cancel.clone());
+        let opened = within("the other machine's node link", open(other_key, Cancel::default()))
+            .await
+            .unwrap()
+            .unwrap_or_else(|error| panic!("the other machine's node: {error}"));
+        assert!(
+            !stuck_dial.is_finished(),
+            "the stuck machine's connection still waits on its own update"
+        );
+        (opened.close)();
+        stuck_cancel.cancel();
+        assert!(within("the stuck dial's end", stuck_dial).await.unwrap().is_err());
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_build_that_lost_its_hide_is_placed_again_on_the_next_connection() {
         let host = Machine::at("mac-mini", short_root());

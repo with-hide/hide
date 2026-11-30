@@ -128,7 +128,13 @@ export type Peer = {
 /** Why an SSH route waits for the operator (`contracts/snapshot-wire-enums.json`: `peer_ssh_blocked`). */
 export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
 
-/** Why this machine's update of the Hide it started on `peer` did not happen; none when it did not fail. */
+/**
+ * Why this machine's update of the Hide it started on `peer` did not happen,
+ * for a cause Retry can change; none when it did not fail, and none for
+ * `update_failed`, whose cause (no release of this build for that system,
+ * a build that did not go in) Retry cannot change while the two connect:
+ * it stays in the diagnostic log and `hide device list` (design principle 13).
+ */
 function updateFailure(update: Peer["update"]): MessageKey | null {
   switch (update) {
     case "update_not_reached":
@@ -137,8 +143,6 @@ function updateFailure(update: Peer["update"]): MessageKey | null {
       return "pairing.update.rolledBack";
     case "update_busy":
       return "pairing.update.busy";
-    case "update_failed":
-      return "pairing.update.failed";
     default:
       return null;
   }
