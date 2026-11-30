@@ -6127,8 +6127,24 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
 /// read of it is ever the proof of a turn that never ran.
 #[test]
 fn a_native_session_read_once_never_reads_as_a_turn_that_never_ran() {
+    native_session_read_once_then_gone(false);
+}
+
+/// Review round 2 (turn-one): the same, for a record an earlier build saved,
+/// which named the file its read found only as `read_reference`: reopened by
+/// this build, it is the same proof.
+#[test]
+fn a_record_saved_before_the_found_file_was_kept_still_proves_its_read() {
+    native_session_read_once_then_gone(true);
+}
+
+/// An omp session read once, then its file removed; with `legacy`, the store
+/// is saved, stripped of `found_reference` as an earlier build wrote it, and
+/// reopened under a new worker before the reads that find no file.
+fn native_session_read_once_then_gone(legacy: bool) {
     let harness = Harness::new();
-    let (mut worker, woken, _) = harness.worker(harness.store());
+    let store = harness.store();
+    let (mut worker, woken, _) = harness.worker(store.clone());
     worker.set_summaries(false, Instant::now());
     let cwd = hide_platform::fs::identity::canonical(harness.home.path()).unwrap();
     let folder = crate::fixture::native_session_folder(harness.home.path(), "omp", &cwd);
@@ -6152,6 +6168,25 @@ fn a_native_session_read_once_never_reads_as_a_turn_that_never_ran() {
     observe(&mut worker, &first);
     settle(&mut worker, &woken);
     assert!(shown_facts(&worker, &first).is_some(), "the file was read");
+    let (mut worker, woken) = if legacy {
+        store.flush();
+        drop(worker);
+        let file = harness.state.path().join(super::store::LABELS_FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let record = saved["targets"][LOCAL_TARGET]
+            .as_object_mut()
+            .and_then(|panes| panes.values_mut().next())
+            .and_then(Value::as_object_mut)
+            .expect("the saved record");
+        assert!(record.contains_key("read_reference"), "{record:?}");
+        record.remove("found_reference");
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        worker.set_summaries(false, Instant::now());
+        (worker, woken)
+    } else {
+        (worker, woken)
+    };
 
     std::fs::remove_file(&path).unwrap();
     let unrecorded = |worker: &LabelWorker, agent: &ObservedAgent| {

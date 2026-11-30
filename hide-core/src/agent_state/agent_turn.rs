@@ -482,7 +482,6 @@ impl Kept {
             (kept, _) => kept,
         }
     }
-
 }
 
 impl Turns {

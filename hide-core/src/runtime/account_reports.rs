@@ -74,16 +74,7 @@ impl Runtime {
             let tokens = facts.lay(payload, &key, &owns);
             (tokens, facts.take_laid_moved())
         };
-        // The panes last shown waiting, whose turn goes on when it works
-        // again (`agent_state::agent_turn::settle`).
-        let waited: std::collections::HashSet<&str> = self
-            .snapshot
-            .navigator
-            .agents
-            .iter()
-            .filter(|row| row.turn.phase == crate::model::TurnPhase::Waiting)
-            .map(|row| row.pane_id.as_str())
-            .collect();
+        let waited = self.panes_shown_waiting();
         self.turns.lay(
             payload,
             key,
@@ -95,6 +86,38 @@ impl Runtime {
             self.refresh_reported_accounts();
         }
         tokens
+    }
+
+    /// The panes whose rows were last published waiting
+    /// (`agent_state::agent_turn::settle`), this machine's and every
+    /// device's, by the address the turns are kept under: their turn goes
+    /// on when they work again.
+    fn panes_shown_waiting(&self) -> std::collections::HashSet<String> {
+        let waiting = |row: &&crate::model::SidebarAgentSnapshot| {
+            row.turn.phase == crate::model::TurnPhase::Waiting
+        };
+        let local = self
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .filter(waiting)
+            .map(|row| row.pane_id.clone());
+        let devices = self.snapshot.status.remote.iter().flat_map(|remote| {
+            remote
+                .session
+                .iter()
+                .flat_map(|session| session.agents.iter())
+                .filter(waiting)
+                .map(|row| {
+                    if crate::address::is_device_scoped(&row.pane_id) {
+                        row.pane_id.clone()
+                    } else {
+                        crate::address::scoped_pane_id(&remote.target_id, &row.pane_id)
+                    }
+                })
+        });
+        local.chain(devices).collect()
     }
 
     /// Works out every pane's reported account again from the hook facts and

@@ -90,7 +90,7 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 
 - The materials rank as `turn_projection` ranks them today: the hook's turn first, then the session record, then the engine's screen; what differs between agents (whether a hook reports waits, whether an agent asks while working, the keys that interrupt) is read from the agent definition files only, never a branch on an agent's name.
 - A turn starts when the phase leaves `Resting` for `Working`, in that pass; `Asking` or `Waiting` back to `Working` is the same turn.
-  Whether a pane waits is settled on its row, after the turn is laid, so the next pass reads it from the rows last published: a rest shown as a wait keeps the start of the turn that rested.
+  Whether a pane waits is settled on its row, after the turn is laid, so the next pass reads it from the rows last published, this machine's and each device's: a rest shown as a wait keeps the start of the turn that rested.
 - A turn the core did not see begin has no start of the core's, and its start is the session's own request: one running when this core, or a device's next engine after its link ended, first shows the pane; one a new agent or session in the pane brought; one first seen asking or unreadable right after rest, since it may have begun and asked within one pass.
 - A turn ends at `Resting`, and so does an engine turn end whose session is not read yet, which the row still shows working (#902), so a prompt that lands first starts its own turn.
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
@@ -111,7 +111,7 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 - ■, Esc and the core's stop permission (`runtime/input_queue.rs` `queue_agent` and `interrupt_still`, `operator_input.rs`): allowed while the phase is `Working`, refused while `Asking`, `Waiting` or `Resting`; the engine's word is read only for a state no turn was laid for.
 - The phone's working line and its time (`agent_state::tally`: `PhoneAgent::turn`, and `working` from its phase).
 - The pane header's waiting counts (`agent_state/header.rs`: `waiting_on_children`, `waiting_on_subagents` and the new `waiting_on_background`), read from what the turn waits on and `left`.
-- The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`, whatever the hook's turn says but its own finished turn; a file read once and gone since is refused as any read is, its retries too (`PaneRecord::found_reference`, which a refusal does not forget).
+- The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`, whatever the hook's turn says but its own finished turn; a file read once and gone since is refused as any read is, its retries too (`PaneRecord::found_reference`, which a refusal does not forget, and which a record an earlier build saved takes from its `read_reference` when loaded).
 - Delivery's projection: `runtime/delivery.rs` reads the laid turn (`delivery_turns`) instead of making one, and keeps its phase beside it (`ProjectedTurn::phase`).
 
 ### Readers left for node `turn-readers`

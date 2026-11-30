@@ -275,6 +275,15 @@ impl PaneRecord {
         }
     }
 
+    /// A record saved before `found_reference` was kept names the file its
+    /// read found only as `read_reference`: that is the same proof, so a
+    /// file it read never becomes a turn that never ran after an upgrade.
+    fn carry_found_reference(&mut self) {
+        if self.found_reference.is_none() {
+            self.found_reference = self.read_reference.clone();
+        }
+    }
+
     /// A worker starts on an engine that counts each pane's states from its
     /// own start (`docs/status-model.md`, Across an engine restart): what was
     /// known for a state of an earlier engine, the read that answered it and
@@ -766,6 +775,7 @@ impl LabelStore {
         }
         for record in targets.values_mut().flat_map(BTreeMap::values_mut) {
             record.upgrade_v3();
+            record.carry_found_reference();
         }
         let store = Self {
             // A future or broken file is preserved byte-for-byte. The
