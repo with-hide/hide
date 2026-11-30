@@ -1,4 +1,8 @@
 //! Lifecycle, completion, read and ownership axes, including lineage.
+pub(crate) use super::agent_turn::{
+    TurnProjection, agent_activity, agent_blocked, native_user_turn,
+};
+use super::agent_turn::{hook_turn, native_question, reports_nothing};
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
 use crate::labels::analysis::LabelEnd;
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};
@@ -1520,14 +1524,6 @@ pub(crate) fn derive_read_state(
     sort_agents(agents);
 }
 
-/// Nothing this agent reports now can be trusted as a demand, a wait or a
-/// completion: its list was not confirmed (`telemetry_stale`), or its pane's
-/// terminal failed to restore and no process is left to ask or finish
-/// anything (`terminal_failed`).
-fn reports_nothing(agent: &SessionAgentPayload) -> bool {
-    agent.telemetry_stale || agent.terminal_failed
-}
-
 /// The demand axis. A block outranks a question and a question an approval,
 /// so the worse thing waiting is the one the row names.
 pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
@@ -1541,189 +1537,6 @@ pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
         AgentDemand::Approval
     } else {
         AgentDemand::None
-    }
-}
-
-/// The turn the pane's own session's hook last reported: the first rank of
-/// every axis below (PRD engine-bundle-1 D-9). It stands until that session's
-/// next hook event; the engine's state decides only an agent whose session has
-/// reported no turn (`agent_hooks::facts`).
-fn hook_turn(agent: &SessionAgentPayload) -> Option<HookTurn> {
-    agent.hook
-}
-
-/// Whether the agent waits for the operator's approval: its hook saying it
-/// asks for a permission or an answer first; then a plan approval its session
-/// read holds, which no hook reports; then the engine's blocked prompt. A wait read
-/// from how the last turn ended cannot hold an agent that is already working
-/// again; one an agent kind reads from its session's current state can,
-/// because the engine keeps that kind `working` while it waits.
-pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
-    approval_prompt(agent) || session_wait(agent)
-}
-
-/// A permission prompt or dialog holds the pane: the hook's `waiting` turn,
-/// or the engine's blocked prompt. A hook whose dialect reports waits and
-/// that reported the turn has said whether it waits, so the engine's blocked
-/// prompt is no longer the answer for it; any other hook's turn says nothing
-/// of a wait (agy's working turn while its question or permission is on the
-/// screen), so the screen says it.
-fn approval_prompt(agent: &SessionAgentPayload) -> bool {
-    if reports_nothing(agent) {
-        return false;
-    }
-    match hook_turn(agent) {
-        Some(turn) if hook_reports_waits(agent) => turn == HookTurn::Waiting,
-        Some(HookTurn::Waiting) => true,
-        _ => agent.agent_status.as_deref() == Some("blocked"),
-    }
-}
-
-/// Whether the agent's hook reports a turn that waits on the operator, as
-/// its built-in definition's hook dialect says.
-fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {
-    agent
-        .agent
-        .as_deref()
-        .and_then(hide_agent_adapter::adapter)
-        .and_then(|adapter| hide_agent_adapter::definition::builtin_hooks(adapter.id))
-        .is_some_and(hide_agent_adapter::definition::Hooks::reports_waits)
-}
-
-/// A native question or plan approval the session read holds for the engine's
-/// current state, while the activity axis does not say the agent went on
-/// working past it (a kind that waits while it works excepted).
-fn session_wait(agent: &SessionAgentPayload) -> bool {
-    !reports_nothing(agent)
-        && agent
-            .facts
-            .as_ref()
-            .is_some_and(|facts| facts.awaiting_operator)
-        && (agent_activity(agent) != AgentActivity::Working
-            || agent
-                .agent
-                .as_deref()
-                .and_then(hide_session::Agent::from_kind)
-                .is_some_and(hide_session::Agent::waits_while_working))
-}
-
-/// The agent's own native question, read from its session for the engine's
-/// current state. It holds whatever the activity, since an asynchronous
-/// question stays open while the agent works (Codex
-/// `request_user_input_async`), and the demand axis shows it so.
-fn native_question(agent: &SessionAgentPayload) -> bool {
-    !reports_nothing(agent)
-        && native_user_turn(agent)
-            .is_some_and(|turn| turn.kind == hide_session::turns::UserTurnKind::Question)
-}
-
-/// The agent's own native question or plan: the one the session read holds
-/// for the engine's current state, else, while the hook's open wait is on the
-/// agent's question dialog (`hook_question`), a question no read has worded.
-/// The engine's state moves as the operator answers, before the session read
-/// of that state and the call's end reach the core.
-pub(crate) fn native_user_turn(
-    agent: &SessionAgentPayload,
-) -> Option<hide_session::turns::UserTurnFact> {
-    agent
-        .facts
-        .as_ref()
-        .and_then(|facts| facts.user_turn.clone())
-        .or_else(|| {
-            agent
-                .hook_question
-                .then_some(hide_session::turns::UserTurnFact {
-                    kind: hide_session::turns::UserTurnKind::Question,
-                    content: None,
-                })
-        })
-}
-
-/// The turn and approval the core decides for one agent, from the same ranks
-/// the row's axes use: the hook first, then the session read, then the engine.
-/// The screen's axes, the letter doorbell and the tool-letter handover read
-/// this one answer, so a row shown at rest and a letter held as working
-/// cannot disagree (`docs/status-model.md`, Where each axis comes from).
-/// Whether the pane takes input now (the engine's own blocked prompt, its
-/// readiness, a draft in the composer) is not a turn and is decided apart
-/// from it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct TurnProjection {
-    pub activity: AgentActivity,
-    /// A permission prompt or dialog holds the pane (`approval_prompt`).
-    pub prompt: bool,
-    /// The agent's own native question or a plan approval waits for the
-    /// operator (`native_question`, `session_wait`).
-    pub operator_wait: bool,
-    /// The activity is the turn the agent's own hook reported, not the engine's
-    /// reading of its screen: proof the agent itself started or ended it.
-    pub reported: bool,
-    /// The agent rests because its turn was interrupted, by a key in its
-    /// terminal or Hide's ■, as its hook or its session record says (PRD
-    /// desk-queue D-08): the operator's waiting words stop with it.
-    pub interrupted: bool,
-}
-
-pub(crate) fn turn_projection(agent: &SessionAgentPayload) -> TurnProjection {
-    let activity = agent_activity(agent);
-    TurnProjection {
-        activity,
-        prompt: approval_prompt(agent),
-        operator_wait: native_question(agent) || session_wait(agent),
-        reported: !reports_nothing(agent) && hook_turn(agent).is_some(),
-        interrupted: activity == AgentActivity::Stopped && turn_interrupted(agent),
-    }
-}
-
-/// Whether the agent's last turn ended interrupted: its hook's `idle` (a
-/// prompt it waits at without having finished a turn), or, for an agent
-/// whose hook reported no turn, its session record's interrupted end.
-fn turn_interrupted(agent: &SessionAgentPayload) -> bool {
-    match hook_turn(agent) {
-        Some(HookTurn::Idle) => true,
-        Some(_) => false,
-        None => agent.facts.as_ref().is_some_and(|facts| {
-            facts.turn_ended == Some(hide_session::turns::TurnEnded::Interrupted)
-        }),
-    }
-}
-
-/// The activity axis: the hook's turn first, then the engine's `agent_status`. A
-/// state the engine does not name is reported as unknown rather than folded into
-/// idle (engineering rule 4). A turn that just ended whose session read has
-/// not landed is not a stop yet: whether a background task will wake the
-/// agent is not known, and a row announced as finished there is taken back
-/// when the read lands (#902). It goes on as it was. A pane whose terminal
-/// failed to restore runs no process, so its agent is stopped with nothing to
-/// interrupt, never unknown: the engine reports it `unknown` for good, and reading
-/// that as an unread activity would ask for a status check nothing can give.
-pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
-    if agent.terminal_failed {
-        return AgentActivity::Stopped;
-    }
-    if agent.telemetry_stale {
-        return AgentActivity::Unknown;
-    }
-    match hook_turn(agent) {
-        Some(HookTurn::Working) => return AgentActivity::Working,
-        // An agent that asks goes on only once it is answered.
-        Some(HookTurn::Done | HookTurn::Idle | HookTurn::Waiting) => {
-            return AgentActivity::Stopped;
-        }
-        None => {}
-    }
-    match agent.agent_status.as_deref() {
-        Some("working") => AgentActivity::Working,
-        Some("idle") | Some("done")
-            if agent
-                .facts
-                .as_ref()
-                .is_some_and(|facts| facts.turn_end_unread) =>
-        {
-            AgentActivity::Working
-        }
-        Some("idle") | Some("done") => AgentActivity::Stopped,
-        _ => AgentActivity::Unknown,
     }
 }
 

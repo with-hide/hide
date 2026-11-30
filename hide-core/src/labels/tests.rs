@@ -5299,7 +5299,13 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
     observe(&mut worker, &by_id(2));
     settle(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
-    assert_eq!(waits(&worker, &by_id(2)), (None, None));
+    // No wait is known; what the read found is that no turn of the session
+    // was recorded under this state, a fact of the row's own.
+    assert_eq!(waits(&worker, &by_id(2)), (None, Some(false)));
+    assert_eq!(
+        shown_facts(&worker, &by_id(2)).and_then(|facts| facts.turn_ended),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
 
     codex_plan_session(&harness, "idle", 3);
     observe(&mut worker, &by_id(3));
@@ -6112,6 +6118,99 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
             .any(|record| record["kind"] == "turn_end.unread"),
         "{diagnostics:?}"
     );
+}
+
+/// Review round 1 (turn-one): an agent whose session the core proves from
+/// its own file (omp here, as Grok, Pi, Cursor and Antigravity) had its file
+/// read, then lost it. Its refusal forgets where the read stood, and its
+/// retry finds no file again: a session read once recorded turns, so no
+/// read of it is ever the proof of a turn that never ran.
+#[test]
+fn a_native_session_read_once_never_reads_as_a_turn_that_never_ran() {
+    native_session_read_once_then_gone(false);
+}
+
+/// Review round 2 (turn-one): the same, for a record an earlier build saved,
+/// which named the file its read found only as `read_reference`: reopened by
+/// this build, it is the same proof.
+#[test]
+fn a_record_saved_before_the_found_file_was_kept_still_proves_its_read() {
+    native_session_read_once_then_gone(true);
+}
+
+/// An omp session read once, then its file removed; with `legacy`, the store
+/// is saved, stripped of `found_reference` as an earlier build wrote it, and
+/// reopened under a new worker before the reads that find no file.
+fn native_session_read_once_then_gone(legacy: bool) {
+    let harness = Harness::new();
+    let store = harness.store();
+    let (mut worker, woken, _) = harness.worker(store.clone());
+    worker.set_summaries(false, Instant::now());
+    let cwd = hide_platform::fs::identity::canonical(harness.home.path()).unwrap();
+    let folder = crate::fixture::native_session_folder(harness.home.path(), "omp", &cwd);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("native.jsonl");
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n{}\n",
+            json!({"type":"session", "version":3, "id":"native-omp", "cwd":cwd}),
+            json!({"type":"message", "timestamp":"2026-10-03T01:00:00Z",
+                "message":{"role":"user", "content":"Review the native title"}}),
+        ),
+    )
+    .unwrap();
+    let first = ObservedAgent {
+        agent: Some("omp".into()),
+        cwd: Some(cwd.display().to_string()),
+        ..agent(&path, "idle", 1)
+    };
+    observe(&mut worker, &first);
+    settle(&mut worker, &woken);
+    assert!(shown_facts(&worker, &first).is_some(), "the file was read");
+    let (mut worker, woken) = if legacy {
+        store.flush();
+        drop(worker);
+        let file = harness.state.path().join(super::store::LABELS_FILE);
+        let mut saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let record = saved["targets"][LOCAL_TARGET]
+            .as_object_mut()
+            .and_then(|panes| panes.values_mut().next())
+            .and_then(Value::as_object_mut)
+            .expect("the saved record");
+        assert!(record.contains_key("read_reference"), "{record:?}");
+        record.remove("found_reference");
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let (mut worker, woken, _) = harness.worker(harness.store());
+        worker.set_summaries(false, Instant::now());
+        (worker, woken)
+    } else {
+        (worker, woken)
+    };
+
+    std::fs::remove_file(&path).unwrap();
+    let unrecorded = |worker: &LabelWorker, agent: &ObservedAgent| {
+        shown_facts(worker, agent).and_then(|facts| facts.turn_ended)
+            == Some(hide_session::turns::TurnEnded::Unanswered)
+    };
+    let gone = ObservedAgent {
+        state_change_seq: 2,
+        ..first.clone()
+    };
+    observe(&mut worker, &gone);
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &gone));
+    // Its retry, once the refusal may have cleared, finds no file either.
+    worker.tick(Instant::now() + Duration::from_secs(3_600));
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &gone));
+    let later = ObservedAgent {
+        state_change_seq: 3,
+        ..gone
+    };
+    observe(&mut worker, &later);
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &later));
 }
 
 /// A backlog longer than one read takes is read in several, and the row is
@@ -7074,6 +7173,50 @@ fn a_refusal_written_after_the_stops_read_is_read_again_with_summaries_off() {
         Some(hide_session::turns::TurnEnded::Interrupted)
     );
     assert_eq!(harness.backend.calls(), 0, "nothing is analyzed");
+}
+
+/// Mission-115 (stop-sync): Claude Code writes its session file at the first
+/// record it keeps and keeps nothing of a prompt interrupted before its first
+/// output, so the operator's first message cancelled at once left no file;
+/// the read refused and nothing ended the hook's turn. A read that finds no
+/// file says, for the state it was asked under, that no turn ran; a read
+/// that lands takes it back.
+#[test]
+fn a_read_that_finds_no_session_file_says_no_turn_ran_for_its_state() {
+    let harness = Harness::new();
+    let (mut worker, woken, _source) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let path = harness
+        .home
+        .path()
+        .join(".claude/projects/-project/c0000000-0000-4000-8000-00000000000a.jsonl");
+    let rested = agent(&path, "done", 5);
+    observe(&mut worker, &rested);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &rested).and_then(|facts| facts.turn_ended),
+        Some(hide_session::turns::TurnEnded::Unanswered)
+    );
+    // Another state of the engine has no read of its own yet.
+    assert_eq!(
+        shown_facts(&worker, &agent(&path, "done", 6)).and_then(|facts| facts.turn_ended),
+        None
+    );
+
+    let written = harness.session(
+        "c0000000-0000-4000-8000-00000000000a",
+        "c0000000-0000-4000-8000-00000000000a",
+        &[("user", "고쳐줘"), ("assistant", "고치는 중")],
+    );
+    assert_eq!(written, path);
+    let working = agent(&path, "working", 7);
+    observe(&mut worker, &working);
+    settle(&mut worker, &woken);
+    assert_eq!(
+        shown_facts(&worker, &working).and_then(|facts| facts.turn_ended),
+        None,
+        "a read that lands says what the file holds"
+    );
 }
 
 /// A session reader that refuses with a given reason while one is set.

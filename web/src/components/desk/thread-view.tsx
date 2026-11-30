@@ -584,12 +584,12 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
     };
   }, [lit]);
   // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
-  // owl's time counts from that call's start when its record names one, else from the operator's last prompt.
+  // owl's time is the turn's, from the one start the core gave it, whatever call runs now.
   const footNode = (live: ToolLine | null) => (
     <div className="flex min-w-0 flex-col gap-md">
       {working ? (
         <div className="flex min-w-0 flex-col" data-conversation-working="true">
-          <WorkingLine phase={conversationPhase(turns.at(-1))} since={live?.startedAtMs ?? workingSince} />
+          <WorkingLine phase={conversationPhase(turns.at(-1))} since={workingSince} />
           {live ? <LiveToolLine line={live} /> : null}
         </div>
       ) : null}
@@ -656,6 +656,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
             answering={composer.onStop !== undefined}
             stopHint={t("desk.queue.stopHint")}
             onStop={composer.onStop}
+            escapeStops
           >
             {composer.bar}
           </DeskComposer>

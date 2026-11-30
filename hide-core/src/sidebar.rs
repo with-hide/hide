@@ -255,6 +255,10 @@ pub struct SessionAgentPayload {
     /// When the core last saw this agent change state, in epoch ms.
     #[serde(default)]
     pub changed_at_unix_ms: Option<u64>,
+    /// The agent's turn, made where the hook facts are laid
+    /// (`agent_state::agent_turn`), never read from the engine.
+    #[serde(skip)]
+    pub(crate) turn: Option<crate::agent_state::agent_turn::AgentTurn>,
     /// What the label worker read of the current session, if proven; laid
     /// on by the label overlay, never read from the engine.
     #[serde(skip)]
@@ -830,7 +834,14 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     });
     let identity_label = title.unwrap_or_else(|| provider_name(agent.agent.as_deref()));
     let thread_identity = crate::runtime::ThreadReference::identity(&agent);
+    let turn = agent
+        .turn
+        .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(&agent))
+        .shown;
+    // The turn's answer for the row's time (`agent_turn::row_time`).
+    let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&agent, &turn);
     let projected = SidebarAgentSnapshot {
+        turn,
         thread_capability,
         thread_identity,
         device_id: Default::default(),
@@ -915,15 +926,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         human_turn: None,
         status_word_visible: true,
         changed_at_unix_ms: agent.changed_at_unix_ms,
-        last_prompt_at_unix_ms: agent.facts.as_ref().and_then(|facts| {
-            facts
-                .operator_request
-                .iter()
-                .chain(facts.other_request.iter())
-                .map(|request| request.at_unix_ms)
-                .filter(|at| *at > 0)
-                .max()
-        }),
+        last_prompt_at_unix_ms,
         last_conversation_at_unix_ms: agent.facts.as_ref().and_then(|facts| {
             facts
                 .operator_request

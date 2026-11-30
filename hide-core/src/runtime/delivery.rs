@@ -124,6 +124,10 @@ pub(crate) struct ProjectedTurn {
     /// The engine's `state_change_seq` of the agent the turn was decided from.
     pub seq: Option<u64>,
     pub turn: crate::agent_state::TurnProjection,
+    /// Where the turn stands (`agent_state::agent_turn`), the answer ■ and
+    /// the screens read: a turn the screen refused, or one whose engine turn
+    /// ended unread, is not working here even while `turn.activity` is.
+    pub phase: crate::model::TurnPhase,
     /// The observe pass whose facts the turn was laid from
     /// ([`Observation::observed_generation`]).
     pub generation: u64,
@@ -148,22 +152,25 @@ impl ProjectedTurn {
     }
 }
 
-/// Each agent's turn as the core decides it, by the agent's pane id in
-/// `payload`, which must already carry the hook's and the session read's
-/// facts.
+/// Each agent's turn as the core made it (`agent_state::agent_turn`), by the
+/// agent's pane id in `payload`, which must already carry the hook's and the
+/// session read's facts and the turn laid with them.
 pub(crate) fn delivery_turns(
     payload: &SessionSnapshotPayload,
-) -> Vec<(String, Option<u64>, crate::agent_state::TurnProjection)> {
+) -> Vec<(
+    String,
+    Option<u64>,
+    crate::agent_state::agent_turn::AgentTurn,
+)> {
     payload
         .agents
         .iter()
         .filter_map(|agent| {
             let pane = agent.pane_id.as_deref()?;
-            Some((
-                pane.to_owned(),
-                agent.state_change_seq,
-                crate::agent_state::turn_projection(agent),
-            ))
+            let turn = agent
+                .turn
+                .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent));
+            Some((pane.to_owned(), agent.state_change_seq, turn))
         })
         .collect()
 }
@@ -561,7 +568,13 @@ impl Runtime {
         &mut self,
         device: &str,
         pass: ObservedPass,
-        turns: impl IntoIterator<Item = (String, Option<u64>, crate::agent_state::TurnProjection)>,
+        turns: impl IntoIterator<
+            Item = (
+                String,
+                Option<u64>,
+                crate::agent_state::agent_turn::AgentTurn,
+            ),
+        >,
     ) {
         let now = unix_milliseconds();
         let local = device == self.node.as_str();
@@ -584,13 +597,16 @@ impl Runtime {
                 continue;
             };
             let changed_at_unix_ms = match observation.projected {
-                Some(old) if old.turn.activity == turn.activity => old.changed_at_unix_ms,
+                Some(old) if old.turn.activity == turn.projection.activity => {
+                    old.changed_at_unix_ms
+                }
                 Some(_) => Some(now),
                 None => None,
             };
             observation.projected = Some(ProjectedTurn {
                 seq,
-                turn,
+                turn: turn.projection,
+                phase: turn.shown.phase,
                 generation: pass.0,
                 changed_at_unix_ms,
             });
@@ -3698,7 +3714,7 @@ pub(crate) mod tests {
         let turn = (
             observation.raw_pane_id.clone(),
             observation.state_change_seq,
-            crate::agent_state::turn_projection(&agent),
+            crate::agent_state::agent_turn::AgentTurn::unkept(&agent),
         );
         let node = runtime.node.clone();
         let pass = ObservedPass(observation_generation);
@@ -3742,10 +3758,11 @@ pub(crate) mod tests {
                 ),
                 ..Default::default()
             });
-            let turn = crate::agent_state::turn_projection(&agent);
+            let turn = crate::agent_state::agent_turn::AgentTurn::unkept(&agent);
             self.projected = Some(ProjectedTurn {
                 seq: self.state_change_seq,
-                turn,
+                turn: turn.projection,
+                phase: turn.shown.phase,
                 generation: self.observed_generation,
                 changed_at_unix_ms: None,
             });
