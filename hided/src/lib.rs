@@ -289,6 +289,31 @@ pub async fn run_daemon(env: Env) -> Result<(), String> {
     supervisor::run(env).await
 }
 
+/// How long a daemon's process waits, once its roles ended and saved, for
+/// blocking work still running (an SSH step to a peer that stalls) before
+/// it exits, so `hide stop` sees the process end rather than kill it.
+const EXIT_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The daemon on a runtime of its own, ended within [`EXIT_WITHIN`] once its
+/// roles end: the one way `hided`, `hide serve` and `hide dev` run and exit.
+/// Blocks; called on the process's main thread, outside any runtime.
+pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
+    let runtime = hide_node::runtime::OwnedRuntime::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name(thread_name)
+            .build()
+            .map_err(|error| error.to_string())?,
+    );
+    // The programs the daemon starts by name run on the account's search;
+    // its first read starts now, so the daemon's first command seldom waits
+    // for it.
+    hide_platform::programs::warm_account_path();
+    let ran = runtime.block_on(run_daemon(env));
+    runtime.end(EXIT_WITHIN);
+    ran
+}
+
 /// A core daemon on a seat of its own, for a caller that is not a process's
 /// supervisor (the integration tests); the seat and lock end with it.
 pub async fn start_daemon(env: Env) -> Result<RunningDaemon, String> {

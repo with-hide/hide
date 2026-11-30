@@ -3536,12 +3536,7 @@ fn serve(mut env: Env, keep_alive: bool) -> Result<(), String> {
     // The daemon runs inside this CLI here; its build is the `hided` this
     // CLI ships beside, the one `hide connect` compares against.
     env.build = Some(crate::build_id::of_file(&daemon_binary()?)?);
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_name("hide-serve")
-        .build()
-        .map_err(|error| error.to_string())?;
-    runtime.block_on(crate::run_daemon(env))
+    crate::run_daemon_process(env, "hide-serve")
 }
 
 fn dev(mut env: Env) -> Result<(), String> {

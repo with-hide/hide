@@ -20,6 +20,7 @@ use hide_node_link::{LinkAnswer, LinkError, NodeLink};
 pub mod diagnostics;
 pub mod opener;
 pub mod pane_proof;
+pub mod runtime;
 pub mod ssh;
 pub mod terminal;
 
