@@ -26,9 +26,10 @@ pub mod copies;
 pub mod device;
 mod echo_timing;
 pub mod engine_panes;
+pub mod flight;
 pub mod holder;
 mod input;
-pub use input::{Refusal, Refusals, Unreported};
+pub use input::{KeySenders, Refusal, Refusals, Unreported};
 mod permit;
 pub mod protocol;
 pub mod router;
@@ -80,9 +81,7 @@ pub trait OutputSink: Send + Sync {
     /// service's lock held, unlike [`OutputSink::output`]: it takes only its
     /// own locks and never calls the service. A sink that serves no screen
     /// of its own leaves it to the core.
-    fn key_refused(&self, _pane: &str, _kind: &'static str) -> bool {
-        true
-    }
+    fn key_refused(&self, pane: &str, kind: &'static str, senders: KeySenders) -> bool;
 }
 
 pub use hide_node_link::terminal::ReportSink;
@@ -234,6 +233,7 @@ impl Default for Lifecycle {
 
 #[derive(Default)]
 struct Pane {
+    senders: KeySenders,
     lifecycle: Lifecycle,
     /// The generation a session of this pane may deliver for.
     current_generation: Option<u64>,
@@ -382,7 +382,7 @@ struct Inner {
     shown: HashSet<String>,
     attachment: Option<Attachment>,
     next_generation: u64,
-    reports: Vec<TerminalReport>,
+    reports: Vec<(TerminalReport, KeySenders)>,
     /// Output decided by the work under the lock now, handed over after it.
     deliveries: Vec<Delivery>,
     spawns: Vec<(SpawnRequest, ChildHold)>,
@@ -624,7 +624,13 @@ impl Service {
 
     /// What a screen typed or pasted: the operator's input, taken and held
     /// the same way whichever it is.
-    fn operator_input(&self, target: KeyTarget, input: Typed, typed_at_unix_ms: u64) {
+    fn operator_input(
+        &self,
+        target: KeyTarget,
+        input: Typed,
+        typed_at_unix_ms: u64,
+        senders: KeySenders,
+    ) {
         self.route_input(
             target,
             HeldChunk {
@@ -634,6 +640,7 @@ impl Service {
                 typed_at_unix_ms,
                 input,
                 by: Typist::Operator,
+                senders,
             },
         );
     }
@@ -685,6 +692,7 @@ impl Service {
                     typed_at_unix_ms: unix_ms(),
                     input,
                     by,
+                    senders: KeySenders::default(),
                     permit: None,
                     command: Some(command),
                 },
@@ -846,7 +854,7 @@ impl Inner {
     /// The replay queue for `request` dropped keys past its cap: the core
     /// asks the operator to type them again (the fork's input-loss notice).
     fn replay_overflowed(&mut self, request: String) {
-        self.reports.push(TerminalReport::RequestDiscarded {
+        self.report(TerminalReport::RequestDiscarded {
             request,
             reason: "limit".to_owned(),
         });
@@ -865,12 +873,13 @@ impl Inner {
                 .unwrap_or(target),
             _ => target,
         };
+        self.record_senders(&target, chunk.senders);
         match target {
             KeyTarget::Pane(pane) => self.write_key(&pane, chunk, true, now),
             KeyTarget::Request(request) => match self.requests.route(&request, chunk) {
                 (KeyRoute::Pane(pane), Some(chunk)) => self.write_key(&pane, chunk, false, now),
                 (KeyRoute::Dropped { limit: true }, _) => {
-                    self.reports.push(TerminalReport::RequestDiscarded {
+                    self.report(TerminalReport::RequestDiscarded {
                         request,
                         reason: "limit".to_owned(),
                     })
@@ -880,6 +889,30 @@ impl Inner {
             },
         }
         self.expire_fork_input(now);
+    }
+
+    /// A refusal answers this input without ending its existing owner.
+    /// Record its origin there even when preflight sends no bytes onward.
+    fn record_senders(&mut self, target: &KeyTarget, senders: KeySenders) -> KeySenders {
+        match target {
+            KeyTarget::Pane(pane) => {
+                if let Some(entry) = self.panes.get_mut(pane) {
+                    entry.senders |= senders;
+                    return entry.senders;
+                }
+            }
+            KeyTarget::Request(request) => {
+                let (pane, senders) = self.requests.record_senders(request, senders);
+                if let Some(pane) = pane
+                    && let Some(entry) = self.panes.get_mut(&pane)
+                {
+                    entry.senders |= senders;
+                    return entry.senders;
+                }
+                return senders;
+            }
+        }
+        senders
     }
 }
 
@@ -967,6 +1000,47 @@ impl Drop for Service {
     }
 }
 
+impl Service {
+    pub fn type_from(
+        &self,
+        target: KeyTarget,
+        input: ScreenInput,
+        typed_at_unix_ms: u64,
+        senders: KeySenders,
+    ) {
+        // A paste the pane's holder could not queue whole would reach the
+        // program cut, with its first lines entered, so it is refused whole
+        // and nothing is sent.
+        if let ScreenInput::Paste(text) = &input
+            && text.len() > hide_holder_protocol::MAX_WHOLE_PASTE
+        {
+            let subject = match &target {
+                KeyTarget::Pane(pane) | KeyTarget::Request(pane) => pane.clone(),
+            };
+            let bytes = text.len();
+            self.shared.run(|inner, _| {
+                let senders = inner.record_senders(&target, senders);
+                inner.refuse_from(
+                    &subject,
+                    "terminal.input_overflow",
+                    format!(
+                        "A paste of {bytes} bytes into {subject} is more than its pane takes at once ({} bytes); nothing was sent",
+                        hide_holder_protocol::MAX_WHOLE_PASTE
+                    ),
+                    Instant::now(),
+                    senders,
+                )
+            });
+            return;
+        }
+        let typed = match input {
+            ScreenInput::Keys(bytes) => Typed::Bytes(bytes),
+            ScreenInput::Paste(text) => Typed::Paste(text),
+        };
+        self.operator_input(target, typed, typed_at_unix_ms, senders);
+    }
+}
+
 impl TerminalNode for Service {
     fn input_permit(
         &self,
@@ -990,6 +1064,7 @@ impl TerminalNode for Service {
                 typed_at_unix_ms: unix_ms(),
                 input: Typed::Bytes(vec![0; bytes.max(1)]),
                 by: Typist::Operator,
+                senders: KeySenders::default(),
                 command: None,
                 permit: Some(permit),
             },
@@ -1002,34 +1077,7 @@ impl TerminalNode for Service {
     }
 
     fn type_into(&self, target: KeyTarget, input: ScreenInput, typed_at_unix_ms: u64) {
-        // A paste the pane's holder could not queue whole would reach the
-        // program cut, with its first lines entered, so it is refused whole
-        // and nothing is sent.
-        if let ScreenInput::Paste(text) = &input
-            && text.len() > hide_holder_protocol::MAX_WHOLE_PASTE
-        {
-            let subject = match &target {
-                KeyTarget::Pane(pane) | KeyTarget::Request(pane) => pane.clone(),
-            };
-            let bytes = text.len();
-            self.shared.run(|inner, _| {
-                inner.refuse(
-                    &subject,
-                    "terminal.input_overflow",
-                    format!(
-                        "A paste of {bytes} bytes into {subject} is more than its pane takes at once ({} bytes); nothing was sent",
-                        hide_holder_protocol::MAX_WHOLE_PASTE
-                    ),
-                    Instant::now(),
-                )
-            });
-            return;
-        }
-        let typed = match input {
-            ScreenInput::Keys(bytes) => Typed::Bytes(bytes),
-            ScreenInput::Paste(text) => Typed::Paste(text),
-        };
-        self.operator_input(target, typed, typed_at_unix_ms);
+        self.type_from(target, input, typed_at_unix_ms, KeySenders::CORE);
     }
 
     fn view(&self, pane: &str, size: GridSize, new_view: bool) {
@@ -1192,7 +1240,13 @@ impl Shared {
         let (value, spawns, retired, wake, batch) = {
             let mut inner = self.lock();
             let value = work(&mut inner, self);
-            for report in inner.reports.drain(..) {
+            for (report, senders) in inner.reports.drain(..) {
+                if let TerminalReport::Error { pane, kind, .. } = &report
+                    && let Some(kind) = KEYS_NOT_SENT.iter().find(|known| **known == kind)
+                    && !self.outputs.key_refused(pane, kind, senders)
+                {
+                    continue;
+                }
                 self.reports.report(report);
             }
             let batch = (!inner.deliveries.is_empty()).then(|| {
@@ -1239,9 +1293,16 @@ impl Shared {
         pane: &str,
         earlier: Vec<session::WriterLife>,
     ) {
+        let mut senders = KeySenders::default();
         let in_doubt = earlier
             .iter()
-            .filter(|life| life.take_doubt_once_decided())
+            .filter(|life| {
+                let doubt = life.take_doubt_once_decided();
+                if doubt {
+                    senders |= life.senders();
+                }
+                doubt
+            })
             .count();
         if in_doubt == 0 {
             return;
@@ -1253,13 +1314,14 @@ impl Shared {
             "connections": in_doubt,
         }));
         self.run(|inner, _| {
-            inner.refuse(
+            inner.refuse_from(
                 pane,
                 "terminal.input_unconfirmed",
                 format!(
                     "Pane {pane} reconnected after its earlier connection ended without the holder's answer, so keys nothing came back after may not have arrived"
                 ),
                 Instant::now(),
+                senders,
             )
         });
     }
@@ -1461,7 +1523,7 @@ impl Inner {
     }
 
     fn report(&mut self, report: TerminalReport) {
-        self.reports.push(report);
+        self.reports.push((report, KeySenders::default()));
     }
 
     /// Output for the sink, handed over once the lock is released.
@@ -1506,21 +1568,45 @@ impl Inner {
         let Some(lost) = lost else {
             return;
         };
-        let typed = lost.typed;
+        let senders = lost.senders;
         log_discarded(pane, Some(lost));
-        if typed {
-            self.refuse(
+        if !senders.is_empty() {
+            self.refuse_from(
                 pane,
                 "terminal.input_discarded",
                 format!("Keys typed into pane {pane} could not be given to it and were not sent"),
                 now,
+                senders,
             );
         }
     }
 
     fn refuse(&mut self, pane: &str, kind: &'static str, message: String, now: Instant) {
+        self.refuse_from(pane, kind, message, now, KeySenders::default());
+    }
+
+    fn refuse_from(
+        &mut self,
+        pane: &str,
+        kind: &'static str,
+        message: String,
+        now: Instant,
+        senders: KeySenders,
+    ) {
+        let senders = senders
+            | self
+                .panes
+                .get(pane)
+                .map_or(KeySenders::default(), |entry| entry.senders);
         match self.refusals.refuse(pane, kind, now) {
-            Refusal::Report => self.error(pane, kind, message),
+            Refusal::Report => self.reports.push((
+                TerminalReport::Error {
+                    pane: pane.to_owned(),
+                    kind: kind.to_owned(),
+                    message,
+                },
+                senders,
+            )),
             Refusal::Count { first } => self.wake_clock |= first,
         }
     }
@@ -1551,7 +1637,7 @@ impl Inner {
             return;
         }
         pane.reported = Some(state.clone());
-        self.reports.push(TerminalReport::State {
+        self.report(TerminalReport::State {
             pane: pane_id.to_owned(),
             state,
         });
@@ -1723,11 +1809,19 @@ impl Inner {
             }
             TerminalControl::RequestHold { request, pane } => {
                 self.requests.hold_for(&request, &pane);
+                let senders = self.requests.senders(&request);
+                if let Some(entry) = self.panes.get_mut(&pane) {
+                    entry.senders |= senders;
+                }
             }
             TerminalControl::RequestResolve { request, pane } => {
                 self.expire_fork_input(now);
                 let fork = self.requests.is_fork(&request);
                 let held = self.requests.resolve(&request, &pane, now);
+                let senders = self.requests.senders(&request);
+                if self.requests.names(&pane) {
+                    self.panes.entry(pane.clone()).or_default().senders |= senders;
+                }
                 let (held, stale) = input::fresh_chunks(held, now);
                 self.refuse_discarded(&pane, stale, now);
                 if held.is_empty() {
@@ -1751,8 +1845,7 @@ impl Inner {
             TerminalControl::RequestDiscard { request, reason } => {
                 let lost = self.requests.discard(&request, &reason, now);
                 if lost && reason == "unconfirmed" {
-                    self.reports
-                        .push(TerminalReport::RequestDiscarded { request, reason });
+                    self.report(TerminalReport::RequestDiscarded { request, reason });
                 }
             }
             TerminalControl::AttachmentHold { pane, intent } => {
@@ -1850,6 +1943,10 @@ impl Inner {
             return not_written(self);
         }
         let queued = attachment.hold.queued().to_vec();
+        let senders = self
+            .panes
+            .get(&attachment.pane)
+            .map_or(KeySenders::default(), |entry| entry.senders);
         let Some(session) = self
             .panes
             .get(&attachment.pane)
@@ -1871,7 +1968,7 @@ impl Inner {
         });
         if pieces
             .next()
-            .is_none_or(|first| Self::write_session(session, first).is_err())
+            .is_none_or(|first| session.input(first, senders).is_err())
         {
             return not_written(self);
         }
@@ -1881,7 +1978,7 @@ impl Inner {
         // once the first path was handed over is not retried, which would
         // type the paths again: the paste ends as written and the refusal is
         // reported.
-        let unconfirmed = match pieces.find_map(|piece| Self::write_session(session, piece).err()) {
+        let unconfirmed = match pieces.find_map(|piece| session.input(piece, senders).err()) {
             Some(refused) => Some(refused),
             None => session
                 .after_writes(session::Written::new(move |written| {
@@ -1895,7 +1992,7 @@ impl Inner {
         // the order typed.
         let behind = queued
             .into_iter()
-            .find_map(|input| Self::write_session(session, input).err());
+            .find_map(|input| session.input(input, senders).err());
         let pane = attachment.pane.clone();
         let attachment = self.attachment.as_mut().expect("matched above");
         attachment.hold.clear();
@@ -2028,7 +2125,7 @@ impl Inner {
         };
         let request = replay.request.clone();
         replay.discard(pane, reason);
-        self.reports.push(TerminalReport::RequestDiscarded {
+        self.report(TerminalReport::RequestDiscarded {
             request,
             reason: reason.to_owned(),
         });
@@ -2207,16 +2304,7 @@ impl Inner {
             }
             result
         } else {
-            Self::write_session(session, chunk.input)
-        }
-    }
-
-    fn write_session(session: &Session, input: Typed) -> Result<(), session::WriteRefused> {
-        match input {
-            Typed::Bytes(bytes) => session.write(&bytes),
-            Typed::Paste(text) => session.paste(text),
-            Typed::Keys(keys) => session.keys(keys),
-            Typed::Submit(submit) => session.submit(submit),
+            session.input(chunk.input, chunk.senders)
         }
     }
 
@@ -2279,6 +2367,9 @@ impl Inner {
             // typing, before the core asked for it to attach.
             self.panes.insert(pane.to_owned(), Pane::default());
         }
+        if let Some(entry) = self.panes.get_mut(pane) {
+            entry.senders |= chunk.senders;
+        }
         if self
             .panes
             .get(pane)
@@ -2290,7 +2381,14 @@ impl Inner {
             self.refuse_discarded(pane, lost, now);
             return;
         }
-        self.write_control(pane, chunk.input, chunk.by, chunk.command, now);
+        self.write_control(
+            pane,
+            chunk.input,
+            chunk.by,
+            chunk.command,
+            now,
+            chunk.senders,
+        );
     }
 
     /// Writes input to the pane's controller, or says why it cannot. `by`
@@ -2302,6 +2400,7 @@ impl Inner {
         by: Typist,
         command: Option<command::Command>,
         now: Instant,
+        senders: KeySenders,
     ) {
         let Some(entry) = self.panes.get(pane) else {
             self.refuse(
@@ -2335,7 +2434,7 @@ impl Inner {
         let result = match entry.session.as_ref() {
             Some(session) => match command {
                 Some(command) => session.command(input, command),
-                None => Self::write_session(session, input),
+                None => session.input(input, senders),
             },
             None => {
                 self.refuse(
@@ -2778,6 +2877,7 @@ impl Inner {
         let reader_shared = Arc::downgrade(shared);
         let reader_pane = pane.to_owned();
         let echo = session.echo();
+        let reader_life = session.life();
         let reader_started = session::spawn_reader(pane, session.life(), reader, move |event| {
             if matches!(event, SessionEvent::Frame { .. }) {
                 echo.frame();
@@ -2786,7 +2886,13 @@ impl Inner {
                 return false;
             };
             shared.run_reading(|inner, shared| {
-                inner.session_event(shared, &reader_pane, generation, event)
+                inner.session_event(
+                    shared,
+                    &reader_pane,
+                    generation,
+                    event,
+                    reader_life.senders(),
+                )
             })
         });
         if let Err(message) = reader_started {
@@ -2878,6 +2984,7 @@ impl Inner {
         pane: &str,
         generation: u64,
         event: SessionEvent,
+        senders: KeySenders,
     ) -> bool {
         match event {
             SessionEvent::Frame {
@@ -2903,7 +3010,7 @@ impl Inner {
                 true
             }
             SessionEvent::Ended { category, message } => {
-                self.closed(shared, pane, generation, category, message);
+                self.closed(shared, pane, generation, category, message, senders);
                 false
             }
         }
@@ -3022,23 +3129,22 @@ impl Inner {
         generation: u64,
         category: &'static str,
         message: String,
+        senders: KeySenders,
     ) {
         let now = Instant::now();
-        let Some(entry) = self.panes.get_mut(pane) else {
-            return;
-        };
         // Told even when the writer's failure on the cut connection retired
         // the session first, or a reconnect already moved the pane to a
         // newer connection: the holder's close is what names the keys, and
         // the reader counted it as answered, so nothing else tells them.
         if let Some(kind) = dropped_input(category)
-            && !entry.closing
+            && !self.panes.get(pane).is_some_and(|entry| entry.closing)
         {
-            self.refuse(
+            self.refuse_from(
                 pane,
                 kind,
                 format!("Pane {pane}'s holder dropped input it could not deliver: {message}"),
                 now,
+                senders,
             );
         }
         let Some(entry) = self.panes.get_mut(pane) else {
@@ -3475,7 +3581,7 @@ impl Inner {
 
     fn expire_fork_input(&mut self, now: Instant) {
         for request in self.requests.expire_forks(now) {
-            self.reports.push(TerminalReport::RequestDiscarded {
+            self.report(TerminalReport::RequestDiscarded {
                 request,
                 reason: "timeout".to_owned(),
             });

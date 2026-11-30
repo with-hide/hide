@@ -27,6 +27,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { paneAcceptsInput } from "./deviceReach";
 import { afterComposition } from "./afterComposition";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
@@ -1114,6 +1115,17 @@ export async function terminalLinkAt(paneId: string, point: { clientX: number; c
   return { ...link, inCheckout: !!owner, sourceInHide: !!owner || (owner === null && outsideFilesShown(useShellStore.getState().rest)) };
 }
 
+/** The one typed entrance, before an IME hold takes ownership of the key. */
+function sendKey(instance: Instance, bytes: Uint8Array, paste = false) {
+  const payload = keyPayload(instance.paneId, bytesBase64(bytes));
+  // Creation requests name the local core's new pane, even while the old
+  // terminal still holds DOM focus on another device.
+  if ("pane_id" in payload && !paneAcceptsInput(payload.pane_id)) return;
+  afterComposition(instance, () => instance.dispatch({
+    schema_version: 2, kind: "key", payload: paste ? { ...payload, paste: true } : payload,
+  }));
+}
+
 /**
  * Pastes text into the pane as a paste: the `key` event marked `paste`, its
  * line breaks carriage returns as a terminal sends them. The pane's holder
@@ -1125,14 +1137,14 @@ export function pasteText(paneId: string, text: string) {
   const instance = instances.get(paneId);
   if (!instance || !text) return;
   const bytes = new TextEncoder().encode(text.replace(/\r?\n/g, "\r"));
-  afterComposition(instance, () => instance.dispatch({ schema_version: 2, kind: "key", payload: { ...keyPayload(instance.paneId, bytesBase64(bytes)), paste: true } }));
+  sendKey(instance, bytes, true);
 }
 
 /** Types `text` into the pane as keys, as if each were pressed: a carriage return is Enter. */
 export function typeText(paneId: string, text: string) {
   const instance = instances.get(paneId);
   if (!instance || !text) return;
-  instance.dispatch({ schema_version: 2, kind: "key", payload: keyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(text))) });
+  sendKey(instance, new TextEncoder().encode(text));
 }
 
 /** Types an agent reference (`agentReference.ts`) as input, with a space to keep typing after it and never Enter. */
@@ -1154,6 +1166,7 @@ export function pasteExplorerCopy(paneId: string, text: string): boolean {
 
 /** Drag and Copy share one path/image decision and the existing terminal ingress. */
 export function pasteExplorerFile(paneId: string, item: ExplorerDrag): void {
+  if (!paneAcceptsInput(paneId)) return;
   const state = useShellStore.getState();
   if (item.device !== (remoteTargetOfPane(state.rest, paneId) ?? localDeviceId(state.rest))) {
     state.setAttachmentRefusal({ pane_id: paneId, reason: "source_device" });
@@ -1184,6 +1197,7 @@ export async function copySelection(paneId: string, where: string): Promise<bool
  * as one paste, which the pane's holder brackets when the program asked for it.
  */
 export async function pasteClipboard(paneId: string, where: string): Promise<void> {
+  if (!paneAcceptsInput(paneId)) return;
   const content = await instances.get(paneId)?.actions.readClipboard(where);
   if (!content) return;
   if (content.kind === "image") return void submitFiles(paneId, [content.file], true);
@@ -1272,12 +1286,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   };
   // Right after a new tab or split was asked for, keys go to that request's
   // pane rather than this one (`keyTarget.ts`).
-  const send = (bytes: Uint8Array) =>
-    instance.dispatch({
-      schema_version: 2,
-      kind: "key",
-      payload: keyPayload(instance.paneId, bytesBase64(bytes)),
-    });
+  const send = (bytes: Uint8Array) => sendKey(instance, bytes);
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
@@ -1290,11 +1299,14 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
     if (!action) return true;
     event.preventDefault();
+    if (action.kind === "bytes") {
+      send(action.bytes);
+      return false;
+    }
     const run = () => {
-      if (action.kind === "bytes") send(action.bytes);
       // The page's own Ctrl+Shift+V is paste-as-plain-text, which drops an
       // image, so the chord reads the clipboard itself.
-      else if (action.kind === "paste") void pasteClipboard(instance.paneId, "terminal");
+      if (action.kind === "paste") void pasteClipboard(instance.paneId, "terminal");
       // Clearing the selection once it is copied lets the next Ctrl+C
       // interrupt; a refused copy keeps it. Nothing selected copies nothing.
       else if (hasCopyText(instance)) {

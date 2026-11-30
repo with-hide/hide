@@ -78,7 +78,7 @@ impl hide_node::terminal::device::DeviceSink for Sink {
     }
     fn keys_refused(&self, _: &str, refusal: hide_node::terminal::device::KeyRefusal) {
         let pane = refusal.pane().to_owned();
-        self.reports.lock().unwrap().push(refusal.report(pane));
+        self.reports.lock().unwrap().extend(refusal.reports(pane));
     }
 }
 

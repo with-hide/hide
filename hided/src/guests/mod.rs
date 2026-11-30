@@ -250,6 +250,15 @@ pub struct Guests {
 struct NoScreens;
 
 impl hide_node::terminal::OutputSink for NoScreens {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, _pane: &str, _bytes: &[u8], _full: bool) {}
     fn forget(&self, _pane: &str) {}
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}

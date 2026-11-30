@@ -494,6 +494,15 @@ fn chunk_json(pane: &str, bytes: &[u8]) -> Box<str> {
 }
 
 impl OutputSink for TerminalHub {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], full: bool) {
         if bytes.len() > MAX_CHUNK_BYTES {
             drop_oversized(&mut lock(&self.state), pane, bytes.len(), full);

@@ -1265,7 +1265,7 @@ impl hide_node::terminal::device::DeviceSink for HeardTerminals {
 
     fn keys_refused(&self, _device: &str, refusal: hide_node::terminal::device::KeyRefusal) {
         let pane = refusal.pane().to_owned();
-        self.reports.lock().unwrap().push(refusal.report(pane));
+        self.reports.lock().unwrap().extend(refusal.reports(pane));
         self.arrived.notify_all();
     }
 }

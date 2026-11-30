@@ -346,6 +346,7 @@ impl SessionWriter for Submitting {
 
 #[derive(Default)]
 pub(super) struct Outputs {
+    refused: Mutex<Vec<(String, &'static str, KeySenders)>>,
     written: Mutex<Vec<(String, Vec<u8>, bool)>>,
     forgotten: Mutex<Vec<String>>,
     copied: Mutex<Vec<(String, Vec<u8>)>>,
@@ -364,6 +365,14 @@ pub(super) struct Hold {
 }
 
 impl OutputSink for Outputs {
+    fn key_refused(&self, pane: &str, kind: &'static str, senders: KeySenders) -> bool {
+        self.refused
+            .lock()
+            .unwrap()
+            .push((pane.to_owned(), kind, senders));
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], full: bool) {
         let panicking = self
             .panic_on
@@ -1946,6 +1955,10 @@ fn a_frame_on_its_way_to_the_screens_holds_up_no_control() {
         go: Mutex<Receiver<()>>,
     }
     impl OutputSink for HeldOutput {
+        fn key_refused(&self, _pane: &str, _kind: &'static str, _senders: KeySenders) -> bool {
+            true
+        }
+
         fn output(&self, _: &str, _: &[u8], _: bool) {
             if std::mem::replace(&mut *self.first.lock().unwrap(), false) {
                 self.entered.lock().unwrap().send(()).unwrap();
@@ -3502,4 +3515,174 @@ fn every_key_refusal_a_node_reports_is_one_the_screen_shows() {
             "{kind} is not in web/src/errorNotice.ts KEYS_LOST: {keys_lost}"
         );
     }
+}
+
+/// Creation input reaches the connection before a screen lists it. Both
+/// sides that then typed hear the holder's refusal, independent of Grid.
+#[test]
+fn creation_keys_and_later_host_keys_both_own_a_holders_refusal() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.service.type_from(
+        KeyTarget::Request("new-pane".into()),
+        ScreenInput::Keys(b"guest".to_vec()),
+        1,
+        KeySenders::CORE,
+    );
+    harness.service.control(TerminalControl::RequestOpen {
+        request: "new-pane".into(),
+        fork: false,
+    });
+    harness.service.control(TerminalControl::RequestResolve {
+        request: "new-pane".into(),
+        pane: "w1:p1".into(),
+    });
+    let session = harness.controlling("w1:p1");
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    session.close("input_failed", "input was dropped");
+    harness.report_where(|report| matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_discarded"));
+    assert_eq!(
+        *harness.outputs.refused.lock().unwrap(),
+        [(
+            "w1:p1".into(),
+            "terminal.input_discarded",
+            KeySenders::CORE | KeySenders::HOST
+        )]
+    );
+}
+
+/// Forget ends a Pane, not an earlier connection. Its close still carries
+/// the origins of its own writes beside the new Pane's host input.
+#[test]
+fn a_forgotten_connections_dropped_keys_keep_their_sender() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"guest");
+    assert_eq!(first.next_input(), b"guest");
+    harness.service.control(TerminalControl::Forget {
+        pane: "w1:p1".into(),
+    });
+    harness.attach("w1:p1", None);
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    first.close("input_failed", "earlier input was dropped");
+    harness.report_where(|report| matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_discarded"));
+    assert_eq!(
+        harness.outputs.refused.lock().unwrap()[0].2,
+        KeySenders::CORE | KeySenders::HOST
+    );
+}
+
+/// A side whose old connection ended answered owns no later refusal once
+/// Forget ended the Pane that held their lifetime union.
+#[test]
+fn a_forgotten_answered_connection_does_not_own_the_next_connections_refusal() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"guest");
+    assert_eq!(first.next_input(), b"guest");
+    harness.service.control(TerminalControl::Forget {
+        pane: "w1:p1".into(),
+    });
+    let second = harness.controlling("w1:p1");
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    assert_eq!(second.next_input(), b"host");
+    second.close("input_failed", "new input was dropped");
+    harness.report_where(|report| matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_discarded"));
+    assert_eq!(
+        *harness.outputs.refused.lock().unwrap(),
+        [("w1:p1".into(), "terminal.input_discarded", KeySenders::HOST)]
+    );
+}
+
+/// The same pane's later refusal still belongs to its earlier typist;
+/// displaying the first notice clears nothing.
+#[test]
+fn showing_a_refusal_does_not_clear_the_live_panes_senders() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Paste(vec![b'x'; hide_holder_protocol::MAX_WHOLE_PASTE + 1]),
+        1,
+        KeySenders::HOST,
+    );
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"core".to_vec()),
+        2,
+        KeySenders::CORE,
+    );
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "hidden".into(),
+    });
+    assert_eq!(
+        harness
+            .outputs
+            .refused
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, senders)| *senders)
+            .collect::<Vec<_>>(),
+        [KeySenders::HOST, KeySenders::HOST | KeySenders::CORE]
+    );
+}
+
+/// A whole paste refused before routing still belongs to its existing
+/// creation request, and its later pane carries that origin forward.
+#[test]
+fn a_refused_creation_paste_keeps_its_sender_on_the_request() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.service.control(TerminalControl::RequestOpen {
+        request: "new-pane".into(),
+        fork: false,
+    });
+    harness.service.type_from(
+        KeyTarget::Request("new-pane".into()),
+        ScreenInput::Paste(vec![b'x'; hide_holder_protocol::MAX_WHOLE_PASTE + 1]),
+        1,
+        KeySenders::CORE,
+    );
+    harness.service.control(TerminalControl::RequestResolve {
+        request: "new-pane".into(),
+        pane: "w1:p1".into(),
+    });
+    harness.attach("w1:p1", None);
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "hidden".into(),
+    });
+    assert_eq!(
+        harness
+            .outputs
+            .refused
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, senders)| *senders)
+            .collect::<Vec<_>>(),
+        [KeySenders::CORE, KeySenders::CORE | KeySenders::HOST]
+    );
 }

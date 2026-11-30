@@ -58,10 +58,7 @@ fn reports_go_up_first_and_panes_take_turns() {
 #[test]
 fn a_device_past_its_unsent_reports_keeps_each_panes_last_state() {
     let uplink = Arc::new(Uplink::default());
-    let reports = UplinkReports {
-        uplink: Arc::clone(&uplink),
-        screen: None,
-    };
+    let reports = UplinkReports(Arc::clone(&uplink));
     for at in 0..2 * MAX_UNSENT_REPORT_LINES as u64 {
         reports.report(TerminalReport::Input {
             pane: "w1:p1".into(),
@@ -222,6 +219,15 @@ fn attach(node: &NodeTerminals, opened: &Receiver<Opened>, pane: &str) -> Opened
 struct TapSeen(Mutex<Vec<(String, Vec<u8>)>>);
 
 impl OutputSink for TapSeen {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: crate::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], _full: bool) {
         lock(&self.0).push((pane.to_owned(), bytes.to_vec()));
     }
@@ -336,7 +342,12 @@ impl OutputSink for RefusalsSeen {
     fn output(&self, _pane: &str, _bytes: &[u8], _full: bool) {}
     fn forget(&self, _pane: &str) {}
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
-    fn key_refused(&self, pane: &str, kind: &'static str) -> bool {
+    fn key_refused(
+        &self,
+        pane: &str,
+        kind: &'static str,
+        _senders: crate::terminal::KeySenders,
+    ) -> bool {
         lock(&self.0).push((pane.to_owned(), kind));
         false
     }
@@ -626,7 +637,7 @@ impl DeviceSink for Heard {
         self.reports
             .lock()
             .unwrap()
-            .push((device.into(), refusal.report(pane)));
+            .extend(refusal.reports(pane).map(|report| (device.into(), report)));
     }
 }
 
@@ -1176,16 +1187,27 @@ fn a_line_heard_while_a_key_is_on_its_way_leaves_that_key_unheard() {
 /// clears what it saw; and two keys written at once are two numbers.
 #[test]
 fn a_key_written_after_a_line_was_read_stays_unheard() {
-    let mut unheard = Unheard::default();
-    unheard.wrote("w1:p1", 1);
-    let seen = 1;
-    unheard.wrote("w1:p2", 2);
-    unheard.heard(seen);
-    assert_eq!(unheard.take(), HashSet::from(["w1:p2".to_owned()]));
-    unheard.wrote("w1:p1", 3);
-    unheard.wrote("w1:p2", 4);
-    unheard.heard(3);
-    assert_eq!(unheard.take(), HashSet::from(["w1:p2".to_owned()]));
+    let flight = crate::terminal::flight::Flight::default();
+    let mut unheard = HashMap::new();
+    unheard.insert("w1:p1", flight.wrote());
+    let seen = flight.read().unwrap();
+    unheard.insert("w1:p2", flight.wrote());
+    flight.heard(seen);
+    unheard.retain(|_, last| flight.unheard(*last));
+    assert_eq!(
+        unheard.keys().copied().collect::<HashSet<_>>(),
+        HashSet::from(["w1:p2"])
+    );
+    unheard.clear();
+    unheard.insert("w1:p1", flight.wrote());
+    let seen = flight.read().unwrap();
+    unheard.insert("w1:p2", flight.wrote());
+    flight.heard(seen);
+    unheard.retain(|_, last| flight.unheard(*last));
+    assert_eq!(
+        unheard.keys().copied().collect::<HashSet<_>>(),
+        HashSet::from(["w1:p2"])
+    );
 }
 
 /// A link the writer ends because it fell behind tells the panes whose keys
@@ -1359,8 +1381,7 @@ fn held_proxy() -> (ProxyShared, Arc<Heard>) {
         device: "mini".into(),
         link: 7,
         permits: Arc::default(),
-        keys_written: Default::default(),
-        keys_heard: Default::default(),
+        flight: Default::default(),
         state: Mutex::default(),
         ready: Condvar::new(),
         sink: Arc::clone(&heard) as Arc<dyn DeviceSink>,

@@ -24,6 +24,15 @@ pub(super) struct OwnPanes {
 }
 
 impl OutputSink for OwnPanes {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], full: bool) {
         self.hub
             .output(&scoped_pane_id(&self.node, pane), bytes, full);
@@ -49,12 +58,7 @@ pub struct ScreenTerminals {
     ready: Notify,
     /// Keys each screen typed for the core's panes that were not sent.
     pub(super) unsent: Arc<UnsentNotices>,
-    /// Key lines that went up the relay, each one number
-    /// ([`HeldLines::unheard`]).
-    keys_written: std::sync::atomic::AtomicU64,
-    /// The most of `keys_written` a heard line has cleared: a line heard
-    /// takes the held lines' lock only when keys went up past it.
-    keys_heard: std::sync::atomic::AtomicU64,
+    flight: hide_node::terminal::flight::Flight,
 }
 
 /// Why a key a screen typed for one of the core's panes was not sent.
@@ -101,6 +105,8 @@ struct Pending {
     /// Key lines written up a relay that ended before the core sent
     /// anything after them: they may not have arrived.
     unconfirmed: usize,
+    /// The last completed write for this live screen, until heard.
+    written: u64,
     wake: Arc<Notify>,
 }
 
@@ -128,14 +134,6 @@ impl UnsentNotices {
         if let Some(pending) = screens.get_mut(&connection) {
             pending.keys += 1;
             pending.causes |= cause.bit();
-            pending.wake.notify_one();
-        }
-    }
-
-    fn report_unconfirmed(&self, connection: u64) {
-        let mut screens = lock(&self.screens);
-        if let Some(pending) = screens.get_mut(&connection) {
-            pending.unconfirmed += 1;
             pending.wake.notify_one();
         }
     }
@@ -198,7 +196,15 @@ impl UnsentScreen {
 
 impl Drop for UnsentScreen {
     fn drop(&mut self) {
-        lock(&self.notices.screens).remove(&self.connection);
+        if let Some(pending) = lock(&self.notices.screens).remove(&self.connection)
+            && pending.written != 0
+        {
+            hide_core::diagnostic!(json!({
+                "component": "node_daemon",
+                "kind": "terminals.screen_left_unconfirmed",
+                "connection": self.connection,
+            }));
+        }
     }
 }
 
@@ -208,13 +214,6 @@ impl Drop for UnsentScreen {
 struct HeldLines {
     lines: VecDeque<HeldLine>,
     bytes: usize,
-    /// The screens whose key lines went up the relay after the last line
-    /// the core sent down it, with the number of the last one: if the relay
-    /// ends, those keys may not have arrived, however long ago they went (a
-    /// relay that stalls before it ends is the case this is for). Bounded by
-    /// the screen connections; a line heard clears the keys numbered up to
-    /// what had gone up when it was read.
-    unheard: HashMap<u64, u64>,
 }
 
 struct HeldLine {
@@ -323,34 +322,55 @@ impl ScreenTerminals {
             held: Mutex::new(HeldLines::default()),
             ready: Notify::new(),
             unsent: Arc::default(),
-            keys_written: Default::default(),
-            keys_heard: Default::default(),
+            flight: Default::default(),
         }
     }
 
     /// A line came down the relay from the core: the key lines written
     /// before it are no longer in doubt.
     fn heard(&self) {
-        let seen = self.keys_written.load(std::sync::atomic::Ordering::Acquire);
-        if seen > self.keys_heard.load(std::sync::atomic::Ordering::Acquire) {
-            let mut held = lock(&self.held);
-            held.unheard.retain(|_, last| *last > seen);
-            self.keys_heard
-                .fetch_max(seen, std::sync::atomic::Ordering::AcqRel);
+        if let Some(seen) = self.flight.read() {
+            let mut screens = lock(&self.unsent.screens);
+            self.flight.heard(seen);
+            for pending in screens.values_mut() {
+                if !self.flight.unheard(pending.written) {
+                    pending.written = 0;
+                }
+            }
         }
     }
 
-    /// The relay ended: each screen whose keys went up after the last line
-    /// heard is told they may not have arrived (D-19 sends nothing again).
+    /// A completed write belongs only to a screen still here. A late writer
+    /// never recreates the screen's record after its owner dropped it.
+    fn wrote(&self, connection: u64) {
+        let mut screens = lock(&self.unsent.screens);
+        let number = self.flight.wrote();
+        if let Some(pending) = screens.get_mut(&connection) {
+            pending.written = number;
+        } else {
+            hide_core::diagnostic!(json!({
+                "component": "node_daemon",
+                "kind": "terminals.write_after_screen_left",
+                "connection": connection,
+            }));
+        }
+    }
+
+    /// The relay ended: each live screen whose keys remain in doubt hears
+    /// that they may not have arrived. D-19 sends nothing again.
     fn relay_left(&self) {
-        let unheard = std::mem::take(&mut lock(&self.held).unheard);
-        for connection in unheard.into_keys() {
+        let mut screens = lock(&self.unsent.screens);
+        for (connection, pending) in screens.iter_mut() {
+            if std::mem::take(&mut pending.written) == 0 {
+                continue;
+            }
             hide_core::diagnostic!(json!({
                 "component": "node_daemon",
                 "kind": "terminals.keys_unconfirmed",
                 "connection": connection,
             }));
-            self.unsent.report_unconfirmed(connection);
+            pending.unconfirmed += 1;
+            pending.wake.notify_one();
         }
     }
 
@@ -609,12 +629,7 @@ where
             return;
         }
         if let Some(connection) = in_flight.connection.take() {
-            let mut held = lock(&terminals.held);
-            let number = terminals
-                .keys_written
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
-                + 1;
-            held.unheard.insert(connection, number);
+            terminals.wrote(connection);
         }
     }
 }
@@ -814,7 +829,10 @@ mod tests {
             let terminals = Arc::clone(&terminals);
             async move {
                 tokio::time::timeout(Duration::from_secs(5), async {
-                    while !lock(&terminals.held).unheard.contains_key(&connection) {
+                    while lock(&terminals.unsent.screens)
+                        .get(&connection)
+                        .is_none_or(|pending| pending.written == 0)
+                    {
                         tokio::task::yield_now().await;
                     }
                 })
@@ -836,6 +854,67 @@ mod tests {
         let told = unheard.take();
         assert_eq!(told.len(), 1, "{told:?}");
         assert_eq!(told[0].0, "terminal.input_unconfirmed");
+    }
+
+    /// An unanswered relay outlives many screens. Their completed writes
+    /// and writes finishing after they leave retain no screen records.
+    #[tokio::test]
+    async fn screens_that_leave_an_unanswered_relay_leave_no_records() {
+        let terminals = Arc::new(ScreenTerminals::new(
+            "screen".to_owned(),
+            watch::channel(None).1,
+        ));
+        let (sent, mut taken) = tokio::sync::mpsc::unbounded_channel();
+        let sink = Box::pin(futures_util::sink::unfold(
+            sent,
+            |sent, _: tungstenite::Message| async move {
+                let (release, wait) = tokio::sync::oneshot::channel::<()>();
+                sent.send(release).map_err(|_| ())?;
+                wait.await.map_err(|_| ())?;
+                Ok::<_, ()>(sent)
+            },
+        ));
+        let writer = tokio::spawn(write_held(Arc::clone(&terminals), sink));
+        for connection in 1..=300 {
+            let screen = terminals.unsent.watch(connection);
+            terminals
+                .key(
+                    connection,
+                    KeyTarget::Pane("core-pane".into()),
+                    ScreenInput::Keys(b"x".to_vec()),
+                    connection,
+                )
+                .unwrap();
+            let release = taken.recv().await.expect("the relay took the key");
+            // Alternate a write finishing before and after its screen left.
+            let screen = if connection % 2 == 0 {
+                drop(screen);
+                None
+            } else {
+                Some(screen)
+            };
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while terminals
+                    .flight
+                    .read()
+                    .is_none_or(|written| written < connection)
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the write finished");
+            drop(screen);
+            assert!(
+                lock(&terminals.unsent.screens).is_empty(),
+                "screen {connection} left records behind"
+            );
+        }
+        writer.abort();
+        let _ = writer.await;
+        terminals.relay_left();
+        assert!(lock(&terminals.unsent.screens).is_empty());
     }
 
     /// A redraw held beside keys is no key: when it expires, is cleared

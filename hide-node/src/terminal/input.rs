@@ -89,6 +89,45 @@ fn valid_request_id(request_id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+/// The screen sides whose keys an existing chunk, request, pane or
+/// connection owns. A notice never clears them; their owner ends them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct KeySenders(u8);
+
+impl KeySenders {
+    pub const HOST: Self = Self(1);
+    pub const CORE: Self = Self(2);
+
+    pub fn host(self) -> bool {
+        self.0 & Self::HOST.0 != 0
+    }
+    pub fn core(self) -> bool {
+        self.0 & Self::CORE.0 != 0
+    }
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub(super) fn bits(self) -> u8 {
+        self.0
+    }
+    pub(super) fn from_bits(bits: u8) -> Self {
+        Self(bits)
+    }
+}
+
+impl std::ops::BitOr for KeySenders {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for KeySenders {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
 /// One key as it was typed, held until its pane can take it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HeldChunk {
@@ -96,6 +135,7 @@ pub(super) struct HeldChunk {
     pub(super) typed_at_unix_ms: u64,
     pub(super) input: Typed,
     pub(super) by: Typist,
+    pub(super) senders: KeySenders,
     pub(super) permit: Option<super::permit::Permit>,
     pub(super) command: Option<super::command::Command>,
 }
@@ -182,7 +222,7 @@ pub(super) struct Discarded {
     pub(super) bytes: usize,
     /// Some of them were typed on a screen, with no command or permit of
     /// their own to answer for them.
-    pub(super) typed: bool,
+    pub(super) senders: KeySenders,
 }
 
 impl Discarded {
@@ -191,9 +231,16 @@ impl Discarded {
         (!chunks.is_empty()).then(|| Self {
             reason,
             bytes,
-            typed: chunks.iter().any(|chunk| {
-                chunk.by == Typist::Operator && chunk.command.is_none() && chunk.permit.is_none()
-            }),
+            senders: chunks
+                .iter()
+                .filter(|chunk| {
+                    chunk.by == Typist::Operator
+                        && chunk.command.is_none()
+                        && chunk.permit.is_none()
+                })
+                .fold(KeySenders::default(), |senders, chunk| {
+                    senders | chunk.senders
+                }),
         })
     }
 
@@ -204,7 +251,7 @@ impl Discarded {
             Some(later) => Self {
                 reason: later.reason,
                 bytes: self.bytes + later.bytes,
-                typed: self.typed || later.typed,
+                senders: self.senders | later.senders,
             },
         }
     }
@@ -231,6 +278,7 @@ enum RequestState {
 
 #[derive(Debug)]
 struct Request {
+    senders: KeySenders,
     id: String,
     /// The core named it; an unnamed one is a request whose keys arrived
     /// first.
@@ -248,6 +296,7 @@ struct Request {
 impl Request {
     fn new(id: &str, known: bool, now: Instant) -> Self {
         Self {
+            senders: KeySenders::default(),
             id: id.to_owned(),
             known,
             opened: now,
@@ -322,6 +371,29 @@ impl Requests {
         if let Some(request) = self.find(request_id) {
             request.fork = fork;
         }
+    }
+
+    pub(super) fn record_senders(
+        &mut self,
+        request_id: &str,
+        senders: KeySenders,
+    ) -> (Option<String>, KeySenders) {
+        let Some(request) = self.find(request_id) else {
+            return (None, senders);
+        };
+        request.senders |= senders;
+        let pane = match &request.state {
+            RequestState::Ready(pane) => Some(pane.clone()),
+            _ => request.pane.clone(),
+        };
+        (pane, request.senders)
+    }
+
+    pub(super) fn senders(&self, request_id: &str) -> KeySenders {
+        self.requests
+            .iter()
+            .find(|request| request.id == request_id)
+            .map_or(KeySenders::default(), |request| request.senders)
     }
 
     pub(super) fn hold_for(&mut self, request_id: &str, pane: &str) {
@@ -454,6 +526,7 @@ impl Requests {
                 .push_back(Request::new(request_id, false, chunk.typed_at));
         }
         let request = self.find(request_id).expect("just made");
+        request.senders |= chunk.senders;
         match &request.state {
             RequestState::Ready(pane_id) => (KeyRoute::Pane(pane_id.clone()), Some(chunk)),
             RequestState::Discarded => {
@@ -679,17 +752,22 @@ impl PaneHold {
                         (
                             Some(HeldChunk {
                                 input: Typed::Bytes(last),
+                                senders: last_senders,
                                 permit: None,
                                 command: None,
                                 ..
                             }),
                             HeldChunk {
                                 input: Typed::Bytes(bytes),
+                                senders,
                                 permit: None,
                                 command: None,
                                 ..
                             },
-                        ) => last.extend(bytes),
+                        ) => {
+                            last.extend(bytes);
+                            *last_senders |= senders;
+                        }
                         (_, chunk) => writes.push(chunk),
                     }
                 }
@@ -792,6 +870,9 @@ pub(super) fn submissions(chunks: Vec<HeldChunk>) -> Vec<HeldChunk> {
     let mut text: Vec<HeldChunk> = Vec::new();
     for chunk in chunks {
         if paces(&chunk) && !text.is_empty() {
+            let senders = text
+                .iter()
+                .fold(chunk.senders, |senders, held| senders | held.senders);
             let typed = std::mem::take(&mut text)
                 .into_iter()
                 .flat_map(|held| match held.input {
@@ -803,6 +884,7 @@ pub(super) fn submissions(chunks: Vec<HeldChunk>) -> Vec<HeldChunk> {
                 unreachable!("a submit is the operator's bytes");
             };
             out.push(HeldChunk {
+                senders,
                 input: Typed::Submit(Box::new(Submit {
                     text: vec![SubmitPart::Input(typed)],
                     gap: REPLAYED_SUBMIT_GAP,
@@ -1280,6 +1362,7 @@ mod tests {
             typed_at_unix_ms: 0,
             input: Typed::Bytes(bytes.to_vec()),
             by: Typist::Operator,
+            senders: KeySenders::CORE,
         }
     }
 
@@ -1388,7 +1471,7 @@ mod tests {
             Some(Discarded {
                 reason: "limit",
                 bytes: INPUT_HOLD_LIMIT_BYTES + 1,
-                typed: true,
+                senders: KeySenders::CORE,
             }),
             "what it held goes with the key past the cap"
         );
@@ -1397,7 +1480,7 @@ mod tests {
             Some(Discarded {
                 reason: "limit",
                 bytes: 1,
-                typed: true,
+                senders: KeySenders::CORE,
             }),
             "the tail of a lost paste is dropped too"
         );
@@ -1423,7 +1506,7 @@ mod tests {
             Some(Discarded {
                 reason: "stale",
                 bytes: 3,
-                typed: true,
+                senders: KeySenders::CORE,
             })
         );
     }

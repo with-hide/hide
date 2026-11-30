@@ -544,6 +544,32 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
     // B9: the guest's operator types into it through the guest's own core.
     types(&guest, &on_guest, &itself("f2")).await;
     assert_eq!(left(&at("f2")), shell);
+    // Both operators typed into this pane. A refusal at its node must
+    // reach each real core, through the host tap and the guest core link.
+    let host_screen = host.screen();
+    let guest_screen = guest.screen();
+    let mut host_notices = Window::open_at(host_screen.port, &host_screen.token, "web").await;
+    let mut guest_notices = Window::open_at(guest_screen.port, &guest_screen.token, "web").await;
+    let too_much = base64::engine::general_purpose::STANDARD.encode(vec![
+        b'x';
+        hide_holder_protocol::MAX_WHOLE_PASTE
+            + 1
+    ]);
+    host_notices
+        .send(
+            "key",
+            json!({"pane_id": pane, "bytes_base64": too_much, "paste": true}),
+        )
+        .await;
+    for (side, window) in [("host", &mut host_notices), ("guest", &mut guest_notices)] {
+        window
+            .frame(&format!("the refusal on the {side}'s core"), |frame| {
+                frame["payload"]["rest"]["status"]["last_error"]["kind"]
+                    == "terminal.input_overflow"
+            })
+            .await;
+    }
+    drop((host_notices, guest_notices));
     // B11: a `hide` in the pane is the guest's own, and its core answers.
     types(&guest, &on_guest, &asks_its_core("f3")).await;
     let answered = left(&at("f3"));

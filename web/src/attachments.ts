@@ -4,6 +4,7 @@
 // `terminal_attachment` flow. The caps are hided's and the core's; a refusal
 // is one line over the pane, and hided's reason codes become that line here.
 
+import { paneAcceptsInput } from "./deviceReach";
 import type { TFunction } from "i18next";
 import { dropRefusalText } from "./explorerDropText";
 import type { ExplorerDrag } from "./explorerDrag";
@@ -220,6 +221,11 @@ function sendChunks(requestId: string, bytes: Uint8Array): void {
  * reads the staged image from its own path).
  */
 export function submitAttachments(paneId: string, files: AttachmentInput[], clipboard: boolean): void {
+  if (!paneAcceptsInput(paneId)) return;
+  stageAttachments(paneId, files, clipboard);
+}
+
+function stageAttachments(paneId: string, files: AttachmentInput[], clipboard: boolean): void {
   if (!sender || files.length === 0) return;
   // The caps the daemon enforces, checked before a byte leaves the page: a
   // 2 GiB drop must not be read into memory to be refused.
@@ -262,6 +268,7 @@ export function submitAttachments(paneId: string, files: AttachmentInput[], clip
  * allocation to learn it is over the cap.
  */
 export async function submitFiles(paneId: string, files: File[], clipboard: boolean): Promise<void> {
+  if (!paneAcceptsInput(paneId)) return;
   // A clipboard paste carries many representations of one image; the first
   // file is the image itself, and the batch cap allows exactly one.
   const list = Array.from(files);
@@ -271,13 +278,14 @@ export async function submitFiles(paneId: string, files: File[], clipboard: bool
     useShellStore.getState().setAttachmentRefusal({ pane_id: paneId, reason });
     return;
   }
-  submitAttachments(paneId, await readInputs(selected), clipboard);
+  stageAttachments(paneId, await readInputs(selected), clipboard);
 }
 
 /** One bounded Explorer image read at a time, before the existing staging cap. */
 let readingExplorerImage = false;
 
 export async function submitExplorerImage(paneId: string, item: ExplorerDrag): Promise<void> {
+  if (!paneAcceptsInput(paneId)) return;
   const state = useShellStore.getState();
   const target = state.rest?.terminal?.panes?.find((pane) => pane.pane_id === paneId);
   if (!target || target.closed || typeof target.transport_generation !== "number" || !Number.isSafeInteger(target.transport_generation) || target.transport_generation < 0) {
@@ -304,7 +312,7 @@ export async function submitExplorerImage(paneId: string, item: ExplorerDrag): P
       return;
     }
     if (file.bytes.byteLength !== file.total) throw new Error("incomplete_read");
-    submitAttachments(paneId, [{ name: safeName(item.path.slice(item.path.lastIndexOf("/") + 1)), bytes: file.bytes }], false);
+    stageAttachments(paneId, [{ name: safeName(item.path.slice(item.path.lastIndexOf("/") + 1)), bytes: file.bytes }], false);
   } catch {
     state.setAttachmentRefusal({ pane_id: paneId, reason: "stage_failed" });
   } finally {

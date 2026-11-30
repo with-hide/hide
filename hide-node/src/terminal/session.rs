@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{SendError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -389,18 +389,8 @@ pub(super) const RELEASE_BOUND: Duration = Duration::from_secs(1);
 struct WriterState {
     end: Mutex<LifeState>,
     moved: Condvar,
-    /// Typed commands (keys, a paste, a submission, an engine's input) the
-    /// session handed its writer whose write has not returned yet: in
-    /// doubt whatever the reader hears, since nothing heard can follow a
-    /// write that has not happened.
-    in_flight: AtomicU64,
-    /// How many typed writes returned, a number each, so two writes in one
-    /// instant are told apart.
-    written: AtomicU64,
-    /// The highest of `written` the reader had seen when it read a frame or
-    /// a copy: every typed write up to it was followed by something the
-    /// holder sent.
-    heard: AtomicU64,
+    flight: super::flight::Flight,
+    senders: AtomicU8,
 }
 
 #[derive(Debug)]
@@ -433,9 +423,8 @@ impl WriterLife {
                 doubt: false,
             }),
             moved: Condvar::new(),
-            in_flight: AtomicU64::new(0),
-            written: AtomicU64::new(0),
-            heard: AtomicU64::new(0),
+            flight: Default::default(),
+            senders: AtomicU8::new(0),
         }))
     }
 
@@ -454,29 +443,33 @@ impl WriterLife {
     }
 
     /// The session handed its writer a typed command.
-    fn accepted_typed(&self) {
-        self.0.in_flight.fetch_add(1, Ordering::AcqRel);
+    fn accepted_typed(&self, senders: super::KeySenders) {
+        self.0.senders.fetch_or(senders.bits(), Ordering::AcqRel);
+        self.0.flight.accepted();
+    }
+
+    pub(super) fn senders(&self) -> super::KeySenders {
+        super::KeySenders::from_bits(self.0.senders.load(Ordering::Acquire))
     }
 
     /// A typed command the writer was handed and will not write (the send
     /// failed, or the engine's command ended before its turn).
     fn dropped_typed(&self) {
-        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+        self.0.flight.dropped();
     }
 
     /// Its writer's write of a typed command returned.
     fn wrote_typed(&self) {
-        self.0.written.fetch_add(1, Ordering::AcqRel);
-        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+        self.0.flight.wrote();
+        self.0.flight.dropped();
     }
 
     /// Its reader read something the holder sent: every typed write that
     /// had returned when it looked was followed. One load when nothing was
     /// written since.
     fn heard(&self) {
-        let written = self.0.written.load(Ordering::Acquire);
-        if written > self.0.heard.load(Ordering::Relaxed) {
-            self.0.heard.fetch_max(written, Ordering::AcqRel);
+        if let Some(seen) = self.0.flight.read() {
+            self.0.flight.heard(seen);
         }
     }
 
@@ -485,8 +478,7 @@ impl WriterLife {
     /// it. No time ends a doubt: a holder or link that stalls for long
     /// before it ends is the case the doubt is for.
     fn in_doubt(&self) -> bool {
-        self.0.in_flight.load(Ordering::Acquire) > 0
-            || self.0.written.load(Ordering::Acquire) > self.0.heard.load(Ordering::Acquire)
+        self.0.flight.in_doubt()
     }
 
     /// Decides its connection unless its reader already did: `answered`
@@ -709,6 +701,14 @@ impl Session {
     /// Hands `command` to the writer within its cap. Only the service, under
     /// its lock, sends, so the check and the count cannot interleave.
     fn send(&self, command: WriterCommand) -> Result<(), WriteRefused> {
+        self.send_from(command, super::KeySenders::default())
+    }
+
+    fn send_from(
+        &self,
+        command: WriterCommand,
+        senders: super::KeySenders,
+    ) -> Result<(), WriteRefused> {
         let Some(writer) = self.writer.as_ref() else {
             return command.refused(WriteRefused::Failed(format!(
                 "Pane {} is read-only because another client owns terminal control",
@@ -729,7 +729,7 @@ impl Session {
         self.unwritten.bytes.fetch_add(cost, Ordering::AcqRel);
         let typed = command.typed();
         if typed {
-            self.life.accepted_typed();
+            self.life.accepted_typed(senders);
         }
         writer.send(command).or_else(|SendError(command)| {
             self.unwritten.bytes.fetch_sub(cost, Ordering::AcqRel);
@@ -754,41 +754,27 @@ impl Session {
         self.send(WriterCommand::Engine { input, command })
     }
 
-    pub(super) fn write(&self, bytes: &[u8]) -> Result<(), WriteRefused> {
-        self.send(WriterCommand::input(bytes))
-    }
-
-    /// Pasted text, which the transport wraps for the pane's paste mode.
-    pub(super) fn paste(&self, text: Vec<u8>) -> Result<(), WriteRefused> {
-        self.send(WriterCommand::Paste(text))
-    }
-
-    /// Named keys, which the transport encodes for the pane's keyboard
-    /// modes; refused, with nothing sent, by a transport that does not read
-    /// them (a holder built before named keys, PRD engine-bundle-3-core-owns
-    /// D-21).
-    pub(super) fn keys(&self, keys: Vec<Key>) -> Result<(), WriteRefused> {
-        if !self.reads_keys {
-            return Err(WriteRefused::Unsupported(format!(
-                "Pane {}'s holder was built before named keys; they were not sent",
-                self.pane_id
-            )));
-        }
-        self.send(WriterCommand::Keys(keys))
-    }
-
-    /// One submission ([`SessionWriter::submit`]); refused, with nothing
-    /// sent, by a transport that does not take it whole.
-    pub(super) fn submit(
+    pub(super) fn input(
         &self,
-        submit: Box<hide_holder_protocol::Submit>,
+        input: super::input::Typed,
+        senders: super::KeySenders,
     ) -> Result<(), WriteRefused> {
-        let submit = super::input::Typed::Submit(submit);
-        self.takes(&submit)?;
-        let super::input::Typed::Submit(submit) = submit else {
-            unreachable!("built above");
+        self.takes(&input)?;
+        let command = match input {
+            super::input::Typed::Bytes(bytes) => WriterCommand::input(&bytes),
+            super::input::Typed::Paste(text) => WriterCommand::Paste(text),
+            super::input::Typed::Keys(keys) => WriterCommand::Keys(keys),
+            super::input::Typed::Submit(submit) => WriterCommand::Submit(submit),
         };
-        self.send(WriterCommand::Submit(submit))
+        self.send_from(command, senders)
+    }
+
+    #[cfg(test)]
+    fn write(&self, bytes: &[u8]) -> Result<(), WriteRefused> {
+        self.input(
+            super::input::Typed::Bytes(bytes.to_vec()),
+            super::KeySenders::CORE,
+        )
     }
 
     /// How the transport takes a submission.
@@ -1159,7 +1145,7 @@ mod tests {
     #[test]
     fn a_typed_write_still_in_flight_is_in_doubt_when_the_reaper_decides() {
         let life = WriterLife::new();
-        life.accepted_typed();
+        life.accepted_typed(super::super::KeySenders::CORE);
         life.heard();
         life.decide(false);
         life.wrote_typed();
@@ -1172,18 +1158,18 @@ mod tests {
     #[test]
     fn a_frame_clears_only_the_writes_returned_before_it_was_read() {
         let life = WriterLife::new();
-        life.accepted_typed();
+        life.accepted_typed(super::super::KeySenders::CORE);
         life.wrote_typed();
-        life.accepted_typed();
+        life.accepted_typed(super::super::KeySenders::CORE);
         life.wrote_typed();
+        let seen = life.0.flight.read().expect("two completed writes");
         life.heard();
         assert!(!life.in_doubt());
         // The reader looks, then a write returns, then the reader clears what
         // it saw.
-        let seen = life.0.written.load(Ordering::Acquire);
-        life.accepted_typed();
+        life.accepted_typed(super::super::KeySenders::CORE);
         life.wrote_typed();
-        life.0.heard.fetch_max(seen, Ordering::AcqRel);
+        life.0.flight.heard(seen);
         assert!(life.in_doubt());
         life.heard();
         assert!(!life.in_doubt());
@@ -1194,7 +1180,7 @@ mod tests {
     #[test]
     fn a_typed_write_never_followed_stays_in_doubt() {
         let life = WriterLife::new();
-        life.accepted_typed();
+        life.accepted_typed(super::super::KeySenders::CORE);
         life.wrote_typed();
         life.decide(false);
         assert!(life.take_doubt_once_decided());

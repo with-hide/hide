@@ -740,6 +740,15 @@ pub(crate) mod tests {
     struct Hub(Mutex<Sender<Drawn>>);
 
     impl OutputSink for Hub {
+        fn key_refused(
+            &self,
+            _pane: &str,
+            _kind: &'static str,
+            _senders: hide_node::terminal::KeySenders,
+        ) -> bool {
+            true
+        }
+
         fn output(&self, pane: &str, bytes: &[u8], full: bool) {
             let _ = lock(&self.0).send(Drawn::Output(pane.to_owned(), bytes.to_vec(), full));
         }

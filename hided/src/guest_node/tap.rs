@@ -105,8 +105,6 @@ pub(super) struct TapHub {
     terminate: OnceLock<Terminate>,
     /// The node's holders' records, read for a pane's folder (D-55).
     folder_of: OnceLock<FolderOf>,
-    /// Which side typed into each pane, for who a refusal is told to.
-    pub(super) typists: super::typists::Typists,
 }
 
 impl TapHub {
@@ -154,7 +152,7 @@ impl TapHub {
     /// session of its own on each so the host draws it whether or not the
     /// guest's core looks at it (D-77 (5)).
     pub(super) fn live(&self, live: &[String]) {
-        let (started, ended): (Vec<String>, Vec<String>) = {
+        let started: Vec<String> = {
             let mut state = lock(&self.state);
             let ended: Vec<String> = state
                 .panes
@@ -181,13 +179,8 @@ impl TapHub {
                     cols: 0,
                 }));
             }
-            (started, ended)
+            started
         };
-        // A pane that ended takes its typists' marks with it; after the tap's
-        // lock, since a key refusal takes the typists' lock first.
-        for pane in &ended {
-            self.typists.forget(pane);
-        }
         self.tell_folders(live);
         self.ready.notify_all();
         if let Some(node) = self.node() {
@@ -379,7 +372,6 @@ impl TapHub {
             match frame {
                 ToNode::Hello { .. } => {}
                 ToNode::Input { pane, bytes } => {
-                    self.typists.typed(&pane, super::typists::Side::Host);
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Keys(bytes),
@@ -387,7 +379,6 @@ impl TapHub {
                     );
                 }
                 ToNode::Paste { pane, text } => {
-                    self.typists.typed(&pane, super::typists::Side::Host);
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Paste(text),
@@ -548,17 +539,18 @@ impl OutputSink for TapHub {
     /// from the guest's own machine; the tap carries none.
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
 
-    /// A key refusal goes to each side that has typed into the pane while it
-    /// lives: the host's window through the tap's `refused` frame, and the
-    /// guest's core when it typed or the host did not (the answer).
-    /// Under the service's lock: it takes the typists' lock and the tap
-    /// state's, and calls nothing of the node.
-    fn key_refused(&self, pane: &str, kind: &'static str) -> bool {
-        let told = self.typists.refused(pane);
-        if told.host {
+    /// The service supplies the sides whose keys this refusal is about.
+    /// With none known, the guest's core owns the answer.
+    fn key_refused(
+        &self,
+        pane: &str,
+        kind: &'static str,
+        senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        if senders.host() {
             self.refused_to_host(pane, kind);
         }
-        told.guest
+        senders.core() || !senders.host()
     }
 
     fn grid(&self, pane: &str, rows: u16, cols: u16) {
@@ -631,19 +623,17 @@ mod tests {
         }
         let mut host = host(&endpoint);
         assert!(matches!(told(&mut host), ToHost::Welcome { .. }));
-        hub.typists
-            .typed("w1:p1", super::super::typists::Side::Host);
-        hub.typists
-            .typed("w1:p2", super::super::typists::Side::Guest);
         assert!(!OutputSink::key_refused(
             hub.as_ref(),
             "w1:p1",
-            "terminal.input_discarded"
+            "terminal.input_discarded",
+            hide_node::terminal::KeySenders::HOST,
         ));
         assert!(OutputSink::key_refused(
             hub.as_ref(),
             "w1:p2",
-            "terminal.input_discarded"
+            "terminal.input_discarded",
+            hide_node::terminal::KeySenders::CORE,
         ));
         assert_eq!(
             told(&mut host),

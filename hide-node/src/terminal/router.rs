@@ -256,6 +256,59 @@ impl Router {
         }
     }
 
+    fn report_at(&self, device: &str, mut report: TerminalReport, now: Instant) {
+        if let Some(pane) = report.pane_mut() {
+            *pane = scoped_pane_id(device, pane);
+        }
+        let mut routes = lock(&self.routes);
+        let admitted = match &mut report {
+            // The core opens creation requests for this machine's panes only.
+            TerminalReport::RequestDiscarded { .. } => false,
+            TerminalReport::AttachmentInput { intent, .. }
+            | TerminalReport::AttachmentDelivered { intent, .. } => routes
+                .intents
+                .get(intent.as_str())
+                .is_some_and(|holder| holder.as_deref() == Some(device)),
+            TerminalReport::Input { pane, focus, .. } => {
+                *focus &= routes.keyed_recently(pane, now);
+                routes.speaks_for(device, pane)
+            }
+            other => other
+                .pane_mut()
+                .is_some_and(|pane| routes.speaks_for(device, pane)),
+        };
+        let refused = if !admitted {
+            Some(LINE_UNADMITTED)
+        } else if !bound_device_report(&mut report) {
+            Some(REPORT_MALFORMED)
+        } else if !routes.within_rate(device, now) {
+            Some(REPORTS_OVER_RATE)
+        } else {
+            None
+        };
+        self.deliver_device_report(device, report, refused, "report", routes);
+    }
+
+    fn deliver_device_report(
+        &self,
+        device: &str,
+        report: TerminalReport,
+        refused: Option<&'static str>,
+        source: &str,
+        mut routes: MutexGuard<'_, Routes>,
+    ) {
+        let due = routes.due();
+        let logged = refused.filter(|&kind| routes.refused_line(device, kind));
+        drop(routes);
+        log_due(due);
+        if let Some(kind) = logged {
+            log_refused_line(device, kind, source);
+        }
+        if refused.is_none() {
+            self.reports.report(report);
+        }
+    }
+
     /// Where the screens' refusals go: a guest's tap reports its own there.
     pub fn reports(&self) -> Arc<dyn ReportSink> {
         Arc::clone(&self.reports)
@@ -731,47 +784,8 @@ impl DeviceSink for Router {
         }
     }
 
-    fn report(&self, device: &str, mut report: TerminalReport) {
-        if let Some(pane) = report.pane_mut() {
-            *pane = scoped_pane_id(device, pane);
-        }
-        let mut routes = lock(&self.routes);
-        let now = Instant::now();
-        let due = routes.due();
-        let admitted = match &mut report {
-            // The core opens creation requests for this machine's panes only.
-            TerminalReport::RequestDiscarded { .. } => false,
-            TerminalReport::AttachmentInput { intent, .. }
-            | TerminalReport::AttachmentDelivered { intent, .. } => routes
-                .intents
-                .get(intent.as_str())
-                .is_some_and(|holder| holder.as_deref() == Some(device)),
-            TerminalReport::Input { pane, focus, .. } => {
-                *focus &= routes.keyed_recently(pane, now);
-                routes.speaks_for(device, pane)
-            }
-            other => other
-                .pane_mut()
-                .is_some_and(|pane| routes.speaks_for(device, pane)),
-        };
-        let refused = if !admitted {
-            Some(LINE_UNADMITTED)
-        } else if !bound_device_report(&mut report) {
-            Some(REPORT_MALFORMED)
-        } else if !routes.within_rate(device, now) {
-            Some(REPORTS_OVER_RATE)
-        } else {
-            None
-        };
-        let logged = refused.filter(|&kind| routes.refused_line(device, kind));
-        drop(routes);
-        log_due(due);
-        if let Some(kind) = logged {
-            log_refused_line(device, kind, "report");
-        }
-        if refused.is_none() {
-            self.reports.report(report);
-        }
+    fn report(&self, device: &str, report: TerminalReport) {
+        self.report_at(device, report, Instant::now());
     }
 
     /// Told for a pane whose id names `device`, attached or not: a link
@@ -785,24 +799,15 @@ impl DeviceSink for Router {
     fn keys_refused(&self, device: &str, refusal: KeyRefusal) {
         let pane = scoped_pane_id(device, refusal.pane());
         let owned = Router::device_of(&pane).is_some_and(|(owner, _)| owner == device);
-        let mut report = refusal.report(pane);
-        let refused = if !owned {
-            Some(LINE_UNADMITTED)
-        } else if !bound_device_report(&mut report) {
-            Some(REPORT_MALFORMED)
-        } else {
-            None
-        };
-        let mut routes = lock(&self.routes);
-        let due = routes.due();
-        let logged = refused.filter(|&kind| routes.refused_line(device, kind));
-        drop(routes);
-        log_due(due);
-        if let Some(kind) = logged {
-            log_refused_line(device, kind, "keys_refused");
-        }
-        if refused.is_none() {
-            self.reports.report(report);
+        for mut report in refusal.reports(pane) {
+            let refused = if !owned {
+                Some(LINE_UNADMITTED)
+            } else if !bound_device_report(&mut report) {
+                Some(REPORT_MALFORMED)
+            } else {
+                None
+            };
+            self.deliver_device_report(device, report, refused, "keys_refused", lock(&self.routes));
         }
     }
 }
@@ -850,6 +855,15 @@ mod tests {
     }
 
     impl OutputSink for Hub {
+        fn key_refused(
+            &self,
+            _pane: &str,
+            _kind: &'static str,
+            _senders: crate::terminal::KeySenders,
+        ) -> bool {
+            true
+        }
+
         fn output(&self, pane: &str, bytes: &[u8], _full: bool) {
             self.output
                 .lock()
@@ -1142,6 +1156,7 @@ mod tests {
             Arc::clone(&router) as Arc<dyn DeviceSink>,
         )
         .unwrap();
+        let inbound = proxy.inbound();
         router.install_device("mini", Arc::new(proxy) as Arc<dyn TerminalNode>);
         let pane = scoped_pane_id("mini", "w1:p1");
         // Attached, and its attach is held on the link, so its keys wait.
@@ -1151,17 +1166,39 @@ mod tests {
             kind: "terminal.device_word".into(),
             message: format!("report {n}"),
         };
-        let mut sent = 0;
-        while reports.0.lock().unwrap().len() == usize::try_from(sent).unwrap() {
-            DeviceSink::report(router.as_ref(), "mini", device_says(sent));
-            sent += 1;
-            assert!(
-                sent <= DEVICE_REPORTS_PER_WINDOW + 1,
-                "the budget never filled"
-            );
+        // Fix the window ahead of the wall clock: even a paused test cannot
+        // reopen the remote door before the locally made overflow arrives.
+        let now = Instant::now() + Duration::from_secs(3600);
+        for sent in 0..=DEVICE_REPORTS_PER_WINDOW {
+            router.report_at("mini", device_says(sent), now);
         }
         let heard = reports.0.lock().unwrap().len();
         assert_eq!(heard, usize::try_from(DEVICE_REPORTS_PER_WINDOW).unwrap());
+
+        inbound(
+            &serde_json::to_vec(&hide_node_link::terminal::TerminalLine {
+                terminal: hide_node_link::terminal::TerminalUp::Report {
+                    report: TerminalReport::State {
+                        pane: "w1:p1".into(),
+                        state: PaneTerminalState {
+                            state: "controlling".into(),
+                            generation: 1,
+                            attempt: 1,
+                            message: None,
+                            exit_category: None,
+                            retry_decision: "none".into(),
+                            last_attempt_at_unix_ms: None,
+                        },
+                    },
+                },
+            })
+            .unwrap(),
+        );
+        assert_eq!(
+            reports.0.lock().unwrap().len(),
+            heard,
+            "remote state is refused"
+        );
 
         let chunk = vec![b'k'; 16 * 1024];
         let overflow = |reports: &Reports| {
@@ -1180,6 +1217,17 @@ mod tests {
             typed += 1;
             assert!(typed < 64, "the pane's cap was never reached");
         }
+        let told = reports.0.lock().unwrap();
+        assert!(
+            matches!(&told[heard..], [
+            TerminalReport::State { pane: ended, state },
+            TerminalReport::Error { pane: refused, kind, .. },
+        ] if ended == &pane && refused == &pane && state.state == "ended"
+            && state.retry_decision == "manual" && kind == "terminal.device_input_overflow"),
+            "ended state and refusal survive together: {:?}",
+            &told[heard..]
+        );
+        drop(told);
         *link.open.lock().unwrap() = true;
         link.opened.notify_all();
     }
@@ -1704,6 +1752,15 @@ mod tests {
             events: Mutex<Vec<String>>,
         }
         impl OutputSink for RacingHub {
+            fn key_refused(
+                &self,
+                _pane: &str,
+                _kind: &'static str,
+                _senders: crate::terminal::KeySenders,
+            ) -> bool {
+                true
+            }
+
             fn output(&self, pane: &str, _bytes: &[u8], _full: bool) {
                 // The release lands between the router's check and here.
                 if let Some(router) = self.router.get().and_then(std::sync::Weak::upgrade) {

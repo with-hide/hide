@@ -3,6 +3,16 @@
 - Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
+### Input while a device is offline
+
+The existing device-canvas band (`panes.workspace.stale`) and offline pane mark explain the disconnected situation once.
+The band says “{{device}} is not connected. Showing the last state it reported; nothing is sent until it reconnects.” in English and “{{device}}에 연결되어 있지 않아요. 마지막으로 받은 상태를 보여 주고 있고, 다시 연결될 때까지 아무것도 보내지 않아요.” in Korean.
+A pane already shown as offline accepts no new key, text paste, clipboard or file drop at the page, before reading or staging files, so those actions create no downstream hold or second refusal notice.
+The three desktop key sources share one typed entrance; a creation request uses the local core's new pane rather than the old terminal that still holds focus.
+Input accepted before the page learned of the disconnect, including a key waiting behind an IME composition, keeps its order and receives the downstream outcome even if the terminal is disposed.
+The link-drop window and command input still require the node's existing holds and refusals.
+The phone retains its existing offline input error because it does not show this device-canvas band.
+
 ### The doorbell's lines in a terminal
 
 Hide types `🦉 <writer> <kind>: …` into a Claude Code, Codex or Grok pane to wake it for a letter, and the agent echoes it as a prompt row (`❯ 🦉 …`, `› 🦉 …`).
