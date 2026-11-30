@@ -7,10 +7,13 @@
 //! hold refuses is older than the hold age by definition, and a key told as
 //! unconfirmed is told at the pane's next connection, so no window measured
 //! from the refusal could find its typist. A refusal goes to every marked
-//! side and clears the pane's marks; with no mark the guest's core hears
-//! it, as before marks existed. A side that typed earlier into the same pane
-//! and whose keys arrived can get one notice for the other side's refused
-//! key, once, until it types again.
+//! side; with no mark the guest's core hears it, as before marks existed.
+//! A notice clears no mark, since the node never says a key arrived and a
+//! later refusal may be of a key typed before the first: the marks stay
+//! while the pane lives and leave with it (the tap's live list) or by the
+//! cap. A side that typed into the pane and whose keys all arrived hears
+//! the other side's refusals there too: the accepted cost of never leaving
+//! a typist untold.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -39,7 +42,7 @@ pub(super) enum Side {
     Guest,
 }
 
-/// Which sides typed into each pane since its last refusal.
+/// Which sides typed into each pane while it lives.
 #[derive(Default)]
 pub(super) struct Typists(Mutex<Marks>);
 
@@ -113,13 +116,17 @@ impl Typists {
         }
     }
 
-    /// The sides a refusal for `pane` goes to, the pane's marks cleared with
-    /// it: each marked side, and the guest's core when the host is not
-    /// marked.
+    /// The pane ended: its marks go.
+    pub(super) fn forget(&self, pane: &str) {
+        lock(&self.0).panes.remove(pane);
+    }
+
+    /// The sides a refusal for `pane` goes to: each marked side, and the
+    /// guest's core when the host is not marked. The marks stay.
     pub(super) fn refused(&self, pane: &str) -> Told {
         let sides = lock(&self.0)
             .panes
-            .remove(pane)
+            .get(pane)
             .map_or([false; 2], |marks| marks.sides);
         let host = sides[Side::Host as usize];
         Told {
@@ -221,14 +228,26 @@ mod tests {
 
     /// The order a review raised: the host's key held, then the guest's
     /// key, then the host's hold ends in a refusal: both are told, however
-    /// long the hold waited, and the marks go with it, so the next refusal
-    /// goes to the guest's core alone.
+    /// long the hold waited.
     #[test]
-    fn a_refusal_goes_to_every_side_that_typed_since_the_last_one() {
+    fn a_refusal_goes_to_every_side_that_has_typed_into_the_pane() {
         let typists = Typists::default();
         typists.typed("w1:p1", Side::Host);
         typists.typed("w1:p1", Side::Guest);
         assert_eq!(typists.refused("w1:p1"), told(true, true));
+    }
+
+    /// Two host keys held, the first refused and told, the second refused
+    /// later: the host is told again, since a notice clears no mark; the
+    /// marks leave with the pane.
+    #[test]
+    fn a_later_refusal_on_the_same_pane_is_told_again() {
+        let typists = Typists::default();
+        typists.typed("w1:p1", Side::Host);
+        typists.typed("w1:p1", Side::Host);
+        assert_eq!(typists.refused("w1:p1"), told(true, false));
+        assert_eq!(typists.refused("w1:p1"), told(true, false));
+        typists.forget("w1:p1");
         assert_eq!(typists.refused("w1:p1"), told(false, true));
     }
 
@@ -290,6 +309,7 @@ mod tests {
         assert_eq!(typists.refused("w1:p0"), told(false, true));
         assert_eq!(typists.refused("w2:p1"), told(true, false));
         assert_eq!(typists.refused("w1:p1"), told(true, false));
+        assert_eq!(lock(&typists.0).panes.len(), TYPIST_PANES);
     }
 
     /// Only key lines and a creation's naming are read; any other line

@@ -154,7 +154,7 @@ impl TapHub {
     /// session of its own on each so the host draws it whether or not the
     /// guest's core looks at it (D-77 (5)).
     pub(super) fn live(&self, live: &[String]) {
-        let started: Vec<String> = {
+        let (started, ended): (Vec<String>, Vec<String>) = {
             let mut state = lock(&self.state);
             let ended: Vec<String> = state
                 .panes
@@ -162,11 +162,11 @@ impl TapHub {
                 .filter(|pane| !live.contains(pane))
                 .cloned()
                 .collect();
-            for pane in ended {
-                state.panes.remove(&pane);
-                state.folders.remove(&pane);
-                state.unstart(&pane);
-                state.fact(ToHost::Gone { pane });
+            for pane in &ended {
+                state.panes.remove(pane);
+                state.folders.remove(pane);
+                state.unstart(pane);
+                state.fact(ToHost::Gone { pane: pane.clone() });
             }
             let started: Vec<String> = live
                 .iter()
@@ -181,8 +181,13 @@ impl TapHub {
                     cols: 0,
                 }));
             }
-            started
+            (started, ended)
         };
+        // A pane that ended takes its typists' marks with it; after the tap's
+        // lock, since a key refusal takes the typists' lock first.
+        for pane in &ended {
+            self.typists.forget(pane);
+        }
         self.tell_folders(live);
         self.ready.notify_all();
         if let Some(node) = self.node() {
@@ -543,9 +548,9 @@ impl OutputSink for TapHub {
     /// from the guest's own machine; the tap carries none.
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
 
-    /// A key refusal goes to each side that typed into the pane since its
-    /// last refusal: the host's window through the tap's `refused` frame,
-    /// and the guest's core when it typed or the host did not (the answer).
+    /// A key refusal goes to each side that has typed into the pane while it
+    /// lives: the host's window through the tap's `refused` frame, and the
+    /// guest's core when it typed or the host did not (the answer).
     /// Under the service's lock: it takes the typists' lock and the tap
     /// state's, and calls nothing of the node.
     fn key_refused(&self, pane: &str, kind: &'static str) -> bool {
