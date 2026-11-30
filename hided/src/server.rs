@@ -1469,7 +1469,7 @@ async fn screen_loop(
                                     {
                                         break;
                                     }
-                                } else if send_file_bytes(&mut socket, &state.boundary, &state.roots, &event).await.is_err() {
+                                } else if send_own_file_bytes(&mut socket, &state, &event).await.is_err() {
                                     break;
                                 }
                             }
@@ -1626,10 +1626,67 @@ async fn screen_loop(
     for read in view_reads {
         read.abort();
     }
+    if relay.is_none() && !ended_with_role {
+        typed_before_it_went(
+            &state,
+            &mut socket,
+            connection,
+            client,
+            own_screen,
+            &look_screen,
+        );
+    }
     if ended_with_role {
         let _ = socket.send(Message::Close(Some(role_ended_frame()))).await;
     }
     client_gone(&state, connection, renderer, desktop);
+}
+
+/// The keys a screen sent before it went that its loop had not read yet: a
+/// window closed, crashed or cut off right after Enter, or a send to it that
+/// failed and ended the loop first. What its connection already received is
+/// read now, without waiting, and its keys are typed; nothing else it sent
+/// acts, since the screen is gone. A reset connection may have lost some in
+/// the system already, which nothing here can recover. Bounded by what one
+/// pane's unsent keys may hold, so a screen still sending cannot keep it.
+fn typed_before_it_went(
+    state: &AppState,
+    socket: &mut WebSocket,
+    connection: u64,
+    client: Client,
+    own_screen: bool,
+    look_screen: &Option<hide_core::LookScreen>,
+) {
+    read_received(socket, |text| {
+        if screen_event::read(text, &[Kind::Key]).is_some() {
+            let _ = handle_client_text(state, text, connection, client, own_screen, look_screen);
+        }
+    });
+}
+
+/// Hands `take` each text frame a connection that is going already
+/// received, read now without waiting: a screen's or a node's keys sent
+/// just before it went are typed rather than lost with it. Bounded by what
+/// one pane's unsent keys may hold, counting a frame of no other use as one
+/// byte, so a peer still sending cannot keep it.
+pub(crate) fn read_received<R>(stream: &mut R, mut take: impl FnMut(&str))
+where
+    R: futures_util::Stream<Item = Result<Message, axum::Error>> + Unpin,
+{
+    use futures_util::{FutureExt as _, StreamExt as _};
+    let mut read = 0;
+    while read < hide_node_link::terminal::MAX_UNSENT_KEY_BYTES {
+        let text = match stream.next().now_or_never() {
+            Some(Some(Ok(Message::Text(text)))) => text,
+            Some(Some(Ok(_))) => {
+                read += 1;
+                continue;
+            }
+            _ => return,
+        };
+        read += text.len();
+        take(&text);
+    }
 }
 
 /// `invalid_agent_name`'s next action, naming the engine's limit
@@ -2930,7 +2987,7 @@ fn start_view_read(
 ) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
-        let _ = send_file_bytes(&mut bulk, &state.boundary, &state.roots, &event).await;
+        let _ = send_own_file_bytes(&mut bulk, &state, &event).await;
     })
 }
 
@@ -5087,7 +5144,8 @@ pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Optio
 
 /// A `file_bytes` read of a file on an SSH device. The root has to be a
 /// checkout the core's catalog carries for that device and the path is spelled
-/// under it; the device's helper confines the read and answers one bounded
+/// under it, or the read names a file sent to one of its panes by the name
+/// the device gave it (`sent_read`); the device's helper confines the read and answers one bounded
 /// range per call, so this keeps one range in memory as the local read does.
 /// A file that changed between ranges ends the read as `read_failed` rather
 /// than joining two files' bytes.
@@ -5113,12 +5171,22 @@ pub(crate) async fn stream_device_file_bytes(
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let length = event.pointer("/payload/length").and_then(Value::as_u64);
-    let relative = hide_platform::path::wire_relative(&root, &path)
-        .ok()
-        .filter(|relative| !relative.is_root())
-        .map(hide_platform::path::RelPath::into_string);
-    let Some(relative) = relative.filter(|_| device_root_known(&boundary, &roots, device, &root))
-    else {
+    // A sent file is named by the name the device gave it, which the device
+    // alone looks up in its own staging folder; any other read is a path
+    // under a checkout of that device.
+    let sent = sent_read(event);
+    let relative = if sent {
+        // Only the name a device gives a picture it staged is asked for.
+        use hide_node_link::attachments::{picture_name, staged_name};
+        (staged_name(&path) && picture_name(&path)).then(|| path.clone())
+    } else {
+        hide_platform::path::wire_relative(&root, &path)
+            .ok()
+            .filter(|relative| !relative.is_root())
+            .map(hide_platform::path::RelPath::into_string)
+            .filter(|_| device_root_known(&boundary, &roots, device, &root))
+    };
+    let Some(relative) = relative else {
         return frames
             .send(Message::Text(
                 refused("file_bytes", &path, Refusal::OutsideCheckout)
@@ -5149,14 +5217,23 @@ pub(crate) async fn stream_device_file_bytes(
             let channel = core
                 .node_link(&read_device)
                 .map_err(|message| (None, message))?;
-            hide_core::node_access::read_bytes(
-                channel.as_ref(),
-                &read_root,
-                &read_relative,
-                cursor,
-                wanted,
-            )
-            .map_err(|error| (device_refusal(&error), error.to_string()))
+            let read = if sent {
+                hide_core::node_access::read_attachment(
+                    channel.as_ref(),
+                    &read_relative,
+                    cursor,
+                    wanted,
+                )
+            } else {
+                hide_core::node_access::read_bytes(
+                    channel.as_ref(),
+                    &read_root,
+                    &read_relative,
+                    cursor,
+                    wanted,
+                )
+            };
+            read.map_err(|error| (device_refusal(&error), error.to_string()))
         })
         .await
         .map_err(|error| (None, error.to_string()))
@@ -5295,6 +5372,30 @@ impl FrameSink for tokio::sync::mpsc::Sender<Message> {
     }
 }
 
+/// Answers a `file_bytes` read of a file of this machine: a sent picture by
+/// the name Hide gave it, from hided's own folders of sent files, and any
+/// other path through the checkout boundary.
+async fn send_own_file_bytes(
+    socket: &mut impl FrameSink,
+    state: &AppState,
+    event: &Value,
+) -> Result<(), ()> {
+    if sent_read(event) {
+        let opened = state.attachments.open_sent(&payload_str(event, "path"));
+        return send_opened_file_bytes(socket, event, opened).await;
+    }
+    send_file_bytes(socket, &state.boundary, &state.roots, event).await
+}
+
+/// Whether a `file_bytes` read names a file the operator sent, by the name
+/// Hide gave it (`Attachments::open_sent` on this machine,
+/// `hide_host::attachments::Staging::read` on a device), rather than a path
+/// under a checkout: a conversation draws a sent picture again after a
+/// reload from it.
+fn sent_read(event: &Value) -> bool {
+    event.pointer("/payload/sent").and_then(Value::as_bool) == Some(true)
+}
+
 /// A `file_bytes` read keeps only one bounded chunk in memory. Sending each
 /// frame before reading the next gives the socket backpressure even when all
 /// eight authenticated clients ask for the maximum range together.
@@ -5354,7 +5455,13 @@ pub(crate) async fn send_opened_file_bytes(
             .await;
     }
     let end = start.saturating_add(wanted).min(total);
-    let displayed = hide_platform::path::to_wire_lossy(&real);
+    // A sent picture is named by the name it was asked by: where Hide keeps
+    // it is not the window's to learn.
+    let displayed = if sent_read(event) {
+        path.clone()
+    } else {
+        hide_platform::path::to_wire_lossy(&real)
+    };
     let mut cursor = start;
     loop {
         let take = (end - cursor).min(BYTES_CHUNK) as usize;

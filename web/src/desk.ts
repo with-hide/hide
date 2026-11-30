@@ -479,6 +479,11 @@ function textOf(block: AcpContentBlock): string {
 /** A session Hide cannot place: its name alone. */
 const nameOnly = (name: string): DeskSessionRef => ({ name, mark: null, agent_kind: null });
 
+/** The id of the line whose first update is named `update` (`threadLines`). */
+export function lineIdOf(update: string): string {
+  return `u${update}`;
+}
+
 /**
  * The lines a thread draws (B25): consecutive chunks of one kind and one
  * message id joined (chunks with no message id join each other), a call's
@@ -526,7 +531,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
   };
   updates.forEach((update, index) => {
     // A message line is named by its first update: its lasting name where the caller has one, else its place.
-    const id = `u${ids[index] ?? index}`;
+    const id = lineIdOf(ids[index] ?? String(index));
     const last = lines.at(-1);
     const message = "messageId" in update ? (update.messageId ?? null) : null;
     switch (update.sessionUpdate) {

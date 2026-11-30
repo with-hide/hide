@@ -2,9 +2,10 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { configureAttachments } from "../../attachments";
-import { configureFileBytes, receiveBytes } from "../../fileBytes";
+import { clearPending, configureFileBytes, receiveBytes, receiveBytesRefusal } from "../../fileBytes";
+import { forgetSentPictures } from "../../sentPictures";
 import { keepSent } from "../../deskComposer";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
@@ -78,6 +79,9 @@ afterEach(async () => {
   clearPreviews();
   for (const root of mounted) await act(async () => root.unmount());
   mounted = [];
+  // Pictures read back and reads still out are the module's, which every test shares.
+  clearPending("test_cleanup");
+  forgetSentPictures();
   useShellStore.setState(saved, true);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -87,7 +91,7 @@ afterEach(async () => {
 });
 
 async function mount(card: DeskJob | null = job, foot: ReactNode = null, { asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
-  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn() };
+  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -372,6 +376,58 @@ it("asks for the page before once per state the core shows, a failed read includ
   expect(actions.readOlderThread).toHaveBeenLastCalledWith(4);
 });
 
+it("keeps the message a find over the record shows drawn, lit and brought into view, the operator's words too, wherever it stands", async () => {
+  layOut({ viewport: 400, row: 100 });
+  const scrolled: string[] = [];
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const { container } = await mount();
+  // Each its own message, so each is its own line.
+  const message = (text: string, index: number) => ({ ...said(text), messageId: `m${index}` });
+  const page = { record: "r1", start: 0, updates: [message("포트는 8080이에요", 0), ...Array.from({ length: 30 }, (_, index) => message(`줄 ${index}`, index + 1)), { sessionUpdate: "user_message_chunk", content: { type: "text", text: "포트 바꿔 줘" } }], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: null }), sessionThreadHistory: { generation: 4, pages: [page] }, sessionThreadFind: null }));
+  await laidOut();
+  // The conversation stands at its end, far from the first message.
+  expect(drawnWords(container).some((words) => words.includes("포트는"))).toBe(false);
+  await act(async () => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 2, total: 2, truncated: false, searching: false, current: { record: "r1", start: 0, update: 0 } } }));
+  await laidOut();
+  expect(container.querySelector('[data-desk-thread-message="ur1@0:0"]')?.getAttribute("data-desk-thread-lit")).toBe("true");
+  expect(scrolled.some((words) => words.includes("포트"))).toBe(true);
+  await act(async () => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 1, total: 2, truncated: false, searching: false, current: { record: "r1", start: 0, update: 31 } } }));
+  const user = container.querySelector<HTMLElement>('[data-desk-thread-message="ur1@0:31"]')!;
+  expect(user.dataset.deskThreadFound).toBe("true");
+  expect(user.querySelector("[data-markdown-lit]")?.textContent).toBe("포트");
+  expect(scrolled.at(-1)).toBe("포트");
+  expect(container.querySelector('[data-desk-thread-message="ur1@0:0"]')?.getAttribute("data-desk-thread-lit") ?? null).toBeNull();
+});
+
+it("reads the pages after a detached conversation at its end, once per state, and offers its newest page", async () => {
+  const { actions, container } = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(container.querySelector("[data-thread-latest]")).toBeNull();
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).not.toHaveBeenCalled();
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }) }));
+  await scrollConversation(container, "end");
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  expect(actions.readNewerThread).toHaveBeenLastCalledWith(4);
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "failed" }) }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+  // A page read in below, after the oldest kept one: the next end asks for the one after it.
+  const kept = { record: "r1", start: 0, updates: [said("앞")], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [kept] } }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(3);
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "loading" }) }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [kept, { ...kept, start: 500 }] } }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(4);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-thread-latest]")!.click());
+  expect(actions.readLatestThread).toHaveBeenCalledWith(4);
+});
+
 /** A file whose bytes the tray reads in, as a browser's File gives them (jsdom's has no `stream`). */
 function readable(name: string, bytes: Uint8Array<ArrayBuffer>): File {
   const file = new File([bytes], name);
@@ -459,6 +515,154 @@ it("draws the files a sent message typed before its words over its bubble, by th
   const sent = container.querySelector("[data-desk-sent-attachments]");
   expect([...sent!.querySelectorAll("[data-desk-attachment]")].map((tile) => tile.querySelector('[role="img"]')?.getAttribute("aria-label"))).toEqual(["화면 1.png", "install.log"]);
   expect(container.querySelector('[data-desk-thread-line="user"] p')?.textContent).toBe("이것 좀 봐 줘");
+});
+
+/** A sent picture this window keeps a thumbnail of, as the composer keeps one on send; a test window makes no object addresses, so `address` stands in. */
+function keepSentPicture(stage: string, name: string, address: string) {
+  const made = URL.createObjectURL;
+  URL.createObjectURL = () => address;
+  try {
+    keepSent(stage, name, new Blob([new Uint8Array([1])], { type: "image/png" }));
+  } finally {
+    URL.createObjectURL = made;
+  }
+}
+
+const preview = () => document.body.querySelector<HTMLElement>("[data-image-preview]");
+const shownPicture = () => ({
+  at: preview()?.dataset.imagePreview,
+  name: preview()?.querySelector("h2")?.textContent,
+  src: preview()?.querySelector("img")?.getAttribute("src"),
+  count: preview()?.querySelector("[data-image-preview-count]")?.textContent,
+});
+/** A press that starts on `down` and ends on `up`, as a pointer makes one. */
+const pressOn = (down: Element, up: Element = down) => act(async () => {
+  down.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+  up.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+});
+
+it("opens a message's pictures large in the order it draws them, goes round them, and hands the keyboard back on close", async () => {
+  const stage = "5d0c1b2a-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
+  keepSentPicture(`${stage}-0`, "화면 1.png", "blob:화면-1");
+  const { container } = await mount();
+  // A picture the composer sent, a log it sent with no picture, the words, then an image the record holds.
+  const said = { sessionUpdate: "user_message_chunk", content: { type: "text", text: `"/Users/me/.hide/state/attachments/${stage}-0-화면 1.png" "/Users/me/.hide/state/attachments/${stage}-1-install.log" 이거 봐 줘` } };
+  const pasted = { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [said, pasted], parts: {}, sessions: {} } }) }));
+  const key = (name: string) => act(async () => { preview()!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })); });
+
+  expect(preview()).toBeNull();
+  // The log is its name and opens nothing; the picture is a press.
+  expect(container.querySelectorAll("[data-desk-attachment-open]")).toHaveLength(1);
+  const tile = container.querySelector<HTMLButtonElement>('[data-desk-attachment-open="화면 1.png"]')!;
+  expect(tile.getAttribute("aria-label")).toBe("View 화면 1.png larger");
+  tile.focus();
+  await act(async () => tile.click());
+  expect(shownPicture()).toEqual({ at: "0", name: "화면 1.png", src: "blob:화면-1", count: "1 / 2" });
+
+  // The image the record holds comes after the file the composer sent, and the arrows go round the two.
+  await key("ArrowRight");
+  expect(shownPicture()).toEqual({ at: "1", name: "Image", src: "data:image/png;base64,iVBORw0KGgo=", count: "2 / 2" });
+  await key("ArrowRight");
+  expect(shownPicture().at).toBe("0");
+  await key("ArrowLeft");
+  expect(shownPicture().at).toBe("1");
+
+  await key("Escape");
+  expect(preview()).toBeNull();
+  // The dialog hands the keyboard back on Radix's timer after it closes.
+  await vi.waitFor(() => expect(document.activeElement).toBe(tile));
+});
+
+it("closes a picture on a press beside it, never on a press on it or one that starts on it", async () => {
+  const { container } = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" } }], parts: {}, sessions: {} } }) }));
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-desk-thread-image-open]")!.click());
+  expect(shownPicture()).toEqual({ at: "0", name: "Image", src: "data:image/png;base64,iVBORw0KGgo=", count: undefined });
+  const picture = () => preview()!.querySelector("img")!;
+  // Beside the picture is the box that holds it, which in a window covers the whole room, and the room itself.
+  const beside = () => picture().parentElement!;
+  const room = () => preview()!.querySelector("[data-image-preview-picture]")!;
+  await pressOn(picture());
+  expect(preview()).not.toBeNull();
+  // A drag that started on the picture and was let go beside it.
+  await pressOn(picture(), beside());
+  expect(preview()).not.toBeNull();
+  await pressOn(beside());
+  expect(preview()).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-desk-thread-image-open]")!.click());
+  await pressOn(room());
+  expect(preview()).toBeNull();
+});
+
+it("keeps a picture open while the row that opened it leaves the rows the conversation draws", async () => {
+  layOut({ viewport: 400, row: 100 });
+  const stage = "6e1d2c3b-4f5a-4b6c-9d7e-8f9a0b1c2d3e";
+  keepSentPicture(`${stage}-0`, "shot.png", "blob:shot");
+  const { container } = await mount({ ...job, activity: "done" });
+  const later = Array.from({ length: 20 }, (_, index) => [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: `later ${index}` } }, said(`later answer ${index}`)]).flat();
+  const first = { sessionUpdate: "user_message_chunk", content: { type: "text", text: `"/Users/me/.hide/state/attachments/${stage}-0-shot.png" 봐 줘` } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [first, said("봤어요"), ...later], parts: {}, sessions: {} } }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  await laidOut();
+  await scrollConversation(container, 0);
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-desk-attachment-open="shot.png"]')!.click());
+  expect(shownPicture().src).toBe("blob:shot");
+  // The conversation follows its foot while the picture is open, and the row that opened it is no longer drawn.
+  await scrollConversation(container, "end");
+  expect(container.querySelector('[data-desk-attachment-open="shot.png"]')).toBeNull();
+  expect(shownPicture()).toEqual({ at: "0", name: "shot.png", src: "blob:shot", count: undefined });
+});
+
+/** Answers one `file_bytes` read with `bytes`, the whole file, as hided does. */
+async function answerRead(read: Record<string, unknown>, bytes: number[]) {
+  const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: read.path, offset: 0, total: bytes.length, eof: true }));
+  const frame = new Uint8Array(4 + header.length + bytes.length);
+  new DataView(frame.buffer).setUint32(0, header.length, false);
+  frame.set(header, 4);
+  frame.set(bytes, 4 + header.length);
+  await act(async () => receiveBytes(frame.buffer));
+}
+
+it("draws a picture the operator sent again after a reload, read back from the session's machine by the name Hide gave it", async () => {
+  const reads: Record<string, unknown>[] = [];
+  configureFileBytes((event) => { reads.push(event.payload as Record<string, unknown>); });
+  // A test window makes no object addresses; one stands in, and is let go of with the pictures read back.
+  const made = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
+  Object.assign(URL, { createObjectURL: () => "blob:read-back", revokeObjectURL: () => undefined });
+  onTestFinished(() => {
+    forgetSentPictures();
+    Object.assign(URL, made);
+  });
+  const { container } = await mount();
+  const stage = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+  const folder = "/home/me/.hide/state/terminal-attachments";
+  const sent = operator(`"${folder}/hide-${stage}-0.png" "${folder}/hide-${stage}-1.log" 봐 줘`);
+  await act(async () => useShellStore.setState({ sessionThread: section({ machine: "mini", tail: { record: "r1", start: 0, updates: [sent, said("봤어요")], parts: {}, sessions: {} } }) }));
+  // Only the picture is asked, by its name alone, from the machine the session runs on.
+  expect(reads).toEqual([{ request_id: expect.any(String), path: `hide-${stage}-0.png`, sent: true, offset: 0, length: 20 * 1024 * 1024, device_id: "mini" }]);
+  await answerRead(reads[0]!, [1, 2, 3]);
+  const picture = () => container.querySelector(`[data-desk-attachment-open="hide-${stage}-0.png"] img`)?.getAttribute("src");
+  expect(picture()).toBe("blob:read-back");
+  // The same picture drawn again is not asked again, and opens large as one this window sent does.
+  await act(async () => useShellStore.setState({ sessionThread: section({ machine: "mini", tail: { record: "r1", start: 0, updates: [sent, said("봤어요"), sent], parts: {}, sessions: {} } }) }));
+  expect(reads).toHaveLength(1);
+  await act(async () => container.querySelector<HTMLButtonElement>(`[data-desk-attachment-open="hide-${stage}-0.png"]`)!.click());
+  expect(shownPicture().src).toBe("blob:read-back");
+});
+
+it("leaves a sent picture that is gone as its name and does not ask for it again", async () => {
+  const reads: Record<string, unknown>[] = [];
+  configureFileBytes((event) => { reads.push(event.payload as Record<string, unknown>); });
+  const { container } = await mount();
+  const name = "5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a-0-old.png";
+  const sent = operator(`"/Users/me/.hide/state/input-attachments/${name}" 이거`);
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [sent], parts: {}, sessions: {} } }) }));
+  expect(reads).toMatchObject([{ path: name, sent: true, device_id: "mac" }]);
+  await act(async () => receiveBytesRefusal(name, "not_found"));
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [sent, said("네"), sent], parts: {}, sessions: {} } }) }));
+  expect(reads).toHaveLength(1);
+  const tile = container.querySelector("[data-desk-sent-attachments] [data-desk-attachment]");
+  expect([tile?.querySelector('[role="img"]')?.getAttribute("aria-label"), tile?.querySelector("img")]).toEqual(["old.png", null]);
 });
 
 it("draws an image the session showed as its tile's picture, made from the file's bytes as every tile makes one (feedback 2 frame M 나)", async () => {

@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 import type { HostLog } from "./log";
 import { MAX_SEND_BYTES, pageAddress } from "./remotePage";
 import { HAND_WITHIN_MS } from "../../../web/src/remoteView";
@@ -19,6 +19,8 @@ const shellSent = vi.hoisted(() => [] as { channel: string; value: unknown }[]);
 const shellHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Ends each page load the host started, in order. */
 const loads = vi.hoisted(() => [] as (() => void)[]);
+/** Electron's registered page loader, by isolated session partition. */
+const pageLoads = vi.hoisted(() => new Map<string, (request: { url: string }) => Promise<Response>>());
 vi.mock("electron", () => {
   const fakeSession = {
     protocol: { handle: () => undefined },
@@ -34,7 +36,7 @@ vi.mock("electron", () => {
     session: {
       fromPartition: (partition: string) => {
         partitions.push(partition);
-        return fakeSession;
+        return { ...fakeSession, protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) } };
       },
     },
     WebContentsView: function WebContentsView() {
@@ -113,29 +115,32 @@ afterEach(async () => {
   views.length = 0;
   partitions.length = 0;
   loads.length = 0;
+  pageLoads.clear();
   shellSent.length = 0;
   shellHandlers.clear();
 });
 
 /** A host with the fakes above, its daemon at `server`'s port. */
-function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko"): RemoteScreens {
+function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko", frame: { platform: NodeJS.Platform; fullscreen: boolean; zoom?: number } = { platform: "linux", fullscreen: false }, available = { daemon: true, window: true }): RemoteScreens {
   const window = {
-    isDestroyed: () => false,
+    isDestroyed: () => !available.window,
+    isFullScreen: () => frame.fullscreen,
     isFocused: () => false,
     webContents: {
-      getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }),
+      getZoomFactor: () => frame.zoom ?? 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }),
       on: (event: string, handler: (...args: unknown[]) => void) => shellHandlers.set(event, handler),
     },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },
   };
   const screens = new RemoteScreens({
     window: () => window as never,
-    daemon: () => ({ origin: `http://127.0.0.1:${port}`, token: "t" }),
+    daemon: () => available.daemon ? { origin: `http://127.0.0.1:${port}`, token: "t" } : null,
     registry: () => [],
     background: "#000000",
     language,
     log: log as unknown as HostLog,
     now,
+    platform: frame.platform,
   });
   screens.listen();
   return screens;
@@ -147,6 +152,95 @@ function fromPage(view: (typeof views)[number]) {
 }
 
 describe("a remote screen's socket", () => {
+  it("opens a replacement key without reporting a failure for the page it was asked to replace", async () => {
+    const screens = screensOn(1, { event: vi.fn() });
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const earlier = views.at(-1)!;
+      loads.shift()!();
+      await Promise.resolve();
+      screens.show({ device: DEVICE, key: REPLACEMENT, rect: RECT, name: null, display: null });
+      expect(earlier.webContents.closed).toBe(true);
+      expect(shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL).map((sent) => sent.value)).toEqual([
+        { device: DEVICE, state: "opening" }, { device: DEVICE, state: "shown" }, { device: DEVICE, state: "opening" },
+      ]);
+    } finally {
+      screens.show(null);
+      screens.closeAll();
+    }
+  });
+
+  it("keeps a retry failed while the daemon is lost, even when Electron completes the error page", async () => {
+    const available = { daemon: true, window: true };
+    const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, available);
+    const states = () => shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL).map((sent) => sent.value);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      loads.shift()!();
+      await Promise.resolve();
+      available.daemon = false;
+      screens.closeAll();
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const response = await pageLoads.get(`hide-remote-${DEVICE}-${KEY}`)!({ url: pageAddress(DEVICE) });
+      expect(response.status).toBe(503);
+      loads.shift()!();
+      await Promise.resolve();
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "failed", reason: "not_connected" });
+    } finally {
+      screens.closeAll();
+    }
+  });
+
+  it.each(["own", "other", "unpaired", "closed", "evicted"])("adds no failed report when the operator leaves the screen (%s)", async (leaving) => {
+    const available = { daemon: true, window: true };
+    const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, available);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      loads.shift()!();
+      await Promise.resolve();
+      if (leaving === "closed") available.window = false;
+      else if (leaving === "own" || leaving === "unpaired") {
+        if (leaving === "unpaired") screens.keepPaired("local", new Set());
+        screens.show(null);
+      } else {
+        for (let n = 0; n < (leaving === "evicted" ? 3 : 1); n++) {
+          screens.show({ device: `other-${n}`, key: KEY, rect: RECT, name: null, display: null });
+        }
+      }
+      if (leaving === "evicted") expect(views[0]!.webContents.closed).toBe(true);
+      // Closing hidden pages or an already closed window is silent too.
+      if (leaving !== "other" && leaving !== "evicted") screens.closeAll();
+      expect(shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL && (sent.value as { state: string }).state === "failed")).toEqual([]);
+    } finally {
+      available.window = false;
+      screens.closeAll();
+    }
+  });
+
+  // A daemon health miss closes the native view while the shell and its
+  // last snapshot stay. The shell must hear that its drawn page ended.
+  it("reports a failed screen when the host closes its shown view, then opens it anew", async () => {
+    const screens = screensOn(1, { event: vi.fn() });
+    const states = () => shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL).map((sent) => sent.value);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const view = views.at(-1)!;
+      loads.shift()!();
+      await Promise.resolve();
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "shown" });
+      screens.closeAll();
+      expect(view.webContents.closed).toBe(true);
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "failed" });
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "opening" });
+      loads.shift()!();
+      await Promise.resolve();
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "shown" });
+    } finally {
+      screens.closeAll();
+    }
+  });
+
   // PRD device-connect-iroh D-67: a host that stops reading never grows this
   // process's queue past one largest frame and 8 MiB; the socket is cut at
   // once and the page is told, so it connects again.
@@ -269,19 +363,74 @@ describe("an ask of a remote screen", () => {
     const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
     expect(said()).toEqual([]);
     await loaded(1);
-    expect(said()).toEqual([{ language: "ko", name: "build-box", display: hidden }]);
+    expect(said()).toEqual([{ language: "ko", name: "build-box", display: hidden, buttons: 0 }]);
     language = "ja";
-    screens.languageChanged();
+    screens.viewerChanged();
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: { ...hidden } });
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "Build box", display: hidden });
     // The operator chose logos in this window's View menu while the screen shows.
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "Build box", display: shown });
     expect(said()).toEqual([
-      { language: "ko", name: "build-box", display: hidden },
-      { language: "ja", name: "build-box", display: hidden },
-      { language: "ja", name: "Build box", display: hidden },
-      { language: "ja", name: "Build box", display: shown },
+      { language: "ko", name: "build-box", display: hidden, buttons: 0 },
+      { language: "ja", name: "build-box", display: hidden, buttons: 0 },
+      { language: "ja", name: "Build box", display: hidden, buttons: 0 },
+      { language: "ja", name: "Build box", display: shown, buttons: 0 },
     ]);
+  });
+
+  // The page draws its own top row inside a view placed after this window's
+  // rail, under this window's buttons on macOS; only the window knows how
+  // much of the view's left end they cover, so it says so with the rest of
+  // what the page reads of it, and again when the view's left edge or full
+  // screen changes it. Windows and Linux have no such buttons.
+  it("tells the page how much of its left end this window's buttons cover, and again when the view moves or the window enters or leaves full screen", async () => {
+    const frame = { platform: "darwin" as NodeJS.Platform, fullscreen: false };
+    const screens = screensOn(9, { event: vi.fn() }, undefined, () => "ko", frame);
+    const atRail = { ...RECT, x: 48 };
+    screens.show({ device: DEVICE, key: KEY, rect: atRail, name: "build-box", display: null });
+    const view = views.at(-1)!;
+    const covered = () => (view.webContents as unknown as { sent: { channel: string; value: { buttons: number } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value.buttons);
+    await loaded(1);
+    expect(covered()).toEqual([21]);
+    // The rail hidden: the view starts at the window's edge, all of the buttons over it.
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+    // The same place again says nothing new.
+    screens.show({ device: DEVICE, key: KEY, rect: { ...RECT, width: 700 }, name: "build-box", display: null });
+    expect(covered()).toEqual([21, 69]);
+    frame.fullscreen = true;
+    screens.viewerChanged();
+    frame.fullscreen = false;
+    screens.viewerChanged();
+    expect(covered()).toEqual([21, 69, 0, 69]);
+  });
+
+  // The shell's row reserves the buttons' inset in its own pixels, scaled by
+  // the window's zoom; the screen's page draws at its own zoom. The width is
+  // said in the page's pixels, so its row starts where this window's does.
+  it("says the covered width in the page's own pixels when the window and the page are zoomed", async () => {
+    const frame = { platform: "darwin" as NodeJS.Platform, fullscreen: false, zoom: 1.25 };
+    const screens = screensOn(9, { event: vi.fn() }, undefined, () => "ko", frame);
+    screens.show({ device: DEVICE, key: KEY, rect: { ...RECT, x: 48 }, name: "build-box", display: null });
+    const view = views.at(-1)!;
+    (view.webContents as unknown as { getZoomFactor: () => number }).getZoomFactor = () => 0.8;
+    await loaded(1);
+    const covered = () => (view.webContents as unknown as { sent: { channel: string; value: { buttons: number } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value.buttons);
+    // The view starts at 48 x 1.25 = 60 window points; the row's inset ends at
+    // 69 x 1.25 = 86.25, so 26.25 points, 33 of the page's pixels at 0.8, are covered.
+    screens.viewerChanged();
+    expect(covered().at(-1)).toBe(33);
+  });
+
+  it("tells the page no buttons cover it on Windows and Linux", async () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const screens = screensOn(9, { event: vi.fn() }, undefined, () => "ko", { platform, fullscreen: false });
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+      const view = views.at(-1)!;
+      view.webContents.handlers.get("dom-ready")!();
+      const told = (view.webContents as unknown as { sent: { channel: string; value: { buttons: number } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL);
+      expect(told.map((sent) => sent.value.buttons)).toEqual([0]);
+      screens.closeAll();
+    }
   });
 
   // A new document of the page hears nothing its earlier one was told: the
@@ -293,7 +442,7 @@ describe("an ask of a remote screen", () => {
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
     const view = views.at(-1)!;
     const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
-    const told = { language: "ko", name: "build-box", display: null };
+    const told = { language: "ko", name: "build-box", display: null, buttons: 0 };
     view.webContents.handlers.get("dom-ready")!();
     expect(said()).toEqual([told]);
     await loaded(1);
@@ -490,6 +639,7 @@ describe("an ask of a remote screen", () => {
 function screensWith(now: () => number) {
   const window = {
     isDestroyed: () => false,
+    isFullScreen: () => false,
     isFocused: () => true,
     webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }), on: (event: string, handler: (...args: unknown[]) => void) => shellHandlers.set(event, handler) },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },

@@ -19,6 +19,9 @@ use hide_node_link::feedback::File;
 use hide_platform::fs::identity::stamp_of;
 use hide_platform::fs::private;
 
+use crate::bytes::Range;
+use crate::error::{ErrorCode, HostError, HostResult};
+
 /// Removes a paste's clipboard image. Only a clipboard image's own path is
 /// accepted, so the call cannot name its way to another file.
 pub fn remove_clipboard(path: &Path) -> Result<(), String> {
@@ -221,6 +224,24 @@ impl Staging {
         let writing = self.begin(request, count)?;
         let written = self.write(request, index, &file.name, &bytes);
         writing.finish(index, written)
+    }
+
+    /// One range of a picture this machine staged, by the name it gave it
+    /// (`attachment_name`), so a window draws a sent picture again. Only
+    /// such a name of a picture, in the staging folder, is read: the call
+    /// cannot name its way to another file. A file whose 24 hours are over
+    /// and that a later staging removed is not found.
+    pub fn read(&self, name: &str, offset: u64, length: u64) -> HostResult<Range> {
+        let readable = owned_name(name) && hide_node_link::attachments::picture_name(name);
+        let Some(folder) = self.folder.as_deref().filter(|_| readable) else {
+            return Err(HostError::new(
+                ErrorCode::InvalidPath,
+                "Only a file Hide staged on this machine can be read back",
+            ));
+        };
+        let dir = cap_std::fs::Dir::open_ambient_dir(folder, cap_std::ambient_authority())
+            .map_err(|error| HostError::io(&error, "The attachment folder could not be read"))?;
+        crate::bytes::read(&dir, Path::new(name), offset, length)
     }
 
     /// Enters a write of `request`, which its link ending or its cancel
@@ -459,16 +480,7 @@ fn attachment_name(request: &str, index: usize, original: &str) -> String {
 
 /// Whether `name` is one [`attachment_name`] makes.
 fn owned_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("hide-") else {
-        return false;
-    };
-    rest.len() > 37
-        && rest.is_char_boundary(36)
-        && valid_request_id(&rest[..36])
-        && rest.as_bytes()[36] == b'-'
-        && rest[37..]
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+    hide_node_link::attachments::staged_name(name)
 }
 
 /// The staged files of `folder` still within their 24 hours, by name and
@@ -593,6 +605,50 @@ mod tests {
         assert!(!staged.exists());
         assert!(Path::new(&kept).exists());
         staging.remove(REQUEST).unwrap();
+    }
+
+    /// A staged picture is read back by the name it was given and by nothing
+    /// else: another staged file, a name Hide did not make, or a path, is
+    /// refused unread, and a removed file is not found.
+    #[test]
+    fn a_staged_file_reads_back_by_its_own_name_only() {
+        let (folder, staging) = staging();
+        let path = staging
+            .stage(REQUEST, 0, 1, &File::new("shot.png", b"picture bytes"))
+            .unwrap();
+        let name = format!("hide-{REQUEST}-0.png");
+        assert!(path.ends_with(&name));
+        let range = staging.read(&name, 0, 1024).unwrap();
+        assert_eq!(
+            (range.total, range.bytes().unwrap()),
+            (13, b"picture bytes".to_vec())
+        );
+        let tail = staging.read(&name, 8, 1024).unwrap();
+        assert_eq!(tail.bytes().unwrap(), b"bytes");
+        fs::write(folder.path().join("state/secret.txt"), b"no").unwrap();
+        // A staged file that is not a picture is never read back.
+        let other = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        staging
+            .stage(other, 0, 1, &File::new("install.log", b"log"))
+            .unwrap();
+        for refused in [
+            format!("hide-{other}-0.log"),
+            "secret.txt".to_owned(),
+            "../secret.txt".to_owned(),
+            format!("../terminal-attachments/{name}"),
+            format!("hide-{REQUEST}-0/x"),
+        ] {
+            assert_eq!(
+                staging.read(&refused, 0, 1024).unwrap_err().code,
+                ErrorCode::InvalidPath,
+                "{refused}"
+            );
+        }
+        staging.remove(REQUEST).unwrap();
+        assert_eq!(
+            staging.read(&name, 0, 1024).unwrap_err().code,
+            ErrorCode::NotFound
+        );
     }
 
     /// A link that ends before a request's last file arrived takes the

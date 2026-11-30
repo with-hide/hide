@@ -8,7 +8,7 @@ The headings after the table keep every section name and anchor this file had, s
 | --- | --- |
 | [Pull requests, contributors and commit messages](docs/contributing/pull-requests.md) | `.github/pull_request_template.md`, `.github/workflows/contribution-gate.yml`, `.github/APPROVED_CONTRIBUTORS`, `.github/ISSUE_TEMPLATE/`, `scripts/check-pr-screenshots.py`, `scripts/check-no-attribution.py` |
 | [Starting work, merging into main and releases](docs/contributing/merging.md) | `scripts/merge-order.py`, `scripts/pull_requests.py`, `scripts/ci-watch.py`, `.claude/skills/merge-green/SKILL.md`, `.github/workflows/pr.yml`, `.github/workflows/release.yml` |
-| [CI gates and local gates](docs/contributing/ci-gates.md) | `.github/workflows/pr.yml`, `.github/workflows/design-contract.yml`, `scripts/ci-plan.py`, `scripts/check-docs.py`, `scripts/check-relay-protocol.sh`, `scripts/hooks/` |
+| [CI gates and local gates](docs/contributing/ci-gates.md) | `.github/workflows/pr.yml`, `.github/workflows/design-contract.yml`, `scripts/ci-plan.py`, `scripts/check-docs.py`, `scripts/check-no-attribution.py`, `scripts/check-relay-protocol.sh`, `scripts/hooks/` |
 
 ## Pull requests are open, and a maintainer reads every one
 

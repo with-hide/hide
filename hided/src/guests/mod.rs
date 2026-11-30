@@ -156,6 +156,20 @@ struct Hosted {
     links: watch::Sender<usize>,
 }
 
+/// Takes `guest` out of the hosted map, the only way out of it (given
+/// back, forgotten, or dropped at the cap), with the map's lock held. Its
+/// tap is let go first: the tap's reader writes the guest's pane list into
+/// the guest's folder, and an entry that left the map owns that folder no
+/// more, so once this returns nothing of the entry writes there again
+/// (with-hide/hide issue 2833). It takes the tap's state lock under the
+/// hosted lock; the tap calls back into the guests only after it dropped
+/// its own lock, so the two are never taken the other way round.
+fn unhost(hosted: &mut HashMap<PeerKey, Hosted>, guest: &PeerKey) -> Option<Hosted> {
+    let dropped = hosted.remove(guest)?;
+    dropped.tap.let_go();
+    Some(dropped)
+}
+
 /// One node link while it is carried, counted in its guest's
 /// [`Hosted::links`].
 struct Carried(watch::Sender<usize>);
@@ -236,9 +250,22 @@ pub struct Guests {
 struct NoScreens;
 
 impl hide_node::terminal::OutputSink for NoScreens {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, _pane: &str, _bytes: &[u8], _full: bool) {}
     fn forget(&self, _pane: &str) {}
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
+}
+
+impl hide_node::terminal::ReportSink for NoScreens {
+    fn report(&self, _report: hide_node_link::terminal::TerminalReport) {}
 }
 
 /// What became of the device helper's ask for its folder back
@@ -506,9 +533,15 @@ impl Guests {
     /// holds, takes this machine's screens to them from now on, and is
     /// connected whenever `node` is ready.
     fn tap_of(self: &Arc<Self>, guest: &PeerKey, device: &str, node: &GuestNode) -> Arc<GuestTap> {
-        let hub: Arc<dyn hide_node::terminal::OutputSink> = match &self.screens {
-            Some(screens) => Arc::clone(&screens.core.outputs) as _,
-            None => Arc::new(NoScreens),
+        let (hub, reports): (
+            Arc<dyn hide_node::terminal::OutputSink>,
+            Arc<dyn hide_node::terminal::ReportSink>,
+        ) = match &self.screens {
+            Some(screens) => (
+                Arc::clone(&screens.core.outputs) as _,
+                screens.core.terminals.reports(),
+            ),
+            None => (Arc::new(NoScreens), Arc::new(NoScreens)),
         };
         let guests = Arc::downgrade(self);
         let listed = *guest;
@@ -517,6 +550,7 @@ impl Guests {
             &guest.short(),
             layout::guest_panes(&self.state_dir, guest),
             hub,
+            reports,
             Box::new(move || {
                 if let Some(guests) = guests.upgrade() {
                     guests.tell_core();
@@ -894,7 +928,7 @@ impl Guests {
     fn give_helper_back(&self, guest: &PeerKey) {
         let dropped = {
             let mut hosted = lock(&self.hosted);
-            let dropped = hosted.remove(guest);
+            let dropped = unhost(&mut hosted, guest);
             if let Some(dropped) = &dropped {
                 dropped.node.stop();
             }
@@ -924,11 +958,10 @@ impl Guests {
         let panes = dropped
             .as_ref()
             .map_or(0, |dropped| dropped.tap.panes().len());
-        if let Some(dropped) = dropped {
-            dropped.tap.detach();
-            if let Some(screens) = &self.screens {
-                screens.core.terminals.remove_guest(dropped.tap.device());
-            }
+        if let Some(dropped) = dropped
+            && let Some(screens) = &self.screens
+        {
+            screens.core.terminals.remove_guest(dropped.tap.device());
         }
         record("guests.helper_given_back", guest, json!({"panes": panes}));
         self.tell_core();
@@ -971,7 +1004,7 @@ impl Guests {
             if !done {
                 return;
             }
-            let dropped = hosted.remove(guest);
+            let dropped = unhost(&mut hosted, guest);
             // Under the lock: a guest that is paired again makes its
             // folder, and its node its hook entries, only after these are
             // gone.
@@ -979,11 +1012,10 @@ impl Guests {
             self.remove_folder(guest);
             dropped
         };
-        if let Some(dropped) = dropped {
-            dropped.tap.detach();
-            if let Some(screens) = &self.screens {
-                screens.core.terminals.remove_guest(dropped.tap.device());
-            }
+        if let Some(dropped) = dropped
+            && let Some(screens) = &self.screens
+        {
+            screens.core.terminals.remove_guest(dropped.tap.device());
         }
         record("guests.forgotten", guest, json!({}));
         self.tell_core();
@@ -1241,7 +1273,7 @@ impl Guests {
                 .map(|(key, _)| *key)
                 .collect();
             for key in idle {
-                if let (Some(dropped), Some(screens)) = (hosted.remove(&key), &self.screens) {
+                if let (Some(dropped), Some(screens)) = (unhost(&mut hosted, &key), &self.screens) {
                     screens.core.terminals.remove_guest(dropped.tap.device());
                 }
             }
@@ -2653,6 +2685,55 @@ mod tests {
         assert!(first.running().is_none());
     }
 
+    /// A guest dropped at the cap for another leaves with its tap let go:
+    /// a frame its reader still takes writes no pane list, and once the
+    /// sweep removed the folder of a guest with no grant, a later frame does
+    /// not make it again (with-hide/hide issue 2833).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_guest_dropped_at_the_cap_writes_nothing_into_its_folder_again() {
+        let state = short_root();
+        let home = tempfile::tempdir().unwrap();
+        let guests = Guests::new(
+            state.path().to_path_buf(),
+            home.path().to_path_buf(),
+            HelperPackages::new(None, crate::cli::RELEASE),
+            None,
+        );
+        let full = u8::try_from(limits::MAX_GRANTS).unwrap();
+        for guest in 1..=full {
+            guests
+                .node_for(&key(guest), &format!("device-{guest}"))
+                .unwrap();
+        }
+        let folder = layout::guest_dir(state.path(), &key(1));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(layout::guest_key(state.path(), &key(1)), key(1).to_hex()).unwrap();
+        let dropped = guests.hosted_tap(&key(1)).unwrap();
+        use hide_peer::protocol::tap::{NEWEST_TAP, PaneSize, ToHost};
+        let welcome = || ToHost::Welcome {
+            version: NEWEST_TAP,
+            panes: vec![PaneSize {
+                pane: "w1:p1".to_owned(),
+                rows: 24,
+                cols: 80,
+            }],
+        };
+
+        guests
+            .node_for(&key(full + 1), &format!("device-{}", full + 1))
+            .unwrap();
+        assert!(guests.hosted_tap(&key(1)).is_none(), "dropped at the cap");
+        dropped.take_frame(welcome());
+        assert!(!layout::guest_panes(state.path(), &key(1)).exists());
+
+        // Every guest but the dropped one keeps its grant.
+        let granted: Vec<PeerKey> = (2..=full + 1).map(key).collect();
+        guests.sweep(&granted);
+        assert!(!folder.exists());
+        dropped.take_frame(welcome());
+        assert!(!folder.exists(), "a late frame makes no folder again");
+    }
+
     /// What an earlier run of this daemon left of `guest`: its folder, its
     /// build (a stand-in node) under the marker a host build before
     /// 2026-11-29 wrote, the build's name alone, the build its node ran
@@ -2852,6 +2933,14 @@ mod tests {
         )
         .unwrap();
         until("the pane on this screen", || guests.panes().len() == 1).await;
+        // The earlier run's pane file already lists the pane: the tap's own
+        // welcome, and the pane list it writes, is waited for, not the count.
+        until("the node's tap to welcome this host", || {
+            lock(&guests.hosted)
+                .get(&guest)
+                .is_some_and(|hosted| hosted.tap.welcomed())
+        })
+        .await;
         let node = guests.node(&guest).unwrap();
 
         // Removed with its work left running: the work stays here.

@@ -434,7 +434,7 @@ impl DialedTransport for SshDevice {
         // Until the helper starts, every way out ends and reaps the `ssh`
         // child before the attempt returns (B8, B26).
         let started = (|pipe: &mut session::SigningIn| -> Result<
-            (HostIdentity, bootstrap::Installed, String),
+            (HostIdentity, bootstrap::Installed),
             EstablishError,
         > {
             let identity = HostIdentity {
@@ -471,9 +471,9 @@ impl DialedTransport for SshDevice {
             )?;
             stage("start");
             bootstrap::start(&mut *pipe, &installed.helper_relative, home.as_deref())?;
-            Ok((identity, installed, facts.os.clone()))
+            Ok((identity, installed))
         })(&mut pipe);
-        let (identity, installed, os) = match started {
+        let (identity, installed) = match started {
             Ok(started) => started,
             Err(error) => {
                 pipe.link.kill();
@@ -492,7 +492,7 @@ impl DialedTransport for SshDevice {
             .map_err(|error| {
                 host.close("the helper did not answer Hello");
                 EstablishError::NotStarted {
-                    windows: os == "windows",
+                    code: None,
                     reason: format!("The device helper did not start: {error}"),
                 }
             })?;

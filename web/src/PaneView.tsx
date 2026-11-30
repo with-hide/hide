@@ -4,7 +4,7 @@ import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
 import { agentWithProfile, markWords } from "./agentRow";
-import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageSquareIcon, TerminalSquareIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageCircleMoreIcon, TerminalSquareIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOutsidePressSurface } from "./components/ui/layer";
 import type { Actions } from "./actions";
@@ -455,8 +455,8 @@ export const PaneView = memo(function PaneView({
         {!zoomed && paneCount > 1 ? <Hint label={t("panes.menu.zoom")}><Button variant="ghost" size="icon-sm" className={`shrink-0 text-subtle-foreground hover:bg-accent ${tools} pane-head-narrow:hidden`} aria-label={t("panes.menu.zoom")} data-pane-zoom="false" disabled={moving} onClick={() => actions.toggleZoom(paneId)}><Maximize2Icon aria-hidden="true" /></Button></Hint> : null}
         {recordAgent?.thread_capability && recordAgent.thread_capability !== "none" ? (
           <Hint label={t(recordAgent.thread_capability === "pending" ? "panes.conversation.pending" : "panes.conversation.show")} shortcut={conversationChord || undefined}>
-            <Button variant={selected ? "tint" : "ghost"} size="sm" className="shrink-0 px-xs text-caption aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
-              <MessageSquareIcon aria-hidden="true" /><span className="pane-head-narrow:hidden">{t("panes.conversation.label")}</span>
+            <Button variant={selected ? "tint" : "ghost"} size="icon-sm" className="shrink-0 aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
+              <MessageCircleMoreIcon aria-hidden="true" />
             </Button>
           </Hint>
         ) : null}

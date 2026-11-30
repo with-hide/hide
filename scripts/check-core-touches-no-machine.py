@@ -143,12 +143,13 @@ STORES = {
         "core's state file (`hide_ai::settings`)",
     ),
     "hide-core/src/node_migration.rs": (
-        18,
+        20,
         "converts the core's own stores to node ids once, where they were "
         "written, before any link exists (PRD core-host-node D-10), including "
         "listing the split mission folder's bodies and index for rewriting, "
         "and looks for the delivery ledger's store and its old file, which "
-        "it imports first and never writes",
+        "it imports first and never writes; lists and removes its own oldest "
+        "backup folders past their cap (with-hide/hide#3154)",
     ),
     "hide-core/src/node_migration/devices.rs": (
         10,

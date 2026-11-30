@@ -14,6 +14,7 @@ import {
   retrySignsIn,
   deviceRemovalLines as deviceRemovalLinesIn,
   deviceLine as deviceLineIn,
+  deviceState,
   diagnosticsText,
   kitConsentTerms as kitConsentTermsIn,
   kitRemovalLine as kitRemovalLineIn,
@@ -203,6 +204,20 @@ describe("settings rules", () => {
     expect(canRetryDevice(device({}), failed)).toBe(true);
     expect(canRetryDevice(device({ state: "ready" }), undefined)).toBe(false);
     expect(canRetryDevice(device({ kind: "local", state: "local" }), undefined)).toBe(false);
+  });
+
+  it("reads an attempt that ended as not connected, with Retry, as the core and hide device list do", () => {
+    // A link not connected is waited on only while an attempt runs: the helper's link is being made, or it is made and the session has not answered.
+    const waiting = { target_id: "studio", state: "not_connected", message: null };
+    const host = (state: DeviceHost["state"]): DeviceHost => ({ consent: "granted", helper_root: null, cli_dir: null, contract: 1, bound_identity: null, granted_at_unix_ms: null, state, message: null, platform: null, helper_path: null });
+    expect(deviceState(device({ host: host("connecting") }), waiting).state).toBe("connecting");
+    expect(deviceState(device({ host: host("ready") }), waiting).state).toBe("connecting");
+    // The attempt ended on a link that is not ssh's, with no ssh problem named (a paired machine this build cannot serve): the row says so and offers Retry.
+    const ended = device({ host: host("unsupported") });
+    expect(deviceState(ended, waiting).state).toBe("unavailable");
+    expect(canRetryDevice(ended, waiting)).toBe(true);
+    // A helper that failed has its own Retry helper, the row's one retry.
+    expect(canRetryDevice(device({ host: host("unavailable") }), waiting)).toBe(false);
   });
 
   it("words the terminal engine's connection from the core's state", () => {

@@ -8,7 +8,7 @@ import { startEngine, type EngineServer } from "../../web/e2e/engine-fixture";
 import { connectStateDir, type HidedControl } from "../../web/e2e/hided-control.mjs";
 import { openProject, sendKeys, viewPane, waitForPaneInput } from "../../web/e2e/daemon-actions";
 import { endPaneHolders, ownedHolders } from "../../web/e2e/pane-holders.mjs";
-import { deviceHome, deviceState } from "./device-home";
+import { deviceHome, deviceNodeState } from "./device-home";
 import type { Isolated } from "./fixture";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -19,8 +19,8 @@ export type SshRest = {
   navigator?: { focused_device_id?: string };
   focused?: { pane_id?: string };
   status?: { remote?: { target_id: string; state: string; session?: {
-    workspaces: { id: string; path: string }[];
-    pane_layouts: { workspace_id: string; frames: { pane_id: string }[] }[];
+    workspaces: { id: string; path: string; checkouts: { tabs: { id: string }[] }[] }[];
+    pane_layouts: { workspace_id: string; tab_id: string; frames: { pane_id: string }[] }[];
     agents: { pane_id: string; session_id?: string; state: { needs_you: boolean } }[];
   } }[] };
 };
@@ -45,7 +45,8 @@ export async function startSshPaneFixture() {
     return control.until((rest) => {
       const session = (rest as SshRest).status?.remote?.find((row) => row.target_id === machine)?.session;
       const workspace = session?.workspaces.find((row) => row.path === folder);
-      const layout = session?.pane_layouts.find((row) => row.workspace_id === workspace?.id);
+      const tabs = workspace?.checkouts.flatMap((checkout) => checkout.tabs.map((tab) => tab.id)) ?? [];
+      const layout = session?.pane_layouts.find((row) => tabs.includes(row.tab_id));
       return layout?.frames.length ? layout.frames.map((frame) => frame.pane_id) : undefined;
     }, `the project ${label} on ${machine}`, 60_000);
   }
@@ -64,7 +65,7 @@ export async function startSshPaneFixture() {
       if (!device) {
         panes = await openOwnProject(path.join(server.root, "fixture"), "fixture");
       } else {
-        remoteState = deviceState(home ?? deviceHome());
+        remoteState = deviceNodeState(home ?? deviceHome());
         const before = await control.until((rest) => ({ device: (rest as SshRest).navigator?.focused_device_id }), "the device in front");
         await control.until((rest) => (rest as SshRest).status?.remote?.some((row) => row.target_id === device && row.state === "connected"), `the device ${device} connected`, 120_000);
         panes = await openOwnProject(path.join(server.root, "fixture"), "fixture");
@@ -92,6 +93,7 @@ export async function startSshPaneFixture() {
       const status = path.join(server.root, `${label}.exit`);
       const gate = path.join(server.root, `${label}.gate`);
       const arrived = `${gate}.arrived`;
+      const script = path.join(server.root, `${label}.sh`);
       for (const file of [output, status, gate, arrived]) fs.rmSync(file, { force: true });
       const command = `${line} > ${quote(output)}; printf '%s' "$?" > ${quote(status)}\n`;
       if (!control) throw new Error("attach the SSH fixture before running a command");
@@ -105,7 +107,10 @@ export async function startSshPaneFixture() {
       try {
         viewPane(control, panes[0]!);
         await waitForPaneInput(control, panes[0]!);
-        sendKeys(control, panes[0]!, `${wait}if [ -e ${quote(gate)} ] && [ "$(cat ${quote(gate)})" = run ]; then ${command.trimEnd()}; else printf 9 > ${quote(status)}; fi\r`);
+        // The isolated sshd shares this fixture's files. Feed only the short
+        // invocation through the PTY, whose canonical line buffer is bounded.
+        fs.writeFileSync(script, `${wait}if [ -e ${quote(gate)} ] && [ "$(cat ${quote(gate)})" = run ]; then ${command.trimEnd()}; else printf 9 > ${quote(status)}; fi\n`);
+        sendKeys(control, panes[0]!, `sh ${quote(script)}\r`);
         await expect.poll(() => fs.existsSync(arrived), { timeout: 20_000 }).toBe(true);
         if (before.device) control.send("focus_device", { device_id: before.device });
         if (before.pane && !machine) control.send("focus_pane", { pane_id: before.pane, origin: "operator" });
@@ -129,7 +134,7 @@ export function ownSshPaneRunning(home: string, device: string, text: string): {
       if (!match) throw new Error("unreadable fixture process row");
       return { pid: Number(match[1]), parent: Number(match[2]), command: match[3]! };
     });
-  for (const holder of ownedHolders(deviceState(home))) {
+  for (const holder of ownedHolders(deviceNodeState(home))) {
     if (holder.program === undefined) continue; // Reserved holder, no program yet.
     const owned = new Set<number>([holder.program]);
     for (let count = -1; count !== owned.size;) {

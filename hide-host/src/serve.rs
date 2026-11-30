@@ -97,6 +97,7 @@ pub fn serve_with_terminals(
     input: impl Read,
     output: impl Write + Send + 'static,
     terminals: &dyn Terminals,
+    page_proxy: &crate::link_bridge::PageProxy,
 ) -> io::Result<()> {
     serve_with(
         input,
@@ -107,6 +108,7 @@ pub fn serve_with_terminals(
             checkout_callers: false,
             opened_roots: None,
             browser: None,
+            page_proxy: Some(page_proxy),
             // A device's helper serves its core for the helper's whole life,
             // and keeps its worktree facts across its restarts.
             worktree_facts: hide_platform::host::home_dir().ok().map(|home| {
@@ -154,6 +156,9 @@ pub struct Services<'a> {
     /// node that dialed its core (PRD core-host-node-remote-core B4, B13,
     /// B15). Every other node refuses both.
     pub browser: Option<&'a dyn crate::link_bridge::BrowserGateway>,
+    /// The node role's HTTP proxy, carried by this link without a TCP
+    /// listener on the node. Its streams end with this link.
+    pub page_proxy: Option<&'a crate::link_bridge::PageProxy>,
     /// Where the node keeps what it measured of each repository's worktrees
     /// beyond this link (`hide_kit::layout::worktree_facts`), so a node
     /// that restarted or linked again measures only the worktrees that
@@ -229,6 +234,7 @@ impl Services<'_> {
             checkout_callers: false,
             opened_roots: None,
             browser: None,
+            page_proxy: None,
             worktree_facts: None,
             panes: None,
         }
@@ -298,7 +304,7 @@ fn serve_in(
     });
     start_pinger(&link_output, &liveness)?;
     let output = &*link_output;
-    let link = crate::link_bridge::LinkBridge::new(services.browser);
+    let link = crate::link_bridge::LinkBridge::new(services.browser, services.page_proxy);
     let staging = crate::attachments::Staging::new(env.state.as_deref(), env.home.as_deref());
     // The calls handed to a worker and not yet answered, each with whether
     // it was asked to stop; the reader enters one before handing it over, so
@@ -441,6 +447,11 @@ fn serve_in(
                             .remove(&request)
                             .map(|()| Value::Null)
                             .map_err(|reason| HostError::new(ErrorCode::Io, reason)),
+                        Call::AttachmentBytes {
+                            name,
+                            offset,
+                            length,
+                        } => staging.read(&name, offset, length).and_then(to_value),
                         Call::LinkClose { stream } => {
                             link.close(stream);
                             Ok(Value::Null)
@@ -2078,7 +2089,9 @@ pub fn handle_with_progress(
             "Only a device node's link carries its panes' credentials and commands",
         )),
         Call::LinkOpen { end, .. } => Err(crate::link_bridge::unreached(end)),
-        Call::StageAttachment { .. } | Call::RemoveAttachments { .. } => Err(HostError::new(
+        Call::StageAttachment { .. }
+        | Call::RemoveAttachments { .. }
+        | Call::AttachmentBytes { .. } => Err(HostError::new(
             ErrorCode::Unsupported,
             "A node answered in its core's process stages nothing: its panes take a picked file's own path",
         )),

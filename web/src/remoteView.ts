@@ -105,8 +105,8 @@ export type RemoteBridge = {
   onMenuCommand(listener: (id: string) => void): void;
   /** Says when the tile shows or hides. */
   onVisible(listener: (visible: boolean) => void): void;
-  /** Delivers what the window that shows this screen calls its machine, that window's language and its display choices; absent from an older desktop app. */
-  onViewer?(listener: (viewer: { language: string; name: string | null; display?: unknown }) => void): void;
+  /** Delivers what the window that shows this screen calls its machine, that window's language, its display choices and what its buttons cover of this page; absent from an older desktop app. */
+  onViewer?(listener: (viewer: { language: string; name: string | null; display?: unknown; buttons?: unknown }) => void): void;
   /** Delivers each work the guest's operator asked of this screen; absent from an older desktop app. */
   onWork?(listener: (work: RemoteWork) => void): void;
   /** Tells the guest how a start it handed here ended. */
@@ -229,10 +229,13 @@ export function remoteCommands(): { onCommand(listener: (id: string) => void): (
 
 /**
  * The window that shows this screen: what it calls this machine, its
- * language, and its View menu's display choices, which this screen draws
- * with; `display` is null from an older desktop app, which sends none.
+ * language, its View menu's display choices, which this screen draws with,
+ * and how many of this page's pixels at its left end that window's buttons
+ * cover (macOS's traffic lights), which this screen's top row starts past;
+ * `display` and `buttons` are null from an older desktop app, which sends
+ * neither.
  */
-export type Viewer = { language: string; name: string | null; display: DisplayPreferences | null };
+export type Viewer = { language: string; name: string | null; display: DisplayPreferences | null; buttons: number | null };
 
 let viewer: Viewer | null = null;
 const viewerListeners = new Set<() => void>();
@@ -243,8 +246,9 @@ function hearViewer(): void {
   if (viewerHeard) return;
   viewerHeard = true;
   remoteBridge()?.onViewer?.((told) => {
-    const next: Viewer = { language: told.language, name: told.name, display: readDisplayPreferences(told.display) };
-    if (viewer && next.language === viewer.language && next.name === viewer.name && sameDisplayPreferences(next.display, viewer.display)) return;
+    const buttons = typeof told.buttons === "number" && Number.isFinite(told.buttons) && told.buttons >= 0 ? told.buttons : null;
+    const next: Viewer = { language: told.language, name: told.name, display: readDisplayPreferences(told.display), buttons };
+    if (viewer && next.language === viewer.language && next.name === viewer.name && sameDisplayPreferences(next.display, viewer.display) && next.buttons === viewer.buttons) return;
     viewer = next;
     for (const listener of viewerListeners) listener();
   });

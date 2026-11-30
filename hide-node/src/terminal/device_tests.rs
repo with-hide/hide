@@ -195,6 +195,7 @@ fn node() -> (NodeTerminals, Receiver<Opened>) {
     let attacher = FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     };
     let node = NodeTerminals::new(hide_host::kit::Installation::default());
     node.start_service(Box::new(attacher)).unwrap();
@@ -218,6 +219,15 @@ fn attach(node: &NodeTerminals, opened: &Receiver<Opened>, pane: &str) -> Opened
 struct TapSeen(Mutex<Vec<(String, Vec<u8>)>>);
 
 impl OutputSink for TapSeen {
+    fn key_refused(
+        &self,
+        _pane: &str,
+        _kind: &'static str,
+        _senders: crate::terminal::KeySenders,
+    ) -> bool {
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], _full: bool) {
         lock(&self.0).push((pane.to_owned(), bytes.to_vec()));
     }
@@ -251,6 +261,7 @@ fn a_resident_nodes_pane_goes_up_only_while_its_core_has_it_attached() {
     node.start_service(Box::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     }))
     .unwrap();
     // The node's own session, as its tap takes one on a pane that runs. A
@@ -322,6 +333,79 @@ fn a_resident_nodes_pane_goes_up_only_while_its_core_has_it_attached() {
     assert_eq!(pane.next_input(), b"typed");
 }
 
+/// A resident node's screen sink that records each key refusal it is
+/// offered and keeps them from the core.
+#[derive(Default)]
+struct RefusalsSeen(Mutex<Vec<(String, &'static str)>>);
+
+impl OutputSink for RefusalsSeen {
+    fn output(&self, _pane: &str, _bytes: &[u8], _full: bool) {}
+    fn forget(&self, _pane: &str) {}
+    fn clipboard(&self, _pane: &str, _text: &[u8]) {}
+    fn key_refused(
+        &self,
+        pane: &str,
+        kind: &'static str,
+        _senders: crate::terminal::KeySenders,
+    ) -> bool {
+        lock(&self.0).push((pane.to_owned(), kind));
+        false
+    }
+}
+
+/// A key a pane's hold refuses (here: the pane released before it
+/// attached) reaches the node's own screen sink with no core linked (the
+/// guest away), so the host that typed it hears it; the sink kept it from
+/// the core, so nothing waits to go up. No time decides who is told.
+#[test]
+fn a_key_refusal_reaches_a_resident_nodes_screen_with_no_core_linked() {
+    let (opened_tx, _opened) = channel();
+    let seen = Arc::new(RefusalsSeen::default());
+    let node = NodeTerminals::resident(
+        Arc::clone(&seen) as Arc<dyn OutputSink>,
+        ResidentFolders {
+            state_dir: std::path::PathBuf::new(),
+            holders_home: std::path::PathBuf::new(),
+        },
+        hide_host::kit::Installation::default(),
+    );
+    node.start_service(Box::new(FakeAttacher {
+        opened: Mutex::new(opened_tx),
+        refuse: Mutex::new(None),
+        holds_release: Default::default(),
+    }))
+    .unwrap();
+    // Asked to attach with no size and none from this attacher, the pane
+    // waits for one, holding the host's key.
+    TerminalNode::control(
+        &node,
+        TerminalControl::Attach {
+            pane: "w1:p1".into(),
+            size: None,
+            manual: false,
+        },
+    );
+    TerminalNode::type_into(
+        &node,
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"ls\r".to_vec()),
+        1,
+    );
+    TerminalNode::control(
+        &node,
+        TerminalControl::Release {
+            pane: "w1:p1".into(),
+            message: "hidden".into(),
+        },
+    );
+    wait_for(|| {
+        lock(&seen.0)
+            .iter()
+            .any(|(pane, kind)| pane == "w1:p1" && *kind == "terminal.input_discarded")
+    });
+    assert!(lock(&node.uplink.state).reports.is_empty());
+}
+
 /// PRD device-connect-iroh B10, D-74: a screen on the host's tap sizes a
 /// guest's pane itself, so the program draws at the host's grid and its
 /// frames reach the host; sizing only the view left the program at the
@@ -341,6 +425,7 @@ fn a_host_screens_size_resizes_a_guests_pane_so_its_frames_reach_the_host() {
     node.start_service(Box::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     }))
     .unwrap();
     TerminalNode::control(
@@ -545,6 +630,14 @@ impl DeviceSink for Heard {
 
     fn report(&self, device: &str, report: TerminalReport) {
         self.reports.lock().unwrap().push((device.into(), report));
+    }
+
+    fn keys_refused(&self, device: &str, refusal: KeyRefusal) {
+        let pane = refusal.pane().to_owned();
+        self.reports
+            .lock()
+            .unwrap()
+            .extend(refusal.reports(pane).map(|report| (device.into(), report)));
     }
 }
 
@@ -1011,6 +1104,164 @@ fn a_failed_link_refuses_keys_once_per_pane_and_never_keeps_them() {
     assert!(link.lines().is_empty());
 }
 
+fn errors_of(heard: &Heard, wanted: &str) -> Vec<String> {
+    heard
+        .reports
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(_, report)| match report {
+            TerminalReport::Error { pane, kind, .. } if kind == wanted => Some(pane.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A link that ends tells each pane whose keys it wrote after the last line
+/// it heard from the device that they may not have arrived, and no pane
+/// whose keys a line heard after them followed.
+#[test]
+fn keys_a_link_wrote_after_the_last_line_it_heard_are_told_when_it_ends() {
+    let (proxy, link, heard) = proxy();
+    let inbound = proxy.inbound();
+    link.release();
+    type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    inbound(
+        &line_of(TerminalUp::Report {
+            report: TerminalReport::State {
+                pane: "w1:p1".into(),
+                state: controlling(),
+            },
+        })
+        .unwrap(),
+    );
+    type_keys(&proxy, "w1:p2".into(), b"pwd\r".to_vec(), 2);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p2", b"pwd\r"));
+    *link.fail.lock().unwrap() = Some(LineRefused::Ended("the link closed".into()));
+    type_keys(&proxy, "w1:p3".into(), b"make\r".to_vec(), 3);
+    wait_for(|| !errors_of(&heard, "terminal.input_unconfirmed").is_empty());
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p2"]);
+    assert!(
+        errors_of(&heard, "terminal.input_discarded").is_empty(),
+        "keys never written on a link that failed are the pane's disconnected state's to show"
+    );
+}
+
+/// A line the device sent while a key was still on its way down does not
+/// clear that key: the key is set unheard once written, after the line was
+/// handled, and is told when the link ends.
+#[test]
+fn a_line_heard_while_a_key_is_on_its_way_leaves_that_key_unheard() {
+    let (proxy, link, heard) = proxy();
+    let inbound = proxy.inbound();
+    link.release();
+    type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    *link.open.lock().unwrap() = false;
+    type_keys(&proxy, "w1:p2".into(), b"pwd\r".to_vec(), 2);
+    // The writer took the key and waits on the link with it.
+    wait_for(|| {
+        let state = lock(&proxy.shared.state);
+        state.lines.is_empty() && state.keys.contains_key("w1:p2")
+    });
+    inbound(
+        &line_of(TerminalUp::Report {
+            report: TerminalReport::State {
+                pane: "w1:p1".into(),
+                state: controlling(),
+            },
+        })
+        .unwrap(),
+    );
+    link.release();
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p2", b"pwd\r"));
+    *link.fail.lock().unwrap() = Some(LineRefused::Ended("the link closed".into()));
+    type_keys(&proxy, "w1:p3".into(), b"make\r".to_vec(), 3);
+    wait_for(|| !errors_of(&heard, "terminal.input_unconfirmed").is_empty());
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p2"]);
+}
+
+/// A heard line clears only the keys written before it was read, in a
+/// review's order: the reader looks, the writer writes a key, the reader
+/// clears what it saw; and two keys written at once are two numbers.
+#[test]
+fn a_key_written_after_a_line_was_read_stays_unheard() {
+    let flight = crate::terminal::flight::Flight::default();
+    let mut unheard = HashMap::new();
+    unheard.insert("w1:p1", flight.wrote());
+    let seen = flight.read().unwrap();
+    unheard.insert("w1:p2", flight.wrote());
+    flight.heard(seen);
+    unheard.retain(|_, last| flight.unheard(*last));
+    assert_eq!(
+        unheard.keys().copied().collect::<HashSet<_>>(),
+        HashSet::from(["w1:p2"])
+    );
+    unheard.clear();
+    unheard.insert("w1:p1", flight.wrote());
+    let seen = flight.read().unwrap();
+    unheard.insert("w1:p2", flight.wrote());
+    flight.heard(seen);
+    unheard.retain(|_, last| flight.unheard(*last));
+    assert_eq!(
+        unheard.keys().copied().collect::<HashSet<_>>(),
+        HashSet::from(["w1:p2"])
+    );
+}
+
+/// A link the writer ends because it fell behind tells the panes whose keys
+/// it wrote unheard before it stalled, as a link that failed does.
+#[test]
+fn a_stalled_link_tells_the_keys_it_wrote_unheard() {
+    let (proxy, link, heard) = proxy();
+    link.release();
+    type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    *link.open.lock().unwrap() = false;
+    stall(&proxy);
+    wait_for(|| lock(&proxy.shared.state).lines.is_empty());
+    for _ in 0..MAX_WAITING_LINES + 1 {
+        proxy.view("w1:p1", SIZE, false);
+    }
+    assert!(lock(&proxy.shared.state).end_link, "the link stalled");
+    link.release();
+    wait_for(|| link.ended.lock().unwrap().is_some());
+    wait_for(|| !errors_of(&heard, "terminal.input_unconfirmed").is_empty());
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p1"]);
+}
+
+/// A link that stops with keys still waiting refuses them to whoever typed
+/// them, and tells the keys it wrote unheard, since the pane may read no
+/// end at all: a new link may already be on its way.
+#[test]
+fn a_link_that_stops_with_keys_waiting_refuses_them() {
+    let (proxy, link, heard) = proxy();
+    link.release();
+    type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    *link.open.lock().unwrap() = false;
+    type_keys(&proxy, "w1:p2".into(), b"one".to_vec(), 2);
+    // The writer took "one" and waits on the link with it.
+    wait_for(|| {
+        let state = lock(&proxy.shared.state);
+        state.lines.is_empty() && state.keys.contains_key("w1:p2")
+    });
+    type_keys(&proxy, "w1:p2".into(), b"two\r".to_vec(), 3);
+    wait_for(|| !lock(&proxy.shared.state).lines.is_empty());
+    let shared = Arc::clone(&proxy.shared);
+    drop(proxy);
+    link.release();
+    // The writer was in the middle of "one" when the link stopped: it was
+    // written, unheard, and "two" never was.
+    wait_for(|| errors_of(&heard, "terminal.input_unconfirmed").len() == 2);
+    assert_eq!(errors_of(&heard, "terminal.input_discarded"), ["w1:p2"]);
+    let mut unheard = errors_of(&heard, "terminal.input_unconfirmed");
+    unheard.sort();
+    assert_eq!(unheard, ["w1:p1", "w1:p2"]);
+    drop(shared);
+}
+
 /// Keys to more panes than a report-once set remembers are all refused,
 /// the panes past it are told once between them, and the set stays bounded
 /// whatever pane ids the keys name; a forgotten pane leaves it.
@@ -1072,6 +1323,55 @@ fn a_devices_error_reaches_the_core_as_a_note() {
     ));
 }
 
+/// A device's refusal of the operator's keys reaches the screen as this
+/// node's own would, an error, one a window per pane and kind with the rest
+/// counted; another kind of the device's errors stays a note.
+#[test]
+fn a_devices_key_refusal_reaches_the_screen_once_a_window() {
+    let (proxy, _link, heard) = proxy();
+    let inbound = proxy.inbound();
+    let error = |kind: &str| {
+        line_of(TerminalUp::Report {
+            report: TerminalReport::Error {
+                pane: "w1:p1".into(),
+                kind: kind.into(),
+                message: "chosen by the device".into(),
+            },
+        })
+        .unwrap()
+    };
+    for kind in [
+        "terminal.input_discarded",
+        "terminal.input_discarded",
+        "terminal.input_overflow",
+        "terminal.input_unconfirmed",
+        "terminal.write_failed",
+    ] {
+        inbound(&error(kind));
+    }
+    assert_eq!(errors_of(&heard, "terminal.input_discarded"), ["w1:p1"]);
+    assert_eq!(errors_of(&heard, "terminal.input_overflow"), ["w1:p1"]);
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p1"]);
+    assert!(errors_of(&heard, "terminal.write_failed").is_empty());
+    assert!(
+        heard
+            .reports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, report)| matches!(
+                report,
+                TerminalReport::Note { kind, .. } if kind == "terminal.write_failed"
+            ))
+    );
+    let counted = lock(&proxy.shared.state).refusals.close();
+    assert_eq!(counted.len(), 1);
+    assert_eq!(
+        (counted[0].kind, counted[0].count),
+        ("terminal.input_discarded", 1)
+    );
+}
+
 /// A proxy with no writer, whose record window stays open for the test, so
 /// the records its lines make are emitted on the test's thread and no
 /// second can pass mid-flood.
@@ -1081,6 +1381,7 @@ fn held_proxy() -> (ProxyShared, Arc<Heard>) {
         device: "mini".into(),
         link: 7,
         permits: Arc::default(),
+        flight: Default::default(),
         state: Mutex::default(),
         ready: Condvar::new(),
         sink: Arc::clone(&heard) as Arc<dyn DeviceSink>,

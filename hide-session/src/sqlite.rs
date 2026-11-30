@@ -131,9 +131,10 @@ const BUSY_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 /// The VFS forbids writes even if the provider removes a WAL between
 /// admission and SQLite opening it. A checkpointed main is read without
 /// asking SQLite to create companions; a live WAL retains locking.
-/// Whether the read met the provider writing is decided here, at the read's
-/// two edges: the database held when the read takes its snapshot, or its
-/// files changed by the time the read ends ([`ReadRefusal::InMotion`]).
+/// Whether the read met the provider writing is decided here, by the read's
+/// fence: the database held when the read takes its snapshot, or its files
+/// changed by the time the read ends or a step of it fails
+/// ([`ReadRefusal::InMotion`]).
 pub(crate) fn with_read<T>(
     home: &Path,
     folder: &Path,
@@ -165,11 +166,34 @@ pub(crate) fn with_read<T>(
         std::sync::TryLockError::WouldBlock => ReadRefusal::InMotion(reasons.busy),
         std::sync::TryLockError::Poisoned(_) => unreadable(),
     })?;
-    // Drop order matters: Source's raw handles close before this gate opens.
+    // Drop order matters: Source's raw handles close, at the end of
+    // `read_admitted`, before this gate opens.
     let source = Source::admit(home, &path).map_err(|fence| fence.refusal(reasons))?;
-    let failed = |error: &rusqlite::Error| refusal(reasons, error);
+    read_admitted(source, &path, reasons, steps, read)
+}
+
+/// The read of the database at `path` that `source` admitted, ended by the
+/// fence's second edge. A step that fails asks the fence first: a provider
+/// that removed or replaced a file the read admitted, as agy and OpenCode
+/// remove their WAL when they quit, leaves SQLite unable to open what was
+/// admitted, and that read met the writer as one whose files changed by its
+/// end did.
+fn read_admitted<T>(
+    source: Source,
+    path: &Path,
+    reasons: &Reasons,
+    steps: usize,
+    read: impl FnOnce(&Connection) -> T,
+) -> Result<T, ReadRefusal> {
+    // Validating closes descriptors on the database's inodes, which drops
+    // this process's POSIX locks on it (`read_gate`): harmless here, since a
+    // failed step ends the read and nothing reads through the connection again.
+    let failed = |error: &rusqlite::Error| match source.validate() {
+        Err(fence) => fence.refusal(reasons),
+        Ok(()) => refusal(reasons, error),
+    };
     let connection = open_readonly(
-        &read_uri(&path, !source.checkpointed_wal)
+        &read_uri(path, !source.checkpointed_wal)
             .map_err(|reason| ReadRefusal::Refused(reason.to_owned()))?,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
@@ -442,6 +466,50 @@ mod tests {
             std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
             1
         );
+    }
+
+    const REASONS: Reasons = Reasons {
+        busy: "busy",
+        unreadable: "unreadable",
+        changed: "changed",
+        work: "work",
+    };
+
+    /// A file the fence admits and SQLite cannot read, which no writer moved,
+    /// keeps SQLite's own refusal: a read a moment later would not answer it
+    /// either, and the session's proof goes with it (ADR 0017).
+    #[test]
+    fn an_unmoved_file_sqlite_cannot_read_is_refused_not_in_motion() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("conversations.db");
+        std::fs::write(&path, [0x5a; 4096]).unwrap();
+        let source = Source::admit(home.path(), &path).unwrap();
+        let result = read_admitted(source, &path, &REASONS, 1_000_000, |_| ());
+        assert_eq!(result, Err(ReadRefusal::Refused("unreadable".into())));
+    }
+
+    /// agy and OpenCode remove their WAL and its index as they quit, so a
+    /// read that admitted them finds SQLite unable to open what it admitted:
+    /// that read met the writer, as one whose files changed by its end did,
+    /// and a read a moment later answers (with-hide/hide#3262).
+    #[test]
+    fn a_wal_removed_between_admission_and_open_is_in_motion() {
+        let (home, path) = checkpointed();
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch("PRAGMA wal_autocheckpoint=0; INSERT INTO sample VALUES (2);")
+            .unwrap();
+        let source = Source::admit(home.path(), &path).unwrap();
+        assert!(!source.checkpointed_wal, "the writer's WAL is live");
+        // The last connection checkpoints and removes the WAL and its index.
+        drop(writer);
+        assert!(!path.with_file_name("opencode.db-wal").exists());
+        let result = read_admitted(source, &path, &REASONS, 1_000_000, |db| {
+            db.query_row("SELECT count(*) FROM sample", [], |row| {
+                row.get::<_, i64>(0)
+            })
+        });
+        assert_eq!(result, Err(ReadRefusal::InMotion("changed")));
     }
 
     #[test]

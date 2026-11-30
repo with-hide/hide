@@ -59,7 +59,7 @@ export function egressWords(state: EgressState): string {
   }
 }
 
-type Listener = { port: number; secret: string };
+export type Listener = { port: number; secret: string };
 type Pair = {
   device: string;
   key: string;
@@ -72,18 +72,18 @@ type Pair = {
   asked: boolean;
   asking: Promise<EgressState> | null;
   /**
-   * The storage of each device whose loopback pages its screen loads, by
+   * The storage of each device whose web pages its screen loads, by
    * the page's device, oldest use first (`devicePartition`), proxied as the
    * pair's own partitions are; at most `MAX_DEVICE_PARTITIONS`.
    */
-  devices: Map<string, string>;
+  devices: Map<string, { partition: string; listener: Listener }>;
 };
 
 /**
  * The devices of one pair whose pages keep storage at once: a device's
- * loopback pages each keep one in-memory session (`remoteDevicePartition`).
+ * web pages each keep one in-memory session (`remoteDevicePartition`).
  * Past it the oldest one no page uses is cleared and dropped; with all of
- * them in use, a page of another device is refused `browser_route_limit`.
+ * them in use, a page of another device is refused `browser_device_limit`.
  */
 export const MAX_DEVICE_PARTITIONS = 8;
 
@@ -113,6 +113,12 @@ export type EgressDeps = {
 };
 
 type EgressSession = Pick<Session, "setProxy" | "closeAllConnections" | "clearStorageData" | "clearCache">;
+
+/** Set the existing device session's route before its first request. */
+export async function prepareDeviceProxy(pages: EgressSession, listener: Listener): Promise<void> {
+  await pages.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${listener.port}`, proxyBypassRules: "<-loopback>" });
+  await pages.closeAllConnections();
+}
 
 export class RemoteEgress {
   private readonly pairs = new Map<string, Pair>();
@@ -146,49 +152,47 @@ export class RemoteEgress {
   holds(device: string, key: string, partition: string): boolean {
     const pair = this.pairs.get(pairName(device, key));
     if (!pair || pair.pairing === null) return false;
-    return partition === this.partition(device, key) || partition === this.filePartition(device, key) || [...pair.devices.values()].includes(partition);
+    return partition === this.partition(device, key) || partition === this.filePartition(device, key) || [...pair.devices.values()].some((held) => held.partition === partition);
   }
 
   /**
-   * The partition the loopback pages of `page`, one of the pair's machine's
+   * The partition the web pages of `page`, one of the pair's machine's
    * devices, load in (`remoteDevicePartition`), its proxy set before it is
-   * answered: the pair's listener's, as its other partitions'. Refused
-   * `not_connected` before the pair is ready, and `browser_route_limit`
+   * answered: the device-bound listener the core answered. Refused
+   * `not_connected` before the pair is ready, and `browser_device_limit`
    * when `MAX_DEVICE_PARTITIONS` devices' pages are open; at the cap
    * otherwise the oldest one no page uses is cleared and dropped first.
    */
-  async devicePartition(device: string, key: string, page: string): Promise<string | { refused: string }> {
+  async devicePartition(device: string, key: string, page: string, listener: Listener): Promise<string | { refused: string }> {
     const pair = this.pairs.get(pairName(device, key));
     if (!pair || pair.pairing === null || !this.ready(device, key) || !pair.listener) return { refused: "not_connected" };
     const partition = remoteDevicePartition(device, key, pair.pairing, page);
     const held = pair.devices.get(page);
-    if (held === partition) {
+    if (held?.partition === partition && held.listener.port === listener.port && held.listener.secret === listener.secret) {
       // Its newest use: the oldest one goes first at the cap.
       pair.devices.delete(page);
-      pair.devices.set(page, partition);
+      pair.devices.set(page, { partition, listener });
       return partition;
     }
-    if (pair.devices.size >= MAX_DEVICE_PARTITIONS) {
-      const idle = [...pair.devices].find(([, used]) => !this.deps.inUse?.(used));
+    if (!held && pair.devices.size >= MAX_DEVICE_PARTITIONS) {
+      const idle = [...pair.devices].find(([, used]) => !this.deps.inUse?.(used.partition));
       if (!idle) {
         this.deps.log.event("remote.device_storage_full", { device });
-        return { refused: "browser_route_limit" };
+        return { refused: "browser_device_limit" };
       }
       pair.devices.delete(idle[0]);
-      void this.drop(idle[1]);
+      void this.drop(idle[1].partition);
+      void this.letGo(device, key, idle[0], idle[1].listener.port);
     }
-    const { port } = pair.listener;
     try {
-      const pages = this.sessionOf(partition);
-      await pages.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: "<-loopback>" });
-      await pages.closeAllConnections();
+      await prepareDeviceProxy(this.sessionOf(partition), listener);
     } catch (error) {
       this.deps.log.event("remote.egress_failed", { detail: String(error) });
       return { refused: "not_connected" };
     }
     // The pair ended, or took another listener, while the proxy was set.
-    if (this.pairs.get(pairName(device, key)) !== pair || pair.listener?.port !== port || remoteDevicePartition(device, key, pair.pairing, page) !== partition) return { refused: "not_connected" };
-    pair.devices.set(page, partition);
+    if (this.pairs.get(pairName(device, key)) !== pair || remoteDevicePartition(device, key, pair.pairing, page) !== partition) return { refused: "not_connected" };
+    pair.devices.set(page, { partition, listener });
     return partition;
   }
 
@@ -268,7 +272,7 @@ export class RemoteEgress {
       pair.listener = null;
       pair.proxied = null;
       try {
-        for (const proxied of [partition, remoteFilePartition(pair.device, pair.key, pairing), ...pair.devices.values()]) {
+        for (const proxied of [partition, remoteFilePartition(pair.device, pair.key, pairing)]) {
           const pages = this.sessionOf(proxied);
           await pages.setProxy({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: "<-loopback>" });
           await pages.closeAllConnections();
@@ -299,6 +303,9 @@ export class RemoteEgress {
     if (host !== "127.0.0.1") return null;
     for (const pair of this.pairs.values()) {
       if (pair.listener?.port === port) return { username: "hide", password: pair.listener.secret };
+      for (const held of pair.devices.values()) {
+        if (held.listener.port === port) return { username: "hide", password: held.listener.secret };
+      }
     }
     return null;
   }
@@ -326,18 +333,30 @@ export class RemoteEgress {
     this.releasing.set(name, done);
   }
 
-  private async letGo(device: string, key: string): Promise<void> {
+  /** A closed device display releases its pipe; its session keeps the device's storage. */
+  releaseIdleDevices(device: string, key: string): void {
+    const pair = this.pairs.get(pairName(device, key));
+    if (!pair) return;
+    for (const [page, held] of pair.devices) {
+      if (!this.deps.inUse?.(held.partition)) void this.letGo(device, key, page, held.listener.port);
+    }
+  }
+
+  private async letGo(device: string, key: string, page?: string, port?: number): Promise<void> {
     const daemon = this.deps.daemon();
     if (!daemon) return;
     try {
-      await (this.deps.fetch ?? fetch)(this.address(daemon, device, key), { method: "DELETE", headers: { authorization: `Bearer ${daemon.token}` }, signal: AbortSignal.timeout(3_000) });
+      await (this.deps.fetch ?? fetch)(`${this.address(daemon, device, key)}${page === undefined ? "" : `&page=${encodeURIComponent(page)}&port=${port}`}`, { method: "DELETE", headers: { authorization: `Bearer ${daemon.token}` }, signal: AbortSignal.timeout(3_000) });
     } catch {
       this.deps.log.event("remote.egress_release_failed", {});
     }
   }
 
   private dropDevices(pair: Pair): void {
-    for (const partition of pair.devices.values()) void this.drop(partition);
+    for (const [page, held] of pair.devices) {
+      void this.drop(held.partition);
+      void this.letGo(pair.device, pair.key, page, held.listener.port);
+    }
     pair.devices.clear();
   }
 

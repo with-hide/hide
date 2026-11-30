@@ -142,8 +142,12 @@ Native evidence becomes usable after the existing reader observes it; the submit
 Candidate, item and token counts remain hard bounded; [PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#project-memory-cost-contract) owns the measurement conditions and this limit.
 A node whose link to the core is down refuses at once with `hide_unavailable`; the hook then records `memory.unavailable`, or `memory.deadline` for an answer that did not come in time, at most once per ten minutes in its private diagnostics, and the turn goes on without Memory.
 A panic on the thread that asks is recorded the same way as `memory.panicked`.
-Stdin is read through a nonblocking descriptor until EOF, the size cap, or the 500 ms payload wait.
-Windows has no nonblocking read of a pipe, so there a reader thread collects stdin and the helper stops waiting for it at the same point.
+Stdin is read through a nonblocking descriptor until EOF or the size cap, and only a wait for input that is not there yet ends, after the 500 ms payload wait.
+The wait is counted from the read, not from the hook's start, so a hook that reaches its read late on a machine too busy to run it still reads what its runtime already wrote.
+Counted from the start, the wait was over before it began for such a hook and the input was dropped where it lay: of 2000 prompt hooks run at background priority on a loaded Mac, each with its input complete in a file, 22 gave up on it, and none of 2000 run beside them with the wait counted from the read.
+A prompt whose input was dropped names no digest, so the core answers Hide's own bell as an operator's prompt and the letter waits for another bell ([letters-while-working.md](../delivery/letters-while-working.md)); the mini's daily journey of 2026-11-30 spent two bells in a row that way, on a machine another account's build was loading.
+The inner prompt hook waits for the outer hook's write for as long as the letter intake has, not for the payload wait: the outer hook holds the bytes and always closes.
+Windows has no nonblocking read of a pipe, so there a reader thread collects stdin and the helper stops waiting for it 500 ms after it began to.
 Current Claude Code and Codex `UserPromptSubmit` input and output shapes are fixed by sanitized fixtures in `hide-agent-hooks/tests/fixtures/`.
 The app probes the installed runtime binaries with a 750 ms bounded version check and requires each agent's declared minimum for Memory injection, Claude Code 2.1.278 and Codex 0.155.1 ([The oldest version of each agent](agent-support.md#the-oldest-version-of-each-agent)).
 A runtime below that capability is diagnosed as `Update required` without disabling a supported installed runtime or Sessions browsing.

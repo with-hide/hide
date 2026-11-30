@@ -11,7 +11,7 @@ The headings after the table keep every section name and anchor this file had, s
 | Piece | Code |
 | --- | --- |
 | [Install, build from source and verify](install/install-release.md) | `desktop/scripts/package.mjs`, `desktop/scripts/smoke-package.mjs`, `desktop/resources/`, `.github/workflows/package.yml`, `.github/workflows/release-candidate.yml` |
-| [Per-system support record](install/systems.md) | `hide-platform/`, `desktop/src/main/`, `hide-agent-hooks/tests/it/windows_hook_command.rs`, `hide-agent-hooks/tests/it/windows_scripts.rs`, `.github/workflows/pr.yml`, `.github/workflows/os-contract.yml`, `.github/workflows/package.yml`, `.github/workflows/nightly.yml` |
+| [Per-system support record](install/systems.md) | `hide-platform/`, `desktop/src/main/`, `hided/src/browser_routes.rs`, `hided/src/screen_net.rs`, `hide-agent-hooks/tests/it/windows_hook_command.rs`, `hide-agent-hooks/tests/it/windows_scripts.rs`, `.github/workflows/pr.yml`, `.github/workflows/os-contract.yml`, `.github/workflows/package.yml`, `.github/workflows/nightly.yml` |
 | [First launch and the install kit](install/first-launch.md) | `hide-kit/src/agent_kit.rs`, `hide-kit/src/coordination_retirement.rs`, `hide-kit/src/retirement_inspection.rs`, `hide-kit/src/legacy.rs`, `hide-kit/src/hooks.rs`, `hided/src/core_install/` |
 | [Hide state folder layout](install/state-folders.md) | `hide-kit/src/layout.rs`, `hide-kit/src/holders.rs`, `hided/src/attachments.rs`, `hide-agent-hooks/` |
 | [Connect a phone or another computer](install/connect.md) | `hided/src/mobile/`, `hided/src/moved_core.rs`, `hide-peer/`, `hide-node/src/ssh/`, `hide-relay-protocol/` |

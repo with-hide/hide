@@ -10,6 +10,8 @@ import { movesOperatorFocus, numbered } from "./operatorFocus";
 import { showProjectOpened } from "./opening";
 import { noteArrival, probeEnabled } from "./probe";
 import { useShellStore, type TerminalChunk } from "./store";
+import { frameKeysNotice } from "./errorNotice";
+import { useUiStore } from "./ui";
 import type { ProgramCopy } from "./clipboard";
 import { hostBridge, hostKind } from "./host";
 import type { ViewCommentAnchor } from "./snapshot";
@@ -277,6 +279,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         const refusal = frame.payload as unknown as { path: string; reason: string };
         receiveBytesRefusal(refusal.path, refusal.reason);
         return;
+      }
+      if (frame.type === "error") {
+        const notice = frameKeysNotice(frame);
+        if (notice) useUiStore.getState().showNotice(notice);
       }
       const chunks = useShellStore.getState().applyFrame(frame);
       revision = useShellStore.getState().revision;

@@ -50,7 +50,7 @@ export type PairJoin = {
 export type PairingVerb = "share" | "end_share" | "join" | "compare" | "dismiss_join" | "answer" | "pause" | "resume" | "remove" | "request" | "dismiss_request" | "retry" | "update" | "look_ssh" | "pair_ssh" | "look_wsl" | "pair_wsl" | "rename" | "look_switch" | "switch" | "add_server";
 
 /** What a machine reached over SSH said about pairing that way (hided `pairing_ssh::Looked`). */
-export type SshLook = { state: "ready" | "absent" | "update_there" | "refused" | "not_running" | "not_reached"; system?: string };
+export type SshLook = { state: "ready" | "update_here" | "absent" | "update_there" | "unread" | "refused" | "not_running" | "not_reached"; system?: string; app?: boolean | null };
 
 /** The daemon's answer to one `pairing_*` event, for the window that sent it. */
 export type PairingResult = {
@@ -128,7 +128,13 @@ export type Peer = {
 /** Why an SSH route waits for the operator (`contracts/snapshot-wire-enums.json`: `peer_ssh_blocked`). */
 export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
 
-/** Why this machine's update of the Hide it started on `peer` did not happen; none when it did not fail. */
+/**
+ * Why this machine's update of the Hide it started on `peer` did not happen,
+ * for a cause Retry can change; none when it did not fail, and none for
+ * `update_failed`, whose cause (no release of this build for that system,
+ * a build that did not go in) Retry cannot change while the two connect:
+ * it stays in the diagnostic log and `hide device list` (design principle 13).
+ */
 function updateFailure(update: Peer["update"]): MessageKey | null {
   switch (update) {
     case "update_not_reached":
@@ -137,8 +143,6 @@ function updateFailure(update: Peer["update"]): MessageKey | null {
       return "pairing.update.rolledBack";
     case "update_busy":
       return "pairing.update.busy";
-    case "update_failed":
-      return "pairing.update.failed";
     default:
       return null;
   }
@@ -225,40 +229,59 @@ export function directionKey(peer: Peer): MessageKey {
 export type PeerAction = "retry" | "resume_outgoing" | "resume_incoming" | "remove_outgoing" | "update_there" | null;
 
 /**
+ * Where a paired machine stands, first what the operator would act on: the
+ * one state its Settings row says and its screen's stage reads
+ * (`screenState`). `paused` is the direction this computer opens,
+ * `paused_incoming` the one the other computer opens.
+ */
+export type MachineState = "update_here" | "update_here_asked" | "update_there" | "update_there_asked" | "updating" | "update_failed" | "unpaired" | "removing" | "paused" | "paused_incoming" | "paused_there" | "confirming" | "not_connected" | "connected";
+
+/**
+ * What stops this computer's own way into the machine, from its grant:
+ * paused here, paused there, or waiting for the other computer to confirm.
+ * The row says it in its order (`peerState`) and the stage reads it before
+ * the connection whatever the row said first (`screenState`).
+ */
+export function grantStop(peer: Peer): "paused" | "paused_there" | "confirming" | null {
+  return peer.opens === "paused" || peer.opens === "paused_there" || peer.opens === "confirming" ? peer.opens : null;
+}
+
+/**
  * A paired machine's one state line (B21, B25, B27): the state the operator
  * would act on first, said once. A machine that connects says only how.
  */
-export function peerState(peer: Peer): { key: MessageKey; tone: "ok" | "muted" | "warn"; action: PeerAction; reason: MessageKey | null } {
-  const line = (key: MessageKey, tone: "ok" | "muted" | "warn", action: PeerAction = null, reason: MessageKey | null = null) => ({ key, tone, action, reason });
+export function peerState(peer: Peer): { state: MachineState; key: MessageKey; tone: "ok" | "muted" | "warn"; action: PeerAction; reason: MessageKey | null } {
+  const line = (state: MachineState, key: MessageKey, tone: "ok" | "muted" | "warn", action: PeerAction = null, reason: MessageKey | null = null) => ({ state, key, tone, action, reason });
   // Two Hides too far apart to connect (B22): the older one updates. This
   // computer's own app does it here, from its notice (`PeerUpdateNotice`)
   // or because the other computer, which opens this one, asked; the other
   // computer is asked from here only by a computer that opens it.
-  if (peer.update === "here") return line("pairing.state.updateHere", "warn");
-  if (peer.update === "here_asked") return line("pairing.state.updateHereAsked", "warn");
-  if (peer.update === "there") return line("pairing.state.updateThere", "warn", peer.opens === "active" ? "update_there" : null);
-  if (peer.update === "there_asked") return line("pairing.state.updateThereAsked", "muted");
+  if (peer.update === "here") return line("update_here", "pairing.state.updateHere", "warn");
+  if (peer.update === "here_asked") return line("update_here_asked", "pairing.state.updateHereAsked", "warn");
+  if (peer.update === "there") return line("update_there", "pairing.state.updateThere", "warn", peer.opens === "active" ? "update_there" : null);
+  if (peer.update === "there_asked") return line("update_there_asked", "pairing.state.updateThereAsked", "muted");
   // The Hide this machine started there is this machine's to update: the
   // row says it is doing so, or why it did not and offers it again (B23).
-  if (peer.update === "updating") return line("pairing.state.updating", "muted");
+  if (peer.update === "updating") return line("updating", "pairing.state.updating", "muted");
   const failed = updateFailure(peer.update);
-  if (failed) return line("pairing.state.updateFailed", "warn", "retry", failed);
-  if (peer.opens === "unpaired") return line("pairing.state.unpaired", "warn", "remove_outgoing");
-  if (peer.opens === "removing") return line("pairing.state.removing", "warn");
+  if (failed) return line("update_failed", "pairing.state.updateFailed", "warn", "retry", failed);
+  if (peer.opens === "unpaired") return line("unpaired", "pairing.state.unpaired", "warn", "remove_outgoing");
+  if (peer.opens === "removing") return line("removing", "pairing.state.removing", "warn");
   // A pair with two directions says which one is paused: "paused" beside
   // "each opens the other" would leave the operator to guess.
   const both = peer.opens != null && peer.opened_by != null;
-  if (peer.opens === "paused") return line(both ? "pairing.state.pausedOutgoing" : "pairing.state.paused", "muted", "resume_outgoing");
-  if (peer.opened_by === "paused") return line(both ? "pairing.state.pausedIncoming" : "pairing.state.paused", "muted", "resume_incoming");
-  if (peer.opens === "paused_there") return line("pairing.state.pausedThere", "muted");
-  if (peer.opens === "confirming") return line("pairing.state.confirming", "muted");
+  const stop = grantStop(peer);
+  if (stop === "paused") return line("paused", both ? "pairing.state.pausedOutgoing" : "pairing.state.paused", "muted", "resume_outgoing");
+  if (peer.opened_by === "paused") return line("paused_incoming", both ? "pairing.state.pausedIncoming" : "pairing.state.paused", "muted", "resume_incoming");
+  if (stop === "paused_there") return line("paused_there", "pairing.state.pausedThere", "muted");
+  if (stop === "confirming") return line("confirming", "pairing.state.confirming", "muted");
   if (!peer.connected) {
     const reason: MessageKey | null = peer.reason === "relay_monthly_limit" ? "pairing.reason.relayMonthlyLimit" : peer.reason === "relay_unreachable" ? "pairing.reason.relayUnreachable" : null;
-    return line("pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);
+    return line("not_connected", "pairing.state.notConnected", "warn", peer.opens != null ? "retry" : null, reason);
   }
   // Connected says only that: the path it takes is the row's Connection
   // details (`peerRouteKey`), and a relay path adds its tip (`relayTip`).
-  return line("pairing.state.connected", "ok");
+  return line("connected", "pairing.state.connected", "ok");
 }
 
 /** The path a connected machine's connection takes now, in one word (D-86); null while it is not connected. */
@@ -356,6 +379,7 @@ export function sshLookLine(look: SshLook | null | undefined): { key: MessageKey
     case "absent":
       return { key: "pairing.ssh.absentAdd", tone: "muted" };
     case "update_there":
+    case "unread":
       return { key: "pairing.ssh.updateThere", tone: "warn" };
     case "refused":
       return { key: "pairing.ssh.refusedThere", tone: "warn" };
@@ -387,6 +411,8 @@ export function refusalKey(reason: string | null | undefined): MessageKey | null
       return "pairing.ssh.absent";
     case "ssh_update_there":
       return "pairing.ssh.updateThere";
+    case "ssh_not_updated":
+      return "pairing.ssh.notUpdated";
     case "ssh_refused_there":
       return "pairing.ssh.refusedThere";
     case "ssh_hide_not_running":

@@ -40,17 +40,17 @@ describe("open in default browser", () => {
     }
   });
 
-  it("offers no loopback page of another machine, whose localhost the default browser would read as this one's", () => {
+  it("offers no local-network page of another machine in this machine's default browser", () => {
     for (const address of ["http://localhost:8765/", "http://LOCALHOST.:8765/", "http://127.0.0.1:8765/a", "http://127.42.0.9/", "http://[::1]:8765/", "http://[::ffff:127.0.0.1]:8765/", "http://[::127.0.0.1]/", "http://0.0.0.0:8765/", "http://[::]:8765/", "http://[::ffff:0.0.0.0]:8765/"]) {
       expect(defaultBrowserAddress(address, "devbox", "mac")).toBeNull();
       expect(defaultBrowserAddress(address, "mac", "mac")).not.toBeNull();
     }
     expect(defaultBrowserAddress("https://example.com/", "devbox", "mac")).toBe("https://example.com/");
     expect(defaultBrowserAddress("http://localhost.example.com/", "devbox", "mac")).toBe("http://localhost.example.com/");
-    // A device's LAN page loads from this machine's network in the display
-    // too, so the default browser opens the same page (#3086).
-    expect(defaultBrowserAddress("http://[::ffff:10.0.0.1]/", "devbox", "mac")).toBe("http://[::ffff:a00:1]/");
-    expect(defaultBrowserAddress("http://printer.local/", "devbox", "mac")).toBe("http://printer.local/");
+    for (const address of ["http://[::ffff:10.0.0.1]/", "http://printer.local/", "http://printer/", "http://100.64.0.1/", "http://169.254.169.254/"]) {
+      expect(defaultBrowserAddress(address, "devbox", "mac")).toBeNull();
+      expect(defaultBrowserAddress(address, "mac", "mac")).not.toBeNull();
+    }
   });
 
   // In another computer's screen the default browser is the showing

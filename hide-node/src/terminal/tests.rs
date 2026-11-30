@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use super::*;
@@ -8,15 +9,29 @@ pub(super) const WAIT: Duration = Duration::from_secs(5);
 /// What a stand-in session writes, one JSON value per call, in the form the
 /// tests read: its input, its pastes, its resizes and redraws, its wheels
 /// and its release. Named keys are refused, as by a transport that does not
-/// read them.
-pub(super) struct FakeWriter(pub(super) Box<dyn Write + Send>);
+/// read them. A release is answered by the session's end, as a holder
+/// answers it, unless the test holds the answer back.
+pub(super) struct FakeWriter {
+    sink: Box<dyn Write + Send>,
+    answer: Sender<SessionEvent>,
+    holds_release: Arc<AtomicBool>,
+}
 
 impl FakeWriter {
+    /// A stand-in writer into `sink` whose release no one answers.
+    pub(super) fn into(sink: Box<dyn Write + Send>) -> Self {
+        Self {
+            sink,
+            answer: channel().0,
+            holds_release: Default::default(),
+        }
+    }
+
     fn line(&mut self, value: serde_json::Value) -> std::io::Result<()> {
         let mut line = value.to_string();
         line.push('\n');
-        self.0.write_all(line.as_bytes())?;
-        self.0.flush()
+        self.sink.write_all(line.as_bytes())?;
+        self.sink.flush()
     }
 }
 
@@ -63,7 +78,14 @@ impl SessionWriter for FakeWriter {
     }
 
     fn release(&mut self) -> std::io::Result<()> {
-        self.line(json!({"type": "terminal.release"}))
+        self.line(json!({"type": "terminal.release"}))?;
+        if !self.holds_release.load(Ordering::Acquire) {
+            let _ = self.answer.send(SessionEvent::Ended {
+                category: "released",
+                message: "released".to_owned(),
+            });
+        }
+        Ok(())
     }
 
     /// Refused, as by a holder built before submissions; [`holder_like`]
@@ -73,7 +95,7 @@ impl SessionWriter for FakeWriter {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
+        self.sink.flush()
     }
 }
 
@@ -202,6 +224,9 @@ impl Opened {
 pub(super) struct FakeAttacher {
     pub(super) opened: Mutex<Sender<Opened>>,
     pub(super) refuse: Mutex<Option<String>>,
+    /// Its sessions leave a release unanswered, as a holder that has not
+    /// read it yet.
+    pub(super) holds_release: Arc<AtomicBool>,
 }
 
 impl Attacher for FakeAttacher {
@@ -213,6 +238,8 @@ impl Attacher for FakeAttacher {
             OpenFailure::retried(format!("Pane {pane} has no reported terminal size"))
         })?;
         let (output, events) = channel();
+        let answer = output.clone();
+        let cut = output.clone();
         let (written, input) = channel();
         let writes = Writes::default();
         self.opened
@@ -228,12 +255,23 @@ impl Attacher for FakeAttacher {
             .unwrap();
         Ok(Transport {
             events: Box::new(FakeEvents(events)),
-            writer: Box::new(FakeWriter(Box::new(LineSink {
-                lines: written,
-                pending: Vec::new(),
-                writes,
-            }))),
-            cleanup: Cleanup::None,
+            writer: Box::new(FakeWriter {
+                sink: Box::new(LineSink {
+                    lines: written,
+                    pending: Vec::new(),
+                    writes,
+                }),
+                answer,
+                holds_release: Arc::clone(&self.holds_release),
+            }),
+            // Its connection cut, as a holder transport's shutdown cuts it:
+            // the session's reader reads the end.
+            cleanup: Cleanup::Other(Box::new(move || {
+                let _ = cut.send(SessionEvent::Ended {
+                    category: "transport_eof",
+                    message: "The stand-in session was cut".to_owned(),
+                });
+            })),
             size: None,
             reads_keys: false,
             submissions: session::Submissions::Refused,
@@ -308,6 +346,7 @@ impl SessionWriter for Submitting {
 
 #[derive(Default)]
 pub(super) struct Outputs {
+    refused: Mutex<Vec<(String, &'static str, KeySenders)>>,
     written: Mutex<Vec<(String, Vec<u8>, bool)>>,
     forgotten: Mutex<Vec<String>>,
     copied: Mutex<Vec<(String, Vec<u8>)>>,
@@ -326,6 +365,14 @@ pub(super) struct Hold {
 }
 
 impl OutputSink for Outputs {
+    fn key_refused(&self, pane: &str, kind: &'static str, senders: KeySenders) -> bool {
+        self.refused
+            .lock()
+            .unwrap()
+            .push((pane.to_owned(), kind, senders));
+        true
+    }
+
     fn output(&self, pane: &str, bytes: &[u8], full: bool) {
         let panicking = self
             .panic_on
@@ -403,6 +450,7 @@ fn harness_taking(
     let attacher = Arc::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     });
     let outputs = Arc::new(Outputs::default());
     struct Shared<C>(Arc<FakeAttacher>, C, session::Submissions);
@@ -413,7 +461,12 @@ fn harness_taking(
             size: Option<GridSize>,
         ) -> Result<Transport, OpenFailure> {
             let mut transport = self.0.open_transport(pane, size)?;
-            transport.cleanup = (self.1)();
+            let cut = std::mem::replace(&mut transport.cleanup, Cleanup::None);
+            let also = (self.1)();
+            transport.cleanup = Cleanup::Other(Box::new(move || {
+                session::run_cleanup(also);
+                session::run_cleanup(cut);
+            }));
             Ok(match self.2 {
                 session::Submissions::Whole => holder_like(transport),
                 session::Submissions::Refused => transport,
@@ -1902,6 +1955,10 @@ fn a_frame_on_its_way_to_the_screens_holds_up_no_control() {
         go: Mutex<Receiver<()>>,
     }
     impl OutputSink for HeldOutput {
+        fn key_refused(&self, _pane: &str, _kind: &'static str, _senders: KeySenders) -> bool {
+            true
+        }
+
         fn output(&self, _: &str, _: &[u8], _: bool) {
             if std::mem::replace(&mut *self.first.lock().unwrap(), false) {
                 self.entered.lock().unwrap().send(()).unwrap();
@@ -1920,6 +1977,7 @@ fn a_frame_on_its_way_to_the_screens_holds_up_no_control() {
             Box::new(FakeAttacher {
                 opened: Mutex::new(opened_tx),
                 refuse: Mutex::new(None),
+                holds_release: Default::default(),
             }),
             Arc::new(HeldOutput {
                 first: Mutex::new(true),
@@ -1996,6 +2054,7 @@ fn reports_reach_the_core_in_the_order_the_service_made_them() {
             Box::new(FakeAttacher {
                 opened: Mutex::new(opened_tx),
                 refuse: Mutex::new(None),
+                holds_release: Default::default(),
             }),
             Arc::new(Outputs::default()),
             Arc::clone(&sink) as Arc<dyn ReportSink>,
@@ -2552,7 +2611,7 @@ fn a_failed_write_keeps_the_panes_writes_unsettled_until_its_holder_changes() {
 /// A pane's input state decides each writer from one reading of how it
 /// ended: one seen running is kept, one that failed after that reading is
 /// counted failed at the next fold whatever else it is, and one that wrote
-/// everything leaves no trace.
+/// everything leaves no trace once the holder has let its connection go.
 #[test]
 fn a_writer_that_fails_after_it_was_seen_running_is_counted_failed() {
     let mut input = super::HolderInput::default();
@@ -2565,12 +2624,20 @@ fn a_writer_that_fails_after_it_was_seen_running_is_counted_failed() {
     assert!(!input.failed);
     settling.end_as(false);
     input.fold();
+    assert_eq!(
+        input.running.len(),
+        2,
+        "the holder may still read what it wrote"
+    );
+    settling.let_go_now();
+    input.fold();
     assert_eq!(input.running.len(), 1);
     assert!(
         !input.failed,
         "a writer that wrote everything leaves no trace"
     );
     failing.end_as(true);
+    failing.let_go_now();
     input.fold();
     assert!(input.running.is_empty());
     assert!(input.failed, "the failure is kept once its writer is gone");
@@ -2979,6 +3046,7 @@ fn holder_harness() -> (Harness, Arc<HolderPanes>) {
     let fake = Arc::new(FakeAttacher {
         opened: Mutex::new(opened_tx),
         refuse: Mutex::new(None),
+        holds_release: Default::default(),
     });
     let panes = Arc::new(HolderPanes {
         fake: Arc::clone(&fake),
@@ -3135,4 +3203,486 @@ fn a_holder_started_during_an_old_open_attaches_once_that_open_ends_without_retr
     let opened = harness.opened();
     assert_eq!(opened.size, VIEW);
     harness.state("w1:p1", "controlling");
+}
+
+/// A Reconnect hands the pane to a new connection only once the holder has
+/// let the earlier one go: a holder applies what a connection sent before
+/// it was taken over and drops the rest, so a key the earlier session wrote
+/// and the holder had not read yet would be lost (with-hide/hide#2710). The
+/// holder's answer to the earlier session's release is its end.
+#[test]
+fn a_reconnect_opens_its_session_once_the_holder_let_the_earlier_one_go() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    while first.next_line()["type"] != "terminal.release" {}
+    assert!(
+        harness
+            .opened
+            .recv_timeout(Duration::from_millis(200))
+            .is_err(),
+        "the next connection opened while the holder still read the earlier one"
+    );
+    first.close("released", "released");
+    let again = harness.opened();
+    harness.state("w1:p1", "controlling");
+    harness.key("w1:p1", b"pwd\r");
+    assert_eq!(input_bytes(&again, 4), b"pwd\r");
+}
+
+/// A holder that has not let the earlier connection go within the release's
+/// bound does not hold the pane's next session back for longer: it opens,
+/// and whoever typed into the earlier one is told their keys may not have
+/// arrived.
+#[test]
+fn a_reconnect_past_the_release_bound_tells_the_keys_may_not_have_arrived() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    let asked = Instant::now();
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let again = harness.opened();
+    assert!(asked.elapsed() >= session::RELEASE_BOUND);
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_unconfirmed")
+    });
+    harness.state("w1:p1", "controlling");
+    harness.key("w1:p1", b"pwd\r");
+    assert_eq!(input_bytes(&again, 4), b"pwd\r");
+    drop(first);
+}
+
+/// Reports until `pane` reads `wanted`, failing on a may-not-have-arrived
+/// refusal before it.
+fn tells_nothing_until(harness: &Harness, pane: &str, wanted: &str) {
+    harness.report_where(|report| {
+        assert!(
+            !matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_unconfirmed"),
+            "told the keys may not have arrived: {report:?}"
+        );
+        matches!(report, TerminalReport::State { pane: p, state } if p == pane && state.state == wanted)
+    });
+}
+
+/// A key the holder sent something after is not in doubt: a release left
+/// unanswered past the bound then tells nothing at the reconnect.
+#[test]
+fn a_key_the_holder_answered_with_output_is_not_told_after_an_unanswered_release() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    first.frame(SIZE, true, b"ls");
+    harness.wait_written(1);
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    tells_nothing_until(&harness, "w1:p1", "controlling");
+    drop(first);
+}
+
+/// A connection the holder's side ended right after a key, before any
+/// release, leaves the key in doubt: the pane's next session tells it.
+#[test]
+fn a_connection_that_ended_right_after_a_key_tells_it_at_the_reconnect() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    first.close("transport_eof", "The pane's holder connection ended");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_unconfirmed")
+    });
+}
+
+/// A pane whose program exits on the last key typed, `exit` and Enter, ended
+/// as asked: opening it again tells nothing.
+#[test]
+fn a_pane_whose_program_exited_on_its_last_key_tells_nothing() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"exit\r");
+    assert_eq!(input_bytes(&first, 5), b"exit\r");
+    first.close("program_exited", "The program exited");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    tells_nothing_until(&harness, "w1:p1", "controlling");
+}
+
+/// A pane closed from the screen right after a key, with its holder slow to
+/// answer the release, tells nothing: no session follows it to be told.
+#[test]
+fn a_pane_closed_right_after_a_key_tells_nothing() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    harness.service.control(TerminalControl::Forget {
+        pane: "w1:p1".into(),
+    });
+    let until = Instant::now() + session::RELEASE_BOUND + Duration::from_millis(300);
+    while let Ok(report) = harness
+        .reports
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
+        assert!(
+            !matches!(&report, TerminalReport::Error { kind, .. } if kind == "terminal.input_unconfirmed"),
+            "told the keys may not have arrived: {report:?}"
+        );
+    }
+    drop(first);
+}
+
+/// A pane whose holder is gone right after a key tells nothing when it is
+/// opened again: what was written to that holder is no longer anyone's.
+#[test]
+fn a_pane_whose_holder_went_right_after_a_key_tells_nothing() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"ls\r");
+    assert_eq!(input_bytes(&first, 3), b"ls\r");
+    first.close("transport_eof", "The pane's holder connection ended");
+    harness.service.holder_gone("w1:p1");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    let _again = harness.opened();
+    tells_nothing_until(&harness, "w1:p1", "controlling");
+}
+
+/// A paste longer than a holder takes whole is refused whole and nothing of
+/// it reaches the writer; one at the bound goes as one paste.
+#[test]
+fn a_paste_longer_than_a_holder_takes_whole_is_refused_and_nothing_is_sent() {
+    let harness = harness(RetryPolicy::Automatic);
+    let session = harness.controlling("w1:p1");
+    harness.paste(
+        "w1:p1",
+        &vec![b'a'; hide_holder_protocol::MAX_WHOLE_PASTE + 1],
+    );
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_overflow")
+    });
+    harness.paste("w1:p1", &vec![b'b'; hide_holder_protocol::MAX_WHOLE_PASTE]);
+    let line = loop {
+        let line = session.next_line();
+        assert_ne!(line["type"], "terminal.input", "{line}");
+        if line["type"] == "terminal.paste" {
+            break line;
+        }
+    };
+    // The first paste written is the one at the bound: the refused one
+    // wrote nothing.
+    let text = protocol::decode_base64(line["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text.len(), hide_holder_protocol::MAX_WHOLE_PASTE);
+    assert!(text.iter().all(|byte| *byte == b'b'));
+}
+
+/// A paste the holder dropped when it closed a connection the pane had
+/// already left for a newer one is still refused: the close is counted as
+/// answered, so nothing else would tell it.
+#[test]
+fn input_a_holder_dropped_on_a_connection_the_pane_already_left_is_refused() {
+    let harness = harness(RetryPolicy::Automatic);
+    // The earlier connection's release waits for the holder, so its reader
+    // is still there when the holder closes it.
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.paste("w1:p1", b"a long paste");
+    harness.service.control(TerminalControl::Attach {
+        pane: "w1:p1".into(),
+        size: Some(SIZE),
+        manual: true,
+    });
+    first.close("input_queue_full", "the holder closed the connection");
+    let _again = harness.opened();
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_overflow")
+    });
+}
+
+/// A holder that closes a connection for input its program could not take
+/// in time drops that input, so the pane refuses it as an overflow; one that
+/// closes it for input the pane's terminal refused, as discarded.
+#[test]
+fn input_a_holder_dropped_when_it_closed_the_connection_is_refused() {
+    for (category, kind) in [
+        ("input_queue_full", "terminal.input_overflow"),
+        ("input_failed", "terminal.input_discarded"),
+    ] {
+        let harness = harness(RetryPolicy::Automatic);
+        let session = harness.controlling("w1:p1");
+        harness.paste("w1:p1", b"a long paste");
+        session.close(category, "the holder closed the connection");
+        harness.report_where(|report| {
+            matches!(report, TerminalReport::Error { pane, kind: told, .. }
+                if pane == "w1:p1" && told == kind)
+        });
+        // Told once: the reconnect does not also say the keys may not have
+        // arrived.
+        harness.service.control(TerminalControl::Attach {
+            pane: "w1:p1".into(),
+            size: Some(SIZE),
+            manual: true,
+        });
+        let _again = harness.opened();
+        tells_nothing_until(&harness, "w1:p1", "controlling");
+    }
+}
+
+/// Keys held for a pane that is released before it attaches are refused to
+/// whoever typed them, never dropped with only a log line.
+#[test]
+fn keys_held_for_a_pane_released_before_it_attached_are_refused() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.state("w1:p1", "waiting_size");
+    harness.key("w1:p1", b"make\r");
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "hidden".into(),
+    });
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_discarded")
+    });
+}
+
+/// Keys past what one pane's hold keeps are refused to whoever typed them.
+#[test]
+fn keys_past_a_panes_hold_are_refused() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.state("w1:p1", "waiting_size");
+    harness.paste(
+        "w1:p1",
+        &vec![b'x'; hide_node_link::terminal::INPUT_HOLD_LIMIT_BYTES + 1],
+    );
+    harness.report_where(|report| {
+        matches!(report, TerminalReport::Error { pane, kind, .. }
+            if pane == "w1:p1" && kind == "terminal.input_discarded")
+    });
+}
+
+/// Every input refusal a node reports as the operator's to act on is one the
+/// screen shows as the input-lost notice: the web shell's `KEYS_LOST` names
+/// each kind of [`super::KEYS_NOT_SENT`], so a kind added here without the
+/// screen's word reads as the silent drop it replaces.
+#[test]
+fn every_key_refusal_a_node_reports_is_one_the_screen_shows() {
+    let notices = include_str!("../../../web/src/errorNotice.ts");
+    let keys_lost = notices
+        .lines()
+        .find(|line| line.starts_with("const KEYS_LOST"))
+        .expect("errorNotice.ts declares KEYS_LOST on one line");
+    for kind in super::KEYS_NOT_SENT {
+        assert!(
+            keys_lost.contains(&format!("\"{kind}\"")),
+            "{kind} is not in web/src/errorNotice.ts KEYS_LOST: {keys_lost}"
+        );
+    }
+}
+
+/// Creation input reaches the connection before a screen lists it. Both
+/// sides that then typed hear the holder's refusal, independent of Grid.
+#[test]
+fn creation_keys_and_later_host_keys_both_own_a_holders_refusal() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.service.type_from(
+        KeyTarget::Request("new-pane".into()),
+        ScreenInput::Keys(b"guest".to_vec()),
+        1,
+        KeySenders::CORE,
+    );
+    harness.service.control(TerminalControl::RequestOpen {
+        request: "new-pane".into(),
+        fork: false,
+    });
+    harness.service.control(TerminalControl::RequestResolve {
+        request: "new-pane".into(),
+        pane: "w1:p1".into(),
+    });
+    let session = harness.controlling("w1:p1");
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    session.close("input_failed", "input was dropped");
+    harness.report_where(|report| matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_discarded"));
+    assert_eq!(
+        *harness.outputs.refused.lock().unwrap(),
+        [(
+            "w1:p1".into(),
+            "terminal.input_discarded",
+            KeySenders::CORE | KeySenders::HOST
+        )]
+    );
+}
+
+/// Forget ends a Pane, not an earlier connection. Its close still carries
+/// the origins of its own writes beside the new Pane's host input.
+#[test]
+fn a_forgotten_connections_dropped_keys_keep_their_sender() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.refuse.holds_release.store(true, Ordering::Release);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"guest");
+    assert_eq!(first.next_input(), b"guest");
+    harness.service.control(TerminalControl::Forget {
+        pane: "w1:p1".into(),
+    });
+    harness.attach("w1:p1", None);
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    first.close("input_failed", "earlier input was dropped");
+    harness.report_where(|report| matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_discarded"));
+    assert_eq!(
+        harness.outputs.refused.lock().unwrap()[0].2,
+        KeySenders::CORE | KeySenders::HOST
+    );
+}
+
+/// A side whose old connection ended answered owns no later refusal once
+/// Forget ended the Pane that held their lifetime union.
+#[test]
+fn a_forgotten_answered_connection_does_not_own_the_next_connections_refusal() {
+    let harness = harness(RetryPolicy::Automatic);
+    let first = harness.controlling("w1:p1");
+    harness.key("w1:p1", b"guest");
+    assert_eq!(first.next_input(), b"guest");
+    harness.service.control(TerminalControl::Forget {
+        pane: "w1:p1".into(),
+    });
+    let second = harness.controlling("w1:p1");
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    assert_eq!(second.next_input(), b"host");
+    second.close("input_failed", "new input was dropped");
+    harness.report_where(|report| matches!(report, TerminalReport::Error { kind, .. } if kind == "terminal.input_discarded"));
+    assert_eq!(
+        *harness.outputs.refused.lock().unwrap(),
+        [("w1:p1".into(), "terminal.input_discarded", KeySenders::HOST)]
+    );
+}
+
+/// The same pane's later refusal still belongs to its earlier typist;
+/// displaying the first notice clears nothing.
+#[test]
+fn showing_a_refusal_does_not_clear_the_live_panes_senders() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.attach("w1:p1", None);
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Paste(vec![b'x'; hide_holder_protocol::MAX_WHOLE_PASTE + 1]),
+        1,
+        KeySenders::HOST,
+    );
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"core".to_vec()),
+        2,
+        KeySenders::CORE,
+    );
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "hidden".into(),
+    });
+    assert_eq!(
+        harness
+            .outputs
+            .refused
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, senders)| *senders)
+            .collect::<Vec<_>>(),
+        [KeySenders::HOST, KeySenders::HOST | KeySenders::CORE]
+    );
+}
+
+/// A whole paste refused before routing still belongs to its existing
+/// creation request, and its later pane carries that origin forward.
+#[test]
+fn a_refused_creation_paste_keeps_its_sender_on_the_request() {
+    let harness = harness(RetryPolicy::Automatic);
+    harness.service.control(TerminalControl::RequestOpen {
+        request: "new-pane".into(),
+        fork: false,
+    });
+    harness.service.type_from(
+        KeyTarget::Request("new-pane".into()),
+        ScreenInput::Paste(vec![b'x'; hide_holder_protocol::MAX_WHOLE_PASTE + 1]),
+        1,
+        KeySenders::CORE,
+    );
+    harness.service.control(TerminalControl::RequestResolve {
+        request: "new-pane".into(),
+        pane: "w1:p1".into(),
+    });
+    harness.attach("w1:p1", None);
+    harness.service.type_from(
+        KeyTarget::Pane("w1:p1".into()),
+        ScreenInput::Keys(b"host".to_vec()),
+        2,
+        KeySenders::HOST,
+    );
+    harness.service.control(TerminalControl::Release {
+        pane: "w1:p1".into(),
+        message: "hidden".into(),
+    });
+    assert_eq!(
+        harness
+            .outputs
+            .refused
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, _, senders)| *senders)
+            .collect::<Vec<_>>(),
+        [KeySenders::CORE, KeySenders::CORE | KeySenders::HOST]
+    );
 }

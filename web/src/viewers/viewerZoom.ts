@@ -56,6 +56,12 @@ export function imageFit(image: Size, viewport: Size): number {
   return Math.min(1, room(viewport.width) / image.width, room(viewport.height) / image.height);
 }
 
+/** One image at `zoom` times its fit, centred in the viewport (the image viewer's and a conversation's picture opened large). */
+export function imageLayout(image: Size, zoom: number, viewport: Size): Layout {
+  const scale = imageFit(image, viewport) * zoom;
+  return columnLayout([{ width: image.width * scale, height: image.height * scale }], viewport, "center");
+}
+
 /** The scale a PDF page opens at: the viewport's width inside its gutter, between half and twice the page. */
 export function pdfFit(page: Size, viewportWidth: number): number {
   return Math.min(2, Math.max(0.5, room(viewportWidth) / page.width));

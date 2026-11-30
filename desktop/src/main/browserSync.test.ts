@@ -191,6 +191,10 @@ describe("what the shell may ask of the browser views (issue 155)", () => {
     expect(browserPartition(remoteA, "https://example.com/", "local")).toBe(web);
     expect(browserPartition(localA, "http://localhost:3000/", "local")).toBe(web);
     const remoteLoopback = browserPartition(remoteA, "http://localhost:3000/", "local");
+    for (const url of ["http://192.168.0.4/", "http://printer.local/", "https://example.com/"]) {
+      expect(browserPartition(remoteA, url, "local", { device: "ssh-a", proxy_port: 5001 })).toBe(remoteLoopback);
+      expect(browserPartition(remoteA, url, "local", { device: "ssh-a" })).toBe(web);
+    }
     expect(browserPartition(remoteB, "http://127.0.0.1:3000/", "local")).toBe(remoteLoopback);
     expect(browserPartition(remoteB, "http://[::ffff:127.0.0.1]:3000/", "local")).toBe(remoteLoopback);
     expect(browserPartition(otherDevice, "http://localhost:3000/", "local")).not.toBe(remoteLoopback);
@@ -259,7 +263,7 @@ describe("what a local HTML page may load", () => {
 
   it("names this machine and private networks, in every spelling a URL normalizes to", () => {
     const local = ["localhost", "LOCALHOST.", "app.localhost", "printer.local", "router", "127.0.0.1", "127.8.8.8", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.1",
-      "192.168.1.20", "169.254.169.254", "100.64.0.1", "198.18.0.1", "224.0.0.1", "[::1]", "[::]", "[fe80::1]", "[fd12:3456::1]", "[::ffff:7f00:1]", "[::ffff:a00:1]", "[64:ff9b::7f00:1]", "[ff02::1]"];
+      "192.168.1.20", "169.254.169.254", "100.64.0.1", "198.18.0.1", "224.0.0.1", "[::1]", "[::]", "[fe80::1]", "[fd12:3456::1]", "[::ffff:7f00:1]", "[::7f00:1]", "[::ffff:a00:1]", "[64:ff9b::7f00:1]", "[ff02::1]"];
     for (const host of local) expect(isLocalNetworkHost(host), host).toBe(true);
     // A URL spells 2130706433 and 0x7f.1 as 127.0.0.1 before this sees it.
     expect(isLocalNetworkHost(new URL("http://2130706433/").hostname)).toBe(true);
@@ -383,16 +387,33 @@ describe("another computer's screen's pages", () => {
     }
     expect(remoteRouteAddress({ url: "https://a.example/", source_url: "https://a.example/" })).toBe(true);
     expect(remoteRouteAddress({ url: "http://127.0.0.1:5000/", source_url: "https://a.example/" })).toBe(false);
-    // A device's loopback page (with-hide/hide#3086): a numeric loopback
-    // route of that computer with a port, in the page's own scheme.
+    // Screen web answers preserve their address; reverse-core rewriting belongs to remoteRequest.
     const page = "http://localhost:5173/";
-    for (const url of ["http://127.0.0.1:5001/", "http://[::1]:5001/"]) expect(remoteRouteAddress({ url, source_url: page }), url).toBe(true);
-    expect(remoteRouteAddress({ url: "https://127.0.0.1:5001/", source_url: "https://127.0.0.1:8443/" })).toBe(true);
+    for (const url of ["http://127.0.0.1:5001/", "http://[::1]:5001/"]) expect(remoteRouteAddress({ url, source_url: page }), url).toBe(false);
+    expect(remoteRouteAddress({ url: "https://127.0.0.1:5001/", source_url: "https://127.0.0.1:8443/" })).toBe(false);
     for (const url of ["http://localhost:5001/", "https://127.0.0.1:5001/", "http://127.0.0.1/", "http://10.0.0.2:5001/", "http://u:p@127.0.0.1:5001/"]) {
       expect(remoteRouteAddress({ url, source_url: page }), url).toBe(false);
     }
     // A public page's answer is its own address, never a route.
     expect(remoteRouteAddress({ url: "http://127.0.0.1:5001/", source_url: "http://dev.example:5173/" })).toBe(false);
+  });
+
+  it("keeps every device web address on the core's complete proxy answer, refusing forged or partial answers", () => {
+    const secret = "ab".repeat(16);
+    for (const url of ["http://localhost:3000/", "http://192.168.1.8/", "http://100.64.0.1/", "http://169.254.169.254/", "https://printer.local/", "http://printer/", "https://public.example/", "http://0.0.0.0:3000/", "http://[::]:3000/"]) {
+      const route = { url, source_url: url, device: "ssh-device", proxy_port: 4333, proxy_secret: secret };
+      expect(remoteRouteAddress(route), url).toBe(true);
+      for (const request of ["http://192.168.1.9/asset", "https://public.example/redirect", "ws://printer.local/live", "wss://public.example/live"]) expect(remoteRequest(route, request)).toEqual({});
+      expect(remoteRequest(route, "file:///etc/passwd")).toEqual({ cancel: true });
+      for (const forged of [
+        { device: undefined }, { device: "" }, { device: "x".repeat(257) },
+        { proxy_port: 0 }, { proxy_port: 65536 }, { proxy_port: 1.5 }, { proxy_port: undefined },
+        { proxy_secret: undefined }, { proxy_secret: "secret" },
+        { url: "http://127.0.0.1:4333/" },
+      ]) {
+        expect(remoteRouteAddress({ ...route, ...forged }), JSON.stringify(forged)).toBe(false);
+      }
+    }
   });
 
   it("are cut to the screen's tile, scaled by its zoom, and hidden when nothing of them is inside", () => {

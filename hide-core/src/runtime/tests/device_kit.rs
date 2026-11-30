@@ -1604,6 +1604,43 @@ fn the_latest_agent_switch_wins_over_one_still_queued() {
     settle(&shared);
 }
 
+/// Reinstall on a pass that was refused, for a device that is not connected,
+/// tries the device again by the one retry its row's Retry and `hide device
+/// retry` run, and the pass waits for that connection: before, only the
+/// helper was started in the background, the device stayed not connected
+/// and the old refusal stayed on its row, which now leaves with the new
+/// attempt.
+#[test]
+fn reinstall_after_a_refused_pass_on_a_device_not_connected_retries_the_device() {
+    let shared = with_consent(None);
+    shared.lock().unwrap().ingest_kit_report(
+        DEVICE,
+        &KitReport::refused(hide_kit::KitRefusal {
+            cause: hide_kit::RefusalCause::Busy,
+            path: None,
+            variable: None,
+            stop: None,
+            detail: "another Hide was still changing this account's kit".into(),
+        }),
+    );
+    assert!(shared.lock().unwrap().kit_view(DEVICE).refused.is_some());
+    dispatch(
+        &shared,
+        "kit_reinstall",
+        serde_json::json!({ "device_id": DEVICE }),
+    );
+    let runtime = shared.lock().unwrap();
+    assert_eq!(diagnostic_count(&runtime, "device.retry"), 1);
+    assert!(
+        runtime.device_kit_pending.contains_key(DEVICE),
+        "the pass runs once the device connects"
+    );
+    assert!(
+        runtime.kit_view(DEVICE).refused.is_none(),
+        "the old refusal leaves the row with the new attempt"
+    );
+}
+
 /// A first pass that could not run (the retirement preflight refused, the
 /// account lock timed out) says nothing about the record, so it must not end
 /// the choice: the next pass that runs is the one that decides.

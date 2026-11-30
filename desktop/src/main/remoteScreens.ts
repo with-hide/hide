@@ -23,6 +23,7 @@ import type { BrowserRect } from "../../../web/src/host";
 import { isLocalNetworkHost } from "../../../web/src/loopbackHost";
 import type { BrowserViews, RemoteRoute, RemoteSource } from "./browser";
 import type { HostLog } from "./log";
+import { buttonsCover, windowChrome } from "./windowChrome";
 import { pairName, type RemoteEgress, type RemoteStorage } from "./remoteEgress";
 import { fetchPath, HIDDEN_CLOSE, MAX_SEND_BYTES, ofPage, pageAddress, pagePath, parseShowing, parseWorkResult, queueAllows, REMOTE_SCHEME, requestAllowed, socketAddress, type GoRequest, type ShowRequest } from "./remotePage";
 
@@ -60,6 +61,8 @@ type Screen = {
   name: string | null;
   /** This window's View menu choices, as the shell last said, which the page draws with. */
   display: DisplayPreferences | null;
+  /** How much of its left end this window's buttons cover, in its page's pixels, as last told (`buttonsCover`). */
+  buttons: number;
   /** Its tile in the window, in window points, as last shown. */
   bounds: BrowserRect;
   /** The browser displays its page places, drawn by this window (`BrowserViews`). */
@@ -81,6 +84,8 @@ export type RemoteScreensDeps = {
   log: HostLog;
   /** The clock an ask's wait is read on; `Date.now` unless a test sets it. */
   now?: () => number;
+  /** The system whose window frame a screen sits in; `process.platform` unless a test sets it. */
+  platform?: NodeJS.Platform;
   /** The pages of browser displays, which draw the displays a screen's page places. */
   browsers?: () => BrowserViews | null;
   /** Where a screen's pages send their requests, and their login storage. */
@@ -196,18 +201,22 @@ export class RemoteScreens {
     // earlier one loaded goes before the later one's is loaded (S1).
     if (kept && kept.key !== request.key) {
       this.deps.log.event("remote.key_changed", { device: request.device });
+      this.hide(kept);
       this.destroy(kept, window);
       kept = undefined;
     }
     const screen = kept ?? this.create(window, request.device, request.key);
     if (!screen) return;
-    if (screen.name !== request.name || !sameDisplayPreferences(screen.display, request.display)) {
-      screen.name = request.name;
-      screen.display = request.display;
-      this.tellViewer(screen);
-    }
     screen.bounds = toBounds(request.rect, window.webContents.getZoomFactor());
     screen.view.setBounds(screen.bounds);
+    // A resize that leaves the view's left edge where it was says nothing new to the page.
+    const buttons = this.buttonsOver(screen, window);
+    if (screen.name !== request.name || !sameDisplayPreferences(screen.display, request.display) || screen.buttons !== buttons) {
+      screen.name = request.name;
+      screen.display = request.display;
+      screen.buttons = buttons;
+      this.tellViewer(screen);
+    }
     screen.shownAt = ++this.clock;
     const shown = screen.visible;
     screen.visible = true;
@@ -307,12 +316,29 @@ export class RemoteScreens {
     if (window && !window.isDestroyed()) window.webContents.send(REMOTE_WORK_RESULT_CHANNEL, { device, ...result });
   }
 
-  /** This window's language changed: every loaded page hears it. */
-  languageChanged(): void {
-    for (const screen of this.screens.values()) this.tellViewer(screen);
+  /**
+   * This window's language changed, or it entered or left fullscreen: every
+   * loaded page hears it, even when its width did not move (always 0 on
+   * Windows and Linux); a page drops a viewer that says nothing new.
+   */
+  viewerChanged(): void {
+    const window = this.deps.window();
+    if (!window || window.isDestroyed()) return;
+    for (const screen of this.screens.values()) {
+      screen.buttons = this.buttonsOver(screen, window);
+      this.tellViewer(screen);
+    }
   }
 
-  /** Tells a loaded page what this window calls its machine, the language it is in and its display choices. */
+  /** How much of `screen`'s left end this window's buttons cover, in its page's pixels, where the shell placed it. */
+  private buttonsOver(screen: Screen, window: BrowserWindow): number {
+    if (screen.view.webContents.isDestroyed()) return screen.buttons;
+    const zoom = window.webContents.getZoomFactor();
+    const chrome = windowChrome(this.deps.platform ?? process.platform, window.isFullScreen());
+    return Math.round((buttonsCover(chrome, screen.bounds.x / zoom) * zoom) / screen.view.webContents.getZoomFactor());
+  }
+
+  /** Tells a loaded page what this window calls its machine, the language it is in, its display choices and what its buttons cover. */
   private tellViewer(screen: Screen): void {
     if (screen.state === "shown") this.sendViewer(screen);
   }
@@ -325,7 +351,7 @@ export class RemoteScreens {
    */
   private sendViewer(screen: Screen): void {
     if (screen.view.webContents.isDestroyed()) return;
-    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display });
+    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons });
   }
 
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */
@@ -375,7 +401,7 @@ export class RemoteScreens {
     // The window's own color until the page paints, so a screen never flashes white.
     view.setBackgroundColor(this.deps.background);
     view.setVisible(false);
-    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
+    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, buttons: 0, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
     screen.source = this.sourceFor(screen);
     this.guard(screen);
     this.watchShell(window);
@@ -420,7 +446,7 @@ export class RemoteScreens {
       ensure: () => this.deps.egress?.ensure(device, key) ?? Promise.resolve("remote_update_here"),
       partition: () => this.deps.egress?.partition(device, key) ?? null,
       filePartition: () => this.deps.egress?.filePartition(device, key) ?? null,
-      devicePartition: (page) => this.deps.egress?.devicePartition(device, key, page) ?? Promise.resolve({ refused: "remote_update_here" }),
+      devicePartition: (page, listener) => this.deps.egress?.devicePartition(device, key, page, listener) ?? Promise.resolve({ refused: "remote_update_here" }),
       holds: (partition) => this.deps.egress?.holds(device, key, partition) ?? false,
       storage: () => {
         const pairing = this.deps.egress?.pairing(device, key) ?? null;
@@ -444,10 +470,11 @@ export class RemoteScreens {
    * the answer; a route this misses still ends with its view.
    */
   private releaseRoute(device: string, key: string, workspace: string, id: string, load: number): void {
+    this.deps.egress?.releaseIdleDevices(device, key);
     const daemon = this.deps.daemon();
     const body = this.routeQuestion(workspace, id, load);
     if (!daemon || body === null) return;
-    void fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}`, {
+    void fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}&owner=${process.pid}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
       body,
@@ -466,7 +493,7 @@ export class RemoteScreens {
     if (!daemon || question === null) return { refused: "not_connected" };
     let answer: Response;
     try {
-      answer = await fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}`, {
+      answer = await fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}&owner=${process.pid}`, {
         method: "POST",
         headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
         body: question,
@@ -479,11 +506,11 @@ export class RemoteScreens {
     const body: unknown = await answer.json().catch(() => null);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
     if (!answer.ok) return { refused: typeof fields.reason === "string" && fields.reason.length <= 64 ? fields.reason : "not_connected" };
-    const { url, source_url, own, root, device: page } = fields;
+    const { url, source_url, own, root, device: page, proxy_port, proxy_secret } = fields;
     if (typeof url !== "string" || typeof source_url !== "string" || fields.load !== load || typeof own !== "boolean" || url.length > 8192 || (root !== undefined && (typeof root !== "string" || root.length > 8192))) return { refused: "remote_route_invalid" };
     // The device whose page it is, which a routed loopback page keeps its storage by (`devicePartition`); an older core there names none.
     if (page !== undefined && (typeof page !== "string" || page.length === 0 || page.length > 256)) return { refused: "remote_route_invalid" };
-    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}) };
+    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}), ...(typeof proxy_port === "number" && typeof proxy_secret === "string" ? { proxy_port, proxy_secret } : {}) };
   }
 
   /**
@@ -558,8 +585,12 @@ export class RemoteScreens {
   private async fetchPage(url: string, device: string, key: string): Promise<Response> {
     const where = fetchPath(url, device, key);
     const daemon = this.deps.daemon();
-    if (!where || !daemon) return new Response("", { status: 404 });
+    if (!where) return new Response("", { status: 404 });
     const page = where === pagePath(device, key);
+    if (!daemon) {
+      if (page) this.failed(device, key, "not_connected");
+      return new Response("", { status: 503 });
+    }
     try {
       const answer = await fetch(`${daemon.origin}${where}`, { headers: { authorization: `Bearer ${daemon.token}` } });
       if (!answer.ok && page) {
@@ -694,6 +725,9 @@ export class RemoteScreens {
   }
 
   private destroy(screen: Screen, window: BrowserWindow | null): void {
+    // A kept shell must hear that a view went away. An already hidden view
+    // has no drawing to end, and a closed window is refused by report().
+    if (screen.visible) this.report(screen.device, "failed");
     this.forget(screen.device, "closed");
     this.closeSocket(screen, null);
     this.screens.delete(screen.device);

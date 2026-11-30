@@ -123,6 +123,18 @@ impl TapHub {
         self.node.get().and_then(Weak::upgrade)
     }
 
+    /// Tells the connected host the node refused keys it typed into `pane`;
+    /// with no host connected there is no one of that side left to tell.
+    pub(super) fn refused_to_host(&self, pane: &str, kind: &str) {
+        let mut state = lock(&self.state);
+        state.fact(ToHost::Refused {
+            pane: pane.to_owned(),
+            kind: kind.to_owned(),
+        });
+        drop(state);
+        self.ready.notify_all();
+    }
+
     fn redraw(&self, panes: Vec<String>) {
         if panes.is_empty() {
             return;
@@ -148,11 +160,11 @@ impl TapHub {
                 .filter(|pane| !live.contains(pane))
                 .cloned()
                 .collect();
-            for pane in ended {
-                state.panes.remove(&pane);
-                state.folders.remove(&pane);
-                state.unstart(&pane);
-                state.fact(ToHost::Gone { pane });
+            for pane in &ended {
+                state.panes.remove(pane);
+                state.folders.remove(pane);
+                state.unstart(pane);
+                state.fact(ToHost::Gone { pane: pane.clone() });
             }
             let started: Vec<String> = live
                 .iter()
@@ -340,11 +352,23 @@ impl TapHub {
     }
 
     fn read(&self, client: u64, mut stream: LocalStream) {
+        // Keys this connection sent after a later host connection took the
+        // tap over: their sender is gone, so they are counted and logged
+        // once, when the stream the takeover shut ends.
+        let mut after_takeover = 0u64;
         while let Some(frame) = read_frame(&mut stream) {
+            let input = matches!(frame, ToNode::Input { .. } | ToNode::Paste { .. });
             if lock(&self.state).client != client {
-                return;
+                after_takeover += u64::from(input);
+                continue;
             }
-            let Some(node) = self.node() else { break };
+            let Some(node) = self.node() else {
+                record(
+                    "guest_node.tap_frame_without_terminals",
+                    json!({"client": client, "input": input}),
+                );
+                break;
+            };
             match frame {
                 ToNode::Hello { .. } => {}
                 ToNode::Input { pane, bytes } => {
@@ -371,6 +395,12 @@ impl TapHub {
                 }
                 ToNode::Redraw { pane } => node.redraw(&pane),
             }
+        }
+        if after_takeover > 0 {
+            record(
+                "guest_node.tap_input_after_takeover",
+                json!({"client": client, "frames": after_takeover}),
+            );
         }
         self.detach(client);
     }
@@ -509,6 +539,20 @@ impl OutputSink for TapHub {
     /// from the guest's own machine; the tap carries none.
     fn clipboard(&self, _pane: &str, _text: &[u8]) {}
 
+    /// The service supplies the sides whose keys this refusal is about.
+    /// With none known, the guest's core owns the answer.
+    fn key_refused(
+        &self,
+        pane: &str,
+        kind: &'static str,
+        senders: hide_node::terminal::KeySenders,
+    ) -> bool {
+        if senders.host() {
+            self.refused_to_host(pane, kind);
+        }
+        senders.core() || !senders.host()
+    }
+
     fn grid(&self, pane: &str, rows: u16, cols: u16) {
         {
             let mut state = lock(&self.state);
@@ -561,6 +605,43 @@ mod tests {
             rows: 0,
             cols: 0,
         }
+    }
+
+    /// A key refusal for a pane the host typed into reaches the host over
+    /// the tap as a `refused` frame, with no guest core linked (the node's
+    /// report sink asks the tap first, `key_refused`), and the core is not
+    /// told; a pane only the guest typed into goes to its core alone.
+    #[test]
+    fn a_refusal_of_the_hosts_keys_reaches_the_host_without_the_guests_core() {
+        let root = short_root();
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let hub = Arc::new(TapHub::default());
+        {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || hub.accept(&listener));
+        }
+        let mut host = host(&endpoint);
+        assert!(matches!(told(&mut host), ToHost::Welcome { .. }));
+        assert!(!OutputSink::key_refused(
+            hub.as_ref(),
+            "w1:p1",
+            "terminal.input_discarded",
+            hide_node::terminal::KeySenders::HOST,
+        ));
+        assert!(OutputSink::key_refused(
+            hub.as_ref(),
+            "w1:p2",
+            "terminal.input_discarded",
+            hide_node::terminal::KeySenders::CORE,
+        ));
+        assert_eq!(
+            told(&mut host),
+            ToHost::Refused {
+                pane: "w1:p1".to_owned(),
+                kind: "terminal.input_discarded".to_owned(),
+            }
+        );
     }
 
     /// D-55: the host is told the folder each pane was started in, once

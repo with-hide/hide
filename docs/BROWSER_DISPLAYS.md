@@ -11,12 +11,12 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [Ownership, opening a page and Workspace servers](browser-displays/ownership-and-opening.md) | `hide-core/src/view_layout.rs`, `hide-core/src/runtime/view_areas.rs`, `hided/src/browser_control.rs`, `hided/src/cli.rs`, `desktop/src/main/browser.ts` |
+| [Ownership, opening a page and Workspace servers](browser-displays/ownership-and-opening.md) | `hide-core/src/view_layout.rs`, `hide-core/src/runtime/view_areas.rs`, `hided/src/browser_control.rs`, `hided/src/cli.rs`, `hided/src/browser_routes.rs`, `desktop/src/main/browser.ts` |
 | [Scoped browser control, agent page commands and comment mode](browser-displays/agent-control.md) | `hided/src/browser_control.rs`, `hided/src/browser_page/`, `hided/src/server.rs`, `hided/assets/browser/comment.js`, `hide-agent-hooks/src/workspace_context.rs`, `desktop/src/main/browserCdp.ts`, `web/src/ViewComments.tsx` |
 | [File pages and the file address boundary](browser-displays/file-boundary.md) | `desktop/src/main/browser.ts`, `desktop/src/main/browserSync.ts`, `desktop/src/main/externalFiles.ts`, `desktop/scripts/fuses.mjs`, `hided/src/page_forward.rs`, `hided/src/node_pages.rs`, `hided/src/node_browser.rs` |
 | [Pages on a paired machine's screen](browser-displays/other-computer.md) | `desktop/src/channel.ts`, `desktop/src/main/browserSync.ts`, `desktop/src/main/remoteEgress.ts`, `web/src/host.ts`, `hided/src/browser_routes.rs`, `hided/src/browser_relay.rs` |
 | [The page, its keyboard, popups, size, overlays and states](browser-displays/page-behavior.md) | `desktop/src/main/browserSync.ts`, `web/src/browserViews.ts`, `web/src/browserDevice.ts`, `web/src/shellDrag.ts`, `web/src/tooltipSide.ts`, `web/src/loopbackHost.ts`, `desktop/src/main/externalLink.ts` |
-| [Browser display verification](browser-displays/verification.md) | `desktop/e2e/browser.spec.ts`, `desktop/e2e/remote-browser-agent.spec.ts`, `desktop/src/main/browser.test.ts`, `desktop/src/main/browserSync.test.ts`, `desktop/src/main/browserCdp.test.ts`, `web/src/browserViews.test.ts` |
+| [Browser display verification](browser-displays/verification.md) | `desktop/e2e/browser.spec.ts`, `desktop/e2e/device-lan.spec.ts`, `desktop/e2e/remote-browser-agent.spec.ts`, `desktop/src/main/browser.test.ts`, `desktop/src/main/browserSync.test.ts`, `desktop/src/main/browserCdp.test.ts`, `web/src/browserViews.test.ts` |
 
 ## Who owns what
 

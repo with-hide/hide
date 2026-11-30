@@ -198,7 +198,17 @@ impl Device {
     /// which folder variables it was started with, whether every agent's
     /// home is its folder under the own home, which of the ssh session's
     /// variables it was started with, then repeats one line of its input.
+    /// A `quiet` one first reads a line, as the helper writes nothing until
+    /// the node's first call.
     fn echoing_program(&self, path: &Path) {
+        self.echoing(path, false);
+    }
+
+    fn quiet_echoing_program(&self, path: &Path) {
+        self.echoing(path, true);
+    }
+
+    fn echoing(&self, path: &Path, quiet: bool) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let moved = HOME_FOLDER_VARIABLES
             .iter()
@@ -214,8 +224,10 @@ impl Device {
         });
         std::fs::write(
             path,
-            [
-                "@echo off",
+            ["@echo off"]
+                .into_iter()
+                .chain(quiet.then_some("set /p first="))
+                .chain([
                 "echo args:%1 %2",
                 "if /i \"%~3\"==\"%HIDE_TEST_STATE%\" (echo third:state) else (echo third:%~3)",
                 "set where=other",
@@ -230,8 +242,7 @@ impl Device {
                 "if /i \"%HOME%\"==\"%HIDE_TEST_OWN_HOME%\" if /i \"%APPDATA%\"==\"%HIDE_TEST_OWN_HOME%\\AppData\\Roaming\" if /i \"%LOCALAPPDATA%\"==\"%HIDE_TEST_OWN_HOME%\\AppData\\Local\" if /i \"%TEMP%\"==\"%HIDE_TEST_OWN_HOME%\\AppData\\Local\\Temp\" if /i \"%TMP%\"==\"%TEMP%\" set folders=own",
                 "echo folders:%folders%",
                 "set moved=",
-            ]
-            .into_iter()
+            ])
             .map(str::to_owned)
             .chain(moved)
             .chain(["echo moved:%moved%", "set agents=own"].map(str::to_owned))
@@ -694,7 +705,7 @@ fn a_link_or_an_open_folder_below_the_install_folder_is_refused() {
 fn the_helper_starts_on_the_same_pipes() {
     let device = Device::new();
     let script = device.dir.path().join("helper.cmd");
-    device.echoing_program(&script);
+    device.quiet_echoing_program(&script);
     let bytes = std::fs::read(&script).unwrap();
     let mut pipe = device.connect();
     let facts = device.probe(&mut pipe);
@@ -732,6 +743,7 @@ fn the_helper_starts_on_the_same_pipes() {
     );
     assert_eq!(read_step(&mut pipe, soon()).unwrap(), ["end"]);
     start(&mut pipe, "v1/helper.cmd", None).unwrap();
+    pipe.send(b"first call\r\n", soon()).unwrap();
     assert_eq!(line(&mut pipe), "args:node serve");
     assert_eq!(line(&mut pipe), "third:");
     assert_eq!(line(&mut pipe), "cwd:home");
@@ -766,6 +778,7 @@ fn the_helper_starts_on_the_same_pipes() {
         read_step(&mut pipe, soon()).unwrap();
     }
     start(&mut pipe, "v1/helper.cmd", Some(&Device::wire(&own))).unwrap();
+    pipe.send(b"first call\r\n", soon()).unwrap();
     line(&mut pipe);
     line(&mut pipe);
     assert_eq!(line(&mut pipe), "cwd:own");
@@ -790,6 +803,35 @@ fn the_helper_starts_on_the_same_pipes() {
             "{}",
             folder.display()
         );
+    }
+}
+
+/// A helper Windows refuses to start is answered with the system's own
+/// error code from the start that failed, not a link that never says hello
+/// (issue #2855): a file that is no program is `ERROR_BAD_EXE_FORMAT`
+/// (193), or `ERROR_EXE_MACHINE_TYPE_MISMATCH` (216) on the Windows of
+/// GitHub's runners, the same path Smart App Control's 4551 takes.
+#[test]
+fn a_helper_windows_refuses_to_start_answers_the_systems_error_code() {
+    let device = Device::new();
+    let bytes = b"not a program".to_vec();
+    let mut pipe = device.connect();
+    let facts = device.probe(&mut pipe);
+    let mut asked = format!("root\t{}/.hide/helper\n", facts.home);
+    asked.push_str(&format!(
+        "put\tv1/helper.exe\t{}\t700\t{}\n",
+        digest(&bytes),
+        bytes.len()
+    ));
+    pipe.send(asked.as_bytes(), soon()).unwrap();
+    assert_eq!(read_step(&mut pipe, soon()).unwrap()[0], "root");
+    pipe.send(&bytes, soon()).unwrap();
+    assert_eq!(read_step(&mut pipe, soon()).unwrap(), ["ok"]);
+    match start(&mut pipe, "v1/helper.exe", None) {
+        Err(EstablishError::NotStarted { code, reason }) => {
+            assert!(matches!(code, Some(193 | 216)), "{code:?}: {reason}");
+        }
+        other => panic!("not refused with its code: {other:?}"),
     }
 }
 

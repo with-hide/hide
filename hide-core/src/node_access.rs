@@ -139,6 +139,25 @@ pub fn read_bytes(
     result
 }
 
+/// One range of a file the device staged for one of its panes, by the
+/// name it gave it (`hide_host::attachments::Staging::read`).
+pub fn read_attachment(
+    channel: &(impl NodeLink + ?Sized),
+    name: &str,
+    offset: u64,
+    length: u64,
+) -> Result<hide_node_link::bytes::Range, LinkError> {
+    call_as(
+        channel,
+        Call::AttachmentBytes {
+            name: name.to_owned(),
+            offset,
+            length,
+        },
+        LIST_TIMEOUT,
+    )
+}
+
 /// A whole-root walk can take a while on a wide checkout far away.
 const INDEX_TIMEOUT: Duration = Duration::from_secs(120);
 

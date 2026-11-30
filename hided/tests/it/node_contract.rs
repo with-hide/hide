@@ -318,6 +318,17 @@ fn a_working_link_ends_its_attempt_only_once_its_ssh_is_reaped() {
     let device = Device::start();
     let ssh = device_ssh_processes(&device.local);
     assert_eq!(ssh.len(), 1, "one ssh per device: {ssh:?}");
+    // Every link forwards no agent, X11 or credential, whatever the alias's
+    // configuration says: the one form of the link's arguments.
+    let args = Command::new("ps")
+        .args(["-o", "args=", "-p", &ssh[0].to_string()])
+        .output()
+        .unwrap();
+    let args = String::from_utf8_lossy(&args.stdout);
+    assert!(
+        args.contains(" -T -a -x -k "),
+        "the device link forwards something: {args}"
+    );
     assert!(!device.attempt.ended());
     device.attempt.cancel();
     assert!(
@@ -1117,56 +1128,39 @@ fn a_device_answers_hide_ai_for_its_own_agents() {
 #[test]
 #[ignore = "the system's sshd; the remote mailbox lane runs it"]
 fn a_device_page_rides_its_node_link_and_ends_with_it() {
-    use hided::page_forward::{PageForward, PageLink};
     use std::io::Write;
     let device = Device::start();
     let server = PageServer::start();
-    let link = || {
-        device
-            .link
-            .as_any()
-            .and_then(|link| link.downcast_ref::<hide_node::ssh::RemoteHost>())
-            .expect("a device link carries streams")
-            .clone()
-    };
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let forward = runtime
-        .block_on(PageForward::start(
-            PageLink::Device(link()),
-            server.address,
-            None,
-            false,
-        ))
-        .unwrap();
-    let mut page = std::net::TcpStream::connect(forward.local_addr()).unwrap();
-    page.set_read_timeout(Some(TIMEOUT)).unwrap();
-    page.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        .unwrap();
+    let link = device
+        .link
+        .as_any()
+        .and_then(|link| link.downcast_ref::<hide_node::ssh::RemoteHost>())
+        .unwrap()
+        .clone();
+    let mut page = link.page_proxy_stream().unwrap();
+    page.write_all(
+        format!(
+            "GET http://{}/ HTTP/1.1\r\nHost: {}\r\n\r\n",
+            server.address, server.address
+        )
+        .as_bytes(),
+    )
+    .unwrap();
     assert!(read_page(&mut page).ends_with("hello"));
-    drop(forward);
+    drop(page);
     server
         .ended
         .recv_timeout(TIMEOUT)
-        .expect("the node kept the page's connection after its forward ended");
-
-    let forward = runtime
-        .block_on(PageForward::start(
-            PageLink::Device(link()),
-            server.address,
-            None,
-            false,
-        ))
-        .unwrap();
+        .expect("the node kept a closed page stream's connection");
+    let mut page = link.page_proxy_stream().unwrap();
     device.link.close("contract");
-    assert!(!forward.live());
-    let mut page = std::net::TcpStream::connect(forward.local_addr()).unwrap();
-    page.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let _ = page.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    let _ = page.write_all(b"GET http://127.0.0.1/ HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert_eq!(
         read_page(&mut page),
         "",
         "an ended link still reached the page"
     );
+    assert!(link.page_proxy_stream().is_err());
 }
 
 /// A device's loopback server for one page: it answers each request
@@ -1213,8 +1207,7 @@ impl PageServer {
 }
 
 /// What a page's connection answered, up to its `hello` or its end.
-fn read_page(page: &mut std::net::TcpStream) -> String {
-    use std::io::Read;
+fn read_page(page: &mut impl std::io::Read) -> String {
     let mut answer = Vec::new();
     let mut chunk = [0_u8; 1024];
     while !answer.ends_with(b"hello") {
@@ -1260,6 +1253,12 @@ impl hide_node::terminal::device::DeviceSink for HeardTerminals {
 
     fn report(&self, _device: &str, report: hide_node_link::terminal::TerminalReport) {
         self.reports.lock().unwrap().push(report);
+        self.arrived.notify_all();
+    }
+
+    fn keys_refused(&self, _device: &str, refusal: hide_node::terminal::device::KeyRefusal) {
+        let pane = refusal.pane().to_owned();
+        self.reports.lock().unwrap().extend(refusal.reports(pane));
         self.arrived.notify_all();
     }
 }

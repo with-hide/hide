@@ -101,6 +101,16 @@ pub enum ToHost {
         pane: String,
         folder: String,
     },
+    /// Keys the host typed into a pane were refused by the node: `kind` is
+    /// the node's refusal (`terminal.input_discarded`, a key it could not
+    /// give the pane, or `terminal.input_unconfirmed`, keys that may not
+    /// have arrived), which the host's screen words as its own. Its count
+    /// and reasons stay in the node's log; no key crosses. A host that
+    /// predates it skips the kind.
+    Refused {
+        pane: String,
+        kind: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +132,7 @@ pub mod kind {
     pub const PANE: u8 = 0x91;
     pub const GONE: u8 = 0x92;
     pub const FOLDER: u8 = 0x93;
+    pub const REFUSED: u8 = 0x94;
 }
 
 fn frame(kind: u8, payload: Vec<u8>) -> Vec<u8> {
@@ -313,6 +324,11 @@ impl ToHost {
                 out.extend_from_slice(folder.as_bytes());
                 kind::FOLDER
             }
+            Self::Refused { pane, kind } => {
+                put_pane(&mut out, pane)?;
+                put_pane(&mut out, kind)?;
+                kind::REFUSED
+            }
         };
         if out.len() + 1 > MAX_FRAME {
             return Err(TapError("a frame over the limit"));
@@ -355,6 +371,10 @@ impl ToHost {
                         .map_err(|_| TapError("a folder is not UTF-8"))?,
                 }
             }
+            kind::REFUSED => Self::Refused {
+                pane: reader.pane()?,
+                kind: reader.pane()?,
+            },
             _ => return Ok(None),
         }))
     }
@@ -420,6 +440,10 @@ mod tests {
             ToHost::Folder {
                 pane: pane(),
                 folder: "C:/work/shop-api".to_owned(),
+            },
+            ToHost::Refused {
+                pane: pane(),
+                kind: "terminal.input_discarded".to_owned(),
             },
         ] {
             let frame = message.encode().unwrap();

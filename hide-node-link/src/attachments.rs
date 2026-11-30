@@ -35,6 +35,36 @@ pub fn valid_request_id(id: &str) -> bool {
         })
 }
 
+/// Whether `name` is one a node gives a file it stages for a pane on its
+/// machine (`hide_host::attachments`): `hide-<request>-<index>` and the
+/// original's short extension.
+pub fn staged_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("hide-") else {
+        return false;
+    };
+    rest.len() > 37
+        && rest.is_char_boundary(36)
+        && valid_request_id(&rest[..36])
+        && rest.as_bytes()[36] == b'-'
+        && rest[37..]
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+}
+
+/// The pictures a window draws again from a file the operator sent, by its
+/// name's extension; any other sent file is never read back. The window's
+/// own list is `PICTURES` in `web/src/sentPictures.ts`.
+pub const PICTURE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp"];
+
+/// Whether `name` ends in one of [`PICTURE_EXTENSIONS`], in any case.
+pub fn picture_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        PICTURE_EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
 /// The folder beside the core's state file where a pasted clipboard image
 /// waits, and the one file name a request's image takes there.
 pub const CLIPBOARD_FOLDER: &str = "TerminalClipboard";

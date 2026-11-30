@@ -84,17 +84,18 @@ test("the pages the policy links live on this site point at a page that exists",
   }
 });
 
-// The Android app is not on Google Play yet, so no page offers a download link that would answer "not found".
-// The privacy policy still names Google Play services, which the app needs; it never links the store.
-test("no site page links Google Play until the Android app is published, and the pages say it is coming", () => {
+// The Android app is on Google Play, so every page that offers the iPhone app offers the Android app beside it, by its one
+// listing, and none still says it is coming.
+test("every page that links the App Store links the Android app's Google Play listing, and none says it is coming", () => {
   const faq = repoFile("site/src/content/docs/docs/reference/faq.md");
-  for (const [name, text] of [["index", index], ["privacy", privacy], ["support", support], ["download", download], ["faq", faq]]) {
-    assert.doesNotMatch(text, /play\.google\.com/, `${name} does not link Google Play`);
+  const listing = "https://play.google.com/store/apps/details?id=me.grab.hide.android";
+  for (const [name, text] of [["index", index], ["support", support], ["download", download], ["faq", faq]]) {
+    assert.ok(text.includes(listing), `${name} links the Google Play listing`);
+    assert.doesNotMatch(text, /coming to Google Play|Google Play에 곧/, `${name} no longer says the app is coming`);
+    for (const [href] of text.matchAll(/https:\/\/play\.google\.com\/[^"')\s]*/g)) {
+      assert.equal(href, listing, `${name} links only the Hide listing on Google Play`);
+    }
   }
-  assert.match(index, /Android app coming to Google Play/);
-  assert.match(support, /The Android app is coming to Google Play\./);
-  assert.match(support, /Android 앱은 Google Play에 곧 올라옵니다/);
-  assert.match(faq, /The Android app is coming to Google Play\./);
 });
 
 // The product's own files are the expected answer here: the event names in the Rust

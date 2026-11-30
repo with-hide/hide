@@ -38,7 +38,7 @@ use hide_peer::words::WordList;
 use hide_peer::{PeerEvent, PeerTransport, RelayState};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{OnceCell, Semaphore, watch};
+use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 
 use crate::core::CoreHandle;
@@ -397,6 +397,7 @@ pub fn next_action(code: &str) -> &'static str {
             "That machine has no Hide of its own yet: add it over SSH, and once it is connected, hide device switch <device> --install puts Hide there"
         }
         "ssh_update_there" => "Update Hide on that machine, then add it again",
+        "ssh_not_updated" => "Hide on that machine could not be updated to this version; try again",
         "ssh_refused_there" => {
             "Hide on that machine refused the request that came over SSH: this machine's diagnostic log names its reason; try again, or add the machine by a link it shares"
         }
@@ -504,11 +505,10 @@ pub struct Pairing {
     /// Which machines cannot connect until one side updates, and whether
     /// that side was asked to (B22), until the two connect.
     updates: Mutex<HashMap<PeerKey, PeerUpdate>>,
-    /// Where bringing the Hides this machine switched to its build stands.
+    /// Where bringing the Hides this machine switched to its build stands:
+    /// a step of each machine's connection (`crate::peer_dial`), one
+    /// machine at a time and never one machine behind another.
     raises: Mutex<Raises>,
-    /// Held by the one raise that runs: each copies a build to a machine
-    /// and restarts its core (B23).
-    raising: tokio::sync::Mutex<()>,
     relay: Mutex<Relay>,
     /// The machines the core was last told, and the turn to tell it.
     told: tokio::sync::Mutex<Option<Vec<PeerMachine>>>,
@@ -533,8 +533,9 @@ pub struct Pairing {
     shutdown: Ending,
 }
 
-/// The most `ssh` this daemon runs at once to look at or pair with a
-/// machine; an ask past it is refused, not queued. A switch holds its one
+/// The most `ssh` this daemon runs at once to look at, pair with or update
+/// a machine; an ask past it is refused, not queued, and an update past it
+/// is not begun until the machine's next connection ([`Raises::start`]). A switch holds its one
 /// for as long as its login is open: through the wait for the new
 /// connection ([`SWITCH_CONNECTS_WITHIN`]) when the device has projects to
 /// hand over after it.
@@ -707,59 +708,222 @@ fn still_needed(said: Option<PeerUpdate>, behind: Behind) -> PeerUpdate {
 
 /// The Hides this machine switched on other machines, each brought to this
 /// machine's build once per build it is seen to run (B23,
-/// `crate::started_cores`).
+/// `crate::started_cores`). Every map holds at most one entry per paired
+/// machine and loses it with the machine ([`Raises::keep`]).
 #[derive(Default)]
 struct Raises {
-    /// A raise that waits or runs, or how the last one failed: what the
-    /// machine's row shows in place of who has to update.
-    shown: HashMap<PeerKey, PeerUpdate>,
-    /// The build each machine named when its raise was last begun.
-    tried: HashMap<PeerKey, String>,
-    /// The raise that waits or runs for each machine, by the number it was
-    /// begun under: only that raise's end is written.
-    running: HashMap<PeerKey, u64>,
-    begun: u64,
+    /// The update of each machine last begun: the build it named then and
+    /// how the update ended, none while it runs. What the machine's row
+    /// shows is read from it ([`Raises::shown`]), and one that ended is
+    /// begun again only for a new build or the operator's Retry, never on a
+    /// reconnect.
+    tried: HashMap<PeerKey, Tried>,
+    /// The build a machine's hello named when this build refused it
+    /// (`PeerEvent::UpdateNeeded`), until the two connect: what its
+    /// connection updates when no link carries a hello.
+    behind: HashMap<PeerKey, String>,
+    /// Held by the one update of each machine, for as long as its copy
+    /// and restart run, so an attempt that replaced the one which began it
+    /// waits for its end instead of dialing beside it.
+    running: HashMap<PeerKey, Arc<tokio::sync::Mutex<()>>>,
+}
+
+/// What each machine's row says of who updates, with this machine's own
+/// updates (`raised`, [`Raises::shown_all`]) over what the two Hides said:
+/// an update under way or failed is what the row says, as this machine is
+/// who updates that Hide. A failure Retry cannot change, of a machine whose
+/// hello this build refused, leaves its row saying that the Hide there
+/// needs an update, which its operator can do, in place of a line no Retry
+/// helps (flow row 4a).
+fn with_raises(updates: &mut HashMap<PeerKey, PeerUpdate>, raised: HashMap<PeerKey, PeerUpdate>) {
+    for (key, shown) in raised {
+        let refused = matches!(
+            updates.get(&key),
+            Some(PeerUpdate::There | PeerUpdate::ThereAsked)
+        );
+        if !(refused && shown == PeerUpdate::UpdateFailed) {
+            updates.insert(key, shown);
+        }
+    }
+}
+
+/// One machine's update: the build it replaced and how it ended.
+struct Tried {
+    build: String,
+    ended: Option<Result<Raised, Failure>>,
+}
+
+/// Whether an update is to be run, or how the one for that build ended.
+#[derive(Debug, PartialEq)]
+enum Begun {
+    /// This attempt runs it.
+    Now,
+    /// It ran for this build already: whether it restarted the core there
+    /// on this build, which an attempt that waited for it waits on too.
+    Ended { restarted: bool },
+}
+
+/// How an attempt of a machine's connection starts its update.
+enum Start {
+    /// It runs it, on this place.
+    Run(OwnedSemaphorePermit),
+    /// It ran for this build already ([`Begun::Ended`]).
+    Ended { restarted: bool },
+    /// Every SSH place is held: it is not begun.
+    NoPlace,
 }
 
 impl Raises {
-    /// Begins a raise of `key`'s machine, which names the build `theirs`,
-    /// and answers its number; none when one runs for it already, or when
-    /// that build was tried and nobody `asked` again.
-    fn begin(&mut self, key: PeerKey, theirs: &str, asked: bool) -> Option<u64> {
-        if self.running.contains_key(&key)
-            || (!asked && self.tried.get(&key).map(String::as_str) == Some(theirs))
+    /// Begins the update of `key`'s machine, which names the build
+    /// `theirs`, unless one for that build ended and nobody asked again.
+    fn begin(&mut self, key: PeerKey, theirs: &str) -> Begun {
+        if let Some(Tried {
+            build,
+            ended: Some(ended),
+        }) = self.tried.get(&key)
+            && build == theirs
         {
-            return None;
+            return Begun::Ended {
+                restarted: *ended == Ok(Raised::Updated),
+            };
         }
-        self.begun += 1;
-        self.running.insert(key, self.begun);
-        self.tried.insert(key, theirs.to_owned());
-        self.shown.insert(key, PeerUpdate::Updating);
-        Some(self.begun)
+        self.tried.insert(
+            key,
+            Tried {
+                build: theirs.to_owned(),
+                ended: None,
+            },
+        );
+        Begun::Now
     }
 
-    /// Writes how raise `attempt` of `key`'s machine ended. A raise that is
-    /// no longer that machine's, because the machine was taken off while it
-    /// ran, writes nothing and answers false.
-    fn finish(&mut self, key: PeerKey, attempt: u64, raised: Result<Raised, Failure>) -> bool {
-        if self.running.get(&key) != Some(&attempt) {
+    /// Starts the update of `key`'s machine on one of the SSH places
+    /// (`places`), as [`Raises::begin`] decides. It takes a place only
+    /// when one is free: with every place held, by updates that do not end
+    /// or by the operator's adds, it is not begun and nothing stands of it,
+    /// so the machine's next connection tries again. An update never waits
+    /// behind another machine's (with-hide/hide#3181).
+    fn start(&mut self, key: PeerKey, theirs: &str, places: &Arc<Semaphore>) -> Start {
+        if let Begun::Ended { restarted } = self.begin(key, theirs) {
+            return Start::Ended { restarted };
+        }
+        match Arc::clone(places).try_acquire_owned() {
+            Ok(place) => Start::Run(place),
+            Err(_) => {
+                self.tried.remove(&key);
+                Start::NoPlace
+            }
+        }
+    }
+
+    /// Writes how the update of `key`'s machine to replace `theirs` ended.
+    /// One whose machine was taken off, or asked again, while it ran
+    /// writes nothing and answers false.
+    fn finish(&mut self, key: PeerKey, theirs: &str, raised: Result<Raised, Failure>) -> bool {
+        match self.tried.get_mut(&key) {
+            Some(tried) if tried.build == theirs && tried.ended.is_none() => {
+                tried.ended = Some(raised);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What `key`'s machine's row says of its update: under way, or how it
+    /// failed; nothing once it ended well or for a machine never updated.
+    fn shown(&self, key: &PeerKey) -> Option<PeerUpdate> {
+        match &self.tried.get(key)?.ended {
+            None => Some(PeerUpdate::Updating),
+            Some(Err(failure)) => Some(raise_failure(*failure)),
+            Some(Ok(_)) => None,
+        }
+    }
+
+    /// Every machine's row line ([`Raises::shown`]).
+    fn shown_all(&self) -> HashMap<PeerKey, PeerUpdate> {
+        self.tried
+            .keys()
+            .filter_map(|key| Some((*key, self.shown(key)?)))
+            .collect()
+    }
+
+    /// The machine runs this build or a newer one: nothing of an earlier
+    /// update stands. Answers whether its row said something.
+    fn caught_up(&mut self, key: &PeerKey) -> bool {
+        let said = self.shown(key).is_some();
+        if self
+            .tried
+            .get(key)
+            .is_some_and(|tried| tried.ended.is_some())
+        {
+            self.tried.remove(key);
+        }
+        said
+    }
+
+    /// The operator asks again: the next connection of `key`'s machine
+    /// updates it whatever build it names. Answers whether its update had
+    /// failed, the one end a Retry is for.
+    fn ask_again(&mut self, key: PeerKey) -> bool {
+        let Some(ended) = self.tried.get(&key).and_then(|tried| tried.ended) else {
             return false;
-        }
-        self.running.remove(&key);
-        match raised {
-            Ok(_) => self.shown.remove(&key),
-            Err(failure) => self.shown.insert(key, raise_failure(failure)),
         };
-        true
+        self.tried.remove(&key);
+        ended.is_err()
     }
 
-    /// Keeps only what belongs to a machine among `paired`: what a raise
-    /// left of a machine goes with the machine.
-    fn keep(&mut self, paired: &std::collections::HashSet<PeerKey>) {
-        self.shown.retain(|key, _| paired.contains(key));
-        self.tried.retain(|key, _| paired.contains(key));
-        self.running.retain(|key, _| paired.contains(key));
+    /// The lock the one update of `key`'s machine holds.
+    fn running(&mut self, key: PeerKey) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(self.running.entry(key).or_default())
     }
+
+    /// Keeps only what belongs to a machine among `paired`: what an update
+    /// left of a machine goes with the machine. A lock an update still
+    /// holds stays until it ends, so a machine paired again meanwhile waits
+    /// for it rather than updating beside it.
+    fn keep(&mut self, paired: &std::collections::HashSet<PeerKey>) {
+        self.tried.retain(|key, _| paired.contains(key));
+        self.behind.retain(|key, _| paired.contains(key));
+        self.running
+            .retain(|key, lock| paired.contains(key) || Arc::strong_count(lock) > 1);
+    }
+}
+
+/// The pairing as the update step of every paired machine's connection
+/// (`crate::peer_dial::Update`). It holds the pairing weakly: the core,
+/// which the pairing holds, holds the dialer that holds this.
+pub(crate) struct Updates(pub(crate) std::sync::Weak<Pairing>);
+
+impl crate::peer_dial::Update for Updates {
+    fn update(
+        &self,
+        key: PeerKey,
+        theirs: Option<String>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>> {
+        let pairing = self.0.upgrade();
+        Box::pin(async move {
+            match pairing {
+                Some(pairing) => pairing.update(key, theirs).await,
+                None => false,
+            }
+        })
+    }
+
+    fn behind(&self, key: PeerKey) -> Option<String> {
+        let pairing = self.0.upgrade()?;
+        lock(&pairing.raises).behind.get(&key).cloned()
+    }
+}
+
+/// This build's programs for every system it carries, beside this one: what
+/// a Hide this machine updates on another machine is brought to.
+fn this_build() -> hide_node::ssh::host::HelperPackages {
+    hide_node::ssh::host::HelperPackages::new(
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)),
+        crate::cli::RELEASE,
+    )
 }
 
 /// A failed raise as its row names it.
@@ -795,7 +959,6 @@ impl Pairing {
             look: watch::channel(0).0,
             updates: Mutex::new(HashMap::new()),
             raises: Mutex::default(),
-            raising: tokio::sync::Mutex::default(),
             relay: Mutex::new(Relay::default()),
             told: tokio::sync::Mutex::new(None),
             guests: OnceLock::new(),
@@ -985,9 +1148,10 @@ impl Pairing {
                             lock(&self.updates).insert(key, PeerUpdate::There);
                         }
                         // A Hide this machine switched is brought to its
-                        // build instead of waiting for someone there.
+                        // build by the machine's next connection, which
+                        // reads the build its hello named.
                         if behind != Behind::Ours {
-                            self.raise_started(&peers, key, &build, false);
+                            lock(&self.raises).behind.insert(key, build);
                         }
                     }
                     // The app here is told through the machine's row: its
@@ -1002,14 +1166,13 @@ impl Pairing {
                     }
                     Ok(PeerEvent::Connected { key, .. }) => {
                         lock(&self.updates).remove(&key);
+                        lock(&self.raises).behind.remove(&key);
                         if let Some(link) = peers.link(&key) {
-                            let build = link.their_hello().build.clone();
                             // A route parked for that machine's update is
                             // tried again once it names another build.
                             if let Some(routes) = &routes {
-                                routes.heard_build(&key, &build);
+                                routes.heard_build(&key, &link.their_hello().build);
                             }
-                            self.raise_started(&peers, key, &build, false);
                         }
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -1019,37 +1182,66 @@ impl Pairing {
         }
     }
 
-    /// Brings the Hide this machine reaches through a login on `key`'s
-    /// machine to this build, when that Hide names an older one (`theirs`):
-    /// once per build it names, and again when the operator asks (`asked`).
-    /// A machine this one never switched through a login, and one that runs
-    /// this build or a newer release, are left alone, and so is one that
-    /// answers that its app updates it or that nothing would start its core
-    /// again: its row shows nothing of the raise. One raise runs at a time.
-    fn raise_started(self: &Arc<Self>, peers: &HostPeers, key: PeerKey, theirs: &str, asked: bool) {
+    /// The update step of `key`'s connection (B23, `crate::peer_dial`):
+    /// brings the Hide this machine reached through a login there to this
+    /// build when it names an older one, `theirs` from the connection's
+    /// hello or, with no connection, from the hello this build refused.
+    /// Once per build it names, and again when the operator asks. A machine
+    /// this one never switched through a login, and one that runs this
+    /// build or a newer release, are left alone, and so is one that answers
+    /// that its app updates it or that nothing would start its core again.
+    /// Runs while the connection waits; another machine's update never
+    /// holds it. Answers whether the core there restarted on this build.
+    pub(crate) async fn update(self: &Arc<Self>, key: PeerKey, theirs: Option<String>) -> bool {
+        let Some(peers) = self.host.peers() else {
+            return false;
+        };
         let Some(login) = peers.host(&key).and_then(|host| host.started) else {
-            return;
+            return false;
+        };
+        // An update an earlier attempt of this connection began ends
+        // before this one reads where the machine stands.
+        let running = lock(&self.raises).running(key);
+        let held = tokio::select! {
+            () = self.shutdown.ended() => return false,
+            held = running.lock_owned() => held,
         };
         let ours = crate::build_order::Release::of_this_build().version;
-        let attempt = {
+        let (theirs, place) = {
             let mut raises = lock(&self.raises);
-            if !crate::build_order::may_be_older(&ours, theirs) {
-                // It caught up, by this machine's raise or another's.
-                if raises.shown.remove(&key).is_some() {
+            let Some(theirs) = theirs.or_else(|| raises.behind.get(&key).cloned()) else {
+                return false;
+            };
+            if !crate::build_order::may_be_older(&ours, &theirs) {
+                // It caught up, by this machine's update or another's.
+                if raises.caught_up(&key) {
                     self.look.send_modify(|count| *count += 1);
                 }
-                return;
+                return false;
             }
-            let Some(attempt) = raises.begin(key, theirs, asked) else {
-                return;
-            };
-            attempt
+            // An attempt that waited behind the one which ran this update
+            // waits for the core it restarted as that one does.
+            match raises.start(key, &theirs, &self.ssh_dials) {
+                Start::Run(place) => (theirs, place),
+                Start::Ended { restarted } => return restarted,
+                Start::NoPlace => {
+                    hide_core::diagnostic!(json!({
+                        "component": "pairing",
+                        "kind": "peer.update_no_place",
+                        "peer": key.short(),
+                    }));
+                    return false;
+                }
+            }
         };
         self.look.send_modify(|count| *count += 1);
-        let (pairing, peers) = (Arc::clone(self), peers.clone());
-        tokio::spawn(async move {
-            let raised = pairing.raise(login).await;
-            let written = lock(&pairing.raises).finish(key, attempt, raised);
+        // Its end is written even when the attempt that waits on it is
+        // cancelled: the next attempt reads it under the same lock.
+        let pairing = Arc::clone(self);
+        let ended = tokio::spawn(async move {
+            let _held = held;
+            let raised = pairing.raise(login, place).await;
+            let written = lock(&pairing.raises).finish(key, &theirs, raised);
             if raised == Ok(Raised::Updated) {
                 // The core there restarted: its connection is made again
                 // now, not at the next redial.
@@ -1058,30 +1250,20 @@ impl Pairing {
             if written {
                 pairing.look.send_modify(|count| *count += 1);
             }
+            raised
         });
+        ended
+            .await
+            .is_ok_and(|raised| raised == Ok(Raised::Updated))
     }
 
-    /// One raise through `login`, after the ones begun before it.
-    async fn raise(&self, login: Login) -> Result<Raised, Failure> {
-        let _one = tokio::select! {
-            () = self.shutdown.ended() => return Err(Failure::Failed),
-            one = self.raising.lock() => one,
-        };
-        let dial = Arc::clone(&self.ssh_dials)
-            .acquire_owned()
-            .await
-            .map_err(|_| Failure::Failed)?;
+    /// One raise through `login`, on `dial`, one of this daemon's SSH
+    /// places, which it gives back when it ends.
+    async fn raise(&self, login: Login, dial: OwnedSemaphorePermit) -> Result<Raised, Failure> {
         let (reach, wsl) = (self.ssh.clone(), self.host.wsl().cloned());
         tokio::task::spawn_blocking(move || {
             let _dial = dial;
-            // This build's programs for every system it carries, beside
-            // this one.
-            let packages = hide_node::ssh::host::HelperPackages::new(
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)),
-                crate::cli::RELEASE,
-            );
+            let packages = this_build();
             match &login {
                 Login::Ssh(alias) => pairing_ssh::raise(&reach, alias, &packages),
                 Login::Wsl(distro) => match &wsl {
@@ -1183,9 +1365,7 @@ impl Pairing {
         let hosts = peers.hosts();
         let guests = peers.grants(|grants, now| grants.list(now).cloned().collect::<Vec<_>>());
         let mut updates = lock(&self.updates).clone();
-        // A raise under way or failed is what its row says: this machine
-        // is who updates that Hide.
-        updates.extend(lock(&self.raises).shown.clone());
+        with_raises(&mut updates, lock(&self.raises).shown_all());
         let routes = self.host.ssh();
         let (mut paired, away) = rows(
             &hosts,
@@ -1407,7 +1587,15 @@ impl Pairing {
                 let asked = Arc::clone(&carriers);
                 let paired = self
                     .wsl_call(&distro, move || {
-                        pairing_wsl::accept(asked.access(), &reach, &target, &request, &me, &key)
+                        pairing_wsl::accept(
+                            asked.access(),
+                            &reach,
+                            &this_build(),
+                            &target,
+                            &request,
+                            &me,
+                            &key,
+                        )
                     })
                     .await??;
                 let answer = json!({
@@ -1547,27 +1735,33 @@ impl Pairing {
                     routes.retry(&paired.key);
                 }
                 lock(&self.relay).answer = None;
+                // An update that failed is the operator's to ask again: the
+                // machine's next connection runs it, and on a connection
+                // that lives, which no new one replaces, it runs now as the
+                // same step, from the build that connection's hello named.
+                // One that restarts the core there drops the node's link,
+                // and the core's own attempt (below) waits for the new one.
+                let failed = lock(&self.raises).ask_again(paired.key);
+                let updating = failed
+                    && peers.link(&paired.key).is_some_and(|link| {
+                        let theirs = link.their_hello().build.clone();
+                        let pairing = Arc::clone(self);
+                        tokio::spawn(async move { pairing.update(paired.key, Some(theirs)).await });
+                        true
+                    });
                 peers.network_changed();
-                // A raise that failed is the operator's to ask again.
-                let failed = {
-                    let raises = lock(&self.raises);
-                    raises
-                        .shown
-                        .get(&paired.key)
-                        .filter(|shown| **shown != PeerUpdate::Updating)
-                        .and_then(|_| raises.tried.get(&paired.key).cloned())
-                };
-                if let Some(theirs) = failed {
-                    self.raise_started(&peers, paired.key, &theirs, true);
-                }
                 self.look.send_modify(|count| *count += 1);
                 let mut answer = json!({ "device_id": paired.machine.device_id });
                 // The work this machine runs there has a link of its own,
                 // which a connected machine can still have lost: it is
                 // tried again with the machine, as the core answers it.
+                // An update begun on the live connection is an attempt
+                // this press started, as a new dial is.
                 if let Some(retried) = self.retry_device(&paired.machine.device_id).await {
-                    answer["started"] = retried["started"].clone();
+                    answer["started"] = json!(updating || retried["started"] == true);
                     answer["device"] = retried["device"].clone();
+                } else if updating {
+                    answer["started"] = json!(true);
                 }
                 Ok(answer)
             }
@@ -2009,6 +2203,7 @@ impl Pairing {
         };
         // What one switch asks, whichever channel carries it, from the
         // thread its login runs on.
+        let packages = this_build();
         let asked = {
             move |run: &dyn Fn(
                 &pairing_ssh::Switch<'_>,
@@ -2023,6 +2218,7 @@ impl Pairing {
                     admitted: &admitted,
                     install,
                     step: &step,
+                    packages: &packages,
                 })
             }
         };
@@ -2413,7 +2609,14 @@ impl Pairing {
         let (me, key) = (self.me.clone(), peers.key());
         let paired = login
             .step(move |upstream, reach| {
-                pairing_ssh::pair_on(&pairing_ssh::Ssh(upstream), reach, &request, &me, &key)
+                pairing_ssh::pair_on(
+                    &pairing_ssh::Ssh(upstream),
+                    reach,
+                    &this_build(),
+                    &request,
+                    &me,
+                    &key,
+                )
             })
             .await
             .map_err(|code| (code, None))?
@@ -3299,34 +3502,131 @@ mod tests {
         assert!(next_action("switch_cut").contains("Try the switch again"));
     }
 
-    /// One raise runs for a machine at a time, a build already tried is
-    /// tried again only when asked, and a raise whose machine was taken off
-    /// while it ran leaves nothing of that machine behind when it ends.
+    /// A refused hello whose update failed for a cause Retry cannot change
+    /// leaves the row saying the Hide there needs an update; a failure
+    /// Retry can change, and an update under way, are the row's line.
     #[test]
-    fn a_raise_that_ends_after_its_machine_was_taken_off_writes_nothing() {
+    fn a_refused_hellos_failed_update_leaves_the_update_there_line() {
+        let (refused, linked) = (PeerKey::from_bytes([1; 32]), PeerKey::from_bytes([2; 32]));
+        let mut updates = HashMap::from([(refused, PeerUpdate::There)]);
+        with_raises(
+            &mut updates,
+            HashMap::from([
+                (refused, PeerUpdate::UpdateFailed),
+                (linked, PeerUpdate::UpdateFailed),
+            ]),
+        );
+        assert_eq!(updates[&refused], PeerUpdate::There);
+        assert_eq!(updates[&linked], PeerUpdate::UpdateFailed);
+        with_raises(
+            &mut updates,
+            HashMap::from([(refused, PeerUpdate::UpdateNotReached)]),
+        );
+        assert_eq!(updates[&refused], PeerUpdate::UpdateNotReached);
+    }
+
+    /// A failed update is begun once for the build a machine names: the
+    /// connection that drops and comes back three times does not begin it
+    /// again, the operator's Retry or a new build does, and an update whose
+    /// machine was taken off while it ran writes nothing.
+    #[test]
+    fn a_failed_update_is_begun_again_only_when_asked_or_for_a_new_build() {
         let (kept, gone) = (PeerKey::from_bytes([1; 32]), PeerKey::from_bytes([2; 32]));
         let mut raises = Raises::default();
-        let first = raises.begin(kept, "1.2.9", false).unwrap();
-        assert_eq!(raises.begin(kept, "1.2.9", true), None, "one already runs");
-        assert!(raises.finish(kept, first, Err(Failure::Busy)));
-        assert_eq!(raises.shown.get(&kept), Some(&PeerUpdate::UpdateBusy));
-        assert_eq!(raises.begin(kept, "1.2.9", false), None, "tried, not asked");
-        let again = raises.begin(kept, "1.2.9", true).unwrap();
-        assert!(raises.finish(kept, again, Ok(Raised::Updated)));
-        assert_eq!(raises.shown.get(&kept), None);
+        assert_eq!(raises.begin(kept, "1.2.9"), Begun::Now);
+        assert_eq!(raises.shown(&kept), Some(PeerUpdate::Updating));
+        assert!(raises.finish(kept, "1.2.9", Err(Failure::NotReached)));
+        assert_eq!(raises.shown(&kept), Some(PeerUpdate::UpdateNotReached));
+        let begun = (0..3)
+            .filter(|_| raises.begin(kept, "1.2.9") == Begun::Now)
+            .count();
+        assert_eq!(begun, 0, "a reconnect begins no update of a build tried");
+        assert_eq!(
+            raises.begin(kept, "1.2.9"),
+            Begun::Ended { restarted: false }
+        );
+        assert_eq!(raises.shown(&kept), Some(PeerUpdate::UpdateNotReached));
+        // Retry on a failed update asks it again, and on a live connection
+        // runs it at once (`Ask::Retry`).
+        assert!(raises.ask_again(kept));
+        assert_eq!(
+            raises.begin(kept, "1.2.9"),
+            Begun::Now,
+            "Retry begins it again"
+        );
+        assert!(raises.finish(kept, "1.2.9", Ok(Raised::Updated)));
+        assert_eq!(raises.shown(&kept), None);
+        // An attempt that waited behind it waits for the restarted core too.
+        assert_eq!(
+            raises.begin(kept, "1.2.9"),
+            Begun::Ended { restarted: true }
+        );
+        assert!(
+            !raises.ask_again(kept),
+            "an update that ended well is not retried"
+        );
+        assert_eq!(
+            raises.begin(kept, "1.2.10"),
+            Begun::Now,
+            "a new build is updated"
+        );
 
-        let late = raises.begin(gone, "1.2.9", false).unwrap();
+        assert_eq!(raises.begin(gone, "1.2.9"), Begun::Now);
+        let held = raises.running(gone);
         raises.keep(&std::collections::HashSet::from([kept]));
-        assert!(!raises.finish(gone, late, Err(Failure::Failed)));
-        // Paired again while the first raise still ran: only the new
-        // raise's end is the machine's.
-        let new = raises.begin(gone, "1.2.9", false).unwrap();
-        assert!(!raises.finish(gone, late, Err(Failure::Failed)));
-        assert_eq!(raises.shown.get(&gone), Some(&PeerUpdate::Updating));
-        assert!(raises.finish(gone, new, Ok(Raised::Current)));
+        assert!(!raises.finish(gone, "1.2.9", Err(Failure::Failed)));
+        assert_eq!(raises.shown(&gone), None);
+        // The lock an update still holds stays until it ends.
+        assert!(Arc::ptr_eq(&held, &raises.running(gone)));
+        drop(held);
         raises.keep(&std::collections::HashSet::from([kept]));
-        assert!(raises.shown.is_empty() && raises.running.is_empty());
-        assert_eq!(raises.tried.len(), 1);
+        assert!(!raises.running.contains_key(&gone));
+    }
+
+    /// Updates of different machines run at once, each under its own lock,
+    /// and machines whose updates never end hold no other machine's
+    /// connection (with-hide/hide#3181, finish line c1): with every SSH
+    /// place held, the next machine's update is not begun and its
+    /// connection goes on at once; once a place is free its next
+    /// connection begins it.
+    #[tokio::test]
+    async fn updates_that_never_end_hold_no_other_machines_connection() {
+        let places = Arc::new(Semaphore::new(SSH_DIALS));
+        let mut raises = Raises::default();
+        let stuck: Vec<PeerKey> = (1..=SSH_DIALS as u8)
+            .map(|byte| PeerKey::from_bytes([byte; 32]))
+            .collect();
+        let mut held = Vec::new();
+        for key in &stuck {
+            // Each machine's lock is its own: one held does not hold the next.
+            let lock = raises
+                .running(*key)
+                .try_lock_owned()
+                .expect("a machine's own lock");
+            let Start::Run(place) = raises.start(*key, "1.2.9", &places) else {
+                panic!("a free place runs the update");
+            };
+            held.push((lock, place));
+        }
+        let next = PeerKey::from_bytes([9; 32]);
+        let _lock = raises
+            .running(next)
+            .try_lock_owned()
+            .expect("not held by the stuck ones");
+        assert!(matches!(
+            raises.start(next, "1.2.9", &places),
+            Start::NoPlace
+        ));
+        assert_eq!(
+            raises.shown(&next),
+            None,
+            "nothing stands of an update not begun"
+        );
+        held.pop();
+        assert!(
+            matches!(raises.start(next, "1.2.9", &places), Start::Run(_)),
+            "the next connection begins it once a place is free"
+        );
     }
 
     /// An address an operator gives goes first and the last ones past the
