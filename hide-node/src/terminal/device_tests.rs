@@ -1050,7 +1050,7 @@ fn keys_a_link_wrote_after_the_last_line_it_heard_are_told_when_it_ends() {
     link.wait_for_lines(|lines| ends_with_key(lines, "w1:p2", b"pwd\r"));
     *link.fail.lock().unwrap() = Some(LineRefused::Ended("the link closed".into()));
     type_keys(&proxy, "w1:p3".into(), b"make\r".to_vec(), 3);
-    wait_for(|| lock(&proxy.shared.state).failed.is_some());
+    wait_for(|| !errors_of(&heard, "terminal.input_unconfirmed").is_empty());
     assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p2"]);
     assert!(
         errors_of(&heard, "terminal.input_discarded").is_empty(),
