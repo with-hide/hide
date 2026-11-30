@@ -42,7 +42,10 @@ pub const CLOSE_GATEWAY_LOST: u16 = 4011;
 
 /// The gateway side of a relay: the gateway itself, or the browser relay
 /// of a node's daemon through the node's link.
-pub(crate) type Gateway = tokio_tungstenite::WebSocketStream<Pin<Box<dyn Transport>>>;
+pub(crate) type Gateway = (
+    tokio_tungstenite::WebSocketStream<Pin<Box<dyn Transport>>>,
+    Option<tokio::sync::oneshot::Receiver<std::io::Error>>,
+);
 
 /// Where a relay's CDP runs, as its diagnostic names it.
 #[derive(Clone, Copy, Debug)]
@@ -104,7 +107,7 @@ pub(crate) async fn connect_over(
 async fn handshake(url: &str, transport: Pin<Box<dyn Transport>>) -> Result<Gateway, Failure> {
     let request = url.into_client_request().map_err(|_| unavailable())?;
     match tokio_tungstenite::client_async_with_config(request, transport, Some(config())).await {
-        Ok((socket, _)) => Ok(socket),
+        Ok((socket, _)) => Ok((socket, None)),
         Err(tungstenite::Error::Http(response)) => Err(refused(response.status().as_u16())),
         Err(_) => Err(unavailable()),
     }
@@ -132,11 +135,14 @@ pub(crate) async fn connect_through(
         }
         _ => unavailable(),
     })?;
-    connect_over(
-        relay_url,
-        Box::pin(bridge(stream).map_err(|_| unavailable())?),
-    )
-    .await
+    let (transport, mut failed) = bridge(stream).map_err(|_| unavailable())?;
+    let mut gateway = tokio::select! {
+        biased;
+        _ = &mut failed => return Err(unavailable()),
+        gateway = connect_over(relay_url, Box::pin(transport)) => gateway?,
+    };
+    gateway.1 = Some(failed);
+    Ok(gateway)
 }
 
 /// The link stream as an async stream: its reads and writes block on the
@@ -144,7 +150,10 @@ pub(crate) async fn connect_through(
 /// either side ending ends the other.
 pub(crate) fn bridge(
     stream: hide_node::ssh::LinkStream,
-) -> std::io::Result<tokio::io::DuplexStream> {
+) -> std::io::Result<(
+    tokio::io::DuplexStream,
+    tokio::sync::oneshot::Receiver<std::io::Error>,
+)> {
     let writer = stream.writer();
     let closer = stream.closer();
     bridge_io(stream, writer, move || closer.close())
@@ -154,7 +163,10 @@ pub(crate) fn bridge(
 /// path or TCP listener is exposed on the node.
 pub(crate) fn bridge_local(
     stream: hide_platform::ipc::LocalStream,
-) -> std::io::Result<tokio::io::DuplexStream> {
+) -> std::io::Result<(
+    tokio::io::DuplexStream,
+    tokio::sync::oneshot::Receiver<std::io::Error>,
+)> {
     let writer = stream.duplicate();
     let closer = stream.shutdown_handle();
     bridge_io(stream, writer, move || closer.shutdown())
@@ -164,9 +176,13 @@ fn bridge_io(
     mut reader: impl std::io::Read + Send + 'static,
     mut writer: impl std::io::Write + Send + 'static,
     close: impl Fn() + Send + Sync + 'static,
-) -> std::io::Result<tokio::io::DuplexStream> {
+) -> std::io::Result<(
+    tokio::io::DuplexStream,
+    tokio::sync::oneshot::Receiver<std::io::Error>,
+)> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (ours, theirs) = tokio::io::duplex(hide_node_link::panes::MAX_CHUNK);
+    let (failed, failure) = tokio::sync::oneshot::channel();
     let (mut outgoing, mut incoming) = tokio::io::split(theirs);
     let runtime = tokio::runtime::Handle::current();
     let reading = runtime.clone();
@@ -189,13 +205,23 @@ fn bridge_io(
         .name("browser-link-read".to_owned())
         .spawn(move || {
             let mut buffer = vec![0_u8; hide_node_link::panes::MAX_CHUNK];
-            while let Ok(read) = reader.read(&mut buffer) {
-                if read == 0
-                    || reading
-                        .block_on(incoming.write_all(&buffer[..read]))
-                        .is_err()
-                {
-                    break;
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if reading
+                            .block_on(incoming.write_all(&buffer[..read]))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        // Deliver before shutting down the byte pipe: an EOF
+                        // alone would accept a truncated close-delimited body.
+                        let _ = failed.send(error);
+                        break;
+                    }
                 }
             }
             let _ = reading.block_on(incoming.shutdown());
@@ -204,7 +230,15 @@ fn bridge_io(
         unstarted();
         return Err(error);
     }
-    Ok(ours)
+    Ok((ours, failure))
+}
+
+/// Only an error ends this future. Normal reader EOF drops the sender,
+/// leaving the pipe to drain its buffered bytes before its own EOF.
+pub(crate) async fn read_failure(failure: tokio::sync::oneshot::Receiver<std::io::Error>) {
+    if failure.await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// What a refused upgrade means to the caller: a gateway or a node relay
@@ -238,17 +272,28 @@ fn unavailable() -> Failure {
 /// the bytes it carried and why it ended.
 pub(crate) async fn pump(
     client: &mut WebSocket,
-    mut gateway: Gateway,
+    gateway: Gateway,
     display_id: &str,
     way: Way,
     ended: impl Future<Output = ()>,
 ) {
+    let (mut gateway, failed) = gateway;
+    let failed = async move {
+        if let Some(failed) = failed {
+            read_failure(failed).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(failed);
     let end = tokio::time::Instant::now() + LIFETIME;
     let mut deadline = tokio::time::Instant::now() + IDLE;
     let mut bytes = 0_usize;
     let mut ended = std::pin::pin!(ended);
     let (code, reason) = loop {
         tokio::select! {
+            biased;
+            () = &mut failed => break (CLOSE_GATEWAY_LOST, "browser_relay_gateway_lost"),
             incoming = client.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     if text.len() > MAX_MESSAGE_BYTES {
@@ -334,6 +379,30 @@ mod tests {
     use axum::routing::get;
     use tokio::net::TcpListener;
     use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+
+    // The byte bridge has two distinct outcomes: ordinary EOF drains its
+    // buffered response, while a blocking I/O error reaches the caller before
+    // an EOF could turn a short body into success.
+    #[tokio::test]
+    async fn a_bridge_delivers_read_failure_and_preserves_normal_buffered_eof() {
+        use std::io;
+        use tokio::io::AsyncReadExt;
+        let (mut normal, failed) =
+            bridge_io(io::Cursor::new(b"complete"), io::sink(), || {}).unwrap();
+        let mut response = Vec::new();
+        normal.read_to_end(&mut response).await.unwrap();
+        assert_eq!(response, b"complete");
+        assert!(failed.await.is_err(), "ordinary EOF carries no failure");
+
+        struct Reset;
+        impl io::Read for Reset {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::ConnectionReset.into())
+            }
+        }
+        let (_bytes, failed) = bridge_io(Reset, io::sink(), || {}).unwrap();
+        assert_eq!(failed.await.unwrap().kind(), io::ErrorKind::ConnectionReset);
+    }
 
     /// A gateway that echoes each short text frame, as a CDP endpoint
     /// answers, and drops anything else, so only the relay's own checks can

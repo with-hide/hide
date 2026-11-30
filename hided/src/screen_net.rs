@@ -51,6 +51,9 @@ use crate::peer_host::{Incoming, Link, PeerHost};
 /// takes a screen's place or closes a listener another page still uses.
 pub const MAX_LISTENERS: usize = 8;
 /// Tunnels a pair carries at once: the `page` stream's cap on the host.
+/// A full owner reclaims its quietest idle tunnel; otherwise at most
+/// MAX_WAITING asks wait PLACE_WITHIN before receiving busy. The same
+/// policy serves a pair and each admitted device-route owner separately.
 pub const PLACES: usize = hide_peer::limits::max_streams_of(StreamKind::Page);
 /// Connections waiting for a place, and how long each waits.
 const MAX_WAITING: usize = 64;
@@ -205,9 +208,11 @@ struct PlacesHeld {
     waiting: usize,
 }
 
-/// A pair's places for tunnels.
+/// Sixteen live tunnels per pair, or per device route owner. A full owner
+/// reclaims its quietest tunnel after QUIET_FOR; otherwise at most
+/// MAX_WAITING requests wait PLACE_WITHIN, then receive busy.
 #[derive(Default)]
-struct Places {
+pub(crate) struct Places {
     inner: Mutex<PlacesHeld>,
     freed: Notify,
 }
@@ -813,22 +818,10 @@ impl ScreenNet {
             }
             // Only the host endpoint's credential crosses the inner hop;
             // the guest listener's credential cannot authorize host dials.
-            let credential =
-                base64::engine::general_purpose::STANDARD.encode(format!("hide:{secret}"));
-            let mut request = String::from_utf8_lossy(&head)
-                .lines()
-                .filter(|line| {
-                    !line
-                        .to_ascii_lowercase()
-                        .starts_with("proxy-authorization:")
-                })
-                .filter(|line| !line.is_empty())
-                .collect::<Vec<_>>()
-                .join("\r\n")
-                .into_bytes();
-            request.extend_from_slice(
-                format!("\r\nProxy-Authorization: Basic {credential}\r\n\r\n").as_bytes(),
-            );
+            let Ok(request) = proxy_head(&head, Some(secret)) else {
+                answer(&mut local, "400 Bad Request", None).await;
+                return;
+            };
             head = request;
         }
         let link_id = link.id();
@@ -860,6 +853,9 @@ impl ScreenNet {
                 if back == 0 {
                     answer(&mut local, "503 Service Unavailable", Some("relay_budget")).await;
                 }
+            }
+            Piped::Failed => {
+                let _ = local.set_zero_linger();
             }
             Piped::Done | Piped::Reclaimed => {}
         }
@@ -960,11 +956,11 @@ pub(crate) async fn listen_device<F, R>(
     admitted: F,
 ) where
     F: Fn(Vec<u8>) -> R + Send + Sync + 'static,
-    R: std::future::Future<Output = bool> + Send,
+    R: std::future::Future<Output = Option<Arc<Places>>> + Send,
 {
     let admitted = Arc::new(admitted);
     let unproven = Arc::new(tokio::sync::Semaphore::new(MAX_UNPROVEN));
-    let places = Arc::new(tokio::sync::Semaphore::new(PLACES));
+    let budget = Arc::new(RelayBudget::new(RELAY_BUDGET));
     let mut children = JoinSet::new();
     let mut accept_failed = false;
     loop {
@@ -994,36 +990,54 @@ pub(crate) async fn listen_device<F, R>(
         };
         let link = link.clone();
         let admitted = Arc::clone(&admitted);
-        let places = Arc::clone(&places);
+        let budget = Arc::clone(&budget);
         children.spawn(async move {
             let head = match tokio::time::timeout(HEAD_WITHIN, read_head(&mut near)).await {
                 Ok(Ok(head)) => head,
                 _ => return,
             };
-            if !admitted(head.clone()).await {
+            let Some(places) = admitted(head.clone()).await else {
                 hide_core::diagnostic!(json!({"component":"screen_net", "kind":"device.refused", "reason":"proxy_auth"}));
                 answer(&mut near, "407 Proxy Authentication Required", None).await;
                 return;
-            }
+            };
             drop(unproven);
-            let Ok(_place) = places.try_acquire_owned() else {
+            let Some(place) = places.take().await else {
                 answer(&mut near, "503 Service Unavailable", Some("busy")).await;
                 return;
             };
+            if admitted(head.clone()).await.is_none() {
+                answer(&mut near, "407 Proxy Authentication Required", None).await;
+                return;
+            }
             let stream = match tokio::task::spawn_blocking(move || link.page_proxy_stream()).await {
                 Ok(Ok(stream)) => stream,
                 _ => { answer(&mut near, "503 Service Unavailable", Some("not_connected")).await; return; }
             };
-            let Ok(mut far) = crate::browser_relay::bridge(stream) else { return; };
-            if far.write_all(&head).await.is_err() { return; }
-            let carried = tokio::io::copy_bidirectional_with_sizes(&mut near, &mut far, CHUNK, CHUNK);
-            tokio::pin!(carried);
-            let mut check = tokio::time::interval(CHECK_EVERY);
-            loop {
-                tokio::select! {
-                    _ = &mut carried => break,
-                    _ = check.tick() => if !admitted(head.clone()).await { break; },
+            let Ok((far, failed)) = crate::browser_relay::bridge(stream) else { return; };
+            let Ok(request) = proxy_head(&head, None) else { return; };
+            let (recv, send) = tokio::io::split(far);
+            // The guest hop already charges its pair's relay budget; a
+            // local node hop has no relay bytes to charge again.
+            let relay = || false;
+            let answered = || {};
+            let failed = crate::browser_relay::read_failure(failed);
+            tokio::pin!(failed);
+            let reset = {
+                let carried = pipe(&mut near, &request, recv, send, &budget, &relay, &place.slot, &answered);
+                tokio::pin!(carried);
+                let mut check = tokio::time::interval(CHECK_EVERY);
+                loop {
+                    tokio::select! {
+                        biased;
+                        () = &mut failed => break true,
+                        (outcome, _) = &mut carried => break outcome == Piped::Failed,
+                        _ = check.tick() => if admitted(head.clone()).await.is_none() { break false; },
+                    }
                 }
+            };
+            if reset {
+                let _ = near.set_zero_linger();
             }
         });
     }
@@ -1070,14 +1084,16 @@ pub(crate) fn with_node_proxy<T>(
         let (near, far) = hide_platform::ipc::LocalStream::pair().map_err(|error| {
             hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
         })?;
-        let far = crate::browser_relay::bridge_local(far).map_err(|error| {
+        let (far, failed) = crate::browser_relay::bridge_local(far).map_err(|error| {
             hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
         })?;
-        handle.spawn(serve_proxy(
-            far,
-            tunnels.fetch_add(1, Ordering::Relaxed),
-            Arc::new(HashMap::new()),
-        ));
+        let tunnel = tunnels.fetch_add(1, Ordering::Relaxed);
+        handle.spawn(async move {
+            tokio::select! {
+                () = crate::browser_relay::read_failure(failed) => {},
+                () = serve_proxy(far, tunnel, Arc::new(HashMap::new())) => {},
+            }
+        });
         Ok(near)
     };
     serve(&proxy)
@@ -1100,7 +1116,7 @@ fn status(code: StatusCode) -> Response<ProxyBody> {
 /// else is refused. No address is refused: a grant is the host account's
 /// whole authority (security spec 0), and the page is the guest's view of it.
 async fn forward(
-    mut request: Request<Body>,
+    request: Request<Body>,
     tunnel: u64,
     hosts: &HashMap<String, IpAddr>,
     children: &Mutex<JoinSet<()>>,
@@ -1140,8 +1156,6 @@ async fn forward(
     spawn_proxy(children, async move {
         let _ = connection.with_upgrades().await;
     });
-    let upgrade = request.headers().get(header::UPGRADE).cloned();
-    let incoming = upgrade.as_ref().map(|_| hyper::upgrade::on(&mut request));
     let (mut parts, body) = request.into_parts();
     let origin_form = parts
         .uri
@@ -1151,44 +1165,15 @@ async fn forward(
         .unwrap_or_else(|_| hyper::Uri::from_static("/"));
     parts.uri = origin_form;
     strip_hop_by_hop(&mut parts.headers);
-    if let Some(upgrade) = &upgrade {
-        parts.headers.insert(header::UPGRADE, upgrade.clone());
-        parts.headers.insert(
-            header::CONNECTION,
-            header::HeaderValue::from_static("upgrade"),
-        );
-    }
     if !parts.headers.contains_key(header::HOST)
         && let Ok(value) = authority.as_str().parse()
     {
         parts.headers.insert(header::HOST, value);
     }
     match sender.send_request(Request::from_parts(parts, body)).await {
-        Ok(mut response) => {
-            let switching = response.status() == StatusCode::SWITCHING_PROTOCOLS;
-            let outgoing = switching.then(|| hyper::upgrade::on(&mut response));
-            let response_upgrade = response.headers().get(header::UPGRADE).cloned();
-            if let (Some(incoming), Some(outgoing)) = (incoming, outgoing) {
-                spawn_proxy(children, async move {
-                    if let Ok((near, far)) = tokio::try_join!(incoming, outgoing) {
-                        let mut near = hyper_util::rt::TokioIo::new(near);
-                        let mut far = hyper_util::rt::TokioIo::new(far);
-                        let _ = tokio::io::copy_bidirectional_with_sizes(
-                            &mut near, &mut far, CHUNK, CHUNK,
-                        )
-                        .await;
-                    }
-                });
-            }
+        Ok(response) => {
             let (mut parts, body) = response.into_parts();
             strip_hop_by_hop(&mut parts.headers);
-            if switching && let Some(upgrade) = response_upgrade {
-                parts.headers.insert(header::UPGRADE, upgrade);
-                parts.headers.insert(
-                    header::CONNECTION,
-                    header::HeaderValue::from_static("upgrade"),
-                );
-            }
             Response::from_parts(parts, body.boxed())
         }
         Err(_) => status(StatusCode::BAD_GATEWAY),
@@ -1354,8 +1339,10 @@ impl<IO: AsyncWrite + Unpin> AsyncWrite for Counted<IO> {
 /// How a tunnel's two copies ended.
 #[derive(Debug, Eq, PartialEq)]
 enum Piped {
-    /// Both sides closed, or one failed.
+    /// Both sides closed.
     Done,
+    /// A read or write failed; the local browser socket must be reset.
+    Failed,
     /// The host closed before any byte came back while the page still
     /// waited: a build with no handler for the kind.
     Unanswered,
@@ -1490,13 +1477,13 @@ where
                 Copied::Closed => up_closed = true,
                 Copied::Budget => break Piped::Budget,
                 Copied::WriteFailed if unanswered(false) => break Piped::Unanswered,
-                Copied::WriteFailed | Copied::ReadFailed => break Piped::Done,
+                Copied::WriteFailed | Copied::ReadFailed => break Piped::Failed,
             },
             copied = &mut down, if !down_closed => match copied {
                 Copied::Closed if unanswered(up_closed) => break Piped::Unanswered,
                 Copied::Closed => down_closed = true,
                 Copied::Budget => break Piped::Budget,
-                Copied::WriteFailed | Copied::ReadFailed => break Piped::Done,
+                Copied::WriteFailed | Copied::ReadFailed => break Piped::Failed,
             },
         }
         if up_closed && down_closed {
@@ -1526,6 +1513,35 @@ async fn read_head<R: AsyncRead + Unpin>(local: &mut R) -> io::Result<Vec<u8>> {
             None => {}
         }
     }
+}
+
+/// Replace only the proxy credential in an HTTP head. Bytes received with
+/// it after the first blank line are an opaque body, retained verbatim.
+fn proxy_head(head: &[u8], secret: Option<&str>) -> io::Result<Vec<u8>> {
+    let end = head
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let mut request = Vec::with_capacity(head.len());
+    for line in head[..end].split(|byte| *byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let auth = line
+            .split(|byte| *byte == b':')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case(b"proxy-authorization"));
+        if !auth {
+            request.extend_from_slice(line);
+            request.extend_from_slice(b"\r\n");
+        }
+    }
+    if let Some(secret) = secret {
+        let credential = base64::engine::general_purpose::STANDARD.encode(format!("hide:{secret}"));
+        request
+            .extend_from_slice(format!("Proxy-Authorization: Basic {credential}\r\n").as_bytes());
+    }
+    request.extend_from_slice(b"\r\n");
+    request.extend_from_slice(&head[end + 4..]);
+    Ok(request)
 }
 
 /// Whether a head's `Proxy-Authorization` is `hide` with `secret`, compared

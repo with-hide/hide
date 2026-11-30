@@ -187,6 +187,7 @@ struct Route {
     url: String,
     kind: Arc<RouteKind>,
     secret: Option<String>,
+    places: Option<Arc<crate::screen_net::Places>>,
 }
 
 type RouteResult = Result<Resolved, &'static str>;
@@ -197,11 +198,23 @@ enum RouteEntry {
         result: watch::Sender<Option<RouteResult>>,
         endpoint: Option<Arc<RouteKind>>,
         secret: Option<String>,
+        places: Option<Arc<crate::screen_net::Places>>,
     },
     Ready(Route),
 }
 
 impl RouteEntry {
+    fn places(&self) -> Option<&Arc<crate::screen_net::Places>> {
+        match self {
+            Self::Pending { places, .. } => places.as_ref(),
+            Self::Ready(route) => route.places.as_ref(),
+        }
+    }
+    fn web_proxy(&self) -> bool {
+        self.endpoint()
+            .is_some_and(|kind| matches!(kind.as_ref(), RouteKind::Device { .. }))
+    }
+
     fn endpoint(&self) -> Option<&Arc<RouteKind>> {
         match self {
             Self::Pending { endpoint, .. } => endpoint.as_ref(),
@@ -243,6 +256,23 @@ impl RouteEntry {
             Self::Ready(route) => route.close(),
         }
     }
+}
+
+/// Only a device's proxy follows the display's mutable web URL. A file or
+/// a numeric loopback forward retains its exact address boundary.
+fn same_source(held: &BrowserRouteSource, current: &BrowserRouteSource, web_proxy: bool) -> bool {
+    held == current
+        || (web_proxy
+            && held.device_id == current.device_id
+            && held.checkout_path == current.checkout_path
+            && held.load == current.load
+            && current
+                .url
+                .split('#')
+                .next()
+                .unwrap_or(&current.url)
+                .parse::<Uri>()
+                .is_ok_and(|uri| matches!(uri.scheme_str(), Some("http" | "https"))))
 }
 
 impl Route {
@@ -411,12 +441,16 @@ impl BrowserRoutes {
         }
         self.prune_finished().await;
         let mut routes = self.routes.lock().await;
-        if let Some(entry) = routes.get(&key)
-            && entry.source() == &source
+        if let Some(entry) = routes.get_mut(&key)
+            && same_source(entry.source(), &source, entry.web_proxy())
             && entry.live()
         {
             match entry {
                 RouteEntry::Ready(route) => {
+                    if matches!(route.kind.as_ref(), RouteKind::Device { .. }) {
+                        route.source = source.clone();
+                        route.url = source.url.clone();
+                    }
                     return Ok((route.resolved(), own));
                 }
                 RouteEntry::Pending { result, .. } => {
@@ -469,6 +503,7 @@ impl BrowserRoutes {
                 result: result.clone(),
                 endpoint: None,
                 secret: None,
+                places: None,
             },
         );
         drop(routes);
@@ -499,6 +534,9 @@ impl BrowserRoutes {
         let way = tokio::task::spawn_blocking(move || pages.way(&device))
             .await
             .map_err(|_| "core_unavailable")??;
+        if matches!(&way, Way::Device(link) if link.closed_reason().is_some()) {
+            return Err("host_unavailable");
+        }
         if !hide_platform::path::is_file_url(&source.url)
             && let Way::Device(link) = &way
         {
@@ -611,6 +649,7 @@ impl BrowserRoutes {
             url,
             kind: Arc::new(kind),
             secret: None,
+            places: None,
         }))
     }
 
@@ -632,6 +671,11 @@ impl BrowserRoutes {
             })
             .find_map(|(_, entry)| entry.secret().map(str::to_owned))
             .unwrap_or_else(new_token);
+        let places = routes
+            .iter()
+            .filter(|(held, _)| held.owner == key.owner)
+            .find_map(|(_, entry)| entry.places().cloned())
+            .unwrap_or_default();
         let existing = routes
             .values()
             .filter(|entry| entry.source().device_id == source.device_id && entry.live())
@@ -668,7 +712,7 @@ impl BrowserRoutes {
                     async move {
                         match registry.upgrade() {
                             Some(routes) => routes.proxy_authorized(&device, &head).await,
-                            None => false,
+                            None => None,
                         }
                     }
                 },
@@ -682,24 +726,31 @@ impl BrowserRoutes {
         if let Some(RouteEntry::Pending {
             endpoint,
             secret: held,
+            places: held_places,
             ..
         }) = routes.get_mut(key)
         {
             *endpoint = Some(Arc::clone(&kind));
             *held = Some(secret.clone());
+            *held_places = Some(Arc::clone(&places));
         }
         Ok(Route {
             source: source.clone(),
             url: source.url.clone(),
             kind,
             secret: Some(secret),
+            places: Some(places),
         })
     }
 
     /// The existing listener's live-owner check, extended to the display
     /// records that own a device endpoint. The credential names one owner
     /// (process or admitted pair seat) and device, never the whole endpoint.
-    async fn proxy_authorized(&self, device: &str, head: &[u8]) -> bool {
+    async fn proxy_authorized(
+        &self,
+        device: &str,
+        head: &[u8],
+    ) -> Option<Arc<crate::screen_net::Places>> {
         let candidates: Vec<_> = self
             .routes
             .lock()
@@ -712,25 +763,47 @@ impl BrowserRoutes {
                         .secret()
                         .is_some_and(|secret| crate::screen_net::authorized(head, secret))
             })
-            .map(|(key, entry)| (key.clone(), entry.source().clone()))
-            .collect();
-        for (key, source) in candidates {
-            if !self.alive(&key.owner) {
-                continue;
-            }
-            let pages = Arc::clone(&self.pages);
-            if tokio::task::spawn_blocking(move || {
-                pages
-                    .source(&key.device, &key.checkout, &key.view, source.load)
-                    .is_ok_and(|current| current.as_ref() == Some(&source))
+            .filter_map(|(key, entry)| {
+                Some((
+                    key.clone(),
+                    entry.source().clone(),
+                    Arc::clone(entry.places()?),
+                ))
             })
-            .await
-            .unwrap_or(false)
-            {
-                return true;
+            .collect();
+        for (key, source, places) in candidates {
+            if self.current(&key, &source, true, true).await {
+                return Some(places);
             }
         }
-        false
+        None
+    }
+
+    /// A web display owns its route throughout same-load HTTP(S)
+    /// navigation. Its URL is mutable state, not its identity. File routes
+    /// retain their exact source boundary.
+    async fn current(
+        &self,
+        key: &Key,
+        source: &BrowserRouteSource,
+        live: bool,
+        web_proxy: bool,
+    ) -> bool {
+        if !live || !self.alive(&key.owner) {
+            return false;
+        }
+        let pages = Arc::clone(&self.pages);
+        let key = key.clone();
+        let source = source.clone();
+        tokio::task::spawn_blocking(move || {
+            pages
+                .source(&key.device, &key.checkout, &key.view, source.load)
+                .ok()
+                .flatten()
+                .is_some_and(|current| same_source(&source, &current, web_proxy))
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// Every finished reservation goes before a cap is judged. Reclaiming
@@ -742,21 +815,18 @@ impl BrowserRoutes {
             .lock()
             .await
             .iter()
-            .map(|(key, entry)| (key.clone(), entry.source().clone(), entry.live()))
+            .map(|(key, entry)| {
+                (
+                    key.clone(),
+                    entry.source().clone(),
+                    entry.live(),
+                    entry.web_proxy(),
+                )
+            })
             .collect();
-        for (key, source, live) in candidates {
+        for (key, source, live, web_proxy) in candidates {
             let load = source.load;
-            let pages = Arc::clone(&self.pages);
-            let query = key.clone();
-            let stale = !live
-                || !self.alive(&key.owner)
-                || tokio::task::spawn_blocking(move || {
-                    pages
-                        .source(&query.device, &query.checkout, &query.view, source.load)
-                        .is_ok_and(|current| current.as_ref() != Some(&source))
-                })
-                .await
-                .unwrap_or(false);
+            let stale = !self.current(&key, &source, live, web_proxy).await;
             if stale {
                 self.release_key(&key, load).await;
             }
@@ -911,32 +981,21 @@ impl BrowserRoutes {
                     .lock()
                     .await
                     .iter()
-                    .map(|(key, entry)| (key.clone(), entry.source().clone(), entry.live()))
+                    .map(|(key, entry)| {
+                        (
+                            key.clone(),
+                            entry.source().clone(),
+                            entry.live(),
+                            entry.web_proxy(),
+                        )
+                    })
                     .collect();
-                for (key, source, live) in candidates {
+                for (key, source, live, web_proxy) in candidates {
                     let load = source.load;
                     let desktop_gone = matches!(key.owner, Owner::Process { .. })
                         && desktop_renderers.load(Ordering::SeqCst) == 0;
-                    let stale = if !live || desktop_gone || !routes.alive(&key.owner) {
-                        true
-                    } else {
-                        let pages = Arc::clone(&routes.pages);
-                        let key_for_query = key.clone();
-                        tokio::task::spawn_blocking(move || {
-                            pages
-                                .source(
-                                    &key_for_query.device,
-                                    &key_for_query.checkout,
-                                    &key_for_query.view,
-                                    source.load,
-                                )
-                                .ok()
-                                .flatten()
-                                .is_none()
-                        })
-                        .await
-                        .unwrap_or(true)
-                    };
+                    let stale =
+                        desktop_gone || !routes.current(&key, &source, live, web_proxy).await;
                     if stale {
                         routes.release_key(&key, load).await;
                     }
@@ -1546,6 +1605,286 @@ mod tests {
         pages.link.close("test complete");
     }
 
+    /// Redirects, links and history changes keep the display's load. Its
+    /// live HTTP(S) route survives them, including another route's prune;
+    /// changing the load or leaving the web ends its authority.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_route_survives_its_pages_same_load_web_moves() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let pages = device_pages();
+        let views = Arc::new(Views::default());
+        views.0.lock().unwrap().insert(1);
+        let routes = BrowserRoutes::new(pages.clone(), Some(views));
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = format!("http://{}/lan", server.local_addr().unwrap());
+        pages
+            .displays
+            .lock()
+            .unwrap()
+            .insert("anchor".into(), display("device-b", "/repo", &address, 1));
+        let pid = std::process::id() as i32;
+        let anchor = routes
+            .resolve("device-b".into(), "/repo".into(), "anchor".into(), 1, pid)
+            .await
+            .unwrap();
+        let serving = tokio::spawn(async move {
+            for _ in 0..6 {
+                let (mut socket, _) = server.accept().await.unwrap();
+                let mut head = [0; 4096];
+                assert!(socket.read(&mut head).await.unwrap() > 0);
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK",
+                    )
+                    .await
+                    .unwrap();
+            }
+        });
+        for screen_owner in [false, true] {
+            pages
+                .displays
+                .lock()
+                .unwrap()
+                .insert("d1".into(), display("device-a", "/repo", &address, 1));
+            let route = if screen_owner {
+                routes
+                    .resolve_for_screen(
+                        "device-a".into(),
+                        "/repo".into(),
+                        "d1".into(),
+                        1,
+                        screen(1, 1),
+                    )
+                    .await
+                    .unwrap()
+                    .0
+            } else {
+                routes
+                    .resolve("device-a".into(), "/repo".into(), "d1".into(), 1, pid)
+                    .await
+                    .unwrap()
+            };
+            for moved in [
+                "http://device.local/redirect",
+                "https://other.example/link",
+                "http://device.local/history",
+            ] {
+                pages.displays.lock().unwrap().get_mut("d1").unwrap().url = moved.into();
+                routes
+                    .resolve("device-b".into(), "/repo".into(), "anchor".into(), 1, pid)
+                    .await
+                    .unwrap();
+                let refreshed = if screen_owner {
+                    routes
+                        .resolve_for_screen(
+                            "device-a".into(),
+                            "/repo".into(),
+                            "d1".into(),
+                            1,
+                            screen(1, 1),
+                        )
+                        .await
+                        .unwrap()
+                        .0
+                } else {
+                    routes
+                        .resolve("device-a".into(), "/repo".into(), "d1".into(), 1, pid)
+                        .await
+                        .unwrap()
+                };
+                assert_eq!(refreshed.source_url, moved);
+                assert_eq!(refreshed.proxy_port, route.proxy_port);
+                assert_eq!(refreshed.proxy_secret, route.proxy_secret);
+                let answer = proxy_request(&route, route.proxy_secret.as_deref(), &address).await;
+                assert!(
+                    answer.ends_with(b"OK"),
+                    "same-load move to {moved}: {}",
+                    String::from_utf8_lossy(&answer)
+                );
+            }
+            for refused in ["file:///repo/index.html", "about:blank"] {
+                pages.displays.lock().unwrap().get_mut("d1").unwrap().url = refused.into();
+                assert!(
+                    proxy_request(&route, route.proxy_secret.as_deref(), &address)
+                        .await
+                        .starts_with(b"HTTP/1.1 407"),
+                    "{refused}"
+                );
+            }
+            {
+                let mut changed = pages.displays.lock().unwrap();
+                let source = changed.get_mut("d1").unwrap();
+                source.url = address.clone();
+                source.load = 2;
+            }
+            assert!(
+                proxy_request(&route, route.proxy_secret.as_deref(), &address)
+                    .await
+                    .starts_with(b"HTTP/1.1 407")
+            );
+        }
+        assert!(anchor.proxy_port.is_some());
+        tokio::time::timeout(Duration::from_secs(30), serving)
+            .await
+            .unwrap()
+            .unwrap();
+        pages.link.close("test complete");
+    }
+
+    /// The existing tunnel bound is the owner's, across its devices. A
+    /// busy owner cannot take another owner's places, and a closed tunnel
+    /// makes room without replacing any of its still-live peers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn device_tunnels_share_the_owners_cap_and_recover_after_a_close() {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn tunnel(route: &Resolved, port: u16) -> (tokio::net::TcpStream, String) {
+            let mut socket =
+                tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
+                    .await
+                    .unwrap();
+            let auth = base64::engine::general_purpose::STANDARD
+                .encode(format!("hide:{}", route.proxy_secret.as_ref().unwrap()));
+            socket.write_all(format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: fixture\r\nProxy-Authorization: Basic {auth}\r\n\r\n").as_bytes()).await.unwrap();
+            let mut head = Vec::new();
+            tokio::time::timeout(Duration::from_secs(45), async {
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(socket.read_u8().await.unwrap());
+                }
+            })
+            .await
+            .unwrap();
+            (socket, String::from_utf8(head).unwrap())
+        }
+        let pages = device_pages();
+        let views = Arc::new(Views::default());
+        views.0.lock().unwrap().insert(1);
+        let routes = BrowserRoutes::new(pages.clone(), Some(views));
+        for (view, device) in [("a", "device-a"), ("b", "device-b")] {
+            pages.displays.lock().unwrap().insert(
+                view.into(),
+                display(device, "/repo", "http://printer.local/", 1),
+            );
+        }
+        let pid = std::process::id() as i32;
+        let a = routes
+            .resolve("device-a".into(), "/repo".into(), "a".into(), 1, pid)
+            .await
+            .unwrap();
+        let b = routes
+            .resolve("device-b".into(), "/repo".into(), "b".into(), 1, pid)
+            .await
+            .unwrap();
+        let guest = routes
+            .resolve_for_screen(
+                "device-a".into(),
+                "/repo".into(),
+                "a".into(),
+                1,
+                screen(1, 1),
+            )
+            .await
+            .unwrap()
+            .0;
+        let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = origin.local_addr().unwrap().port();
+        let mut sockets = Vec::new();
+        let mut origins = Vec::new();
+        for _ in 0..16 {
+            let (socket, head) = tunnel(&a, port).await;
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+            sockets.push(socket);
+            origins.push(origin.accept().await.unwrap().0);
+        }
+        let (other, head) = tunnel(&guest, port).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "another owner: {head}");
+        origins.push(origin.accept().await.unwrap().0);
+        let (_, head) = tunnel(&b, port).await;
+        assert!(
+            head.starts_with("HTTP/1.1 503") && head.contains("busy"),
+            "{head}"
+        );
+        let mut unexpected = Box::pin(origin.accept());
+        assert!(
+            futures_util::poll!(&mut unexpected).is_pending(),
+            "the refused tunnel dialed"
+        );
+        drop(unexpected);
+        // Every existing tunnel is still alive after the refusal.
+        for (n, socket) in sockets.iter_mut().enumerate() {
+            socket.write_u8(n as u8).await.unwrap();
+            assert_eq!(origins[n].read_u8().await.unwrap(), n as u8);
+        }
+        drop(sockets.pop());
+        let (recovered, head) = tunnel(&b, port).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "after a close: {head}");
+        origins.push(origin.accept().await.unwrap().0);
+        drop((sockets, other, recovered, origins));
+        pages.link.close("test complete");
+    }
+
+    /// The endpoint credential ends at the host, and a binary request body
+    /// reaches the origin unchanged even when it looks like HTTP headers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_post_preserves_its_binary_body_and_hides_its_proxy_credential() {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const BODY: &[u8] = b"Proxy-Authorization: untouched\r\n\r\n\xff\0last";
+        let pages = device_pages();
+        let routes = BrowserRoutes::new(pages.clone(), None);
+        let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = format!("http://{}/post", origin.local_addr().unwrap());
+        pages
+            .displays
+            .lock()
+            .unwrap()
+            .insert("d1".into(), display("device-a", "/repo", &address, 1));
+        let route = routes
+            .resolve(
+                "device-a".into(),
+                "/repo".into(),
+                "d1".into(),
+                1,
+                std::process::id() as i32,
+            )
+            .await
+            .unwrap();
+        let serving = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap().to_ascii_lowercase();
+            assert!(head.starts_with("post /post http/1.1"));
+            assert!(!head.contains("proxy-authorization"));
+            let mut body = vec![0; BODY.len()];
+            socket.read_exact(&mut body).await.unwrap();
+            assert_eq!(body, BODY);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+                .await
+                .unwrap();
+        });
+        let mut socket =
+            tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
+                .await
+                .unwrap();
+        let auth = base64::engine::general_purpose::STANDARD
+            .encode(format!("hide:{}", route.proxy_secret.unwrap()));
+        let mut request = format!("POST {address} HTTP/1.1\r\nHost: fixture\r\nProxy-Authorization: Basic {auth}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", BODY.len()).into_bytes();
+        request.extend_from_slice(BODY);
+        socket.write_all(&request).await.unwrap();
+        let mut answer = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), socket.read_to_end(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(answer.ends_with(b"OK"));
+        serving.await.unwrap();
+        pages.link.close("test complete");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_device_route_refuses_non_web_schemes_and_invalid_authorities() {
         let pages = device_pages();
@@ -1627,6 +1966,140 @@ mod tests {
             "the still-used endpoint survives"
         );
         pages.link.close("test complete");
+    }
+
+    // The operator-approved queue-loss contract: an opaque close-delimited
+    // body must not turn into a successful short EOF in this window. The
+    // same socket reset also rejects a Content-Length body.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_device_response_resets_the_windows_socket_for_both_http_lengths() {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const BYTES: usize = 50 * 1024 * 1024;
+        for length in [false, true] {
+            let pages = device_pages();
+            let routes = BrowserRoutes::new(pages.clone(), None);
+            let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+            let address = origin.local_addr().unwrap();
+            let source = format!("https://{address}/response");
+            pages
+                .displays
+                .lock()
+                .unwrap()
+                .insert("d1".into(), display("device-a", "/repo", &source, 1));
+            let route = routes
+                .resolve(
+                    "device-a".into(),
+                    "/repo".into(),
+                    "d1".into(),
+                    1,
+                    std::process::id() as i32,
+                )
+                .await
+                .unwrap();
+            let sending = tokio::spawn(async move {
+                let (mut socket, _) = origin.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(socket.read_u8().await.unwrap());
+                }
+                let head = if length {
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {BYTES}\r\n\r\n")
+                } else {
+                    "HTTP/1.0 200 OK\r\n\r\n".into()
+                };
+                socket.write_all(head.as_bytes()).await.unwrap();
+                let chunk = [0x5a; 32 * 1024];
+                for _ in 0..BYTES / chunk.len() {
+                    if socket.write_all(&chunk).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            let mut browser =
+                tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
+                    .await
+                    .unwrap();
+            let credential = base64::engine::general_purpose::STANDARD
+                .encode(format!("hide:{}", route.proxy_secret.unwrap()));
+            browser.write_all(format!("CONNECT {address} HTTP/1.1\r\nHost: {address}\r\nProxy-Authorization: Basic {credential}\r\n\r\n").as_bytes()).await.unwrap();
+            let mut connected = Vec::new();
+            while !connected.ends_with(b"\r\n\r\n") {
+                connected.push(browser.read_u8().await.unwrap());
+            }
+            assert!(connected.starts_with(b"HTTP/1.1 200"));
+            browser
+                .write_all(b"GET /response HTTP/1.1\r\nHost: fixture\r\n\r\n")
+                .await
+                .unwrap();
+            // Stop reading until the origin has offered its large response.
+            // There is no timer that assumes when the queue has filled.
+            tokio::time::timeout(Duration::from_secs(30), sending)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut response = Vec::new();
+            let result =
+                tokio::time::timeout(Duration::from_secs(30), browser.read_to_end(&mut response))
+                    .await
+                    .unwrap();
+            assert_eq!(
+                result.unwrap_err().kind(),
+                std::io::ErrorKind::ConnectionReset,
+                "Content-Length={length}, bytes={}",
+                response.len()
+            );
+            assert!(response.len() < BYTES);
+            pages.link.close("test complete");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_ended_device_link_is_refused_by_cause_in_the_window_and_screen() {
+        let pages = device_pages();
+        pages.displays.lock().unwrap().insert(
+            "d1".into(),
+            display("device-a", "/repo", "http://127.0.0.1:3000/", 1),
+        );
+        let views = Arc::new(Views::default());
+        views.0.lock().unwrap().insert(1);
+        let routes = BrowserRoutes::new(pages.clone(), Some(views));
+        let pid = std::process::id() as i32;
+        routes
+            .resolve("device-a".into(), "/repo".into(), "d1".into(), 1, pid)
+            .await
+            .unwrap();
+        routes
+            .resolve_for_screen(
+                "device-a".into(),
+                "/repo".into(),
+                "d1".into(),
+                1,
+                screen(1, 1),
+            )
+            .await
+            .unwrap();
+        pages.link.close("the device disconnected");
+        assert_eq!(
+            routes
+                .resolve("device-a".into(), "/repo".into(), "d1".into(), 1, pid)
+                .await
+                .err(),
+            Some("host_unavailable")
+        );
+        assert_eq!(
+            routes
+                .resolve_for_screen(
+                    "device-a".into(),
+                    "/repo".into(),
+                    "d1".into(),
+                    1,
+                    screen(1, 1)
+                )
+                .await
+                .err(),
+            Some("host_unavailable")
+        );
     }
 
     fn route_request(checkout_path: &str) -> RouteRequest {

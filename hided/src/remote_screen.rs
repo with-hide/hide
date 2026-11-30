@@ -524,15 +524,28 @@ async fn page_route(headers: HeaderMap, State(route): State<ViewRoute>, body: By
                 owner.clone(),
             )
             .await?;
-        if answer.0.proxy_port.is_some() && !device_proxy {
+        if let Err(reason) = route_capability(device_proxy, &answer.0) {
             routes
                 .release_for_screen(&ask.device, &ask.checkout, &ask.view, ask.load, owner)
                 .await;
-            return Err("unsupported_there");
+            return Err(reason);
         }
         Ok(answer)
     })
     .await
+}
+
+/// A guest must announce that it can apply the device proxy before the
+/// host hands it an address whose direct load would use the wrong network.
+fn route_capability(
+    device_proxy: bool,
+    route: &crate::browser_routes::Resolved,
+) -> Result<(), &'static str> {
+    if route.proxy_port.is_some() && !device_proxy {
+        Err("remote_update_here")
+    } else {
+        Ok(())
+    }
 }
 
 /// `DELETE /page-route`: the guest closed a page of its view, whose route
@@ -612,11 +625,13 @@ where
                 .into_response()
         }
         Err("unsupported_there") => refusal(StatusCode::CONFLICT, "unsupported_there"),
+        Err("remote_update_here") => refusal(StatusCode::CONFLICT, "remote_update_here"),
         Err("view_unavailable") => refusal(StatusCode::GONE, "view_unavailable"),
         Err("browser_route_limit") => refusal(StatusCode::TOO_MANY_REQUESTS, "browser_route_limit"),
         // Every guest's builds are under way: a passing state, not a full view.
         Err("browser_route_build_limit") => refusal(StatusCode::SERVICE_UNAVAILABLE, "route_busy"),
         Err("core_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "core_unavailable"),
+        Err("host_unavailable") => refusal(StatusCode::SERVICE_UNAVAILABLE, "host_unavailable"),
         Err(reason) => {
             hide_core::diagnostic!(json!({
                 "component": "remote_screen", "kind": "page_route.refused", "reason": reason,
@@ -1317,6 +1332,11 @@ mod tests {
             proxy_port: Some(5001),
             proxy_secret: Some("ab".repeat(16)),
         };
+        assert_eq!(
+            route_capability(false, &device_page),
+            Err("remote_update_here")
+        );
+        assert_eq!(route_capability(true, &device_page), Ok(()));
         let (_, routed) = answered(Ok((device_page, false))).await;
         assert_eq!(
             routed,
@@ -1331,6 +1351,11 @@ mod tests {
             (StatusCode::OK, Some(false), None)
         );
         for (outcome, status, reason) in [
+            (
+                "remote_update_here",
+                StatusCode::CONFLICT,
+                "remote_update_here",
+            ),
             (
                 "unsupported_there",
                 StatusCode::CONFLICT,

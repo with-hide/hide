@@ -353,6 +353,32 @@ mod tests {
 
     use super::*;
 
+    /// The node independently enforces its 32 page streams even for a
+    /// caller that bypasses RemoteHost's admission, and a close frees one.
+    #[test]
+    fn a_nodes_page_cap_refuses_the_next_open_and_a_close_recovers() {
+        let peers = Mutex::new(Vec::new());
+        let page_proxy = move || {
+            let (near, far) = hide_platform::ipc::LocalStream::pair().unwrap();
+            lock(&peers).push(far);
+            Ok(near)
+        };
+        let bridge = LinkBridge::new(None, Some(&page_proxy));
+        let output = Mutex::new(Vec::<u8>::new());
+        std::thread::scope(|scope| {
+            for id in 0..32 {
+                bridge.open(scope, &output, id, LinkEnd::PageProxy).unwrap();
+            }
+            let refused = bridge
+                .open(scope, &output, 32, LinkEnd::PageProxy)
+                .unwrap_err();
+            assert_eq!(refused.code, ErrorCode::Busy);
+            bridge.close(0);
+            bridge.open(scope, &output, 32, LinkEnd::PageProxy).unwrap();
+            bridge.stop();
+        });
+    }
+
     /// A server that takes the stream and never reads holds a write once its
     /// buffer is full. The write fails at the bridge's deadline instead of
     /// holding its caller (a worker of the link's control lane), the stream

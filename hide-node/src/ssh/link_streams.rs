@@ -324,7 +324,7 @@ pub struct LinkStream {
 
 impl LinkStream {
     /// The next chunk, waiting for it; `None` at the end.
-    fn next_chunk(&mut self) -> Option<Vec<u8>> {
+    fn next_chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
         if self
             .state
             .ended
@@ -332,18 +332,22 @@ impl LinkStream {
             .map(|ended| ended.is_some())
             .unwrap_or(true)
         {
-            return None;
+            return Ok(None);
         }
         let piece = lock_recover(&self.state.receiver).recv();
         match piece {
-            Ok(Piece::Data(bytes)) => Some(bytes),
+            Ok(Piece::Data(bytes)) => Ok(Some(bytes)),
             Ok(Piece::Ended(reason)) => {
                 *lock_recover(&self.state.ended) = Some(reason);
-                None
+                Ok(None)
             }
             Err(_) => {
-                *lock_recover(&self.state.ended) = Some("the stream ended".to_owned());
-                None
+                // No delivered end means bytes may have been lost. Keep the
+                // receiver disconnected so later reads fail in the same way.
+                Err(io::Error::new(
+                    io::ErrorKind::ConnectionReset,
+                    "the link stream lost its reader queue",
+                ))
             }
         }
     }
@@ -352,7 +356,7 @@ impl LinkStream {
 impl Read for LinkStream {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.held.is_empty() {
-            match self.next_chunk() {
+            match self.next_chunk()? {
                 Some(bytes) => self.held = bytes,
                 None => return Ok(0),
             }
@@ -588,6 +592,45 @@ mod tests {
         assert_eq!(read_line(&mut second), "{\"id\":\"b\"}\n");
     }
 
+    /// A public response can exceed the stream's pending-byte bound while
+    /// its browser reads slowly. Until link-flow supplies backpressure,
+    /// the approved contract is an explicit failure, never a short EOF.
+    #[test]
+    #[allow(clippy::disallowed_methods)] // the delay is the browser's deliberately limited read rate
+    fn a_large_page_response_fails_explicitly_when_its_reader_falls_behind() {
+        const BYTES: usize = 50 * 1024 * 1024;
+        let link = linked_node();
+        let mut stream = link.page_proxy_stream().expect("a page stream");
+        let mut writer = stream.writer();
+        let sent = std::thread::spawn(move || {
+            let chunk = [0x5a; 32 * 1024];
+            for _ in 0..BYTES / chunk.len() {
+                writer.write_all(&chunk)?;
+            }
+            Ok::<_, io::Error>(())
+        });
+        let mut received = 0;
+        let mut chunk = [0; 32 * 1024];
+        let failure = loop {
+            let read = match stream.read(&mut chunk) {
+                Ok(0) => panic!("a short response ended cleanly after {received} bytes"),
+                Ok(read) => read,
+                Err(error) => break error,
+            };
+            assert!(chunk[..read].iter().all(|byte| *byte == 0x5a));
+            received += read;
+            std::thread::sleep(Duration::from_millis(10)); // wait-ok: a browser limited to one chunk per 10 ms is the workload under test
+        };
+        assert_eq!(failure.kind(), io::ErrorKind::ConnectionReset);
+        assert!(received < BYTES, "the test must reach the pending-byte cap");
+        assert_eq!(
+            stream.read(&mut chunk).unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
+        drop(stream);
+        let _ = sent.join().unwrap();
+    }
+
     /// At most `MAX_PAGE_STREAMS` streams are open on a link; the next is
     /// refused rather than queued, and one closing makes room (D-20).
     #[test]
@@ -791,7 +834,10 @@ mod tests {
             stream.read(&mut byte)
         });
         link.close("test ended the link");
-        assert_eq!(reader.join().unwrap().unwrap(), 0);
+        assert_eq!(
+            reader.join().unwrap().unwrap_err().kind(),
+            io::ErrorKind::ConnectionReset
+        );
         assert!(link.page_proxy_stream().is_err());
     }
 
