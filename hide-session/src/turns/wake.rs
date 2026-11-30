@@ -206,6 +206,7 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
                     id_of(id).map(|id| WakeMark::Started {
                         id,
                         expires_at_unix_ms: None,
+                        subagent: false,
                     }),
                 );
             } else if let Some(rest) = opening(text, MONITOR_STARTED)
@@ -226,6 +227,7 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
                     id_of(id).map(|id| WakeMark::Started {
                         id,
                         expires_at_unix_ms: expires,
+                        subagent: false,
                     }),
                 );
             } else if text.trim_start().starts_with(AGENT_LAUNCHED)
@@ -236,6 +238,7 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
                     id_of(id).map(|id| WakeMark::Started {
                         id,
                         expires_at_unix_ms: None,
+                        subagent: true,
                     }),
                 );
             }
@@ -318,6 +321,7 @@ mod tests {
         WakeMark::Started {
             id: id.into(),
             expires_at_unix_ms: None,
+            subagent: false,
         }
     }
 
@@ -337,7 +341,14 @@ mod tests {
         );
         let launched = json!({"type": "user", "message": {"content": [{"type": "tool_result",
             "content": [{"type": "text", "text": "Async agent launched successfully. (internal)\nagentId: a7359e5355eca4579 (internal ID)\nThe agent is working"}]}]}});
-        assert_eq!(marks(launched), [started("a7359e5355eca4579")]);
+        assert_eq!(
+            marks(launched),
+            [WakeMark::Started {
+                id: "a7359e5355eca4579".into(),
+                expires_at_unix_ms: None,
+                subagent: true,
+            }]
+        );
     }
 
     #[test]
@@ -349,7 +360,8 @@ mod tests {
             )),
             [WakeMark::Started {
                 id: "bcwkc73y4".into(),
-                expires_at_unix_ms: Some(at + 30 * 60_000)
+                expires_at_unix_ms: Some(at + 30 * 60_000),
+                subagent: false,
             }]
         );
     }

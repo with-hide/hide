@@ -321,6 +321,7 @@ impl LabelOverlay {
                     .iter()
                     .filter(|expiry| expiry.is_none_or(|at| at > now));
                 facts.wake_devices = u32::try_from(live.count()).unwrap_or(u32::MAX);
+                facts.wake_subagents = read.subagents;
                 facts.wake_vanished = read.vanished;
             }
             facts.turn_end_unread =
@@ -399,6 +400,7 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         awaiting_operator: false,
         user_turn: None,
         wake_devices: 0,
+        wake_subagents: 0,
         turn_end_unread: false,
         wake_vanished: false,
         turn_ended: None,

@@ -77,6 +77,11 @@ pub struct RowFacts {
     /// the engine's state moving does not change it. Zero is "none proven",
     /// which for an agent whose session cannot report them is every case.
     pub(crate) wake_devices: u32,
+    /// How many of `wake_devices` the same read proves are subagents, so the
+    /// others are counted from one read and never against a count another
+    /// source moved first (a hook counts a subagent before the record that
+    /// launched it is read).
+    pub(crate) wake_subagents: u32,
     /// The turn that just ended in the agent's current engine state has not
     /// had its session read yet, so whether a background task will wake the
     /// agent is not known. The row is not yet a stop (#902).
@@ -95,7 +100,7 @@ pub struct RowFacts {
     /// before the state it was read under is over (`agent_hooks::facts`).
     pub(crate) answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the record facts above (`user_turn`,
-    /// `wake_devices`, `wake_vanished`, `turn_ended`, `answered_calls`) were
+    /// `wake_devices`, `wake_subagents`, `wake_vanished`, `turn_ended`, `answered_calls`) were
     /// read under.
     pub(crate) record_seq: Option<u64>,
     /// The record ids of the open questions the session's last turn asked

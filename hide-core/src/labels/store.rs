@@ -233,6 +233,8 @@ pub(crate) fn proves(
 pub(crate) struct WakeRead {
     /// When each task proven alive expires on its own, if it does.
     pub(crate) expiries: Vec<Option<u64>>,
+    /// How many of them are subagents.
+    pub(crate) subagents: u32,
     pub(crate) vanished: bool,
 }
 
@@ -455,6 +457,7 @@ impl PaneRecord {
             self.turns_seq?,
             WakeRead {
                 expiries: turns.wake_expiries(),
+                subagents: turns.wake_subagents(),
                 vanished: turns.wake_vanished(),
             },
         ))

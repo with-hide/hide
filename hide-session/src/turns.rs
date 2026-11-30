@@ -111,6 +111,8 @@ pub enum WakeMark {
         id: String,
         /// When the source says the task expires on its own.
         expires_at_unix_ms: Option<u64>,
+        /// The task is a subagent the agent launched to run on its own.
+        subagent: bool,
     },
     Ended {
         id: String,
@@ -175,6 +177,8 @@ struct WakeDevice {
     id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expires_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    subagent: bool,
 }
 
 /// A call whose result has not been read: one to a tool that can start
@@ -513,13 +517,22 @@ impl TurnTracker {
     /// that does not); empty when none is proven. Counting the ones left at a
     /// time is the caller's, because the answer changes with the clock alone.
     pub fn wake_expiries(&self) -> Vec<Option<u64>> {
-        if !self.booted || self.wake_loss.is_some() {
-            return Vec::new();
-        }
-        self.wake
-            .iter()
+        self.proven()
             .map(|device| device.expires_at_unix_ms)
             .collect()
+    }
+
+    /// How many of the devices proven alive are subagents, which never
+    /// expire on their own: the same read's answer, so a count of the others
+    /// never mixes it with another source's.
+    pub fn wake_subagents(&self) -> u32 {
+        let subagents = self.proven().filter(|device| device.subagent).count();
+        u32::try_from(subagents).unwrap_or(u32::MAX)
+    }
+
+    fn proven(&self) -> impl Iterator<Item = &WakeDevice> {
+        let proven = self.booted && self.wake_loss.is_none();
+        self.wake.iter().filter(move |_| proven)
     }
 
     /// How the last turn the records read ended, while no one has written
@@ -667,6 +680,7 @@ impl TurnTracker {
                 WakeMark::Started {
                     id,
                     expires_at_unix_ms,
+                    subagent,
                 } => {
                     if !self.booted || self.wake_loss.is_some() {
                         continue;
@@ -680,6 +694,7 @@ impl TurnTracker {
                         self.wake.push(WakeDevice {
                             id: id.clone(),
                             expires_at_unix_ms: *expires_at_unix_ms,
+                            subagent: *subagent,
                         });
                     }
                 }
@@ -1291,6 +1306,7 @@ mod tests {
         WakeMark::Started {
             id: id.into(),
             expires_at_unix_ms: None,
+            subagent: false,
         }
     }
 
@@ -1299,6 +1315,34 @@ mod tests {
             call: call.into(),
             outcome,
         }
+    }
+
+    #[test]
+    fn the_read_that_proves_the_tasks_alive_says_which_are_subagents() {
+        let subagent = WakeMark::Started {
+            id: "a1".into(),
+            expires_at_unix_ms: None,
+            subagent: true,
+        };
+        let tracker = wake(&[WakeMark::Boot, started("bg1"), subagent.clone()]);
+        assert_eq!(
+            (tracker.wake_expiries().len(), tracker.wake_subagents()),
+            (2, 1)
+        );
+        let ended = wake(&[
+            WakeMark::Boot,
+            started("bg1"),
+            subagent,
+            WakeMark::Ended { id: "a1".into() },
+        ]);
+        assert_eq!(
+            (ended.wake_expiries().len(), ended.wake_subagents()),
+            (1, 0)
+        );
+        // A tracker that saved its devices before subagents were told apart
+        // reads each of them as a task of its own.
+        let saved: WakeDevice = serde_json::from_str(r#"{"id":"bg1"}"#).unwrap();
+        assert!(!saved.subagent);
     }
 
     #[test]

@@ -2243,6 +2243,7 @@ mod row_tests {
         rows[0].row_facts = Some(crate::request_view::RowFacts {
             end: Some(LabelEnd::Done),
             wake_devices: 2,
+            wake_subagents: 2,
             ..Default::default()
         });
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
@@ -2292,11 +2293,38 @@ mod row_tests {
         // The last one ending ends the wait; a task that is no subagent is
         // still waited on as background work.
         rows[0].subagents = 0;
-        rows[0].row_facts.as_mut().unwrap().end = Some(LabelEnd::Waiting);
+        let facts = rows[0].row_facts.as_mut().unwrap();
+        facts.end = Some(LabelEnd::Waiting);
+        (facts.wake_devices, facts.wake_subagents) = (1, 0);
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
         assert_eq!(
             (rows[0].wait, rows[0].wait_count),
-            (Some(AgentWait::Background), 2)
+            (Some(AgentWait::Background), 1)
+        );
+    }
+
+    /// Mission-115 stop-restore: a turn launches a subagent while a shell it
+    /// left in the background still runs. The hook counts the subagent at
+    /// once; the session read that proves it comes a moment later. Until it
+    /// does, the shell is still one background task, never none.
+    #[test]
+    fn a_subagent_the_hook_counts_before_the_read_never_hides_a_running_shell() {
+        let mut rows = vec![row()];
+        rows[0].activity = "stopped".into();
+        rows[0].subagents = 1;
+        rows[0].row_facts = Some(crate::request_view::RowFacts {
+            wake_devices: 1,
+            ..Default::default()
+        });
+        crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+        assert_eq!(rows[0].turn.left.background, 1);
+        // The read lands: the shell and the subagent, one of each.
+        let facts = rows[0].row_facts.as_mut().unwrap();
+        (facts.wake_devices, facts.wake_subagents) = (2, 1);
+        crate::agent_state::apply_lineage(&mut rows, &[], &[]);
+        assert_eq!(
+            (rows[0].turn.left.background, rows[0].turn.left.subagents),
+            (1, 1)
         );
     }
 

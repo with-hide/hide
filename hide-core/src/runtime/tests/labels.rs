@@ -929,6 +929,7 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
     let started = || WakeMark::Started {
         id: "bg1".into(),
         expires_at_unix_ms: None,
+        subagent: false,
     };
     let mut runtime = runtime();
 
@@ -990,6 +991,7 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
             WakeMark::Started {
                 id: "mon".into(),
                 expires_at_unix_ms: Some(1),
+                subagent: false,
             },
         ],
     );
@@ -1007,6 +1009,7 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
             WakeMark::Started {
                 id: "mon".into(),
                 expires_at_unix_ms: Some(u64::MAX),
+                subagent: false,
             },
         ],
     );
@@ -1067,6 +1070,7 @@ fn a_turn_read_as_done_is_announced_done_past_the_background_task_it_left() {
             WakeMark::Started {
                 id: "bg1".into(),
                 expires_at_unix_ms: None,
+                subagent: false,
             },
         ],
         true,
@@ -1122,6 +1126,7 @@ fn a_turn_ending_with_a_background_task_is_never_announced_done() {
             WakeMark::Started {
                 id: "bg1".into(),
                 expires_at_unix_ms: None,
+                subagent: false,
             },
         ],
     ));
