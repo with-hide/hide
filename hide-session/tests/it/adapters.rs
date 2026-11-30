@@ -3994,7 +3994,12 @@ fn a_persons_message_after_the_plan_ends_the_wait() {
 /// reasoning, a reply, a call) was interrupted.
 #[test]
 fn a_codex_turn_aborted_before_any_record_of_the_agent_never_ran() {
-    for began in [None, Some("reasoning"), Some("message"), Some("function_call")] {
+    for began in [
+        None,
+        Some("reasoning"),
+        Some("message"),
+        Some("function_call"),
+    ] {
         let (home, rollout) = plan_home();
         let first = read(&hide_session::Accounts::new(home.path()), &plan_request()).unwrap();
         let mut records = vec![

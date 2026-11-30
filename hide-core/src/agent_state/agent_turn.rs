@@ -640,7 +640,10 @@ impl Turns {
     /// is its words'.
     pub(crate) fn untyped(&mut self, pane: &str) {
         if let Some(kept) = self.panes.get_mut(pane)
-            && kept.words.as_ref().is_some_and(|words| words.turn.is_none())
+            && kept
+                .words
+                .as_ref()
+                .is_some_and(|words| words.turn.is_none())
         {
             kept.words = None;
         }

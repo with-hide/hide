@@ -702,7 +702,11 @@ fn a_reply_a_stop_ended_before_the_agent_did_anything_is_given_back_to_the_box()
             .interrupt_step(PANE, crate::InterruptStep::Answered { written: Ok(()) })
             .expect("the answer is taken");
         ingest_at(&mut runtime, &resting, 6, true);
-        assert_eq!(shown_turn(&runtime).ended, Some(TurnEnd::NeverRan), "{kind}");
+        assert_eq!(
+            shown_turn(&runtime).ended,
+            Some(TurnEnd::NeverRan),
+            "{kind}"
+        );
         let due = runtime.words_back_due(9_000);
         ingest_at(&mut runtime, &resting, 6, true);
         let given = shown_turn(&runtime).given_back;

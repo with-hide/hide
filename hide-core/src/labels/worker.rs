@@ -2295,7 +2295,8 @@ impl LabelWorker {
             .native_source_path
             .clone()
             .filter(|_| self.watch_sessions && !self.watch_failed);
-        if watched.is_none() && wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1 {
+        if watched.is_none() && wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1
+        {
             crate::diagnostic!(json!({
                 "component": "labels",
                 "kind": "turn_end.unwritten",
@@ -2311,9 +2312,7 @@ impl LabelWorker {
             owner: owner.clone(),
             stop: seq,
             spent: spent.saturating_add(1),
-            due: wait
-                .filter(|_| watched.is_none())
-                .map(|wait| now + wait),
+            due: wait.filter(|_| watched.is_none()).map(|wait| now + wait),
             watched,
         });
     }
