@@ -524,12 +524,17 @@ it("closes a picture on a press beside it, never on a press on it or one that st
   await act(async () => container.querySelector<HTMLButtonElement>("[data-desk-thread-image-open]")!.click());
   expect(shownPicture()).toEqual({ at: "0", name: "Image", src: "data:image/png;base64,iVBORw0KGgo=", count: undefined });
   const picture = () => preview()!.querySelector("img")!;
+  // Beside the picture is the box that holds it, which in a window covers the whole room, and the room itself.
+  const beside = () => picture().parentElement!;
   const room = () => preview()!.querySelector("[data-image-preview-picture]")!;
   await pressOn(picture());
   expect(preview()).not.toBeNull();
   // A drag that started on the picture and was let go beside it.
-  await pressOn(picture(), room());
+  await pressOn(picture(), beside());
   expect(preview()).not.toBeNull();
+  await pressOn(beside());
+  expect(preview()).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-desk-thread-image-open]")!.click());
   await pressOn(room());
   expect(preview()).toBeNull();
 });
