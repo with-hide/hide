@@ -49,11 +49,13 @@ pub struct SessionActivity {
     /// Project Memory count in), the size of Cursor's store.
     pub bytes: u64,
     /// A mark that moves on each write to the conversation and on nothing
-    /// else, compared only for equality: an append-only session file's
-    /// length, which is where its last record ends; OpenCode's newest row
-    /// write; Cursor's newest root (`latestRootBlobId`), a new one on every
-    /// write to its graph. A touch or a rewrite in place leaves it. An older
-    /// node leaves it out.
+    /// else, compared only for equality. It is made from the conversation's
+    /// own content and never from a file's time, which a touch or a rewrite
+    /// in place moves: an append-only session file's length, which is where
+    /// its last record ends; OpenCode's newest row write, a time the agent
+    /// writes into its own rows; Cursor's newest root (`latestRootBlobId`), a
+    /// new one on every write to its graph. An older node leaves it out, and
+    /// [`SessionActivity::mark`] reads `bytes` in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_mark: Option<u64>,
 }
