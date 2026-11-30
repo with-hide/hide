@@ -88,14 +88,18 @@ fn put_in(
     hide_platform::fs::private::create_dir_all(&state_dir.join("Logs"))
         .map_err(|error| error.to_string())?;
     let state = state_dir.to_string_lossy().into_owned();
+    let app = hide_kit::app_identity::app();
+    let description = describe(&app);
     let agent = LoginAgent {
         label: &label,
         program,
         arguments: &["core-login", "--state-dir", &state],
         environment: &environment,
         log: &log,
+        description: &description,
+        app: app.identifier,
     };
-    name_core(program, &hide_kit::app_identity::app());
+    name_core(program, &app);
     keep(state_dir)?;
     // A core still running when the item is replaced is the one the old
     // item ran; Task Scheduler ends a run without its program, so it is
@@ -145,6 +149,14 @@ fn name_core(program: &Path, app: &Identity<'_>) -> Option<Given> {
         "detail": given.detail(),
     }));
     Some(given)
+}
+
+/// The line the system's list of login agents shows for the item, on the
+/// systems whose list shows one (systemd, Task Scheduler): the app's name
+/// and what the item does. macOS lists it under the app itself
+/// (`LoginAgent::app`).
+fn describe(app: &Identity<'_>) -> String {
+    format!("{}: keeps the core running with no window open", app.name)
 }
 
 /// What the item runs the core with besides its arguments: the account's
