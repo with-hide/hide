@@ -93,21 +93,31 @@ pub(crate) enum Settle {
     End(String),
 }
 
+/// What an agent list left of the waits to a later list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Later {
+    /// A wait no earlier list knew, whose agent this list does not show:
+    /// the next list judges it.
+    pub(crate) unknown: bool,
+    /// A wait whose start's run holds the start line: judged by the lists
+    /// after that run lets the line go.
+    pub(crate) held: bool,
+}
+
 /// The step each wait on `device` takes for `agents`, one of the engine's agent
 /// lists. A wait whose agent is not listed is judged only once `known` holds
 /// it, which says it was in the ledger when an earlier list was read: a list
 /// asked before the wait existed may predate the agent's start. The second
-/// value says some wait was left for a later list, for that reason or
-/// because its start's run holds the start line.
+/// value says which waits were left to a later list.
 pub(crate) fn plan(
     ledger: &Ledger,
     device: &str,
     agents: &[ProjectedAgent],
     pane_exists: impl Fn(&str) -> bool,
     known: &HashSet<String>,
-) -> (Vec<(String, Step)>, bool) {
+) -> (Vec<(String, Step)>, Later) {
     let mut steps = Vec::new();
-    let mut deferred = false;
+    let mut later = Later::default();
     // A start's run writes its wait before it starts the agent and answers
     // for it while it holds the start line, so its wait is judged only once
     // that run let the line go ([`held_by_run`]), by a later list.
@@ -118,7 +128,7 @@ pub(crate) fn plan(
         .filter(|wait| wait.machine == device)
     {
         if held_by_run(wait, running.as_deref()) {
-            deferred = true;
+            later.held = true;
             continue;
         }
         let own = agents
@@ -132,7 +142,7 @@ pub(crate) fn plan(
             }
             Some(_) => None,
             None if !known.contains(&wait.id) => {
-                deferred = true;
+                later.unknown = true;
                 None
             }
             None if !pane_exists(&wait.pane) => Some(Step::End(PANE_CLOSED)),
@@ -142,7 +152,7 @@ pub(crate) fn plan(
             steps.push((wait.id.clone(), step));
         }
     }
-    (steps, deferred)
+    (steps, later)
 }
 
 /// Whether another conversation runs in `pane` than start `name` of `kind`,
@@ -612,7 +622,7 @@ mod tests {
         let resting = [listed("w2:p1", &wait.name, None)];
         assert_eq!(
             plan(&ledger, NODE, &resting, |_| true, &known(&ledger)),
-            (Vec::new(), false)
+            (Vec::new(), Later::default())
         );
         let reported = [listed("w2:p1", &wait.name, Some("fork"))];
         let (steps, _) = plan(&ledger, NODE, &reported, |_| true, &known(&ledger));
@@ -634,7 +644,13 @@ mod tests {
         let (ledger, wait) = forked();
         assert_eq!(
             plan(&ledger, NODE, &[], |_| false, &HashSet::new()),
-            (Vec::new(), true),
+            (
+                Vec::new(),
+                Later {
+                    unknown: true,
+                    held: false
+                }
+            ),
             "a list that may predate the start judges nothing"
         );
         let ended =
@@ -773,7 +789,13 @@ mod tests {
         let line = crate::coordination::executor::hold_start_line(&start.id);
         assert_eq!(
             plan(&ledger, NODE, &[], |_| true, &known),
-            (Vec::new(), true),
+            (
+                Vec::new(),
+                Later {
+                    unknown: false,
+                    held: true
+                }
+            ),
             "a list read while its run holds the line judges nothing of it and leaves it to a later list"
         );
         assert_eq!(

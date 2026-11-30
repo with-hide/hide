@@ -82,6 +82,8 @@ pub(crate) struct Writer {
     // back on `unsettled` and is asked again at the next observation.
     attempted_waits: HashSet<String>,
     unsettled: mpsc::Receiver<String>,
+    // The last plan left a wait no earlier list knew ([`Writer::owes_a_list`]).
+    lists_owed: bool,
 }
 
 impl Writer {
@@ -176,6 +178,7 @@ impl Writer {
             observed_waits: None,
             attempted_waits: HashSet::new(),
             unsettled,
+            lists_owed: false,
         })
     }
 
@@ -184,6 +187,17 @@ impl Writer {
     #[cfg(test)]
     pub(crate) fn taken(&self) -> bool {
         !self.queued.load(Ordering::Acquire)
+    }
+
+    /// Whether the last plan left a wait no earlier list knew to the next
+    /// list: the session sync then reads its machine again rather than wait
+    /// for the engine to move, so a wait on a quiet machine is judged by that
+    /// read. A wait a start's run holds owes none (letting the line go asks
+    /// its machine to read, `Runtime::start_line_moved`), nor a settle that
+    /// failed, which the next list asks again, so a store that keeps refusing
+    /// never has the machine read without end.
+    pub(crate) fn owes_a_list(&self) -> bool {
+        self.lists_owed
     }
 
     /// Failed names get one new attempt on a new authoritative connection,
@@ -252,7 +266,7 @@ impl Writer {
         self.observed_registrations = Some(placed);
         self.observed_marks = Some(wanted_marks(marks));
         self.observed_waits = Some(waits_version);
-        let (steps, deferred) = super::identity_wait::plan(
+        let (steps, later) = super::identity_wait::plan(
             ledger,
             &self.device,
             agents,
@@ -274,8 +288,10 @@ impl Writer {
             .collect();
         self.attempted_waits
             .retain(|id| self.known_waits.contains(id));
-        // A wait this list could not judge is judged by the next one.
-        self.pending_retry |= deferred;
+        // A wait this list could not judge is judged by the next one; one no
+        // earlier list knew has that list fetched (`owes_a_list`).
+        self.pending_retry |= later.unknown || later.held;
+        self.lists_owed = later.unknown;
         let waits = steps
             .into_iter()
             .filter(|(id, _)| !self.attempted_waits.contains(id))
@@ -972,6 +988,7 @@ mod tests {
                 observed_waits: None,
                 attempted_waits: HashSet::new(),
                 unsettled,
+                lists_owed: false,
             },
             batches,
             done,
@@ -1197,9 +1214,11 @@ mod tests {
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>()
         };
-        // The first list predates nothing it can judge; the next one ends it.
+        // The first list predates nothing it can judge; the next one, which
+        // the writer has fetched, ends it.
         observe(&mut writer, true);
         assert!(batches.try_recv().is_err());
+        assert!(writer.owes_a_list());
         observe(&mut writer, false);
         assert_eq!(settles(batches.try_recv().unwrap()), ["wait-1"]);
         observe(&mut writer, false);
@@ -1210,6 +1229,10 @@ mod tests {
         batches.unsettled.send("wait-1".into()).unwrap();
         observe(&mut writer, false);
         assert_eq!(settles(batches.try_recv().unwrap()), ["wait-1"]);
+        assert!(
+            !writer.owes_a_list(),
+            "a failed settle has no list fetched for it"
+        );
     }
 
     /// Start `spawn-1`'s wait on this node, as its run writes it before its
@@ -1238,7 +1261,8 @@ mod tests {
     /// A start's wait is left to its run while the run holds the start line,
     /// then judged by the lists the session sync hands on after it, even when
     /// none of them changed: the list that showed its agent end came while
-    /// the run held the line.
+    /// the run held the line. The writer owes a list meanwhile, so the
+    /// session sync reads its machine again until the wait is judged.
     #[test]
     fn a_wait_its_run_held_is_judged_after_the_run_with_no_changed_list() {
         let _turn = super::super::SPAWN_TURN
@@ -1259,14 +1283,17 @@ mod tests {
         let line = super::super::executor::hold_start_line("spawn-1");
         observe(&mut writer, true);
         assert!(batches.try_recv().is_err(), "a held wait is not judged");
+        assert!(!writer.owes_a_list(), "its run answers for it");
         drop(line);
         observe(&mut writer, false);
         assert!(
             batches.try_recv().is_err(),
             "the first list after the run may predate its agent"
         );
+        assert!(writer.owes_a_list(), "the session sync reads again");
         observe(&mut writer, false);
         assert_eq!(settled_waits(batches.try_recv().unwrap()), ["wait-1"]);
+        assert!(!writer.owes_a_list(), "judged, so no more reads");
     }
 
     /// A start's wait the ledger kept across a restart of the core has no

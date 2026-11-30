@@ -54,6 +54,9 @@ pub(super) struct StartLine {
     /// The core told when the run this line names moves, so a mission's
     /// view counts it as admission does (`Runtime::start_line_moved`).
     core: Option<std::sync::Weak<Mutex<crate::runtime::Runtime>>>,
+    /// The machine the run's start waits on, asked to read its session
+    /// again when the run lets the line go.
+    machine: Option<String>,
 }
 
 impl StartLine {
@@ -63,23 +66,32 @@ impl StartLine {
             .map(|line| Self {
                 _line: line,
                 core: None,
+                machine: None,
             })
             .map_err(|_| SPAWN_BUSY.to_owned())
     }
 
-    fn runs(&mut self, spawn: &str, client: &Client) {
+    /// Names the run's start `spawn`, whose agent runs on `machine`.
+    fn runs(
+        &mut self,
+        spawn: &str,
+        machine: &str,
+        core: std::sync::Weak<Mutex<crate::runtime::Runtime>>,
+    ) {
         *running_slot() = Some(spawn.to_owned());
-        self.core = Some(client.runtime.clone());
-        self.moved();
+        self.core = Some(core);
+        self.machine = Some(machine.to_owned());
+        self.moved(None);
     }
 
     /// Announces the move to the core, outside any lock this line holds
-    /// but its own (the start line is only ever tried, never waited for).
-    fn moved(&self) {
+    /// but its own (the start line is only ever tried, never waited for);
+    /// `released` names the machine of the run that let the line go.
+    fn moved(&self, released: Option<&str>) {
         if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade)
-            && let Ok(core) = core.lock()
+            && let Ok(mut core) = core.lock()
         {
-            core.start_line_moved();
+            core.start_line_moved(released);
         }
     }
 }
@@ -87,7 +99,7 @@ impl StartLine {
 impl Drop for StartLine {
     fn drop(&mut self) {
         if running_slot().take().is_some() {
-            self.moved();
+            self.moved(self.machine.as_deref());
         }
     }
 }
@@ -1661,7 +1673,13 @@ fn spawn(
     )?;
     let mut reserved: SpawnRecord =
         serde_json::from_value(reserved).map_err(|_| "spawn_unavailable")?;
-    line.runs(&reserved.id, client);
+    // Everything the child needs happens on its own device; only the parent's
+    // authority and watch stay with the caller.
+    let child_device = reserved
+        .machine
+        .clone()
+        .unwrap_or_else(|| actor.device_id.clone());
+    line.runs(&reserved.id, &child_device, client.runtime.clone());
     if reserved.completed {
         let (ledger, sleeping) = registrations(client)?;
         return Ok(view(
@@ -1675,12 +1693,6 @@ fn spawn(
             actor.pane_reader(),
         ));
     }
-    // Everything the child needs happens on its own device; only the parent's
-    // authority and watch stay with the caller.
-    let child_device = reserved
-        .machine
-        .clone()
-        .unwrap_or_else(|| actor.device_id.clone());
     let CoordinationContext {
         engine,
         host_scope,
@@ -2313,7 +2325,23 @@ fn spawn(
             }
             match brief_ready(engine.as_ref(), &reserved.id, pane, name, answer_by) {
                 Ok(()) => {}
-                Err(BriefNotReady::Refused(code) | BriefNotReady::Ended(code)) => return Err(code),
+                Err(BriefNotReady::Refused(code)) => return Err(code),
+                // The engine no longer has the agent: nothing of this start
+                // runs, so it owes no registration and holds no place from
+                // this answer on, as a start whose pane closed; the same
+                // command starts the agent there once more.
+                Err(BriefNotReady::Ended(code)) => {
+                    mutate(
+                        client,
+                        authority,
+                        actor,
+                        Mutation::EndStart {
+                            id: reserved.id.clone(),
+                            actor: None,
+                        },
+                    )?;
+                    return Err(code);
+                }
                 // The agent runs on with its brief untyped: the core watches
                 // it as the spawn's (`identity_wait`), so its end is logged
                 // with the brief it never took, and it is bound if the
@@ -3381,6 +3409,26 @@ mod tests {
     }
 
     use super::*;
+
+    /// A run that lets the start line go asks the machine its start waits on
+    /// to read its session again, so that start's wait is judged by lists
+    /// read after the run; a run naming itself asks nothing, nor does the
+    /// line an end holds, which names no run.
+    #[test]
+    fn letting_the_start_line_go_asks_the_runs_machine_to_read_again() {
+        let _turn = SPAWN_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let core = std::sync::Arc::new(Mutex::new(crate::runtime::tests::runtime()));
+        let asked = || core.lock().unwrap().take_republish_request();
+        let node = core.lock().unwrap().node().as_str().to_owned();
+        asked();
+        let mut line = StartLine::take().unwrap();
+        line.runs("spawn-1", &node, std::sync::Arc::downgrade(&core));
+        assert!(!asked(), "a run naming itself");
+        drop(line);
+        assert!(asked(), "the run let the line go");
+        drop(StartLine::take().unwrap());
+        assert!(!asked(), "the line an end holds");
+    }
     use crate::engine::fake::{FakeEngine, processes, reply, session};
     use std::sync::atomic::{AtomicUsize, Ordering};
 

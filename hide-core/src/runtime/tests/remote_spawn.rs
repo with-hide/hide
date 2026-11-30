@@ -3188,9 +3188,9 @@ fn end_parent(spawner: &Spawner) {
 }
 
 /// An agent that ends before it takes its brief is said to have ended, not
-/// to be late; nothing was typed, and the wait its start wrote before the
-/// agent ran ends once the core sees from a list read after the run that
-/// the agent is gone, so no place is held for it.
+/// to be late; nothing was typed, and the start ends the wait it wrote
+/// before the agent ran, since the engine says the agent is gone: it holds
+/// no place from that answer on, with no later list needed.
 #[test]
 fn a_spawn_whose_agent_ended_before_its_brief_says_so_and_types_nothing() {
     let spawner = spawner();
@@ -3207,16 +3207,9 @@ fn a_spawn_whose_agent_ended_before_its_brief_says_so_and_types_nothing() {
     assert!(logged.iter().any(|record| record["kind"] == "brief.agent_ended"
         && record["cause"] == "agent_ended"));
     assert_eq!(spawner.count("prompt_agent"), 0);
-    assert_eq!(spawner.published().identity_waits.len(), 1);
-    let mut writer = spawner.writer();
-    // The first list after the run is not judged: it may predate the agent.
-    spawner.refresh(&mut writer);
-    wait_for("the writer's worker takes its batch", || writer.taken());
-    spawner.refresh(&mut writer);
-    wait_for("the core ends the wait of the agent that ended", || {
-        spawner.published().identity_waits.is_empty()
-    });
-    assert!(!spawner.published().spawns[0].going(&spawner.published(), None));
+    let ledger = spawner.published();
+    assert!(ledger.identity_waits.is_empty());
+    assert!(!ledger.spawns[0].going(&ledger, None));
 }
 
 /// The wait for a spawn's agent says, when the agent ends, what became of
