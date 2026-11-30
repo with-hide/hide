@@ -5504,15 +5504,8 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
 fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written() {
     let mut harness = Harness::new();
     harness.watch_sessions = true;
-    let (mut worker, woken, source) = harness.worker(harness.store());
-    worker.set_summaries(false, Instant::now());
-    let path = harness.session("race", "race", &[("user", "강에 대해 900단어로 써 줘")]);
-    let working = agent(&path, "working", 4);
-    observe(&mut worker, &working);
-    settle(&mut worker, &woken);
-    let stopped = agent(&path, "idle", 5);
-    observe(&mut worker, &stopped);
-    settle(&mut worker, &woken);
+    let (mut worker, woken, source, _links) = harness.linked_worker();
+    let (path, stopped) = stopped_before_its_answer(&harness, &mut worker, &woken, "race");
     let reads = source.reads.load(Ordering::SeqCst);
     assert_eq!(
         shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
@@ -5525,9 +5518,9 @@ fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written(
         .open(&path)
         .unwrap();
     for record in [
-        json!({"type":"assistant","sessionId":"race","timestamp":"2026-10-01T00:00:08Z",
+        json!({"type":"assistant","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
             "message":{"role":"assistant","content":[{"type":"text","text":"# 강"}]}}),
-        json!({"type":"user","sessionId":"race","timestamp":"2026-10-01T00:00:08Z",
+        json!({"type":"user","sessionId":"native-late","timestamp":"2026-10-01T00:00:08Z",
             "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
     ] {
         std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
@@ -5628,6 +5621,13 @@ fn write_answer(path: &Path, session_id: &str, text: &str) {
     let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
     use std::io::Write;
     writeln!(file, "{answer}").unwrap();
+}
+
+/// Appends one record to a session file.
+fn append_line(path: &Path, record: &serde_json::Value) {
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    use std::io::Write;
+    writeln!(file, "{record}").unwrap();
 }
 
 /// The row once the turn's end is judged a question. The end waits for its
@@ -5935,7 +5935,14 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                 settle(&mut worker, &woken);
             }
             _ => {
+                // The turn's whole record, its end too: a stop whose end
+                // is still to be written is read again (`end_unrecorded`).
                 write_answer(&path, "native-late", "A와 B 중 고르세요");
+                append_line(
+                    &path,
+                    &json!({"type":"system","subtype":"turn_duration","isMeta":false,
+                        "sessionId":"native-late","durationMs":1200,"messageCount":2}),
+                );
                 harness
                     .backend
                     .answer("배포 방식 결정 작업", "question", "A/B 선택");
