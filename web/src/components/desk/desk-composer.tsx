@@ -101,15 +101,12 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
 }
 
-/** The files a message carried, over its bubble at the right (B41); a picture this window still draws opens large through `onOpen`. */
-export function SentAttachments({ files, onOpen }: { files: readonly SentAttachment[]; onOpen?: (preview: string) => void }) {
+/** The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that opens the `index`th file. */
+export function SentAttachments({ files, onOpen }: { files: readonly SentAttachment[]; onOpen?: (index: number) => void }) {
   if (files.length === 0) return null;
   return (
     <ul className="flex max-w-(--size-pr-popover) flex-wrap justify-end gap-xs self-end" data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => {
-        const preview = file.preview;
-        return <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={preview} sent onOpen={onOpen && preview ? () => onOpen(preview) : undefined} />;
-      })}
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} />)}
     </ul>
   );
 }

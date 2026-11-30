@@ -1,16 +1,16 @@
-// A conversation's picture opened large (docs/ui-behavior/session-thread.md,
-// Pictures opened large): the pictures of one message over the whole window,
-// which a blurred scrim keeps in sight behind them. It takes plain values, so
-// every conversation that draws a message's pictures opens them the same way.
+// A conversation's pictures opened large (docs/ui-behavior/session-thread.md,
+// Session thread): the pictures of one message over the whole window, which a
+// blurred scrim keeps in sight behind them. A conversation holds the one open
+// picture above its rows (`PicturePreview`), so a row that scrolls out of the
+// drawn range does not close it; each message opens its own pictures there.
 
 import { ChevronLeftIcon, ChevronRightIcon, XIcon } from "lucide-react";
-import { useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import type { AcpContentBlock } from "../../desk";
 import type { SentAttachment } from "../../deskComposer";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import { usePan } from "../../viewers/usePan";
-import { useViewerZoom, type LayoutAt } from "../../viewers/useViewerZoom";
-import { imageLayout, type Size } from "../../viewers/viewerZoom";
+import { useZoomableImage } from "../../viewers/zoomableImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "../ui/dialog";
 import { Hint } from "../ui/tooltip";
@@ -18,71 +18,118 @@ import { Hint } from "../ui/tooltip";
 /** One picture a message shows: an address the page can draw it from, and the name it reads as. */
 export type PreviewImage = { src: string; name: string };
 
-/** The pictures of one message in the order it draws them: the files it sent that this window still draws, then the images its record holds. */
-export function messagePictures(files: readonly SentAttachment[], images: readonly PreviewImage[] = []): PreviewImage[] {
-  return [...files.flatMap((file) => (file.preview ? [{ src: file.preview, name: file.name }] : [])), ...images];
+/** The address an image the session saw or made is drawn from, or null for a cut image that keeps only its place. */
+export function threadImageSource(block: AcpContentBlock): string | null {
+  return block.type === "image" && block.data ? `data:${block.mimeType};base64,${block.data}` : null;
+}
+
+/** One message's pictures in the order it draws them, and where each thing it draws stands among them. */
+export type MessagePictures = {
+  images: PreviewImage[];
+  /** For each file the message sent, its place in `images`, or null when this window draws no picture of it. */
+  files: (number | null)[];
+  /** Each image the record holds that can be drawn, with its place in `images`. */
+  blocks: { src: string; at: number }[];
+};
+
+/** The files a message sent that this window still draws, then the images its record holds, each named `blockName`. */
+export function messagePictures(files: readonly SentAttachment[], blocks: readonly AcpContentBlock[], blockName: string): MessagePictures {
+  const images: PreviewImage[] = [];
+  const placed = files.map((file) => (file.preview ? images.push({ src: file.preview, name: file.name }) - 1 : null));
+  const drawn = blocks.flatMap((block) => {
+    const src = threadImageSource(block);
+    return src ? [{ src, at: images.push({ src, name: blockName }) - 1 }] : [];
+  });
+  return { images, files: placed, blocks: drawn };
+}
+
+type OpenPicture = (images: readonly PreviewImage[], at: number) => void;
+const OpenPictureContext = createContext<OpenPicture | null>(null);
+
+/** Holds the one picture a conversation has open, drawn over the window while it is open. */
+export function PicturePreview({ children }: { children: ReactNode }) {
+  const [shown, setShown] = useState<{ images: readonly PreviewImage[]; at: number } | null>(null);
+  const open = useCallback<OpenPicture>((images, at) => setShown({ images, at }), []);
+  return (
+    <OpenPictureContext.Provider value={open}>
+      {children}
+      {shown ? <ImagePreview images={shown.images} at={shown.at} onAt={(at) => setShown(at === null ? null : { images: shown.images, at })} /> : null}
+    </OpenPictureContext.Provider>
+  );
+}
+
+/** Opens a message's pictures at one of them; null outside a conversation that holds a `PicturePreview`, where pictures are not presses. */
+export function useOpenPicture(): OpenPicture | null {
+  return useContext(OpenPictureContext);
 }
 
 /** Marks the places a press closes the preview on: everything but the picture and the buttons. */
 const BLANK = "data-image-preview-blank";
+const blankAt = (target: EventTarget | null) => target instanceof HTMLElement && target.hasAttribute(BLANK);
+
+/** Words on the scrim stand on their own small surface, so they read over whatever the blur shows. */
+const PILL = "rounded-full bg-popover px-sm py-xxs text-caption shadow-overlay";
 
 /**
- * The picture at `at` of one message's `images`, opened large; null keeps it
- * closed. Esc, ✕ or a press beside the picture closes it, and with more than
- * one picture ‹ › and the arrow keys go round them.
+ * The picture at `at` of one message's `images`, mounted only while open, so
+ * it takes the keyboard from the press that opened it and hands it back on
+ * close. Esc, ✕ or a press that starts and ends beside the picture closes it,
+ * and with more than one picture ‹ › and the arrow keys go round them.
  */
-export function ImagePreview({ images, at, onAt }: { images: readonly PreviewImage[]; at: number | null; onAt: (at: number | null) => void }) {
+export function ImagePreview({ images, at, onAt }: { images: readonly PreviewImage[]; at: number; onAt: (at: number | null) => void }) {
   const { t } = useInterfaceTranslation();
-  const image = at === null ? undefined : images[at];
+  const image = images[at];
   const several = images.length > 1;
+  const pressedBlank = useRef(false);
   const step = (by: 1 | -1) => {
-    if (at !== null && several) onAt((at + by + images.length) % images.length);
+    if (several) onAt((at + by + images.length) % images.length);
   };
   const close = () => onAt(null);
-  const pressBlank = (event: MouseEvent<HTMLElement>) => {
-    if (event.target instanceof HTMLElement && event.target.hasAttribute(BLANK)) close();
+  const press = (event: PointerEvent<HTMLElement>) => {
+    pressedBlank.current = blankAt(event.target);
+  };
+  // A press that starts on the picture and ends beside it is a drag gone astray, not a press beside it.
+  const click = (event: MouseEvent<HTMLElement>) => {
+    if (pressedBlank.current && blankAt(event.target)) close();
+    pressedBlank.current = false;
   };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     step(event.key === "ArrowLeft" ? -1 : 1);
   };
-  const turn = (by: 1 | -1) => (
-    <div className="flex shrink-0 items-center px-md" {...{ [BLANK]: "" }}>
-      {several ? (
-        <Hint label={t(by < 0 ? "desk.thread.imagePrevious" : "desk.thread.imageNext")}>
-          <Button variant="outline" size="icon" className="rounded-full shadow-overlay" aria-label={t(by < 0 ? "desk.thread.imagePrevious" : "desk.thread.imageNext")} onClick={() => step(by)} data-image-preview-step={by}>
-            {by < 0 ? <ChevronLeftIcon aria-hidden="true" /> : <ChevronRightIcon aria-hidden="true" />}
-          </Button>
-        </Hint>
-      ) : null}
-    </div>
-  );
+  const turn = (by: 1 | -1) => {
+    const label = t(by < 0 ? "desk.thread.imagePrevious" : "desk.thread.imageNext");
+    return (
+      <div className="flex shrink-0 items-center px-md" {...{ [BLANK]: "" }}>
+        {several ? (
+          <Hint label={label}>
+            <Button variant="outline" size="icon" className="rounded-full shadow-overlay" aria-label={label} onClick={() => step(by)} data-image-preview-step={by}>
+              {by < 0 ? <ChevronLeftIcon aria-hidden="true" /> : <ChevronRightIcon aria-hidden="true" />}
+            </Button>
+          </Hint>
+        ) : null}
+      </div>
+    );
+  };
+  if (!image) return null;
   return (
-    <Dialog open={image !== undefined} onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent
-        scrim="blur"
-        initialFocus="container"
-        aria-describedby={undefined}
-        className="inset-0 flex h-full max-h-full w-full max-w-full translate-x-0 translate-y-0 flex-col rounded-none border-0 bg-transparent shadow-none"
-        onClick={pressBlank}
-        onKeyDown={keys}
-        data-image-preview={at ?? undefined}
-        {...{ [BLANK]: "" }}
-      >
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent variant="viewer" initialFocus="container" aria-describedby={undefined} onPointerDown={press} onClick={click} onKeyDown={keys} data-image-preview={at} {...{ [BLANK]: "" }}>
         <div className="flex shrink-0 items-center justify-between gap-sm p-md" {...{ [BLANK]: "" }}>
-          <DialogTitle className="min-w-0 truncate rounded-full bg-popover px-sm py-xxs text-caption font-normal text-foreground shadow-overlay">{image?.name}</DialogTitle>
+          <DialogTitle className={cn(PILL, "min-w-0 truncate font-normal text-foreground")}>{image.name}</DialogTitle>
           <DialogClose asChild>
             <Button variant="outline" size="icon" className="rounded-full shadow-overlay" aria-label={t("common.close")}><XIcon aria-hidden="true" /></Button>
           </DialogClose>
         </div>
         <div className="flex min-h-0 flex-1" {...{ [BLANK]: "" }}>
           {turn(-1)}
-          {image ? <Picture key={`${at}:${image.src}`} image={image} /> : null}
+          <Picture key={`${at}:${image.src}`} image={image} />
           {turn(1)}
         </div>
         <div className="flex h-(--size-control) shrink-0 items-center justify-center pb-md" {...{ [BLANK]: "" }}>
-          {several && at !== null ? <span className="rounded-full bg-popover px-sm py-xxs font-mono text-caption text-muted-foreground shadow-overlay" data-image-preview-count="true">{at + 1} / {images.length}</span> : null}
+          {several ? <span className={cn(PILL, "font-mono text-muted-foreground")} data-image-preview-count="true">{at + 1} / {images.length}</span> : null}
         </div>
       </DialogContent>
     </Dialog>
@@ -90,46 +137,25 @@ export function ImagePreview({ images, at, onAt }: { images: readonly PreviewIma
 }
 
 /**
- * The picture itself: whole in its room, never enlarged past its own size,
- * zoomed by a pinch or a Ctrl wheel around the pointer and dragged while it
- * is larger than its room, as the image viewer does (`viewers/viewerZoom.ts`).
+ * The picture itself, whole in its room and never enlarged past its own size,
+ * zoomed and dragged as the image viewer's (`viewers/zoomableImage.ts`).
  */
 function Picture({ image }: { image: PreviewImage }) {
   const { t } = useInterfaceTranslation();
-  const [natural, setNatural] = useState<Size | null>(null);
-  const [failed, setFailed] = useState(false);
-  const layoutAt = useMemo<LayoutAt>(() => (natural ? (zoom, viewport) => imageLayout(natural, zoom, viewport) : null), [natural]);
-  const { zoom, layout, viewport, scroller, scrollerRef } = useViewerZoom(null, layoutAt);
-  const box = layout?.boxes[0];
-  const pannable = !!layout && !!viewport && (layout.width > viewport.width || layout.height > viewport.height);
-  const pan = usePan(scroller, pannable);
-  // While the picture is larger than its room a press drags it, so only a press beside a picture that fits closes.
-  const blank = pannable ? {} : { [BLANK]: "" };
-  if (failed) return <p className="flex flex-1 items-center justify-center text-caption text-muted-foreground" data-image-preview-failed="true" {...{ [BLANK]: "" }}>{t("desk.thread.imageFailed")}</p>;
+  const view = useZoomableImage(null);
+  // While the picture is larger than its room a press drags it, so only the room around a picture that fits closes.
+  const blank = view.pannable ? {} : { [BLANK]: "" };
+  if (view.failed) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center justify-center" {...{ [BLANK]: "" }}>
+        <span className={cn(PILL, "text-muted-foreground")} data-image-preview-failed="true">{t("desk.thread.imageFailed")}</span>
+      </div>
+    );
+  }
   return (
-    <div
-      ref={scrollerRef}
-      className={cn("relative min-h-0 min-w-0 flex-1 overflow-auto [overflow-anchor:none]", pannable && (pan.dragging ? "cursor-grabbing" : "cursor-grab"))}
-      data-image-preview-zoom={zoom}
-      {...blank}
-      {...pan.handlers}
-    >
-      <div className="relative" style={layout ? { width: layout.width, height: layout.height } : undefined} {...blank}>
-        <img
-          src={image.src}
-          alt={image.name}
-          draggable={false}
-          className="absolute select-none rounded-sm shadow-modal"
-          // Preflight caps an image at its container's width, and `max-w-none`
-          // is the zero spacing token here, so the drawn size is lifted inline.
-          style={box ? { left: box.left, top: box.top, width: box.width, height: box.height, maxWidth: "none" } : { visibility: "hidden" }}
-          onLoad={(event) => {
-            const drawn = event.currentTarget;
-            if (drawn.naturalWidth > 0 && drawn.naturalHeight > 0) setNatural({ width: drawn.naturalWidth, height: drawn.naturalHeight });
-            else setFailed(true);
-          }}
-          onError={() => setFailed(true)}
-        />
+    <div {...view.scroller} {...blank} data-image-preview-picture="true">
+      <div {...view.sizer} {...blank}>
+        <img src={image.src} alt={image.name} {...view.image} className={cn(view.image.className, "rounded-sm shadow-modal")} />
       </div>
     </div>
   );

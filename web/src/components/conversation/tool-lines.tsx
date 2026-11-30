@@ -4,7 +4,7 @@
 
 import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { callName, type AcpContentBlock } from "../../desk";
+import { callName } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
@@ -131,16 +131,9 @@ export function ToolHead({ line, firstLine = false }: { line: ToolLine; firstLin
   );
 }
 
-/** The address an image the session saw or made is drawn from, or null for a cut image that keeps only its place. */
-export function threadImageSource(block: AcpContentBlock): string | null {
-  return block.type === "image" && block.data ? `data:${block.mimeType};base64,${block.data}` : null;
-}
-
-/** An image the session saw or made, from its bytes; with `onOpen` a press opens it large (`ImagePreview`). */
-export function ThreadImage({ block, onOpen }: { block: AcpContentBlock; onOpen?: () => void }) {
+/** An image the session saw or made, drawn from its address (`threadImageSource`); with `onOpen` a press opens it large. */
+export function ThreadImage({ src, onOpen }: { src: string; onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
-  const src = threadImageSource(block);
-  if (!src) return null;
   const image = <img src={src} alt={t("desk.thread.image")} className="max-h-(--size-overview-graph-root-height) max-w-full rounded-sm border border-border object-contain" data-desk-thread-image="true" />;
   if (!onOpen) return image;
   return <Button variant="text" size="inline" className="max-w-full cursor-zoom-in rounded-sm" aria-label={t("desk.thread.imageOpen", { name: t("desk.thread.image") })} onClick={onOpen} data-desk-thread-image-open="true">{image}</Button>;

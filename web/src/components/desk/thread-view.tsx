@@ -28,8 +28,8 @@ import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
-import { ImagePreview, messagePictures } from "../conversation/image-preview";
-import { LiveToolLine, ThoughtLineView, ThreadImage, threadImageSource, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
+import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
+import { LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
 /** The agent's own todo list (ACP `plan`): each entry in its state, the current one in the working mark. */
@@ -155,27 +155,20 @@ function UserLine({ line, handed }: { line: Extract<ThreadLine, { kind: "user" }
   const { t } = useInterfaceTranslation();
   // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41).
   const sent = useMemo(() => sentWords(line.text), [line.text]);
-  // Its pictures open large, one after another, wherever they stand in the message.
-  const pictures = useMemo(() => messagePictures(sent.files, line.images.flatMap((block) => {
-    const src = threadImageSource(block);
-    return src ? [{ src, name: t("desk.thread.image") }] : [];
-  })), [sent.files, line.images, t]);
-  const [shown, setShown] = useState<number | null>(null);
-  const open = (src: string) => setShown(pictures.findIndex((picture) => picture.src === src));
+  // Its pictures open large over the window, one after another, held by the conversation rather than this row.
+  const pictures = useMemo(() => messagePictures(sent.files, line.images, t("desk.thread.image")), [sent.files, line.images, t]);
+  const openPicture = useOpenPicture();
+  const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
   // Whatever an agent records when its turn was cut short is one quiet word, never the operator's bubble (D-75).
   if (line.origin === "interrupted") return <p className="text-micro text-muted-foreground" data-desk-thread-line="interrupted">{t("desk.thread.interrupted")}</p>;
   return (
     <div className="flex min-w-0 flex-col items-end gap-xxs" data-desk-thread-line="user" data-origin={line.origin}>
       {handed ? <span className="text-micro text-muted-foreground" data-desk-thread-handed="true">{t("desk.thread.handedByDesk")}</span> : null}
-      <SentAttachments files={sent.files} onOpen={open} />
+      <SentAttachments files={sent.files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {sent.words ? (
         <p data-desk-thread-bubble="true" className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">{sent.words}</p>
       ) : null}
-      {line.images.map((block, index) => {
-        const src = threadImageSource(block);
-        return <ThreadImage key={index} block={block} onOpen={src ? () => open(src) : undefined} />;
-      })}
-      <ImagePreview images={pictures} at={shown} onAt={setShown} />
+      {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
     </div>
   );
 }
@@ -609,6 +602,7 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
     </div>
   );
   return (
+    <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""}>
       <div ref={box} onScroll={scroller.onScroll} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-md [overflow-anchor:none]">
         {listed ? (
@@ -675,5 +669,6 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
         </div>
       ) : null)}
     </div>
+    </PicturePreview>
   );
 }

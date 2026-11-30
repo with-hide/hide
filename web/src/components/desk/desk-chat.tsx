@@ -25,7 +25,7 @@ import { agentProductName } from "../../agentAdapters";
 import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
 import { SessionChip, useSessionChipBridge } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
-import { ImagePreview, messagePictures } from "../conversation/image-preview";
+import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { WorkingLine } from "./working-line";
 import { AgentText } from "../conversation/agent-text";
 import { LetterBand } from "../conversation/letter-band";
@@ -63,8 +63,8 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
 export function DeskUserMessage({ text, mentions, attachments = [], onMention }: { text: string; mentions: readonly DeskMention[]; attachments?: readonly DeskAttachment[]; onMention?: (mention: DeskMention) => void }) {
   const files = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
-  const pictures = useMemo(() => messagePictures(files), [files]);
-  const [shown, setShown] = useState<number | null>(null);
+  const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
+  const openPicture = useOpenPicture();
   const bubble = text ? (
     <p className="max-w-(--size-pr-popover) whitespace-pre-wrap break-keep rounded-xl bg-secondary px-md py-xs text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]">
       <MentionText text={text} mentions={mentions} token={markedMention} onMention={onMention} />
@@ -72,9 +72,8 @@ export function DeskUserMessage({ text, mentions, attachments = [], onMention }:
   ) : null;
   return (
     <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user">
-      <SentAttachments files={files} onOpen={(src) => setShown(pictures.findIndex((picture) => picture.src === src))} />
+      <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
       {bubble}
-      <ImagePreview images={pictures} at={shown} onAt={setShown} />
     </div>
   );
 }
@@ -583,6 +582,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     }
   };
   return (
+    <PicturePreview>
     <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg py-lg text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
       {built.rows.map((row) => (
         <li key={row.key} className="flex min-w-0 flex-col" data-scroll-anchor={row.key}>
@@ -597,6 +597,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         </li>
       ))}
     </ol>
+    </PicturePreview>
   );
 }
 
