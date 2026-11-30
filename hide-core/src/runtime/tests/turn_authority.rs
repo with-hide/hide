@@ -748,3 +748,35 @@ fn a_letter_waits_while_the_turn_works_and_rings_once_it_rests_as_the_row_shows(
         assert_eq!(verdict(&runtime, &actor, arrived, quiet), Ok(()), "{kind}");
     }
 }
+
+/// mission-115 turn-readers, row 8 (the agent journey's letter scene): the
+/// prompt hide typed is taken by the turn it started, so once that turn
+/// rests the input line holds no draft and a letter rings. The draft clock
+/// reads the start of the latest turn, which a rest keeps, never only the
+/// running turn's.
+#[test]
+fn a_prompt_the_last_turn_took_is_no_draft_once_the_turn_rests() {
+    use crate::model::TurnPhase;
+    for kind in ["claude", "codex"] {
+        let at = |status: &'static str, session: &'static [Read]| Witnesses {
+            kind,
+            engine_status: status,
+            hook: None,
+            session,
+        };
+        let mut runtime = runtime();
+        ingest_at(&mut runtime, &at("idle", &[Read::Finished]), 4, false);
+        let typed = unix_milliseconds() - 1;
+        let observation = runtime.delivery_observations.get_mut(PANE).unwrap();
+        observation.last_input_at_unix_ms = typed;
+        let actor = observation.actor.clone();
+        ingest_at(&mut runtime, &at("working", &[]), 5, false);
+        assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working, "{kind}");
+        ingest_at(&mut runtime, &at("idle", &[Read::Finished]), 6, false);
+        assert_eq!(shown_turn(&runtime).phase, TurnPhase::Resting, "{kind}");
+        let observation = &runtime.delivery_observations[PANE];
+        assert!(!observation.unsent_draft(), "{kind}");
+        let quiet = unix_milliseconds() + crate::delivery::INPUT_QUIET_MS;
+        assert_eq!(verdict(&runtime, &actor, typed, quiet), Ok(()), "{kind}");
+    }
+}

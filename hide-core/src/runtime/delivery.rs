@@ -127,8 +127,10 @@ pub(crate) struct ProjectedTurn {
     /// The observe pass whose facts the turn was laid from
     /// ([`Observation::observed_generation`]).
     pub generation: u64,
-    /// When the turn began (`AgentTurnSnapshot::started_at_unix_ms`): the
-    /// running turn's start, or the start of the turn a wait goes on with.
+    /// When the latest turn began (`agent_turn::row_time`): the running
+    /// turn's start, the start of the turn a wait goes on with, or at rest
+    /// the start of the turn the agent rested from, which took the input
+    /// typed before it.
     pub started_at_unix_ms: Option<u64>,
     /// When the turn last rested, while it rests (`AgentTurn::rested_at_unix_ms`).
     pub rested_at_unix_ms: Option<u64>,
@@ -620,7 +622,7 @@ impl Runtime {
                 turn: turn.projection,
                 phase: turn.shown.phase,
                 generation: pass.0,
-                started_at_unix_ms: turn.shown.started_at_unix_ms,
+                started_at_unix_ms: crate::agent_state::agent_turn::row_time(&turn.shown),
                 rested_at_unix_ms: turn.rested_at_unix_ms,
             });
         }

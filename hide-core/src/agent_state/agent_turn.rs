@@ -822,7 +822,9 @@ fn operator_request_at(agent: &SessionAgentPayload) -> Option<u64> {
 
 /// The time a row counts from: the running turn's start, else, at rest,
 /// the start of the last turn (`rested_start`). Every screen's row time
-/// reads this, and the phone reads the same two fields of the turn.
+/// reads this, and the phone reads the same two fields of the turn; a
+/// letter's draft clock reads it too, as the turn that took the input typed
+/// before it (`ProjectedTurn::started_at_unix_ms`).
 pub(crate) fn row_time(turn: &AgentTurnSnapshot) -> Option<u64> {
     turn.started_at_unix_ms.or(turn.rested_start_unix_ms)
 }
