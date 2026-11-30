@@ -497,8 +497,6 @@ code, .mono { font-family: var(--font-mono); }
 .card-links { margin-top: auto; font-size: var(--t-small); color: var(--faint); }
 .card-links a { color: var(--muted); }
 .card-links a:hover { color: var(--ink); }
-.card.soon .platform-mark, .card.soon .card-name { color: var(--muted); }
-.card.soon .card-sees { color: var(--muted); }
 /* On the home page the same cards, tighter, so the closing stays one screen of choices. */
 .downloads.compact .card { padding: 20px; gap: 10px; }
 .downloads.compact .card-commands { display: none; }
