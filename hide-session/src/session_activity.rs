@@ -1,8 +1,9 @@
 //! Native session activity without conversation projection.
 //!
 //! The helper and local watcher use the same root confinement and provider
-//! ownership proof as labels. Only file modification time and size cross
-//! the boundary; paths, native IDs and conversation records never do.
+//! ownership proof as labels. Only the session's modification time, its
+//! reach and its write mark cross the boundary; paths, native IDs and
+//! conversation records never do.
 
 use crate::account::Accounts;
 use crate::label_owner::ConfirmedLabelSession;
@@ -35,10 +36,50 @@ pub struct SessionActivityRequest {
     pub account: AccountKey,
 }
 
+/// What a look at a session answers, for two questions. "Did the session
+/// change, so it is read again" is the whole answer moving: a reader that
+/// keeps a page compares answers (`session_thread`). "Did the agent write to
+/// its conversation" is [`SessionActivity::wrote_since`], and only that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionActivity {
+    /// When the session last changed: the file's modified time, or for
+    /// OpenCode its newest row's write.
     pub modified_at_unix_ms: u64,
+    /// How far the session reaches, in its maker's unit: a session file's
+    /// length, OpenCode's message count (the unit its conversation read and
+    /// Project Memory count in), the size of Cursor's store.
     pub bytes: u64,
+    /// A mark that moves on each write to the conversation and on nothing
+    /// else, compared only for equality. It is made from the conversation's
+    /// own content and never from a file's time, which a touch or a rewrite
+    /// in place moves: an append-only session file's length, which is where
+    /// its last record ends; OpenCode's newest row write, a time the agent
+    /// writes into its own rows; Cursor's newest root (`latestRootBlobId`), a
+    /// new one on every write to its graph. An older node leaves it out, and
+    /// [`SessionActivity::mark`] reads `bytes` in its place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_mark: Option<u64>,
+}
+
+impl SessionActivity {
+    /// Whether the agent wrote to its conversation since an earlier look at
+    /// the same session answered `mark` ([`SessionActivity::mark`]). A time
+    /// that moves with the mark where it was is a touch or a rewrite in
+    /// place, which adds no record (Claude Code moves a resting session's
+    /// time with nothing new at its end), so it is not activity. No file
+    /// time is compared, so a device whose clock is behind this machine's
+    /// hides no write; only OpenCode's mark is a time, one its agent writes
+    /// into its rows, so a clock stepped back on its machine hides its writes
+    /// until it passes the newest one, as before.
+    pub fn wrote_since(&self, mark: u64) -> bool {
+        self.mark() != mark
+    }
+
+    /// The write mark, or for an older node's answer, which has none, the
+    /// session's reach: a session file's length, the same mark.
+    pub fn mark(&self) -> u64 {
+        self.write_mark.unwrap_or(self.bytes)
+    }
 }
 
 /// The session's activity, or why it cannot be read: a read that met the
@@ -76,7 +117,7 @@ pub fn read(
 
 /// Where plain looks found their sessions, the one used last at the end; past
 /// `FOUND_CAP` the one used longest ago is dropped (engineering rule 15).
-/// Paths stay on this machine: only a look's time and size cross the boundary.
+/// Paths stay on this machine: only a look's answer crosses the boundary.
 static FOUND: Mutex<Held> = Mutex::new(Vec::new());
 const FOUND_CAP: usize = 64;
 
@@ -104,6 +145,7 @@ impl Found {
             .then_some(SessionActivity {
                 modified_at_unix_ms,
                 bytes: self.bytes,
+                write_mark: Some(self.bytes),
             })
     }
 }
@@ -267,6 +309,7 @@ fn read_found(
     let activity = SessionActivity {
         modified_at_unix_ms,
         bytes: metadata.len(),
+        write_mark: Some(metadata.len()),
     };
     let found = Found {
         path,
@@ -332,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn both_providers_return_only_mtime_and_size_without_parsing_conversation() {
+    fn both_providers_return_only_time_reach_and_mark_without_parsing_conversation() {
         for agent in [Agent::Claude, Agent::Codex] {
             let home = tempfile::tempdir().unwrap();
             let path = transcript(home.path(), agent);
@@ -340,9 +383,10 @@ mod tests {
             assert_eq!(result.bytes, fs::metadata(&path).unwrap().len());
             assert!(result.modified_at_unix_ms > 0);
             let value = serde_json::to_value(result).unwrap();
-            assert_eq!(value.as_object().unwrap().len(), 2);
+            assert_eq!(value.as_object().unwrap().len(), 3);
             assert!(value.get("modified_at_unix_ms").is_some());
             assert!(value.get("bytes").is_some());
+            assert_eq!(value["write_mark"], value["bytes"]);
             assert!(!value.to_string().contains("native-a"));
             assert!(!value.to_string().contains("private conversation"));
         }

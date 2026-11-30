@@ -1095,9 +1095,17 @@ pub(crate) fn activity(
         modified_at_unix_ms = modified_at_unix_ms.max(time);
     }
     db.finish()?;
+    // The conversation's newest root, content-addressed: every write to its
+    // graph, a step inside a turn among them, makes a new one, and nothing
+    // else does (the store's sizes stay put while SQLite reuses its WAL).
+    let mut mark = [0u8; 8];
+    for (slot, byte) in mark.iter_mut().zip(&db.root) {
+        *slot = *byte;
+    }
     Ok(crate::session_activity::SessionActivity {
         modified_at_unix_ms,
         bytes,
+        write_mark: Some(u64::from_be_bytes(mark)),
     })
 }
 

@@ -2442,8 +2442,9 @@ mod tests {
             expected_id: None,
         };
         let answer = session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap();
-        assert_eq!(answer.as_object().unwrap().len(), 2);
+        assert_eq!(answer.as_object().unwrap().len(), 3);
         assert_eq!(answer["bytes"], contents.len() as u64);
+        assert_eq!(answer["write_mark"], contents.len() as u64);
         assert!(answer["modified_at_unix_ms"].as_u64().unwrap() > 0);
         let serialized = answer.to_string();
         assert!(!serialized.contains("native-a"));

@@ -1308,6 +1308,9 @@ pub enum Call {
         request: hide_session::label_transcript::WorkTurnRequest,
     },
     /// Metadata-only activity using the same native ownership proof as labels.
+    /// Its answer's `write_mark` is optional both ways, so it needs no
+    /// version: a node before it leaves it out and the core reads `bytes` in
+    /// its place (`SessionActivity::mark`), and a core before it ignores it.
     SessionActivity {
         request: hide_session::session_activity::SessionActivityRequest,
     },
