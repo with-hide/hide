@@ -1626,10 +1626,54 @@ async fn screen_loop(
     for read in view_reads {
         read.abort();
     }
+    if relay.is_none() && !ended_with_role {
+        typed_before_it_went(
+            &state,
+            &mut socket,
+            connection,
+            client,
+            own_screen,
+            &look_screen,
+        );
+    }
     if ended_with_role {
         let _ = socket.send(Message::Close(Some(role_ended_frame()))).await;
     }
     client_gone(&state, connection, renderer, desktop);
+}
+
+/// The keys a screen sent before it went that its loop had not read yet: a
+/// window closed, crashed or cut off right after Enter, or a send to it that
+/// failed and ended the loop first. What its connection already received is
+/// read now, without waiting, and its keys are typed; nothing else it sent
+/// acts, since the screen is gone. A reset connection may have lost some in
+/// the system already, which nothing here can recover. Bounded by what one
+/// pane's unsent keys may hold, so a screen still sending cannot keep it.
+fn typed_before_it_went(
+    state: &AppState,
+    socket: &mut WebSocket,
+    connection: u64,
+    client: Client,
+    own_screen: bool,
+    look_screen: &Option<hide_core::LookScreen>,
+) {
+    use futures_util::FutureExt as _;
+    let mut read = 0;
+    while read < hide_node_link::terminal::MAX_UNSENT_KEY_BYTES {
+        let text = match socket.recv().now_or_never() {
+            Some(Some(Ok(Message::Text(text)))) => text,
+            Some(Some(Ok(_))) => {
+                // Counted, so frames of no other use cannot keep it either.
+                read += 1;
+                continue;
+            }
+            _ => return,
+        };
+        read += text.len();
+        if screen_event::read(&text, &[Kind::Key]).is_some() {
+            let _ = handle_client_text(state, &text, connection, client, own_screen, look_screen);
+        }
+    }
 }
 
 /// `invalid_agent_name`'s next action, naming the engine's limit
