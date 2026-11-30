@@ -488,10 +488,12 @@ impl JudgedWork {
     ///    again (`only_asks_again`, which [`Self::asked_only_again`] keeps
     ///    quiet), and the turn ends with work left when it did not, since a
     ///    repeated question is never a new demand nor a finished turn.
-    /// 3. With no new ask found in the answer and no repeated one (no ask at
-    ///    all, or one whose sentence is not in the answer), the line decides:
-    ///    a stated action keeps the question, and none makes it a greeting or
-    ///    a courtesy offer, a done turn.
+    /// 3. With no new ask found in the answer and no repeated one, a stated
+    ///    action (the line) keeps the question.
+    /// 4. With no line, a new ask Hide AI listed whose sentence is not in the
+    ///    answer (a paraphrase, a sentence cut short) is no question to ring,
+    ///    but the turn asked something, so it ends with work left; with no
+    ///    ask listed at all it is a greeting or a courtesy offer, a done turn.
     ///
     /// A block with no line names no cause, so its turn ends with work left.
     /// Any other end stands.
@@ -518,6 +520,8 @@ impl JudgedWork {
                     }
                 } else if stated {
                     LabelEnd::Question
+                } else if self.missed.iter().any(|line| line.kind == MissedKind::Ask) {
+                    LabelEnd::Unfinished
                 } else {
                     LabelEnd::Done
                 }
@@ -1061,7 +1065,8 @@ mod tests {
     /// order: a new ask quoted from the turn's own answer, to the parent or
     /// the operator alike, keeps the question; else a repeated ask decides,
     /// a question with `only_asks_again` and work left without it; else a
-    /// stated action keeps the question and none is a courtesy offer, done.
+    /// stated action keeps the question; with no line, an ask whose sentence
+    /// is not found is work left and no ask at all is a courtesy offer, done.
     /// Every cell of line (empty, stated) by asks; a block with no cause is
     /// work left; parsing alone settles none of it. The live run of
     /// 2026-11-30 was the cell (empty, new quoted, to the parent).
@@ -1091,7 +1096,7 @@ mod tests {
                 "new not quoted",
                 vec![ask("parent", "Merge it now?", None)],
                 false,
-                [Done, Question],
+                [Unfinished, Question],
             ),
             (
                 "repeat only",
