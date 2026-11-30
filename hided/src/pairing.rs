@@ -862,15 +862,14 @@ impl Raises {
     }
 
     /// The operator asks again: the next connection of `key`'s machine
-    /// updates it whatever build it names.
-    fn ask_again(&mut self, key: PeerKey) {
-        if self
-            .tried
-            .get(&key)
-            .is_some_and(|tried| tried.ended.is_some())
-        {
-            self.tried.remove(&key);
-        }
+    /// updates it whatever build it names. Answers whether its update had
+    /// failed, the one end a Retry is for.
+    fn ask_again(&mut self, key: PeerKey) -> bool {
+        let Some(ended) = self.tried.get(&key).and_then(|tried| tried.ended) else {
+            return false;
+        };
+        self.tried.remove(&key);
+        ended.is_err()
     }
 
     /// The lock the one update of `key`'s machine holds.
@@ -1737,8 +1736,17 @@ impl Pairing {
                 }
                 lock(&self.relay).answer = None;
                 // An update that failed is the operator's to ask again: the
-                // machine's next connection runs it.
-                lock(&self.raises).ask_again(paired.key);
+                // machine's next connection runs it, and on a connection
+                // that lives, which no new one replaces, it runs now as the
+                // same step, from the build that connection's hello named.
+                // One that restarts the core there drops the node's link,
+                // and the core's own attempt (below) waits for the new one.
+                let failed = lock(&self.raises).ask_again(paired.key);
+                if failed && let Some(link) = peers.link(&paired.key) {
+                    let theirs = link.their_hello().build.clone();
+                    let pairing = Arc::clone(self);
+                    tokio::spawn(async move { pairing.update(paired.key, Some(theirs)).await });
+                }
                 peers.network_changed();
                 self.look.send_modify(|count| *count += 1);
                 let mut answer = json!({ "device_id": paired.machine.device_id });
@@ -3532,7 +3540,9 @@ mod tests {
             Begun::Ended { restarted: false }
         );
         assert_eq!(raises.shown(&kept), Some(PeerUpdate::UpdateNotReached));
-        raises.ask_again(kept);
+        // Retry on a failed update asks it again, and on a live connection
+        // runs it at once (`Ask::Retry`).
+        assert!(raises.ask_again(kept));
         assert_eq!(
             raises.begin(kept, "1.2.9"),
             Begun::Now,
@@ -3544,6 +3554,10 @@ mod tests {
         assert_eq!(
             raises.begin(kept, "1.2.9"),
             Begun::Ended { restarted: true }
+        );
+        assert!(
+            !raises.ask_again(kept),
+            "an update that ended well is not retried"
         );
         assert_eq!(
             raises.begin(kept, "1.2.10"),
