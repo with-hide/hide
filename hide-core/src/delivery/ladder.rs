@@ -93,7 +93,8 @@ pub(crate) fn took_launch(
     wait: Duration,
 ) -> Result<(), NotReady> {
     seen(engine, pane, name, wait, |agent| {
-        agent.readiness.accepts_input() || agent.status == "working"
+        agent.readiness.accepts_input()
+            || crate::agent_state::agent_turn::screen_shows_work(&agent.status)
     })
 }
 

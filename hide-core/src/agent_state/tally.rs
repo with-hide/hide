@@ -1785,7 +1785,7 @@ pub(crate) fn sync_workspace_removals(
     let mut changed = false;
     let running = agents
         .iter()
-        .filter(|agent| agent.activity == AgentActivity::Working.name())
+        .filter(|agent| crate::agent_state::is_running(agent))
         .map(|agent| agent.pane_id.as_str())
         .collect::<std::collections::HashSet<_>>();
     for workspace in workspaces

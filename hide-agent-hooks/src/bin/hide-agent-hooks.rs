@@ -1331,6 +1331,11 @@ fn run_hook(arguments: &[String], started: Instant) {
             unread: unread.as_deref(),
             asked: asked.as_ref(),
             told,
+            // Only the main agent's own turn end lists what it leaves
+            // running; a subagent's `Stop` is about the subagent.
+            background: (claude && event == HookEvent::Stop && input.subagent.is_none())
+                .then_some(input.background)
+                .flatten(),
         },
         counted,
         runtime.map_or(Instant::now() + report::REPORT_TIMEOUT, |runtime| {
@@ -1353,6 +1358,8 @@ struct Heard<'a> {
     asked: Option<&'a report::HookAsked>,
     /// What the event said of its subagents beyond the counts.
     told: Told<'a>,
+    /// The tasks other than subagents the turn's end names as running.
+    background: Option<u32>,
 }
 
 impl<'a> Heard<'a> {
@@ -1364,6 +1371,7 @@ impl<'a> Heard<'a> {
             unread: None,
             asked: None,
             told: Told::default(),
+            background: None,
         }
     }
 }
@@ -1395,6 +1403,7 @@ fn report_pane(
         unread,
         asked,
         told,
+        background,
     }: Heard<'_>,
     counted: bool,
     deadline: Instant,
@@ -1479,6 +1488,7 @@ fn report_pane(
                 .flatten(),
             refused: refused.cloned(),
             asked,
+            background,
         },
         deadline,
     );
@@ -1594,6 +1604,7 @@ fn report_recorded_turn(arguments: &[String], payload: Option<&(Vec<u8>, bool)>,
             refused: None,
             unread: None,
             asked: None,
+            background: None,
             // Claude Code's `SubagentStart` names no task; the main agent's
             // `Agent` call before it does, which the start of its kind takes.
             told: Told {

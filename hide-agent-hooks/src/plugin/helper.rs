@@ -467,6 +467,7 @@ fn subagents(home: &Path, agent: &Agent, input: Input, started: Instant) -> Valu
             account: None,
             refused: None,
             asked: None,
+            background: None,
         },
         started + report::REPORT_TIMEOUT,
     );
@@ -522,6 +523,7 @@ fn turn(home: &Path, agent: &Agent, input: Input, started: Instant) -> Value {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         },
         started + report::REPORT_TIMEOUT,
     );
@@ -576,6 +578,7 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
             }),
             refused: None,
             asked: None,
+            background: None,
         },
         started + report::REPORT_TIMEOUT,
     );

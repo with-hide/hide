@@ -338,7 +338,9 @@ pub(super) fn folded(
                     "error" => result.badge_counts.error += 1,
                     "approval" => result.badge_counts.approval += 1,
                     "question" => result.badge_counts.question += 1,
-                    _ if row.activity == "working" => result.badge_counts.working += 1,
+                    _ if crate::agent_state::agent_turn::unfinished(row) => {
+                        result.badge_counts.working += 1
+                    }
                     _ if row.group == "done" => result.badge_counts.done += 1,
                     _ => {}
                 }

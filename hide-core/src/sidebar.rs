@@ -204,8 +204,10 @@ pub struct SessionAgentPayload {
     pub cwd: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
+    /// The engine's reading of the agent's screen, a material of the turn
+    /// only `agent_state::agent_turn` reads.
     #[serde(default)]
-    pub agent_status: Option<String>,
+    pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
     /// The engine's record of the conversation this agent is running, when it has
     /// one. `kind` says whether `value` is an id or a path; only an id can be
     /// handed to an agent's own fork command.
@@ -233,7 +235,7 @@ pub struct SessionAgentPayload {
     #[serde(default)]
     pub state_change_seq: Option<u64>,
     /// The engine's record that the agent's current stop finished work, which a
-    /// tab-scoped seen does not clear (`agent_state::agent_completed`).
+    /// tab-scoped seen does not clear (`agent_turn::completion_shown`).
     #[serde(default)]
     pub completion_seq: Option<u64>,
     /// The engine still holds open the start it made of this agent
@@ -271,18 +273,14 @@ pub struct SessionAgentPayload {
     /// Display history, never used by agent_demand/activity or close proof.
     #[serde(skip)]
     pub(crate) record: Option<crate::labels::record::RecordBinding>,
-    /// The turn the pane's own session's hook last reported; laid on by the
-    /// core's hook facts, never read from the engine (`agent_hooks::facts`).
+    /// The turn the pane's own session's hook last reported, and whether
+    /// its wait is the agent's own question; laid on by the core's hook
+    /// facts, never read from the engine (`agent_hooks::facts`).
     #[serde(skip)]
-    pub(crate) hook: Option<hide_node_link::panes::HookTurn>,
+    pub(crate) hook: crate::agent_state::agent_turn::Hook,
     /// Why the provider refused the turn `hook` says ended; laid with it.
     #[serde(skip)]
     pub(crate) hook_refused: Option<crate::agent_hooks::facts::TurnRefused>,
-    /// Every call the hook says waits on the operator is the agent's own
-    /// question dialog (`hide_session::calls::asks_question`), so `hook`'s
-    /// wait is a question, not a permission; laid with `hook`.
-    #[serde(skip)]
-    pub(crate) hook_question: bool,
     /// What the permission request `hook`'s wait is asks to run, when the
     /// hook named it; laid with `hook`.
     #[serde(skip)]
@@ -791,7 +789,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let last_activity = projected_last_activity(&agent, &pane_id)?;
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
-    let completed = agent_completed(&agent);
     let blocked = agent_blocked(&agent);
     let user_turn = crate::agent_state::native_user_turn(&agent);
     let workspace_label = non_empty(agent.workspace_label.as_deref())
@@ -839,7 +836,10 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(&agent))
         .shown;
     // The turn's answer for the row's time (`agent_turn::row_time`).
-    let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&agent, &turn);
+    let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&turn);
+    // A finished turn is one that ended done: a cancelled turn or one that
+    // never ran is no completion, and the row says none.
+    let completed = turn.ended == Some(crate::model::TurnEnd::Done);
     let projected = SidebarAgentSnapshot {
         turn,
         thread_capability,
@@ -1001,6 +1001,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         lineage_collapsed: false,
         sleep: None,
         row_facts: agent.facts,
+        hook: agent.hook,
         notification_pending: agent.notification_pending,
         notification_finalized: agent.notification_finalized,
         awaited_replies: Vec::new(),
@@ -1719,10 +1720,13 @@ mod tests {
             }]))
             .agents
             .remove(0);
-            agent.hook = hook;
+            agent.hook = hook.into();
             (
                 agent_activity(&agent),
-                agent_completed(&agent),
+                crate::agent_state::agent_turn::AgentTurn::unkept(&agent)
+                    .shown
+                    .ended
+                    == Some(crate::model::TurnEnd::Done),
                 agent_blocked(&agent),
             )
         };
@@ -1771,7 +1775,7 @@ mod tests {
             }]))
             .agents
             .remove(0);
-            agent.hook = Some(HookTurn::Working);
+            agent.hook = Some(HookTurn::Working).into();
             agent
         };
         for kind in ["agy", "grok", "pi", "omp"] {
@@ -1816,7 +1820,7 @@ mod tests {
             }]))
             .agents
             .remove(0);
-            agent.hook = Some(HookTurn::Done);
+            agent.hook = Some(HookTurn::Done).into();
             assert_eq!(
                 agent_activity(&agent),
                 AgentActivity::Stopped,
@@ -3296,6 +3300,12 @@ mod tests {
                 true,
             )
             .apply(&mut payload);
+            // The root's turn as the sync pass numbers it: each engine
+            // state the root ends in here is a turn of its own.
+            let root = &mut payload.agents[0];
+            let mut turn = crate::agent_state::agent_turn::AgentTurn::unkept(root);
+            turn.shown.number = root_seq;
+            root.turn = Some(turn);
             payload
         };
         let root_of = |rows: Vec<SidebarAgentSnapshot>| {
@@ -3594,7 +3604,8 @@ mod tests {
                     match wait {
                         Wait::Background => {
                             row.row_facts = Some(crate::request_view::RowFacts {
-                                wake_devices: 1,
+                                record: crate::agent_state::agent_turn::Record::default()
+                                    .wake(1, 0, false),
                                 ..Default::default()
                             });
                         }

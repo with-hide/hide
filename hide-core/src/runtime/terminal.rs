@@ -725,12 +725,15 @@ impl Runtime {
         let Some(row) = self.agent_row(pane_id) else {
             return;
         };
-        let at_prompt = crate::agent_state::submit_answers_prompt(
-            row,
-            self.delivery_observations
-                .get(pane_id)
-                .map(|observation| observation.status.as_str()),
-        );
+        // The Enter landed on a prompt: the screen holds one (a fresh look,
+        // the delivery observation's), or the turn asks a permission.
+        let at_prompt = self
+            .delivery_observations
+            .get(pane_id)
+            .is_some_and(|observation| {
+                crate::agent_state::agent_turn::screen_holds_prompt(&observation.status)
+            })
+            || crate::agent_state::submit_answers_prompt(row);
         if at_prompt {
             return;
         }

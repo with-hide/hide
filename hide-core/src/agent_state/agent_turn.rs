@@ -19,7 +19,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::axes::AgentActivity;
+use super::axes::{AgentActivity, AgentDemand};
+use crate::labels::worker::RecordReader;
 use crate::model::{
     AgentTurnSnapshot, AgentWait, SidebarAgentSnapshot, TurnAsk, TurnEnd, TurnPhase, TurnWait,
     WorkLeft,
@@ -28,7 +29,558 @@ use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 use hide_node_link::panes::HookTurn;
 
 // The materials, read in the ranks the row's axes use: the hook first, then
-// the session read, then the engine.
+// the session read, then the engine. Each is a type of this module whose
+// value only this module reads: every other place carries it, writes it or
+// compares it for a move, and asks the turn for what it means, so a feature
+// that decides a turn of its own does not build (ADR 0064).
+
+/// The engine's reading of the agent's screen (`agent_status` on the wire):
+/// `working`, `blocked`, `idle`, `done` or a state it does not name. The
+/// turn's last rank, and the last look before keys are typed (D-24,
+/// [`Screen::takes_keys`]); a place that needs to know whether the agent
+/// works reads the turn instead.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Screen(Option<String>);
+
+/// Kept as the engine named it, and as `unknown` where it named nothing, in
+/// a watch saved to the ledger (`delivery::watch::Watch::last_status`).
+impl serde::Serialize for Screen {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.named().unwrap_or("unknown"))
+    }
+}
+
+/// Read back as written: `unknown` and an absent state are one state.
+impl<'de> serde::Deserialize<'de> for Screen {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<String>::deserialize(deserializer).map(Self::reported)
+    }
+}
+
+impl schemars::JsonSchema for Screen {
+    fn schema_name() -> String {
+        String::schema_name()
+    }
+
+    fn json_schema(generator: &mut schemars::r#gen::SchemaGenerator) -> schemars::schema::Schema {
+        String::json_schema(generator)
+    }
+
+    fn is_referenceable() -> bool {
+        false
+    }
+}
+
+impl Screen {
+    /// The state the engine reported, as it reported it: made only where
+    /// the engine's answer enters the core.
+    pub(crate) fn reported(status: Option<String>) -> Self {
+        Self(status.filter(|status| status != "unknown"))
+    }
+
+    fn named(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
+    /// The engine reads the agent working.
+    fn working(&self) -> bool {
+        self.named() == Some("working")
+    }
+
+    /// The engine reads the agent at rest: idle or done.
+    fn resting(&self) -> bool {
+        matches!(self.named(), Some("idle" | "done"))
+    }
+
+    /// The engine reads a blocked prompt on the screen.
+    fn blocked(&self) -> bool {
+        self.named() == Some("blocked")
+    }
+}
+
+/// Hide's own words for a registration whose pane is gone, which a letter's
+/// observation carries where the engine's screen would be: never a state the
+/// engine reads.
+impl Screen {
+    /// The registration's pane closed, and no reopen brings it back.
+    pub(crate) fn closed() -> Self {
+        Self::named_as("closed")
+    }
+
+    /// A reopen is bringing the registration's pane back.
+    pub(crate) fn reopening() -> Self {
+        Self::named_as("reopening")
+    }
+
+    /// The agent sleeps: its pane is gone until it is woken.
+    pub(crate) fn asleep() -> Self {
+        Self::named_as("asleep")
+    }
+
+    /// A letter repeated to a registration that has no observation now: no
+    /// state the engine reads.
+    pub(crate) fn repeated() -> Self {
+        Self::named_as("repeated")
+    }
+
+    /// A sleeping agent's pane as its saved row draws it: at rest, done
+    /// when its last turn finished.
+    pub(crate) fn slept(completed: bool) -> Self {
+        Self::named_as(if completed { "done" } else { "idle" })
+    }
+
+    fn named_as(word: &str) -> Self {
+        Self::reported(Some(word.to_owned()))
+    }
+
+    /// Whether this is [`Screen::closed`].
+    pub(crate) fn is_closed(&self) -> bool {
+        self.named() == Some("closed")
+    }
+}
+
+/// Test builds only: no feature makes a screen from a word but the engine's
+/// report at its boundary ([`Screen::reported`]).
+#[cfg(test)]
+impl From<&str> for Screen {
+    fn from(status: &str) -> Self {
+        Self::reported(Some(status.to_owned()))
+    }
+}
+
+/// The screen's word for a message a person reads (an agent busy for a
+/// sleep, a log line); no decision reads it.
+impl std::fmt::Display for Screen {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.named().unwrap_or("unknown"))
+    }
+}
+
+// The last look before keys (D-24): before Hide types into a pane, the
+// screen is looked at once more. These answer only whether keys may go in
+// now; whether the agent works is the turn's.
+
+/// Why the screen's state is not one keys may be typed against yet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScreenUnsettled {
+    /// The engine reports work it has not confirmed by its sequence.
+    Unconfirmed,
+    /// The engine names no state it knows, or confirms none.
+    Unnamed,
+}
+
+/// Whether the engine names the agent's state and confirms it by its
+/// sequence `seq`: it names no state of an agent it does not know.
+pub(crate) fn screen_unsettled(screen: &Screen, seq: Option<u64>) -> Option<ScreenUnsettled> {
+    match (screen.named(), seq) {
+        (Some("working"), None) => Some(ScreenUnsettled::Unconfirmed),
+        (Some("idle" | "done" | "working" | "blocked"), Some(_)) => None,
+        _ => Some(ScreenUnsettled::Unnamed),
+    }
+}
+
+/// Why the screen refuses keys the turn would allow.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum KeysRefused {
+    /// The engine holds the pane at a prompt the turn does not show (a hook
+    /// that reported the turn outranks it), and refuses input there.
+    Prompt,
+    /// A kind that takes letters at its tools (`tool_letters`) is typed into
+    /// only at rest, and the engine reads its own screens that take keys as
+    /// work (Grok's plan review).
+    Working,
+}
+
+/// Whether the screen refuses keys now, for an agent whose kind takes
+/// letters at its tools when `tool_letters`.
+pub(crate) fn keys_refused(screen: &Screen, tool_letters: bool) -> Option<KeysRefused> {
+    if screen.blocked() {
+        Some(KeysRefused::Prompt)
+    } else if screen.working() && tool_letters {
+        Some(KeysRefused::Working)
+    } else {
+        None
+    }
+}
+
+/// Whether the screen shows a composer that can be read: the engine reads
+/// the agent at rest or working, not at a prompt or in a state it does not
+/// name.
+pub(crate) fn composer_shown(screen: &Screen) -> bool {
+    screen.resting() || screen.working()
+}
+
+/// Whether the screen shows the composer of an agent at rest, which a
+/// completed turn left empty.
+pub(crate) fn composer_at_rest(screen: &Screen) -> bool {
+    screen.resting()
+}
+
+/// Whether a fresh look at the screen finds the agent at rest, idle or done:
+/// the last look before its process is ended (agent sleep) or before keys go
+/// to a fork's new pane. Whether the agent's turn works is the turn's.
+pub(crate) fn screen_at_rest(screen: &Screen) -> bool {
+    screen.resting()
+}
+
+/// Whether a fresh look at the screen finds the agent at work, for a start
+/// that waits for the agent to take its first words.
+pub(crate) fn screen_shows_work(screen: &Screen) -> bool {
+    screen.working()
+}
+
+/// Whether a fresh look at the screen finds a prompt holding the pane, for a
+/// start's answer that says what its screen asks.
+pub(crate) fn screen_holds_prompt(screen: &Screen) -> bool {
+    screen.blocked()
+}
+
+/// Whether the screen says where the agent is. A restored pane reports
+/// `unknown` until its holder has read the screen again (status-model.md,
+/// Across an engine restart), which is no state.
+pub(crate) fn screen_known(screen: &Screen) -> bool {
+    screen.named().is_some()
+}
+
+/// Whether the session record of `agent`, read by a node that advertises
+/// `readers`, reports its turns: the format reports them and the node reads
+/// them. A node of an older build reads no turn for an agent whose reader
+/// came later (Pi's), so a pane there is read on the
+/// screen's word and never waits for a read its node cannot make. With the
+/// node's readers unknown (its link down), the format's word stands.
+pub(crate) fn record_reports_turns(
+    agent: hide_session::Agent,
+    readers: Option<&hide_node_link::sessions::ReaderFeatures>,
+) -> bool {
+    agent.reports_turns()
+        && readers.is_none_or(|readers| {
+            readers.supports(
+                agent.as_str(),
+                hide_node_link::sessions::ReaderFeature::Turns,
+            )
+        })
+}
+
+/// Whether the screen's state, where the engine named one, is in
+/// characters `valid` allows, as a ledger key must be.
+pub(crate) fn screen_valid_as(screen: &Screen, valid: impl Fn(&str) -> bool) -> bool {
+    screen.named().is_none_or(valid)
+}
+
+/// What the session record's own reader takes of the screen, which only it
+/// can prove to be ([`RecordReader`]): it reads the session when the screen
+/// stops, since the turn's end waits for that very read (#902), and dates
+/// what it read by the state it was read under, so it makes the record the
+/// turn reads and never a turn's phase or end. No other place takes the
+/// screen's state; they ask the turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScreenRead {
+    Working,
+    /// A prompt holds the pane.
+    Asking,
+    /// Idle or done.
+    AtRest,
+    /// The engine names no state.
+    Unknown,
+}
+
+impl ScreenRead {
+    /// The word kept in the label store, which reads both rests alike.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Asking => "blocked",
+            Self::AtRest => "idle",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl serde::Serialize for ScreenRead {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.word())
+    }
+}
+
+/// Read back from the store as the engine's word was kept, `done` among them.
+impl<'de> serde::Deserialize<'de> for ScreenRead {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let screen = Screen::reported(Some(String::deserialize(deserializer)?));
+        Ok(read_screen(&screen))
+    }
+}
+
+fn read_screen(screen: &Screen) -> ScreenRead {
+    if screen.working() {
+        ScreenRead::Working
+    } else if screen.blocked() {
+        ScreenRead::Asking
+    } else if screen.resting() {
+        ScreenRead::AtRest
+    } else {
+        ScreenRead::Unknown
+    }
+}
+
+/// The screen as the record's reader takes it ([`ScreenRead`]).
+pub(crate) fn screen_for_record_reader(_: RecordReader, screen: &Screen) -> ScreenRead {
+    read_screen(screen)
+}
+
+/// The engine's own word for the screen, which the link ledger keeps as a
+/// session's native state (`hide session show`'s `native_state`, a CLI
+/// contract), for the record's reader that writes it.
+pub(crate) fn screen_word_for_ledger(_: RecordReader, screen: &Screen) -> Option<String> {
+    screen.0.clone()
+}
+
+/// Whether a pane beside the ones a close takes may still be closed with
+/// them, by a fresh look at its screen: at rest, or working or at a prompt
+/// when the operator approved closing it so.
+pub(crate) fn close_allows(screen: &Screen, approved: bool) -> bool {
+    screen.resting() || (approved && (screen.working() || screen.blocked()))
+}
+
+/// The turn the pane's own session's hook last reported, and whether every
+/// call it says waits on the operator is the agent's own question dialog
+/// (`hide_session::calls::asks_question`), so its wait is a question rather
+/// than a permission. Laid by the core's hook facts (`agent_hooks::facts`),
+/// never read from the engine; the first rank of every axis (PRD
+/// engine-bundle-1 D-9).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Hook {
+    turn: Option<HookTurn>,
+    question: bool,
+    /// How many tasks other than subagents the agent's own list at the turn's
+    /// end said still run (Claude Code's `Stop` input, `background_tasks`).
+    /// The list is the agent's word at the instant it stops, so the turn
+    /// rests waiting on them at once, with no read to wait for.
+    background: u32,
+}
+
+impl Hook {
+    /// What the hook reported: its turn, and whether its wait is the
+    /// agent's own question.
+    pub(crate) fn reported(turn: Option<HookTurn>, question: bool) -> Self {
+        Self {
+            turn,
+            question,
+            background: 0,
+        }
+    }
+
+    /// The same report, with the tasks its turn's end listed as running.
+    pub(crate) fn background(self, running: u32) -> Self {
+        Self {
+            background: running,
+            ..self
+        }
+    }
+}
+
+/// Test builds only: the hook facts lay a pane's hook ([`Hook::reported`]).
+#[cfg(test)]
+impl From<Option<HookTurn>> for Hook {
+    fn from(turn: Option<HookTurn>) -> Self {
+        Self::reported(turn, false)
+    }
+}
+
+/// What the session's last complete read says of the turn, laid with the
+/// rest of the session's facts by the label overlay (`labels::overlay`):
+/// how it ended, the calls answered, a plan that waits for the operator,
+/// the background work it left, and the engine state it was read under.
+/// Each holds until a newer read replaces it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Record {
+    /// The session's last turn proposed a plan and waits for the operator
+    /// to approve it, as read for the agent's current engine state (PRD
+    /// codex-plan-approval-hold D-05).
+    awaiting_operator: bool,
+    /// How many background tasks the read proves still run and will wake
+    /// the agent when they end; zero is "none proven", which for an agent
+    /// whose session cannot report them is every case.
+    wake_devices: u32,
+    /// How many of `wake_devices` are subagents, from the same read.
+    wake_subagents: u32,
+    /// The devices the agent waited for died with their process and nothing
+    /// has begun since (B16).
+    wake_vanished: bool,
+    /// The turn that just ended in the agent's current engine state has not
+    /// had its session read yet (#902).
+    end_unread: bool,
+    /// How the session's last turn ended; `None` while it runs or the read
+    /// does not settle it.
+    ended: Option<hide_session::turns::TurnEnded>,
+    /// The keys of the session's last tool calls that have a result.
+    answered_calls: Vec<String>,
+    /// The engine's `state_change_seq` the facts above were read under.
+    seq: Option<u64>,
+}
+
+impl Record {
+    /// A read under the engine state `seq` that found how the turn ended
+    /// and the calls answered.
+    pub(crate) fn read(
+        seq: Option<u64>,
+        ended: Option<hide_session::turns::TurnEnded>,
+        answered_calls: Vec<String>,
+    ) -> Self {
+        Self {
+            seq,
+            ended,
+            answered_calls,
+            ..Self::default()
+        }
+    }
+
+    /// A read under `seq` that found no file for a session no read ever
+    /// found: the turn given to the agent never ran.
+    pub(crate) fn unrecorded(seq: u64) -> Self {
+        Self::read(
+            Some(seq),
+            Some(hide_session::turns::TurnEnded::Unanswered),
+            Vec::new(),
+        )
+    }
+
+    /// The plan the session's last turn proposed waits for the operator.
+    pub(crate) fn awaiting_operator(mut self, awaiting: bool) -> Self {
+        self.awaiting_operator = awaiting;
+        self
+    }
+
+    /// The background work the read proves left: `devices` running, of
+    /// them `subagents` subagents, and whether the ones waited for died.
+    pub(crate) fn wake(mut self, devices: u32, subagents: u32, vanished: bool) -> Self {
+        (self.wake_devices, self.wake_subagents, self.wake_vanished) =
+            (devices, subagents, vanished);
+        self
+    }
+
+    /// The engine's turn that just ended is not read yet (#902).
+    pub(crate) fn end_unread(mut self, unread: bool) -> Self {
+        self.end_unread = unread;
+        self
+    }
+}
+
+/// What a test of the record's reader (`labels::overlay`) checks it laid.
+/// Test builds only: no feature reads the record but the turn.
+#[cfg(test)]
+impl Record {
+    pub(crate) fn ended(&self) -> Option<hide_session::turns::TurnEnded> {
+        self.ended
+    }
+
+    pub(crate) fn answered_calls(&self) -> &[String] {
+        &self.answered_calls
+    }
+
+    pub(crate) fn wake_devices(&self) -> u32 {
+        self.wake_devices
+    }
+
+    pub(crate) fn seq(&self) -> Option<u64> {
+        self.seq
+    }
+
+    pub(crate) fn is_awaiting_operator(&self) -> bool {
+        self.awaiting_operator
+    }
+}
+
+/// What a test of the hook facts (`agent_hooks::facts`) checks they laid.
+/// Test builds only: no feature reads the hook's turn but the turn.
+#[cfg(test)]
+impl Hook {
+    pub(crate) fn turn(&self) -> Option<HookTurn> {
+        self.turn
+    }
+}
+
+/// The engine's reading of the agent's screen.
+fn screen(agent: &SessionAgentPayload) -> &Screen {
+    &agent.agent_status
+}
+
+/// What the session's last complete read says of the turn, if it was read.
+fn record(agent: &SessionAgentPayload) -> Option<&Record> {
+    agent.facts.as_ref().map(|facts| &facts.record)
+}
+
+/// The engine state the session's last read was made under.
+pub(crate) fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
+    record(agent).and_then(|record| record.seq)
+}
+
+/// How a session read ended a hook's turn that the hook itself has not
+/// ended: how the turn ended is [`ended`]'s to say, from the same read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ReadEnd {
+    /// The record says the turn finished.
+    Finished,
+    /// The record says the turn stopped before it finished: interrupted, or
+    /// given and never run.
+    Stopped,
+}
+
+/// Whether the session's last read ends the hook's running or waiting
+/// turn: the read was made under an engine state after the one the turn was
+/// laid under (`after`, given the read's state), it found the session's
+/// last turn ended, and the engine reads the agent at rest. The read is the
+/// later fact, so no timer is involved (D-9), and a state the engine moved
+/// to after the read (a key, a resize) does not take it back.
+pub(crate) fn read_ends_hook_turn(
+    agent: &SessionAgentPayload,
+    after: impl Fn(u64) -> bool,
+) -> Option<ReadEnd> {
+    let record = record(agent)?;
+    if !record.seq.is_some_and(after) || !screen(agent).resting() {
+        return None;
+    }
+    match record.ended? {
+        hide_session::turns::TurnEnded::Completed => Some(ReadEnd::Finished),
+        hide_session::turns::TurnEnded::Interrupted
+        | hide_session::turns::TurnEnded::Unanswered => Some(ReadEnd::Stopped),
+    }
+}
+
+/// The calls the session's last read found a result for, when it was made
+/// under an engine state after the one an open approval was laid under
+/// (`after`): the call ran, or the operator refused it in its dialog.
+pub(crate) fn calls_answered_after(
+    agent: &SessionAgentPayload,
+    after: impl Fn(u64) -> bool,
+) -> &[String] {
+    record(agent)
+        .filter(|record| record.seq.is_some_and(after))
+        .map_or(&[], |record| record.answered_calls.as_slice())
+}
+
+/// What the screen says of a permission dialog the hook's wait opened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DialogOnScreen {
+    /// The screen shows a blocked prompt.
+    Shown,
+    /// The screen reads the agent working or at rest: a dialog it showed
+    /// was answered.
+    Gone,
+    /// The screen's state names neither.
+    Unread,
+}
+
+/// The screen's word on a hook's permission dialog (`agent_hooks::facts`).
+pub(crate) fn dialog_on_screen(agent: &SessionAgentPayload) -> DialogOnScreen {
+    let screen = screen(agent);
+    if screen.blocked() {
+        DialogOnScreen::Shown
+    } else if screen.working() || screen.resting() {
+        DialogOnScreen::Gone
+    } else {
+        DialogOnScreen::Unread
+    }
+}
 
 /// Nothing this agent reports now can be trusted as a demand, a wait or a
 /// completion: its list was not confirmed (`telemetry_stale`), or its pane's
@@ -42,8 +594,8 @@ pub(super) fn reports_nothing(agent: &SessionAgentPayload) -> bool {
 /// every axis below (PRD engine-bundle-1 D-9). It stands until that session's
 /// next hook event; the engine's state decides only an agent whose session has
 /// reported no turn (`agent_hooks::facts`).
-pub(super) fn hook_turn(agent: &SessionAgentPayload) -> Option<HookTurn> {
-    agent.hook
+fn hook_turn(agent: &SessionAgentPayload) -> Option<HookTurn> {
+    agent.hook.turn
 }
 
 /// Whether the agent waits for the operator's approval: its hook saying it
@@ -69,7 +621,7 @@ fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     match hook_turn(agent) {
         Some(turn) if hook_reports_waits(agent) => turn == HookTurn::Waiting,
         Some(HookTurn::Waiting) => true,
-        _ => agent.agent_status.as_deref() == Some("blocked"),
+        _ => screen(agent).blocked(),
     }
 }
 
@@ -89,10 +641,7 @@ fn hook_reports_waits(agent: &SessionAgentPayload) -> bool {
 /// working past it (a kind that waits while it works excepted).
 fn session_wait(agent: &SessionAgentPayload) -> bool {
     !reports_nothing(agent)
-        && agent
-            .facts
-            .as_ref()
-            .is_some_and(|facts| facts.awaiting_operator)
+        && record(agent).is_some_and(|record| record.awaiting_operator)
         && (agent_activity(agent) != AgentActivity::Working
             || agent
                 .agent
@@ -125,12 +674,84 @@ pub(crate) fn native_user_turn(
         .and_then(|facts| facts.user_turn.clone())
         .or_else(|| {
             agent
-                .hook_question
+                .hook
+                .question
                 .then_some(hide_session::turns::UserTurnFact {
                     kind: hide_session::turns::UserTurnKind::Question,
                     content: None,
                 })
         })
+}
+
+/// The demand axis. A block outranks a question and a question an approval,
+/// so the worse thing waiting is the one the row names. The label's block or
+/// question is the last turn's end, which a turn that works again is past.
+pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
+    if reports_nothing(agent) {
+        AgentDemand::None
+    } else if agent.label.as_ref().is_some_and(|label| label.blocked) {
+        AgentDemand::Error
+    } else if native_question(agent) || agent.label.as_ref().is_some_and(|label| label.question) {
+        AgentDemand::Question
+    } else if agent_blocked(agent) {
+        AgentDemand::Approval
+    } else {
+        AgentDemand::None
+    }
+}
+
+/// Whether the engine reads the agent at work past the end a session read
+/// judged: the read's question, block and the questions it asked again are
+/// that turn's, not this one's, so the label worker lays none of them.
+pub(crate) fn label_end_past(agent: &SessionAgentPayload) -> bool {
+    screen(agent).working()
+}
+
+/// Whether the materials show a finished turn the core may not have seen
+/// run: its hook saying the turn ended, or, without a hook's turn, the
+/// engine's `done`, or its `idle` with the completion it keeps
+/// (`completion_seq`) after its tab-scoped seen turned `done` into `idle`. A
+/// ready pane shows none. The engine's tab-scoped seen value never decides
+/// Hide's pane-level read axis.
+fn completion_shown(agent: &SessionAgentPayload) -> bool {
+    if reports_nothing(agent) {
+        return false;
+    }
+    if let Some(turn) = hook_turn(agent) {
+        return turn == HookTurn::Done;
+    }
+    let screen = screen(agent);
+    screen.named() == Some("done")
+        || (screen.named() == Some("idle") && agent.completion_seq.is_some())
+}
+
+/// How many background tasks that are not subagents the row still waits on:
+/// the more of what the agent's own list at the turn's end named and what
+/// the session read proves. A stopped Claude Code turn's running subagent is
+/// one it launched in the background, so the session proves it as a task
+/// too, and it is counted once, as a subagent; the read's two counts are the
+/// same read's. The list comes with the stop, before any read of it, so a
+/// task the agent ran shows as a wait the moment it rests; it ends with the
+/// next end's list, or when the read proves the work died with its process
+/// (`wake_vanished`).
+pub(crate) fn background_left(agent: &SidebarAgentSnapshot) -> u32 {
+    let (proven, vanished) = agent.row_facts.as_ref().map_or((0, false), |facts| {
+        (
+            facts
+                .record
+                .wake_devices
+                .saturating_sub(facts.record.wake_subagents),
+            facts.record.wake_vanished,
+        )
+    });
+    let listed = if vanished { 0 } else { agent.hook.background };
+    proven.max(listed)
+}
+
+/// Whether the work the agent waited for died with its process and nothing
+/// has begun since (B16), as the session's last read says.
+pub(crate) fn work_vanished(facts: &crate::request_view::RowFacts) -> bool {
+    facts.record.wake_vanished
 }
 
 /// The turn and approval the core decides for one agent, from the same ranks
@@ -176,8 +797,8 @@ fn turn_interrupted(agent: &SessionAgentPayload) -> bool {
     match hook_turn(agent) {
         Some(HookTurn::Idle) => true,
         Some(_) => false,
-        None => agent.facts.as_ref().is_some_and(|facts| {
-            facts.turn_ended == Some(hide_session::turns::TurnEnded::Interrupted)
+        None => record(agent).is_some_and(|record| {
+            record.ended == Some(hide_session::turns::TurnEnded::Interrupted)
         }),
     }
 }
@@ -185,9 +806,10 @@ fn turn_interrupted(agent: &SessionAgentPayload) -> bool {
 /// The activity axis: the hook's turn first, then the engine's `agent_status`. A
 /// state the engine does not name is reported as unknown rather than folded into
 /// idle (engineering rule 4). A turn that just ended whose session read has
-/// not landed is not a stop yet: whether a background task will wake the
-/// agent is not known, and a row announced as finished there is taken back
-/// when the read lands (#902). It goes on as it was. A pane whose terminal
+/// not landed is not a stop yet, whether the hook or the engine said it
+/// ended: whether a background task will wake the agent is not known, and a
+/// row announced as finished there is taken back when the read lands (#902).
+/// It goes on as it was. A pane whose terminal
 /// failed to restore runs no process, so its agent is stopped with nothing to
 /// interrupt, never unknown: the engine reports it `unknown` for good, and reading
 /// that as an unread activity would ask for a status check nothing can give.
@@ -209,22 +831,21 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     if turn_end_read_owed(agent) {
         return AgentActivity::Working;
     }
-    match agent.agent_status.as_deref() {
-        Some("working") => AgentActivity::Working,
-        Some("idle") | Some("done") => AgentActivity::Stopped,
-        _ => AgentActivity::Unknown,
+    let screen = screen(agent);
+    if screen.working() {
+        AgentActivity::Working
+    } else if screen.resting() {
+        AgentActivity::Stopped
+    } else {
+        AgentActivity::Unknown
     }
 }
 
 /// Whether the engine ended the agent's turn and its session is not read yet:
 /// the row is not yet a stop (#902), so [`agent_activity`] reads it working
 /// when no hook turn speaks, though the turn on the engine is over.
-pub(crate) fn turn_end_read_owed(agent: &SessionAgentPayload) -> bool {
-    matches!(agent.agent_status.as_deref(), Some("idle" | "done"))
-        && agent
-            .facts
-            .as_ref()
-            .is_some_and(|facts| facts.turn_end_unread)
+fn turn_end_read_owed(agent: &SessionAgentPayload) -> bool {
+    screen(agent).resting() && record(agent).is_some_and(|record| record.end_unread)
 }
 
 /// One agent's turn as this module makes it: what the screens draw, and the
@@ -234,6 +855,14 @@ pub(crate) fn turn_end_read_owed(agent: &SessionAgentPayload) -> bool {
 pub(crate) struct AgentTurn {
     pub shown: AgentTurnSnapshot,
     pub projection: TurnProjection,
+    /// When the turn last rested, in epoch ms, while it rests: the pass that
+    /// saw it end, or the first pass that saw the pane at rest.
+    pub rested_at_unix_ms: Option<u64>,
+    /// The last time the agent took input and set to work, in epoch ms: a
+    /// turn's start, or the turn going on after the operator answered its
+    /// ask or after its wait. Input typed before it was taken; only the
+    /// letter doorbell's draft clock reads it, and no screen shows it.
+    pub took_input_at_unix_ms: Option<u64>,
 }
 
 impl AgentTurn {
@@ -248,18 +877,23 @@ impl AgentTurn {
 fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
     let projection = turn_projection(agent);
     let (phase, asks) = own_phase(agent, &projection);
-    let ended = (phase == TurnPhase::Resting).then(|| ended(agent, &projection));
+    let ended = (phase == TurnPhase::Resting)
+        .then(|| ended(agent, &projection))
+        .flatten();
     AgentTurn {
         shown: AgentTurnSnapshot {
             phase,
             asks,
             waits_on: None,
             started_at_unix_ms: started(agent, kept, phase),
-            rested_start_unix_ms: None,
+            rested_start_unix_ms: rested_start(agent, kept, phase, None),
             ended,
             left: WorkLeft::default(),
+            number: 0,
         },
         projection,
+        rested_at_unix_ms: None,
+        took_input_at_unix_ms: None,
     }
 }
 
@@ -270,6 +904,33 @@ fn started(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<
         Kept::Unseen if phase == TurnPhase::Resting => None,
         _ => turn_start(agent, kept),
     }
+}
+
+/// The start of the last turn, for an agent at rest, the one time a resting
+/// row counts from on every screen and for every agent: the session's request
+/// that began it, else, while no read made after the turn began has landed,
+/// the pass the core saw it begin. `began` is the engine state the core saw
+/// the turn begin in: only a read made under a later one has its request, so
+/// a row that rests before that read lands never shows the turn before's.
+fn rested_start(
+    agent: &SessionAgentPayload,
+    kept: Kept,
+    phase: TurnPhase,
+    began: Option<u64>,
+) -> Option<u64> {
+    let seen = match kept {
+        Kept::Resting {
+            before: Some(Some(at)),
+            ..
+        } => Some(at),
+        // A turn the core did not see begin: the session's request is the
+        // best word of its start there is.
+        Kept::Resting { .. } => return session_request_at(agent),
+        Kept::Unseen if phase == TurnPhase::Resting => return session_request_at(agent),
+        _ => return None,
+    };
+    let read_since = began.is_none_or(|began| read_seq(agent).is_some_and(|read| read > began));
+    session_request_at(agent).filter(|_| read_since).or(seen)
 }
 
 /// The start of the turn `kept` follows, the one running or the one the
@@ -305,26 +966,23 @@ fn session_request_at(agent: &SessionAgentPayload) -> Option<u64> {
     })
 }
 
-/// The session's latest request of the operator's, as its read recorded
-/// it: never a wake the agent's runtime made, which the read does not count
-/// as a request (`hide_session::INJECTED_PREFIXES`), nor a letter's bell.
-fn operator_request_at(agent: &SessionAgentPayload) -> Option<u64> {
-    agent
-        .facts
-        .as_ref()
-        .and_then(|facts| facts.operator_request.as_ref())
-        .map(|request| request.at_unix_ms)
-        .filter(|at| *at > 0)
+/// Whether the row's work has not finished: its turn works, or rests
+/// waiting on work it started (its background tasks, subagents, children
+/// or a reply), or its pull request's checks still run. Every count of a
+/// row's unfinished descendants reads this, on rows whose wait is settled
+/// (`settle`).
+pub(crate) fn unfinished(row: &SidebarAgentSnapshot) -> bool {
+    matches!(row.turn.phase, TurnPhase::Working | TurnPhase::Waiting)
+        || row.wait == Some(AgentWait::Checks)
 }
 
 /// The time a row counts from: the running turn's start, else, at rest,
-/// the session's latest request. Every screen's row time reads this.
-pub(crate) fn row_time(agent: &SessionAgentPayload, turn: &AgentTurnSnapshot) -> Option<u64> {
-    turn.started_at_unix_ms.or_else(|| {
-        (turn.phase == TurnPhase::Resting)
-            .then(|| session_request_at(agent))
-            .flatten()
-    })
+/// the start of the last turn (`rested_start`). Every screen's row time
+/// reads this, and the phone reads the same two fields of the turn; a
+/// letter's draft clock reads it too, as the turn that took the input typed
+/// before it (`ProjectedTurn::started_at_unix_ms`).
+pub(crate) fn row_time(turn: &AgentTurnSnapshot) -> Option<u64> {
+    turn.started_at_unix_ms.or(turn.rested_start_unix_ms)
 }
 
 /// Where the agent's own turn stands, before what it waits on is known.
@@ -342,7 +1000,7 @@ fn own_phase(
         // The row stays working until the ended turn's session is read
         // (#902), but the turn on the engine is over: a prompt that lands
         // first starts its own.
-        AgentActivity::Working if agent.hook.is_none() && turn_end_read_owed(agent) => {
+        AgentActivity::Working if hook_turn(agent).is_none() && turn_end_read_owed(agent) => {
             TurnPhase::Resting
         }
         AgentActivity::Working => TurnPhase::Working,
@@ -356,16 +1014,24 @@ fn own_phase(
 /// read ever found recorded nothing of the turn, whatever ended it: a prompt
 /// cancelled before its first output is never ran though its hook's turn
 /// reads interrupted (`agent_hooks::facts` ends a working hook turn on that
-/// read as `idle`). Only the hook's own finished turn outranks it.
-fn ended(agent: &SessionAgentPayload, projection: &TurnProjection) -> TurnEnd {
-    let unanswered = agent.facts.as_ref().and_then(|facts| facts.turn_ended)
+/// read as `idle`). Only the hook's own finished turn outranks it. A turn
+/// ended done only where the materials show it finished
+/// (`completion_shown`); none where they show no completion, or the agent
+/// reports nothing.
+fn ended(agent: &SessionAgentPayload, projection: &TurnProjection) -> Option<TurnEnd> {
+    let unanswered = record(agent).and_then(|record| record.ended)
         == Some(hide_session::turns::TurnEnded::Unanswered);
-    if unanswered && hook_turn(agent).is_none_or(|turn| turn != HookTurn::Done) {
-        TurnEnd::NeverRan
+    if reports_nothing(agent) {
+        None
+    } else if unanswered && hook_turn(agent).is_none_or(|turn| turn != HookTurn::Done) {
+        Some(TurnEnd::NeverRan)
     } else if projection.interrupted {
-        TurnEnd::Interrupted
+        Some(TurnEnd::Interrupted)
+    } else if completion_shown(agent) {
+        Some(TurnEnd::Done)
     } else {
-        TurnEnd::Done
+        // A ready pane, or a stop the screen shows no completion of.
+        None
     }
 }
 
@@ -376,7 +1042,7 @@ fn ended(agent: &SessionAgentPayload, projection: &TurnProjection) -> TurnEnd {
 /// the row settled.
 pub(crate) fn settle(row: &mut SidebarAgentSnapshot) {
     row.turn.left = WorkLeft {
-        background: super::axes::background_left(row),
+        background: background_left(row),
         children: row.descendant_counts.working,
         subagents: if super::axes::subagents_running(row) {
             row.subagents
@@ -437,6 +1103,21 @@ struct Pane {
     /// Hide typed the operator's words into the pane and no turn has taken
     /// them yet (`Turns::typing`): the next turn is theirs.
     typed: bool,
+    /// The turn's number (`AgentTurnSnapshot::number`).
+    number: u64,
+    /// When the agent last took input and set to work
+    /// (`AgentTurn::took_input_at_unix_ms`).
+    took_input_at: Option<u64>,
+    /// The last phase a pass read other than unknown: a turn that goes from
+    /// working to unknown and back took no input in between.
+    known: TurnPhase,
+}
+
+/// A turn number after `last` for a turn that began at `now_unix_ms`: the
+/// core's clock, moved past `last` when the clock did not advance, so no two
+/// turns of a pane, in this core's life or another's, share one.
+fn next_number(last: u64, now_unix_ms: u64) -> u64 {
+    now_unix_ms.max(last.saturating_add(1))
 }
 
 /// The agent and the session a turn belongs to: another one in the same pane
@@ -487,14 +1168,15 @@ enum Kept {
     Unseen,
 }
 
-/// What says the operator began a turn: Hide typed their words and no turn
-/// has taken them yet (`Turns::typing`), or the session's latest request of
-/// theirs, as its read recorded it. A wake the agent's runtime makes (a
-/// background task's notice, a subagent's or a child's result) is neither.
+/// What says a new turn began: Hide typed the operator's words and no turn
+/// has taken them yet (`Turns::typing`), or the session's latest request, the
+/// operator's or a letter's, as its read recorded it. A wake the agent's
+/// runtime makes (a background task's notice, a subagent's result) is
+/// neither: the turn that waited on it goes on.
 #[derive(Clone, Copy)]
 struct Asked {
     typed: bool,
-    operator_at: Option<u64>,
+    request_at: Option<u64>,
 }
 
 /// What a pass says of the pane's turn.
@@ -552,11 +1234,24 @@ impl Kept {
         let began = matches!(self, Self::Resting { .. })
             && !matches!(next, Self::Resting { .. })
             && !resumed;
+        // A turn that ran wholly between two passes: the session recorded a
+        // request after the agent rested, and it rests again.
+        if let (Self::Resting { since, .. }, Self::Resting { .. }) = (self, next)
+            && let Some(at) = asked.request_at.filter(|at| *at > since)
+        {
+            return (
+                Self::Resting {
+                    before: Some(Some(at)),
+                    since: now_unix_ms,
+                },
+                true,
+            );
+        }
         match next {
             Self::Seen {
                 rested: Some(rested),
                 ..
-            } => match asked.operator_at.filter(|at| *at > rested) {
+            } => match asked.request_at.filter(|at| *at > rested) {
                 Some(at) => (Self::Seen { at, rested: None }, true),
                 None => (next, began),
             },
@@ -646,13 +1341,16 @@ impl Turns {
                         .flatten(),
                     screen: None,
                     typed: false,
+                    number: now_unix_ms,
+                    took_input_at: None,
+                    known: turn.shown.phase,
                 }
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
                 let asked = Asked {
                     typed: kept.typed,
-                    operator_at: operator_request_at(agent),
+                    request_at: session_request_at(agent),
                 };
                 let (next, began) = kept.kept.step(
                     Moment::of(turn.shown.phase),
@@ -663,12 +1361,30 @@ impl Turns {
                 kept.kept = next;
                 if began {
                     kept.began = agent.state_change_seq;
+                    kept.number = next_number(kept.number, now_unix_ms);
+                    kept.took_input_at = Some(now_unix_ms);
+                }
+                // The agent set to work after an answer, a wait or a rest:
+                // what was typed before it was taken.
+                if turn.shown.phase == TurnPhase::Working && kept.known != TurnPhase::Working {
+                    kept.took_input_at = Some(now_unix_ms);
                 }
             }
-            turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
-            turn.shown.rested_start_unix_ms = matches!(kept.kept, Kept::Resting { .. })
-                .then(|| turn_start(agent, kept.kept))
+            if turn.shown.phase != TurnPhase::Unknown {
+                kept.known = turn.shown.phase;
+            }
+            turn.shown.ended = (turn.shown.phase == TurnPhase::Resting)
+                .then(|| ended(agent, &turn.projection))
                 .flatten();
+            turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
+            turn.shown.rested_start_unix_ms =
+                rested_start(agent, kept.kept, turn.shown.phase, kept.began);
+            turn.shown.number = kept.number;
+            turn.took_input_at_unix_ms = kept.took_input_at;
+            turn.rested_at_unix_ms = match kept.kept {
+                Kept::Resting { since, .. } => Some(since),
+                _ => None,
+            };
             // The first pass that does not read the agent at rest after the
             // typing is the turn the words began.
             if turn.shown.phase != TurnPhase::Resting {
@@ -722,13 +1438,13 @@ impl Turns {
 /// or an earlier one, may hold the turn before it: what it says of how the
 /// last turn ended is not this turn's, so the turn is made without it.
 fn forget_end_read_before(agent: &mut SessionAgentPayload, began: Option<u64>) {
-    let Some(facts) = agent.facts.as_mut() else {
+    let Some(record) = agent.facts.as_mut().map(|facts| &mut facts.record) else {
         return;
     };
-    if facts.turn_ended.is_some()
-        && began.is_some_and(|began| facts.record_seq.is_none_or(|read| read <= began))
+    if record.ended.is_some()
+        && began.is_some_and(|began| record.seq.is_none_or(|read| read <= began))
     {
-        facts.turn_ended = None;
+        record.ended = None;
     }
 }
 
@@ -742,9 +1458,9 @@ fn take_screen(pane: &mut Pane, agent: &SessionAgentPayload, turn: &mut AgentTur
     let Some((seq, saw)) = pane.screen else {
         return;
     };
-    let blocked = agent.agent_status.as_deref() == Some("blocked");
+    let blocked = screen(agent).blocked();
     let still = match saw {
-        ScreenSaw::Rest => !blocked && agent.agent_status.as_deref() != Some("working"),
+        ScreenSaw::Rest => !blocked && !screen(agent).working(),
         ScreenSaw::Asking => blocked,
     };
     if seq != agent.state_change_seq && !still {
@@ -756,8 +1472,8 @@ fn take_screen(pane: &mut Pane, agent: &SessionAgentPayload, turn: &mut AgentTur
     }
     match saw {
         ScreenSaw::Rest => {
+            // How it ended is laid with the kept turn (`Turns::lay`).
             turn.shown.phase = TurnPhase::Resting;
-            turn.shown.ended = Some(ended(agent, &turn.projection));
         }
         ScreenSaw::Asking => {
             turn.shown.phase = TurnPhase::Asking;
@@ -791,7 +1507,7 @@ mod tests {
             "agent_session": {"kind": "id", "value": session},
         }]}))
         .unwrap();
-        payload.agents[0].hook = hook;
+        payload.agents[0].hook = hook.into();
         payload
     }
 
@@ -808,6 +1524,91 @@ mod tests {
     /// The start laid on the pane's agent by a pass at `now`.
     fn laid(starts: &mut Turns, payload: SessionSnapshotPayload, now: u64) -> Option<u64> {
         turn(starts, payload, now).started_at_unix_ms
+    }
+
+    /// The pane's whole turn after a pass at `now` over `status`, with the
+    /// rest it was last shown in a wait when `waited`.
+    fn pass(starts: &mut Turns, status: &str, seq: u64, now: u64, waited: bool) -> AgentTurn {
+        let mut payload = payload(status, seq, None);
+        starts.lay(&mut payload, str::to_owned, |_| true, |_| waited, now);
+        payload.agents[0].turn.take().expect("a laid turn")
+    }
+
+    /// Review of #3298, S2a: a resting row counts from the session's request
+    /// that began its last turn, for every agent alike; while no read made
+    /// after the core saw the turn begin has landed, from that pass, never
+    /// from the request of the turn before.
+    #[test]
+    fn a_resting_row_counts_from_the_request_that_began_its_last_turn() {
+        let read = |status: &str, seq: u64, asked: u64, read: u64| {
+            let mut pass = asked_at(status, seq, asked);
+            if let Some(facts) = pass.agents[0].facts.as_mut() {
+                facts.record = Record::read(Some(read), None, Vec::new());
+            }
+            pass
+        };
+        let mut starts = Turns::default();
+        turn(&mut starts, read("idle", 1, 500, 1), 1_000);
+        turn(&mut starts, read("working", 2, 500, 1), 2_000);
+        let unread = turn(&mut starts, read("idle", 3, 500, 2), 9_000);
+        assert_eq!(
+            row_time(&unread),
+            Some(2_000),
+            "the turn before's request is not this one's"
+        );
+        let landed = turn(&mut starts, read("idle", 3, 1_900, 3), 9_500);
+        assert_eq!(row_time(&landed), Some(1_900), "the request that began it");
+    }
+
+    /// Review of #3298, S3: the agent takes input when it sets to work, at a
+    /// turn's start and when it goes on after the operator answered its ask
+    /// (a menu answered by key is no draft), never while it works on, asks or
+    /// rests, nor across a pass whose screen nothing could read.
+    #[test]
+    fn the_agent_takes_input_only_when_it_sets_to_work() {
+        let mut starts = Turns::default();
+        let mut took = |status: &str, seq: u64, now: u64| {
+            pass(&mut starts, status, seq, now, false).took_input_at_unix_ms
+        };
+        assert_eq!(took("idle", 1, 1_000), None);
+        assert_eq!(took("working", 2, 2_000), Some(2_000), "a turn's start");
+        assert_eq!(took("working", 3, 3_000), Some(2_000));
+        assert_eq!(took("blocked", 4, 4_000), Some(2_000));
+        assert_eq!(took("working", 5, 5_000), Some(5_000), "the ask answered");
+        assert_eq!(took("unknown", 6, 6_000), Some(5_000));
+        assert_eq!(
+            took("working", 7, 7_000),
+            Some(5_000),
+            "a pass nothing could read is no leaving work"
+        );
+        assert_eq!(took("idle", 8, 8_000), Some(5_000));
+    }
+
+    /// Review of #3298, O1: a turn's number moves only when a new turn
+    /// begins, not when the agent goes on after its ask or its wait, and
+    /// always past the pane's earlier numbers, so a finished turn's key
+    /// never repeats an earlier turn's.
+    #[test]
+    fn a_turn_s_number_moves_only_with_a_new_turn() {
+        let mut starts = Turns::default();
+        let mut number = |status: &str, seq: u64, now: u64, waited: bool| {
+            pass(&mut starts, status, seq, now, waited).shown.number
+        };
+        let first = number("idle", 1, 1_000, false);
+        let turn = number("working", 2, 2_000, false);
+        assert!(turn > first, "a new turn");
+        assert_eq!(number("blocked", 3, 3_000, false), turn);
+        assert_eq!(number("working", 4, 4_000, false), turn, "the ask answered");
+        assert_eq!(number("idle", 5, 5_000, false), turn);
+        assert_eq!(number("working", 6, 6_000, true), turn, "the wait went on");
+        assert_eq!(number("idle", 7, 7_000, false), turn);
+        let next = number("working", 8, 8_000, false);
+        assert!(next > turn, "a turn after a rest is new");
+        assert_eq!(number("idle", 9, 8_000, false), next);
+        assert!(
+            number("working", 10, 8_000, false) > next,
+            "a new turn in the same millisecond still has a number of its own"
+        );
     }
 
     #[test]
@@ -848,7 +1649,11 @@ mod tests {
         let mut starts = Turns::default();
         let mut cancelled = payload("idle", 5, None);
         cancelled.agents[0].facts = Some(crate::request_view::RowFacts {
-            turn_ended: Some(hide_session::turns::TurnEnded::Unanswered),
+            record: crate::agent_state::agent_turn::Record::read(
+                None,
+                Some(hide_session::turns::TurnEnded::Unanswered),
+                Vec::new(),
+            ),
             ..Default::default()
         });
         let ended = turn(&mut starts, cancelled, 1_000);
@@ -866,7 +1671,11 @@ mod tests {
         let unrecorded = |status: &str, seq: u64, hook: HookTurn| {
             let mut payload = payload(status, seq, Some(hook));
             payload.agents[0].facts = Some(crate::request_view::RowFacts {
-                turn_ended: Some(hide_session::turns::TurnEnded::Unanswered),
+                record: crate::agent_state::agent_turn::Record::read(
+                    None,
+                    Some(hide_session::turns::TurnEnded::Unanswered),
+                    Vec::new(),
+                ),
                 ..Default::default()
             });
             payload
@@ -885,8 +1694,11 @@ mod tests {
         let read = |status: &str, seq: u64, ended, record_seq: u64| {
             let mut payload = payload(status, seq, None);
             payload.agents[0].facts = Some(crate::request_view::RowFacts {
-                turn_ended: Some(ended),
-                record_seq: Some(record_seq),
+                record: crate::agent_state::agent_turn::Record::read(
+                    Some(record_seq),
+                    Some(ended),
+                    Vec::new(),
+                ),
                 ..Default::default()
             });
             payload
@@ -903,8 +1715,10 @@ mod tests {
         // The next turn begins under state 7 and rests under 8 before its
         // read lands: the read under 5 is the last turn's.
         laid(&mut starts, read("working", 7, Unanswered, 5), 5_000);
+        // The screen shows no completion of it, so it has no end until the
+        // read lands.
         let unread = turn(&mut starts, read("idle", 8, Interrupted, 7), 6_000);
-        assert_eq!(unread.ended, Some(TurnEnd::Done));
+        assert_eq!(unread.ended, None);
         let landed = turn(&mut starts, read("idle", 8, Interrupted, 8), 7_000);
         assert_eq!(landed.ended, Some(TurnEnd::Interrupted));
     }
@@ -941,6 +1755,45 @@ mod tests {
         turn_after(&mut starts, payload("idle", 8, None), false, 93_000);
         let next = turn_after(&mut starts, payload("working", 9, None), false, 95_000);
         assert_eq!(next.started_at_unix_ms, Some(95_000));
+    }
+
+    /// mission-115 turn-readers 6c: a resting row counts from the start of
+    /// the turn it rested from, by one rule for every agent, and the phone
+    /// reads the same field of the turn; a row first seen at rest counts from
+    /// the session's latest request.
+    #[test]
+    fn a_resting_row_counts_from_its_last_turns_start_for_every_agent() {
+        for kind in ["claude", "codex"] {
+            let mut starts = Turns::default();
+            let pass = |status, seq| payload_of(kind, "native-a", status, seq, None);
+            turn(&mut starts, pass("idle", 1), 1_000);
+            turn(&mut starts, pass("working", 2), 2_000);
+            let rested = turn(&mut starts, pass("idle", 3), 9_000);
+            assert_eq!(rested.phase, TurnPhase::Resting, "{kind}");
+            assert_eq!(row_time(&rested), Some(2_000), "{kind}");
+            let wire = serde_json::to_value(rested).unwrap();
+            assert_eq!(wire["rested_start_unix_ms"], 2_000, "{kind}");
+
+            let mut fresh = Turns::default();
+            let mut seen = pass("idle", 1);
+            seen.agents[0].facts = Some(crate::request_view::RowFacts {
+                operator_request: Some(crate::labels::facts::Request {
+                    text: "go".into(),
+                    offset: None,
+                    cut: false,
+                    images: 0,
+                    at_unix_ms: 500,
+                    requester: crate::labels::facts::Requester::Operator,
+                    first: true,
+                }),
+                ..Default::default()
+            });
+            assert_eq!(
+                row_time(&turn(&mut fresh, seen, 1_000)),
+                Some(500),
+                "{kind}"
+            );
+        }
     }
 
     /// The pane's pass at `seq` whose session read recorded the operator's
@@ -997,6 +1850,37 @@ mod tests {
         waiting(&mut woken);
         let again = turn_after(&mut woken, asked_at("working", 5, 2_500), true, 60_000);
         assert_eq!(again.started_at_unix_ms, Some(2_000));
+    }
+
+    /// Review of #3298, verify F3: a letter typed into a turn that waits on
+    /// its background shell begins a new turn, as the operator's words do;
+    /// once it rests, the row counts from the letter, not from the turn that
+    /// waited.
+    #[test]
+    fn a_letter_into_a_waiting_turn_begins_the_turn_the_rested_row_counts_from() {
+        let letter_at = |status: &str, seq: u64, asked: u64| {
+            let mut payload = payload(status, seq, None);
+            payload.agents[0].facts = Some(crate::request_view::RowFacts {
+                other_request: Some(
+                    serde_json::from_value(json!({"text": "[Hide 편지] 다음", "at_unix_ms": asked,
+                        "requester": {"kind": "named", "name": "lead"}}))
+                    .expect("a request"),
+                ),
+                ..Default::default()
+            });
+            payload
+        };
+        let mut starts = Turns::default();
+        turn_after(&mut starts, letter_at("idle", 1, 500), false, 1_000);
+        turn_after(&mut starts, letter_at("working", 2, 500), false, 2_000);
+        turn_after(&mut starts, letter_at("idle", 3, 500), false, 3_000);
+        turn_after(&mut starts, letter_at("idle", 4, 500), true, 4_000);
+        // The letter is typed; the agent works, then the read records it.
+        turn_after(&mut starts, letter_at("working", 5, 500), true, 60_000);
+        let read = turn_after(&mut starts, letter_at("working", 5, 59_900), true, 60_100);
+        assert_eq!(read.started_at_unix_ms, Some(59_900));
+        let rested = turn_after(&mut starts, letter_at("idle", 6, 59_900), false, 90_000);
+        assert_eq!(rested.rested_start_unix_ms, Some(59_900));
     }
 
     #[test]
@@ -1095,7 +1979,7 @@ mod tests {
         starts.lay(&mut payload, str::to_owned, |_| true, |_| false, 1_000);
         let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
         row.row_facts = Some(crate::request_view::RowFacts {
-            wake_devices: 2,
+            record: crate::agent_state::agent_turn::Record::default().wake(2, 0, false),
             ..Default::default()
         });
         row.wait = Some(AgentWait::Background);
@@ -1119,6 +2003,43 @@ mod tests {
         row.wait = Some(AgentWait::Background);
         settle(&mut row);
         assert_eq!(row.turn.started_at_unix_ms, Some(500));
+    }
+
+    /// Review of #3298, verify F1: the agent's own list at its turn's end
+    /// is the first word of what it left running, before any read of it,
+    /// and the session read adds to it or, proving the work died with its
+    /// process, ends it.
+    #[test]
+    fn the_tasks_the_turn_end_listed_are_a_wait_until_the_read_proves_them_dead() {
+        let mut payload = payload("idle", 3, Some(HookTurn::Done));
+        payload.agents[0].hook = Hook::reported(Some(HookTurn::Done), false).background(1);
+        let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
+        assert_eq!(background_left(&row), 1, "no read has landed");
+        let read = |devices, subagents, vanished| {
+            Some(crate::request_view::RowFacts {
+                record: Record::default().wake(devices, subagents, vanished),
+                ..Default::default()
+            })
+        };
+        // A read that finds the same shell, or more, counts the larger once.
+        row.row_facts = read(1, 0, false);
+        assert_eq!(background_left(&row), 1);
+        row.row_facts = read(3, 1, false);
+        assert_eq!(
+            background_left(&row),
+            2,
+            "the read's tasks are not subagents"
+        );
+        // A read that has not caught up with the shell never lowers the wait.
+        row.row_facts = read(0, 0, false);
+        assert_eq!(background_left(&row), 1);
+        // The work died with its process: nothing is left to wait on.
+        row.row_facts = read(0, 0, true);
+        assert_eq!(background_left(&row), 0);
+        // A report with no list is the read's alone, as it was.
+        row.hook = Hook::reported(Some(HookTurn::Done), false);
+        row.row_facts = read(2, 0, false);
+        assert_eq!(background_left(&row), 2);
     }
 
     #[test]
@@ -1187,7 +2108,7 @@ mod tests {
         // row still reads working.
         let mut ended = payload("idle", 5, None);
         ended.agents[0].facts = Some(crate::request_view::RowFacts {
-            turn_end_unread: true,
+            record: crate::agent_state::agent_turn::Record::default().end_unread(true),
             ..Default::default()
         });
         assert_eq!(agent_activity(&ended.agents[0]), AgentActivity::Working);
@@ -1334,8 +2255,11 @@ mod tests {
         assert_eq!(laid(&mut starts, named, 2_400), Some(2_000));
         let mut ended = payload_of("codex", "native-n", "idle", 6, None);
         ended.agents[0].facts = Some(crate::request_view::RowFacts {
-            turn_ended: Some(Unanswered),
-            record_seq: Some(6),
+            record: crate::agent_state::agent_turn::Record::read(
+                Some(6),
+                Some(Unanswered),
+                Vec::new(),
+            ),
             ..Default::default()
         });
         assert_eq!(

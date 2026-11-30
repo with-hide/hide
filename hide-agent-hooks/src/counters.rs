@@ -359,6 +359,10 @@ pub struct SubagentInput {
     /// The task `background_tasks` gives each running subagent it lists
     /// (`description`), by id.
     pub tasks: Vec<(String, String)>,
+    /// How many tasks that are not subagents `background_tasks` lists as
+    /// running (a shell the agent started in the background), when the input
+    /// has that list: the turn waits on them as it ends.
+    pub background: Option<u32>,
     /// The kind of subagent the event is about (`agent_type`).
     pub kind: Option<String>,
     /// The turn the event is about (Codex's `turn_id`).
@@ -439,6 +443,13 @@ impl SubagentInput {
         else {
             return Self::default();
         };
+        let background = input.background_tasks.as_ref().map(|tasks| {
+            let running = tasks.iter().filter(|task| {
+                task.status.as_deref() == Some("running")
+                    && task.kind.as_deref().is_some_and(|kind| kind != "subagent")
+            });
+            u32::try_from(running.count()).unwrap_or(u32::MAX)
+        });
         let running: Option<Vec<Task>> = input.background_tasks.map(|tasks| {
             tasks
                 .into_iter()
@@ -460,6 +471,7 @@ impl SubagentInput {
                 .filter_map(|task| Some((task.id.clone()?, task.description.clone()?)))
                 .collect(),
             running: running.map(|tasks| tasks.into_iter().filter_map(|task| task.id).collect()),
+            background,
             kind: input.agent_type,
             turn: input.turn_id,
             source: input.source,

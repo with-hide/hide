@@ -92,7 +92,7 @@ struct Overdue {
     waited_ms: u64,
     /// The engine's word for the pane and whether its read is stale, when
     /// the pane is observed.
-    status: Option<(String, bool)>,
+    status: Option<(crate::agent_state::agent_turn::Screen, bool)>,
 }
 
 impl Overdue {
@@ -335,7 +335,7 @@ impl Runtime {
             // An agent whose session records the brief only at its turn's end
             // took it once the core's turn for it started after the typing.
             if observation.projected_turn().is_some_and(|projected| {
-                projected.turn.activity == crate::agent_state::AgentActivity::Working
+                projected.working()
                     && projected.working_since(observation) >= input.typed_at_unix_ms
             }) && hide_agent_adapter::adapter(&spawn.kind)
                 .is_some_and(|row| row.key.turn_takes_brief())
@@ -961,7 +961,7 @@ fn turn_took_brief(
 ) -> bool {
     let typed_at = input.typed_at_unix_ms;
     let started = observation.projected_turn().is_some_and(|projected| {
-        projected.turn.activity == crate::agent_state::AgentActivity::Working
+        projected.working()
             && projected.turn.reported
             && projected.working_since(observation) >= typed_at
     });
@@ -1046,7 +1046,7 @@ pub(crate) mod tests {
         child.status_changed_at_unix_ms = 0;
         child.last_input_at_unix_ms = 0;
         // Seen, as a spawned pane is, before its brief was typed.
-        child.entered_working_at_unix_ms = 0;
+        child.turn_started(0);
         let parent = Actor {
             pane_id: "sender".into(),
             name: "sender".into(),
@@ -1452,15 +1452,15 @@ pub(crate) mod tests {
         let (_, resubmit) = unconfirmed(&mut runtime, T + 2_000);
         assert!(!resubmit.retype, "it worked on the brief");
 
-        // Only the engine's first read of work moved after the typing, its
-        // state and the core's turn as they were: that work alone keeps it.
+        // Only the turn's start moved after the typing, the engine's state
+        // as it was: that work alone keeps it.
         let (_root, mut runtime, _) = spawned(false, T);
         runtime
             .delivery_observations
             .get_mut("child")
             .unwrap()
-            .entered_working_at_unix_ms = T + 1_000;
-        let (_, resubmit) = unconfirmed(&mut runtime, T);
+            .turn_started(T + 1_000);
+        let (_, resubmit) = unconfirmed(&mut runtime, T + 1_000);
         assert!(!resubmit.retype, "it worked on the brief");
     }
 
@@ -1603,11 +1603,8 @@ pub(crate) mod tests {
         let child = runtime.delivery_observations.get_mut("child").unwrap();
         child.status = engine_status.into();
         child.status_changed_at_unix_ms = at;
-        if engine_status == "working" {
-            child.entered_working_at_unix_ms = at;
-        }
         *child = child.clone().laid(hook, None);
-        child.projected.as_mut().unwrap().changed_at_unix_ms = Some(at);
+        child.turn_moved(at);
     }
 
     /// The hook says the child works on its brief while the engine reads its

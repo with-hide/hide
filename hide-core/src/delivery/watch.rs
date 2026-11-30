@@ -32,7 +32,7 @@ pub struct Watch {
     pub first_warning_at_unix_ms: Option<u64>,
     pub warning_count: u8,
     pub activity_failures: u32,
-    pub last_status: String,
+    pub last_status: crate::agent_state::agent_turn::Screen,
     pub last_state_change_seq: Option<u64>,
     pub status_changed_at_unix_ms: u64,
     #[serde(default)]
@@ -74,7 +74,7 @@ pub struct Watch {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StateRead<'a> {
     pub engine: Option<&'a str>,
-    pub status: &'a str,
+    pub status: &'a crate::agent_state::agent_turn::Screen,
     pub seq: Option<u64>,
 }
 
@@ -83,7 +83,7 @@ impl StateRead<'_> {
     /// sequence 0, then `unknown` until its holder has read the screen again
     /// (status-model.md, Across an engine restart); neither is a state.
     pub(crate) fn settled(&self) -> bool {
-        self.seq != Some(0) && self.status != "unknown"
+        self.seq != Some(0) && crate::agent_state::agent_turn::screen_known(self.status)
     }
 
     /// Whether this reading is another state than `last`: another status, or
@@ -142,7 +142,7 @@ impl Watch {
             && self.parent.valid()
             && self.target.valid()
             && self.warning_count <= 2
-            && super::valid_key(&self.last_status)
+            && crate::agent_state::agent_turn::screen_valid_as(&self.last_status, super::valid_key)
             && (self.warning_count == 0) == self.first_warning_at_unix_ms.is_none()
     }
 }
@@ -267,7 +267,7 @@ pub fn start(
         first_warning_at_unix_ms: None,
         warning_count: 0,
         activity_failures: 0,
-        last_status: "unknown".into(),
+        last_status: crate::agent_state::agent_turn::Screen::default(),
         last_state_change_seq: None,
         status_changed_at_unix_ms: activity,
         generation: 0,
@@ -346,7 +346,7 @@ pub fn valid_approval(value: &str) -> bool {
 #[derive(Clone)]
 pub struct Reading {
     pub id: String,
-    pub status: String,
+    pub status: crate::agent_state::agent_turn::Screen,
     pub status_available: bool,
     pub state_change_seq: Option<u64>,
     /// The engine connection the status was read on ([`StateRead::engine`]).

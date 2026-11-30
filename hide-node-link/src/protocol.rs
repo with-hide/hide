@@ -93,7 +93,7 @@ use crate::error::HostError;
 /// 28: a node may dial its core (PRD core-host-node-remote-core D-04): the
 /// core reaches such a node's Herdr and its desktop's browser gateway
 /// through streams inside the link (`link_open`, `link_write`, `link_close`
-/// and the `link_data` event, until 110), asks that gateway for a
+/// and the `link_data` event, until 111), asks that gateway for a
 /// capability (`browser_gateway`), takes a label generator's lock on the
 /// node that owns the Herdr server, and terminal lines name the screen a
 /// view or a key came from. A node on 27 would refuse the first as unknown,
@@ -484,16 +484,21 @@ use crate::error::HostError;
 /// (`Call::AttachmentBytes`), so a window draws a picture sent to a device's
 /// pane again after a reload. A node on 108 or older does not know the call,
 /// so it is refused at Hello and upgraded with its core.
-/// 110: from the byte after a node's answer to its first `Hello`, a link's
+/// 110: a hook's report of a Claude Code turn end carries how many tasks
+/// other than subagents the agent's own list says still run
+/// (`panes::HookStatusReport::background`), so the turn rests as waiting on
+/// them at once; a core on 109 refuses a report with a field it does not
+/// know, so a helper upgrades with its core.
+/// 111: from the byte after a node's answer to its first `Hello`, a link's
 /// carrier is the streams of `hide_peer::mux` rather than lines: the lines
 /// are its first stream, and each page or browser relay connection is a
 /// stream of its own whose first byte names its end ([`LinkEnd::byte`]), so
 /// a sender waits for its reader instead of the stream being ended. The
 /// `link_open`, `link_write` and `link_close` calls and the `link_data` and
-/// `link_closed` events are gone with the queue they fed. A node on 109
+/// `link_closed` events are gone with the queue they fed. A node on 110
 /// keeps writing lines after its answer, so it is refused at Hello and
-/// upgraded with its core, and an older core refuses 110.
-pub const PROTOCOL_VERSION: u32 = 110;
+/// upgraded with its core, and an older core refuses 111.
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.

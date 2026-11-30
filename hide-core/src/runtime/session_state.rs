@@ -493,7 +493,7 @@ impl Runtime {
             let pending = self.pending_session_resolutions.get(&row.pane_id);
             if record.or(pending).is_some_and(|record| {
                 record.session != row.lineage_session
-                    || (row.activity == "working" && record.activity != row.last_activity)
+                    || (crate::agent_state::is_running(row) && record.activity != row.last_activity)
             }) {
                 invalid.push(row.pane_id.clone());
                 row.resolved = None;

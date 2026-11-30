@@ -72,6 +72,22 @@ struct File {
     /// built-in files' alone.
     #[serde(default)]
     pub interrupt: Option<Interrupt>,
+    /// What the agent's session file proves ([`Session`]); the built-in
+    /// files' alone.
+    #[serde(default)]
+    pub session: Option<Session>,
+}
+
+/// What the agent's session file proves beyond its turns (`[session]`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    /// The session records prove which background tasks still run and when
+    /// a new process began, so a turn that rests with one running waits on
+    /// it (PRD agent-blocked-state B18, D-26). Claude Code's do; Codex writes
+    /// no record when a command ends.
+    #[serde(default)]
+    pub wake_devices: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
@@ -644,6 +660,7 @@ pub struct Fields {
     pub desk: Option<Desk>,
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
+    pub session: Option<Session>,
 }
 
 /// Parse one file and check every field it carries: the one reading of a
@@ -696,6 +713,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if let Some(interrupt) = &file.interrupt {
         check_interrupt(name, interrupt)?;
+    }
+    if origin == Origin::User && file.session.is_some() {
+        return Err(format!("{name}: session is for the built-in agents' files"));
     }
     if let Some(display) = &file.name
         && (display.trim().is_empty()
@@ -763,6 +783,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         desk: file.desk,
         switch: file.switch,
         interrupt: file.interrupt,
+        session: file.session,
     })
 }
 

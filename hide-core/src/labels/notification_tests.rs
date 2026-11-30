@@ -29,7 +29,7 @@ fn stop(harness: &Harness, working: &ObservedAgent) -> ObservedAgent {
         ],
     );
     ObservedAgent {
-        status: Some("done".into()),
+        status: "done".into(),
         state_change_seq: 2,
         ..working.clone()
     }
@@ -402,13 +402,13 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
         .backend
         .answer("알림 검증 작업", "question", "진행 방법을 골라주세요");
     let stopped = ObservedAgent {
-        status: Some("done".into()),
+        status: "done".into(),
         state_change_seq: 5,
         ..working.clone()
     };
     observe(&mut worker, &stopped);
     settle_with_ticks(&mut worker, &woken);
-    assert_eq!(laid(&worker, &stopped).2.unwrap().turn_ended, None);
+    assert_eq!(laid(&worker, &stopped).2.unwrap().record.ended(), None);
     append_claude(&path, &[claude_system("turn_duration")]);
     let done = ObservedAgent {
         state_change_seq: 6,
@@ -417,8 +417,8 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     observe(&mut worker, &done);
     settle_with_ticks(&mut worker, &woken);
     let first = laid(&worker, &done).2.unwrap();
-    assert_eq!(first.turn_ended, Some(TurnEnded::Completed));
-    assert!(!first.answered_calls.is_empty());
+    assert_eq!(first.record.ended(), Some(TurnEnded::Completed));
+    assert!(!first.record.answered_calls().is_empty());
     assert_eq!(notices.observe(&projection(&worker, &done)).0.len(), 1);
     drop(worker);
 
@@ -444,20 +444,25 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
         "no notice of the last engine's state"
     );
     let facts = facts.unwrap_or_default();
-    assert_eq!(facts.turn_ended, None, "the last engine's read is not laid");
-    assert!(facts.answered_calls.is_empty());
+    assert_eq!(
+        facts.record.ended(),
+        None,
+        "the last engine's read is not laid"
+    );
+    assert!(facts.record.answered_calls().is_empty());
     assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
 
     settle_with_ticks(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     let (pending, _, facts) = laid(&worker, &done);
     let facts = facts.unwrap();
-    assert_eq!(facts.turn_ended, Some(TurnEnded::Interrupted));
+    assert_eq!(facts.record.ended(), Some(TurnEnded::Interrupted));
     assert!(
         facts
-            .answered_calls
+            .record
+            .answered_calls()
             .iter()
-            .any(|call| !first.answered_calls.contains(call)),
+            .any(|call| !first.record.answered_calls().contains(call)),
         "the call answered while the link was down"
     );
     assert!(!pending, "a state first seen here owes no notice");
@@ -474,7 +479,7 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
         "nothing more to read"
     );
     assert_eq!(
-        laid(&worker, &done).2.unwrap().turn_ended,
+        laid(&worker, &done).2.unwrap().record.ended(),
         Some(TurnEnded::Interrupted)
     );
 }

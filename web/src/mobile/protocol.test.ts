@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { MAX_MESSAGES, MAX_UPDATES, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, macNameOf, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, toBase64Url, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const CREDENTIAL = "a".repeat(64);
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
@@ -284,5 +284,19 @@ describe("the tree and the machines of the list", () => {
     ];
     expect(machinesName("MacBook Pro", devices)).toBe("MacBook Pro + Mac mini");
     expect(machinesName("MacBook Pro", devices.slice(0, 1))).toBe("MacBook Pro");
+  });
+});
+
+describe("agentSince", () => {
+  const left = { background: 0, children: 0, subagents: 0 };
+  // mission-115 turn-readers 6c: a resting row counts from its last turn's start, as the desktop's row does, whatever
+  // the agent; never from the last state change, which reads `쉬는 중 0초` right after the turn rests.
+  it("counts a resting row from its last turn's start, for every agent alike", () => {
+    for (const agent_kind of ["claude", "codex"]) {
+      const resting = { agent_kind, changed_at_unix_ms: 9_000, turn: { phase: "resting" as const, rested_start_unix_ms: 2_000, left } };
+      expect(agentSince(resting)).toBe(2_000);
+    }
+    expect(agentSince({ changed_at_unix_ms: 9_000, turn: { phase: "working", started_at_unix_ms: 5_000, left } })).toBe(5_000);
+    expect(agentSince({ changed_at_unix_ms: 9_000, turn: { phase: "resting", left } })).toBe(9_000);
   });
 });

@@ -143,6 +143,8 @@ export type RowTurn = {
   waits_on?: "background" | "children" | "subagents" | "reply";
   /** When the core saw this turn begin (epoch ms); absent at rest and for a turn whose start it did not see. */
   started_at_unix_ms?: number;
+  /** At rest, the start of the last turn (else the session's latest request), which a resting row counts from; absent while a turn runs and from a core that predates it. */
+  rested_start_unix_ms?: number;
   ended?: "done" | "interrupted" | "never_ran";
   left: { background: number; children: number; subagents: number };
 };

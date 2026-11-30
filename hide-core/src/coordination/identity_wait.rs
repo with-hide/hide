@@ -589,7 +589,7 @@ mod tests {
             tab_id: "w2:t1".into(),
             cwd: Some("/checkouts/fixture".into()),
             agent: Some("codex".into()),
-            agent_status: Some("idle".into()),
+            agent_status: "idle".into(),
             agent_session: session.map(|value| SessionAgentSessionPayload {
                 kind: "id".into(),
                 value: value.into(),

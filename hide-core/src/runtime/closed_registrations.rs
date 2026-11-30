@@ -125,7 +125,11 @@ impl Runtime {
             .letters_closed()
             .any(|registration| registration.actor.same_identity(actor));
         Some(super::delivery::Observation {
-            status: if closed { "closed" } else { "reopening" }.into(),
+            status: if closed {
+                crate::agent_state::agent_turn::Screen::closed()
+            } else {
+                crate::agent_state::agent_turn::Screen::reopening()
+            },
             ..super::agent_sleep::letters::asleep_observation(actor.clone())
         })
     }
