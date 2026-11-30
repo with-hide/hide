@@ -1260,7 +1260,12 @@ mod tests {
             offered.load(std::sync::atomic::Ordering::Acquire) == 4
         })
         .await;
-        until("the flood to wait", || waiting(-100) == WINDOW - 1).await;
+        // Its frames wait in the class's places, as many as it has credit
+        // for beside the one the writer holds.
+        until("the flood to wait", || {
+            waiting(-100) == CLASS_ROOM.min(WINDOW - 1)
+        })
+        .await;
         keys.write_all(b"k").await.unwrap();
         until("the key to wait", || waiting(100) == 1).await;
         assert_eq!(next(), (PEER_DATA, 1));

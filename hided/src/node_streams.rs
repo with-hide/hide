@@ -85,3 +85,104 @@ async fn carry_relay(mut stream: LinkStream, address: SocketAddr) {
     };
     let _ = tokio::io::copy_bidirectional(&mut stream, &mut relay).await;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hide_node_link::call_as;
+    use hide_node_link::protocol::{Call, Hello};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A hang guard, never a measure.
+    const WITHIN: Duration = Duration::from_secs(60);
+
+    /// A core's greeted link to a node of this role whose daemon's relay
+    /// is `relay`, and the node's thread, which ends with the link.
+    fn linked(
+        relay: Option<SocketAddr>,
+    ) -> (hide_node::ssh::RemoteHost, std::thread::JoinHandle<()>) {
+        let (near, far) = hide_platform::ipc::LocalStream::pair().unwrap();
+        let node = std::thread::spawn(move || {
+            let input = far.duplicate();
+            let end = far.shutdown_handle();
+            let carrier_end = far.shutdown_handle();
+            serve(
+                input,
+                far,
+                move || carrier_end.shutdown(),
+                relay,
+                |input, output| {
+                    hide_host::serve::serve_with(
+                        input,
+                        output,
+                        hide_host::serve::Services::none(hide_host::serve::LinkEnd::Shut(
+                            Box::new(move || end.shutdown()),
+                        )),
+                    )
+                },
+            )
+            .unwrap();
+        });
+        let link = hide_node::ssh::host::over_local_stream(
+            "node-streams-test",
+            near,
+            None,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let _: Hello = call_as(&link, Call::Hello, WITHIN).expect("the node greets");
+        (link, node)
+    }
+
+    /// A browser relay stream reaches the relay of the node's own daemon
+    /// and carries bytes both ways; a node with no gateway has no such end,
+    /// so the stream ends unread and nothing is dialed for it.
+    #[test]
+    fn a_relay_stream_reaches_only_a_relay_the_node_has() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let relay = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let address = relay.local_addr().unwrap();
+        runtime.spawn(async move {
+            while let Ok((mut connection, _)) = relay.accept().await {
+                tokio::spawn(async move {
+                    let (mut read, mut write) = connection.split();
+                    let _ = tokio::io::copy(&mut read, &mut write).await;
+                });
+            }
+        });
+
+        let (link, node) = linked(Some(address));
+        runtime.block_on(async {
+            tokio::time::timeout(WITHIN, async {
+                let mut stream = link.browser_relay_stream().await.expect("a relay stream");
+                stream.write_all(b"cdp").await.unwrap();
+                let mut back = [0_u8; 3];
+                stream.read_exact(&mut back).await.unwrap();
+                assert_eq!(&back, b"cdp");
+            })
+            .await
+            .expect("the relay never answered");
+        });
+        link.close("the test ended");
+        node.join().unwrap();
+
+        let (link, node) = linked(None);
+        runtime.block_on(async {
+            tokio::time::timeout(WITHIN, async {
+                let mut stream = link.browser_relay_stream().await.expect("a stream");
+                let mut unread = Vec::new();
+                assert_eq!(stream.read_to_end(&mut unread).await.unwrap(), 0);
+            })
+            .await
+            .expect("a stream to no relay never ended");
+        });
+        link.close("the test ended");
+        node.join().unwrap();
+    }
+}

@@ -2161,6 +2161,131 @@ mod tests {
         );
     }
 
+    /// What ends a device's response in the middle of its body.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Cut {
+        /// The device's link ends.
+        Link,
+        /// The page's origin resets its connection.
+        Origin,
+    }
+
+    /// A device page's HTTPS response (bytes inside `CONNECT`, which no
+    /// hop frames) that `cut` ends after its first part: how the window's
+    /// read of it ended, and how many body bytes it read.
+    async fn cut_response(cut: Cut, length: bool) -> (std::io::Result<()>, usize) {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const PART: usize = 256 * 1024;
+        let pages = device_pages();
+        let routes = BrowserRoutes::new(pages.clone(), None);
+        let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = origin.local_addr().unwrap();
+        let source = format!("https://{address}/response");
+        pages
+            .displays
+            .lock()
+            .unwrap()
+            .insert("d1".into(), display("device-a", "/repo", &source, 1));
+        let route = routes
+            .resolve(
+                "device-a".into(),
+                "/repo".into(),
+                "d1".into(),
+                1,
+                std::process::id() as i32,
+            )
+            .await
+            .unwrap();
+        let (arrived, part_arrived) = tokio::sync::oneshot::channel::<()>();
+        let sending = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let head = if length {
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", 4 * PART)
+            } else {
+                "HTTP/1.0 200 OK\r\n\r\n".into()
+            };
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&vec![0x5a; PART]).await.unwrap();
+            // The window read the part before anything ends the response.
+            let _ = part_arrived.await;
+            if cut == Cut::Origin {
+                socket.set_zero_linger().unwrap();
+                drop(socket);
+            } else {
+                // Held open: the link ends under it.
+                let _ = socket.read_u8().await;
+            }
+        });
+        let mut browser =
+            tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
+                .await
+                .unwrap();
+        let credential = base64::engine::general_purpose::STANDARD
+            .encode(format!("hide:{}", route.proxy_secret.unwrap()));
+        browser.write_all(format!("CONNECT {address} HTTP/1.1\r\nHost: {address}\r\nProxy-Authorization: Basic {credential}\r\n\r\n").as_bytes()).await.unwrap();
+        let mut connected = Vec::new();
+        while !connected.ends_with(b"\r\n\r\n") {
+            connected.push(browser.read_u8().await.unwrap());
+        }
+        assert!(connected.starts_with(b"HTTP/1.1 200"));
+        browser
+            .write_all(b"GET /response HTTP/1.1\r\nHost: fixture\r\n\r\n")
+            .await
+            .unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(browser.read_u8().await.unwrap());
+        }
+        let mut part = vec![0_u8; PART];
+        browser.read_exact(&mut part).await.unwrap();
+        let mut read = PART;
+        arrived.send(()).unwrap();
+        if cut == Cut::Link {
+            pages.link.close("the device disconnected");
+        }
+        let mut rest = Vec::new();
+        let ended = tokio::time::timeout(Duration::from_secs(60), browser.read_to_end(&mut rest))
+            .await
+            .expect("the cut response never ended");
+        read += rest.len();
+        sending.abort();
+        pages.link.close("test complete");
+        (ended.map(|_| ()), read)
+    }
+
+    // A link that ends under a response is a failure the window sees: its
+    // socket is reset, so a body with no length is never read as complete.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_link_that_ends_mid_response_resets_the_windows_socket() {
+        for length in [false, true] {
+            let (ended, read) = cut_response(Cut::Link, length).await;
+            assert_eq!(
+                ended.unwrap_err().kind(),
+                std::io::ErrorKind::ConnectionReset,
+                "Content-Length={length}, bytes={read}"
+            );
+        }
+    }
+
+    // An origin that resets inside `CONNECT` ends the window's connection
+    // without a failure, as it always did: the device's proxy joins the two
+    // connections and has only an end to pass on. A body with a length is
+    // short of it; one with no length reads as complete
+    // (docs/install/systems.md).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_origins_reset_inside_connect_ends_the_windows_connection_without_a_failure() {
+        for length in [false, true] {
+            let (ended, read) = cut_response(Cut::Origin, length).await;
+            assert!(ended.is_ok(), "Content-Length={length}: {ended:?}");
+            assert!(read < 4 * 256 * 1024, "Content-Length={length}");
+        }
+    }
+
     fn route_request(checkout_path: &str) -> RouteRequest {
         RouteRequest {
             device_id: "node-1".to_owned(),
