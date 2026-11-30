@@ -6042,3 +6042,132 @@ fn a_turn_hands_on_only_the_tool_calls_it_left_failed() {
         "the turn still open carries its failure"
     );
 }
+
+/// Mission-119 file-time: a look at each agent's session moves its write
+/// mark only when a record is written. A touch and a rewrite with the same bytes
+/// (a new file put in its place) move the session's time and leave its
+/// reach, which `SessionActivity::wrote_since` reads as nothing written; an
+/// appended record moves it. OpenCode keeps no file: a touch of its database
+/// leaves its mark, and a row written again inside a turn moves it.
+#[test]
+fn a_look_moves_its_write_mark_only_when_a_record_is_written() {
+    use hide_session::session_activity::{
+        SessionActivity, SessionActivityRequest, read as activity,
+    };
+    use std::io::Write;
+    use std::time::Duration;
+    let look = |home: &Path, label: &LabelTranscriptRequest| -> SessionActivity {
+        activity(
+            &hide_session::Accounts::new(home),
+            &SessionActivityRequest {
+                account: Default::default(),
+                agent: label.agent,
+                reference_kind: label.reference_kind.clone(),
+                reference_value: label.reference_value.clone(),
+                cwd: label.cwd.clone(),
+                exact_route: false,
+                expected_id: None,
+            },
+        )
+        .unwrap()
+    };
+    // The session file a look answered for: the one log of its length, which
+    // is its write mark.
+    fn file_of_length(root: &Path, bytes: u64, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                file_of_length(&path, bytes, found);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+                && std::fs::metadata(&path).unwrap().len() == bytes
+            {
+                found.push(path);
+            }
+        }
+    }
+    let later = |path: &Path, hours: u64| {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let modified = file.metadata().unwrap().modified().unwrap();
+        file.set_modified(modified + Duration::from_secs(hours * 3600))
+            .unwrap();
+    };
+    let sessions = vec![
+        (home(Agent::Claude), request(Agent::Claude)),
+        (home(Agent::Codex), request(Agent::Codex)),
+        {
+            let native = grok::Native::new();
+            (native.home, native.request)
+        },
+        {
+            let native = pi::Native::new();
+            (native.home, native.request)
+        },
+        {
+            let native = omp::Native::new();
+            (native.home, native.request)
+        },
+        {
+            let native = antigravity::Native::new();
+            (native.home, native.request)
+        },
+    ];
+    for (home, label) in sessions {
+        let agent = label.agent;
+        let first = look(home.path(), &label);
+        let mut found = Vec::new();
+        file_of_length(home.path(), first.bytes, &mut found);
+        assert_eq!(found.len(), 1, "{agent:?}: {found:?}");
+        let path = &found[0];
+
+        later(path, 1);
+        let touched = look(home.path(), &label);
+        assert!(
+            touched.modified_at_unix_ms > first.modified_at_unix_ms,
+            "{agent:?}: a touch moves the time"
+        );
+        assert!(!touched.wrote_since(first.mark()), "{agent:?}: touched");
+
+        let same = std::fs::read(path).unwrap();
+        let swap = path.with_extension("swap");
+        std::fs::write(&swap, &same).unwrap();
+        later(&swap, 2);
+        std::fs::rename(&swap, path).unwrap();
+        let rewritten = look(home.path(), &label);
+        assert_ne!(rewritten, touched, "{agent:?}: a rewrite moves the time");
+        assert!(!rewritten.wrote_since(first.mark()), "{agent:?}: rewritten");
+
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .unwrap()
+            .write_all(b"{}\n")
+            .unwrap();
+        let appended = look(home.path(), &label);
+        assert!(appended.wrote_since(first.mark()), "{agent:?}: appended");
+    }
+
+    let home = home(Agent::OpenCode);
+    let label = request(Agent::OpenCode);
+    let first = look(home.path(), &label);
+    let path = home.path().join(".local/share/opencode/opencode.db");
+    later(&path, 1);
+    assert!(
+        !look(home.path(), &label).wrote_since(first.mark()),
+        "OpenCode: a touch of its database"
+    );
+    // A message that grows while its turn streams is a row written again.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE message SET time_updated = time_updated + 3600000 WHERE id = \
+             (SELECT id FROM message WHERE session_id = ?1 ORDER BY time_updated DESC LIMIT 1)",
+            [OPENCODE_ROOT],
+        )
+        .unwrap();
+    assert!(
+        look(home.path(), &label).wrote_since(first.mark()),
+        "OpenCode: a message written again inside its turn"
+    );
+}

@@ -2212,6 +2212,14 @@ mod tests {
         assert_eq!(node.asked(), vec![from(100)]);
         let tail = thread(&runtime).tail.expect("the live page");
         assert_eq!(tail.updates[1]["content"]["text"], "답");
+
+        // A record rewritten in place moves the file's time alone: the thread
+        // asks whether the file changed, not whether the agent wrote
+        // (`SessionActivity::wrote_since`, the watch's), so it reads again.
+        node.look(Ok(json!({"modified_at_unix_ms": 301, "bytes": 300})));
+        node.answer(Ok(page(100, 300, false, vec![said("질문"), said("답")])));
+        runtime.tick_session_thread(now + 4 * ACTIVITY_EVERY_MS);
+        assert_eq!(node.asked(), vec![from(100)]);
         assert_eq!(node.looks_left(), 0, "each scripted look was taken");
     }
 
