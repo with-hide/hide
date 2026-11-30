@@ -206,6 +206,10 @@ pub(crate) struct WorkerConfig {
     pub(crate) language: hide_ai::OutputLanguage,
     /// How long a turn works before its start is asked; see [`START_DELAY`].
     pub(crate) start_delay: Duration,
+    /// The session files are this machine's, so a stop waiting for its
+    /// record is read again when its file is written
+    /// (`super::session_watch`); a device's are read again on the backoff.
+    pub(crate) watch_sessions: bool,
 }
 
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -315,6 +319,8 @@ enum WorkerResult {
         write: Box<MetadataWrite>,
         result: Result<SessionMetadata, String>,
     },
+    /// A watched session file was written (`super::session_watch`).
+    Written(super::session_watch::Written),
 }
 
 /// What an analysis was asked under, carried back with its answer.
@@ -468,8 +474,12 @@ struct AnswerWait {
     /// The reads made for it so far, counted against `FOLLOW_UP_READ` and
     /// then `READ_RETRY_BACKOFF`.
     spent: u8,
-    /// When its next read is due; `None` once the schedule is spent.
+    /// When its next read is due; `None` once the schedule is spent, or
+    /// while the session file is watched (`watched`).
     due: Option<Instant>,
+    /// The session file whose next write reads it again, for this machine's
+    /// panes (`super::session_watch`).
+    watched: Option<String>,
 }
 
 impl PaneState {
@@ -534,6 +544,14 @@ pub(crate) struct LabelWorker {
     language: hide_ai::OutputLanguage,
     /// How long a turn works before its start is asked.
     start_delay: Duration,
+    /// Whether stops wait on their session file's next write; see
+    /// [`WorkerConfig::watch_sessions`].
+    watch_sessions: bool,
+    /// The watch of the files those stops wait on, started at the first.
+    session_watch: Option<super::session_watch::SessionWatch>,
+    /// The watch failed to start or to follow a folder: the stops are read
+    /// again on the backoff, and the failure was logged once.
+    watch_failed: bool,
 }
 
 impl LabelWorker {
@@ -588,6 +606,9 @@ impl LabelWorker {
             summaries_on_since: 0,
             language: config.language,
             start_delay: config.start_delay,
+            watch_sessions: config.watch_sessions,
+            session_watch: None,
+            watch_failed: false,
         })
     }
 
@@ -1100,6 +1121,10 @@ impl LabelWorker {
                     (now, now_unix_ms),
                 ),
                 WorkerResult::Analysis(outcome) => self.handle_analysis(*outcome, now),
+                WorkerResult::Written(path) => {
+                    self.read_written(path.as_deref());
+                    false
+                }
                 WorkerResult::Metadata { write, result } => {
                     self.metadata_in_flight = false;
                     match result {
@@ -1448,6 +1473,7 @@ impl LabelWorker {
         if !self.generator.held() {
             return;
         }
+        self.follow_watch();
         self.schedule_read();
         self.schedule_metadata(now);
         self.schedule_analysis(now);
@@ -2263,7 +2289,13 @@ impl LabelWorker {
             0 => Some(FOLLOW_UP_READ),
             spent => READ_RETRY_BACKOFF.get(spent - 1).copied(),
         };
-        if wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1 {
+        // This machine's session file says when the record is written: it is
+        // read again then, and no clock is needed while the watch holds.
+        let watched = record
+            .native_source_path
+            .clone()
+            .filter(|_| self.watch_sessions && !self.watch_failed);
+        if watched.is_none() && wait.is_none() && usize::from(spent) == READ_RETRY_BACKOFF.len() + 1 {
             crate::diagnostic!(json!({
                 "component": "labels",
                 "kind": "turn_end.unwritten",
@@ -2279,8 +2311,79 @@ impl LabelWorker {
             owner: owner.clone(),
             stop: seq,
             spent: spent.saturating_add(1),
-            due: wait.map(|wait| now + wait),
+            due: wait
+                .filter(|_| watched.is_none())
+                .map(|wait| now + wait),
+            watched,
         });
+    }
+
+    /// A watched session file was written, or changes were lost (`None`):
+    /// each stop waiting on it is read again now.
+    fn read_written(&mut self, path: Option<&std::path::Path>) {
+        for pane in self.panes.values_mut() {
+            let Some(watched) = pane
+                .answer_unwritten
+                .as_ref()
+                .and_then(|wait| wait.watched.as_deref())
+            else {
+                continue;
+            };
+            if path.is_none_or(|path| path == std::path::Path::new(watched)) {
+                pane.needs_read = true;
+            }
+        }
+    }
+
+    /// Watches the folders of the session files the waiting stops wait on,
+    /// and no others. A watch that cannot start or follow a folder is logged
+    /// once and those stops go back to the backoff, as a device's do.
+    fn follow_watch(&mut self) {
+        if !self.watch_sessions || self.watch_failed {
+            return;
+        }
+        let wanted: std::collections::BTreeSet<std::path::PathBuf> = self
+            .panes
+            .values()
+            .filter_map(|pane| pane.answer_unwritten.as_ref()?.watched.as_deref())
+            .filter_map(super::session_watch::folder_of)
+            .collect();
+        if wanted.is_empty() && self.session_watch.is_none() {
+            return;
+        }
+        let started = match self.session_watch.take() {
+            Some(watch) => Ok(watch),
+            None => {
+                let sender = self.sender.clone();
+                let wake = Arc::clone(&self.wake);
+                super::session_watch::SessionWatch::start(move |written| {
+                    if sender.send(WorkerResult::Written(written)).is_ok() {
+                        wake();
+                    }
+                })
+            }
+        };
+        let followed = started.and_then(|mut watch| watch.follow(&wanted).map(|()| watch));
+        match followed {
+            Ok(watch) => self.session_watch = Some(watch),
+            Err(error) => {
+                self.watch_failed = true;
+                crate::diagnostic!(json!({
+                    "component": "labels",
+                    "kind": "session_watch.failed",
+                    "target": self.target,
+                    "error": error.to_string(),
+                }));
+                let now = Instant::now();
+                for pane in self.panes.values_mut() {
+                    if let Some(wait) = pane.answer_unwritten.as_mut()
+                        && wait.watched.take().is_some()
+                    {
+                        wait.due = Some(now + FOLLOW_UP_READ);
+                    }
+                }
+            }
+        }
     }
 
     /// A read that found no session file for `reference`, which no read has
@@ -3465,7 +3568,10 @@ fn stop_unwritten(
     turns: Option<&hide_session::turns::TurnTracker>,
 ) -> bool {
     match status {
-        "idle" | "done" => newest_user_is_last(events),
+        "idle" | "done" => {
+            newest_user_is_last(events)
+                || turns.is_some_and(hide_session::turns::TurnTracker::end_unrecorded)
+        }
         "blocked" => turns.is_some_and(|turns| !turns.holds_open_call()),
         _ => false,
     }

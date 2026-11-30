@@ -236,6 +236,10 @@ pub(crate) struct Harness {
     /// How long a turn works before its start is asked: none, so a test
     /// sees the request at once, unless it is about the delay.
     start_delay: Duration,
+    /// Whether the worker reads a stop again when its session file is
+    /// written: off, so a test reads again on its own ticks, unless it is
+    /// about the watch.
+    watch_sessions: bool,
 }
 
 impl Harness {
@@ -275,6 +279,7 @@ impl Harness {
             analyzer: Arc::new(analyzer),
             input: Arc::new(super::input::OperatorInput::new(LOCAL_TARGET)),
             start_delay: Duration::ZERO,
+            watch_sessions: false,
         }
     }
 
@@ -418,6 +423,7 @@ impl Harness {
                 ledger,
                 language: hide_ai::OutputLanguage::Korean,
                 start_delay: self.start_delay,
+                watch_sessions: self.watch_sessions,
             },
             store,
             Arc::clone(&self.analyzer),
@@ -5486,6 +5492,57 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     settle(&mut worker, &woken);
     assert_eq!(activity_shown(&worker, &done), "stopped");
     assert_eq!(shown_facts(&worker, &done).unwrap().wake_devices, 1);
+}
+
+/// Mission-115 stop-restore: a turn that wrote only text is stopped, and the
+/// engine reads the agent at rest before Claude Code writes the turn's text
+/// and its `[Request interrupted by user]` (about 90 ms later on 2.1.332).
+/// The read made for the stop finds the request with nothing after it; the
+/// next read comes when the session file is written, with no clock, and
+/// finds the turn interrupted.
+#[test]
+fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written() {
+    let mut harness = Harness::new();
+    harness.watch_sessions = true;
+    let (mut worker, woken, source) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let path = harness.session("race", "race", &[("user", "강에 대해 900단어로 써 줘")]);
+    let working = agent(&path, "working", 4);
+    observe(&mut worker, &working);
+    settle(&mut worker, &woken);
+    let stopped = agent(&path, "idle", 5);
+    observe(&mut worker, &stopped);
+    settle(&mut worker, &woken);
+    let reads = source.reads.load(Ordering::SeqCst);
+    assert_eq!(
+        shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
+        Some(hide_session::turns::TurnEnded::Unanswered),
+        "the read under the stop finds the request alone"
+    );
+
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    for record in [
+        json!({"type":"assistant","sessionId":"race","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"# 강"}]}}),
+        json!({"type":"user","sessionId":"race","timestamp":"2026-10-01T00:00:08Z",
+            "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
+    ] {
+        std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
+    }
+    drop(file);
+    // No tick: only the file's write asks for the read.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended)
+        != Some(hide_session::turns::TurnEnded::Interrupted)
+    {
+        assert!(Instant::now() < deadline, "the write was not read");
+        let _ = woken.recv_timeout(Duration::from_millis(200));
+        worker.drain(Instant::now(), unix_now_ms());
+    }
+    assert!(source.reads.load(Ordering::SeqCst) > reads);
 }
 
 /// Mission-115 stop-restore: a background task the record shows started and

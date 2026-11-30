@@ -17,6 +17,7 @@ mod import;
 pub(crate) mod input;
 pub(crate) mod overlay;
 pub(crate) mod record;
+mod session_watch;
 pub(crate) mod store;
 pub(crate) mod worker;
 
@@ -128,6 +129,7 @@ impl LabelServices {
                 suggestions: Arc::clone(&self.suggestions),
                 language,
                 start_delay: worker::START_DELAY,
+                watch_sessions: true,
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),
@@ -173,6 +175,10 @@ impl LabelServices {
                 suggestions: Arc::clone(&self.suggestions),
                 language,
                 start_delay: worker::START_DELAY,
+                // The device's helper reads its session files and says
+                // nothing when one is written: its stops are read again on
+                // the backoff (`docs/INSTALL.md`, What each system supports).
+                watch_sessions: false,
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),

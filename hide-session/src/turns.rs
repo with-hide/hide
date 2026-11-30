@@ -536,6 +536,18 @@ impl TurnTracker {
         }
     }
 
+    /// Whether the last turn's end is still to be recorded, in a format that
+    /// records every turn's end (Claude Code writes `turn_duration` for a
+    /// finished turn and `[Request interrupted` for a stopped one): read
+    /// under an agent at rest, the record of its end has not been written
+    /// yet. `false` where the records cannot say.
+    pub fn end_unrecorded(&self) -> bool {
+        !self.unreadable
+            && self.last.as_ref().is_some_and(|turn| {
+                turn.records_each && !turn.answered && turn.end.is_none() && !turn.unreplied
+            })
+    }
+
     /// Whether the records read hold something a dialog could ask the
     /// operator about: a native question or plan waiting, a call of this turn
     /// with no result yet, or records that do not settle what the turn waits

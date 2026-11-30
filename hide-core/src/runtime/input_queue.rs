@@ -522,6 +522,13 @@ impl Runtime {
             self.request_republish();
         }
         self.input_queue.queues.interrupting(pane, false);
+        // Keys that may have stopped the turn: its end is the agent's own
+        // record, so the session is read now rather than at the next state
+        // the engine reads; a read that finds no record yet waits for the
+        // file's next write (`labels::worker`, `await_answer`).
+        if landed {
+            self.queue_session_reread(pane.to_owned());
+        }
         if landed && self.input_queue.queues.pause(pane) {
             crate::diagnostic!(serde_json::json!({
                 "component": "input_queue", "kind": "input_queue.paused",

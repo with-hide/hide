@@ -463,14 +463,10 @@ impl Kept {
         }
     }
 
-    /// The pane's turn after a pass that says `moment`. `waited` says the
-    /// rest the pane was last shown in was a wait (`settle`): its turn was
-    /// not over, and working, asking or unreadable again is the same turn.
-    fn next(self, moment: Moment, now_unix_ms: u64, waited: bool) -> Self {
-        self.step(moment, now_unix_ms, waited).0
-    }
-
-    /// [`Self::next`], and whether the pass began a turn of its own.
+    /// The pane's turn after a pass that says `moment`, and whether the pass
+    /// began a turn of its own. `waited` says the rest the pane was last shown
+    /// in was a wait (`settle`): its turn was not over, and working, asking or
+    /// unreadable again is the same turn.
     fn step(self, moment: Moment, now_unix_ms: u64, waited: bool) -> (Self, bool) {
         let next = self.follow(moment, now_unix_ms, waited);
         let resumed = waited
