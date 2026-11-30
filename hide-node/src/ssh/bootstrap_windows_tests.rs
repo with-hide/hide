@@ -809,7 +809,8 @@ fn the_helper_starts_on_the_same_pipes() {
 /// A helper Windows refuses to start is answered with the system's own
 /// error code from the start that failed, not a link that never says hello
 /// (issue #2855): a file that is no program is `ERROR_BAD_EXE_FORMAT`
-/// (193), the same path Smart App Control's 4551 takes.
+/// (193), or `ERROR_EXE_MACHINE_TYPE_MISMATCH` (216) on the Windows of
+/// GitHub's runners, the same path Smart App Control's 4551 takes.
 #[test]
 fn a_helper_windows_refuses_to_start_answers_the_systems_error_code() {
     let device = Device::new();
@@ -828,7 +829,7 @@ fn a_helper_windows_refuses_to_start_answers_the_systems_error_code() {
     assert_eq!(read_step(&mut pipe, soon()).unwrap(), ["ok"]);
     match start(&mut pipe, "v1/helper.exe", None) {
         Err(EstablishError::NotStarted { code, reason }) => {
-            assert_eq!(code, Some(193), "{reason}");
+            assert!(matches!(code, Some(193 | 216)), "{code:?}: {reason}");
         }
         other => panic!("not refused with its code: {other:?}"),
     }
