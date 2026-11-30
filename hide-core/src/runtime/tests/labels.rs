@@ -920,9 +920,9 @@ fn claude_projection(status: &str, seq: u64) -> SessionSnapshotPayload {
 }
 
 /// B18, D-26: a Claude Code session that proves a running background task
-/// keeps its stopped row waiting, in Working, for the engine state the read was
-/// made under; a read for another state, a finished task, or a new process
-/// leaves the row as the engine reports it.
+/// keeps its stopped row waiting, in Working, until a newer read says it
+/// ended; a finished task or a new process leaves the row as the engine
+/// reports it.
 #[test]
 fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
     use hide_session::turns::WakeMark;
@@ -939,11 +939,13 @@ fn a_proven_background_task_keeps_a_stopped_claude_row_waiting() {
     assert_eq!(waiting["group"], "working");
     assert_eq!(waiting["status_code"], "waiting");
 
+    // The engine's state moving writes nothing in the session: the task the
+    // read proved still runs (mission-115 stop-restore).
     runtime.ingest_session(Ok(claude_projection("done", 5)));
     assert_eq!(
         row(&runtime)["wait"],
-        serde_json::Value::Null,
-        "read for another state"
+        "background",
+        "a later state keeps the read's task"
     );
 
     runtime.set_label_overlay(wake_overlay(4, &[started()]));
@@ -1307,8 +1309,14 @@ fn a_hook_turn_whose_session_left_no_record_ends_at_rest() {
     runtime.ingest_session(Ok(claude("idle", 3)));
     assert_eq!(activity(&runtime), "working");
 
-    // A real turn: the engine reads it working before its record is written.
-    runtime.set_label_overlay(unrecorded(4));
+    // A real turn: the engine reads it working before its record is written,
+    // and a read under that state records no such fact (the label worker
+    // keeps a missing file only for a read made at rest).
+    runtime.set_label_overlay(LabelOverlay::of_records(
+        [(&PANE.to_owned(), &PaneRecord::default())],
+        true,
+        false,
+    ));
     runtime.ingest_session(Ok(claude("working", 4)));
     assert_eq!(activity(&runtime), "working");
 

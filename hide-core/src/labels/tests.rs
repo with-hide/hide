@@ -4808,7 +4808,7 @@ fn a_codex_plan_wait_is_known_only_for_the_state_it_was_read_under() {
 }
 
 /// P9 B6/B7: native content reaches the actual row without summaries, is
-/// scoped to the current session/state, and disappears after its answer.
+/// scoped to the current session, and disappears after its answer.
 #[test]
 fn native_question_snapshot_is_current_without_ai_and_clears_after_answer() {
     use std::io::Write;
@@ -4875,9 +4875,13 @@ fn native_question_snapshot_is_current_without_ai_and_clears_after_answer() {
         state_change_seq: 6,
         ..asked.clone()
     };
-    assert!(
-        row(&worker, &next).get("user_turn").is_none(),
-        "new state has not been read"
+    // The engine's state moving (a key, a resize) writes nothing in the
+    // session: the question holds until a read finds it answered
+    // (mission-115 stop-restore).
+    assert_eq!(
+        row(&worker, &next)["user_turn"]["content"]["text"].as_str(),
+        Some("어디에 배포할까요?"),
+        "a new state not yet read keeps the record's question"
     );
     let replacement = ObservedAgent {
         reference: Some((

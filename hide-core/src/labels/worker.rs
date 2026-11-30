@@ -1902,6 +1902,7 @@ impl LabelWorker {
             .and_then(hide_session::turns::TurnTracker::wake_loss);
         record.turns = transcript.turns.clone();
         record.turns_seq = asked_seq.filter(|_| !transcript.has_more);
+        record.turns_at_rest = record.at_rest_under(asked_seq);
         changed |= record.unrecorded.take().is_some();
         changed |= (
             record.turn_read(),
@@ -2303,7 +2304,11 @@ impl LabelWorker {
         let Some(record) = self.records.get_mut(pane_id) else {
             return changed;
         };
-        let found = asked_seq.map(|seq| (reference.to_owned(), seq));
+        // Read while the agent works, a missing file is a first record still
+        // to come, not a turn that never ran.
+        let found = asked_seq
+            .filter(|_| record.at_rest_under(asked_seq))
+            .map(|seq| (reference.to_owned(), seq));
         let moved = record.unrecorded != found;
         record.unrecorded = found;
         changed || moved

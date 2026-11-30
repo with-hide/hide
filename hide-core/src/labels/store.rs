@@ -126,6 +126,12 @@ pub(crate) struct PaneRecord {
     /// (PRD codex-plan-approval-hold D-06); `None` while a read is partial.
     #[serde(default)]
     pub(crate) turns_seq: Option<u64>,
+    /// The engine read the agent at rest under `turns_seq`: only then does a
+    /// request with nothing after it in the records say the turn never ran
+    /// (`TurnEnded::Unanswered`); read while the agent works, it is a turn
+    /// whose records are still to come. Not saved, as `unrecorded` is not.
+    #[serde(skip)]
+    pub(crate) turns_at_rest: bool,
     /// The engine state of a turn that just ended whose session read has not
     /// landed, for an agent whose read reports background tasks: until it
     /// does, nothing says whether a task will wake the agent, so the row is
@@ -457,7 +463,19 @@ impl PaneRecord {
     /// How the session's last turn ended, with the engine state it was read
     /// under; `None` while it runs or the read does not settle it.
     pub(crate) fn turn_ended(&self) -> Option<(u64, hide_session::turns::TurnEnded)> {
-        Some((self.turns_seq?, self.turns.as_ref()?.ended()?))
+        let ended = self.turns.as_ref()?.ended()?;
+        if ended == hide_session::turns::TurnEnded::Unanswered && !self.turns_at_rest {
+            return None;
+        }
+        Some((self.turns_seq?, ended))
+    }
+
+    /// Whether the engine reads the agent at rest under `seq`, the state a
+    /// read was asked under, as far as this record knows: a state it moved
+    /// past since is not known.
+    pub(crate) fn at_rest_under(&self, seq: Option<u64>) -> bool {
+        seq == Some(self.state_change_seq)
+            && matches!(self.agent_status.as_deref(), Some("idle" | "done"))
     }
 
     /// The keys of the session's last tool calls that have a result, with

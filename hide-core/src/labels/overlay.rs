@@ -297,12 +297,10 @@ impl LabelOverlay {
                 agent.agent_session.as_ref(),
             );
             facts.awaiting_operator = awaiting_operator;
-            facts.user_turn = label.user_turn.as_ref().and_then(|(seq, fact)| {
-                (agent.state_change_seq == Some(*seq)).then(|| fact.clone())
-            });
-            // What the record says of the turn's end, its answered calls and
-            // the background work it left holds until a newer read says
-            // otherwise: the engine's state moving (a key, a resize, a turn
+            facts.user_turn = label.user_turn.as_ref().map(|(_, fact)| fact.clone());
+            // What the record says of the turn's end, its answered calls, the
+            // agent's own question and the background work it left holds
+            // until a newer read says otherwise: the engine's state moving (a key, a resize, a turn
             // of its screen) writes nothing in the session. The state it was
             // read under goes with it, so whoever orders it against a turn
             // (`agent_hooks::facts`, `agent_state::agent_turn`) can.

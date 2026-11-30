@@ -68,7 +68,8 @@ pub struct RowFacts {
     /// codex-plan-approval-hold D-05).
     pub(crate) awaiting_operator: bool,
     /// A native unanswered question or plan, proven for this current session
-    /// and the engine state. Absence conveys no invented question text.
+    /// by its last complete read, which holds until a newer read finds it
+    /// answered. Absence conveys no invented question text.
     pub(crate) user_turn: Option<hide_session::turns::UserTurnFact>,
     /// How many background tasks the session's last complete read proves
     /// are still running and will wake the agent when they end: the ones its
@@ -93,8 +94,9 @@ pub struct RowFacts {
     /// last complete read says: a hook's wait on one of them that began
     /// before the state it was read under is over (`agent_hooks::facts`).
     pub(crate) answered_calls: Vec<String>,
-    /// The engine's `state_change_seq` the record facts above (`wake_devices`,
-    /// `wake_vanished`, `turn_ended`, `answered_calls`) were read under.
+    /// The engine's `state_change_seq` the record facts above (`user_turn`,
+    /// `wake_devices`, `wake_vanished`, `turn_ended`, `answered_calls`) were
+    /// read under.
     pub(crate) record_seq: Option<u64>,
     /// The record ids of the open questions the session's last turn asked
     /// again and did nothing else, as the label's judgment read it while that
