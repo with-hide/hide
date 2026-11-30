@@ -1,7 +1,7 @@
 //! Native Browser View routes into a connected device. A route belongs to
 //! one core-owned View and load stamp; it never falls back to this Mac. A
 //! device's page and files ride the device's node link, whichever link the
-//! device has (`page_forward`).
+//! device has (`screen_net`'s proxy over its node link).
 //!
 //! A route is for one owner: a desktop process of this machine, or another
 //! machine's view of this one (`remote_screen`), whose window draws this
@@ -51,6 +51,11 @@ const MAX_ROUTE_BUILDS: usize = 4;
 const MAX_SCREEN_ROUTES: usize = 8;
 /// The routes guests' views build at once, apart from the desktop's.
 const MAX_SCREEN_ROUTE_BUILDS: usize = 4;
+/// Distinct devices with live web displays, across desktop processes and
+/// screen seats. Displays of one device share its endpoint. Ended routes
+/// go before admission; with eight live devices only the ninth is refused
+/// `browser_route_limit`, never an existing display.
+const MAX_DEVICE_ENDPOINTS: usize = 8;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_REQUESTS: usize = 8;
 
@@ -68,13 +73,13 @@ pub trait PageSources: Send + Sync + 'static {
         view: &str,
         load: u64,
     ) -> Result<Option<BrowserRouteSource>, &'static str>;
-    /// The way to `device`'s loopback and files.
+    /// The way to `device`'s network and files.
     fn way(&self, device: &str) -> Result<Way, &'static str>;
 }
 
 /// How a page of another machine is reached from this one.
 pub enum Way {
-    /// A connected device: its loopback and its files through its node
+    /// A connected device: its network and its files through its node
     /// link, whichever link that is.
     Device(RemoteHost),
     /// The core's machine, from a node whose core runs there: its loopback
@@ -163,15 +168,25 @@ struct Key {
 }
 
 enum RouteKind {
-    /// A page of a device or of the core's machine.
+    /// Core-only loopback forward: a node's window whose core runs away.
     Page(PageForward),
-    File(oneshot::Sender<()>),
+    /// The existing device page forward, now an authenticated proxy pipe
+    /// shared by this device's live displays instead of one numeric port.
+    Device {
+        port: u16,
+        link: RemoteHost,
+        _task: crate::owned_task::AbortOnDrop,
+    },
+    File {
+        _stop: oneshot::Sender<()>,
+    },
 }
 
 struct Route {
     source: BrowserRouteSource,
     url: String,
-    kind: RouteKind,
+    kind: Arc<RouteKind>,
+    secret: Option<String>,
 }
 
 type RouteResult = Result<Resolved, &'static str>;
@@ -180,11 +195,26 @@ enum RouteEntry {
     Pending {
         source: BrowserRouteSource,
         result: watch::Sender<Option<RouteResult>>,
+        endpoint: Option<Arc<RouteKind>>,
+        secret: Option<String>,
     },
     Ready(Route),
 }
 
 impl RouteEntry {
+    fn endpoint(&self) -> Option<&Arc<RouteKind>> {
+        match self {
+            Self::Pending { endpoint, .. } => endpoint.as_ref(),
+            Self::Ready(route) => Some(&route.kind),
+        }
+    }
+
+    fn secret(&self) -> Option<&str> {
+        match self {
+            Self::Pending { secret, .. } => secret.as_deref(),
+            Self::Ready(route) => route.secret.as_deref(),
+        }
+    }
     fn source(&self) -> &BrowserRouteSource {
         match self {
             Self::Pending { source, .. } => source,
@@ -197,9 +227,10 @@ impl RouteEntry {
     fn live(&self) -> bool {
         match self {
             Self::Pending { .. } => true,
-            Self::Ready(route) => match &route.kind {
+            Self::Ready(route) => match route.kind.as_ref() {
                 RouteKind::Page(forward) => forward.live(),
-                RouteKind::File(_) => true,
+                RouteKind::Device { link, .. } => link.closed_reason().is_none(),
+                RouteKind::File { .. } => true,
             },
         }
     }
@@ -216,12 +247,18 @@ impl RouteEntry {
 
 impl Route {
     fn close(self) {
-        match self.kind {
-            RouteKind::Page(forward) => drop(forward),
-            RouteKind::File(stop) => {
-                let _ = stop.send(());
-            }
+        // The last device display owns the endpoint. A file sender's Drop
+        // also ends its server, and PageForward ends its Core-only forward.
+        drop(self);
+    }
+
+    fn resolved(&self) -> Resolved {
+        let mut resolved = Resolved::of(&self.source, self.url.clone());
+        if let RouteKind::Device { port, .. } = self.kind.as_ref() {
+            resolved.proxy_port = Some(*port);
+            resolved.proxy_secret.clone_from(&self.secret);
         }
+        resolved
     }
 }
 
@@ -236,10 +273,16 @@ pub struct Resolved {
     /// addresses against.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+    /// A device web page keeps its source address. Its session's proxy is
+    /// this endpoint, authenticated for this owner and device. A screen
+    /// reaches this port on its host, through its existing pair stream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proxy_secret: Option<String>,
     /// The machine whose page it is (`BrowserRouteSource::device_id`): a
     /// view of this machine another one holds keeps each device's pages in
     /// storage of their own (`remote_screen`, `/page-route`).
-    #[serde(skip)]
     pub device: String,
 }
 
@@ -254,6 +297,8 @@ impl Resolved {
             root: hide_platform::path::is_file_url(&source.url)
                 .then(|| source.checkout_path.clone()),
             device: source.device_id.clone(),
+            proxy_port: None,
+            proxy_secret: None,
         }
     }
 }
@@ -309,12 +354,13 @@ impl BrowserRoutes {
     /// Where display `display` loads from in a view of this machine another
     /// machine holds (`owner`, an `Owner::Screen`: `remote_screen`,
     /// `/page-route`), and whether it is this
-    /// machine's own page, whose loopback it may reach. A web page of this
-    /// machine, and a device's page off its loopback, loads its address; one
+    /// machine's own page, whose network it may reach. A web page of this
+    /// machine loads its address through the screen's host proxy; one
     /// of this machine's files, which that machine cannot read, loads from a
-    /// route of this machine's loopback the view owns; a device's file or
-    /// loopback page from a route as this machine's window loads it, which
-    /// that view keeps in storage of its own per device
+    /// route of this machine's loopback the view owns; a device's web page
+    /// uses its authenticated proxy and a file its route, as in this
+    /// machine's window. The view keeps both
+    /// in storage of its own per device
     /// (with-hide/hide#3086).
     pub async fn resolve_for_screen(
         self: &Arc<Self>,
@@ -356,15 +402,14 @@ impl BrowserRoutes {
         if screen {
             // A view's web page loads its address through this machine's
             // proxy; a file, this machine's or a device's, and a device's
-            // loopback page need a route here, as for this machine's window.
-            if !hide_platform::path::is_file_url(&source.url)
-                && (own || !loopback_page(&source.url))
-            {
+            // web page need a route here, as for this machine's window.
+            if !hide_platform::path::is_file_url(&source.url) && own {
                 return Ok((Resolved::of(&source, source.url.clone()), own));
             }
         } else if own {
             return Ok((Resolved::of(&source, source.url.clone()), true));
         }
+        self.prune_finished().await;
         let mut routes = self.routes.lock().await;
         if let Some(entry) = routes.get(&key)
             && entry.source() == &source
@@ -372,7 +417,7 @@ impl BrowserRoutes {
         {
             match entry {
                 RouteEntry::Ready(route) => {
-                    return Ok((Resolved::of(&source, route.url.clone()), own));
+                    return Ok((route.resolved(), own));
                 }
                 RouteEntry::Pending { result, .. } => {
                     let waiting = result.subscribe();
@@ -422,6 +467,8 @@ impl BrowserRoutes {
             RouteEntry::Pending {
                 source: source.clone(),
                 result: result.clone(),
+                endpoint: None,
+                secret: None,
             },
         );
         drop(routes);
@@ -440,15 +487,39 @@ impl BrowserRoutes {
     }
 
     async fn build_route(
-        &self,
+        self: &Arc<Self>,
         key: &Key,
         source: &BrowserRouteSource,
     ) -> Result<Option<Route>, &'static str> {
+        if source.url == "about:blank" {
+            return Ok(None);
+        }
         let pages = Arc::clone(&self.pages);
         let device = source.device_id.clone();
         let way = tokio::task::spawn_blocking(move || pages.way(&device))
             .await
             .map_err(|_| "core_unavailable")??;
+        if !hide_platform::path::is_file_url(&source.url)
+            && let Way::Device(link) = &way
+        {
+            let uri: Uri = source
+                .url
+                .split('#')
+                .next()
+                .unwrap_or(&source.url)
+                .parse()
+                .map_err(|_| "route_invalid")?;
+            if !matches!(uri.scheme_str(), Some("http" | "https"))
+                || uri.host().is_none()
+                || uri
+                    .authority()
+                    .is_some_and(|authority| authority.as_str().contains('@'))
+                || uri.port_u16() == Some(0)
+            {
+                return Err("route_invalid");
+            }
+            return self.device_route(key, source, link.clone()).await.map(Some);
+        }
         let (url, kind) = if hide_platform::path::is_file_url(&source.url) {
             let channel: Arc<dyn NodeLink> = match &way {
                 Way::Device(link) => Arc::new(link.clone()),
@@ -504,7 +575,7 @@ impl BrowserRoutes {
                 .join("/");
             (
                 format!("http://127.0.0.1:{port}/{secret}/{escaped}{suffix}"),
-                RouteKind::File(stop),
+                RouteKind::File { _stop: stop },
             )
         } else if let Some((scheme, remote_port, host, tail)) = loopback_target(&source.url) {
             let remote_ip = crate::browser_cli::loopback_ip(&host).ok_or("invalid_loopback")?;
@@ -516,7 +587,8 @@ impl BrowserRoutes {
             let preserve_numeric_host =
                 scheme == "https" && host != "localhost" && host != "0.0.0.0";
             let link = match way {
-                Way::Device(link) => PageLink::Device(link),
+                // Device web pages already took their proxy above.
+                Way::Device(_) => return Err("route_invalid"),
                 Way::Core(mux) => PageLink::Core(mux),
                 // This machine's own loopback page loads its address.
                 Way::Own(_) => return Ok(None),
@@ -537,8 +609,158 @@ impl BrowserRoutes {
         Ok(Some(Route {
             source: source.clone(),
             url,
-            kind,
+            kind: Arc::new(kind),
+            secret: None,
         }))
+    }
+
+    async fn device_route(
+        self: &Arc<Self>,
+        key: &Key,
+        source: &BrowserRouteSource,
+        link: RemoteHost,
+    ) -> Result<Route, &'static str> {
+        let mut routes = self.routes.lock().await;
+        if !matches!(routes.get(key), Some(RouteEntry::Pending { source: held, .. }) if held == source)
+        {
+            return Err("view_unavailable");
+        }
+        let secret = routes
+            .iter()
+            .filter(|(held, entry)| {
+                held.owner == key.owner && entry.source().device_id == source.device_id
+            })
+            .find_map(|(_, entry)| entry.secret().map(str::to_owned))
+            .unwrap_or_else(new_token);
+        let existing = routes
+            .values()
+            .filter(|entry| entry.source().device_id == source.device_id && entry.live())
+            .filter_map(RouteEntry::endpoint)
+            .find(|kind| matches!(kind.as_ref(), RouteKind::Device { .. }))
+            .cloned();
+        let kind = if let Some(existing) = existing {
+            existing
+        } else {
+            let devices: std::collections::HashSet<_> = routes
+                .values()
+                .filter(|entry| {
+                    entry
+                        .endpoint()
+                        .is_some_and(|kind| matches!(kind.as_ref(), RouteKind::Device { .. }))
+                })
+                .map(|entry| &entry.source().device_id)
+                .collect();
+            if devices.len() >= MAX_DEVICE_ENDPOINTS {
+                return Err("browser_route_limit");
+            }
+            let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .map_err(|_| "route_bind_failed")?;
+            let port = socket.local_addr().map_err(|_| "route_bind_failed")?.port();
+            let registry = Arc::downgrade(self);
+            let device = source.device_id.clone();
+            let task = tokio::spawn(crate::screen_net::listen_device(
+                socket,
+                link.clone(),
+                move |head| {
+                    let registry = registry.clone();
+                    let device = device.clone();
+                    async move {
+                        match registry.upgrade() {
+                            Some(routes) => routes.proxy_authorized(&device, &head).await,
+                            None => false,
+                        }
+                    }
+                },
+            ));
+            Arc::new(RouteKind::Device {
+                port,
+                link,
+                _task: crate::owned_task::AbortOnDrop(task.abort_handle()),
+            })
+        };
+        if let Some(RouteEntry::Pending {
+            endpoint,
+            secret: held,
+            ..
+        }) = routes.get_mut(key)
+        {
+            *endpoint = Some(Arc::clone(&kind));
+            *held = Some(secret.clone());
+        }
+        Ok(Route {
+            source: source.clone(),
+            url: source.url.clone(),
+            kind,
+            secret: Some(secret),
+        })
+    }
+
+    /// The existing listener's live-owner check, extended to the display
+    /// records that own a device endpoint. The credential names one owner
+    /// (process or admitted pair seat) and device, never the whole endpoint.
+    async fn proxy_authorized(&self, device: &str, head: &[u8]) -> bool {
+        let candidates: Vec<_> = self
+            .routes
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, entry)| {
+                entry.source().device_id == device
+                    && entry.live()
+                    && entry
+                        .secret()
+                        .is_some_and(|secret| crate::screen_net::authorized(head, secret))
+            })
+            .map(|(key, entry)| (key.clone(), entry.source().clone()))
+            .collect();
+        for (key, source) in candidates {
+            if !self.alive(&key.owner) {
+                continue;
+            }
+            let pages = Arc::clone(&self.pages);
+            if tokio::task::spawn_blocking(move || {
+                pages
+                    .source(&key.device, &key.checkout, &key.view, source.load)
+                    .is_ok_and(|current| current.as_ref() == Some(&source))
+            })
+            .await
+            .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Every finished reservation goes before a cap is judged. Reclaiming
+    /// all finished entries also drops the oldest, without evicting a live
+    /// display because another owner finished more recently.
+    async fn prune_finished(&self) {
+        let candidates: Vec<_> = self
+            .routes
+            .lock()
+            .await
+            .iter()
+            .map(|(key, entry)| (key.clone(), entry.source().clone(), entry.live()))
+            .collect();
+        for (key, source, live) in candidates {
+            let load = source.load;
+            let pages = Arc::clone(&self.pages);
+            let query = key.clone();
+            let stale = !live
+                || !self.alive(&key.owner)
+                || tokio::task::spawn_blocking(move || {
+                    pages
+                        .source(&query.device, &query.checkout, &query.view, source.load)
+                        .is_ok_and(|current| current.as_ref() != Some(&source))
+                })
+                .await
+                .unwrap_or(false);
+            if stale {
+                self.release_key(&key, load).await;
+            }
+        }
     }
 
     async fn finish_route(
@@ -580,7 +802,7 @@ impl BrowserRoutes {
         }
         let outcome = match (current, built) {
             (true, Ok(Some(route))) => {
-                let resolved = Resolved::of(&source, route.url.clone());
+                let resolved = route.resolved();
                 routes.insert(key, RouteEntry::Ready(route));
                 hide_core::diagnostic!(
                     serde_json::json!({"component":"browser_routes","kind":"route.ready","device_id":source.device_id,"load":source.load})
@@ -842,12 +1064,6 @@ async fn wait_for_route(mut result: watch::Receiver<Option<RouteResult>>) -> Rou
     }
 }
 
-/// Whether `raw` is a page on its machine's loopback, as a device's page
-/// route reads one: a remote screen's route answer refuses another device's.
-pub(crate) fn loopback_page(raw: &str) -> bool {
-    loopback_target(raw).is_some()
-}
-
 fn loopback_target(raw: &str) -> Option<(String, u16, String, String)> {
     let (without_fragment, fragment) = raw
         .split_once('#')
@@ -1048,6 +1264,370 @@ fn decoded_path_for_mime(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The real node request loop and its proxy, over the same local-stream
+    /// transport used for an inbound link. No terminals, hooks or kit calls
+    /// run, and the page sources below belong to this fixture alone.
+    struct DevicePages {
+        link: RemoteHost,
+        worker: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+        displays: std::sync::Mutex<HashMap<String, BrowserRouteSource>>,
+    }
+
+    impl Drop for DevicePages {
+        fn drop(&mut self) {
+            self.link.close("fixture ended");
+            if let Some(worker) = self.worker.get_mut().unwrap().take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    impl PageSources for DevicePages {
+        fn own_node(&self) -> &str {
+            "host"
+        }
+        fn source(
+            &self,
+            device: &str,
+            checkout: &str,
+            view: &str,
+            load: u64,
+        ) -> Result<Option<BrowserRouteSource>, &'static str> {
+            Ok(self
+                .displays
+                .lock()
+                .unwrap()
+                .get(view)
+                .filter(|source| {
+                    source.device_id == device
+                        && source.checkout_path == checkout
+                        && source.load == load
+                })
+                .cloned())
+        }
+        fn way(&self, _device: &str) -> Result<Way, &'static str> {
+            Ok(Way::Device(self.link.clone()))
+        }
+    }
+
+    fn device_pages() -> Arc<DevicePages> {
+        let (near, far) = hide_platform::ipc::LocalStream::pair().unwrap();
+        let worker = std::thread::spawn(move || {
+            let input = far.duplicate();
+            let end = far.shutdown_handle();
+            crate::screen_net::with_node_proxy(|proxy| {
+                let mut services = hide_host::serve::Services::none(
+                    hide_host::serve::LinkEnd::Shut(Box::new(move || end.shutdown())),
+                );
+                services.page_proxy = Some(proxy);
+                hide_host::serve::serve_with(input, far, services)
+            })
+            .unwrap();
+        });
+        Arc::new(DevicePages {
+            link: hide_node::ssh::host::over_local_stream(
+                "device-pages-test",
+                near,
+                None,
+                Box::new(|_| {}),
+            )
+            .unwrap(),
+            worker: std::sync::Mutex::new(Some(worker)),
+            displays: std::sync::Mutex::default(),
+        })
+    }
+
+    async fn proxy_request(route: &Resolved, credential: Option<&str>, address: &str) -> Vec<u8> {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut connection =
+            tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
+                .await
+                .unwrap();
+        let auth = credential
+            .map(|secret| {
+                format!(
+                    "Proxy-Authorization: Basic {}\r\n",
+                    base64::engine::general_purpose::STANDARD.encode(format!("hide:{secret}"))
+                )
+            })
+            .unwrap_or_default();
+        connection
+            .write_all(
+                format!(
+                    "GET {address} HTTP/1.1\r\nHost: fixture\r\n{auth}Connection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut answer = Vec::new();
+        tokio::time::timeout(Duration::from_secs(30), connection.read_to_end(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        answer
+    }
+
+    // The approved reach rows all have one answer, for both entrances:
+    // preserve the address, use the owning device's endpoint and storage.
+    // No showing-computer DNS lookup or local/public classification occurs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn device_web_addresses_have_one_egress_in_the_window_and_screen() {
+        let pages = device_pages();
+        let views = Arc::new(Views::default());
+        views.0.lock().unwrap().insert(1);
+        let routes = BrowserRoutes::new(pages.clone(), Some(views.clone()));
+        let pid = std::process::id() as i32;
+        let mut endpoint = None;
+        for (n, address) in [
+            "http://localhost:3000/",
+            "http://10.1.2.3/",
+            "http://100.64.0.1/",
+            "http://169.254.169.254/",
+            "http://[fe80::1]/",
+            "http://printer.local/",
+            "http://printer/",
+            "https://public.example/",
+            "http://public-resolves-private.example/",
+            "http://0.0.0.0:3000/",
+            "http://[::]:3000/",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = display("device-a", "/repo", address, n as u64);
+            pages.displays.lock().unwrap().insert("d1".into(), source);
+            let window = routes
+                .resolve(
+                    "device-a".into(),
+                    "/repo".into(),
+                    "d1".into(),
+                    n as u64,
+                    pid,
+                )
+                .await
+                .unwrap();
+            let (screen, own) = routes
+                .resolve_for_screen(
+                    "device-a".into(),
+                    "/repo".into(),
+                    "d1".into(),
+                    n as u64,
+                    screen(1, 1),
+                )
+                .await
+                .unwrap();
+            assert!(!own);
+            assert_eq!(window.url, address);
+            assert_eq!(screen.url, address);
+            assert_eq!(window.device, "device-a");
+            assert!(window.proxy_port.is_some());
+            assert_eq!(window.proxy_port, screen.proxy_port);
+            assert_ne!(
+                window.proxy_secret, screen.proxy_secret,
+                "the two owners have separate credentials"
+            );
+            if n == 0 {
+                endpoint = window.proxy_port;
+            }
+        }
+        assert!(endpoint.is_some());
+        pages.link.close("test complete");
+    }
+
+    // A fabricated device, checkout, display or load cannot choose a route.
+    // A local process with no secret, another device, another guest, and an
+    // ended display/seat cannot borrow a live owner's authenticated endpoint.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_endpoint_dials_only_for_its_live_device_and_owner() {
+        let pages = device_pages();
+        let views = Arc::new(Views::default());
+        views.0.lock().unwrap().extend([1, 2]);
+        let routes = BrowserRoutes::new(pages.clone(), Some(views.clone()));
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = format!("http://{}/lan", server.local_addr().unwrap());
+        for (id, device) in [("d1", "device-a"), ("d2", "device-b")] {
+            pages
+                .displays
+                .lock()
+                .unwrap()
+                .insert(id.into(), display(device, "/repo", &address, 1));
+        }
+        let ask = |device: &str, id: &str, owner| {
+            routes.resolve_for_screen(device.into(), "/repo".into(), id.into(), 1, owner)
+        };
+        let (first, _) = ask("device-a", "d1", screen(1, 1)).await.unwrap();
+        let (other_owner, _) = ask("device-a", "d1", screen(2, 2)).await.unwrap();
+        let (other_device, _) = ask("device-b", "d2", screen(1, 1)).await.unwrap();
+        assert_eq!(first.proxy_port, other_owner.proxy_port);
+        assert_ne!(first.proxy_port, other_device.proxy_port);
+        assert_eq!(
+            ask("device-b", "d1", screen(1, 1)).await.err(),
+            Some("view_unavailable")
+        );
+        assert_eq!(
+            ask("device-a", "missing", screen(1, 1)).await.err(),
+            Some("view_unavailable")
+        );
+        assert_eq!(
+            routes
+                .resolve_for_screen(
+                    "device-a".into(),
+                    "/elsewhere".into(),
+                    "d1".into(),
+                    1,
+                    screen(1, 1)
+                )
+                .await
+                .err(),
+            Some("view_unavailable")
+        );
+        assert_eq!(
+            routes
+                .resolve_for_screen(
+                    "device-a".into(),
+                    "/repo".into(),
+                    "d1".into(),
+                    2,
+                    screen(1, 1)
+                )
+                .await
+                .err(),
+            Some("view_unavailable")
+        );
+        for secret in [None, other_device.proxy_secret.as_deref()] {
+            assert!(
+                proxy_request(&first, secret, &address)
+                    .await
+                    .starts_with(b"HTTP/1.1 407")
+            );
+        }
+        // Exactly one dial is admitted, through the node's real HTTP proxy.
+        let serving = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = server.accept().await.unwrap();
+            let mut head = [0; 4096];
+            let read = socket.read(&mut head).await.unwrap();
+            assert!(head[..read].starts_with(b"GET /lan HTTP/1.1"));
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nDEVICE",
+                )
+                .await
+                .unwrap();
+            server
+        });
+        let response = proxy_request(&first, first.proxy_secret.as_deref(), &address).await;
+        assert!(
+            response.ends_with(b"DEVICE"),
+            "{}",
+            String::from_utf8_lossy(&response)
+        );
+        let server = serving.await.unwrap();
+        routes
+            .release_for_screen("device-a", "/repo", "d1", 1, screen(1, 1))
+            .await;
+        assert!(
+            proxy_request(&first, first.proxy_secret.as_deref(), &address)
+                .await
+                .starts_with(b"HTTP/1.1 407")
+        );
+        views.0.lock().unwrap().remove(&2);
+        assert!(
+            proxy_request(&other_owner, other_owner.proxy_secret.as_deref(), &address)
+                .await
+                .starts_with(b"HTTP/1.1 407")
+        );
+        // Nonblocking observation: refused connections queued no dial at all.
+        let mut ready = Box::pin(server.accept());
+        assert!(futures_util::poll!(&mut ready).is_pending());
+        pages.link.close("test complete");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_route_refuses_non_web_schemes_and_invalid_authorities() {
+        let pages = device_pages();
+        let routes = BrowserRoutes::new(pages.clone(), None);
+        for (load, address) in [
+            "ftp://device/file",
+            "ws://device/socket",
+            "data:text/html,hello",
+            "http://user:secret@device/",
+            "http://device:0/",
+            "http:///missing-host",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            pages.displays.lock().unwrap().insert(
+                "d1".into(),
+                display("device-a", "/repo", address, load as u64),
+            );
+            assert_eq!(
+                routes
+                    .resolve(
+                        "device-a".into(),
+                        "/repo".into(),
+                        "d1".into(),
+                        load as u64,
+                        std::process::id() as i32
+                    )
+                    .await
+                    .err(),
+                Some("route_invalid"),
+                "{address}"
+            );
+        }
+        assert!(
+            routes.routes.lock().await.is_empty(),
+            "a refusal reserved no endpoint"
+        );
+        pages.link.close("test complete");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn eight_live_device_endpoints_refuse_a_ninth_and_reclaim_finished_displays_first() {
+        let pages = device_pages();
+        let routes = BrowserRoutes::new(pages.clone(), None);
+        let pid = std::process::id() as i32;
+        for n in 0..9 {
+            pages.displays.lock().unwrap().insert(
+                format!("d{n}"),
+                display(&format!("device-{n}"), "/repo", "http://printer.local/", 1),
+            );
+        }
+        let ask = |n| {
+            routes.resolve(
+                format!("device-{n}"),
+                "/repo".into(),
+                format!("d{n}"),
+                1,
+                pid,
+            )
+        };
+        let mut first = None;
+        for n in 0..8 {
+            let resolved = ask(n).await.unwrap();
+            if n == 0 {
+                first = Some(resolved.proxy_port);
+            }
+        }
+        assert_eq!(ask(8).await.err(), Some("browser_route_limit"));
+        assert_eq!(ask(0).await.unwrap().proxy_port, first.unwrap());
+        pages.displays.lock().unwrap().remove("d1");
+        assert!(
+            ask(8).await.is_ok(),
+            "finished display reclaimed before the cap"
+        );
+        assert_eq!(
+            ask(0).await.unwrap().proxy_port,
+            first.unwrap(),
+            "the still-used endpoint survives"
+        );
+        pages.link.close("test complete");
+    }
 
     fn route_request(checkout_path: &str) -> RouteRequest {
         RouteRequest {

@@ -634,6 +634,67 @@ async fn connect_dials_the_host_s_network_and_joins_the_two() {
     assert!(lock(&heads)[0].starts_with("GET /tunneled"));
 }
 
+// The page's name is resolved by its owner, including a public spelling
+// answered with a private address. Unspecified numerics retain the CLI's
+// cross-system meaning: this node, never the displaying computer.
+#[tokio::test]
+async fn a_public_name_and_unspecified_addresses_dial_on_the_page_owner() {
+    let (port, heads) = origin().await;
+    for host in ["public.example", "0.0.0.0", "[::ffff:0.0.0.0]"] {
+        let hosts = HashMap::from([("public.example".to_owned(), IpAddr::from([127, 0, 0, 1]))]);
+        let mut guest = proxy_stream(hosts);
+        guest
+            .write_all(
+                format!("GET http://{host}:{port}/owner HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        assert!(answer_of(&mut guest).await.starts_with("HTTP/1.1 200"));
+    }
+    assert_eq!(lock(&heads).len(), 3);
+}
+
+// A plain WebSocket uses HTTP Upgrade through the same proxy; after 101
+// bytes flow both ways, and ending its stream closes the origin socket.
+#[tokio::test]
+async fn a_websocket_upgrade_keeps_its_headers_and_ends_with_its_proxy_stream() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut origin, _) = listener.accept().await.unwrap();
+        let head = String::from_utf8(read_head(&mut origin).await.unwrap())
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(head.contains("upgrade: websocket"), "{head}");
+        assert!(!head.contains("proxy-authorization"), "{head}");
+        origin.write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n").await.unwrap();
+        let mut bytes = [0; 4];
+        origin.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(&bytes, b"PING");
+        origin.write_all(b"PONG").await.unwrap();
+        assert_eq!(
+            within("the upgraded origin to close", origin.read(&mut bytes))
+                .await
+                .unwrap(),
+            0
+        );
+    });
+    let mut guest = proxy_stream(HashMap::new());
+    guest.write_all(format!("GET http://127.0.0.1:{port}/socket HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nProxy-Authorization: Basic hidden\r\n\r\n").as_bytes()).await.unwrap();
+    let response = answer_of(&mut guest).await.to_ascii_lowercase();
+    assert!(response.starts_with("http/1.1 101"), "{response}");
+    assert!(response.contains("upgrade: websocket"));
+    guest.write_all(b"PING").await.unwrap();
+    let mut bytes = [0; 4];
+    within("the upgraded reply", guest.read_exact(&mut bytes))
+        .await
+        .unwrap();
+    assert_eq!(&bytes, b"PONG");
+    drop(guest);
+    within("the WebSocket server ended", server).await.unwrap();
+}
+
 // A request that names no origin is refused, and a dial that fails is a
 // bad gateway rather than a hang.
 #[tokio::test]
@@ -1573,4 +1634,128 @@ async fn the_listener_answers_relay_budget_once_the_pair_s_relay_day_is_spent() 
         net.ensure("windows-pc", key, pid).await.unwrap().state,
         "relay_budget"
     );
+}
+
+// Host screens and device sessions have eight separate listeners each;
+// every live listener survives a ninth ask, and ended owners go first.
+#[tokio::test]
+async fn device_listeners_share_the_pair_transport_but_not_the_screens_cap() {
+    let (_host, _guest, net, key) = pair().await;
+    let mut owners = Owners::start(MAX_LISTENERS + 1);
+    let own = std::process::id() as i32;
+    for n in 0..MAX_LISTENERS {
+        net.ensure("windows-pc", key, owners.pid(n)).await.unwrap();
+    }
+    let mut held = Vec::new();
+    for n in 0..MAX_LISTENERS {
+        held.push(
+            net.ensure_page(
+                "windows-pc",
+                key,
+                owners.pid(n),
+                Some((format!("device-{n}"), 1000 + n as u16, "ab".repeat(16))),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(
+        net.ensure_page(
+            "windows-pc",
+            key,
+            own,
+            Some(("ninth".into(), 2000, "cd".repeat(16)))
+        )
+        .await,
+        Err("net_limit")
+    );
+    assert_eq!(net.listening(), 2 * MAX_LISTENERS);
+    owners.end(0);
+    let next = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            own,
+            Some(("ninth".into(), 2000, "cd".repeat(16))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        net.listening(),
+        2 * MAX_LISTENERS - 1,
+        "both finished groups reclaimed"
+    );
+    let live = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            owners.pid(1),
+            Some(("device-1".into(), 1001, "ab".repeat(16))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(live.port, held[1].port);
+    assert!(!net.release_page(
+        "windows-pc",
+        key,
+        own,
+        Some("ninth".into()),
+        Some(next.port.wrapping_add(1))
+    ));
+    assert!(net.release_page(
+        "windows-pc",
+        key,
+        own,
+        Some("ninth".into()),
+        Some(next.port)
+    ));
+}
+
+// The guest's existing Page stream reaches only the device-bound host
+// endpoint. It replaces its own credential with that endpoint's, and an
+// ordinary host-screen listener has no credential for this inner endpoint.
+#[tokio::test]
+async fn a_device_listener_carries_its_bound_credential_over_the_existing_pair_stream() {
+    let (_host, _guest, net, key) = pair().await;
+    let endpoint = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = endpoint.local_addr().unwrap().port();
+    let secret = "ab".repeat(16);
+    let expected = secret.clone();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = endpoint.accept().await.unwrap();
+        let head = read_head(&mut socket).await.unwrap();
+        assert!(authorized(&head, &expected));
+        assert!(head.starts_with(b"GET http://device.local/ HTTP/1.1"));
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nDEVICE")
+            .await
+            .unwrap();
+    });
+    let own = std::process::id() as i32;
+    let listener = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            own,
+            Some(("device".into(), port, secret)),
+        )
+        .await
+        .unwrap();
+    let mut page = page(listener.port).await;
+    let credential =
+        base64::engine::general_purpose::STANDARD.encode(format!("hide:{}", listener.secret));
+    page.write_all(format!("GET http://device.local/ HTTP/1.1\r\nHost: device.local\r\nProxy-Authorization: Basic {credential}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    within(
+        "the device response through the paired host",
+        page.read_to_end(&mut answer),
+    )
+    .await
+    .unwrap();
+    assert!(
+        answer.ends_with(b"DEVICE"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    within("the endpoint server ended", server).await.unwrap();
 }

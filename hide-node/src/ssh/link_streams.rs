@@ -4,8 +4,8 @@
 //! end the core names (`hide_host::link_bridge`). The browser relay of a
 //! node that dialed its core is one end, which carries a caller's CDP to
 //! the node's desktop window ([`RemoteHost::browser_relay_stream`]); a
-//! server on any device's loopback is the other, which a Browser View of the
-//! core's machine shows ([`RemoteHost::page_stream`]).
+//! device page proxy is the other, which a Browser View of the
+//! core's machine uses ([`RemoteHost::page_proxy_stream`]).
 //!
 //! A stream reads what the node sent, in order, from a bounded queue: one
 //! the reader leaves past [`MAX_PAGE_PENDING`] chunks is ended as stalled,
@@ -44,7 +44,7 @@ pub const MAX_CLOSE_NOTICES: usize =
 fn pending(end: LinkEnd) -> usize {
     match end {
         LinkEnd::BrowserRelay => MAX_BROWSER_PENDING,
-        LinkEnd::Loopback { .. } => MAX_PAGE_PENDING,
+        LinkEnd::PageProxy => MAX_PAGE_PENDING,
     }
 }
 
@@ -227,18 +227,16 @@ impl std::fmt::Display for OpenError {
 }
 
 impl RemoteHost {
+    /// The HTTP proxy on this node's network, over the admitted link.
+    /// The caller owns the returned stream and its close.
+    pub fn page_proxy_stream(&self) -> Result<LinkStream, OpenError> {
+        self.open_stream(LinkEnd::PageProxy)
+    }
     /// A stream to the browser relay of the node's daemon at the other end
     /// of this link (B15): its first bytes ask for a relay ticket the node
     /// handed out over this link.
     pub fn browser_relay_stream(&self) -> Result<LinkStream, OpenError> {
         self.open_stream(LinkEnd::BrowserRelay)
-    }
-
-    /// A stream to `address` on the loopback of the node's machine, for a
-    /// Browser View of the core's machine that shows a page served there
-    /// (PRD wsl-device B9). The node refuses any other address.
-    pub fn page_stream(&self, address: std::net::SocketAddr) -> Result<LinkStream, OpenError> {
-        self.open_stream(LinkEnd::Loopback { address })
     }
 
     fn open_stream(&self, end: LinkEnd) -> Result<LinkStream, OpenError> {
@@ -487,29 +485,6 @@ mod tests {
     use std::io::{BufRead, BufReader};
     use std::time::Instant;
 
-    /// A server on this machine's loopback that answers each line it reads
-    /// with the same line, until its connection ends.
-    fn echo_page() -> std::net::SocketAddr {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a page port");
-        let address = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            while let Ok((connection, _)) = listener.accept() {
-                std::thread::spawn(move || {
-                    let mut reader = BufReader::new(connection.try_clone().unwrap());
-                    let mut writer = connection;
-                    let mut line = String::new();
-                    while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
-                        if writer.write_all(line.as_bytes()).is_err() {
-                            return;
-                        }
-                        line.clear();
-                    }
-                });
-            }
-        });
-        address
-    }
-
     /// One line the stream carries back.
     fn read_line(stream: &mut LinkStream) -> String {
         let mut line = Vec::new();
@@ -571,6 +546,15 @@ mod tests {
         std::thread::spawn(move || {
             let input = node_end.duplicate();
             let ending = node_end.shutdown_handle();
+            let page_proxy = || {
+                let (near, far) = hide_platform::ipc::LocalStream::pair().unwrap();
+                std::thread::spawn(move || {
+                    let mut reader = far.duplicate();
+                    let mut writer = far;
+                    let _ = std::io::copy(&mut reader, &mut writer);
+                });
+                Ok(near)
+            };
             let _ = hide_host::serve::serve_with(
                 input,
                 node_end,
@@ -581,6 +565,7 @@ mod tests {
                     opened_roots: None,
                     worktree_facts: None,
                     browser,
+                    page_proxy: Some(&page_proxy),
                     panes: None,
                 },
             );
@@ -594,10 +579,9 @@ mod tests {
     /// and two streams do not share bytes (PRD wsl-device B9).
     #[test]
     fn a_page_on_the_node_answers_through_the_link() {
-        let page = echo_page();
         let link = linked_node();
-        let mut first = link.page_stream(page).expect("a first stream");
-        let mut second = link.page_stream(page).expect("a second stream");
+        let mut first = link.page_proxy_stream().expect("a first stream");
+        let mut second = link.page_proxy_stream().expect("a second stream");
         first.write_all(b"{\"id\":\"a\"}\n").unwrap();
         second.write_all(b"{\"id\":\"b\"}\n").unwrap();
         assert_eq!(read_line(&mut first), "{\"id\":\"a\"}\n");
@@ -608,18 +592,17 @@ mod tests {
     /// refused rather than queued, and one closing makes room (D-20).
     #[test]
     fn a_link_holds_at_most_its_cap_of_page_streams() {
-        let page = echo_page();
         let link = linked_node();
         let mut open: Vec<_> = (0..MAX_PAGE_STREAMS)
-            .map(|_| link.page_stream(page).expect("a stream under the cap"))
+            .map(|_| link.page_proxy_stream().expect("a stream under the cap"))
             .collect();
         let refused = link
-            .page_stream(page)
+            .page_proxy_stream()
             .err()
             .expect("the stream past the cap");
         assert!(refused.to_string().contains("already carries"), "{refused}");
         open.pop();
-        link.page_stream(page).expect("room after a close");
+        link.page_proxy_stream().expect("room after a close");
     }
 
     /// A node that opens every stream at once and holds its answer to each
@@ -679,9 +662,8 @@ mod tests {
     #[test]
     fn closes_reach_the_node_one_at_a_time_from_one_worker() {
         let (link, closes, release) = node_holding_closes();
-        let page = echo_page();
         let streams: Vec<_> = (0..MAX_PAGE_STREAMS)
-            .map(|_| link.page_stream(page).expect("a stream"))
+            .map(|_| link.page_proxy_stream().expect("a stream"))
             .collect();
         tokio::runtime::Builder::new_current_thread()
             .build()
@@ -715,9 +697,8 @@ mod tests {
     /// stream slots after: a full set of streams opens again (R2).
     #[test]
     fn a_stream_given_up_for_a_slow_reader_is_closed_on_the_node() {
-        let page = echo_page();
         let link = linked_node();
-        let given_up = link.page_stream(page).expect("a stream");
+        let given_up = link.page_proxy_stream().expect("a stream");
         // The node's chunks for it, past what its reader holds.
         let chunk = base64::engine::general_purpose::STANDARD.encode(b"x");
         for _ in 0..=MAX_PAGE_PENDING {
@@ -726,7 +707,7 @@ mod tests {
         drop(given_up);
         let open: Vec<_> = (0..MAX_PAGE_STREAMS)
             .map(|index| {
-                link.page_stream(page)
+                link.page_proxy_stream()
                     .unwrap_or_else(|error| panic!("stream {index} was refused: {error}"))
             })
             .collect();
@@ -741,7 +722,6 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let common = folder.path().join("common");
         std::fs::create_dir_all(common.join("refs/heads")).unwrap();
-        let page = echo_page();
         let link = linked_node();
         let (reported, reports) = mpsc::channel();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -784,7 +764,7 @@ mod tests {
             ),
             "{machine:?}"
         );
-        let mut stream = link.page_stream(page).expect("a stream");
+        let mut stream = link.page_proxy_stream().expect("a stream");
         stream.write_all(b"{\"id\":\"c\"}\n").unwrap();
         assert_eq!(read_line(&mut stream), "{\"id\":\"c\"}\n");
         assert!(
@@ -804,16 +784,15 @@ mod tests {
     /// end, and a new stream is refused.
     #[test]
     fn the_link_ending_ends_its_streams() {
-        let page = echo_page();
         let link = linked_node();
-        let mut stream = link.page_stream(page).expect("a stream");
+        let mut stream = link.page_proxy_stream().expect("a stream");
         let reader = std::thread::spawn(move || {
             let mut byte = [0_u8; 1];
             stream.read(&mut byte)
         });
         link.close("test ended the link");
         assert_eq!(reader.join().unwrap().unwrap(), 0);
-        assert!(link.page_stream(page).is_err());
+        assert!(link.page_proxy_stream().is_err());
     }
 
     fn answer_value(answer: hide_node_link::LinkAnswer) -> serde_json::Value {
@@ -828,7 +807,6 @@ mod tests {
     /// streams still open, and one closing makes room (B15, D-20).
     #[test]
     fn browser_relay_streams_reach_the_node_s_relay_under_their_own_cap() {
-        let page = echo_page();
         let link = linked_node_with(Some(echo_relay()));
         let mut open: Vec<_> = (0..hide_node_link::panes::MAX_BROWSER_STREAMS)
             .map(|_| link.browser_relay_stream().expect("a stream under the cap"))
@@ -839,7 +817,7 @@ mod tests {
         assert_eq!(&read, b"GET /browser-relay/t\r\n");
         let refused = link.browser_relay_stream().err().expect("past the cap");
         assert!(matches!(refused, OpenError::Cap(4)), "{refused}");
-        link.page_stream(page)
+        link.page_proxy_stream()
             .expect("a page stream beside a full relay");
         open.pop();
         link.browser_relay_stream().expect("room after a close");

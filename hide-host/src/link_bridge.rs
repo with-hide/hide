@@ -48,28 +48,48 @@ pub trait BrowserGateway: Send + Sync {
     fn relay_address(&self) -> SocketAddr;
 }
 
-/// One end's connection: every end is a TCP server on this machine.
-struct Connection(TcpStream);
+/// One end's byte stream, to the gateway or the node's own proxy.
+enum Connection {
+    Tcp(TcpStream),
+    Local(hide_platform::ipc::LocalStream),
+}
 
 impl Connection {
     fn writer(&self) -> io::Result<Box<dyn Write + Send>> {
-        Ok(Box::new(self.0.try_clone()?))
+        match self {
+            Self::Tcp(stream) => Ok(Box::new(stream.try_clone()?)),
+            Self::Local(stream) => Ok(Box::new(stream.duplicate())),
+        }
     }
 
     fn reader(&self) -> io::Result<Box<dyn Read + Send>> {
-        Ok(Box::new(self.0.try_clone()?))
+        match self {
+            Self::Tcp(stream) => Ok(Box::new(stream.try_clone()?)),
+            Self::Local(stream) => Ok(Box::new(stream.duplicate())),
+        }
     }
 
     fn closer(&self) -> io::Result<Closer> {
-        Ok(Closer(self.0.try_clone()?))
+        match self {
+            Self::Tcp(stream) => Ok(Closer::Tcp(stream.try_clone()?)),
+            Self::Local(stream) => Ok(Closer::Local(stream.shutdown_handle())),
+        }
     }
 }
 
-struct Closer(TcpStream);
+enum Closer {
+    Tcp(TcpStream),
+    Local(hide_platform::ipc::ShutdownHandle),
+}
 
 impl Closer {
     fn close(&self) {
-        let _ = self.0.shutdown(Shutdown::Both);
+        match self {
+            Self::Tcp(stream) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            Self::Local(stream) => stream.shutdown(),
+        }
     }
 }
 
@@ -88,16 +108,22 @@ struct Open {
 /// The link streams of one node link.
 pub struct LinkBridge<'a> {
     browser: Option<&'a dyn BrowserGateway>,
+    page_proxy: Option<&'a PageProxy>,
     streams: Mutex<HashMap<u64, std::sync::Arc<Open>>>,
     write_timeout: Duration,
 }
 
+/// The node role owns its proxy implementation. This bridge only carries
+/// its bytes, as it carries the browser gateway's, and opens no listener.
+pub type PageProxy = dyn Fn() -> HostResult<hide_platform::ipc::LocalStream> + Send + Sync;
+
 impl<'a> LinkBridge<'a> {
     /// A bridge to this node's daemon's browser relay, when it has one, and
-    /// to its loopback.
-    pub fn new(browser: Option<&'a dyn BrowserGateway>) -> Self {
+    /// to its page proxy.
+    pub fn new(browser: Option<&'a dyn BrowserGateway>, page_proxy: Option<&'a PageProxy>) -> Self {
         Self {
             browser,
+            page_proxy,
             streams: Mutex::new(HashMap::new()),
             write_timeout: WRITE_TIMEOUT,
         }
@@ -121,25 +147,10 @@ impl<'a> LinkBridge<'a> {
                             )
                         },
                     )?;
-                Ok(Connection(connection))
+                Ok(Connection::Tcp(connection))
             }
-            LinkEnd::Loopback { address } => {
-                // A page stream reaches this machine's own loopback and
-                // nothing past it, whatever the core asked.
-                if !address.ip().is_loopback() || address.port() == 0 {
-                    return Err(HostError::new(
-                        ErrorCode::InvalidRequest,
-                        "A page stream reaches only a port on this machine's loopback",
-                    ));
-                }
-                let connection =
-                    TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|error| {
-                        HostError::new(
-                            ErrorCode::Io,
-                            format!("The page server on this machine did not answer: {error}"),
-                        )
-                    })?;
-                Ok(Connection(connection))
+            LinkEnd::PageProxy => {
+                (self.page_proxy.ok_or_else(|| unreached(end))?)().map(Connection::Local)
             }
         }
     }
@@ -304,7 +315,7 @@ impl<'a> LinkBridge<'a> {
 fn name(end: LinkEnd) -> &'static str {
     match end {
         LinkEnd::BrowserRelay => "browser relay",
-        LinkEnd::Loopback { .. } => "page",
+        LinkEnd::PageProxy => "page",
     }
 }
 
@@ -317,7 +328,7 @@ pub fn unreached(end: LinkEnd) -> HostError {
         ErrorCode::Unsupported,
         match end {
             LinkEnd::BrowserRelay => "This node has no browser relay",
-            LinkEnd::Loopback { .. } => "This node holds no link to carry a page",
+            LinkEnd::PageProxy => "This node holds no link to carry a page",
         },
     )
 }
@@ -348,22 +359,20 @@ mod tests {
     /// ends, and this holds on every system.
     #[test]
     fn a_write_to_an_end_that_stops_reading_ends_the_stream_at_its_deadline() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
+        let (near, far) = hide_platform::ipc::LocalStream::pair().unwrap();
+        let near = Mutex::new(Some(near));
+        let page_proxy = move || Ok(lock(&near).take().expect("one stream"));
         let (release, released) = mpsc::channel::<()>();
         let server = std::thread::spawn(move || {
-            let stream = listener.accept().unwrap();
             let _ = released.recv_timeout(Duration::from_secs(60));
-            drop(stream);
+            drop(far);
         });
-        let mut bridge = LinkBridge::new(None);
+        let mut bridge = LinkBridge::new(None, Some(&page_proxy));
         bridge.write_timeout = Duration::from_millis(500);
         let output = Mutex::new(Vec::<u8>::new());
         let chunk = base64::engine::general_purpose::STANDARD.encode(vec![7_u8; MAX_CHUNK]);
         std::thread::scope(|scope| {
-            bridge
-                .open(scope, &output, 1, LinkEnd::Loopback { address })
-                .unwrap();
+            bridge.open(scope, &output, 1, LinkEnd::PageProxy).unwrap();
             // No buffer on any system holds a gigabyte of a silent peer's.
             let mut refused = None;
             for _ in 0..(1 << 30) / MAX_CHUNK {

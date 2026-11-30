@@ -54,20 +54,10 @@ The channel pins the checkout root, refuses traversal and links outside that roo
 The route serves the opened HTML plus at most 128 declared relative stylesheets, images, scripts, and CSS image or font URLs.
 It refuses undeclared checkout files, including same-directory secrets, and sends a restrictive content security policy that prevents a remote HTML preview from contacting another origin.
 The native page receives a random loopback route for its own View and load stamp; the route URL does not replace the remote address stored in the core or shown in the toolbar.
-Remote `localhost`, `localhost.`, IPv4 `127/8`, IPv6 loopback, and IPv4-mapped IPv6 loopback HTTP, HTTPS, and WebSocket traffic instead uses a dedicated forward to that device's loopback port through the device's node link, whichever link the device has (an SSH device, a node that dialed in, a WSL device): each connection to the forward is one link stream that the node connects to its own loopback (`hided/src/page_forward.rs`, `LinkEnd::Loopback`), and the node refuses any address that is not loopback.
-The native route binds a local loopback IP and uses its actual local port.
-For `localhost`, the forward reserves both IPv4 and IPv6 loopback at that port before publishing the route, and a stream the node cannot connect to the first address tries the other, so either resolver choice reaches the device.
-HTTPS keeps the source hostname or numeric loopback IP in the browser URL for certificate checks.
-If this Mac cannot bind a numeric source IP for an HTTPS forward, the route fails explicitly.
-The wildcard spelling `0.0.0.0` uses `127.0.0.1` as its safe local destination and a certificate for the wildcard name may fail validation.
-The remote source address remains in the Browser toolbar.
-Absolute loopback subrequests from a forwarded page use that View's forward when their scheme and source port match; other loopback requests are refused instead of reaching this Mac.
-If the route fails, the page shows the failure; it never tries the same port on this Mac.
-Each native route is bounded, belongs to the desktop process that requested it, and closes when its View closes, its device's link ends, or that process exits.
-A forward carries at most 16 connections at once and a link at most 32 page streams; a connection past either is closed, and the first refusal a forward meets is logged (`page_forward` `stream.refused`).
-Closing a route aborts its connections, which closes each one's stream on the node, before releasing both local listeners.
-A route whose link ended is not reused: the next resolve builds it again on the device's current link, and the reaper releases it within two seconds.
-A device whose link is down answers `host_unavailable` without being woken.
+A connected device's web pages use its node proxy, including loopback, LAN and local names, as [A device's network](ownership-and-opening.md#a-devices-network) describes.
+Their source addresses remain in the Browser toolbar and session, so HTTPS checks the original host and WebSocket requests need no loopback rewrite.
+The file route above remains separate and never gains that web reach.
+A device whose link is down answers `host_unavailable` without being woken, and a failed route never falls back to the showing computer.
 Creating a route reserves its View and load briefly, then builds it outside the route registry lock.
 Other Views can close while that build is pending, and a canceled or superseded reservation cannot publish a late forward; at most four route builds may be in flight even when Views are repeatedly opened and closed.
 
@@ -76,7 +66,7 @@ Other Views can close while that build is pending, and a canceled or superseded 
 When this Mac's hided runs in the node role ([ARCHITECTURE.md](../ARCHITECTURE.md#a-core-on-another-machine)), the desktop host asks it for routes exactly as it asks a core's daemon, and the same route registry, caps, reservation and reaper answer (`hided/src/node_pages.rs`).
 The View's source comes from the core: the node asks `POST /relay/browser-source` on the link's relay port with its live relay grant, and the core answers the View's current address and load or none.
 A page of this Mac loads as it is, except a `file:` page, which loads only inside a checkout the core opened on this Mac over the live link, at the real path the boundary resolved, and is refused with `file_page_outside_checkout` anywhere else, as a core's own `file:` pages are judged.
-A loopback page of the core's machine, such as one an agent there opened with `hide browser open http://localhost:5173`, goes through the same page forward as a device's page, with the same address rules: each connection is one stream of the node's connection to its core, which the core's end connects to its own loopback (`hide-peer/src/mux.rs`); a connection already carried ends with its own ends or the link, not with the route.
+A loopback page of the core's machine, such as one an agent there opened with `hide browser open http://localhost:5173`, keeps the existing numeric-only page forward (`hided/src/page_forward.rs`), with its loopback address rules: each connection is one stream of the node's connection to its core, which the core's end connects to its own loopback (`hide-peer/src/mux.rs`); a connection already carried ends with its own ends or the link, not with the route.
 A `file:` page of the core's machine is refused with `file_page_unavailable`, and a page of any other device with `host_unavailable`: the node reaches neither, and it never loads the same address on this Mac instead.
 While the link is down every route request answers `core_unavailable`, and the reaper closes each route whose View the core no longer names.
 A Browser View opens on the core only while its screen can be seen: some window is attached to it, the node's windows counting through their relays, or a paired computer that opens the core's machine is connected ([A machine with no window of its own](other-computer.md#a-page-in-another-computers-screen)); with neither, `hide browser open` answers `renderer_unavailable`.

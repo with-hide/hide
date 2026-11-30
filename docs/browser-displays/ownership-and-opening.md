@@ -1,6 +1,6 @@
 # Ownership, opening a page and Workspace servers
 
-- Code: `hide-core/src/view_layout.rs`, `hide-core/src/runtime/view_areas.rs`, `hided/src/browser_control.rs`, `hided/src/cli.rs`, `desktop/src/main/browser.ts`
+- Code: `hide-core/src/view_layout.rs`, `hide-core/src/runtime/view_areas.rs`, `hided/src/browser_control.rs`, `hided/src/browser_routes.rs`, `hided/src/cli.rs`, `desktop/src/main/browser.ts`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## Who owns what
@@ -20,6 +20,25 @@ The stamp is not saved; a relaunched page loads its address once when it is firs
 Each inventory row of a web page carries its address (`url`) and that stamp (`load`), so the desktop app can load a page that no slot on screen shows (PRD lane-desk-pair-view B32, D-37); an outside HTML file's row carries neither, since its path stays in the desktop app.
 The retained inventory also carries the authoritative `area_id`, so native control never guesses a page's area from the front Workspace.
 Only checkouts in the current connected catalog contribute to that inventory; a removed or disconnected checkout's saved layout grants no native page authority.
+
+## A device's network
+
+`BrowserRoutes` in `hided/src/browser_routes.rs` answers whose page it is, its load address and its proxy, for the owning window and a paired screen alike.
+A device's HTTP or HTTPS page keeps its source address and uses that device's node proxy for every HTTP, HTTPS and WebSocket request, including a navigation, redirect, popup and service worker.
+Names are resolved by that node once for each connection and the resulting numeric addresses are dialed there; the showing computer never resolves them or tries a direct connection.
+A WSL distribution uses its Linux network namespace and resolver, including that distribution's NAT or mirrored networking, with no fallback to the Windows host's resolver or sockets.
+The reach and caller rules are owned by with-hide/hide-private's `docs/device-connection-security.md`, section 8.1.
+
+All web origins of one device share the existing device web session with its loopback pages: `persist:hide-browser-loopback-<device hash>` in the owning window, and the existing in-memory session per pair and device in a paired screen.
+Keeping that session across origins preserves the device's sign-ins without sharing this computer's, another device's, or another pairing's storage.
+File pages retain their separate boundary and session.
+The desktop consumes the route answer, sets its session proxy before loading, and refuses an incomplete answer; it does not classify the address to choose a network.
+An old node is refused by the node protocol handshake and uses the existing device update flow; a paired screen of an older host uses the existing page failure asking to update Hide on that computer.
+
+The registry shares one authenticated endpoint among a device's live web displays, at most eight distinct devices per daemon.
+Before refusing a ninth with `browser_route_limit`, it removes ended displays and owners; it never evicts a live page.
+An endpoint has no life without its displays and link, and each connection checks the credential's current owner and device again.
+The existing reverse-core numeric loopback route remains separate: a node's window can reach its remote core's loopback but gains no new reach into the core's LAN.
 
 ## Opening a page
 

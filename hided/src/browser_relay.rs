@@ -145,16 +145,33 @@ pub(crate) async fn connect_through(
 pub(crate) fn bridge(
     stream: hide_node::ssh::LinkStream,
 ) -> std::io::Result<tokio::io::DuplexStream> {
-    use std::io::{Read, Write};
+    let writer = stream.writer();
+    let closer = stream.closer();
+    bridge_io(stream, writer, move || closer.close())
+}
+
+/// The same owned bridge for a node role's local proxy socket. No socket
+/// path or TCP listener is exposed on the node.
+pub(crate) fn bridge_local(
+    stream: hide_platform::ipc::LocalStream,
+) -> std::io::Result<tokio::io::DuplexStream> {
+    let writer = stream.duplicate();
+    let closer = stream.shutdown_handle();
+    bridge_io(stream, writer, move || closer.shutdown())
+}
+
+fn bridge_io(
+    mut reader: impl std::io::Read + Send + 'static,
+    mut writer: impl std::io::Write + Send + 'static,
+    close: impl Fn() + Send + Sync + 'static,
+) -> std::io::Result<tokio::io::DuplexStream> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (ours, theirs) = tokio::io::duplex(hide_node_link::panes::MAX_CHUNK);
     let (mut outgoing, mut incoming) = tokio::io::split(theirs);
     let runtime = tokio::runtime::Handle::current();
     let reading = runtime.clone();
-    let mut writer = stream.writer();
-    let closer = stream.closer();
-    let unstarted = stream.closer();
-    let mut reader = stream;
+    let closer = std::sync::Arc::new(close);
+    let unstarted = std::sync::Arc::clone(&closer);
     std::thread::Builder::new()
         .name("browser-link-write".to_owned())
         .spawn(move || {
@@ -164,7 +181,7 @@ pub(crate) fn bridge(
                     break;
                 }
             }
-            closer.close();
+            closer();
         })?;
     // The writer runs; a reader that cannot start ends the stream, which
     // ends the writer with it.
@@ -184,7 +201,7 @@ pub(crate) fn bridge(
             let _ = reading.block_on(incoming.shutdown());
         });
     if let Err(error) = started {
-        unstarted.close();
+        unstarted();
         return Err(error);
     }
     Ok(ours)

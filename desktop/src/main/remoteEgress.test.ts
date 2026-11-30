@@ -32,7 +32,7 @@ function egress(fetched: (url: string, init: RequestInit) => Response) {
   return { subject, pages, calls, fetch };
 }
 
-// with-hide/hide#3086: each device whose loopback pages a screen loads
+// with-hide/hide#3086: each device whose web pages a screen loads
 // keeps one in-memory storage of its own, proxied before its answer, at most
 // MAX_DEVICE_PARTITIONS per pair, cleared and dropped with the pair.
 describe("a remote screen's device storage", () => {
@@ -53,15 +53,15 @@ describe("a remote screen's device storage", () => {
 
   it("is none before the pair is ready, and each device's is proxied before it is answered and held by the pair", async () => {
     const { subject, calls } = devices();
-    expect(await subject.devicePartition("mini", KEY, "dev-1")).toEqual({ refused: "not_connected" });
+    expect(await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" })).toEqual({ refused: "not_connected" });
     await subject.ensure("mini", KEY);
     calls.length = 0;
-    expect(await subject.devicePartition("mini", KEY, "dev-1")).toBe(dev(1));
+    expect(await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" })).toBe(dev(1));
     expect(calls).toEqual([`proxy ${dev(1)}`, `close ${dev(1)}`]);
     expect(subject.holds("mini", KEY, dev(1))).toBe(true);
     expect(subject.holds("mini", KEY, dev(2))).toBe(false);
     // The same device again sets nothing again.
-    expect(await subject.devicePartition("mini", KEY, "dev-1")).toBe(dev(1));
+    expect(await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" })).toBe(dev(1));
     expect(calls).toHaveLength(2);
   });
 
@@ -69,16 +69,16 @@ describe("a remote screen's device storage", () => {
     let busy = new Set<string>();
     const { subject, calls, log } = devices((partition) => busy.has(partition));
     await subject.ensure("mini", KEY);
-    for (let n = 1; n <= MAX_DEVICE_PARTITIONS; n++) expect(await subject.devicePartition("mini", KEY, `dev-${n}`)).toBe(dev(n));
+    for (let n = 1; n <= MAX_DEVICE_PARTITIONS; n++) expect(await subject.devicePartition("mini", KEY, `dev-${n}`, { port: 4333, secret: "device-secret" })).toBe(dev(n));
     busy = new Set(Array.from({ length: MAX_DEVICE_PARTITIONS }, (_, at) => dev(at + 1)));
-    expect(await subject.devicePartition("mini", KEY, "dev-9")).toEqual({ refused: "browser_route_limit" });
+    expect(await subject.devicePartition("mini", KEY, "dev-9", { port: 4333, secret: "device-secret" })).toEqual({ refused: "browser_route_limit" });
     expect(log.event).toHaveBeenCalledWith("remote.device_storage_full", { device: "mini" });
     // dev-1 used again is the newest; dev-2 and dev-3 have no page now, and dev-2 is the oldest of them.
-    expect(await subject.devicePartition("mini", KEY, "dev-1")).toBe(dev(1));
+    expect(await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" })).toBe(dev(1));
     busy.delete(dev(2));
     busy.delete(dev(3));
     calls.length = 0;
-    expect(await subject.devicePartition("mini", KEY, "dev-9")).toBe(dev(9));
+    expect(await subject.devicePartition("mini", KEY, "dev-9", { port: 4333, secret: "device-secret" })).toBe(dev(9));
     await vi.waitFor(() => expect(calls).toContain(`clear ${dev(2)}`));
     expect(calls).not.toContain(`clear ${dev(3)}`);
     expect(subject.holds("mini", KEY, dev(2))).toBe(false);
@@ -88,10 +88,38 @@ describe("a remote screen's device storage", () => {
   it("is cleared and dropped with its pair", async () => {
     const { subject, calls } = devices();
     await subject.ensure("mini", KEY);
-    await subject.devicePartition("mini", KEY, "dev-1");
+    await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" });
     subject.release("mini", KEY);
     await vi.waitFor(() => expect(calls).toContain(`clear ${dev(1)}`));
     expect(subject.holds("mini", KEY, dev(1))).toBe(false);
+  });
+
+  it("rotates a device's proxy without changing its storage and releases only the idle device's current listener", async () => {
+    const deleted: string[] = [];
+    const configured: unknown[] = [];
+    const busy = new Set<string>();
+    const subject = new RemoteEgress({
+      daemon: () => ({ origin: "http://127.0.0.1:7", token: "t" }), log: { event: vi.fn() } as unknown as HostLog,
+      inUse: (partition) => busy.has(partition),
+      session: () => ({ setProxy: async (config) => { configured.push(config); }, closeAllConnections: async () => undefined, clearStorageData: async () => undefined, clearCache: async () => undefined }),
+      fetch: (async (url: string, init: RequestInit) => { if (init.method === "DELETE") deleted.push(url); return ready(); }) as unknown as typeof fetch,
+    });
+    await subject.ensure("mini", KEY);
+    configured.length = 0;
+    const first = { port: 4333, secret: "ab".repeat(16) };
+    expect(await subject.devicePartition("mini", KEY, "dev-1", first)).toBe(dev(1));
+    busy.add(dev(1));
+    subject.releaseIdleDevices("mini", KEY);
+    expect(deleted).toEqual([]);
+    const second = { port: 4334, secret: "cd".repeat(16) };
+    expect(await subject.devicePartition("mini", KEY, "dev-1", second)).toBe(dev(1));
+    expect(configured).toEqual([4333, 4334].map((port) => ({ mode: "fixed_servers", proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: "<-loopback>" })));
+    busy.clear();
+    subject.releaseIdleDevices("mini", KEY);
+    expect(deleted).toHaveLength(1);
+    expect(new URL(deleted[0]!).searchParams.get("page")).toBe("dev-1");
+    expect(new URL(deleted[0]!).searchParams.get("port")).toBe("4334");
+    expect(subject.holds("mini", KEY, dev(1))).toBe(true);
   });
 });
 

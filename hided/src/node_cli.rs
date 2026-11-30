@@ -41,8 +41,10 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
                 format!("The helper could not tell where it runs from: {error}")
             })?;
             let terminals = helper_terminals(&program);
-            hide_host::serve::serve_with_terminals(input, io::stdout(), &terminals)
-                .map_err(|error| error.to_string())
+            crate::screen_net::with_node_proxy(|proxy| {
+                hide_host::serve::serve_with_terminals(input, io::stdout(), &terminals, proxy)
+            })
+            .map_err(|error| error.to_string())
         }
         // A guest's node, started and supervised by this machine's hided
         // (PRD device-connect-iroh D-77).

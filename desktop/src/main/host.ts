@@ -417,7 +417,7 @@ export class DesktopHost {
     // Chromium's to ask.
     app.on("login", (event, _contents, _details, authInfo, callback) => {
       if (!authInfo.isProxy) return;
-      const credentials = egress.credentials(authInfo.host, authInfo.port);
+      const credentials = this.browsers?.proxyCredentials(authInfo.host, authInfo.port) ?? egress.credentials(authInfo.host, authInfo.port);
       if (!credentials) return;
       event.preventDefault();
       callback(credentials.username, credentials.password);
@@ -1749,8 +1749,8 @@ export class DesktopHost {
     if (!result || typeof result !== "object" || !("url" in result) || !("source_url" in result) || !("load" in result)
       || typeof result.url !== "string" || typeof result.source_url !== "string" || result.load !== load
       || ("root" in result && (typeof result.root !== "string" || result.root.length === 0 || result.root.length > 8192))) throw new Error("Invalid Browser route answer");
-    const { url, source_url, root } = result as ResolvedPage;
-    return { url, source_url, load, ...(root === undefined ? {} : { root }) };
+    const { url, source_url, root, device, proxy_port, proxy_secret } = result as ResolvedPage;
+    return { url, source_url, load, ...(root === undefined ? {} : { root }), ...(device === undefined ? {} : { device }), ...(proxy_port === undefined ? {} : { proxy_port, proxy_secret }) };
   }
 
   private releaseBrowserRoute(workspace: string, id: string, load: number): void {

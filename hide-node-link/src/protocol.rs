@@ -218,7 +218,7 @@ use crate::error::HostError;
 /// as unknown, so it is refused at Hello and upgraded.
 /// 55: every device link carries what used to need the SSH connection
 /// beside it (PRD wsl-device D-14, B9, B10): a stream to a page server on the
-/// node's own loopback ([`LinkEnd::Loopback`]) and a terminal attachment
+/// node's own network ([`LinkEnd::PageProxy`]) and a terminal attachment
 /// staged on the node's machine ([`Call::StageAttachment`],
 /// [`Call::RemoveAttachments`]); and a device answers the Hide AI calls, so
 /// an agent signed in only there runs Hide AI with its own login (D-03,
@@ -475,7 +475,12 @@ use crate::error::HostError;
 /// as on the core's machine. A node on 106 does not know the call, so it is
 /// refused at Hello and upgraded with its core; a core that meets one reads
 /// the stop again on its clock.
-pub const PROTOCOL_VERSION: u32 = 107;
+/// 108: a device page's authenticated route carries `PageProxy` streams to
+/// the node's HTTP proxy, so every web address uses that device's resolver
+/// and network. The old numeric-only device stream is retired. A node on
+/// 107 is refused at Hello and upgraded with its core before any page dial;
+/// an older core also refuses 108 and never asks it for this new reach.
+pub const PROTOCOL_VERSION: u32 = 108;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -597,11 +602,10 @@ pub enum LinkEnd {
     /// shows (B15). The stream's first bytes ask for a relay ticket the
     /// node handed out over this link.
     BrowserRelay,
-    /// A server on the node machine's own loopback, which a Browser View of
-    /// the core's machine shows (PRD wsl-device B9): every device's link
-    /// carries it, however the link opened. The node refuses any address
-    /// that is not its loopback.
-    Loopback { address: std::net::SocketAddr },
+    /// The node's HTTP forward proxy. Only its linked core may open this
+    /// end, for a live page of this device; names and connections stay on
+    /// this node's network. No address is supplied by the link request.
+    PageProxy,
 }
 
 impl LinkEnd {
@@ -610,7 +614,7 @@ impl LinkEnd {
     pub const fn cap(self) -> usize {
         match self {
             Self::BrowserRelay => crate::panes::MAX_BROWSER_STREAMS,
-            Self::Loopback { .. } => crate::panes::MAX_PAGE_STREAMS,
+            Self::PageProxy => crate::panes::MAX_PAGE_STREAMS,
         }
     }
 
