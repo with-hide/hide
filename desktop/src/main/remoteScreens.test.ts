@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 import type { HostLog } from "./log";
 import { MAX_SEND_BYTES, pageAddress } from "./remotePage";
 import { HAND_WITHIN_MS } from "../../../web/src/remoteView";
@@ -19,6 +19,8 @@ const shellSent = vi.hoisted(() => [] as { channel: string; value: unknown }[]);
 const shellHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Ends each page load the host started, in order. */
 const loads = vi.hoisted(() => [] as (() => void)[]);
+/** Electron's registered page loader, by isolated session partition. */
+const pageLoads = vi.hoisted(() => new Map<string, (request: { url: string }) => Promise<Response>>());
 vi.mock("electron", () => {
   const fakeSession = {
     protocol: { handle: () => undefined },
@@ -34,7 +36,7 @@ vi.mock("electron", () => {
     session: {
       fromPartition: (partition: string) => {
         partitions.push(partition);
-        return fakeSession;
+        return { ...fakeSession, protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) } };
       },
     },
     WebContentsView: function WebContentsView() {
@@ -113,14 +115,15 @@ afterEach(async () => {
   views.length = 0;
   partitions.length = 0;
   loads.length = 0;
+  pageLoads.clear();
   shellSent.length = 0;
   shellHandlers.clear();
 });
 
 /** A host with the fakes above, its daemon at `server`'s port. */
-function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko", frame: { platform: NodeJS.Platform; fullscreen: boolean; zoom?: number } = { platform: "linux", fullscreen: false }): RemoteScreens {
+function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko", frame: { platform: NodeJS.Platform; fullscreen: boolean; zoom?: number } = { platform: "linux", fullscreen: false }, available = { daemon: true, window: true }): RemoteScreens {
   const window = {
-    isDestroyed: () => false,
+    isDestroyed: () => !available.window,
     isFullScreen: () => frame.fullscreen,
     isFocused: () => false,
     webContents: {
@@ -131,7 +134,7 @@ function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?:
   };
   const screens = new RemoteScreens({
     window: () => window as never,
-    daemon: () => ({ origin: `http://127.0.0.1:${port}`, token: "t" }),
+    daemon: () => available.daemon ? { origin: `http://127.0.0.1:${port}`, token: "t" } : null,
     registry: () => [],
     background: "#000000",
     language,
@@ -149,6 +152,95 @@ function fromPage(view: (typeof views)[number]) {
 }
 
 describe("a remote screen's socket", () => {
+  it("opens a replacement key without reporting a failure for the page it was asked to replace", async () => {
+    const screens = screensOn(1, { event: vi.fn() });
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const earlier = views.at(-1)!;
+      loads.shift()!();
+      await Promise.resolve();
+      screens.show({ device: DEVICE, key: REPLACEMENT, rect: RECT, name: null, display: null });
+      expect(earlier.webContents.closed).toBe(true);
+      expect(shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL).map((sent) => sent.value)).toEqual([
+        { device: DEVICE, state: "opening" }, { device: DEVICE, state: "shown" }, { device: DEVICE, state: "opening" },
+      ]);
+    } finally {
+      screens.show(null);
+      screens.closeAll();
+    }
+  });
+
+  it("keeps a retry failed while the daemon is lost, even when Electron completes the error page", async () => {
+    const available = { daemon: true, window: true };
+    const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, available);
+    const states = () => shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL).map((sent) => sent.value);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      loads.shift()!();
+      await Promise.resolve();
+      available.daemon = false;
+      screens.closeAll();
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const response = await pageLoads.get(`hide-remote-${DEVICE}-${KEY}`)!({ url: pageAddress(DEVICE) });
+      expect(response.status).toBe(503);
+      loads.shift()!();
+      await Promise.resolve();
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "failed", reason: "not_connected" });
+    } finally {
+      screens.closeAll();
+    }
+  });
+
+  it.each(["own", "other", "unpaired", "closed", "evicted"])("adds no failed report when the operator leaves the screen (%s)", async (leaving) => {
+    const available = { daemon: true, window: true };
+    const screens = screensOn(1, { event: vi.fn() }, undefined, undefined, undefined, available);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      loads.shift()!();
+      await Promise.resolve();
+      if (leaving === "closed") available.window = false;
+      else if (leaving === "own" || leaving === "unpaired") {
+        if (leaving === "unpaired") screens.keepPaired("local", new Set());
+        screens.show(null);
+      } else {
+        for (let n = 0; n < (leaving === "evicted" ? 3 : 1); n++) {
+          screens.show({ device: `other-${n}`, key: KEY, rect: RECT, name: null, display: null });
+        }
+      }
+      if (leaving === "evicted") expect(views[0]!.webContents.closed).toBe(true);
+      // Closing hidden pages or an already closed window is silent too.
+      if (leaving !== "other" && leaving !== "evicted") screens.closeAll();
+      expect(shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL && (sent.value as { state: string }).state === "failed")).toEqual([]);
+    } finally {
+      available.window = false;
+      screens.closeAll();
+    }
+  });
+
+  // A daemon health miss closes the native view while the shell and its
+  // last snapshot stay. The shell must hear that its drawn page ended.
+  it("reports a failed screen when the host closes its shown view, then opens it anew", async () => {
+    const screens = screensOn(1, { event: vi.fn() });
+    const states = () => shellSent.filter((sent) => sent.channel === REMOTE_STATE_CHANNEL).map((sent) => sent.value);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const view = views.at(-1)!;
+      loads.shift()!();
+      await Promise.resolve();
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "shown" });
+      screens.closeAll();
+      expect(view.webContents.closed).toBe(true);
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "failed" });
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "opening" });
+      loads.shift()!();
+      await Promise.resolve();
+      expect(states().at(-1)).toEqual({ device: DEVICE, state: "shown" });
+    } finally {
+      screens.closeAll();
+    }
+  });
+
   // PRD device-connect-iroh D-67: a host that stops reading never grows this
   // process's queue past one largest frame and 8 MiB; the socket is cut at
   // once and the page is told, so it connects again.

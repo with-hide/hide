@@ -7,6 +7,7 @@
 // snapshot, so the rail, the number keys and the stage agree.
 
 import type { TFunction } from "i18next";
+import type { RemoteScreenState } from "./host";
 import type { MessageKey } from "./i18n/catalogs";
 import { railDeviceIds } from "./devices";
 import { numberedPanes } from "./numbering";
@@ -47,6 +48,11 @@ export function computerTiles(rest: SnapshotRest | null | undefined): ComputerTi
  */
 export function shownComputer(rest: SnapshotRest | null | undefined, device: string | null): Peer | null {
   return device === null ? null : (pairedMachines(rest).find((row) => row.device_id === device) ?? null);
+}
+
+/** Whether the chosen computer's native view draws now, never a previous computer's loaded page. */
+export function drawnComputer(peer: Peer | null, loaded: RemoteScreenState | null, placed: string | null): boolean {
+  return peer !== null && screenState(peer) === "ready" && placed === peer.device_id && loaded?.device === peer.device_id && loaded.state === "shown";
 }
 
 /**
