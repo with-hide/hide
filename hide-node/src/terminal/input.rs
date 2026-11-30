@@ -945,7 +945,7 @@ impl Replay {
 /// and past [`REFUSAL_SUBJECTS`] subjects a new one shares the window of
 /// [`OTHER_SUBJECTS`].
 #[derive(Default)]
-pub(super) struct Refusals {
+pub struct Refusals {
     windows: HashMap<(String, &'static str), RefusalWindow>,
     passed: Vec<Unreported>,
 }
@@ -962,16 +962,16 @@ struct RefusalWindow {
 
 /// The refusals one window counted after the one it reported.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Unreported {
-    pub(super) subject: String,
-    pub(super) kind: &'static str,
-    pub(super) count: u64,
+pub struct Unreported {
+    pub subject: String,
+    pub kind: &'static str,
+    pub count: u64,
 }
 
 impl Unreported {
     /// The record of them, for the log; the first refusal of the window
     /// was reported with its reason.
-    pub(super) fn log(&self, component: &str) {
+    pub fn log(&self, component: &str) {
         crate::diagnostic!(json!({
             "component": component,
             "kind": "terminal.refusals_unreported",
@@ -984,7 +984,7 @@ impl Unreported {
 
 /// What becomes of one refusal.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
+pub enum Refusal {
     /// The first of its window: report it with its reason.
     Report,
     /// Counted for [`Refusals::due`]; `first` when it is the window's first
@@ -994,7 +994,7 @@ pub(super) enum Refusal {
 
 impl Refusals {
     /// Whether a refusal of `kind` for `subject` is reported now or counted.
-    pub(super) fn refuse(&mut self, subject: &str, kind: &'static str, now: Instant) -> Refusal {
+    pub fn refuse(&mut self, subject: &str, kind: &'static str, now: Instant) -> Refusal {
         self.close_passed(now);
         let mut key = (subject.to_owned(), kind);
         if self.windows.len() >= REFUSAL_SUBJECTS && !self.windows.contains_key(&key) {
@@ -1019,16 +1019,33 @@ impl Refusals {
     }
 
     /// No window is open and no count waits.
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.windows.is_empty() && self.passed.is_empty()
     }
 
     /// The unreported refusals of every window that has passed.
-    pub(super) fn due(&mut self, now: Instant) -> Vec<Unreported> {
+    pub fn due(&mut self, now: Instant) -> Vec<Unreported> {
         if !self.windows.is_empty() {
             self.close_passed(now);
         }
         std::mem::take(&mut self.passed)
+    }
+
+    /// The unreported refusals of every window, passed or not, for an
+    /// owner that ends: none is left without a record.
+    pub fn close(&mut self) -> Vec<Unreported> {
+        let mut passed = std::mem::take(&mut self.passed);
+        passed.extend(
+            self.windows
+                .drain()
+                .filter(|(_, window)| window.unreported > 0)
+                .map(|((subject, kind), window)| Unreported {
+                    subject,
+                    kind,
+                    count: window.unreported,
+                }),
+        );
+        passed
     }
 
     /// When the first window holding unreported refusals passes.

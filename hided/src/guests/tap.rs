@@ -15,15 +15,14 @@
 //! [`MAX_PANES`] panes, each under an id a list carries; a pane past that
 //! is not listed and its output goes nowhere.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use hide_core::guest_panes::{MAX_PANES, pane_is_listed};
-use hide_node::terminal::device::first_told;
-use hide_node::terminal::{OutputSink, ReportSink};
+use hide_node::terminal::{OutputSink, Refusal, Refusals, ReportSink};
 use hide_node_link::address::guest_pane_id;
 use hide_node_link::terminal::{
     GridSize, KeyTarget, ScreenInput, TerminalControl, TerminalNode, TerminalReport,
@@ -84,11 +83,10 @@ struct State {
     /// stands now, which only a connected guest can say, so it is never
     /// written to the file.
     told: Option<HashMap<String, Work>>,
-    /// Panes told since the last connection that a key could not be sent
-    /// (a report-once set, `first_told`), and the keys refused after that
-    /// untold, logged when the next connection comes.
-    refused: HashSet<String>,
-    refused_untold: u64,
+    /// Keys no connected tap took: one refused to the screens a window per
+    /// pane, the rest counted, as the router counts keys for a device with
+    /// no link.
+    refused: Refusals,
 }
 
 impl State {
@@ -323,15 +321,8 @@ impl GuestTap {
             }
             state.writer = Some(writer);
             state.version = 0;
-            state.refused.clear();
-            let untold = std::mem::take(&mut state.refused_untold);
-            if untold > 0 {
-                hide_core::diagnostic!(json!({
-                    "component": "guest_tap",
-                    "kind": "guest_tap.keys_refused_untold",
-                    "guest": self.guest,
-                    "count": untold,
-                }));
+            for counted in state.refused.close() {
+                counted.log("guest_tap");
             }
             state.connection
         };
@@ -530,13 +521,15 @@ impl GuestTap {
     }
 
     /// A key for `pane` that no connected tap took: refused to the screens
-    /// once a pane until the next connection, and counted after that.
+    /// once a window per pane, and counted after that.
     fn refuse_key(&self, pane: &str) {
         let tell = {
             let mut state = lock(&self.state);
-            let tell = first_told(&mut state.refused, pane);
-            if !tell {
-                state.refused_untold += 1;
+            let now = Instant::now();
+            let tell =
+                state.refused.refuse(pane, "terminal.input_discarded", now) == Refusal::Report;
+            for counted in state.refused.due(now) {
+                counted.log("guest_tap");
             }
             tell
         };
@@ -771,13 +764,9 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// with-hide/hide issue 2952: a screen's paste reaches a node that welcomed
-    /// the tap at its paste version as a paste, for the pane's holder to
-    /// wrap, and one of an older build, which would skip that frame, as the
-    /// keys it took before.
     /// A key for a guest's pane while no tap of its node is connected is
-    /// refused to the screens under the pane's guest address, once a pane
-    /// until a tap connects; the keys after it are counted.
+    /// refused to the screens under the pane's guest address, once a window
+    /// per pane; the keys after it in the window are counted.
     #[test]
     fn a_key_no_connected_tap_takes_is_refused_once_a_pane() {
         let root = short_root();
@@ -797,9 +786,15 @@ pub(crate) mod tests {
                 if *pane == guest_pane_id("macbook", "w1:p1") && kind == "terminal.input_discarded"
         ));
         assert!(refused.try_recv().is_err(), "told once, then counted");
-        assert_eq!(lock(&tap.state).refused_untold, 2);
+        let counted = lock(&tap.state).refused.close();
+        assert_eq!(counted.len(), 1);
+        assert_eq!(counted[0].count, 2);
     }
 
+    /// with-hide/hide issue 2952: a screen's paste reaches a node that welcomed
+    /// the tap at its paste version as a paste, for the pane's holder to
+    /// wrap, and one of an older build, which would skip that frame, as the
+    /// keys it took before.
     #[test]
     fn a_paste_goes_as_one_only_to_a_node_that_reads_it() {
         let root = short_root();

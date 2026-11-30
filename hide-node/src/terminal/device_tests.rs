@@ -1058,6 +1058,61 @@ fn keys_a_link_wrote_after_the_last_line_it_heard_are_told_when_it_ends() {
     );
 }
 
+/// A line the device sent while a key was still on its way down does not
+/// clear that key: the key is set unheard once written, after the line was
+/// handled, and is told when the link ends.
+#[test]
+fn a_line_heard_while_a_key_is_on_its_way_leaves_that_key_unheard() {
+    let (proxy, link, heard) = proxy();
+    let inbound = proxy.inbound();
+    link.release();
+    type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    *link.open.lock().unwrap() = false;
+    type_keys(&proxy, "w1:p2".into(), b"pwd\r".to_vec(), 2);
+    // The writer took the key and waits on the link with it.
+    wait_for(|| {
+        let state = lock(&proxy.shared.state);
+        state.lines.is_empty() && state.keys.contains_key("w1:p2")
+    });
+    inbound(
+        &line_of(TerminalUp::Report {
+            report: TerminalReport::State {
+                pane: "w1:p1".into(),
+                state: controlling(),
+            },
+        })
+        .unwrap(),
+    );
+    link.release();
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p2", b"pwd\r"));
+    *link.fail.lock().unwrap() = Some(LineRefused::Ended("the link closed".into()));
+    type_keys(&proxy, "w1:p3".into(), b"make\r".to_vec(), 3);
+    wait_for(|| !errors_of(&heard, "terminal.input_unconfirmed").is_empty());
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p2"]);
+}
+
+/// A link the writer ends because it fell behind tells the panes whose keys
+/// it wrote unheard before it stalled, as a link that failed does.
+#[test]
+fn a_stalled_link_tells_the_keys_it_wrote_unheard() {
+    let (proxy, link, heard) = proxy();
+    link.release();
+    type_keys(&proxy, "w1:p1".into(), b"ls\r".to_vec(), 1);
+    link.wait_for_lines(|lines| ends_with_key(lines, "w1:p1", b"ls\r"));
+    *link.open.lock().unwrap() = false;
+    stall(&proxy);
+    wait_for(|| lock(&proxy.shared.state).lines.is_empty());
+    for _ in 0..MAX_WAITING_LINES + 1 {
+        proxy.view("w1:p1", SIZE, false);
+    }
+    assert!(lock(&proxy.shared.state).end_link, "the link stalled");
+    link.release();
+    wait_for(|| link.ended.lock().unwrap().is_some());
+    wait_for(|| !errors_of(&heard, "terminal.input_unconfirmed").is_empty());
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p1"]);
+}
+
 /// A link that stops with keys still waiting refuses them to whoever typed
 /// them, and tells the keys it wrote unheard, since the pane may read no
 /// end at all: a new link may already be on its way.
@@ -1148,6 +1203,48 @@ fn a_devices_error_reaches_the_core_as_a_note() {
         [(device, TerminalReport::Note { pane, kind, .. })]
             if device == "mini" && pane == "w1:p1" && kind == "remote.control.close_status_unknown"
     ));
+}
+
+/// A device's refusal of the operator's keys reaches the screen as this
+/// node's own would, an error, one a window per pane and kind with the rest
+/// counted; another kind of the device's errors stays a note.
+#[test]
+fn a_devices_key_refusal_reaches_the_screen_once_a_window() {
+    let (proxy, _link, heard) = proxy();
+    let inbound = proxy.inbound();
+    let error = |kind: &str| {
+        line_of(TerminalUp::Report {
+            report: TerminalReport::Error {
+                pane: "w1:p1".into(),
+                kind: kind.into(),
+                message: "chosen by the device".into(),
+            },
+        })
+        .unwrap()
+    };
+    for kind in [
+        "terminal.input_discarded",
+        "terminal.input_discarded",
+        "terminal.input_overflow",
+        "terminal.input_unconfirmed",
+        "terminal.write_failed",
+    ] {
+        inbound(&error(kind));
+    }
+    assert_eq!(errors_of(&heard, "terminal.input_discarded"), ["w1:p1"]);
+    assert_eq!(errors_of(&heard, "terminal.input_overflow"), ["w1:p1"]);
+    assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p1"]);
+    assert!(errors_of(&heard, "terminal.write_failed").is_empty());
+    assert!(heard.reports.lock().unwrap().iter().any(|(_, report)| matches!(
+        report,
+        TerminalReport::Note { kind, .. } if kind == "terminal.write_failed"
+    )));
+    let counted = lock(&proxy.shared.state).refusals.close();
+    assert_eq!(counted.len(), 1);
+    assert_eq!(
+        (counted[0].kind, counted[0].count),
+        ("terminal.input_discarded", 1)
+    );
 }
 
 /// A proxy with no writer, whose record window stays open for the test, so
