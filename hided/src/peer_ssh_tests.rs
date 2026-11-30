@@ -350,7 +350,8 @@ async fn settled(near: &Near, key: &PeerKey) -> State {
 }
 
 /// What the far command said as it refused moves the route: a Hide that
-/// does not run waits the longest, one too old to carry parks for its
+/// does not run waits the longest, one that went away before it answered
+/// is tried again, one too old to carry parks for its
 /// update until that machine names another build, and a usage line from a
 /// `hide` before `--ssh` reads as too old.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -373,6 +374,21 @@ async fn what_the_far_command_said_moves_the_route() {
         lock(&near.carriers.routes).get(&to.key).unwrap().wait,
         limits::CLIMB_MOST
     );
+
+    // A core that went away before it answered, as one an update restarts
+    // does, is tried again and never parked for an update.
+    let stand = Stand::new(&far);
+    let near = this_machine(&stand);
+    stand.next(Next::Says(r#"{"ok":false,"reason":"hide_unavailable"}"#));
+    assert!(
+        within("the refusal", near.pipe.dial(&to, bound()))
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        settled(&near, &to.key).await,
+        State::Waiting { .. }
+    ));
 
     for said in [
         r#"{"ok":false,"reason":"ssh_update_there"}"#,
