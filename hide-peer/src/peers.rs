@@ -2891,12 +2891,13 @@ mod tests {
                 }
             }
         }
-        // The names are given their time once every connection was dialed
-        // and every first exchange ended: the last step of an order, so the
-        // model's size grows by one step per order, not by a place in it.
+        // The names are given their time once every first exchange that was
+        // dialed ended, as the real time they are kept for allows, and
+        // before a later dial, so a redial or move after expiry goes through
+        // `decide` with the names gone.
         if !pair.expired
-            && pair.launched.iter().all(|launched| *launched)
-            && pair.arrived.iter().all(|arrived| *arrived == [true; 2])
+            && pair.launched.iter().any(|launched| *launched)
+            && (0..conns.len()).all(|conn| !pair.launched[conn] || pair.arrived[conn] == [true; 2])
         {
             next("the names expire".to_owned(), &expire);
         }

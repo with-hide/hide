@@ -189,8 +189,8 @@ pub const MAX_SUPERSEDED: usize = hide_peer_protocol::hello::MAX_SUPERSEDES;
 /// machines with no relation among them are counted with the live ones
 /// against [`MAX_UNGRANTED`], so a paired machine always has a place. When
 /// every place is held: a write (`Table::fits`, an install that would name a
-/// machine not kept) is refused as `Busy` and written once as a diagnostic
-/// until an install fits, never dropping a name that is still needed, and
+/// machine not kept) is refused as `Busy`, never dropping a name that is still needed
+/// (`superseded.full` is written when an install takes the last place), and
 /// the dialer redials by its own doubling wait, so the install fits again
 /// within [`SUPERSEDED_FOR`]; a read (`Table::superseded`, what `decide` and
 /// a hello carry) is never cut, since it answers every name kept.
