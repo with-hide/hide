@@ -10,34 +10,30 @@
 //! Nothing is queued here. A stream's writer waits for its reader's credit
 //! (`crate::streams`), so a response of any size reaches a reader of any
 //! speed, and what the link holds for it is one window. A link carries at
-//! most [`LinkEnd::cap`] streams to each end at once, counted here, at the
-//! end that opens them; the next open is refused. The link ending ends
-//! every stream on it, and a stream ends with whoever holds it.
-
-use std::sync::Arc;
+//! most [`LinkEnd::cap`] streams to each end at once, counted at both of
+//! its ends (`crate::streams::Places`): here, where they open, the next
+//! open is refused, and the node ends one it is sent past the cap. The link
+//! ending ends every stream on it, and a stream ends with whoever holds it.
 
 use hide_node_link::protocol::LinkEnd;
 use hide_peer::mux::Pipe;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Semaphore;
 
 use super::RemoteHost;
-use crate::streams::{LinkStream, bytes_priority};
+use crate::streams::{LinkStream, Places, bytes_priority};
 
 /// The streams of one link whose node greeted with this build's protocol.
 pub(super) struct Streams {
     pipe: Pipe,
-    pages: Arc<Semaphore>,
-    relays: Arc<Semaphore>,
+    places: Places,
 }
 
 impl Streams {
     pub(super) fn on(pipe: Pipe) -> Self {
         Self {
             pipe,
-            pages: Arc::new(Semaphore::new(LinkEnd::PageProxy.cap())),
-            relays: Arc::new(Semaphore::new(LinkEnd::BrowserRelay.cap())),
+            places: Places::new(),
         }
     }
 
@@ -45,13 +41,6 @@ impl Streams {
     pub(super) fn end(&self) {
         self.pipe
             .close(hide_peer::protocol::CloseCode::Shutdown.number());
-    }
-
-    fn places(&self, end: LinkEnd) -> &Arc<Semaphore> {
-        match end {
-            LinkEnd::PageProxy => &self.pages,
-            LinkEnd::BrowserRelay => &self.relays,
-        }
     }
 }
 
@@ -102,7 +91,7 @@ impl RemoteHost {
             return Err(OpenError::Lines);
         };
         let cap = end.cap();
-        let Ok(place) = Arc::clone(streams.places(end)).try_acquire_owned() else {
+        let Some(place) = streams.places.take(end) else {
             crate::diagnostic!(json!({
                 "component": "remote_host",
                 "kind": "link_stream.cap_reached",
@@ -141,6 +130,7 @@ impl RemoteHost {
 mod tests {
     use super::*;
     use std::io::{self, Read, Write};
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -627,7 +617,7 @@ mod tests {
 
     /// The browser relay has its own count: past it the next open is
     /// refused while page streams still open, and one closing makes room
-    /// (B15, D-20). Both are counted here, at the end that opens them.
+    /// (B15, D-20). This is the count at the end that opens them.
     #[test]
     fn browser_relay_streams_have_their_own_cap() {
         let linked = linked(Form::Local, echo());
@@ -793,6 +783,72 @@ mod tests {
         assert_eq!(hello.protocol, PROTOCOL_VERSION);
         node.join().unwrap();
         link.close("the test ended");
+    }
+
+    /// The node counts its ends too, with the opener's numbers: a core that
+    /// opens past an end's cap, as another machine's core could, has that
+    /// stream ended at once and unread, the streams the end holds go on,
+    /// and a place one of them frees is taken.
+    #[test]
+    fn the_node_ends_a_stream_past_an_ends_cap() {
+        /// A stream to `end` opened on the link's carrier itself, past the
+        /// count the core's own opens keep.
+        async fn uncounted(
+            pipe: &Pipe,
+            end: LinkEnd,
+        ) -> (hide_peer::mux::PipeSend, hide_peer::mux::PipeRecv) {
+            let (mut send, recv) = pipe.open(bytes_priority()).expect("an open");
+            send.write_all(&[end.byte()]).await.expect("the first byte");
+            (send, recv)
+        }
+        /// Whether the node's end took the stream: it echoes, or it ended.
+        async fn taken(
+            (send, recv): &mut (hide_peer::mux::PipeSend, hide_peer::mux::PipeRecv),
+        ) -> bool {
+            if send.write_all(b"in").await.is_err() {
+                return false;
+            }
+            let mut back = [0_u8; 2];
+            recv.read_exact(&mut back).await.is_ok()
+        }
+
+        let linked = linked(Form::Local, echo());
+        let streams = linked
+            .link()
+            .inner
+            .streams
+            .get()
+            .expect("the link's streams");
+        linked.on(async {
+            for end in [LinkEnd::BrowserRelay, LinkEnd::PageProxy] {
+                let mut held = Vec::new();
+                for _ in 0..end.cap() {
+                    let mut stream = uncounted(&streams.pipe, end).await;
+                    assert!(taken(&mut stream).await, "{end:?} within its cap");
+                    held.push(stream);
+                }
+                let (_send, mut recv) = uncounted(&streams.pipe, end).await;
+                let mut unread = Vec::new();
+                assert_eq!(
+                    recv.read_to_end(&mut unread).await.unwrap(),
+                    0,
+                    "the node took a stream past the cap of {end:?}"
+                );
+                for stream in &mut held {
+                    assert!(taken(stream).await, "a held stream of {end:?} went on");
+                }
+                // The node gives the place back when its end lets the
+                // stream go, which follows this end's close.
+                held.pop();
+                loop {
+                    let mut stream = uncounted(&streams.pipe, end).await;
+                    if taken(&mut stream).await {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        });
     }
 
     /// A stream whose first byte names no end is ended by the node unread,

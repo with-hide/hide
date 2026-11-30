@@ -16,7 +16,7 @@
 //! So what a link holds for a slow reader is the multiplexer's bound and
 //! nothing of this crate's: a writer sends only what its reader gave credit
 //! for (`hide_peer::mux::streams::WINDOW` frames of at most `MAX_CHUNK`
-//! bytes, 256 KiB a direction of a stream), and waits for more, a state and
+//! bytes, 2 MiB a direction of a stream), and waits for more, a state and
 //! never a time. A reader that never comes back ends with its owner: the
 //! display that reads a page closes, which drops the stream's reading half
 //! and stops its writer; the page's route is let go, which does the same; or
@@ -45,7 +45,7 @@ use hide_peer::protocol::{CloseCode, StreamKind};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 use tokio::runtime::Handle;
-use tokio::sync::{OwnedSemaphorePermit, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 /// How long a node that answered its core's `Hello` waits for the core to
 /// open the stream of the link's lines. The core opens it as it reads the
@@ -65,6 +65,36 @@ pub(crate) fn lines_priority() -> i32 {
 /// The priority of a page or browser relay stream: behind the link's lines.
 pub(crate) fn bytes_priority() -> i32 {
     StreamKind::Page.priority()
+}
+
+/// The places one end of a link has for the streams to each end on the
+/// node's machine: [`LinkEnd::cap`] of each, the one statement of both
+/// numbers. Both ends of a link count with it. The core counts as it opens
+/// a stream, so its caller is refused before a byte is sent; the node counts
+/// as it takes one, because a node that serves another machine's core
+/// cannot leave its bound to its opener.
+pub(crate) struct Places {
+    pages: Arc<Semaphore>,
+    relays: Arc<Semaphore>,
+}
+
+impl Places {
+    pub(crate) fn new() -> Self {
+        Self {
+            pages: Arc::new(Semaphore::new(LinkEnd::PageProxy.cap())),
+            relays: Arc::new(Semaphore::new(LinkEnd::BrowserRelay.cap())),
+        }
+    }
+
+    /// A place among the streams to `end`, given back when it is dropped;
+    /// none while this end of the link holds that end's cap.
+    pub(crate) fn take(&self, end: LinkEnd) -> Option<OwnedSemaphorePermit> {
+        let places = match end {
+            LinkEnd::PageProxy => &self.pages,
+            LinkEnd::BrowserRelay => &self.relays,
+        };
+        Arc::clone(places).try_acquire_owned().ok()
+    }
 }
 
 /// One stream of a node's link, to the end it was opened for: the bytes of
@@ -497,18 +527,31 @@ impl NodeOutput {
 
 /// Hands each stream the core opens to the end its first byte names, until
 /// the link ends. A stream waits for its first byte on a task of its own,
-/// so one that never sends it holds its own place and no other's; the
-/// multiplexer bounds how many the core may hold open.
+/// so one that never sends it holds no byte and no other's place; the
+/// multiplexer bounds how many of those the core may hold open. A stream
+/// past its end's cap ([`Places`]) is ended at once, unread, and the ones
+/// the end holds go on.
 async fn hand_streams(mut opened: mpsc::Receiver<(PipeSend, PipeRecv)>, ends: Arc<Ends>) {
+    let places = Arc::new(Places::new());
     while let Some((send, mut recv)) = opened.recv().await {
         let ends = Arc::clone(&ends);
+        let places = Arc::clone(&places);
         tokio::spawn(async move {
             let mut first = [0_u8; 1];
             if recv.read_exact(&mut first).await.is_err() {
                 return;
             }
             match LinkEnd::from_byte(first[0]) {
-                Some(end) => ends(end, LinkStream::new(send, recv, None)),
+                Some(end) => match places.take(end) {
+                    Some(place) => ends(end, LinkStream::new(send, recv, Some(place))),
+                    // Dropped unread, as below.
+                    None => crate::diagnostic!(json!({
+                        "component": "node_streams",
+                        "kind": "link_stream.cap_reached",
+                        "end": end,
+                        "cap": end.cap(),
+                    })),
+                },
                 // Dropped unread: the core's writes fail and its reads end.
                 None => crate::diagnostic!(json!({
                     "component": "node_streams",
