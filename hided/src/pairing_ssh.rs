@@ -654,30 +654,20 @@ pub struct Paired {
     pub first: Vec<Candidate>,
 }
 
-/// Has the target's Hide save a pending grant for this machine (`me`,
-/// `key`) under `request`, and answers what it said. The same request run
-/// again is answered the same there. A refusal is its reason code.
-pub fn accept(
-    reach: &Reach,
-    alias: &str,
-    request: &str,
-    me: &Me,
-    key: &PeerKey,
-) -> Result<Paired, &'static str> {
-    let upstream = Upstream::new(SshTarget::new(&reach.home, alias));
-    let paired = pair_on(&Ssh(&upstream), reach, request, me, key);
-    upstream.close();
-    paired
-}
-
 /// [`accept`], on a login.
 pub(crate) fn pair_on(
     login: &dyn Login,
     reach: &Reach,
+    packages: &HelperPackages,
     request: &str,
     me: &Me,
     key: &PeerKey,
 ) -> Result<Paired, &'static str> {
+    // The Add dialog sends a Host with no Hide of its own to `add_server`,
+    // which starts one; this entrance pairs with the one there.
+    if let There::InstallNeeded { .. } = ready_there(login, reach, packages, false)? {
+        return Err("ssh_hide_absent");
+    }
     let asked = Accept {
         request,
         me,
@@ -1027,11 +1017,33 @@ pub fn switch(alias: &str, switch: &Switch<'_>) -> Result<Switched, &'static str
     done
 }
 
-/// [`switch`], on a login.
-pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switched, &'static str> {
+/// Where the Hide there stands once [`ready_there`] brought it up.
+pub(crate) enum There {
+    /// It runs this build or one this machine leaves as it is, and answers
+    /// for the account.
+    Ready,
+    /// The account has no Hide of its own, and the caller did not ask for
+    /// one (`install`): what it runs is `system`.
+    InstallNeeded { system: String },
+}
+
+/// The step every pairing over a login takes before it asks the target
+/// anything (with-hide/hide#2854, #3267): it reads the account's Hide
+/// and brings it up. A Hide of the account's own that stopped and that no
+/// app there opens is started again; one older than this build that no
+/// app opens is updated to it ([`update_on`]); with `install`, an account
+/// with none gets this build started. A Hide an app opens is that app's to
+/// open or update, and its reason says so. The switch and the Add dialog's
+/// pairing both run it, so neither pairs with a Hide the other would have
+/// started or updated.
+pub(crate) fn ready_there(
+    login: &dyn Login,
+    reach: &Reach,
+    packages: &HelperPackages,
+    install: bool,
+) -> Result<There, &'static str> {
     let unreached = login.channel().not_reached();
-    (switch.step)("starting");
-    let (looked, desktop, app, older) = match run(login, switch.reach, &["look-ssh"]) {
+    let (looked, desktop, app, older) = match run(login, reach, &["look-ssh"]) {
         Ok(said) => {
             let (desktop, app) = (desktop_of(&said), app_of(&said));
             let older = look_in(&said).and_then(older_there);
@@ -1064,8 +1076,8 @@ pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switch
     }
     // Starts the account's Hide and has it answer for the account.
     let start = || -> Result<(), &'static str> {
-        start_core(login, switch.reach)?;
-        match look_on(login, switch.reach) {
+        start_core(login, reach)?;
+        match look_on(login, reach) {
             Looked::Ready => Ok(()),
             Looked::NotReached => Err(unreached),
             _ => Err("ssh_core_not_started"),
@@ -1075,9 +1087,9 @@ pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switch
         // A Hide there older than this build that no app opens is this
         // machine's to update, as a step of the switch, before anything is
         // asked of it (with-hide/hide#3267).
-        Looked::Ready if older == Some(Older::Ours) => update_on(login, switch)?,
+        Looked::Ready if older == Some(Older::Ours) => update_on(login, reach, packages)?,
         Looked::Ready => {}
-        Looked::Absent if switch.install => {
+        Looked::Absent if install => {
             start()?;
         }
         // The operator allowed a Hide there when it was first started.
@@ -1088,7 +1100,7 @@ pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switch
             let system = login
                 .system()
                 .map_err(|error| not_reached(login, "system", &error))?;
-            return Ok(Switched::InstallNeeded { system });
+            return Ok(There::InstallNeeded { system });
         }
         // Older, and opened by an app there, which updates it: the one
         // thing to do is on that computer.
@@ -1104,6 +1116,17 @@ pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switch
         Looked::Refused { .. } => return Err("ssh_refused_there"),
         Looked::NotRunning { .. } => return Err("ssh_hide_not_running"),
         Looked::NotReached => return Err(unreached),
+    }
+    Ok(There::Ready)
+}
+
+/// [`switch`], on a login.
+pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switched, &'static str> {
+    (switch.step)("starting");
+    if let There::InstallNeeded { system } =
+        ready_there(login, switch.reach, switch.packages, switch.install)?
+    {
+        return Ok(Switched::InstallNeeded { system });
     }
     (switch.step)("pairing");
     let accepted = accept_on(
@@ -1158,7 +1181,11 @@ pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switch
 /// switch starts itself: it is stopped and this build's started in its
 /// place. Its terminals outlive the core in their holders, and the new core
 /// takes them up. A refusal is its reason code, with the diagnostic.
-fn update_on(login: &dyn Login, switch: &Switch<'_>) -> Result<(), &'static str> {
+fn update_on(
+    login: &dyn Login,
+    reach: &Reach,
+    packages: &HelperPackages,
+) -> Result<(), &'static str> {
     let unreached = login.channel().not_reached();
     let log = |outcome: &str| {
         hide_core::diagnostic!(serde_json::json!({
@@ -1168,11 +1195,11 @@ fn update_on(login: &dyn Login, switch: &Switch<'_>) -> Result<(), &'static str>
             "outcome": outcome,
         }));
     };
-    match crate::started_cores::raise_on(login, switch.packages) {
+    match crate::started_cores::raise_on(login, packages) {
         Ok(crate::started_cores::Raised::NotKept) => {
             log("restarted");
-            stop_core(login, switch.reach)?;
-            start_core(login, switch.reach)?;
+            stop_core(login, reach)?;
+            start_core(login, reach)?;
         }
         Ok(raised) => log(&format!("{raised:?}").to_lowercase()),
         Err(crate::started_cores::Failure::NotReached) => {
@@ -1186,7 +1213,7 @@ fn update_on(login: &dyn Login, switch: &Switch<'_>) -> Result<(), &'static str>
     }
     // Read again: a Hide that still runs an older build than this one was
     // not updated, whatever the update answered.
-    match run(login, switch.reach, &["look-ssh"]) {
+    match run(login, reach, &["look-ssh"]) {
         Ok(said) => {
             let older = look_in(&said).and_then(older_there);
             match look_of(said) {
@@ -2051,6 +2078,8 @@ mod tests {
     /// it. `app` is that answer; `updated` is set once `core-update` ran.
     struct Server {
         app: bool,
+        /// Whether a Hide of the account's runs there before anything is asked.
+        running: bool,
         /// What its `core-update` does.
         update: Update,
         /// Whether its Hide now runs this build.
@@ -2125,12 +2154,22 @@ mod tests {
                 }
                 ["device", "look-ssh"] if updated => json!({"ok":true,"value":{"look":
                     {"system":"linux","core":true,"running":true,"app":self.app}}}),
+                ["device", "look-ssh"] if !self.running => json!({"ok":false,
+                    "error":{"code":"hide_not_running"},
+                    "look":{"system":"linux","core":true,"running":false,"app":self.app}}),
                 ["device", "look-ssh"] => json!({"ok":false,
                     "error":{"code":"device_connect_unavailable"},
                     "look":{"system":"linux","core":true,"running":true,"app":self.app,
                         "build":"old","release":{"version":"0.0.0","order":0}}}),
                 ["device", "accept-ssh", ..] => {
-                    json!({"ok":true,"value":{"helper":"held","by":"Studio"}})
+                    let accepted = Accepted {
+                        key: PeerKey::from_bytes([9; 32]),
+                        device: "studio".to_owned(),
+                        name: "Studio".to_owned(),
+                        grant: "grant-1".to_owned(),
+                        candidates: Vec::new(),
+                    };
+                    json!({"ok":true,"value":{"helper":"held","by":"Studio","accepted":accepted}})
                 }
                 other => return Err(format!("not scripted: {other:?}")),
             };
@@ -2187,6 +2226,7 @@ mod tests {
         };
         let server = |app: bool, update: Update| Server {
             app,
+            running: true,
             update,
             updated: std::sync::atomic::AtomicBool::new(false),
             asked: std::sync::Mutex::default(),
@@ -2246,6 +2286,68 @@ mod tests {
                 .unwrap()
                 .contains(&"device accept-ssh".to_owned())
         );
+    }
+
+    /// The Add dialog's pairing and `hide device add` take the switch's own
+    /// step before they ask the Hide there anything (with-hide/hide#2854,
+    /// #3267): a stopped Hide no app opens is started, an older one no app
+    /// opens is updated, and one an app opens is left with its line.
+    #[test]
+    fn the_add_dialogs_pairing_starts_or_updates_the_hide_there_first() {
+        let reach = Reach {
+            home: PathBuf::from("/nonexistent"),
+            command_folder: None,
+            hide: None,
+        };
+        let me = Me {
+            device: "this-device".to_owned(),
+            name: "This Mac".to_owned(),
+        };
+        let key = PeerKey::from_bytes([7; 32]);
+        let packages = hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE);
+        let pair = |server: &Server| {
+            pair_on(server, &reach, &packages, "req-1", &me, &key)
+                .map(|paired| paired.accepted.device)
+        };
+        let server = |app: bool, running: bool| Server {
+            app,
+            running,
+            update: Update::Replaces,
+            updated: std::sync::atomic::AtomicBool::new(false),
+            asked: std::sync::Mutex::default(),
+        };
+
+        let stopped = server(false, false);
+        assert_eq!(pair(&stopped), Ok("studio".to_owned()));
+        assert_eq!(
+            *stopped.asked.lock().unwrap(),
+            [
+                "device look-ssh",
+                "connect",
+                "device look-ssh",
+                "device accept-ssh"
+            ]
+        );
+
+        let older = server(false, true);
+        assert_eq!(pair(&older), Ok("studio".to_owned()));
+        assert_eq!(
+            *older.asked.lock().unwrap(),
+            [
+                "device look-ssh",
+                "install",
+                "/home/me/.hide/host-helper/b/hided core-update",
+                "device look-ssh",
+                "device accept-ssh",
+            ]
+        );
+
+        let apps = server(true, true);
+        assert_eq!(pair(&apps).err(), Some("ssh_update_there"));
+        assert_eq!(*apps.asked.lock().unwrap(), ["device look-ssh"]);
+        let apps_stopped = server(true, false);
+        assert_eq!(pair(&apps_stopped).err(), Some("ssh_hide_not_running"));
+        assert_eq!(*apps_stopped.asked.lock().unwrap(), ["device look-ssh"]);
     }
 
     /// A helper device's read and switch run the `hide` beside its node,

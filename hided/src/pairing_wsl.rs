@@ -124,16 +124,18 @@ fn woken(login: &Wsl<'_>, reach: &Reach) -> Looked {
 }
 
 /// Has the Hide `distro` runs save a pending grant for this machine under
-/// `request`, and answers what it said (`pairing_ssh::accept`).
+/// `request`, and answers what it said (`pairing_ssh::pair_on`), after
+/// the step that starts or updates the Hide there (`pairing_ssh::ready_there`).
 pub fn accept(
     access: &WslAccess,
     reach: &Reach,
+    packages: &hide_node::ssh::host::HelperPackages,
     distro: &str,
     request: &str,
     me: &Me,
     key: &PeerKey,
 ) -> Result<Paired, &'static str> {
-    pairing_ssh::pair_on(&Wsl { access, distro }, reach, request, me, key)
+    pairing_ssh::pair_on(&Wsl { access, distro }, reach, packages, request, me, key)
 }
 
 /// One switch of the helper device `distro` is (`pairing_ssh::switch`); a
@@ -407,8 +409,16 @@ esac
         std::fs::write(pc.dir.path().join("home/key"), theirs.to_hex()).unwrap();
         assert_eq!(look(&pc.access, &pc.reach, "Ubuntu"), Looked::Ready);
         let mine = hide_peer::MachineKey::generate().unwrap().public();
-        let paired = accept(&pc.access, &pc.reach, "Ubuntu", "req-1", &me(), &mine)
-            .unwrap_or_else(|code| panic!("{code}"));
+        let paired = accept(
+            &pc.access,
+            &pc.reach,
+            &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
+            "Ubuntu",
+            "req-1",
+            &me(),
+            &mine,
+        )
+        .unwrap_or_else(|code| panic!("{code}"));
         assert_eq!(paired.accepted.key, theirs);
         assert_eq!(
             paired.first,
@@ -795,7 +805,15 @@ esac
             Looked::NotReached
         );
         let mine = hide_peer::MachineKey::generate().unwrap().public();
-        let refused = accept(&gone.access, &gone.reach, "Ubuntu", "r", &me(), &mine);
+        let refused = accept(
+            &gone.access,
+            &gone.reach,
+            &hide_node::ssh::host::HelperPackages::new(None, crate::cli::RELEASE),
+            "Ubuntu",
+            "r",
+            &me(),
+            &mine,
+        );
         assert_eq!(refused.err(), Some("wsl_not_reached"));
         // A name `wsl.exe` would read as something else never reaches it.
         assert_eq!(

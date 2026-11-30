@@ -1467,7 +1467,15 @@ impl Pairing {
                 let asked = Arc::clone(&carriers);
                 let paired = self
                     .wsl_call(&distro, move || {
-                        pairing_wsl::accept(asked.access(), &reach, &target, &request, &me, &key)
+                        pairing_wsl::accept(
+                            asked.access(),
+                            &reach,
+                            &this_build(),
+                            &target,
+                            &request,
+                            &me,
+                            &key,
+                        )
                     })
                     .await??;
                 let answer = json!({
@@ -2424,7 +2432,14 @@ impl Pairing {
         let (me, key) = (self.me.clone(), peers.key());
         let paired = login
             .step(move |upstream, reach| {
-                pairing_ssh::pair_on(&pairing_ssh::Ssh(upstream), reach, &request, &me, &key)
+                pairing_ssh::pair_on(
+                    &pairing_ssh::Ssh(upstream),
+                    reach,
+                    &this_build(),
+                    &request,
+                    &me,
+                    &key,
+                )
             })
             .await
             .map_err(|code| (code, None))?

@@ -874,7 +874,8 @@ async fn a_pc_reaches_its_distributions_hide_through_hide_device_carry() {
     let (asking, asked) = (access.clone(), reach.clone());
     let paired = tokio::task::spawn_blocking(move || {
         assert_eq!(pairing_wsl::look(&asking, &asked, "Ubuntu"), Looked::Ready);
-        pairing_wsl::accept(&asking, &asked, "Ubuntu", "request-1", &me, &key)
+        let packages = hide_node::ssh::host::HelperPackages::new(None, hided::cli::RELEASE);
+        pairing_wsl::accept(&asking, &asked, &packages, "Ubuntu", "request-1", &me, &key)
     })
     .await
     .unwrap()
