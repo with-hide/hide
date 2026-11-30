@@ -2307,7 +2307,6 @@ impl LabelWorker {
                 "message": "A stopped turn's answer, or the call its dialog asks about, never reached its session file; the read waits for the agent's next state change",
             }));
         }
-        eprintln!("DBG await {pane_id} seq={seq:?} watched={watched:?} wait={wait:?}");
         pane.answer_unwritten = Some(AnswerWait {
             owner: owner.clone(),
             stop: seq,
@@ -2322,7 +2321,6 @@ impl LabelWorker {
     /// A watched session file was written, or changes were lost (`None`):
     /// each stop waiting on it is read again now.
     fn read_written(&mut self, path: Option<&std::path::Path>) {
-        eprintln!("DBG written {path:?}");
         for pane in self.panes.values_mut() {
             let Some(watched) = pane
                 .answer_unwritten
@@ -2366,7 +2364,6 @@ impl LabelWorker {
             }
         };
         let followed = started.and_then(|mut watch| watch.follow(&wanted).map(|()| watch));
-        eprintln!("DBG follow {wanted:?} ok={}", followed.is_ok());
         match followed {
             Ok(watch) => self.session_watch = Some(watch),
             Err(error) => {

@@ -44,8 +44,10 @@ pub struct ConfirmedLabelSession {
         deserialize_with = "deserialize_native_id"
     )]
     pub native_session_id: Option<String>,
-    /// Pi's resolved source, retained as an expectation for later effect proofs.
-    /// This stays on the authenticated reader boundary, never in UI snapshots.
+    /// The session file the read was made of: Pi's resolved source, retained
+    /// as an expectation for later effect proofs, and the file this machine's
+    /// label reader watches for a stopped turn's record. It stays on the
+    /// authenticated reader boundary, never in UI snapshots.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -247,15 +249,13 @@ fn confirm_metadata(
     Ok(ConfirmedLabelSession {
         owner,
         native_session_id: Some(id),
-        source_path: agent
-            .requires_native_file_proof()
-            .then(|| {
-                path.to_str()
-                    .filter(|path| valid_source_path(path))
-                    .map(str::to_owned)
-                    .ok_or_else(|| anyhow!("label_session_path_invalid"))
-            })
-            .transpose()?,
+        source_path: match path.to_str().filter(|path| valid_source_path(path)) {
+            Some(path) => Some(path.to_owned()),
+            None if agent.requires_native_file_proof() => {
+                return Err(anyhow!("label_session_path_invalid"));
+            }
+            None => None,
+        },
         incarnation: physical.incarnation(),
         bytes: metadata.len(),
     })
