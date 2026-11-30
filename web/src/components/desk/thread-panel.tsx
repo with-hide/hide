@@ -333,6 +333,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
       <ThreadView
         key={paneId ?? ""}
         scrollKey={paneId ? `thread:${paneId}` : null}
+        machine={thread?.machine ?? null}
         job={job}
         running={working}
         workingSince={workingSince}

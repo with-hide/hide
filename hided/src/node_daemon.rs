@@ -562,10 +562,7 @@ fn roots_follow(boundary: Arc<Boundary>) -> crate::node_role::RootsChanged {
 /// file, and for a path under no root the core opened here, which the core
 /// answers as it answers any device's.
 fn own_file(state: &NodeState, event: &Value) -> Option<crate::server::OpenedFile> {
-    let device = event
-        .pointer("/payload/device_id")
-        .and_then(Value::as_str)?;
-    if state.boundary.node() != device {
+    if !read_here(state.boundary.node().as_str(), event) {
         return None;
     }
     let path = event.pointer("/payload/path").and_then(Value::as_str)?;
@@ -573,6 +570,15 @@ fn own_file(state: &NodeState, event: &Value) -> Option<crate::server::OpenedFil
         Err(Refusal::OutsideCheckout) => None,
         opened => Some(opened),
     }
+}
+
+/// Whether a screen's `file_bytes` read is this node's to answer: a file
+/// of this machine named by its path. A sent picture goes up to the core,
+/// which staged it here and reads it back from this node's staging folder
+/// by its name.
+fn read_here(node: &str, event: &Value) -> bool {
+    event.pointer("/payload/device_id").and_then(Value::as_str) == Some(node)
+        && event.pointer("/payload/sent") != Some(&Value::Bool(true))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -584,6 +590,27 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sent picture a screen asks for goes up to the core, which reads it
+    /// back from this node's staging folder; a file of this machine named by
+    /// its path is read here, and another machine's goes up too.
+    #[test]
+    fn a_sent_picture_is_read_through_the_core() {
+        let read = |device: &str, sent: Option<bool>| {
+            let mut payload = serde_json::json!({"device_id": device, "path": "/repo/a.png"});
+            if let Some(sent) = sent {
+                payload["sent"] = Value::Bool(sent);
+            }
+            read_here(
+                "node-a",
+                &serde_json::json!({"kind": "file_bytes", "payload": payload}),
+            )
+        };
+        assert!(read("node-a", None));
+        assert!(read("node-a", Some(false)));
+        assert!(!read("node-a", Some(true)));
+        assert!(!read("node-b", None));
+    }
 
     /// The node's boundary holds the checkout roots the core opened over
     /// the link as the core opens them, and none once a link ends: a
