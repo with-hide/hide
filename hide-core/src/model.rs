@@ -236,6 +236,11 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_optional_shared")]
     pub session_thread_history: Option<Arc<SessionThreadHistorySnapshot>>,
+    /// A find over the open thread's record, on its own revision so a
+    /// search never re-sends the live page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_optional_shared")]
+    pub session_thread_find: Option<Arc<SessionThreadFindSnapshot>>,
 }
 
 /// A snapshot value that takes a new edit number whenever it may change, so
@@ -9422,6 +9427,7 @@ impl Snapshot {
             session_work_search: None,
             session_thread: None,
             session_thread_history: None,
+            session_thread_find: None,
         }
     }
 }
@@ -9485,6 +9491,7 @@ pub struct SnapshotDeltaPayload {
     pub session_work_search: Option<Arc<crate::links::ledger::SessionSearchSnapshot>>,
     pub session_thread: Option<Arc<SessionThreadSnapshot>>,
     pub session_thread_history: Option<Arc<SessionThreadHistorySnapshot>>,
+    pub session_thread_find: Option<Arc<SessionThreadFindSnapshot>>,
     pub find: PaneFindSnapshot,
 }
 
@@ -9558,6 +9565,8 @@ pub struct SnapshotDeltaWire<'a> {
     pub session_thread: Option<&'a SessionThreadSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_thread_history: Option<&'a SessionThreadHistorySnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_thread_find: Option<&'a SessionThreadFindSnapshot>,
     /// Find state rides top-level rather than in `rest`, because it changes on
     /// every keystroke while a search is open. In `rest` each keystroke would
     /// restamp that revision and resend the whole navigator and ui state
@@ -9616,6 +9625,7 @@ impl<'a> SnapshotDeltaWire<'a> {
             session_work_search: payload.session_work_search.as_deref(),
             session_thread: payload.session_thread.as_deref(),
             session_thread_history: payload.session_thread_history.as_deref(),
+            session_thread_find: payload.session_thread_find.as_deref(),
             find: &payload.find,
         }
     }
