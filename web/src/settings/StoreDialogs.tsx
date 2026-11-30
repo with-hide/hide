@@ -10,6 +10,7 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTi
 import { Input } from "../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { useInterfaceTranslation } from "../i18n/client";
+import { composingKey } from "../keys";
 import { cn } from "../lib/utils";
 import type { Device, McpPastedServer, McpReach, McpServer, StoreAdoptConfirmation, StoreAsk, StoreFoundSkill, StoreItem, StoreItemKind, StorePreview, StoreRefusalCause, StoreReport, StoreUpdateDiff } from "../snapshot";
 import { agentShortName, addInput, keyNames, previewSource, serverLine, versionValue } from "./skillsMcp";
@@ -181,7 +182,7 @@ export function AddDialog({ device, name, report, shown, local, actions, onClose
         placeholder={local ? t("store.add.placeholder") : `${t("store.add.placeholder")} · ${t("store.add.folderPlaceholder", { device: name })}`}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) next();
+          if (event.key === "Enter" && !composingKey(event)) next();
         }}
         aria-label={t("store.add.placeholder")}
         data-store-add-input="true"
