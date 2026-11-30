@@ -79,7 +79,8 @@ fn other_build(built: &Path, at: &Path) {
     } else {
         use std::io::Write as _;
         let mut file = std::fs::OpenOptions::new().append(true).open(at).unwrap();
-        file.write_all(b"\0hide update-on-connect old build\0").unwrap();
+        file.write_all(b"\0hide update-on-connect old build\0")
+            .unwrap();
     }
 }
 
@@ -89,7 +90,11 @@ fn logged(state: &Path, kinds: &[&str]) -> Vec<Value> {
         .unwrap_or_default();
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|row| row["kind"].as_str().is_some_and(|kind| kinds.contains(&kind)))
+        .filter(|row| {
+            row["kind"]
+                .as_str()
+                .is_some_and(|kind| kinds.contains(&kind))
+        })
         .collect()
 }
 
@@ -243,23 +248,30 @@ async fn the_first_connection_to_an_older_hide_this_machine_started_opens_once_a
     })
     .unwrap();
     let update_ended = started.elapsed();
-    wait_within("the guest's node on its host, after the update", CONNECTS_WITHIN, || {
-        last = screen.snapshot()?;
-        let ready = last
-            .pointer("/navigator/devices")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .any(|row| row["id"] == HOST && row["host"]["state"] == "ready");
-        let node_ready = logged(&guest_state, &["host.establish_stage"])
-            .iter()
-            .filter(|row| row["stage"] == "ready")
-            .count();
-        // Ready on a node whose link came after the update's end.
-        Ok((ready && logged(&guest_state, &["host.retry_scheduled", "host.closed"]).is_empty()
-            || ready && node_ready > 1)
-            .then_some(()))
-    })
+    wait_within(
+        "the guest's node on its host, after the update",
+        CONNECTS_WITHIN,
+        || {
+            last = screen.snapshot()?;
+            let ready = last
+                .pointer("/navigator/devices")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|row| row["id"] == HOST && row["host"]["state"] == "ready");
+            let node_ready = logged(&guest_state, &["host.establish_stage"])
+                .iter()
+                .filter(|row| row["stage"] == "ready")
+                .count();
+            // Ready on a node whose link came after the update's end.
+            Ok(
+                (ready
+                    && logged(&guest_state, &["host.retry_scheduled", "host.closed"]).is_empty()
+                    || ready && node_ready > 1)
+                    .then_some(()),
+            )
+        },
+    )
     .unwrap_or_else(|error| panic!("{error:#}: {}", last["navigator"]["devices"]));
     let connected = started.elapsed();
     eprintln!(
@@ -296,7 +308,9 @@ async fn the_first_connection_to_an_older_hide_this_machine_started_opens_once_a
         rows.iter()
             .filter(|row| {
                 row["kind"] == kind
-                    && row["target"].as_str().is_some_and(|target| target.ends_with(HOST))
+                    && row["target"]
+                        .as_str()
+                        .is_some_and(|target| target.ends_with(HOST))
             })
             .count()
     };

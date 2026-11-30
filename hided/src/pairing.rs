@@ -1127,7 +1127,9 @@ impl Pairing {
             }
             raised
         });
-        ended.await.is_ok_and(|raised| raised == Ok(Raised::Updated))
+        ended
+            .await
+            .is_ok_and(|raised| raised == Ok(Raised::Updated))
     }
 
     /// One raise through `login`, on one of this daemon's SSH places.

@@ -1295,22 +1295,36 @@ mod tests {
         let open = |key: PeerKey, cancel: Cancel| {
             let (dialer, packages) = (Arc::clone(&dialer), packages.clone());
             tokio::task::spawn_blocking(move || {
-                dialer.open(&key.to_hex(), "device", &packages, Wake::NotAllowed, &cancel)
+                dialer.open(
+                    &key.to_hex(),
+                    "device",
+                    &packages,
+                    Wake::NotAllowed,
+                    &cancel,
+                )
             })
         };
         let stuck_cancel = Cancel::default();
         let stuck_dial = open(stuck_key, stuck_cancel.clone());
-        let opened = within("the other machine's node link", open(other_key, Cancel::default()))
-            .await
-            .unwrap()
-            .unwrap_or_else(|error| panic!("the other machine's node: {error}"));
+        let opened = within(
+            "the other machine's node link",
+            open(other_key, Cancel::default()),
+        )
+        .await
+        .unwrap()
+        .unwrap_or_else(|error| panic!("the other machine's node: {error}"));
         assert!(
             !stuck_dial.is_finished(),
             "the stuck machine's connection still waits on its own update"
         );
         (opened.close)();
         stuck_cancel.cancel();
-        assert!(within("the stuck dial's end", stuck_dial).await.unwrap().is_err());
+        assert!(
+            within("the stuck dial's end", stuck_dial)
+                .await
+                .unwrap()
+                .is_err()
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -709,11 +709,12 @@ fn installed(env: &Env) -> bool {
         || hide_kit::app::present(&env.state_dir).unwrap_or(false)
         || std::fs::read_dir(hide_kit::layout::core_root(&env.home)).is_ok_and(|mut builds| {
             builds.any(|build| {
-                build.is_ok_and(|build| hide_kit::is_build_name(&build.file_name().to_string_lossy()))
+                build.is_ok_and(|build| {
+                    hide_kit::is_build_name(&build.file_name().to_string_lossy())
+                })
             })
         })
 }
-
 
 fn carried(env: &Env, ssh: bool) -> Result<(), String> {
     use std::io::Read as _;

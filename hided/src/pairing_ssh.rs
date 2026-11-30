@@ -1026,7 +1026,13 @@ pub(crate) fn switch_on(login: &dyn Login, switch: &Switch<'_>) -> Result<Switch
     // its pairing leaves it with nothing to keep it running, and nobody
     // can open it there. This machine starts it again; one an app opens
     // is the app's to open, and one that did not say is left alone.
-    let stopped = matches!(looked, Looked::NotRunning { app: Some(false), .. });
+    let stopped = matches!(
+        looked,
+        Looked::NotRunning {
+            app: Some(false),
+            ..
+        }
+    );
     // A target this machine would start a Hide on is asked nothing more
     // when it may not start one there: said before the operator is asked
     // to allow it, and before anything is started.
@@ -1272,7 +1278,11 @@ mod tests {
         );
         // A Hide that is installed and does not run, with whether an app
         // opens it when its look says.
-        for (app, read) in [(json!(false), Some(false)), (json!(true), Some(true)), (Value::Null, None)] {
+        for (app, read) in [
+            (json!(false), Some(false)),
+            (json!(true), Some(true)),
+            (Value::Null, None),
+        ] {
             assert_eq!(
                 look_of(said(
                     1,
@@ -1302,7 +1312,11 @@ mod tests {
             look_of(said(2, b"usage: hide device list\n")),
             Looked::UpdateThere
         );
-        for code in ["usage", "device_connect_unavailable", "caller_origin_unavailable"] {
+        for code in [
+            "usage",
+            "device_connect_unavailable",
+            "caller_origin_unavailable",
+        ] {
             assert_eq!(
                 look_of(said(1, &line(json!({"ok":false,"error":{"code":code}})))),
                 Looked::Refused {
@@ -1317,9 +1331,11 @@ mod tests {
         let running = |version: &str, app: Value| {
             look_of(said(
                 1,
-                &line(json!({"ok":false,"error":{"code":"device_connect_unavailable"},
+                &line(
+                    json!({"ok":false,"error":{"code":"device_connect_unavailable"},
                     "look":{"system":"linux","core":true,"running":true,"app":app,
-                        "build":"b","release":{"version":version,"order":0}}})),
+                        "build":"b","release":{"version":version,"order":0}}}),
+                ),
             ))
         };
         assert_eq!(running("0.0.0", json!(false)), Looked::Ready);
@@ -2037,13 +2053,18 @@ mod tests {
         fn run(&self, argv: &[String], _cap: usize, _within: Duration) -> Result<Ran, String> {
             use std::sync::atomic::Ordering;
             let words: Vec<&str> = match argv {
-                [sh, _, _, _, words @ ..] if sh == "sh" => words.iter().map(String::as_str).collect(),
-                [program, words @ ..] => {
-                    std::iter::once(program.as_str()).chain(words.iter().map(String::as_str)).collect()
+                [sh, _, _, _, words @ ..] if sh == "sh" => {
+                    words.iter().map(String::as_str).collect()
                 }
+                [program, words @ ..] => std::iter::once(program.as_str())
+                    .chain(words.iter().map(String::as_str))
+                    .collect(),
                 [] => return Err("nothing to run".to_owned()),
             };
-            self.asked.lock().unwrap().push(words.iter().take(2).copied().collect::<Vec<_>>().join(" "));
+            self.asked
+                .lock()
+                .unwrap()
+                .push(words.iter().take(2).copied().collect::<Vec<_>>().join(" "));
             let updated = self.updated.load(Ordering::SeqCst);
             let answer = match words.as_slice() {
                 [_, "core-update", ..] => {
@@ -2056,7 +2077,9 @@ mod tests {
                     "error":{"code":"device_connect_unavailable"},
                     "look":{"system":"linux","core":true,"running":true,"app":self.app,
                         "build":"old","release":{"version":"0.0.0","order":0}}}),
-                ["device", "accept-ssh", ..] => json!({"ok":true,"value":{"helper":"held","by":"Studio"}}),
+                ["device", "accept-ssh", ..] => {
+                    json!({"ok":true,"value":{"helper":"held","by":"Studio"}})
+                }
                 other => return Err(format!("not scripted: {other:?}")),
             };
             Ok(Ran {

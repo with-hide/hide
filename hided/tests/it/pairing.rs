@@ -35,9 +35,9 @@ mod guest_work;
 mod moved_core;
 #[cfg(unix)]
 mod released_ssh_host;
+mod remote_view;
 #[cfg(unix)]
 mod update_on_connect;
-mod remote_view;
 
 /// The machine id the guest daemon runs under, so one host is two machines.
 const GUEST: &str = "pairing-guest";
