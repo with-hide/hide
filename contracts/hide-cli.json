@@ -6678,6 +6678,7 @@
                 "agent_not_set_up",
                 "agent_hook_untrusted",
                 "agent_hook_missing",
+                "agent_too_old",
                 "agent_hook_unconfirmed",
                 "agent_hook_unchecked",
                 "intent_conflict",
@@ -12393,7 +12394,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:a46e499322141d29c8554c860459c11266a246815ede620413323f7a72908d31",
+    "digest": "sha256:b3d252b40f8a14078fd77c5f5e5faac45a7fd1d3184645e159b58e8288ed7f31",
     "envelopes": {
         "access": {
             "answer": "value",

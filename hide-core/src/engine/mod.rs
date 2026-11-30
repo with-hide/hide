@@ -682,7 +682,7 @@ pub struct EngineHandle {
     /// machine's session by; `None` for a test's engine.
     own_scope: Option<std::path::PathBuf>,
     /// The Hide installation whose panes this engine starts, as the embedder
-    /// that owns the machine read it (`hide_host::kit::running_install`), so
+    /// that owns the machine decided it (`hide_host::kit::Installation`), so
     /// the core composes the hooks' records folder by the one rule those
     /// panes' hooks apply; `None` for a pane that names none.
     own_install: Option<String>,
@@ -709,7 +709,7 @@ impl EngineHandle {
     ///
     /// `install` is the Hide installation whose panes this engine starts, as
     /// the embedder that owns this machine names it
-    /// (`hide_host::kit::running_install`); the core never reads it from this
+    /// (`hide_host::kit::Installation`); the core never reads it from this
     /// process itself (PRD core-host-node D-21); the core composes the
     /// hooks' records folder from it ([`Self::own_install`]).
     pub fn own(

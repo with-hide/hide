@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
+use hide_host::kit::Installation;
 use hide_host::serve::KitPlace;
 use hide_platform::user_agents::{Linger, UserAgents};
 use serde::Serialize;
@@ -216,27 +217,33 @@ pub fn agents_for(home: &Path) -> UserAgents {
     UserAgents::of_home(home)
 }
 
-/// Decides once, at the core's start on `state_dir`, where its kit comes
-/// from ([`core_kit`]) and so which installation its panes name
-/// (`hide_host::kit::adopt_kit`), before anything starts a pane or reads
-/// that name. A core a login item runs from a copy of the app's build in the
-/// install root, on a folder the app opened with its package still there
-/// (`hide_kit::app`), is the app's own core, run from a copy so the app can
-/// be replaced under it: it installs the app's kit and answers as the app, so
-/// the panes the app's own daemon started keep reaching it and the ones it
-/// starts reach the app's daemon after it. Any other core installs from the
-/// program it runs (`KitPlace::of_program`, for the account's home as the
-/// core reads it), and one that installs nothing names no installation. A core run from a build in the install root answers the
-/// panes that name either of its two names whichever it starts panes under:
-/// the app's package can come or go between two starts of the same login
-/// item, and the panes, which outlive a start, keep the name they were
-/// started under. A note that cannot be read leaves the core its own
+/// The installation the core on `state_dir` is, decided once at its start,
+/// before anything starts a pane, and handed to everything that starts its
+/// panes, keeps its kit and answers a pane's `hide`
+/// (`hide_host::kit::Installation`). A core a login item runs from a copy of
+/// the app's build in the install root, on a folder the app opened with its
+/// package still there (`hide_kit::app`), is the app's own core, run from a
+/// copy so the app can be replaced under it: it installs the app's kit and
+/// answers as the app, so the panes the app's own daemon started keep
+/// reaching it and the ones it starts reach the app's daemon after it. Any
+/// other core installs from the program it runs (`KitPlace::of_program`, for
+/// the account's home as the core reads it), and one that installs nothing
+/// names no installation. A core run from a build in the install root
+/// answers the panes that name either of its two names whichever it starts
+/// panes under: the app's package can come or go between two starts of the
+/// same login item, and the panes, which outlive a start, keep the name they
+/// were started under. A note that cannot be read leaves the core its own
 /// installation and is logged.
-pub fn adopt_core_kit(home: &Path, state_dir: &Path) {
-    let program = std::env::current_exe().ok();
-    let in_root = program
-        .as_deref()
-        .is_some_and(|program| in_core_root(program, home));
+pub fn core_installation(home: &Path, state_dir: &Path) -> Installation {
+    installation_of(std::env::current_exe().ok().as_deref(), home, state_dir)
+}
+
+/// [`core_installation`] of a core running `program`.
+fn installation_of(program: Option<&Path>, home: &Path, state_dir: &Path) -> Installation {
+    let Some(program) = program else {
+        return Installation::default();
+    };
+    let in_root = in_core_root(program, home);
     let package = if in_root {
         noted_package(state_dir)
     } else {
@@ -249,29 +256,17 @@ pub fn adopt_core_kit(home: &Path, state_dir: &Path) {
     } else {
         hide_platform::host::home_dir().ok()
     };
-    let kit = match (&package, &program) {
-        (Some(package), _) => KitPlace::Bundled(package.clone()),
-        (None, Some(program)) => KitPlace::of_program(program, account.as_deref()),
-        (None, None) => KitPlace::Standalone,
+    let kit = match package {
+        Some(package) => KitPlace::Bundled(package),
+        None => KitPlace::of_program(program, account.as_deref()),
     };
-    if let Some(program) = &program {
-        let also = if in_root {
-            vec![hide_agent_hooks::route::APP_INSTALL.to_owned()]
-        } else {
-            Vec::new()
-        };
-        hide_host::kit::adopt_kit(&kit, program, &also);
-    }
-    let _ = CORE_KIT.set(kit);
+    let also = if in_root {
+        vec![hide_agent_hooks::route::APP_INSTALL.to_owned()]
+    } else {
+        Vec::new()
+    };
+    Installation::of(kit, program, &also)
 }
-
-/// Where the core's own node installs its kit from, as [`adopt_core_kit`]
-/// decided it at the core's start; nothing for a core that never decided.
-pub fn core_kit() -> KitPlace {
-    CORE_KIT.get().cloned().unwrap_or(KitPlace::Standalone)
-}
-
-static CORE_KIT: std::sync::OnceLock<KitPlace> = std::sync::OnceLock::new();
 
 /// Whether `program` is a build in `home`'s install root, where a paired
 /// machine's login item runs its core from.

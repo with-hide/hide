@@ -67,7 +67,7 @@ export function KitProblem({ device, actions, onAct }: { device: Device; actions
   const worst = problems.some((part) => part.state === "failed") ? "error" : "warn";
   return (
     <div className="flex flex-wrap items-center gap-x-sm gap-y-xs" data-kit-problem={device.id} data-machine-kit={`${device.id}:${kit.busy ? "busy" : "attention"}`}>
-      <Status tone={worst}>{t("devices.kitProblem", { parts: problems.map((part) => `${part.label}: ${kitPartText(part, t)}`).join("; ") })}</Status>
+      <Status tone={worst}>{t("devices.kitProblem", { parts: problems.map((problem) => `${problem.label}: ${kitPartText(problem, t)}`).join("; ") })}</Status>
       {kit.offers_reinstall ? (
         <Button
           variant="secondary"

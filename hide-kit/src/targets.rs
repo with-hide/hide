@@ -776,11 +776,22 @@ fn observe_hook(target: &KitTarget, own: &Own, kind: HookKind, detection: &Detec
     }
 }
 
-fn install_hook(target: &KitTarget, own: &Own, kind: HookKind) -> Result<(), String> {
+/// Writes the hook piece `code` of one profile account, the record key
+/// `key`, first forgetting it in the part of each installation whose
+/// entries the write takes over ([`crate::record::taking_over`]).
+fn install_hook(
+    target: &KitTarget,
+    own: &Own,
+    kind: HookKind,
+    record: &mut Record,
+    code: &str,
+    key: &str,
+) -> Result<(), String> {
     let at = own.at(&target.home);
+    let taking_over = crate::record::taking_over(record, &target.home, code, Some(key));
     match kind {
-        HookKind::Part(runtime) => crate::hooks::install(target, runtime, at),
-        HookKind::Guidance(agent) => install_guidance(target, agent, at),
+        HookKind::Part(runtime) => crate::hooks::install(target, runtime, at, taking_over),
+        HookKind::Guidance(agent) => install_guidance(target, agent, at, taking_over),
         HookKind::Plugin(dialect) => plugin_install(target, dialect, at),
     }
 }
@@ -794,45 +805,51 @@ fn take_out(
     own: &Own,
     places: &Places,
     held: &BTreeSet<PathBuf>,
-    record: &Record,
+    record: &mut Record,
 ) -> Result<bool, String> {
     checked(&own.root, &own.folder).map_err(|reason| reason.text)?;
-    let touch = Touch::TakeOut { held, record };
     // A path that could not be read is tried again by the next pass; one
     // Hide may not touch stays for good.
-    let may = |spot: &Spot| match judged(own, spot, touch) {
-        Ok(_) => Ok(true),
-        Err(reason) if reason.why.cause == PartCause::Unreadable => Err(reason.text),
-        Err(reason) => {
-            log("profile_target.left", Some(&own.key), &reason.text);
-            Ok(false)
-        }
-    };
+    let may =
+        |spot: &Spot, record: &Record| match judged(own, spot, Touch::TakeOut { held, record }) {
+            Ok(_) => Ok(true),
+            Err(reason) if reason.why.cause == PartCause::Unreadable => Err(reason.text),
+            Err(reason) => {
+                log("profile_target.left", Some(&own.key), &reason.text);
+                Ok(false)
+            }
+        };
     let at = own.at(&target.home);
     let install = Some(target.install.as_str());
     let mut removed = false;
-    if let Some((kind, _, spot)) = &places.hook
-        && may(spot)?
+    if let Some((kind, code, spot)) = &places.hook
+        && may(spot, record)?
     {
+        // Another installation's entries taken out with this one's are
+        // recorded first, as a write records them.
+        let taking_over = crate::record::taking_over(record, &target.home, code, Some(&own.key));
         removed |= match *kind {
-            HookKind::Part(runtime) => match crate::hooks::remove(target, runtime, at) {
-                RemoveOutcome::Removed => true,
-                RemoveOutcome::Absent => false,
-                RemoveOutcome::Kept { reason } | RemoveOutcome::Failed { reason } => {
-                    return Err(reason);
+            HookKind::Part(runtime) => {
+                match crate::hooks::remove(target, runtime, at, taking_over) {
+                    RemoveOutcome::Removed => true,
+                    RemoveOutcome::Absent => false,
+                    RemoveOutcome::Kept { reason } | RemoveOutcome::Failed { reason } => {
+                        return Err(reason);
+                    }
                 }
-            },
+            }
             HookKind::Guidance(agent) => {
-                hide_agent_hooks::guidance::remove(agent, at, install)
+                hide_agent_hooks::guidance::remove_with(agent, at, install, taking_over)
                     .map_err(|failure| failure.message())?
                     .removed_entries
                     > 0
             }
+            // Each installation's plugin is a file of its own name.
             HookKind::Plugin(dialect) => plugin::of(dialect).remove(at, install)?,
         };
     }
     if let Some(spot) = &places.skill
-        && may(spot)?
+        && may(spot, record)?
     {
         removed |= remove_skill_in(&spot.location)?;
     }
@@ -938,7 +955,8 @@ fn pass_own(
     pieces: &mut BTreeSet<String>,
     detection: &Detection,
     kept: &BTreeSet<PathBuf>,
-    record: &Record,
+    record: &mut Record,
+    key: &str,
 ) -> Pieces {
     let hook = places.hook.as_ref();
     let skill = places.skill.as_ref();
@@ -947,6 +965,23 @@ fn pass_own(
         hook: hook.map(|(_, _, spot)| piece(state, reason.clone(), at(spot))),
         skill: skill.map(|spot| piece(state, reason.clone(), at(spot))),
     };
+    // An installation that keeps nothing reads a profile account's pieces as
+    // the account's own Hide's, as it reads the default account's, before
+    // anything is observed or written.
+    if target.keeps_nothing() {
+        let kept = |spot: &Spot| {
+            let location = spot.location.display().to_string();
+            piece(
+                ComponentState::Absent,
+                Some(crate::kept_by_account(location.clone())),
+                Some(location),
+            )
+        };
+        return Pieces {
+            hook: hook.map(|(_, _, spot)| kept(spot)),
+            skill: skill.map(kept),
+        };
+    }
     let turning_off =
         matches!(mode, Mode::Apply { scope, .. } if scope.agent_off.contains(own.adapter.id));
     if turning_off {
@@ -974,7 +1009,7 @@ fn pass_own(
     let mut decide = |code: &str,
                       spot: &Spot,
                       observe: &dyn Fn() -> Observed,
-                      install: &dyn Fn() -> Result<(), String>|
+                      install: &mut dyn FnMut() -> Result<(), String>|
      -> PieceReport {
         let recorded = pieces.contains(code);
         // A piece Hide may not write is left as it is, and said so.
@@ -997,7 +1032,7 @@ fn pass_own(
                 | Observed::Absent(_)
                 | Observed::Unsupported(_) => false,
             };
-        let failure = install_now.then(install).and_then(Result::err);
+        let failure = install_now.then(&mut *install).and_then(Result::err);
         let after = if install_now && failure.is_none() {
             observe()
         } else {
@@ -1014,7 +1049,7 @@ fn pass_own(
             code,
             spot,
             &|| observe_hook(target, own, *kind, detection),
-            &|| install_hook(target, own, *kind),
+            &mut || install_hook(target, own, *kind, record, code, key),
         )
     });
     let skill_report = skill.map(|spot| {
@@ -1022,7 +1057,7 @@ fn pass_own(
             &skill_code(own.adapter.skill_dir),
             spot,
             &|| observe_skill_at(&spot.location),
-            &|| install_skill_in(&spot.location, restore),
+            &mut || install_skill_in(&spot.location, restore),
         )
     });
     // Codex asks the operator to review a hook it has not trusted, in each
@@ -1166,6 +1201,7 @@ fn pass(
             detection,
             &kept,
             record,
+            key,
         );
         if matches!(mode, Mode::Apply { .. }) {
             let skill_root = places
@@ -1255,7 +1291,7 @@ fn pass(
 /// log.
 fn release(
     target: &KitTarget,
-    record: &Record,
+    record: &mut Record,
     key: &str,
     gone: &TargetRecord,
     kept: &BTreeSet<PathBuf>,
@@ -1414,14 +1450,15 @@ pub(crate) fn status(
 /// Takes Hide's pieces out of every profile account this installation
 /// recorded, for a machine leaving Hide (`crate::remove`): one outcome per
 /// account, named by its key.
-pub(crate) fn remove(target: &KitTarget, record: &Record) -> Vec<(String, RemoveOutcome)> {
+pub(crate) fn remove(target: &KitTarget, record: &mut Record) -> Vec<(String, RemoveOutcome)> {
     let defaults = default_files(&target.home, &target.install);
     record
         .targets()
-        .iter()
+        .clone()
+        .into_iter()
         .map(|(key, known)| {
             let outcome = match locate(&target.home, &known.agent, &known.account) {
-                Ok(Located::Own(own)) if own.key == *key => {
+                Ok(Located::Own(own)) if own.key == key => {
                     let places = Places::of(&own, &target.home, &target.install);
                     match take_out(target, &own, &places, &defaults, record) {
                         Ok(true) => RemoveOutcome::Removed,
