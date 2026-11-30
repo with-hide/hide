@@ -11,6 +11,7 @@
 // The connection moves or splits none of this computer's work, and the scene
 // says nothing of the kind.
 
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { DeviceWays, WayBadge, type WaysState } from "../../settings/DeviceWays";
@@ -67,10 +68,25 @@ const NO_ACTIONS = {} as Actions;
 /** The device's system, as the row names it: a product's name, in no language. */
 const SYSTEM = "macOS";
 const noop = () => undefined;
+/** The pointer's place before the button was measured: where it stands in a Korean window. */
+const POINTER_FALLBACK = { left: 42, top: 89 };
 
 export function ConnectScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const { scroll, step, done, beat } = connectBeat(at);
+  const scene = useRef<HTMLDivElement>(null);
+  // Where 서버로 연결 stands once the page has scrolled to it, in percent of
+  // the scene: its words, and so its place, follow the language and the width.
+  const [button, setButton] = useState(POINTER_FALLBACK);
+  useLayoutEffect(() => {
+    if (at < SCROLL_END || at >= PRESS || !scene.current) return;
+    const root = scene.current.getBoundingClientRect();
+    const press = scene.current.querySelector("[data-device-switch]")?.getBoundingClientRect();
+    if (!press || root.width === 0 || root.height === 0) return;
+    const left = ((press.left + press.width * 0.6 - root.left) / root.width) * 100;
+    const top = ((press.top + press.height * 0.4 - root.top) / root.height) * 100;
+    setButton((was) => (Math.abs(was.left - left) < 0.5 && Math.abs(was.top - top) < 0.5 ? was : { left, top }));
+  }, [at]);
   const name = t("whatsNewScene.connect.mini");
   const state: WaysState = {
     deviceId: "scene-mini",
@@ -86,7 +102,7 @@ export function ConnectScene({ at }: SceneProps) {
     onSwitch: noop,
   };
   return (
-    <div className="wns-ways relative aspect-[2/1] overflow-hidden bg-dialog text-foreground" style={{ "--wns-picture-at": `-${Math.round(pictureAt(at))}ms` } as React.CSSProperties} data-whats-new-scene="connect" data-scene-beat={beat} aria-hidden inert>
+    <div ref={scene} className="wns-ways relative aspect-[2/1] overflow-hidden bg-dialog text-foreground" style={{ "--wns-picture-at": `-${Math.round(pictureAt(at))}ms` } as React.CSSProperties} data-whats-new-scene="connect" data-scene-beat={beat} aria-hidden inert>
       <style>{SCENE_CSS}{SCRUB_CSS}</style>
       <div className="absolute inset-x-0" style={{ top: `${scroll * 100}%`, transform: `translateY(${-scroll * 100}%)` }} data-scene-page>
         <Row
@@ -105,7 +121,7 @@ export function ConnectScene({ at }: SceneProps) {
           <Status tone="live">{t("devices.line.ready")}</Status>
         </Row>
       </div>
-      <ScenePointer left={42} top={89} shown={at >= POINT && at < PRESS + 300} pressed={at >= PRESS} />
+      <ScenePointer left={button.left} top={button.top} shown={at >= POINT && at < PRESS + 300} pressed={at >= PRESS} />
     </div>
   );
 }
