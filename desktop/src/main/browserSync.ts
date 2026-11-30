@@ -306,6 +306,8 @@ export function remotePagePartition(device: string, key: string, pairing: string
 export const REMOTE_PAGE_PARTITION = "persist:hide-remote-page-";
 /** The name every remote screen's file page storage starts with (`remoteFilePartition`). */
 export const REMOTE_FILE_PARTITION = "hide-remote-file-";
+/** The name every remote screen's storage of one device's routed pages starts with (`remoteDevicePartition`). */
+export const REMOTE_DEVICE_PARTITION = "hide-remote-device-";
 
 /**
  * The storage of the file pages another computer's screen shows here (that
@@ -318,23 +320,42 @@ export function remoteFilePartition(device: string, key: string, pairing: string
   return `${REMOTE_FILE_PARTITION}${pairHash(device, key, pairing)}`;
 }
 
+/**
+ * The storage of the loopback pages of one of that computer's devices
+ * (`page`, the device whose page it is, as `/page-route` names it), which
+ * load from the route that computer made for them as its own window loads
+ * them: one in-memory partition per machine, key, pairing and device, apart
+ * from that screen's logins and its file pages, so a device's
+ * `127.0.0.1` page shares no cookie with that computer's own or with a
+ * checkout's HTML, and gone with the pair or the app (with-hide/hide#3086).
+ */
+export function remoteDevicePartition(device: string, key: string, pairing: string, page: string): string {
+  return `${REMOTE_DEVICE_PARTITION}${pairHash(device, key, `${pairing}\u0000${page}`)}`;
+}
+
 function pairHash(device: string, key: string, pairing: string): string {
   return createHash("sha256").update(`${device}\u0000${key}\u0000${pairing}`).digest("hex").slice(0, 32);
 }
 
 /**
  * Whether a route another computer answers for a page of its screen loads
- * from where it may (TF1): a web page from its own address, and a file page
- * only from that computer's own loopback over plain HTTP, a numeric address
- * with a port, which the screen's proxy carries to that computer; never a
- * file, a name, or anything that reaches this computer.
+ * from where it may (TF1): a web page from its own address; a file page
+ * only from that computer's own loopback over plain HTTP, and a loopback
+ * page of one of its devices (with-hide/hide#3086) only from that
+ * computer's own loopback in its own scheme, each a numeric address with a
+ * port, which the screen's proxy carries to that computer; never a file, a
+ * name, or anything that reaches this computer.
  */
 export function remoteRouteAddress(route: PageRoute): boolean {
-  if (protocolOf(route.source_url) !== "file:") return route.url === route.source_url;
+  const file = protocolOf(route.source_url) === "file:";
+  if (route.url === route.source_url) return !file;
   try {
+    const source = new URL(route.source_url);
+    if (!file && !isLoopbackHost(source.hostname)) return false;
     const address = new URL(route.url);
     const loopback = /^127(?:\.\d{1,3}){3}$/.test(address.hostname) || address.hostname === "[::1]";
-    return address.protocol === "http:" && loopback && address.port !== "" && address.username === "" && address.password === "";
+    const scheme = file ? address.protocol === "http:" : address.protocol === source.protocol;
+    return scheme && loopback && address.port !== "" && address.username === "" && address.password === "";
   } catch {
     return false;
   }
@@ -439,6 +460,17 @@ export function sameFileAddress(a: string, b: string): boolean {
     const one = new URL(a);
     const other = new URL(b);
     return one.protocol === "file:" && other.protocol === "file:" && one.host === other.host && decodeURIComponent(one.pathname) === decodeURIComponent(other.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether two web addresses share an origin (scheme, host and port): a page's move inside its own site. */
+export function sameWebOrigin(a: string | undefined, b: string): boolean {
+  try {
+    const one = new URL(a ?? "");
+    const other = new URL(b);
+    return (one.protocol === "http:" || one.protocol === "https:") && one.origin === other.origin;
   } catch {
     return false;
   }

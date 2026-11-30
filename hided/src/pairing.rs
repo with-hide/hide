@@ -1741,7 +1741,15 @@ impl Pairing {
                 lock(&self.raises).ask_again(paired.key);
                 peers.network_changed();
                 self.look.send_modify(|count| *count += 1);
-                Ok(json!({ "device_id": paired.machine.device_id }))
+                let mut answer = json!({ "device_id": paired.machine.device_id });
+                // The work this machine runs there has a link of its own,
+                // which a connected machine can still have lost: it is
+                // tried again with the machine, as the core answers it.
+                if let Some(retried) = self.retry_device(&paired.machine.device_id).await {
+                    answer["started"] = retried["started"].clone();
+                    answer["device"] = retried["device"].clone();
+                }
+                Ok(answer)
             }
             Ask::Update { device } => {
                 let paired = self.named(&peers, &device)?;
@@ -1945,6 +1953,40 @@ impl Pairing {
             install: true,
         };
         self.run(switch, caller).await.map_err(added)
+    }
+
+    /// The core's retry of the device a paired machine is on this one, the
+    /// one an SSH device's `hide device retry` and a row's Reconnect run
+    /// (`DeviceCommand::Retry`): a device that failed gets a new attempt,
+    /// and one that is connected, connecting or waits on the operator is
+    /// left as it is. `None` where the core has no device to answer for: a
+    /// machine this one does not open has none.
+    async fn retry_device(&self, device_id: &str) -> Option<Value> {
+        use hide_core::device_command::DeviceCommand;
+        let core = Arc::clone(&self.core);
+        let retry = DeviceCommand::Retry {
+            device_id: device_id.to_owned(),
+        };
+        let retried = tokio::task::spawn_blocking(move || {
+            let own = core.node().as_str().to_owned();
+            core.device_command(&own, retry)
+        })
+        .await
+        .unwrap_or_else(|_| Err("device_unavailable".to_owned()));
+        match retried {
+            Ok(retried) => Some(retried),
+            Err(code) => {
+                if code != "device_unknown" {
+                    hide_core::diagnostic!(json!({
+                        "component": "pairing",
+                        "kind": "pairing.device_not_retried",
+                        "target": device_id,
+                        "reason": code,
+                    }));
+                }
+                None
+            }
+        }
     }
 
     /// The first step of [`Ask::AddServer`]: adds the machine `alias` names

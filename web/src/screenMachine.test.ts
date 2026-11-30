@@ -132,6 +132,9 @@ describe("a screen another computer's window shows of this one", () => {
     const stop = subscribeViewer(() => undefined);
     // Before the window has said its name, and with no system on the row: a computer, not the viewer's Mac.
     expect(fresh.machineName(pc, "pc", t)).toBe("이 컴퓨터");
+    // Nor by its own row's system, which names the viewer's machine there too (with-hide/hide issue 3081).
+    const mac = [{ id: "pc", kind: "local", label: null, host: { platform: "macos aarch64" } }] as never;
+    expect(fresh.machineName(mac, "pc", t)).toBe("이 컴퓨터");
     tell!({ language: "ko", name: "window" });
     // Settings' title and its core machine group, and every other own-machine name.
     expect(fresh.machineName(pc, "pc", t)).toBe("window");

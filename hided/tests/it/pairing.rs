@@ -578,6 +578,26 @@ async fn two_hides_pair_by_a_link_and_stop_each_direction_apart() {
         })
         .await;
 
+    // A machine this one opens is a device of its core, and `hide device
+    // retry` tries that device again with the machine: its answer is the
+    // core's, the device after the retry and whether an attempt started.
+    let deadline = Instant::now() + WITHIN;
+    let retried = loop {
+        let ran = guest.run(&["device", "retry", &host_id, "--json"]);
+        assert!(ran.ok, "{}", ran.text());
+        let value = ran.json()["value"].clone();
+        if value["device"].is_object() {
+            break value;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the retry never reached the host's device: {value}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the core makes the machine its device once the daemon told it of the pairing
+    };
+    assert_eq!(retried["device"]["id"], retried["device_id"], "{retried}");
+    assert!(retried["started"].is_boolean(), "{retried}");
+
     // B51, B25: two directions are stopped apart, so a command that names
     // none stops nothing.
     host.run(&["device", "pause", GUEST, "--json"])

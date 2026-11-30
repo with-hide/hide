@@ -630,19 +630,21 @@ impl Runtime {
     }
 
     /// How many of Settings › Mission's candidates name the profile `id`
-    /// of `machine`: the candidates name the core's own machine's profiles,
-    /// so none name another machine's. A delete leaves them as they are,
-    /// naming a profile that is gone (PRD agent-profiles-phase2 B15, B22).
+    /// of `machine`: each names the profile of its agent and name on every
+    /// machine (`Runtime::candidate_profile`). A delete leaves them as they
+    /// are, naming a profile that is gone (PRD agent-profiles-phase2 B15,
+    /// B22).
     fn profile_candidates(&self, machine: &str, id: &ProfileId) -> usize {
-        if machine != self.node.as_str() {
-            return 0;
-        }
         self.snapshot
             .ui_state
             .conductor_settings
             .candidates
             .iter()
-            .filter(|candidate| candidate.profile.as_ref() == Some(id))
+            .filter(|candidate| {
+                self.candidate_profile(candidate, machine)
+                    .flatten()
+                    .is_some_and(|(named, _)| named == *id)
+            })
             .count()
     }
 

@@ -19,6 +19,7 @@ import { cn } from "./lib/utils";
 import { commandLabel } from "./shortcutLabels";
 import { useDeviceTitle, useSidebarColumns } from "./sidebar";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 import { trafficLightSpace, useWindowChrome } from "./windowChrome";
 import { WorkspaceTitle } from "./WorkspaceScreen";
 
@@ -28,6 +29,7 @@ export function TitleRow({ actions }: { actions: Actions }) {
   const sidebar = useShellStore((s) => s.rest?.ui_state?.left_sidebar_visible ?? true);
   const rail = useShellStore((s) => railShown(s.rest));
   const { title, deviceMenu } = useDeviceTitle(actions);
+  const remoteScreen = useUiStore((s) => s.remoteScreen);
   // The device's part spans the rail and the sidebar under it, one edge for both.
   const columns = useSidebarColumns();
   // The switch's glyph stands where the device name used to start: a step after the traffic lights, or at the row's own inset without them.
@@ -44,7 +46,8 @@ export function TitleRow({ actions }: { actions: Actions }) {
         {sidebar ? <DeviceTitle rail={rail} title={title} deviceMenu={deviceMenu} /> : null}
       </div>
       <div className="flex min-w-0 flex-1 items-stretch" data-title-center="true">
-        <WorkspaceTitle actions={actions} />
+        {/* Another computer's screen in front is no Workspace of this window's: its own top row is drawn over this one. */}
+        {remoteScreen === null ? <WorkspaceTitle actions={actions} /> : null}
       </div>
     </header>
   );

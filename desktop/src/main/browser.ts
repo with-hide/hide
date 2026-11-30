@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
-import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, sameWebOrigin, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
 import { isLoopbackHost } from "../../../web/src/loopbackHost";
 import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
@@ -213,7 +213,7 @@ type Popup = { window: BrowserWindow; owner: Page };
  * core answers (`/page-route`): its address and whether it is that
  * computer's own page, or why it does not load here.
  */
-export type RemoteRoute = { url: string; source_url: string; load: number; own: boolean; root?: string } | { refused: string };
+export type RemoteRoute = { url: string; source_url: string; load: number; own: boolean; root?: string; device?: string } | { refused: string };
 
 /**
  * Another computer's screen in this window, as its pages need it
@@ -238,6 +238,10 @@ export type RemoteSource = {
   partition(): string | null;
   /** The partition its file pages load in now (`remoteFilePartition`); null before its proxy's first answer. */
   filePartition(): string | null;
+  /** The partition the loopback pages of its device `page` load in (`remoteDevicePartition`), proxied before it is answered, or why none. */
+  devicePartition(page: string): Promise<string | { refused: string }>;
+  /** Whether `partition` is one of its own now: its logins', its file pages' or one of its devices'. */
+  holds(partition: string): boolean;
   /** Whether its login storage may hold pages now; `waiting` until it can be judged, `unrecorded` when its row could not be written. */
   storage(): "live" | "clearing" | "full" | "waiting" | "unrecorded";
   route(workspace: string, id: string, load: number): Promise<RemoteRoute>;
@@ -601,11 +605,12 @@ export class BrowserViews {
       // A page that failed to load has nothing to reload; its address loads
       // again. A remote screen's page asks that computer's core again for the
       // display's address as the screen last named it, not a link that
-      // failed in it nor the address its first route answered; a file page
-      // of that computer always does, since its route may have ended with
-      // the screen's view.
-      const remoteFile = source.remote && page.route && isFileAddress(page.route.source_url);
-      if (page.state.failure || remoteFile) this.load(page, source.remote ? (page.address ?? page.state.url) : page.state.url);
+      // failed in it nor the address its first route answered; a page that
+      // loads from a route that computer made for this screen (a file page,
+      // a device's loopback page) always does, since its route ends with
+      // the screen's tile.
+      const rerouted = source.remote && page.route && routed(page.route);
+      if (page.state.failure || rerouted) this.load(page, source.remote ? (page.address ?? page.state.url) : page.state.url);
       else contents.reload();
     }
   }
@@ -675,12 +680,18 @@ export class BrowserViews {
     if (source) this.applyRemote(source);
   }
 
-  /** The remote source whose pages keep their logins, or load their files, in `partition` now; none for an ended pairing's. */
+  /** The remote source whose pages keep their logins, load their files or a device's pages in `partition` now; none for an ended pairing's. */
   private remoteSourceOf(partition: string): Source | null {
     for (const source of this.sources.values()) {
-      if (source.remote && (source.remote.partition() === partition || source.remote.filePartition() === partition)) return source;
+      if (source.remote?.holds(partition)) return source;
     }
     return null;
+  }
+
+  /** Whether a page lives in `partition` now; a remote screen's device storage no page uses may be dropped. */
+  partitionInUse(partition: string): boolean {
+    for (const page of this.pages.values()) if (page.partition === partition) return true;
+    return false;
   }
 
   private sourceOf(remote: RemoteSource): Source | null {
@@ -1167,7 +1178,7 @@ export class BrowserViews {
   private refresh(source: Source, window: BrowserWindow, workspace: string, display: BrowserPlacement): { page: Page; changed: boolean } {
     const page = this.pages.get(pageKey(source, workspace, display.id));
     if (!page) return { page: this.create(source, window, workspace, display), changed: true };
-    if (page.partition !== this.partitionOf(source, workspace, display)) {
+    if (page.partition !== this.partitionOf(source, workspace, display, page)) {
       this.destroy(page, "replaced");
       return { page: this.create(source, window, workspace, display), changed: true };
     }
@@ -1182,12 +1193,19 @@ export class BrowserViews {
    * An outside file's own session, kept in memory and shared with no other
    * page (B4); every other page's from its address (`browserPartition`).
    */
-  private partitionOf(source: Source, workspace: string, display: BrowserPlacement): string {
+  private partitionOf(source: Source, workspace: string, display: BrowserPlacement, page?: Page): string {
     // A remote screen's web pages keep that machine's login storage; its
-    // file pages load apart from it, so a checkout's HTML reads no login.
-    // None is made before its proxy's answer named one (`ready`); were one
-    // asked for, its session belongs to no source and refuses every request.
+    // file pages load apart from it, so a checkout's HTML reads no login,
+    // and a device's loopback pages in that device's own, which only the
+    // route's answer names (`load`), so a page made there keeps it while
+    // its address stays on the site it was made for: the page's own moves
+    // there (a link, a redirect, `pushState`) reach the core with the same
+    // load, and its storage is the device's for every loopback address of
+    // it, as that computer's own window keeps one. None is made before its proxy's answer named one
+    // (`ready`); were one asked for, its session belongs to no source and
+    // refuses every request.
     if (source.remote) {
+      if (page?.partition.startsWith(REMOTE_DEVICE_PARTITION) && sameWebOrigin(page.address, display.url) && source.remote.holds(page.partition)) return page.partition;
       return isFileAddress(display.url)
         ? (source.remote.filePartition() ?? `${REMOTE_FILE_PARTITION}unproxied`)
         : (source.remote.partition() ?? `${REMOTE_PAGE_PARTITION}unproxied`);
@@ -1296,15 +1314,26 @@ export class BrowserViews {
    */
   private closedItself(page: Page): void {
     this.log.event("browser.page_closed_itself", { id: page.id, contents: page.contentsId });
-    this.destroy(page, "closed");
+    const fresh = this.madeAgain(page, page.partition, page.state.url, "closed");
+    if (fresh) this.update(fresh, { url: page.state.url, title: page.state.title, loading: false, failure: this.words()("native.browser.closedItself") });
+  }
+
+  /**
+   * `page` closed and a page made in its place in `partition` for `url`:
+   * where it stands, what it shows and when it was last used carry over, so
+   * a field a page keeps across it is carried here once. Nothing loads; null
+   * when the window is gone.
+   */
+  private madeAgain(page: Page, partition: string, url: string, reason: "closed" | "replaced"): Page | null {
+    this.destroy(page, reason);
     const window = this.window;
-    if (!window || window.isDestroyed()) return;
-    const fresh = this.construct(page.source, window, page.workspace, { id: page.id, url: page.state.url, load: page.applied, grant: page.grant }, page.partition);
+    if (!window || window.isDestroyed()) return null;
+    const fresh = this.construct(page.source, window, page.workspace, { id: page.id, url, load: page.applied, grant: page.grant }, partition);
     Object.assign(fresh, { placed: page.placed, shownAt: page.shownAt, idleSince: page.idleSince, device: page.device, bounds: page.bounds, address: page.address });
     if (fresh.bounds) fresh.view.setBounds(fresh.bounds);
     this.emulate(fresh);
     this.show(fresh, page.visible);
-    this.update(fresh, { url: page.state.url, title: page.state.title, loading: false, failure: this.words()("native.browser.closedItself") });
+    return fresh;
   }
 
   private sessionFor(partition: string): Session {
@@ -1312,7 +1341,7 @@ export class BrowserViews {
     if (this.configuredSessions.has(partition)) return pageSession;
     this.configuredSessions.add(partition);
     // A remote screen's login or file page storage, whichever screen of its machine uses it now.
-    const remote = partition.startsWith(REMOTE_PAGE_PARTITION) || partition.startsWith(REMOTE_FILE_PARTITION);
+    const remote = partition.startsWith(REMOTE_PAGE_PARTITION) || partition.startsWith(REMOTE_FILE_PARTITION) || partition.startsWith(REMOTE_DEVICE_PARTITION);
     pageSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       // A link to another app that no navigation guard saw (a frame's, say)
       // reaches Chromium's external protocol handler, which asks here. The
@@ -1379,29 +1408,38 @@ export class BrowserViews {
    * to that computer: none before the proxy is set or once its source is
    * gone, none in a file page's session that no page of it owns, no file of
    * this computer, nothing but its own route from a page that loads from
-   * one (a file page of that computer: its own route's origin alone), nothing on that computer's loopback from a page its
+   * one (a file page of that computer: its own route's origin alone; a
+   * device's page: its route, which its own site's address is sent to),
+   * nothing on that computer's loopback from a page its
    * route did not call its own, and nothing on a local network from a
    * public document (`localNetworkReach`). Each refusal is logged once per
    * page and reason, with its scheme alone.
    */
-  private remoteRequest(partition: string, page: Page | undefined, details: Electron.OnBeforeRequestListenerDetails): { cancel: boolean } {
+  private remoteRequest(partition: string, page: Page | undefined, details: Electron.OnBeforeRequestListenerDetails): { cancel: boolean } | { redirectURL: string } {
     const source = this.remoteSourceOf(partition);
     const mainFrame = details.resourceType === "mainFrame";
     let host: string | null = null;
     try { host = new URL(details.url).hostname; } catch { /* refused below */ }
     const route = page?.route && routed(page.route) ? page.route : null;
     const onRoute = route ? remoteRequest(route, details.url) : null;
-    // A file page's session answers only its pages' own routes: a request
-    // no page of it owns (a worker's, an unknown contents') has none.
-    const filePage = partition.startsWith(REMOTE_FILE_PARTITION);
+    // A file page's or a device's session answers only its pages' own
+    // routes: a request no page of it owns (a worker's, an unknown
+    // contents') has none.
+    const devicePage = partition.startsWith(REMOTE_DEVICE_PARTITION);
+    const filePage = partition.startsWith(REMOTE_FILE_PARTITION) || devicePage;
+    // A device's page that asks its own site by another loopback spelling
+    // (`localhost:5173` for `127.0.0.1:5173`) is sent to its route, as
+    // that computer's own window sends it (`remoteRequest`); a file page's
+    // route is its own origin alone.
+    const redirect = devicePage && onRoute && !onRoute.cancel ? (onRoute.redirectURL ?? null) : null;
     const reason = !source?.remote?.ready() || (page && page.source !== source) ? "not_ready"
       : filePage && !route ? "no_page"
       : isFileAddress(details.url) || host === null ? "file"
-      : onRoute ? (onRoute.cancel || onRoute.redirectURL ? "off_route" : null)
+      : onRoute ? (onRoute.cancel || (onRoute.redirectURL && !redirect) ? "off_route" : null)
       : page?.own === false && isLoopbackHost(host) ? "not_own"
       : !localNetworkReach(details.url, mainFrame ? null : this.topOf(details.webContentsId), mainFrame) ? "local_network"
       : null;
-    if (reason === null) return { cancel: false };
+    if (reason === null) return redirect ? { redirectURL: redirect } : { cancel: false };
     const seen = page?.remoteRefusals ?? source?.refusals;
     if (seen && !seen.has(reason)) {
       seen.add(reason);
@@ -1507,6 +1545,13 @@ export class BrowserViews {
         this.abandoned(page, route);
         return;
       }
+      // A remote screen's page in another storage than its answer names (a
+      // device's loopback page, or one that no longer is) is made again there.
+      const wanted = page.source.remote ? this.remotePartition(page, url, route) : page.partition;
+      if (wanted !== page.partition) {
+        this.remake(page, wanted, url);
+        return;
+      }
       if (!loadable(route.url)) throw new Error("Resolved page address cannot be loaded");
       if (!page.grant && !page.source.remote && browserPartition(page.workspace, route.source_url, this.local.node) !== page.partition) throw new Error("Resolved page requires a different browser partition");
       if (page.source.remote) page.own = (route as ResolvedPage & { own?: boolean }).own === true;
@@ -1566,7 +1611,7 @@ export class BrowserViews {
    * loopback, which the proxy carries there (`remoteRouteAddress`, TF1);
    * nothing loads before the answer, and a refusal loads nothing.
    */
-  private async remoteRoute(page: Page, remote: RemoteSource, url: string, stamp: number): Promise<ResolvedPage & { own: boolean }> {
+  private async remoteRoute(page: Page, remote: RemoteSource, url: string, stamp: number): Promise<ResolvedPage & { own: boolean; partition?: string }> {
     if (url === "about:blank") return { url, source_url: url, load: stamp, own: false };
     const state = await remote.ensure();
     if (state !== "ready") throw new RemoteRefusal(state, egressWords(state));
@@ -1577,7 +1622,34 @@ export class BrowserViews {
     // web page's, the same address.
     const same = isFileAddress(url) ? sameFileAddress(route.source_url, url) : route.source_url === url;
     if (route.load !== stamp || !same || !remoteRouteAddress(route)) throw new RemoteRefusal("remote_route_invalid", "routeUnavailable");
+    // A routed web page is a loopback page of one of that computer's
+    // devices, which loads in that device's own storage, proxied before it
+    // loads (with-hide/hide#3086); an answer that names no device is none
+    // this window can keep apart.
+    if (!isFileAddress(url) && routed(route)) {
+      if (!route.device) throw new RemoteRefusal("remote_route_invalid", "routeUnavailable");
+      const partition = await remote.devicePartition(route.device);
+      if (typeof partition !== "string") throw new RemoteRefusal(partition.refused, routeWords(partition.refused));
+      return { ...route, partition };
+    }
     return route;
+  }
+
+  /** The storage a remote screen's page loads `url` in, by its route's answer: a device's own for a device's page, else its address's. */
+  private remotePartition(page: Page, url: string, route: ResolvedPage & { partition?: string }): string {
+    if (route.partition) return route.partition;
+    if (!page.partition.startsWith(REMOTE_DEVICE_PARTITION)) return page.partition;
+    return this.partitionOf(page.source, page.workspace, { id: page.id, url, load: page.applied, ...(page.grant ? { grant: page.grant } : {}) } as BrowserPlacement);
+  }
+
+  /**
+   * A remote screen's page made again in `partition`, in its place, loading
+   * `url` there: its route is asked again, which that computer answers with
+   * the route it made for this load.
+   */
+  private remake(page: Page, partition: string, url: string): void {
+    const fresh = this.madeAgain(page, partition, url, "replaced");
+    if (fresh) this.load(fresh, url);
   }
 
   /**

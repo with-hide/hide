@@ -13,12 +13,11 @@ import type { Actions } from "./actions";
 import { overlayRects, intersects } from "./browserViews";
 import { DeviceRail } from "./components/device-rail";
 import { Button } from "./components/ui/button";
-import { screenState, screenStateKey, type ScreenState } from "./computers";
+import { computerName, screenState, screenStateKey, shownComputer, type ScreenState } from "./computers";
 import { ownDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { railShown } from "./devices";
 import { hostBridge, type BrowserRect, type RemoteScreenState } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
-import { pairedMachines } from "./pairing";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -44,11 +43,12 @@ export function failedState(reason: string | undefined): Exclude<ScreenState, "r
 export function RemoteStage({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const device = useUiStore((s) => s.remoteScreen);
-  const peer = useShellStore((s) => pairedMachines(s.rest).find((row) => row.device_id === device) ?? null);
+  const peer = useShellStore((s) => shownComputer(s.rest, device));
   // The key the machine is paired under now: a page is the screen of that key only.
   const key = peer?.key ?? null;
   // What this window calls the machine, which its page names itself by.
-  const name = peer?.name ?? null;
+  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const name = peer ? computerName(devices, peer, t) : null;
   // This window's View menu choices, which that computer's screen draws with while this window shows it.
   const logoMode = useShellStore((s) => ownDisplayPreferences(s.rest?.ui_state).agent_logo_mode);
   const turnRowMode = useShellStore((s) => ownDisplayPreferences(s.rest?.ui_state).pane_turn_row_mode);
@@ -156,7 +156,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
       <div ref={stage} className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-sm p-xl text-center" data-remote-stage={device ?? ""} data-remote-state={why ?? loaded?.state ?? "opening"}>
         {why ? (
           <>
-            <span className="text-headline font-semibold text-foreground">{peer?.name ?? ""}</span>
+            <span className="text-headline font-semibold text-foreground">{name ?? ""}</span>
             <span className="text-body text-muted-foreground">{t(screenStateKey(why))}</span>
             {why === "not_connected" ? <span className="text-caption text-muted-foreground">{t("remoteScreen.reconnects")}</span> : null}
             {/* Which side must update is acted on in the window's notice (PeerUpdateNotice), and an update under way asks nothing of the operator, so the stage only says them. */}
@@ -169,7 +169,7 @@ export function RemoteStage({ actions }: { actions: Actions }) {
         ) : opening ? (
           <>
             <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground motion-safe:animate-spin" />
-            <span className="text-headline font-semibold text-foreground">{peer?.name ?? ""}</span>
+            <span className="text-headline font-semibold text-foreground">{name ?? ""}</span>
             {/* A status region from the start, so the relay line is read out when it appears. */}
             <div role="status" className="flex flex-col items-center gap-sm">
               <span className="text-caption text-muted-foreground">{t("remoteScreen.opening")}</span>

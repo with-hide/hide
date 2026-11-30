@@ -125,7 +125,7 @@ impl Runtime {
                 // lands names the models.
                 "models_read_pending": pending,
                 "items": items,
-                "candidates": self.candidate_items(),
+                "candidates": self.candidate_items(machine),
             }));
         };
         for item in &mut items {
@@ -179,7 +179,7 @@ impl Runtime {
             "installed_known": kit.is_some(),
             "models_read_pending": pending,
             "items": items,
-            "candidates": self.candidate_items(),
+            "candidates": self.candidate_items(machine),
             // Each of the operator's files left out, with why in one line.
             "definitions_rejected": definitions
                 .catalog

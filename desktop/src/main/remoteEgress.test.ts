@@ -5,9 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remoteFilePartition, remotePagePartition } from "./browserSync";
+import { remoteDevicePartition, remoteFilePartition, remotePagePartition } from "./browserSync";
 import type { HostLog } from "./log";
-import { MAX_STORED, RemoteEgress, RemoteStorage, type Clearable } from "./remoteEgress";
+import { MAX_DEVICE_PARTITIONS, MAX_STORED, RemoteEgress, RemoteStorage, type Clearable } from "./remoteEgress";
 
 vi.mock("electron", () => ({ session: {} }));
 
@@ -26,11 +26,74 @@ function answer(status: number, body: unknown): Response {
 
 function egress(fetched: (url: string, init: RequestInit) => Response) {
   const calls: string[] = [];
-  const pages = { setProxy: vi.fn(async (config: unknown) => { calls.push(`proxy ${JSON.stringify(config)}`); }), closeAllConnections: vi.fn(async () => { calls.push("close"); }) };
+  const pages = { setProxy: vi.fn(async (config: unknown) => { calls.push(`proxy ${JSON.stringify(config)}`); }), closeAllConnections: vi.fn(async () => { calls.push("close"); }), clearStorageData: vi.fn(async () => { calls.push("clear storage"); }), clearCache: vi.fn(async () => { calls.push("clear cache"); }) };
   const fetch = vi.fn(async (url: string, init: RequestInit) => fetched(url, init));
   const subject = new RemoteEgress({ daemon: () => ({ origin: "http://127.0.0.1:7", token: "t" }), log: { event: vi.fn() } as unknown as HostLog, session: () => pages, owner: 4242, fetch: fetch as unknown as typeof globalThis.fetch });
   return { subject, pages, calls, fetch };
 }
+
+// with-hide/hide#3086: each device whose loopback pages a screen loads
+// keeps one in-memory storage of its own, proxied before its answer, at most
+// MAX_DEVICE_PARTITIONS per pair, cleared and dropped with the pair.
+describe("a remote screen's device storage", () => {
+  const ready = () => answer(200, { port: 54321, secret: "0123456789abcdef0123456789abcdef", pairing: P1, state: "ready" });
+  function devices(inUse: (partition: string) => boolean = () => true) {
+    const calls: string[] = [];
+    const sessionOf = (partition: string) => ({
+      setProxy: vi.fn(async () => { calls.push(`proxy ${partition}`); }),
+      closeAllConnections: vi.fn(async () => { calls.push(`close ${partition}`); }),
+      clearStorageData: vi.fn(async () => { calls.push(`clear ${partition}`); }),
+      clearCache: vi.fn(async () => undefined),
+    });
+    const log = { event: vi.fn() };
+    const subject = new RemoteEgress({ daemon: () => ({ origin: "http://127.0.0.1:7", token: "t" }), log: log as unknown as HostLog, owner: 4242, session: sessionOf, inUse, fetch: (async () => ready()) as unknown as typeof fetch });
+    return { subject, calls, log };
+  }
+  const dev = (n: number) => remoteDevicePartition("mini", KEY, P1, `dev-${n}`);
+
+  it("is none before the pair is ready, and each device's is proxied before it is answered and held by the pair", async () => {
+    const { subject, calls } = devices();
+    expect(await subject.devicePartition("mini", KEY, "dev-1")).toEqual({ refused: "not_connected" });
+    await subject.ensure("mini", KEY);
+    calls.length = 0;
+    expect(await subject.devicePartition("mini", KEY, "dev-1")).toBe(dev(1));
+    expect(calls).toEqual([`proxy ${dev(1)}`, `close ${dev(1)}`]);
+    expect(subject.holds("mini", KEY, dev(1))).toBe(true);
+    expect(subject.holds("mini", KEY, dev(2))).toBe(false);
+    // The same device again sets nothing again.
+    expect(await subject.devicePartition("mini", KEY, "dev-1")).toBe(dev(1));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("drops the oldest one no page uses for a new device at the limit, and refuses one when every one is in use", async () => {
+    let busy = new Set<string>();
+    const { subject, calls, log } = devices((partition) => busy.has(partition));
+    await subject.ensure("mini", KEY);
+    for (let n = 1; n <= MAX_DEVICE_PARTITIONS; n++) expect(await subject.devicePartition("mini", KEY, `dev-${n}`)).toBe(dev(n));
+    busy = new Set(Array.from({ length: MAX_DEVICE_PARTITIONS }, (_, at) => dev(at + 1)));
+    expect(await subject.devicePartition("mini", KEY, "dev-9")).toEqual({ refused: "browser_route_limit" });
+    expect(log.event).toHaveBeenCalledWith("remote.device_storage_full", { device: "mini" });
+    // dev-1 used again is the newest; dev-2 and dev-3 have no page now, and dev-2 is the oldest of them.
+    expect(await subject.devicePartition("mini", KEY, "dev-1")).toBe(dev(1));
+    busy.delete(dev(2));
+    busy.delete(dev(3));
+    calls.length = 0;
+    expect(await subject.devicePartition("mini", KEY, "dev-9")).toBe(dev(9));
+    await vi.waitFor(() => expect(calls).toContain(`clear ${dev(2)}`));
+    expect(calls).not.toContain(`clear ${dev(3)}`);
+    expect(subject.holds("mini", KEY, dev(2))).toBe(false);
+    expect(subject.holds("mini", KEY, dev(3))).toBe(true);
+  });
+
+  it("is cleared and dropped with its pair", async () => {
+    const { subject, calls } = devices();
+    await subject.ensure("mini", KEY);
+    await subject.devicePartition("mini", KEY, "dev-1");
+    subject.release("mini", KEY);
+    await vi.waitFor(() => expect(calls).toContain(`clear ${dev(1)}`));
+    expect(subject.holds("mini", KEY, dev(1))).toBe(false);
+  });
+});
 
 describe("a remote screen's proxy", () => {
   // The logins' partition and the file pages' (that computer's checkout
@@ -77,7 +140,7 @@ describe("a remote screen's proxy", () => {
     let pairing = P1;
     const repaired: string[] = [];
     const proxied: string[] = [];
-    const pages = { setProxy: vi.fn(async () => undefined), closeAllConnections: vi.fn(async () => undefined) };
+    const pages = { setProxy: vi.fn(async () => undefined), closeAllConnections: vi.fn(async () => undefined), clearStorageData: vi.fn(async () => undefined), clearCache: vi.fn(async () => undefined) };
     const subject = new RemoteEgress({
       daemon: () => ({ origin: "http://127.0.0.1:7", token: "t" }), log: { event: vi.fn() } as unknown as HostLog, owner: 4242,
       session: (partition) => { proxied.push(partition); return pages; },
@@ -109,6 +172,8 @@ describe("a remote screen's proxy", () => {
         session: () => ({
           setProxy: vi.fn(async () => { if (failure === "proxy") throw new Error("refused"); }),
           closeAllConnections: vi.fn(async () => undefined),
+          clearStorageData: vi.fn(async () => undefined),
+          clearCache: vi.fn(async () => undefined),
         }),
         fetch: (async (_url: string, init: RequestInit) => {
           methods.push(init.method ?? "GET");
@@ -139,7 +204,7 @@ describe("a remote screen's proxy", () => {
     let asks = 0;
     const subject = new RemoteEgress({
       daemon: () => ({ origin: "http://127.0.0.1:7", token: "t" }), log: { event: vi.fn() } as unknown as HostLog, owner: 4242,
-      session: () => ({ setProxy: vi.fn(async () => undefined), closeAllConnections: vi.fn(async () => undefined) }),
+      session: () => ({ setProxy: vi.fn(async () => undefined), closeAllConnections: vi.fn(async () => undefined), clearStorageData: vi.fn(async () => undefined), clearCache: vi.fn(async () => undefined) }),
       fetch: (async (_url: string, init: RequestInit) => {
         events.push(init.method ?? "GET");
         if (init.method === "POST" && asks++ === 0) await new Promise<void>((done) => { answerFirst = done; });

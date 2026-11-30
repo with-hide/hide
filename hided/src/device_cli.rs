@@ -514,6 +514,17 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
             }
         }
         Verb::Retry { device } => match pairing(env, json!({"verb":"retry","device":device})) {
+            // A paired machine this one opens: its device was retried with
+            // it, and is answered and waited for as an SSH device is.
+            Ok(mut value) if value["device"].is_object() => {
+                if cli.wait {
+                    value["device"] = outcome(env, value["device"].clone())?;
+                }
+                let lines = retried_lines(&value);
+                Ok(Printed::Value(value, lines))
+            }
+            // One that only opens this machine has no device here to wait
+            // for.
             Ok(value) => Ok(Printed::Value(
                 value,
                 format!("Dialing {device} again; hide device list shows whether it connected.\n"),
@@ -1376,6 +1387,23 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
                     .iter()
                     .any(|peer| peer["connection_id"] == guest["connection_id"])
             };
+            // A machine's connection can be up while the device this
+            // machine opens on it is not: what that device waits on or
+            // failed with is said under the machine's line, which is the
+            // only line the device has. A machine that is not connected
+            // has said why its device is not.
+            let stopped = |peer: &Value| -> String {
+                devices
+                    .iter()
+                    .filter(|device| {
+                        peer["connected"] == true
+                            && !device["connection_id"].is_null()
+                            && device["connection_id"] == peer["connection_id"]
+                            && !(device["failure"].is_null() && device["waits_on"].is_null())
+                    })
+                    .map(standing_lines)
+                    .collect()
+            };
             peers
                 .iter()
                 // A machine that is still a helper device of this computer
@@ -1388,7 +1416,7 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
                         .filter(|guest| guest["connection_id"] == peer["connection_id"])
                         .map(guest_lines)
                         .collect();
-                    peer_line(peer) + &panes
+                    peer_line(peer) + &stopped(peer) + &panes
                 })
                 // A machine that was taken off and left panes running here.
                 .chain(guests.iter().filter(|guest| !paired(guest)).map(|guest| {
@@ -1424,16 +1452,22 @@ fn draw(command: &DeviceCommand, value: &Value) -> String {
         DeviceCommand::Rename { device_id, name } => {
             format!("{device_id} is shown as {} on this machine.\n", name.trim())
         }
-        DeviceCommand::Retry { .. } => format!(
-            "{}{}",
-            if value["started"] == true {
-                "Started an attempt: "
-            } else {
-                "No new attempt: "
-            },
-            device_line(&value["device"])
-        ),
+        DeviceCommand::Retry { .. } => retried_lines(value),
     }
+}
+
+/// A retry's answer for a person: whether it started an attempt, and the
+/// device after it.
+fn retried_lines(value: &Value) -> String {
+    format!(
+        "{}{}",
+        if value["started"] == true {
+            "Started an attempt: "
+        } else {
+            "No new attempt: "
+        },
+        device_line(&value["device"])
+    )
 }
 
 /// Why a switch left `device` on SSH, and the one thing that changes it
@@ -1606,13 +1640,25 @@ fn guest_lines(guest: &Value) -> String {
 
 fn device_line(device: &Value) -> String {
     let text = |key: &str| device[key].as_str().unwrap_or_default();
-    let mut line = format!(
-        "{}  {}  ssh {}  {}\n",
+    // A paired machine's device and a WSL distribution are dialed by no
+    // alias.
+    let dialed = device["ssh_alias"]
+        .as_str()
+        .map(|alias| format!("ssh {alias}  "))
+        .unwrap_or_default();
+    format!(
+        "{}  {}  {dialed}{}\n{}",
         text("id"),
         text("label"),
-        text("ssh_alias"),
         text("state").replace('_', " "),
-    );
+        standing_lines(device),
+    )
+}
+
+/// What a device that is not connected waits on or failed with, and the one
+/// thing to do next; nothing for a connected one.
+fn standing_lines(device: &Value) -> String {
+    let mut line = String::new();
     let waits_on = &device["waits_on"];
     if let Some(kind) = waits_on["kind"].as_str() {
         line.push_str(&format!("  waits on {}", kind.replace('_', " ")));
@@ -2115,6 +2161,59 @@ mod tests {
         assert_eq!(
             text,
             "macbook  MacBook  connected\n  it opens this machine: active\n  its pane here: guest:macbook:pane:h1:p1\n  its pane here: guest:macbook:pane:h1:p2\nstudio  Studio  not connected\nold-pc  no longer paired\n  its pane here: guest:old-pc:pane:h1:p1\n"
+        );
+    }
+
+    /// A paired machine's connection can be up while the device this
+    /// machine opens on it failed: the list says so under the machine's
+    /// line and adds nothing under a machine that is not connected, and a
+    /// retry's answer names the device without an alias it does not have.
+    #[test]
+    fn a_paired_machines_failed_device_is_said_under_its_line_and_by_its_retry() {
+        let device = json!({
+            "id": "laptop", "label": "Laptop", "ssh_alias": null, "connection_id": "aa",
+            "state": "failed", "waits_on": null,
+            "failure": {"action": "retry", "cause": "unsupported", "detail": "no programs for it"},
+            "next_action": "Fix what detail names, or ask the operator to, then run hide device retry laptop",
+        });
+        let stopped = "  failed: retry (unsupported) - no programs for it\n  next: Fix what detail names, or ask the operator to, then run hide device retry laptop\n";
+        let text = draw(
+            &DeviceCommand::List,
+            &json!({
+                "devices": [
+                    device,
+                    {"id": "studio", "label": "Studio", "ssh_alias": null, "connection_id": "bb",
+                        "state": "connected", "waits_on": null, "failure": null,
+                        "next_action": null},
+                    {"id": "away", "label": "Away", "ssh_alias": null, "connection_id": "cc",
+                        "state": "failed", "waits_on": null,
+                        "failure": {"action": "retry", "cause": null, "detail": "disconnected"},
+                        "next_action": "Fix what detail names, or ask the operator to, then run hide device retry away"},
+                ],
+                "peers": [
+                    {"id": "laptop", "name": "Laptop", "connection_id": "aa", "connected": true,
+                        "path": "direct", "opens": "active"},
+                    {"id": "studio", "name": "Studio", "connection_id": "bb", "connected": true,
+                        "path": "direct", "opens": "active"},
+                    {"id": "away", "name": "Away", "connection_id": "cc", "connected": false,
+                        "path": null, "opens": "active"},
+                ],
+                "guest_panes": [],
+            }),
+        );
+        assert_eq!(
+            text,
+            format!(
+                "laptop  Laptop  connected · direct\n  this machine opens it: active\n{stopped}studio  Studio  connected · direct\n  this machine opens it: active\naway  Away  not connected\n  this machine opens it: active\n"
+            )
+        );
+        assert_eq!(
+            retried_lines(&json!({"device_id": "laptop", "started": true, "device": {
+                "id": "laptop", "label": "Laptop", "ssh_alias": null, "state": "connecting",
+                "waits_on": null, "failure": null,
+                "next_action": "Run hide device retry laptop --wait to wait for the attempt's outcome",
+            }})),
+            "Started an attempt: laptop  Laptop  connecting\n  next: Run hide device retry laptop --wait to wait for the attempt's outcome\n"
         );
     }
 

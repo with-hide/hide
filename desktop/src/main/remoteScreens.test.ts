@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 import type { HostLog } from "./log";
 import { MAX_SEND_BYTES, pageAddress } from "./remotePage";
 import { HAND_WITHIN_MS } from "../../../web/src/remoteView";
@@ -15,6 +15,8 @@ const views = vi.hoisted(() => [] as { webContents: { send: (channel: string, va
 const partitions = vi.hoisted(() => [] as string[]);
 /** What the host sent the shell's own window, in order. */
 const shellSent = vi.hoisted(() => [] as { channel: string; value: unknown }[]);
+/** What the window's own shell listens for, by event name. */
+const shellHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Ends each page load the host started, in order. */
 const loads = vi.hoisted(() => [] as (() => void)[]);
 vi.mock("electron", () => {
@@ -38,7 +40,10 @@ vi.mock("electron", () => {
     WebContentsView: function WebContentsView() {
       const view = {
         setBackgroundColor: () => undefined,
-        setVisible: () => undefined,
+        drawn: false,
+        setVisible(drawn: boolean) {
+          this.drawn = drawn;
+        },
         setBounds: () => undefined,
         webContents: {
           sent: [] as { channel: string; value: unknown }[],
@@ -109,6 +114,7 @@ afterEach(async () => {
   partitions.length = 0;
   loads.length = 0;
   shellSent.length = 0;
+  shellHandlers.clear();
 });
 
 /** A host with the fakes above, its daemon at `server`'s port. */
@@ -116,7 +122,10 @@ function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?:
   const window = {
     isDestroyed: () => false,
     isFocused: () => false,
-    webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }) },
+    webContents: {
+      getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }),
+      on: (event: string, handler: (...args: unknown[]) => void) => shellHandlers.set(event, handler),
+    },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },
   };
   const screens = new RemoteScreens({
@@ -191,6 +200,8 @@ describe("a remote screen's socket", () => {
     const earlier = views.at(-1)!;
     ipc.get(REMOTE_SOCKET_OPEN_CHANNEL)!(fromPage(earlier));
     await until("the first key's socket", () => asked.length === 1);
+    // The server sees the connection before the client's socket opens; hiding before that would close it unopened.
+    await until("the first key's page told its socket opened", () => pageEvents(earlier).some((event) => event.op === "open"));
     expect(asked).toEqual([`/peer-screen/${DEVICE}/ws?key=${KEY}`]);
     screens.show(null);
 
@@ -271,6 +282,51 @@ describe("an ask of a remote screen", () => {
       { language: "ja", name: "Build box", display: hidden },
       { language: "ja", name: "Build box", display: shown },
     ]);
+  });
+
+  // A new document of the page hears nothing its earlier one was told: the
+  // preload starts empty, and its own title would fall back to a name of
+  // its own (with-hide/hide#3081). Each document is told once it is ready,
+  // the first one while it still opens, before it shows.
+  it("tells each new document of the page what the window calls its machine, the first while it opens", async () => {
+    const screens = screensOn(9, { event: vi.fn() });
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+    const view = views.at(-1)!;
+    const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
+    const told = { language: "ko", name: "build-box", display: null };
+    view.webContents.handlers.get("dom-ready")!();
+    expect(said()).toEqual([told]);
+    await loaded(1);
+    // The page loads itself again: its new document is told again.
+    const before = said().length;
+    view.webContents.handlers.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: false });
+    view.webContents.handlers.get("dom-ready")!();
+    expect(said().slice(before)).toEqual([told]);
+  });
+
+  // The window's own shell loading again (a reload, a move to another
+  // daemon) starts on this machine with no screen in front; a screen left
+  // drawn would cover it with another computer's page and name (issue 3081),
+  // so every screen stands aside until the shell asks for one again.
+  it("stands every screen aside when the window's shell loads a new document, and keeps it for an in-page move", async () => {
+    const log = { event: vi.fn() };
+    const screens = screensOn(9, log);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+    const view = views.at(-1)! as unknown as (typeof views)[number] & { drawn: boolean };
+    const told = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VISIBLE_CHANNEL).map((sent) => sent.value);
+    await loaded(1);
+    expect(view.drawn).toBe(true);
+    shellHandlers.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: true });
+    shellHandlers.get("did-start-navigation")!({ isMainFrame: false, isSameDocument: false });
+    expect(view.drawn).toBe(true);
+    shellHandlers.get("did-start-navigation")!({ isMainFrame: true, isSameDocument: false });
+    expect(view.drawn).toBe(false);
+    expect(told().at(-1)).toBe(false);
+    expect(log.event).toHaveBeenCalledWith("remote.shell_reloaded", { front: DEVICE });
+    // The new shell asks for the screen again: it comes back without loading again.
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+    expect(view.drawn).toBe(true);
+    expect(views).toHaveLength(1);
   });
 
   it("drops an ask made under another key or that waited past its bound", async () => {
@@ -435,7 +491,7 @@ function screensWith(now: () => number) {
   const window = {
     isDestroyed: () => false,
     isFocused: () => true,
-    webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }) },
+    webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }), on: (event: string, handler: (...args: unknown[]) => void) => shellHandlers.set(event, handler) },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },
   };
   const browsers = { addRemote: vi.fn(), removeRemote: vi.fn(), closeRemotePages: vi.fn(), viewAdded: vi.fn(), remoteSync: vi.fn(), remoteShown: vi.fn(), remoteHidden: vi.fn(), remoteReset: vi.fn(), remoteInput: vi.fn(), viewFocused: vi.fn(), remoteDocumentReady: vi.fn() };
@@ -461,6 +517,30 @@ function screensWith(now: () => number) {
 }
 
 describe("a remote screen's pages and links", () => {
+  // That computer's core names the device whose loopback page it routed
+  // (with-hide/hide#3086); the page manager keeps the page's storage by it,
+  // so the name reaches it as the core wrote it, and a name that is not one
+  // is refused like any other malformed answer.
+  it("hands the page manager the device a routed page belongs to, as that computer's core names it", async () => {
+    const { screens, browsers } = screensWith(() => 0);
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+    const source = browsers.addRemote.mock.calls[0]![0] as { route: (workspace: string, id: string, load: number) => Promise<unknown> };
+    const answers: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answers.shift()), { status: 200 })));
+    try {
+      // The answer a core of this build gave for a device's loopback page, its routed address shortened.
+      answers.push({ url: "http://127.0.0.1:56612/", source_url: "http://127.0.0.1:47811/", load: 7, own: false, device: "devbox" });
+      expect(await source.route("devbox\u0000/w", "d2", 7)).toEqual({ url: "http://127.0.0.1:56612/", source_url: "http://127.0.0.1:47811/", load: 7, own: false, device: "devbox" });
+      answers.push({ url: "http://127.0.0.1:56612/", source_url: "http://127.0.0.1:47811/", load: 7, own: false, device: 3 });
+      expect(await source.route("devbox\u0000/w", "d2", 7)).toEqual({ refused: "remote_route_invalid" });
+      // An older core names no device: the answer passes as it did.
+      answers.push({ url: "https://example.com/", source_url: "https://example.com/", load: 7, own: false });
+      expect(await source.route("devbox\u0000/w", "d2", 7)).toEqual({ url: "https://example.com/", source_url: "https://example.com/", load: 7, own: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // The screen's page hands this computer's default browser only a public
   // web address, right after the operator pressed in the screen while it
   // shows and holds the keyboard, and one a second; that computer's
