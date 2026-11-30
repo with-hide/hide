@@ -7,6 +7,8 @@
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { ThreadPanel } from "../components/desk/thread-panel";
+import { FindBar } from "../Overlays";
+import { useUiStore } from "../ui";
 import { SessionHead } from "../components/desk/desk-session";
 import { sampleShot } from "../components/sample-shot";
 import { keepSent } from "../deskComposer";
@@ -33,7 +35,12 @@ export const DESK_THREAD_SCENES = [
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
   { state: "pictures", label: "Thread from the store: a message with a picture it sent and one its record holds, each a press (operator decision 2026-11-30)" },
   { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
+  { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
+
+/** The find scene's term, and the agent's words it lands on. */
+const FIND_TERM = "확인";
+const FIND_IN = "직접 확인";
 
 /** The stage the pictures scenes' sent file was staged under, and the name the operator's file had. */
 const PICTURE_STAGE = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c-0";
@@ -217,11 +224,21 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       pictures: thread(job.pane_id!, picturesPage()),
       "picture-open": thread(job.pane_id!, picturesPage()),
+      find: thread(job.pane_id!, null, { has_older: true, detached: true, newer: "idle" }),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
     const rest = { ...missions.rest, plans: { items: [{ ...plan, pane_id: job.pane_id! }] }, overview_graph } as unknown as SnapshotRest;
-    useShellStore.setState({ rest, agents: rows, connection: "live", sessionThread: page[state], sessionThreadHistory: { generation: 1, pages: [] } });
+    // The find scene's page is a kept one a find's jump read, off the record's end, and its hit is the agent's words it names.
+    const found = rowsPage();
+    const update = found.updates.findIndex((one) => JSON.stringify(one).includes(FIND_IN));
+    useShellStore.setState({
+      rest, agents: rows, connection: "live", sessionThread: page[state], focusedPaneId: job.pane_id!,
+      sessionThreadHistory: { generation: 1, pages: state === "find" ? [found] : [] },
+      sessionThreadFind: state === "find" ? { generation: 1, term: FIND_TERM, index: 2, total: 7, truncated: false, searching: false, current: { record: found.record, start: found.start, update } } : null,
+    });
+    // After the rows, which a conversation shown over a pane is checked against.
+    useUiStore.setState(state === "find" ? { overlay: "find", paneConversation: { paneId: job.pane_id!, session: "gallery" } } : { overlay: "none", paneConversation: null });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
@@ -242,10 +259,27 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     return () => watch.disconnect();
   }, [state]);
 
+  // The find bar holds the term the operator typed, as typing it leaves it.
+  useEffect(() => {
+    if (state !== "find") return undefined;
+    const type = () => {
+      const input = document.querySelector<HTMLInputElement>("[data-find-bar] input");
+      if (!input) return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, FIND_TERM);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    };
+    if (type()) return undefined;
+    const watch = new MutationObserver(() => { if (type()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [state]);
+
   return (
     <TooltipProvider>
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
+          {state === "find" ? <FindBar actions={actions} /> : null}
           <ThreadPanel job={job} paneId={job.pane_id} actions={actions} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
