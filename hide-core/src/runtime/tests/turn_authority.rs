@@ -763,13 +763,25 @@ fn a_stop_before_any_read_of_its_turn_waits_for_that_read() {
     let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
     assert_eq!(row(&runtime).turn.phase, TurnPhase::Working);
     hook_reports(&mut runtime, "claude", HookTurn::Done);
-    let (payload, overlay) = sync_inputs_of(&rested, 4, last_turn);
+    let (payload, overlay) = sync_inputs_of(&rested, 4, last_turn.clone());
     let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
     let unmoved = row(&runtime);
     assert_eq!(
         (unmoved.turn.phase, unmoved.turn.ended),
         (TurnPhase::Resting, Some(TurnEnd::Done))
     );
+    assert_eq!(notices(&unmoved), 1);
+    // Review of #3298 round 4: the engine moves after the turn rested, with
+    // the read still the last turn's. The rest the core showed is the
+    // turn's end: the row stays at rest, the same turn, announced once.
+    let (payload, overlay) = sync_inputs_of(&rested, 5, last_turn);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let moved = row(&runtime);
+    assert_eq!(
+        (moved.turn.phase, moved.turn.number),
+        (TurnPhase::Resting, unmoved.turn.number)
+    );
+    assert_eq!(notices(&moved), 1);
 }
 
 /// Review of #3298, round 3: the read a stop asks for can fail (unavailable,

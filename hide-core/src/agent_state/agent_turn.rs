@@ -401,8 +401,9 @@ pub struct Record {
     /// reports is not read yet.
     runs_unsettled: bool,
     /// The read that stands was made under the engine state the pane's turn
-    /// began in or an earlier one, so it says nothing of this turn; laid by
-    /// the turn's own pass (`date_read`), never by the record's reader.
+    /// began in or an earlier one, so it says nothing of this turn, while
+    /// that turn has not rested; laid by the turn's own pass (`date_read`),
+    /// never by the record's reader.
     before_turn: bool,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
@@ -1340,7 +1341,7 @@ impl Turns {
                 self.panes.remove(&pane);
             }
             if let Some(kept) = self.panes.get_mut(&pane) {
-                date_read(agent, kept.began);
+                date_read(agent, kept.began, matches!(kept.kept, Kept::Resting { .. }));
                 kept.who = Who::of(agent);
             }
             let mut turn = make(agent, Kept::Unseen);
@@ -1452,8 +1453,10 @@ impl Turns {
 /// A session read made under the engine state the pane's turn `began` in,
 /// or an earlier one, may hold the turn before it: what it says of how the
 /// last turn ended is not this turn's, so the turn is made without it, and
-/// it reads no stop of this turn (`stop_read_owed`).
-fn date_read(agent: &mut SessionAgentPayload, began: Option<u64>) {
+/// it reads no stop of this turn (`stop_read_owed`) until the turn `rested`:
+/// a rest the core has shown is the turn's end, which a later read can only
+/// make a wait, never a turn that works again.
+fn date_read(agent: &mut SessionAgentPayload, began: Option<u64>, rested: bool) {
     let Some(record) = agent.facts.as_mut().map(|facts| &mut facts.record) else {
         return;
     };
@@ -1461,7 +1464,7 @@ fn date_read(agent: &mut SessionAgentPayload, began: Option<u64>) {
     if before {
         record.ended = None;
     }
-    record.before_turn = before && record.seq.is_some();
+    record.before_turn = before && record.seq.is_some() && !rested;
 }
 
 /// Lays the screen's refusal on a turn shown working. The engine looked at
