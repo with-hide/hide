@@ -319,6 +319,9 @@ pub fn run_daemon_process(env: Env, thread_name: &str) -> Result<(), String> {
             "within_ms": EXIT_WITHIN.as_millis() as u64,
         }));
     }
+    // The exit's records reach the Logs file under every program that runs
+    // the daemon, `hide serve` and `hide dev` as much as `hided`.
+    hide_core::diagnostics::drain();
     ran
 }
 
