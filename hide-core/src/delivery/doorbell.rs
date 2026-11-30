@@ -2390,7 +2390,14 @@ mod tests {
                 Hold::Kind,
             ),
             ("session", |pane| pane.actor.session = None, Hold::Session),
-            ("working", |pane| pane.engine("working"), Hold::Working),
+            (
+                "working",
+                |pane| {
+                    pane.engine("working");
+                    pane.turn_started(NOW - 120_000);
+                },
+                Hold::Working,
+            ),
             ("menu", |pane| pane.engine("blocked"), Hold::Blocked),
             (
                 "unknown status",

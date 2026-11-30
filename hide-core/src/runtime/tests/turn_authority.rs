@@ -120,6 +120,7 @@ fn synced(witnesses: &Witnesses) -> (Runtime, crate::delivery::Actor) {
     observation.last_input_at_unix_ms = long_ago - 2;
     observation.last_submit_at_unix_ms = long_ago - 1;
     observation.turn_started(long_ago);
+    observation.turn_moved(long_ago);
     assert!(
         observation.projected_turn().is_some(),
         "the ingest after an observation lays its turn"
@@ -702,4 +703,48 @@ fn a_turn_that_works_again_after_a_wait_keeps_its_start() {
         shown_turn(&runtime).started_at_unix_ms.is_some(),
         "a rest that did not wait ends the turn, and the next one starts in the core's sight"
     );
+}
+
+/// mission-115 turn-readers, rows 1 and 2: a letter reads the turn the row
+/// shows, for Claude Code and Codex alike. The hook says the turn runs while
+/// the screen reads the agent at rest: the row works and the letter waits as
+/// working. Once ■ finds the screen at rest, the turn rests on the row, and
+/// the letter rings at rest rather than waiting out work no one does.
+#[test]
+fn a_letter_waits_while_the_turn_works_and_rings_once_it_rests_as_the_row_shows() {
+    use crate::model::TurnPhase;
+    use crate::operator_input::Unwritten;
+    for kind in ["claude", "codex"] {
+        let witnesses = Witnesses {
+            kind,
+            engine_status: "idle",
+            hook: Some(HookTurn::Working),
+            session: &[],
+        };
+        let (mut runtime, actor) = synced(&witnesses);
+        let arrived = unix_milliseconds();
+        assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working, "{kind}");
+        assert_eq!(
+            verdict(&runtime, &actor, arrived, arrived),
+            Err(Hold::Working),
+            "{kind}"
+        );
+        assert_eq!(
+            runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+            Ok(Vec::new()),
+            "{kind}"
+        );
+        runtime
+            .interrupt_step(
+                PANE,
+                crate::InterruptStep::Answered {
+                    written: Err(Unwritten::Busy("agent_not_working")),
+                },
+            )
+            .expect("the answer is taken");
+        ingest_at(&mut runtime, &witnesses, 4, false);
+        assert_eq!(shown_turn(&runtime).phase, TurnPhase::Resting, "{kind}");
+        let quiet = unix_milliseconds() + crate::delivery::INPUT_QUIET_MS;
+        assert_eq!(verdict(&runtime, &actor, arrived, quiet), Ok(()), "{kind}");
+    }
 }

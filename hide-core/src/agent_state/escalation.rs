@@ -508,6 +508,7 @@ mod tests {
         assert_eq!(raised.since_unix_ms, Some(42));
         assert_eq!(Cause::InputUnconfirmed.verb(), Some(Verb::Answer));
         row.activity = "working".into();
+        row.turn.phase = crate::model::TurnPhase::Working;
         assert_eq!(
             of(&row, None, &BTreeMap::new(), LATER),
             None,
@@ -1022,21 +1023,26 @@ mod tests {
                     ..RowFacts::default()
                 };
                 child.row_facts = Some(facts(90));
+                child.last_prompt_at_unix_ms = Some(90);
                 assert_eq!(
                     of(&child, Some(&ledger), &holds, LATER).map(|raised| raised.cause),
                     Some(cause),
                     "the turn that wrote the letter is still the one waiting"
                 );
                 child.row_facts = Some(facts(100));
+                child.last_prompt_at_unix_ms = Some(100);
                 assert_eq!(
                     of(&child, Some(&ledger), &holds, LATER).map(|raised| raised.cause),
                     Some(cause),
                     "a request no later than the letter is not a new turn"
                 );
                 child.row_facts = Some(facts(101));
+                child.last_prompt_at_unix_ms = Some(101);
                 child.activity = "working".into();
+                child.turn.phase = crate::model::TurnPhase::Working;
                 assert!(of(&child, Some(&ledger), &holds, LATER).is_none());
                 child.activity = "stopped".into();
+                child.turn.phase = crate::model::TurnPhase::Resting;
                 assert!(
                     of(&child, Some(&ledger), &holds, LATER).is_none(),
                     "{cause:?} does not come back when the child stops again"
@@ -1132,8 +1138,10 @@ mod tests {
         ledger.letters[0].waiting_answer = true;
         let holds = BTreeMap::from([(id.clone(), Hold::Draft)]);
         child.activity = "working".into();
+        child.turn.phase = crate::model::TurnPhase::Working;
         assert!(of(&child, Some(&ledger), &holds, LATER).is_none());
         child.activity = "stopped".into();
+        child.turn.phase = crate::model::TurnPhase::Resting;
         ledger.letters[0].recipient.session = Some("replacement-parent".into());
         assert!(of(&child, Some(&ledger), &BTreeMap::new(), LATER).is_none());
         child.blocked = true;

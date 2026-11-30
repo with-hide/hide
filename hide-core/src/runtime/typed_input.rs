@@ -1452,15 +1452,15 @@ pub(crate) mod tests {
         let (_, resubmit) = unconfirmed(&mut runtime, T + 2_000);
         assert!(!resubmit.retype, "it worked on the brief");
 
-        // Only the engine's first read of work moved after the typing, its
-        // state and the core's turn as they were: that work alone keeps it.
+        // Only the turn's start moved after the typing, the engine's state
+        // as it was: that work alone keeps it.
         let (_root, mut runtime, _) = spawned(false, T);
         runtime
             .delivery_observations
             .get_mut("child")
             .unwrap()
             .turn_started(T + 1_000);
-        let (_, resubmit) = unconfirmed(&mut runtime, T);
+        let (_, resubmit) = unconfirmed(&mut runtime, T + 1_000);
         assert!(!resubmit.retype, "it worked on the brief");
     }
 

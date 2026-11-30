@@ -331,6 +331,7 @@ impl LabelOverlay {
                 agent.state_change_seq.is_some() && label.turn_end_owed == agent.state_change_seq,
             );
             if let Some(summary) = &label.summary {
+                let working = crate::agent_state::agent_turn::label_end_past(agent);
                 let asking = summary.end == Some(LabelEnd::Question);
                 // A pane draws a provider's refusal as the block it is for
                 // the operator now; only the session record tells the two
@@ -343,20 +344,18 @@ impl LabelOverlay {
                 let line = (!summary.line.trim().is_empty()).then(|| summary.line.clone());
                 // The sidebar's two lines keep their meaning: the line is the
                 // reply asked for when the turn ended on a question, and the
-                // progress otherwise, which for a block is its cause. A turn
-                // that works again is past the question and the block
-                // (`agent_turn::label_end_past`).
+                // progress otherwise, which for a block is its cause.
                 agent.label = Some(AgentLabel {
                     task: summary.goal.clone(),
                     progress: line.clone().filter(|_| !asking),
                     expected_reply: line.clone().filter(|_| asking),
-                    question: asking,
-                    blocked,
+                    question: asking && !working,
+                    blocked: blocked && !working,
                 });
                 facts.end = summary.end.map(as_pane);
                 facts.line = line;
                 // Said of the question the turn ended on, so only while it does.
-                if asking {
+                if asking && !working {
                     facts.asks_again.clone_from(&summary.asks_again);
                 }
                 facts.recent_turns.clone_from(&summary.recent_turns);

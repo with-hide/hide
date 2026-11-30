@@ -11263,7 +11263,10 @@ fn a_worker_stopped_with_nothing_to_wait_on_warns_its_conductor_once_with_why() 
         ),
         (
             "an agent at work",
-            Box::new(|row| row.activity = "working".into()),
+            Box::new(|row| {
+                row.activity = "working".into();
+                row.turn.phase = crate::model::TurnPhase::Working;
+            }),
             Box::new(|_| {}),
             None,
         ),
@@ -11511,11 +11514,13 @@ fn a_stopped_workers_warning_is_told_once_and_goes_when_it_works_again() {
     assert_eq!(kinds, [WarningKind::Stopped]);
     assert_eq!(letters.len(), 1, "told once");
     row.activity = "working".into();
+    row.turn.phase = crate::model::TurnPhase::Working;
     runtime.snapshot.navigator.agents = vec![row.clone()];
     assert!(runtime.warn_missions(STOPPED_SINCE + 41 * MINUTE));
     assert_eq!(warnings_of(&runtime), (vec![], vec![]), "back at work");
     assert!(!runtime.mission_worker_waits(&worker));
     row.activity = "stopped".into();
+    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE + 42 * MINUTE);
     runtime.snapshot.navigator.agents = vec![row];
     assert!(runtime.warn_missions(STOPPED_SINCE + 42 * MINUTE));
@@ -11549,6 +11554,7 @@ fn a_delay_takes_a_stop_warning_away_and_the_stop_counts_again_from_its_end() {
     let mut row = shown_row("recipient", "recipient", "working");
     row.lineage_session = worker.session.clone();
     row.activity = "stopped".into();
+    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE);
     runtime.snapshot.navigator.agents = vec![row];
     runtime.warn_missions(STOPPED_SINCE);
@@ -11615,6 +11621,7 @@ fn a_delay_set_and_cleared_between_judgments_counts_the_stop_again() {
     let mut row = shown_row("recipient", "recipient", "working");
     row.lineage_session = worker.session.clone();
     row.activity = "stopped".into();
+    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE);
     runtime.snapshot.navigator.agents = vec![row];
     runtime.warn_missions(STOPPED_SINCE);
@@ -11654,6 +11661,7 @@ fn a_hold_on_another_node_keeps_a_workers_stop_time() {
     let mut row = shown_row("recipient", "recipient", "working");
     row.lineage_session = worker.session.clone();
     row.activity = "stopped".into();
+    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE);
     runtime.snapshot.navigator.agents = vec![row];
     runtime.warn_missions(STOPPED_SINCE);
@@ -11795,10 +11803,12 @@ fn a_stop_is_warned_five_minutes_after_a_judgment_first_saw_it() {
 
     // It works, reports and rests; the Conductor answers with a request.
     row.activity = "working".into();
+    row.turn.phase = crate::model::TurnPhase::Working;
     runtime.snapshot.navigator.agents = vec![row.clone()];
     assert!(runtime.warn_missions(STOPPED_SINCE + 10 * MINUTE));
     assert_eq!(from(&runtime), [], "back at work");
     row.activity = "stopped".into();
+    row.turn.phase = crate::model::TurnPhase::Resting;
     row.changed_at_unix_ms = Some(STOPPED_SINCE + 11 * MINUTE);
     runtime.snapshot.navigator.agents = vec![row];
     worker_letter(&mut runtime, "report", false, STOPPED_SINCE + 11 * MINUTE);
@@ -19571,8 +19581,14 @@ fn the_safety_net_waits_for_its_conductor_to_rest_twenty_minutes() {
     );
     runtime.save_missions();
     let row = |runtime: &mut Runtime, activity: &str, wait: Option<AgentWait>, demand: &str| {
+        use crate::model::TurnPhase;
         let conductor = &mut runtime.snapshot.navigator.agents[0];
         conductor.activity = activity.into();
+        conductor.turn.phase = match (activity, wait) {
+            ("working", _) => TurnPhase::Working,
+            (_, Some(_)) => TurnPhase::Waiting,
+            _ => TurnPhase::Resting,
+        };
         conductor.wait = wait;
         conductor.demand = demand.into();
     };

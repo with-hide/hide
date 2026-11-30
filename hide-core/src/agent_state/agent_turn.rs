@@ -38,8 +38,7 @@ use hide_node_link::panes::HookTurn;
 /// turn's last rank, and the last look before keys are typed (D-24,
 /// [`Screen::takes_keys`]); a place that needs to know whether the agent
 /// works reads the turn instead.
-#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Screen(Option<String>);
 
 /// Kept as the engine named it, and as `unknown` where it named nothing, in
@@ -47,6 +46,13 @@ pub struct Screen(Option<String>);
 impl serde::Serialize for Screen {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.named().unwrap_or("unknown"))
+    }
+}
+
+/// Read back as written: `unknown` and an absent state are one state.
+impl<'de> serde::Deserialize<'de> for Screen {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<String>::deserialize(deserializer).map(Self::reported)
     }
 }
 
@@ -67,7 +73,7 @@ impl schemars::JsonSchema for Screen {
 impl Screen {
     /// The state the engine reported, as it reported it.
     pub fn reported(status: Option<String>) -> Self {
-        Self(status)
+        Self(status.filter(|status| status != "unknown"))
     }
 
     fn named(&self) -> Option<&str> {
@@ -117,7 +123,7 @@ impl Screen {
 
 impl From<&str> for Screen {
     fn from(status: &str) -> Self {
-        Self(Some(status.to_owned()))
+        Self::reported(Some(status.to_owned()))
     }
 }
 
@@ -185,7 +191,7 @@ pub(crate) fn composer_at_rest(screen: &Screen) -> bool {
 /// `unknown` until its holder has read the screen again (status-model.md,
 /// Across an engine restart), which is no state.
 pub(crate) fn screen_known(screen: &Screen) -> bool {
-    screen.named().is_some_and(|named| named != "unknown")
+    screen.named().is_some()
 }
 
 /// Whether the screen's state, where the engine named one, is in
@@ -553,14 +559,11 @@ pub(crate) fn native_user_turn(
 /// so the worse thing waiting is the one the row names. The label's block or
 /// question is the last turn's end, which a turn that works again is past.
 pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
-    let ended = |judged: fn(&crate::sidebar::AgentLabel) -> bool| {
-        agent.label.as_ref().is_some_and(judged) && !label_end_past(agent)
-    };
     if reports_nothing(agent) {
         AgentDemand::None
-    } else if ended(|label| label.blocked) {
+    } else if agent.label.as_ref().is_some_and(|label| label.blocked) {
         AgentDemand::Error
-    } else if native_question(agent) || ended(|label| label.question) {
+    } else if native_question(agent) || agent.label.as_ref().is_some_and(|label| label.question) {
         AgentDemand::Question
     } else if agent_blocked(agent) {
         AgentDemand::Approval
@@ -568,11 +571,12 @@ pub(crate) fn agent_demand(agent: &SessionAgentPayload) -> AgentDemand {
         AgentDemand::None
     }
 }
-/// Whether the agent works again past the end its label judged: the label's
-/// question, block and the questions it asked again are that turn's, not
-/// this one's.
+
+/// Whether the engine reads the agent at work past the end a session read
+/// judged: the read's question, block and the questions it asked again are
+/// that turn's, not this one's, so the label worker lays none of them.
 pub(crate) fn label_end_past(agent: &SessionAgentPayload) -> bool {
-    agent_activity(agent) == AgentActivity::Working
+    screen(agent).working()
 }
 
 /// Whether this stopped pane has actually completed work: its hook saying the

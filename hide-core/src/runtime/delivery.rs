@@ -3682,6 +3682,7 @@ pub(crate) mod tests {
         let observation = runtime.delivery_observations.get_mut(pane).unwrap();
         observation.status_changed_at_unix_ms = at;
         observation.engine("idle");
+        observation.turn_moved(at);
     }
 
     /// A prompt hook of the pane's own session reaching the core now.
@@ -4159,26 +4160,6 @@ pub(crate) mod tests {
             .unwrap(),
         );
         assert_eq!(written(&mut guard), (true, false, false));
-    }
-
-    #[test]
-    fn entering_work_is_stamped_once_and_staying_in_it_or_leaving_it_is_not() {
-        let root = tempfile::tempdir().unwrap();
-        let (runtime, _, _, _) = fixture(root.path());
-        let mut guard = runtime.lock().unwrap();
-        observe_recipient_status(&mut guard, "idle", 2);
-        clocks(&mut guard, "recipient", true);
-        observe_recipient_status(&mut guard, "working", 3);
-        assert_eq!(written(&mut guard), (false, false, true));
-        observe_recipient_status(&mut guard, "working", 4);
-        assert_eq!(written(&mut guard), (false, false, false));
-        observe_recipient_status(&mut guard, "blocked", 5);
-        assert_eq!(written(&mut guard), (false, false, false));
-        // Answering the menu puts the agent back to work: a new entry.
-        observe_recipient_status(&mut guard, "working", 6);
-        assert_eq!(written(&mut guard), (false, false, true));
-        observe_recipient_status(&mut guard, "idle", 7);
-        assert_eq!(written(&mut guard), (false, false, false));
     }
 
     /// The overlay a label worker would publish for a Codex pane whose
@@ -5010,7 +4991,7 @@ pub(crate) mod tests {
             .delivery_observations
             .get_mut("recipient")
             .unwrap()
-            .status = "working".into();
+            .engine("working");
         guard
             .prepare_delivery(
                 crate::node::TEST_NODE,

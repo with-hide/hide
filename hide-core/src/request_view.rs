@@ -289,21 +289,27 @@ pub(crate) fn apply<'a>(
             .and_then(|record| record.result_opened_unix_ms);
         let verb = verb_of(row, &pull_requests, opened);
         let record = verbs.get(&row.pane_id).filter(|record| record.verb == verb);
-        let since = match record {
-            Some(record) => record.since_unix_ms,
-            None => {
-                verbs.insert(
-                    row.pane_id.clone(),
-                    VerbRecord {
-                        verb,
-                        since_unix_ms: now_unix_ms,
-                        result_opened_unix_ms: opened,
-                    },
-                );
-                verbs_changed = true;
-                now_unix_ms
-            }
-        };
+        // A working turn counts from its start, the time its row shows
+        // (`agent_turn::row_time`); every other verb from when it was first
+        // seen.
+        let turn_start = row
+            .turn
+            .started_at_unix_ms
+            .filter(|_| verb == RequestVerb::Working);
+        let since = turn_start
+            .or(record.map(|record| record.since_unix_ms))
+            .unwrap_or(now_unix_ms);
+        if record.is_none_or(|record| record.since_unix_ms != since) {
+            verbs.insert(
+                row.pane_id.clone(),
+                VerbRecord {
+                    verb,
+                    since_unix_ms: since,
+                    result_opened_unix_ms: opened,
+                },
+            );
+            verbs_changed = true;
+        }
         let shown_offset = shown.as_ref().and_then(|(request, _)| request.offset);
         let request_summary = shown
             .as_ref()
@@ -327,7 +333,7 @@ pub(crate) fn apply<'a>(
             })
             .collect();
         let shown_at = shown.as_ref().map(|(request, _)| request.at_unix_ms);
-        let working = row.activity == "working";
+        let working = row.turn.phase == crate::model::TurnPhase::Working;
         // The shown request's turn is over once a later request began one,
         // or the agent stopped working.
         let turn_over = facts

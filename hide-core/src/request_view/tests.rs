@@ -1203,3 +1203,35 @@ fn a_working_turn_has_no_answer_and_an_unjudged_one_reads_no_whole() {
         (None, Some("먼저 확인해 볼게요"), false)
     );
 }
+
+/// mission-115 turn-readers, row 6: a working row's request view counts
+/// from its turn's start, the time its row shows, never from when this view
+/// first saw it work; a new turn moves it to that turn's start.
+#[test]
+fn a_working_rows_time_is_its_turns_start() {
+    let mut rows = rows(&[("works", "working")]);
+    rows[0].turn.phase = crate::model::TurnPhase::Working;
+    rows[0].turn.started_at_unix_ms = Some(1_500_000);
+    let mut verbs = BTreeMap::new();
+    let pass = |rows: &mut Vec<SidebarAgentSnapshot>, verbs: &mut BTreeMap<String, VerbRecord>| {
+        apply(
+            rows,
+            |_| {
+                Some(RowPlace {
+                    branch: None,
+                    head_sha: None,
+                    root_path: ROOT,
+                })
+            },
+            &github(Vec::new()),
+            crate::code_host::CodeHosts::STANDARD,
+            &Default::default(),
+            verbs,
+            2_000_000,
+        );
+        rows[0].request.as_ref().unwrap().verb_since_unix_ms
+    };
+    assert_eq!(pass(&mut rows, &mut verbs), 1_500_000);
+    rows[0].turn.started_at_unix_ms = Some(1_800_000);
+    assert_eq!(pass(&mut rows, &mut verbs), 1_800_000, "the next turn's start");
+}

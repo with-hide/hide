@@ -1265,7 +1265,7 @@ pub(crate) fn verb_of(
     if row.demand == "error" && row.unread {
         return RequestVerb::Blocked;
     }
-    if row.activity == "working" {
+    if row.turn.phase == crate::model::TurnPhase::Working {
         return RequestVerb::Working;
     }
     let duty = || {

@@ -1735,6 +1735,7 @@ mod tests {
     fn the_pane_menu_says_why_an_agent_cannot_sleep() {
         let mut working = agent("w1:p1");
         working.activity = "working".into();
+        working.turn.phase = crate::model::TurnPhase::Working;
         assert_eq!(
             sleep_action(&working, SleepMachine::Core),
             Some(AgentSleepActionSnapshot {

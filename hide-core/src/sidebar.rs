@@ -792,9 +792,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let completed = agent_completed(&agent);
     let blocked = agent_blocked(&agent);
     let user_turn = crate::agent_state::native_user_turn(&agent);
-    // The questions the label read asked again are the last turn's, which a
-    // turn that works again is past.
-    let label_end_past = crate::agent_state::agent_turn::label_end_past(&agent);
     let workspace_label = non_empty(agent.workspace_label.as_deref())
         .or_else(|| {
             agent
@@ -1001,12 +998,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         spawn_origin_pane_id: None,
         lineage_collapsed: false,
         sleep: None,
-        row_facts: agent.facts.map(|mut facts| {
-            if label_end_past {
-                facts.asks_again.clear();
-            }
-            facts
-        }),
+        row_facts: agent.facts,
         notification_pending: agent.notification_pending,
         notification_finalized: agent.notification_finalized,
         awaited_replies: Vec::new(),
