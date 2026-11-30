@@ -497,10 +497,7 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
         (true, Some(1))
     );
     agent.unread = false;
-    assert_eq!(
-        head(&agent).waiting_on_background,
-        None
-    );
+    assert_eq!(head(&agent).waiting_on_background, None);
     agent.unread = true;
     agent.state.verb = RequestVerb::Waiting;
     agent.wait = Some(crate::model::AgentWait::Background);

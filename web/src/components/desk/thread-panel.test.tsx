@@ -587,31 +587,33 @@ it("folds the calls between a running turn's words into gray lines and draws the
   expect(live()).toBeNull();
 });
 
-// The owl's time: before, it counted from the operator's last prompt, so a command started a moment ago read as six
-// minutes; now it counts from the running call's start, as its record names it.
-it("counts the owl's time from the running call's start, and from the last prompt only when no call runs", async () => {
+// The owl's time is the turn's one start, the core's: before, a call that began a second ago in a six-minute turn
+// read 1s, and the last turn's call the record still showed open read 13m right after a second message.
+it("counts the owl's time from the turn's start whatever call runs", async () => {
   const { container } = await mount();
   const now = Date.now();
-  useShellStore.setState({ agents: [{ ...workingRow(), last_prompt_at_unix_ms: now - 6 * 60_000 }] });
+  const turn = (started: number) => ({ phase: "working" as const, started_at_unix_ms: started, left: NO_WORK_LEFT });
+  useShellStore.setState({ agents: [{ ...workingRow(), turn: turn(now - 6 * 60_000) }] });
   const owl = () => container.querySelector("[data-working-line]")?.textContent ?? "";
-  const running = { ...shell("r1", "pnpm test", "in_progress"), _meta: { hide: { at_ms: now - 5_000 } } };
+  const running = { ...shell("r1", "pnpm test", "in_progress"), _meta: { hide: { at_ms: now - 1_000 } } };
   await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘"), running], parts: {}, sessions: {} } as ThreadPage);
-  expect(owl()).toMatch(/·[5-9]s$/u);
-  await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘"), { ...running, status: "completed" }], parts: {}, sessions: {} } as ThreadPage);
   expect(owl()).toMatch(/·6m$/u);
-});
-
-// A second message: before, until the session read caught up, the owl counted from the last turn's call left running
-// (the record still showed that turn), so it read 13m for a moment; a call that began before the turn did is not the
-// turn's, and the owl counts from the turn's start the row carries.
-it("counts the owl's time from the new turn's start while the record still shows the last turn's open call", async () => {
-  const { container } = await mount();
-  const now = Date.now();
-  useShellStore.setState({ agents: [{ ...workingRow(), last_prompt_at_unix_ms: now - 1_000 }] });
-  const owl = () => container.querySelector("[data-working-line]")?.textContent ?? "";
+  await act(async () => useShellStore.setState({ agents: [{ ...workingRow(), turn: turn(now - 1_000) }] }));
   const left = { ...shell("r1", "pnpm test", "in_progress"), _meta: { hide: { at_ms: now - 13 * 60_000 } } };
   await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘"), left], parts: {}, sessions: {} } as ThreadPage);
   expect(owl()).toMatch(/·[0-3]s$/u);
+});
+
+// A core that predates the turn sends a row with no turn: the working line, its time and ■ stay, read from the row's
+// own working value and time, as before.
+it("keeps the working line and stop for a row from a core that sends no turn", async () => {
+  const { container } = await mount();
+  const now = Date.now();
+  const older = { pane_id: "w1:p2", agent_kind: "claude", activity: "working", state: { working: true, asking: false }, last_prompt_at_unix_ms: now - 2 * 60_000 } as AgentRow;
+  useShellStore.setState({ agents: [older] });
+  await shown({ record: "r1", start: 0, updates: [operator("테스트 돌려줘")], parts: {}, sessions: {} } as ThreadPage);
+  expect(container.querySelector("[data-working-line]")?.textContent).toMatch(/·2m$/u);
+  expect(container.querySelector("[data-desk-composer-stop]")).not.toBeNull();
 });
 
 // A gray line the operator opened, whose first calls come with the page before, stayed keyed by its old first call and

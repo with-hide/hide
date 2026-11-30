@@ -3312,7 +3312,7 @@ fn sidebar_tab_naming<S: serde::Serializer>(
 /// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
 /// screen draws whether the agent works, asks, waits or rests, the time a
 /// turn counts from and what it left, from this alone.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
     /// What the agent asks while the phase is `asking`.
@@ -3333,7 +3333,7 @@ pub struct AgentTurnSnapshot {
 }
 
 /// Where a turn stands.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnPhase {
     Working,
@@ -3349,7 +3349,7 @@ pub enum TurnPhase {
 }
 
 /// What an asking agent asks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnAsk {
     /// A permission prompt or dialog holds the pane.
@@ -3359,7 +3359,7 @@ pub enum TurnAsk {
 }
 
 /// What a waiting turn waits on.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnWait {
     Background,
@@ -3369,7 +3369,7 @@ pub enum TurnWait {
 }
 
 /// How a turn ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnEnd {
     Done,
@@ -3382,7 +3382,7 @@ pub enum TurnEnd {
 }
 
 /// The work a turn left running.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkLeft {
     pub background: u32,
     pub children: u32,

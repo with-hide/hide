@@ -74,7 +74,23 @@ impl Runtime {
             let tokens = facts.lay(payload, &key, &owns);
             (tokens, facts.take_laid_moved())
         };
-        self.turns.lay(payload, key, owns, crate::links::now_ms());
+        // The panes last shown waiting, whose turn goes on when it works
+        // again (`agent_state::agent_turn::settle`).
+        let waited: std::collections::HashSet<&str> = self
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .filter(|row| row.turn.phase == crate::model::TurnPhase::Waiting)
+            .map(|row| row.pane_id.as_str())
+            .collect();
+        self.turns.lay(
+            payload,
+            key,
+            owns,
+            |pane| waited.contains(pane),
+            crate::links::now_ms(),
+        );
         if moved {
             self.refresh_reported_accounts();
         }

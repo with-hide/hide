@@ -6120,6 +6120,64 @@ fn a_session_file_that_cannot_be_read_releases_the_turn_end() {
     );
 }
 
+/// Review round 1 (turn-one): an agent whose session the core proves from
+/// its own file (omp here, as Grok, Pi, Cursor and Antigravity) had its file
+/// read, then lost it. Its refusal forgets where the read stood, and its
+/// retry finds no file again: a session read once recorded turns, so no
+/// read of it is ever the proof of a turn that never ran.
+#[test]
+fn a_native_session_read_once_never_reads_as_a_turn_that_never_ran() {
+    let harness = Harness::new();
+    let (mut worker, woken, _) = harness.worker(harness.store());
+    worker.set_summaries(false, Instant::now());
+    let cwd = hide_platform::fs::identity::canonical(harness.home.path()).unwrap();
+    let folder = crate::fixture::native_session_folder(harness.home.path(), "omp", &cwd);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("native.jsonl");
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n{}\n",
+            json!({"type":"session", "version":3, "id":"native-omp", "cwd":cwd}),
+            json!({"type":"message", "timestamp":"2026-10-03T01:00:00Z",
+                "message":{"role":"user", "content":"Review the native title"}}),
+        ),
+    )
+    .unwrap();
+    let first = ObservedAgent {
+        agent: Some("omp".into()),
+        cwd: Some(cwd.display().to_string()),
+        ..agent(&path, "idle", 1)
+    };
+    observe(&mut worker, &first);
+    settle(&mut worker, &woken);
+    assert!(shown_facts(&worker, &first).is_some(), "the file was read");
+
+    std::fs::remove_file(&path).unwrap();
+    let unrecorded = |worker: &LabelWorker, agent: &ObservedAgent| {
+        shown_facts(worker, agent).and_then(|facts| facts.turn_ended)
+            == Some(hide_session::turns::TurnEnded::Unanswered)
+    };
+    let gone = ObservedAgent {
+        state_change_seq: 2,
+        ..first.clone()
+    };
+    observe(&mut worker, &gone);
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &gone));
+    // Its retry, once the refusal may have cleared, finds no file either.
+    worker.tick(Instant::now() + Duration::from_secs(3_600));
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &gone));
+    let later = ObservedAgent {
+        state_change_seq: 3,
+        ..gone
+    };
+    observe(&mut worker, &later);
+    settle(&mut worker, &woken);
+    assert!(!unrecorded(&worker, &later));
+}
+
 /// A backlog longer than one read takes is read in several, and the row is
 /// held through all of them: only the read that completes the backlog says
 /// what wakes the agent.

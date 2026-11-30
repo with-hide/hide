@@ -16,17 +16,6 @@ const PHASE_WORDS = {
 } as const satisfies Record<WorkingPhase, MessageKey>;
 
 /**
- * When the working line's time counts from, on every screen that draws it (beside Desk, a pane's conversation mode, the
- * phone): the call running now when its record names its start, else the turn's start, the row's
- * `last_prompt_at_unix_ms`, which the core moves in the same state change that turns the row working. A running call
- * that began before the turn did is the last turn's call left open, which the session read has not replaced yet.
- */
-export function workingLineSince(turnStart: number | null, callStart: number | null): number | null {
-  if (callStart === null) return turnStart;
-  return turnStart === null ? callStart : Math.max(turnStart, callStart);
-}
-
-/**
  * The one line that says an agent is working (feedback 1 c3), at the foot of
  * Desk's conversation and of a session's thread alike: Hide's small owl
  * looking about (`WorkingOwl`), what it does now in a

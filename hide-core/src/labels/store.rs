@@ -102,6 +102,12 @@ pub(crate) struct PaneRecord {
     /// The reference whose file `checkpoint` and `anchor` belong to.
     #[serde(default)]
     pub(crate) read_reference: Option<String>,
+    /// The reference whose file a read found once. A refusal forgets where
+    /// the read stood (`forget_position`), never that the file was there: a
+    /// session whose file is gone since recorded turns, so its missing file
+    /// is never the proof of a turn that never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) found_reference: Option<String>,
     /// Where the last read stopped.
     #[serde(default)]
     pub(crate) checkpoint: Option<ConversationCheckpoint>,

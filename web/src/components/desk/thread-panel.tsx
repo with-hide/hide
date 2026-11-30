@@ -165,9 +165,12 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   // What the agent does is its sidebar row's, beside Desk and over its pane alike, whatever its card says of its place
   // (moved out of Desk's group, or no card of Desk's at all). The working line, ■ and Esc follow the agent's turn, the
   // one the core stops it by (`turn.phase`): a turn that rests waiting on a background task, its children or a reply is
-  // not at work.
+  // not at work. A core that predates the turn sends none, and its row's own working value stands.
   const asking = row?.state.asking === true;
-  const working = row?.turn?.phase === "working" && !asking;
+  const working = (row?.turn ? row.turn.phase === "working" : row?.state.working === true) && !asking;
+  // The line counts from the turn's one start, the core's answer for a turn it did not see begin too; an older core's
+  // row time stands in for it.
+  const workingSince = (row?.turn ? row.turn.started_at_unix_ms : row?.last_prompt_at_unix_ms) ?? null;
   // The agent's own question, read from its screen and answered in place, stands while its row asks.
   const ask = asking && row && paneId && !sleep && !foot ? (
     <SessionThreadAsk paneId={paneId} deviceId={row.device_id} job={job} row={row} actions={actions} onTerminal={toTerminal} onWrite={() => box.current?.focus()} />
@@ -316,7 +319,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         scrollKey={paneId ? `thread:${paneId}` : null}
         job={job}
         running={working}
-        workingSince={rows.find((row) => row.pane_id === paneId)?.last_prompt_at_unix_ms ?? null}
+        workingSince={workingSince}
         lines={screen.lines}
         reading={thread === null || screen.reading}
         failure={screen.failure}

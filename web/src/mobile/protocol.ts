@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate } from "../desk";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionDelivery, MissionNodeBrief, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
@@ -55,8 +55,8 @@ export type PhoneAgent = {
   device_label: string | null;
   /** When the Mac's core last saw this agent change state (epoch ms); the phone counts the elapsed time from it. */
   changed_at_unix_ms: number | null;
-  /** The desktop row's own time: while it works, the turn's start, which the working line counts from; absent while the row has none, and from a Mac that predates it. */
-  last_prompt_at_unix_ms?: number;
+  /** The agent's turn, the desktop row's own: whether it works and since when, which the working line reads; absent from a Mac that predates it. */
+  turn?: RowTurn;
   /** The desktop row's second line (`RowLine`), worded the same way. */
   line: { text: string; mode: LineMode; tone: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef; subject?: AskSubject } | null;
   status_code: AgentStatusCode;
@@ -78,8 +78,9 @@ export type PhoneAgent = {
   children_open?: true;
 };
 
-/** Whether the agent works, as the desktop's conversation decides it; a Mac that predates the row's value says it by its status. */
-export function agentWorking(agent: Pick<PhoneAgent, "working" | "status_code">): boolean {
+/** Whether the agent works, as the desktop's conversation decides it: its turn's phase; a Mac that predates the turn says it by its row's value, an older one by its status. */
+export function agentWorking(agent: Pick<PhoneAgent, "turn" | "working" | "status_code">): boolean {
+  if (agent.turn) return agent.turn.phase === "working";
   return agent.working ?? agent.status_code === "working";
 }
 

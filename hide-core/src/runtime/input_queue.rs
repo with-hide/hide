@@ -249,21 +249,22 @@ impl Runtime {
         let Some(observation) = self.delivery_observations.get(pane) else {
             return (Agent::AtRest, None);
         };
-        let projected = observation.projected_turn();
-        let asking = observation.status == "blocked"
-            || projected
-                .is_some_and(|projected| projected.turn.prompt || projected.turn.operator_wait);
-        // At work by the turn's phase, the one the conversation draws: a turn
-        // the screen refused, or whose engine turn ended unread, is not.
-        let working = projected.map_or(observation.status == "working", |projected| {
-            projected.phase == crate::model::TurnPhase::Working
-        });
-        let agent = if asking {
-            Agent::Asking
-        } else if working {
-            Agent::Working
-        } else {
-            Agent::AtRest
+        // The turn's phase, the one the conversation draws and the screen's
+        // last look before ■'s keys comes back to (`agent_state::agent_turn`).
+        // Only a state no turn was laid for (an agent list not confirmed)
+        // falls back to the engine's word.
+        let agent = match observation
+            .projected_turn()
+            .map(|projected| projected.phase)
+        {
+            Some(crate::model::TurnPhase::Asking) => Agent::Asking,
+            Some(crate::model::TurnPhase::Working) => Agent::Working,
+            Some(_) => Agent::AtRest,
+            None => match observation.status.as_str() {
+                "blocked" => Agent::Asking,
+                "working" => Agent::Working,
+                _ => Agent::AtRest,
+            },
         };
         (agent, observation.state_change_seq)
     }

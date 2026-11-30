@@ -1792,11 +1792,11 @@ impl LabelWorker {
             }
             // Only a session whose file no read ever found recorded no turn: a
             // file read once and gone since says nothing of the turns it held,
-            // and is refused as any read is.
+            // and is refused as any read is, however often it is read again.
             Err(ReadFailure::Refused(reason))
                 if reason == SESSION_FILE_MISSING
                     && self.records.get(pane_id).is_none_or(|record| {
-                        record.read_reference.as_deref() != Some(reference)
+                        record.found_reference.as_deref() != Some(reference)
                     }) =>
             {
                 return self.read_no_record(pane_id, reference, asked_seq, now);
@@ -1881,6 +1881,7 @@ impl LabelWorker {
         changed |= record.native_source_path != transcript.confirmed.source_path;
         record.native_source_path = transcript.confirmed.source_path.clone();
         record.read_reference = Some(reference.to_owned());
+        record.found_reference = Some(reference.to_owned());
         record.checkpoint = Some(transcript.checkpoint.clone());
         if from_start || transcript.anchor.is_some() {
             record.anchor = transcript.anchor.clone();

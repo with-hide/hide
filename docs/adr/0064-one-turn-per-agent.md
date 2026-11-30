@@ -40,9 +40,9 @@ pub struct AgentTurnSnapshot {
     pub asks: Option<TurnAsk>,
     /// What the turn waits on while the phase is `Waiting`.
     pub waits_on: Option<TurnWait>,
-    /// When the core saw this turn begin, in epoch ms: the pass where the
-    /// phase left `Resting` for `Working`. `None` while resting, and for a
-    /// turn the core did not see begin, whose time is the session's request.
+    /// When this turn began, in epoch ms: the pass where the phase left
+    /// `Resting` for `Working`; for a turn the core did not see begin, the
+    /// session's own request. `None` while resting.
     pub started_at_unix_ms: Option<u64>,
     /// How the last turn ended, while `Resting`.
     pub ended: Option<TurnEnd>,
@@ -83,31 +83,35 @@ pub(crate) struct AgentTurn { pub shown: AgentTurnSnapshot, pub projection: Turn
 ```
 
 Whose turn it is (the pane, the agent kind and the native session's value) is the key the module keeps a pane's turn under: a change of any part is a new turn, never this one's.
-The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`), and the phone's row its `working` value and its time made from it; both are additive, so `PHONE_PROTOCOL` stays as it is and an older phone ignores them.
+The snapshot carries the turn on each agent row (`SidebarAgentSnapshot::turn`), and the phone's row the same turn beside its `working` value made from it; both are additive, so `PHONE_PROTOCOL` stays as it is and an older phone ignores them.
+A screen given a row with no turn, from a core that predates it, reads that row's own working value and time as before.
 
 ### How the turn moves
 
 - The materials rank as `turn_projection` ranks them today: the hook's turn first, then the session record, then the engine's screen; what differs between agents (whether a hook reports waits, whether an agent asks while working, the keys that interrupt) is read from the agent definition files only, never a branch on an agent's name.
 - A turn starts when the phase leaves `Resting` for `Working`, in that pass; `Asking` or `Waiting` back to `Working` is the same turn.
-- A turn the core did not see begin has no start: one running when this core, or a device's next engine after its link ended, first shows the pane; one a new agent or session in the pane brought; one first seen asking or unreadable right after rest, since it may have begun and asked within one pass.
+  Whether a pane waits is settled on its row, after the turn is laid, so the next pass reads it from the rows last published: a rest shown as a wait keeps the start of the turn that rested.
+- A turn the core did not see begin has no start of the core's, and its start is the session's own request: one running when this core, or a device's next engine after its link ended, first shows the pane; one a new agent or session in the pane brought; one first seen asking or unreadable right after rest, since it may have begun and asked within one pass.
 - A turn ends at `Resting`, and so does an engine turn end whose session is not read yet, which the row still shows working (#902), so a prompt that lands first starts its own turn.
 - A device's link ending forgets its panes' turns at the same place its hook facts are told (`retire_own_device_engine`); engine state counts of two engines are never compared.
-- The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn reads the session's request.
+- The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn takes the session's request as its start.
+- The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the session's request.
 
 ### The screen is the last look, not a source
 
 The screen's status stays where keys are typed: before ■, Esc or a letter types into an agent, the engine looks once more and refuses to type into an agent at rest or asking (D-24).
-That look decides nothing about the turn; its refusal is a fact the turn takes at the next pass (`Turns::screen_refused`: the screen read rest, or a prompt, under that engine state), so a turn the screen refused ends or asks instead of staying stuck as working; a later engine state drops it.
+That look decides nothing about the turn; its refusal is a fact the turn takes at the next pass (`Turns::screen_refused`: the screen read rest, or a prompt), so a turn the screen refused ends or asks instead of staying stuck as working.
+The engine looked at its own state then, the one the core held or a later one, and its answer names none, so the refusal holds over the state the core held and every later state that still reads what the screen saw; the first that reads otherwise (working again, a prompt come or gone) drops it.
 Every ■ path, the phone's included, hands the core the write as it came back (`InterruptStep::Answered { written }`), so the core alone decides both whether the keys may have landed and whether the screen refused.
 
 ### Readers moved in this change
 
-- The conversation's working line and its time, beside Desk and in a pane's conversation: shown while the phase is `Working`, timed from `started_at_unix_ms`, else the session's request.
-- The sidebar and Task rows' time: `last_prompt_at_unix_ms` is made from the turn's start, else the session's request (ADR 0021, Time).
-- ■, Esc and the core's stop permission (`runtime/input_queue.rs` `queue_agent` and `interrupt_still`, `operator_input.rs`): allowed while the phase is `Working`, refused while `Asking`, `Waiting` or `Resting`.
-- The phone's working line and its time (`agent_state::tally`, `PhoneAgent::working` from the turn's phase, `last_prompt_at_unix_ms` from its start).
+- The conversation's working line and its time, beside Desk and in a pane's conversation: shown while the phase is `Working`, timed from `started_at_unix_ms` alone, whatever call runs.
+- The sidebar and Task rows' time: `last_prompt_at_unix_ms` is `agent_turn::row_time` (ADR 0021, Time).
+- ■, Esc and the core's stop permission (`runtime/input_queue.rs` `queue_agent` and `interrupt_still`, `operator_input.rs`): allowed while the phase is `Working`, refused while `Asking`, `Waiting` or `Resting`; the engine's word is read only for a state no turn was laid for.
+- The phone's working line and its time (`agent_state::tally`: `PhoneAgent::turn`, and `working` from its phase).
 - The pane header's waiting counts (`agent_state/header.rs`: `waiting_on_children`, `waiting_on_subagents` and the new `waiting_on_background`), read from what the turn waits on and `left`.
-- The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`; a file read once and gone since is refused as any read is.
+- The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`, whatever the hook's turn says but its own finished turn; a file read once and gone since is refused as any read is, its retries too (`PaneRecord::found_reference`, which a refusal does not forget).
 - Delivery's projection: `runtime/delivery.rs` reads the laid turn (`delivery_turns`) instead of making one, and keeps its phase beside it (`ProjectedTurn::phase`).
 
 ### Readers left for node `turn-readers`

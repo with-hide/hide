@@ -838,6 +838,8 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         .turn
         .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(&agent))
         .shown;
+    // The turn's answer for the row's time (`agent_turn::row_time`).
+    let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&agent, &turn);
     let projected = SidebarAgentSnapshot {
         turn,
         thread_capability,
@@ -924,21 +926,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         human_turn: None,
         status_word_visible: true,
         changed_at_unix_ms: agent.changed_at_unix_ms,
-        // The running turn's start as the core saw it, in the pass that
-        // turned it working; the session's latest request only at rest or for
-        // a turn whose start the core did not see, since its read lands after
-        // the turn starts.
-        last_prompt_at_unix_ms: turn.started_at_unix_ms.or_else(|| {
-            agent.facts.as_ref().and_then(|facts| {
-                facts
-                    .operator_request
-                    .iter()
-                    .chain(facts.other_request.iter())
-                    .map(|request| request.at_unix_ms)
-                    .filter(|at| *at > 0)
-                    .max()
-            })
-        }),
+        last_prompt_at_unix_ms,
         last_conversation_at_unix_ms: agent.facts.as_ref().and_then(|facts| {
             facts
                 .operator_request

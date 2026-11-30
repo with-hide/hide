@@ -505,11 +505,12 @@ pub mod phone {
         /// When the core last saw the agent change state; the phone counts the
         /// elapsed time from it, so time passing sends nothing.
         pub changed_at_unix_ms: Option<u64>,
-        /// The desktop row's own time (`last_prompt_at_unix_ms`): the running
-        /// turn's start as the core saw it, which the phone's working line
-        /// counts from as the desktop's does; absent while the row has none.
+        /// The agent's turn, the desktop row's own (`AgentTurnSnapshot`): the
+        /// phone's working line and its time read it as the desktop's do. A
+        /// phone reading a Mac that predates it finds none and reads
+        /// `working`.
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub last_prompt_at_unix_ms: Option<u64>,
+        pub turn: Option<crate::model::AgentTurnSnapshot>,
         pub line: Option<Line>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
@@ -1275,7 +1276,9 @@ pub mod phone {
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
-                last_prompt_at_unix_ms: agent.get("last_prompt_at_unix_ms").and_then(Value::as_u64),
+                turn: agent
+                    .get("turn")
+                    .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
                 line: line(agent),
                 detail: agent
                     .get("detail")
@@ -1714,7 +1717,7 @@ pub mod phone {
         /// turn's phase, whatever the row's other words say.
         #[test]
         fn a_resting_row_that_waits_on_a_background_task_is_not_at_work() {
-            let working = |phase: &str| {
+            let phone_row = |phase: &str| {
                 let row = agent(
                     "w1:p1",
                     "working",
@@ -1729,12 +1732,19 @@ pub mod phone {
                     .agents()
                     .next()
                     .unwrap()
-                    .working
+                    .clone()
             };
+            let working = |phase: &str| phone_row(phase).working;
             assert!(!working("waiting"));
             assert!(working("working"));
             assert!(!working("asking"));
             assert!(!working("resting"));
+            // The row carries the turn itself, which a newer phone reads.
+            let waiting = phone_row("waiting").turn.expect("the turn");
+            assert_eq!(
+                (waiting.phase, waiting.left.background),
+                (crate::model::TurnPhase::Waiting, 1)
+            );
         }
 
         #[test]
