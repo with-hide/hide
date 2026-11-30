@@ -36,12 +36,15 @@ export const CONVERSATION_STILL_MS = 4_000;
 /** The commands the agent ran, as its screen names them: code, in no language. */
 const READ = "src/auth/session.ts";
 const TEST = "pnpm test auth";
+/** What they printed, as the agent's screen shows it. */
+const READ_OUT = "Read 120 lines";
+const TEST_OUT = "12 passed";
 
 const ease = (x: number) => 1 - (1 - x) ** 3;
 const between = (at: number, from: number, to: number) => ease(Math.min(1, Math.max(0, (at - from) / (to - from))));
 
 /** How far the pane has turned into its conversation at `at`: 0 the terminal, 1 the conversation. */
-export function conversationTurn(at: number): number {
+function conversationTurn(at: number): number {
   if (at < BACK) return between(at, PRESS, TURNED);
   return 1 - between(at, BACK, BACK_DONE);
 }
@@ -59,7 +62,8 @@ export function ConversationScene({ at }: SceneProps) {
     { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${reply} ${ask}` } },
   ]), [prompt, reply, ask]);
   const tray = useComposerTray();
-  const open = turn >= 0.5;
+  // The bubble is pressed in from the first press to the second; the screen under it follows.
+  const open = at >= PRESS && at < BACK;
   const pressed = (at >= PRESS && at < PRESS + 500) || (at >= BACK && at < BACK + 500);
   const beat = turn === 0 ? "terminal" : turn === 1 ? "conversation" : "turning";
   return (
@@ -99,9 +103,9 @@ function Terminal({ turn, prompt, reply, ask }: { turn: number; prompt: string; 
         <span className="truncate rounded-xs bg-secondary px-xs text-foreground">{`> ${prompt}`}</span>
       </span>
       <span className="truncate" style={fold}><span className="text-success">⏺</span>{` Read(${READ})`}</span>
-      <span className="truncate" style={fold}>{"  ⎿  Read 120 lines"}</span>
+      <span className="truncate" style={fold}>{`  ⎿  ${READ_OUT}`}</span>
       <span className="truncate" style={fold}><span className="text-success">⏺</span>{` Bash(${TEST})`}</span>
-      <span className="truncate" style={fold}>{"  ⎿  12 passed"}</span>
+      <span className="truncate" style={fold}>{`  ⎿  ${TEST_OUT}`}</span>
       <span className="break-keep text-foreground" style={{ transform: `translateY(${turn * 2.5}em)` }}>{`⏺ ${reply} ${ask}`}</span>
     </div>
   );
