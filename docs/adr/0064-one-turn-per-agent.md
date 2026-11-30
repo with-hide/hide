@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-30
-- Code: `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs`
+- Code: `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs`, `hide-core/src/runtime/delivery.rs`, `hide-core/src/delivery/doorbell.rs`
 
 ## Context
 
@@ -104,7 +104,7 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - A stop's end is the agent's own record.
   Hide's stop asks for the pane's session to be read when its keys land (`interrupt_answered`), and a read that finds the turn's end not written yet reads again when the session file is next written, not on a clock: Claude Code writes `[Request interrupted by user]` about 90 ms after its screen rests.
   The node that holds the file watches it, this machine's and a device's alike (`Call::SessionWatch`, asked by `labels::session_watch` only while a stop waits for its record, at most `SESSION_WATCH_LIMIT` files per node); a node too old to know the call, a file past the limit, and a file the node says it cannot watch (`session_watch.unwatched`, such as a folder past the system's watch capacity) are read again on the clock, `FOLLOW_UP_READ` and then `READ_RETRY_BACKOFF`.
-- What the session record says (how the turn ended, the operator's question, the calls answered, the background tasks left) holds until a newer read replaces it, tagged with the engine state it was read under (`RowFacts::record_seq`), never only for that state: a key, a resize or a tab switched to moves the state without writing the session.
+- What the session record says (how the turn ended, the operator's question, the calls answered, the background tasks left) holds until a newer read replaces it, tagged with the engine state it was read under (`agent_turn::Record`), never only for that state: a key, a resize or a tab switched to moves the state without writing the session.
   A read made under the state the turn began in, or before, says nothing of how that turn ended (`forget_end_read_before`).
 
 ### The screen is the last look, not a source
@@ -124,14 +124,26 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 - The turn's end that stop-sync found (node stop-sync, `origin/m115-stop-sync`): a session read that finds no file for a session whose file no read ever found is `TurnEnd::NeverRan`, whatever the hook's turn says but its own finished turn; a file read once and gone since is refused as any read is, its retries too (`PaneRecord::found_reference`, which a refusal does not forget, and which a record an earlier build saved takes from its `read_reference` when loaded).
 - Delivery's projection: `runtime/delivery.rs` reads the laid turn (`delivery_turns`) instead of making one, and keeps its phase beside it (`ProjectedTurn::phase`).
 
-### Readers left for node `turn-readers`
+### Readers moved by node `turn-readers`
 
-- Letter delivery and the input line's "may keys be typed now": the doorbell (`delivery/doorbell.rs`), `delivery/typed.rs`, `runtime/typed_input.rs`, `delivery/worker.rs`, the mailbox's `BellTurn`.
-- The label worker's engine-only turn reads (`labels/worker.rs` `ran`, `turn_end_owed`, `notice_owed`) and the overlay's working check (`labels/overlay.rs`).
-- The finished notice gate (`agent_state/turn.rs`), mission health (`runtime/mission_health.rs`), the working descendant counts (`agent_state/escalation.rs`, `agent_state/tally/lineage.rs`, `agent_state/tally/tasks.rs`), the operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`).
-- The engine-only rests (`agent_sleep_engine.rs`, `fork/worker.rs`, `recent_closed/capture.rs`, `runtime/delivery.rs`) and the other start clocks (`runtime/delivery.rs` `entered_working_at` and `changed_at`, `request_view.rs`, `labels/worker.rs`, `links/ledger_store.rs`).
-- The two other ways of deciding an interrupt (`agent_hooks/facts.rs` `end_by_session_read`, `labels/analysis.rs`).
-- Last, the materials become private to the turn's module, so no new feature can decide a turn of its own.
+- Letter delivery and the input line's "may keys be typed now" (`delivery/doorbell.rs`, `delivery/typed.rs`, `runtime/typed_input.rs`, `delivery/worker.rs`, `runtime/session_thread.rs`): a letter rings at `Resting` or `Waiting`, waits at `Working` until its mid-turn wait has passed since the turn's start, and holds at `Asking` or `Unknown`; the screen is read only as the last look before keys (`agent_turn::screen_unsettled`, `keys_refused`).
+- The watch's quiet and its moved state (`delivery/watch.rs`) and mission health (`runtime/mission_health.rs`): a worker stopped is a turn `Resting` with nothing left, and a Conductor at rest is one `Resting` or `Waiting`; a turn that waits on its own shell or child is not a stop.
+- The request view's time (`request_view.rs`): a working row counts from its turn's start, the time its row shows.
+- The escalation's working child (`agent_state/escalation.rs`): a child working is its turn's phase, and a child that took up a later request began a turn after the letter (`last_prompt_at_unix_ms`, `agent_turn::row_time`).
+- One start clock: delivery's own `entered_working_at` and the projection's `changed_at` are gone; delivery reads the turn's `started_at_unix_ms` and the time it rested (`ProjectedTurn::rested_at_unix_ms`, from the turn's kept rest).
+- The hook facts' end by a session read (`agent_hooks/facts.rs` `end_by_session_read`) asks the module how the read ends the hook's turn (`agent_turn::read_ends_hook_turn`) instead of reading the record itself.
+
+### The materials are private to the module
+
+The screen status (`agent_turn::Screen`), the hook's turn (`agent_turn::Hook`) and the session record's turn facts (`agent_turn::Record`, on `RowFacts::record`) are types whose values only `agent_turn` reads: every other module carries them, writes them, or compares two for a move, and asks the module what they mean, so a feature that decides a turn of its own does not build.
+A `Screen` written to the ledger reads back as written, `unknown` and an absent state being one state.
+One exception is named in the module: the label worker produces the session record rather than reading a turn, and takes the screen's state only to decide when to read the session again and to date what it read (`agent_turn::screen_for_record_reader`).
+The overlay's mask of a judged end the agent has worked past asks the module too (`agent_turn::label_end_past`).
+
+### Readers left
+
+- The finished notice gate (`agent_state/turn.rs`), the working descendant counts (`agent_state/tally/lineage.rs`, `agent_state/tally/tasks.rs`), the operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`).
+- The label analysis's own interrupt (`labels/analysis.rs` `interrupted`), which Pi needs until its session read reports a turn's end.
 
 ### Earlier decisions this edits
 
@@ -143,6 +155,6 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 ## Consequences
 
 The three bugs that started this end together: ■ and the conversation read one phase, waiting is not working, and the line and its time come from one start.
-A feature that needs to know whether an agent works asks the turn, and after `turn-readers` it cannot ask anything else.
+A feature that needs to know whether an agent works asks the turn, and it cannot read the materials to ask anything else.
 Each pass does one map lookup and a few comparisons per agent under the runtime lock, with no I/O; the kept turns are bounded by the panes listed.
 The snapshot and the phone row gain an additive `turn`, which the web reads for the moved readers while the fields the unmoved readers use stay until `turn-readers`.
