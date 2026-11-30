@@ -3809,6 +3809,14 @@ fn mission_settings_name_each_candidates_item() {
     let node = runtime.node.to_string();
     let catalog = runtime.agent_catalog(&node, None, true).unwrap();
     assert_eq!(catalog["candidates"], answer["settings"]["candidates"]);
+    // A mission's creation answers the same rows, not the kept ids.
+    let (created, _) = command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    assert_eq!(created["settings"], answer["settings"]);
 }
 
 /// A created, planned and started mission conducted by `sender`.

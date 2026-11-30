@@ -2937,7 +2937,7 @@ impl Runtime {
                 self.missions.book.missions.push(mission);
                 self.save_missions();
                 Ok((
-                    json!({"mission": self.mission_view_of(&id), "settings": settings}),
+                    json!({"mission": self.mission_view_of(&id), "settings": self.settings_view(device)}),
                     true,
                 ))
             }
@@ -3553,9 +3553,7 @@ impl Runtime {
                 Ok((json!({"items": items}), false))
             }
             MissionCommand::Settings => {
-                let mut settings = json!(self.snapshot.ui_state.conductor_settings);
-                settings["candidates"] = self.candidate_items(device).into();
-                Ok((json!({ "settings": settings }), false))
+                Ok((json!({ "settings": self.settings_view(device) }), false))
             }
             // A wait is an agent's: a bot has no turn to wake (PRD core-wait
             // D-21).
@@ -4618,6 +4616,16 @@ impl Runtime {
     /// (`Runtime::candidate_profile`); a row `machine` has no such profile
     /// for has neither and says `profile_gone`, since no worker there can
     /// start as it.
+    /// Settings › Mission as `machine` reads it: every field as kept, and
+    /// the agent list named by that machine's profiles (`candidate_items`).
+    /// `hide mission settings` and `hide mission create` answer it alike, so
+    /// a Conductor on a device's project is never handed the core's ids.
+    fn settings_view(&self, machine: &str) -> Value {
+        let mut settings = json!(self.snapshot.ui_state.conductor_settings);
+        settings["candidates"] = self.candidate_items(machine).into();
+        settings
+    }
+
     pub(super) fn candidate_items(&self, machine: &str) -> Vec<Value> {
         self.snapshot
             .ui_state
