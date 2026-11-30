@@ -106,8 +106,12 @@ async function until(what: string, ready: () => boolean): Promise<void> {
   }
 }
 
+/** This window's stored shortcut set, as the host last resolved it (`menuBindings`). */
+let bindings: Readonly<Record<string, string>> = {};
+
 let server: WebSocketServer | null = null;
 afterEach(async () => {
+  bindings = {};
   for (const client of server?.clients ?? []) client.terminate();
   await new Promise((resolve) => server?.close(resolve) ?? resolve(undefined));
   server = null;
@@ -136,6 +140,7 @@ function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?:
     window: () => window as never,
     daemon: () => available.daemon ? { origin: `http://127.0.0.1:${port}`, token: "t" } : null,
     registry: () => [],
+    bindings: () => bindings,
     background: "#000000",
     language,
     log: log as unknown as HostLog,
@@ -363,7 +368,7 @@ describe("an ask of a remote screen", () => {
     const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
     expect(said()).toEqual([]);
     await loaded(1);
-    expect(said()).toEqual([{ language: "ko", name: "build-box", display: hidden, buttons: 0 }]);
+    expect(said()).toEqual([{ language: "ko", name: "build-box", display: hidden, buttons: 0, bindings: {} }]);
     language = "ja";
     screens.viewerChanged();
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: { ...hidden } });
@@ -371,11 +376,28 @@ describe("an ask of a remote screen", () => {
     // The operator chose logos in this window's View menu while the screen shows.
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "Build box", display: shown });
     expect(said()).toEqual([
-      { language: "ko", name: "build-box", display: hidden, buttons: 0 },
-      { language: "ja", name: "build-box", display: hidden, buttons: 0 },
-      { language: "ja", name: "Build box", display: hidden, buttons: 0 },
-      { language: "ja", name: "Build box", display: shown, buttons: 0 },
+      { language: "ko", name: "build-box", display: hidden, buttons: 0, bindings: {} },
+      { language: "ja", name: "build-box", display: hidden, buttons: 0, bindings: {} },
+      { language: "ja", name: "Build box", display: hidden, buttons: 0, bindings: {} },
+      { language: "ja", name: "Build box", display: shown, buttons: 0, bindings: {} },
     ]);
+  });
+
+  // The screen's keys are this window's (UI_BEHAVIOR.md, Device rail, Another
+  // computer's screen): the stored set the shell reported travels with the
+  // rest of what the page reads of this window, and again when the operator
+  // rebinds a chord in this window's Settings while the screen is loaded.
+  it("tells a loaded page this window's stored shortcut set, and again when it changes", async () => {
+    bindings = { split_right: "command+shift+k" };
+    const screens = screensOn(9, { event: vi.fn() });
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+    const view = views.at(-1)!;
+    const sets = () => (view.webContents as unknown as { sent: { channel: string; value: { bindings: unknown } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value.bindings);
+    await loaded(1);
+    expect(sets()).toEqual([{ split_right: "command+shift+k" }]);
+    bindings = { split_right: "command+shift+j" };
+    screens.viewerChanged();
+    expect(sets()).toEqual([{ split_right: "command+shift+k" }, { split_right: "command+shift+j" }]);
   });
 
   // The page draws its own top row inside a view placed after this window's
@@ -442,7 +464,7 @@ describe("an ask of a remote screen", () => {
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
     const view = views.at(-1)!;
     const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
-    const told = { language: "ko", name: "build-box", display: null, buttons: 0 };
+    const told = { language: "ko", name: "build-box", display: null, buttons: 0, bindings: {} };
     view.webContents.handlers.get("dom-ready")!();
     expect(said()).toEqual([told]);
     await loaded(1);
@@ -653,6 +675,7 @@ function screensWith(now: () => number) {
     window: () => window as never,
     daemon: () => ({ origin: "http://127.0.0.1:9", token: "t" }),
     registry: () => [],
+    bindings: () => bindings,
     background: "#000000",
     language: () => "ko",
     log: log as unknown as HostLog,

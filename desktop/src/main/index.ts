@@ -55,11 +55,13 @@ if (!app.requestSingleInstanceLock()) {
   const system = keySystemOf(process.platform);
   let shown: string | null = null;
   let current: readonly Command[] = systemRegistry(system);
+  let currentSet: Readonly<Record<string, string>> = {};
   // Desk is off until the page reports otherwise (D-76): its command is then left out.
   let desk = false;
-  const showMenu = (registry: readonly Command[]) => {
+  const showMenu = (registry: readonly Command[], stored: Readonly<Record<string, string>>) => {
     current = registry;
-    host.setBrowserRegistry(registry);
+    currentSet = stored;
+    host.setBindings(stored, registry);
     const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron)]);
     if (key === shown) return;
     shown = key;
@@ -69,10 +71,10 @@ if (!app.requestSingleInstanceLock()) {
   };
   host.listenDesk((on) => {
     desk = on;
-    showMenu(current);
+    showMenu(current, currentSet);
   });
   host.listenLanguage(() => {
-    showMenu(current);
+    showMenu(current, currentSet);
     host.languageChanged();
   });
   host.listenBindings((reported) => {
@@ -82,12 +84,12 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     if (resolved.diagnostic) log.event("bindings.defaults", { detail: resolved.diagnostic });
-    showMenu(resolved.registry);
+    showMenu(resolved.registry, resolved.stored);
   });
 
   app.whenReady().then(
     () => {
-      showMenu(current);
+      showMenu(current, currentSet);
       host.start();
     },
     (error: unknown) => {

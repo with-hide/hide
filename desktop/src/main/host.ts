@@ -173,6 +173,8 @@ export class DesktopHost {
   private remote: RemoteScreens | null = null;
   /** The resolved shortcuts, which the remote screens read for ⌥⌘n. */
   private registry: readonly import("../../../web/src/shortcuts").Command[] = systemRegistry(keySystemOf(process.platform));
+  /** The stored set they were resolved from, which another computer's screen in this window runs (`RemoteScreens`). */
+  private bindings: Readonly<Record<string, string>> = {};
   /** Outside files this window's operator clicked open in Hide (PRD outside-path-in-hide). */
   private readonly externals = new ExternalFiles((event, fields) => this.log.event(event, fields));
   private browserCdp: BrowserCdpGateway | null = null;
@@ -304,13 +306,18 @@ export class DesktopHost {
   }
 
   /**
-   * The stored macOS pane chords the shell reports, for the menu. Only this
-   * window's page on the daemon origin is heard; anything else is logged and
-   * dropped.
+   * The stored macOS pane chords the shell reports, for the menu, as the
+   * set and the registry resolved from it: the browser displays and the
+   * device-switch chords read the registry, and every loaded screen of
+   * another computer hears the set when it changes. Only this window's page
+   * on the daemon origin is heard; anything else is logged and dropped.
    */
-  setBrowserRegistry(registry: readonly import("../../../web/src/shortcuts").Command[]): void {
+  setBindings(stored: Readonly<Record<string, string>>, registry: readonly import("../../../web/src/shortcuts").Command[]): void {
     this.registry = registry;
     this.browsers?.setRegistry(registry);
+    if (JSON.stringify(stored) === JSON.stringify(this.bindings)) return;
+    this.bindings = stored;
+    this.remote?.viewerChanged();
   }
 
   listenBindings(apply: (reported: unknown) => void): void {
@@ -407,7 +414,7 @@ export class DesktopHost {
     });
     const storage = RemoteStorage.at(app.getPath("userData"), this.log, (partition) => this.browsers?.closeRemotePartition(partition), (device, key) => this.browsers?.remoteRetry(device, key));
     const remote = new RemoteScreens({
-      window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
+      window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, bindings: () => this.bindings, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
       browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url),
     });
     this.remote = remote;
