@@ -351,13 +351,27 @@ pub(crate) fn close_allows(screen: &Screen, approved: bool) -> bool {
 pub struct Hook {
     turn: Option<HookTurn>,
     question: bool,
+    /// Where the stop that ended the turn stands in the order of session
+    /// reads (`crate::read_order`); zero for a stop no read was asked after.
+    stop_order: u64,
 }
 
 impl Hook {
     /// What the hook reported: its turn, and whether its wait is the
     /// agent's own question.
     pub(crate) fn reported(turn: Option<HookTurn>, question: bool) -> Self {
-        Self { turn, question }
+        Self {
+            turn,
+            question,
+            stop_order: 0,
+        }
+    }
+
+    /// The stop it reported was recorded at `order` in the order of session
+    /// reads, before the core asked the label reader to read the session.
+    pub(crate) fn stopped_at(mut self, order: u64) -> Self {
+        self.stop_order = order;
+        self
     }
 }
 
@@ -373,8 +387,9 @@ impl From<Option<HookTurn>> for Hook {
 /// rest of the session's facts by the label overlay (`labels::overlay`):
 /// how it ended, the calls answered, a plan that waits for the operator,
 /// the background work it left, and the engine state it was read under.
-/// Each stands with the read it came from: a newer read replaces it, and a
-/// read that fails or is refused takes it away, `runs_unsettled` included.
+/// Each but the last stands with the read it came from: a newer read replaces
+/// it, and a read that fails or is refused takes it away, `runs_unsettled`
+/// included.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Record {
     /// The session's last turn proposed a plan and waits for the operator
@@ -400,11 +415,11 @@ pub struct Record {
     /// the engine not yet reading the agent at rest: a stop the agent's hook
     /// reports is not read yet.
     runs_unsettled: bool,
-    /// The read that stands was made under the engine state the pane's turn
-    /// began in or an earlier one, so it says nothing of this turn, while
-    /// that turn has not rested; laid by the turn's own pass (`date_read`),
-    /// never by the record's reader.
-    before_turn: bool,
+    /// Where the newest read of the session that has answered, by landing or
+    /// by failing, started in the order of session reads (`crate::read_order`):
+    /// a stop the agent's hook reported before it is not read yet. Not a fact
+    /// of a read that stands: a read that fails answers too.
+    read_answered: u64,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the facts above were read under.
@@ -455,6 +470,13 @@ impl Record {
     /// the agent at rest (`PaneRecord::turn_unsettled`).
     pub(crate) fn unsettled(mut self, unsettled: bool) -> Self {
         self.runs_unsettled = unsettled;
+        self
+    }
+
+    /// The newest read of the session to have answered started at `order`
+    /// (`PaneRecord::read_answered`).
+    pub(crate) fn answered(mut self, order: u64) -> Self {
+        self.read_answered = order;
         self
     }
 
@@ -840,20 +862,19 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
 /// Whether a stop the agent's hook reported (Claude Code's `Stop`, the Codex
 /// CLI's `Interrupt`) is not read yet. The read after the stop says how the
 /// turn ended and what it waits on, so until it lands the turn still works
-/// (#902). The read that stands does not read the stop when it saw the turn
-/// running and was made before the engine read the agent at rest, or when it
-/// was made before this turn began, while the engine has moved on since, so
-/// a read of the state it is in now is due. A read of this turn that finds
-/// the end, or that was made at rest, settles it, so a format that records
-/// no end holds it only until the read the engine's rest asks for; a read
-/// that fails takes the hold with it, as it takes every fact of the read; an
-/// engine that has not moved since the read that stands asks no read, and a
-/// session never read holds nothing. So the hold ends on every path of the
-/// read.
+/// (#902). The stop asked the label reader to read the session when the core
+/// recorded it, and a read that started after that and has answered, by
+/// landing or by failing, reads it: judged by the order the two happened in,
+/// not by the engine's state (which the stop often comes before) nor by what
+/// an earlier read found (a session never read, or read before this turn
+/// began, has nothing to judge by). A read that landed on the session before
+/// its turn's end was written, with the engine not yet reading the agent at
+/// rest, leaves it unread too. So the hold ends on every path of the read,
+/// and a stop nothing asked a read after, a device's, holds nothing.
 fn stop_read_owed(agent: &SessionAgentPayload) -> bool {
     record(agent).is_some_and(|record| {
         record.runs_unsettled
-            || (record.before_turn && record.seq.is_some() && record.seq != agent.state_change_seq)
+            || (agent.hook.stop_order > 0 && agent.hook.stop_order > record.read_answered)
     })
 }
 
@@ -1341,7 +1362,7 @@ impl Turns {
                 self.panes.remove(&pane);
             }
             if let Some(kept) = self.panes.get_mut(&pane) {
-                date_read(agent, kept.began, matches!(kept.kept, Kept::Resting { .. }));
+                forget_end_read_before(agent, kept.began);
                 kept.who = Who::of(agent);
             }
             let mut turn = make(agent, Kept::Unseen);
@@ -1452,19 +1473,16 @@ impl Turns {
 
 /// A session read made under the engine state the pane's turn `began` in,
 /// or an earlier one, may hold the turn before it: what it says of how the
-/// last turn ended is not this turn's, so the turn is made without it, and
-/// it reads no stop of this turn (`stop_read_owed`) until the turn `rested`:
-/// a rest the core has shown is the turn's end, which a later read can only
-/// make a wait, never a turn that works again.
-fn date_read(agent: &mut SessionAgentPayload, began: Option<u64>, rested: bool) {
+/// last turn ended is not this turn's, so the turn is made without it.
+fn forget_end_read_before(agent: &mut SessionAgentPayload, began: Option<u64>) {
     let Some(record) = agent.facts.as_mut().map(|facts| &mut facts.record) else {
         return;
     };
-    let before = began.is_some_and(|began| record.seq.is_none_or(|read| read <= began));
-    if before {
+    if record.ended.is_some()
+        && began.is_some_and(|began| record.seq.is_none_or(|read| read <= began))
+    {
         record.ended = None;
     }
-    record.before_turn = before && record.seq.is_some() && !rested;
 }
 
 /// Lays the screen's refusal on a turn shown working. The engine looked at

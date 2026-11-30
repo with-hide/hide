@@ -231,7 +231,9 @@ fn sync_inputs_read_at(
 }
 
 /// What the label worker keeps of the session read made under the engine's
-/// state `read_seq`, with the engine now at `seq`.
+/// state `read_seq`, with the engine now at `seq`. A read of the state the
+/// engine is in is made now, after every stop the hook reported so far, and
+/// has answered; one of an earlier state is still to be followed by it.
 fn read_record(
     witnesses: &Witnesses,
     seq: u64,
@@ -249,6 +251,11 @@ fn read_record(
         turns: Some(turns),
         turns_seq: Some(read_seq),
         turns_at_rest: read_seq == seq && matches!(witnesses.engine_status, "idle" | "done"),
+        read_answered: if read_seq == seq {
+            crate::read_order::next()
+        } else {
+            0
+        },
         ..Default::default()
     }
 }
@@ -687,13 +694,13 @@ fn a_stop_the_agent_s_hook_reports_is_no_finish_until_its_read_lands() {
     assert_eq!(finished(&settled), 1);
 }
 
-/// Verify round 3 of #3298: a short Claude Code turn starts a background
-/// shell and stops before any read of its own lands, so the read that
-/// stands is the last turn's, made at rest. That read says nothing of this
-/// turn: the stop is held until the read of the state the engine moved to
-/// lands, so no finished notice goes out before the wait, and that read
-/// settles it, whatever it holds. Where the engine has not moved since the
-/// read that stands, no read is due and the hook's word stands at once.
+/// Verify rounds 3 and 4 of #3298: a short Claude Code turn starts a
+/// background shell and stops before any read of its own lands, so the read
+/// that stands is the last turn's, made at rest. That read says nothing of
+/// this turn, and the engine may not have moved yet when the stop arrives: the
+/// stop is held until a read that started after it answers, so no finished
+/// notice goes out before the wait, and that read settles it, whatever it
+/// holds.
 #[test]
 fn a_stop_before_any_read_of_its_turn_waits_for_that_read() {
     use crate::model::{TurnEnd, TurnPhase};
@@ -720,10 +727,13 @@ fn a_stop_before_any_read_of_its_turn_waits_for_that_read() {
             .filter(|key| key.starts_with("done:"))
             .count()
     };
-    // The last turn's read, made at rest under the engine's state 4.
+    // The last turn's read, made at rest under the engine's state 4, before
+    // the turn that follows began.
     let last_turn = read_record(&rested, 4, 4, false);
     assert!(last_turn.turns_at_rest);
 
+    // The engine moves to the turn's states, and the stop is held until the
+    // read the stop asked for lands.
     let (mut runtime, _) = synced(&rested);
     hook_reports(&mut runtime, "claude", HookTurn::Working);
     let working = Witnesses {
@@ -754,9 +764,23 @@ fn a_stop_before_any_read_of_its_turn_waits_for_that_read() {
         (TurnPhase::Resting, Some(TurnEnd::Done), "done")
     );
     assert_eq!(notices(&settled), 1);
+    // Review of #3298 round 4: the engine moves on with the read still the
+    // last one that answered: the stop it answered stays read, so the row
+    // stays at rest, the same turn, announced once.
+    let read = read_record(&rested, 6, 6, false);
+    let (payload, overlay) = sync_inputs_of(&rested, 7, read);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let moved = row(&runtime);
+    assert_eq!(
+        (moved.turn.phase, moved.turn.number),
+        (TurnPhase::Resting, settled.turn.number)
+    );
+    assert_eq!(notices(&moved), 1);
 
-    // The hook reports the turn begun and stopped while the engine still
-    // reads the state the last read was made under: no read is due.
+    // Verify round 4, live: the stop reaches the core while the engine still
+    // reads the state the last read was made under, and the read of the stop
+    // lands only after the engine moves. The hook's word does not stand in
+    // the gap: it is a stop whose read is still to come.
     let (mut runtime, _) = synced(&rested);
     hook_reports(&mut runtime, "claude", HookTurn::Working);
     let (payload, overlay) = sync_inputs_of(&rested, 4, last_turn.clone());
@@ -768,20 +792,21 @@ fn a_stop_before_any_read_of_its_turn_waits_for_that_read() {
     let unmoved = row(&runtime);
     assert_eq!(
         (unmoved.turn.phase, unmoved.turn.ended),
-        (TurnPhase::Resting, Some(TurnEnd::Done))
+        (TurnPhase::Working, None)
     );
-    assert_eq!(notices(&unmoved), 1);
-    // Review of #3298 round 4: the engine moves after the turn rested, with
-    // the read still the last turn's. The rest the core showed is the
-    // turn's end: the row stays at rest, the same turn, announced once.
+    assert_eq!(notices(&unmoved), 0, "no finished notice before the read");
     let (payload, overlay) = sync_inputs_of(&rested, 5, last_turn);
     let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
-    let moved = row(&runtime);
+    let engine_moved = row(&runtime);
+    assert_eq!(engine_moved.turn.phase, TurnPhase::Working);
+    assert_eq!(notices(&engine_moved), 0);
+    ingest_at(&mut runtime, &rested, 5, false);
+    let landed = row(&runtime);
     assert_eq!(
-        (moved.turn.phase, moved.turn.number),
-        (TurnPhase::Resting, unmoved.turn.number)
+        (landed.turn.phase, landed.turn.ended),
+        (TurnPhase::Resting, Some(TurnEnd::Done))
     );
-    assert_eq!(notices(&moved), 1);
+    assert_eq!(notices(&landed), 1);
 }
 
 /// Review of #3298, round 3: the read a stop asks for can fail (unavailable,
@@ -822,6 +847,7 @@ fn a_stop_whose_read_failed_rests_as_the_hook_says() {
     // away and kept what it had read (`labels::worker`, `invalidate_turn_read`).
     let mut record = read_record(&stopped, 5, 4, false);
     record.turns_seq = None;
+    record.read_answered = crate::read_order::next();
     let (payload, overlay) = sync_inputs_of(&stopped, 5, record);
     let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
     let rested = row(&runtime);

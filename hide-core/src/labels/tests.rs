@@ -6355,9 +6355,10 @@ impl TranscriptSource for Failing {
     }
 }
 
-/// The row's activity for the agent when its hook has reported the turn done:
-/// the stop whose session read decides whether the turn is over.
-fn activity_after_hook_stop(worker: &LabelWorker, agent: &ObservedAgent) -> String {
+/// The row's activity for the agent when its hook has reported the turn done
+/// at `stop`, a place in the order of session reads: the stop whose session
+/// read decides whether the turn is over.
+fn activity_after_hook_stop(worker: &LabelWorker, agent: &ObservedAgent, stop: u64) -> String {
     let (kind, value) = agent.reference.clone().unwrap();
     let mut payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [{
         "pane_id": agent.pane_id, "agent": agent.agent, "agent_status": agent.status,
@@ -6369,40 +6370,51 @@ fn activity_after_hook_stop(worker: &LabelWorker, agent: &ObservedAgent) -> Stri
     payload.agents[0].hook = crate::agent_state::agent_turn::Hook::reported(
         Some(hide_node_link::panes::HookTurn::Done),
         false,
-    );
+    )
+    .stopped_at(stop);
     crate::sidebar::project_agents(payload)
         .agents
         .remove(0)
         .activity
 }
 
-/// Review of #3298, round 3: a stop the agent's hook reports is held by the
-/// session read that stands and saw the turn running, and by nothing else. A
-/// read that fails on any path (the device cannot be reached, the writer
-/// holds the file, the file changed as it was read, a refusal that stays, the
-/// file gone) takes the read's standing and the hold with it, so the row rests
-/// as the hook says instead of working until a later read lands.
-#[test]
-fn a_stop_the_hook_reports_is_held_only_while_the_read_that_holds_it_stands() {
-    let failures = [
+/// What a session read can fail with, one of each path the worker handles.
+fn read_failures() -> [ReadFailure; 5] {
+    [
         ReadFailure::Unavailable("fixture_unreadable".to_owned()),
         ReadFailure::Pending("fixture_writer".to_owned()),
         ReadFailure::Refused("label_session_read_changed".to_owned()),
         ReadFailure::Refused("session_capacity:line_bytes:262144".to_owned()),
         ReadFailure::Refused("session_file_missing".to_owned()),
-    ];
-    for failure in failures {
+    ]
+}
+
+/// A label worker over a session reader that fails with a set failure.
+fn failing_worker(harness: &Harness) -> (LabelWorker, Receiver<()>, Arc<Failing>) {
+    let node: Arc<dyn crate::node_access::NodeLink> = Arc::new(hide_node::Local::new(Some(
+        harness.home.path().to_path_buf(),
+    )));
+    let source = Arc::new(Failing {
+        inner: NodeTranscripts::new(Box::new(move || Ok(Arc::clone(&node)))),
+        failure: Default::default(),
+    });
+    let (mut worker, woken) =
+        harness.spawn(harness.store(), LOCAL_TARGET, "local.sock", source.clone());
+    worker.set_summaries(false, Instant::now());
+    (worker, woken, source)
+}
+
+/// Review of #3298, round 3: a stop the agent's hook reports is held by the
+/// session read that stands and saw the turn running, and by nothing else. A
+/// read that fails on any path (the device cannot be reached, the writer
+/// holds the file, the file changed as it was read, a refusal that stays, the
+/// file gone) takes the read's standing with it and answers the stop, so the
+/// row rests as the hook says instead of working until a later read lands.
+#[test]
+fn a_stop_the_hook_reports_is_held_only_while_the_read_that_holds_it_stands() {
+    for failure in read_failures() {
         let harness = Harness::new();
-        let node: Arc<dyn crate::node_access::NodeLink> = Arc::new(hide_node::Local::new(Some(
-            harness.home.path().to_path_buf(),
-        )));
-        let source = Arc::new(Failing {
-            inner: NodeTranscripts::new(Box::new(move || Ok(Arc::clone(&node)))),
-            failure: Default::default(),
-        });
-        let (mut worker, woken) =
-            harness.spawn(harness.store(), LOCAL_TARGET, "local.sock", source.clone());
-        worker.set_summaries(false, Instant::now());
+        let (mut worker, woken, source) = failing_worker(&harness);
         let path = claude_background_session(
             &harness,
             "stop-held",
@@ -6412,8 +6424,9 @@ fn a_stop_the_hook_reports_is_held_only_while_the_read_that_holds_it_stands() {
         let working = agent(&path, "working", 4);
         observe(&mut worker, &working);
         settle(&mut worker, &woken);
+        let stop = crate::read_order::next();
         assert_eq!(
-            activity_after_hook_stop(&worker, &working),
+            activity_after_hook_stop(&worker, &working, stop),
             "working",
             "the read that stands holds the hook's stop ({failure:?})"
         );
@@ -6427,10 +6440,69 @@ fn a_stop_the_hook_reports_is_held_only_while_the_read_that_holds_it_stands() {
         observe(&mut worker, &done);
         settle(&mut worker, &woken);
         assert_eq!(
-            activity_after_hook_stop(&worker, &done),
+            activity_after_hook_stop(&worker, &done, stop),
             "stopped",
             "a read that failed holds nothing ({failure:?})"
         );
+    }
+}
+
+/// Verify round 4 of #3298: a short Claude Code turn stops before any read of
+/// its own, so the read that stands is the last turn's, made at rest, and says
+/// nothing of this one, and the engine has not moved yet. The stop is held by
+/// the order alone: until a read that started after it answers, whatever the
+/// read finds and even where it fails, the turn still works. A read that
+/// started before the stop answers nothing of it.
+#[test]
+fn a_stop_with_no_read_of_its_own_waits_for_a_read_made_after_it() {
+    let reads = std::iter::once(None).chain(read_failures().map(Some));
+    for failure in reads {
+        let harness = Harness::new();
+        let (mut worker, woken, source) = failing_worker(&harness);
+        let path = harness.session(
+            "stop-order",
+            "c0000000-0000-4000-8000-0000000000b2",
+            &[("user", "빌드를 돌려줘"), ("assistant", "돌렸습니다")],
+        );
+        // The last turn's read, made at rest: nothing in it is unsettled.
+        let resting = agent(&path, "idle", 4);
+        observe(&mut worker, &resting);
+        settle(&mut worker, &woken);
+        let before_stop = activity_after_hook_stop(&worker, &resting, 0);
+        assert_eq!(
+            before_stop, "stopped",
+            "a stop nothing asked a read after holds nothing"
+        );
+        // The hook's stop reaches the core while the engine still reads the
+        // state that read was made under: it is held for the read it asks.
+        let stop = crate::read_order::next();
+        assert_eq!(
+            activity_after_hook_stop(&worker, &resting, stop),
+            "working",
+            "no read of the stop yet ({failure:?})"
+        );
+        *source.failure.lock().unwrap() = failure.clone();
+        assert!(worker.read_again(std::slice::from_ref(&resting.pane_id)));
+        assert_eq!(
+            activity_after_hook_stop(&worker, &resting, stop),
+            "working",
+            "the read is asked, not answered ({failure:?})"
+        );
+        settle(&mut worker, &woken);
+        assert_eq!(
+            activity_after_hook_stop(&worker, &resting, stop),
+            "stopped",
+            "the read made after the stop has answered ({failure:?})"
+        );
+        // A stop recorded after that read has its own read to wait for.
+        if failure.is_none() {
+            let later = crate::read_order::next();
+            assert_eq!(
+                activity_after_hook_stop(&worker, &resting, later),
+                "working",
+                "a read that started before the stop answers nothing of it"
+            );
+        }
     }
 }
 

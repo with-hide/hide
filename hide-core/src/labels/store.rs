@@ -147,6 +147,18 @@ pub(crate) struct PaneRecord {
     /// never ran. Not saved, as `turns_seq` is not.
     #[serde(skip)]
     pub(crate) unrecorded: Option<(String, u64)>,
+    /// Where the newest read this worker asked of the session through
+    /// `read_again` was asked, in the order of session reads
+    /// (`crate::read_order`); zero when none was. Not saved.
+    #[serde(skip)]
+    pub(crate) read_asked: u64,
+    /// Where the newest read of the session that has answered, by landing or
+    /// by failing, started in that order. A hook's stop is read once this is
+    /// past the stop's own place (`agent_state::agent_turn::Record`); unlike
+    /// the facts of a read it does not stand with that read, so a read that
+    /// failed has answered. Not saved.
+    #[serde(skip)]
+    pub(crate) read_answered: u64,
     /// The stopped lifecycle state whose final analysis must land before
     /// announcing Done. Ephemeral: restarting never replays old notices.
     #[serde(skip)]

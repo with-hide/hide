@@ -74,6 +74,12 @@ struct SessionFact {
     subagents: Vec<HookSubagent>,
     #[serde(skip)]
     turn: Option<HookTurn>,
+    /// Where the stop that ended `turn` stands in the order of session reads
+    /// (`crate::read_order`): stamped when the core recorded it for a pane of
+    /// this machine, whose label reader it asked to read the session; zero for
+    /// a stop nothing asked a read of. Memory only, as the turn is.
+    #[serde(skip)]
+    stop_order: u64,
     /// The turn was running or waiting on the operator when the session last
     /// moved: kept across a restart, where `turn` is not, so the heal of a
     /// pane cut under it knows the agent was at work ([`HookFacts::take_cut`]).
@@ -374,11 +380,16 @@ impl HookFacts {
     }
 
     /// Records one report from `pane`, the pane id as the core projects it.
+    /// A stop this report brings is stamped `stop_order`: for a pane of this
+    /// machine, whose label reader the caller asks to read the session after
+    /// it, a place in the order of session reads taken before that ask
+    /// (`crate::read_order`); zero for a stop nothing asked a read of.
     pub(crate) fn record(
         &mut self,
         pane: &str,
         report: &HookStatusReport,
         now: u64,
+        stop_order: u64,
     ) -> Result<Recorded, &'static str> {
         if !self.panes.contains_key(pane) && self.panes.len() >= PANE_LIMIT {
             return Err("hook_facts_full");
@@ -446,6 +457,7 @@ impl HookFacts {
                 counts: None,
                 subagents: Vec::new(),
                 turn: None,
+                stop_order: 0,
                 busy: false,
                 turn_seq: None,
                 waiting: Vec::new(),
@@ -504,6 +516,9 @@ impl HookFacts {
             fact.turn_seq = None;
             if fact.turn == Some(HookTurn::Waiting) {
                 fact.dialog = Dialog::Unseen;
+            }
+            if matches!(fact.turn, Some(HookTurn::Done | HookTurn::Idle)) {
+                fact.stop_order = stop_order;
             }
         }
         // A refusal is the ended turn's: a turn that ends again without one
@@ -655,7 +670,7 @@ impl HookFacts {
                     .waiting
                     .iter()
                     .all(|call| hide_session::calls::asks_question(call));
-            agent.hook = Hook::reported(turn, question);
+            agent.hook = Hook::reported(turn, question).stopped_at(fact.stop_order);
             agent.hook_refused = fact
                 .refused
                 .clone()
@@ -878,6 +893,7 @@ fn seeded_facts(records: Vec<hide_agent_hooks::counters::SessionRecord>) -> Pane
             version: record.version,
             session: record.session,
             turn: None,
+            stop_order: 0,
             busy: matches!(record.turn, Some(HookTurn::Working | HookTurn::Waiting)),
             turn_seq: None,
             waiting: Vec::new(),
@@ -1045,30 +1061,40 @@ mod tests {
         };
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 10)
+            .record(
+                "w1:p1",
+                &report(Some("s-1"), Some(HookTurn::Working)),
+                10,
+                0,
+            )
             .unwrap();
         let mut ended = report(Some("s-1"), Some(HookTurn::Done));
         ended.refused = Some(refusal.clone());
-        facts.record("w1:p1", &ended, 20).unwrap();
+        facts.record("w1:p1", &ended, 20, 0).unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Done), Some(20)));
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Idle)), 80)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Idle)), 80, 0)
             .unwrap();
         facts
-            .record("w1:p1", &report(Some("s-1"), None), 90)
+            .record("w1:p1", &report(Some("s-1"), None), 90, 0)
             .unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Done), Some(20)));
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 100)
+            .record(
+                "w1:p1",
+                &report(Some("s-1"), Some(HookTurn::Working)),
+                100,
+                0,
+            )
             .unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Working), None));
-        facts.record("w1:p1", &ended, 110).unwrap();
+        facts.record("w1:p1", &ended, 110, 0).unwrap();
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 120)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 120, 0)
             .unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Done), None));
-        facts.record("w1:p1", &ended, 130).unwrap();
-        facts.record("w1:p1", &asking("call-1"), 140).unwrap();
+        facts.record("w1:p1", &ended, 130, 0).unwrap();
+        facts.record("w1:p1", &asking("call-1"), 140, 0).unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Waiting), None));
     }
 
@@ -1106,6 +1132,7 @@ mod tests {
                     "w1:p1",
                     &codex("s-1", Some(HookTurn::Waiting), Some(command)),
                     at,
+                    0,
                 )
                 .unwrap();
         };
@@ -1115,7 +1142,7 @@ mod tests {
         ask(&mut facts, "git push", 20);
         assert_eq!(laid(&mut facts, "codex", "s-1"), waiting("git push"));
         facts
-            .record("w1:p1", &codex("s-1", Some(HookTurn::Waiting), None), 30)
+            .record("w1:p1", &codex("s-1", Some(HookTurn::Waiting), None), 30, 0)
             .unwrap();
         assert_eq!(
             laid(&mut facts, "codex", "s-1"),
@@ -1139,14 +1166,14 @@ mod tests {
             ),
         ] {
             ask(&mut facts, "rm -r build", 40);
-            facts.record("w1:p1", &next, 50).unwrap();
+            facts.record("w1:p1", &next, 50, 0).unwrap();
             assert_eq!(laid(&mut facts, "codex", "s-1"), (after, None));
         }
         // A session start ends it too, whatever the start carries.
         ask(&mut facts, "rm -r build", 60);
         let mut start = codex("s-1", None, Some("rm -r build"));
         start.session_start = true;
-        facts.record("w1:p1", &start, 70).unwrap();
+        facts.record("w1:p1", &start, 70, 0).unwrap();
         assert_eq!(laid(&mut facts, "codex", "s-1"), (None, None));
         // Two sessions kept in one pane each have their own, and a report of
         // one ends only its own.
@@ -1156,12 +1183,18 @@ mod tests {
                 "w1:p1",
                 &codex("s-2", Some(HookTurn::Waiting), Some("make b")),
                 90,
+                0,
             )
             .unwrap();
         assert_eq!(laid(&mut facts, "codex", "s-1"), waiting("make a"));
         assert_eq!(laid(&mut facts, "codex", "s-2"), waiting("make b"));
         facts
-            .record("w1:p1", &codex("s-2", Some(HookTurn::Working), None), 100)
+            .record(
+                "w1:p1",
+                &codex("s-2", Some(HookTurn::Working), None),
+                100,
+                0,
+            )
             .unwrap();
         assert_eq!(laid(&mut facts, "codex", "s-1"), waiting("make a"));
         assert_eq!(laid(&mut facts, "codex", "s-2").1, None);
@@ -1170,7 +1203,7 @@ mod tests {
         let mut claude = report(Some("s-1"), Some(HookTurn::Waiting));
         claude.asked = HookAsked::of("rm -rf build");
         let mut other = HookFacts::default();
-        other.record("w1:p1", &claude, 10).unwrap();
+        other.record("w1:p1", &claude, 10, 0).unwrap();
         assert_eq!(
             laid(&mut other, "claude", "s-1"),
             (Some(HookTurn::Waiting), None)
@@ -1188,7 +1221,7 @@ mod tests {
             patch: false,
         });
         assert_eq!(
-            facts.record("w1:p1", &oversize, 110).unwrap_err(),
+            facts.record("w1:p1", &oversize, 110, 0).unwrap_err(),
             "hook_asked_invalid"
         );
     }
@@ -1207,7 +1240,7 @@ mod tests {
         let mut started = report(Some("s-1"), None);
         started.session_start = true;
         started.account = Some(vec![("CLAUDE_CONFIG_DIR".into(), "/accounts/a".into())]);
-        assert!(facts.record("w1:p1", &started, 0).unwrap().changed);
+        assert!(facts.record("w1:p1", &started, 0, 0).unwrap().changed);
         let saved = encode(&facts.panes).unwrap();
         let stored: Stored = serde_json::from_slice(&saved).unwrap();
         let restored = HookFacts {
@@ -1233,7 +1266,7 @@ mod tests {
         // A later event of the session says nothing of it and keeps it.
         let mut facts = restored;
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0, 0)
             .unwrap();
         assert_eq!(facts.reported_accounts().count(), 1);
         let older: Stored = serde_json::from_value(serde_json::json!({
@@ -1273,11 +1306,11 @@ mod tests {
         };
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &started("own", "/accounts/a"), 0)
+            .record("w1:p1", &started("own", "/accounts/a"), 0, 0)
             .unwrap();
         lay(&mut facts, &mut payload("own"));
         facts
-            .record("w1:p1", &started("nested", "/accounts/b"), 0)
+            .record("w1:p1", &started("nested", "/accounts/b"), 0, 0)
             .unwrap();
         assert_eq!(
             account(&facts),
@@ -1297,7 +1330,7 @@ mod tests {
         facts.take_laid_moved();
         let mut codex = started("rollout", "/accounts/codex");
         codex.runtime = "codex".to_owned();
-        facts.record("w1:p1", &codex, 0).unwrap();
+        facts.record("w1:p1", &codex, 0, 0).unwrap();
         let mut path: SessionSnapshotPayload = serde_json::from_value(json!({
             "agents": [{"pane_id": "w1:p1", "agent": "codex", "agent_status": "idle",
                 "agent_session": {"kind": "path", "value": "/sessions/rollout.jsonl"}}],
@@ -1352,7 +1385,7 @@ mod tests {
         };
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &counted(Some(vec![explore.clone()])), 0)
+            .record("w1:p1", &counted(Some(vec![explore.clone()])), 0, 0)
             .unwrap();
         assert_eq!(laid(&mut facts), std::slice::from_ref(&explore));
         let stored: Stored = serde_json::from_slice(&encode(&facts.panes).unwrap()).unwrap();
@@ -1366,19 +1399,19 @@ mod tests {
 
         assert_eq!(laid(&mut facts), std::slice::from_ref(&explore));
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 1)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 1, 0)
             .unwrap();
         assert_eq!(laid(&mut facts), std::slice::from_ref(&explore));
         let mut renamed = explore.clone();
         renamed.task = Some("read the router".to_owned());
         assert!(
             facts
-                .record("w1:p1", &counted(Some(vec![renamed])), 2)
+                .record("w1:p1", &counted(Some(vec![renamed])), 2, 0)
                 .unwrap()
                 .changed,
             "a subagent's new words are a change to save"
         );
-        facts.record("w1:p1", &counted(None), 3).unwrap();
+        facts.record("w1:p1", &counted(None), 3, 0).unwrap();
         assert!(laid(&mut facts).is_empty());
     }
 
@@ -1387,7 +1420,7 @@ mod tests {
         use hide_session::turns::TurnEnded::Completed;
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0, 0)
             .unwrap();
         let working = Some(HookTurn::Working);
         assert_eq!(after(&mut facts, read("working", 57, None, &[])).0, working);
@@ -1428,10 +1461,10 @@ mod tests {
     fn a_turn_reported_again_after_its_engine_ended_is_laid_under_the_next_one() {
         use hide_session::turns::TurnEnded::Completed;
         let mut facts = HookFacts::default();
-        facts.record("w1:p1", &asking("call-1"), 0).unwrap();
+        facts.record("w1:p1", &asking("call-1"), 0, 0).unwrap();
         after(&mut facts, read("blocked", 57, None, &[]));
         facts.engine_ended(|_| true);
-        facts.record("w1:p1", &asking("call-1"), 0).unwrap();
+        facts.record("w1:p1", &asking("call-1"), 0, 0).unwrap();
         assert_eq!(
             after(&mut facts, read("idle", 2, Some(Completed), &["call-1"])),
             (Some(HookTurn::Waiting), vec!["call-1".to_owned()])
@@ -1449,7 +1482,7 @@ mod tests {
     #[test]
     fn an_approval_from_an_engine_that_ended_closes_on_the_next_engines_read_of_its_answer() {
         let mut facts = HookFacts::default();
-        facts.record("w1:p1", &asking("call-1"), 0).unwrap();
+        facts.record("w1:p1", &asking("call-1"), 0, 0).unwrap();
         after(&mut facts, read("blocked", 57, None, &[]));
         facts.engine_ended(|_| true);
         let open = vec!["call-1".to_owned()];
@@ -1468,7 +1501,7 @@ mod tests {
         let mut facts = HookFacts::default();
         for pane in ["w1:p1", "remote:mini:pane:t1"] {
             facts
-                .record(pane, &report(Some("s-1"), Some(HookTurn::Working)), 0)
+                .record(pane, &report(Some("s-1"), Some(HookTurn::Working)), 0, 0)
                 .unwrap();
         }
         let mut both = read("working", 57, None, &[]);
@@ -1494,7 +1527,12 @@ mod tests {
     fn the_session_the_hook_reported_since_the_engine_last_changed_its_id_speaks_for_the_pane() {
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("s-new"), Some(HookTurn::Working)), 0)
+            .record(
+                "w1:p1",
+                &report(Some("s-new"), Some(HookTurn::Working)),
+                0,
+                0,
+            )
             .unwrap();
         assert_eq!(laid_turn(&mut facts, "s-old"), Some(HookTurn::Working));
         // The engine names another session after the report: the engine is the newer
@@ -1502,7 +1540,7 @@ mod tests {
         assert_eq!(laid_turn(&mut facts, "s-other"), None);
         // The hook reports again: its session speaks again.
         facts
-            .record("w1:p1", &report(Some("s-new"), Some(HookTurn::Done)), 0)
+            .record("w1:p1", &report(Some("s-new"), Some(HookTurn::Done)), 0, 0)
             .unwrap();
         assert_eq!(laid_turn(&mut facts, "s-other"), Some(HookTurn::Done));
         // A session the engine names that has its own fact keeps speaking, even
@@ -1512,12 +1550,14 @@ mod tests {
                 "w1:p1",
                 &report(Some("s-other"), Some(HookTurn::Waiting)),
                 0,
+                0,
             )
             .unwrap();
         facts
             .record(
                 "w1:p1",
                 &report(Some("s-print"), Some(HookTurn::Working)),
+                0,
                 0,
             )
             .unwrap();
@@ -1528,7 +1568,7 @@ mod tests {
     fn a_turn_is_laid_for_the_panes_own_session_with_its_version() {
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0, 0)
             .unwrap();
         let mut laid = payload("s-1");
         let tokens = lay(&mut facts, &mut laid);
@@ -1544,14 +1584,14 @@ mod tests {
     fn a_nested_session_never_takes_the_panes_own_sessions_place() {
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("pane"), Some(HookTurn::Done)), 0)
+            .record("w1:p1", &report(Some("pane"), Some(HookTurn::Done)), 0, 0)
             .unwrap();
         let mut nested = report(Some("nested"), Some(HookTurn::Working));
         nested.counts = Some(HookCounts {
             working: 0,
             done: 0,
         });
-        facts.record("w1:p1", &nested, 0).unwrap();
+        facts.record("w1:p1", &nested, 0, 0).unwrap();
         assert_eq!(laid_turn(&mut facts, "pane"), Some(HookTurn::Done));
     }
 
@@ -1560,14 +1600,14 @@ mod tests {
         let mut facts = HookFacts::default();
         let idle = report(Some("s-1"), Some(HookTurn::Idle));
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0, 0)
             .unwrap();
-        facts.record("w1:p1", &idle, 0).unwrap();
+        facts.record("w1:p1", &idle, 0, 0).unwrap();
         assert_eq!(laid_turn(&mut facts, "s-1"), Some(HookTurn::Idle));
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 0, 0)
             .unwrap();
-        assert!(!facts.record("w1:p1", &idle, 0).unwrap().changed);
+        assert!(!facts.record("w1:p1", &idle, 0, 0).unwrap().changed);
         assert_eq!(laid_turn(&mut facts, "s-1"), Some(HookTurn::Done));
     }
 
@@ -1575,7 +1615,7 @@ mod tests {
     fn a_pane_whose_agent_ended_or_that_closed_loses_its_facts() {
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 0, 0)
             .unwrap();
         // Before the engine lists the agent, its pane keeps the report.
         let mut empty: SessionSnapshotPayload =
@@ -1589,7 +1629,7 @@ mod tests {
             "the agent the engine listed is gone"
         );
         facts
-            .record("w1:p1", &report(Some("s-1"), None), 0)
+            .record("w1:p1", &report(Some("s-1"), None), 0, 0)
             .unwrap();
         let mut closed: SessionSnapshotPayload =
             serde_json::from_value(json!({"agents": [], "panes": []})).unwrap();
@@ -1600,7 +1640,7 @@ mod tests {
     #[test]
     fn a_device_payload_drops_none_of_this_machines_facts() {
         let mut facts = HookFacts::default();
-        facts.record("w1:p1", &report(None, None), 0).unwrap();
+        facts.record("w1:p1", &report(None, None), 0, 0).unwrap();
         let mut device: SessionSnapshotPayload =
             serde_json::from_value(json!({"agents": [], "panes": []})).unwrap();
         facts.lay(
@@ -1615,11 +1655,11 @@ mod tests {
     fn a_session_start_clears_the_turn_and_repeats_change_nothing() {
         let mut facts = HookFacts::default();
         let working = report(Some("s-1"), Some(HookTurn::Working));
-        assert!(facts.record("w1:p1", &working, 0).unwrap().changed);
-        assert!(!facts.record("w1:p1", &working, 0).unwrap().changed);
+        assert!(facts.record("w1:p1", &working, 0, 0).unwrap().changed);
+        assert!(!facts.record("w1:p1", &working, 0, 0).unwrap().changed);
         let mut start = report(Some("s-1"), None);
         start.session_start = true;
-        assert!(facts.record("w1:p1", &start, 0).unwrap().changed);
+        assert!(facts.record("w1:p1", &start, 0, 0).unwrap().changed);
         assert_eq!(laid_turn(&mut facts, "s-1"), None);
     }
 
@@ -1628,17 +1668,17 @@ mod tests {
         let mut facts = HookFacts::default();
         for index in 0..PANE_LIMIT {
             facts
-                .record(&format!("w1:p{index}"), &report(None, None), 0)
+                .record(&format!("w1:p{index}"), &report(None, None), 0, 0)
                 .unwrap();
         }
         assert_eq!(
-            facts.record("w1:extra", &report(None, None), 0),
+            facts.record("w1:extra", &report(None, None), 0, 0),
             Err("hook_facts_full")
         );
         let mut facts = HookFacts::default();
         for index in 0..=SESSIONS_PER_PANE {
             facts
-                .record("w1:p1", &report(Some(&format!("s-{index}")), None), 0)
+                .record("w1:p1", &report(Some(&format!("s-{index}")), None), 0, 0)
                 .unwrap();
         }
         let kept = &facts.panes["w1:p1"].sessions;
@@ -1657,7 +1697,7 @@ mod tests {
                 working: 2,
                 done: 1,
             });
-            facts.record("w1:p1", &counted, 0).unwrap();
+            facts.record("w1:p1", &counted, 0, 0).unwrap();
         }
         let mut facts = HookFacts::restore(path, Vec::new);
         let mut laid = payload("s-1");
@@ -1728,16 +1768,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut facts = HookFacts::default();
         facts
-            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0)
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Working)), 0, 0)
             .unwrap();
         facts
-            .record("w1:p2", &report(Some("s-2"), Some(HookTurn::Done)), 0)
+            .record("w1:p2", &report(Some("s-2"), Some(HookTurn::Done)), 0, 0)
             .unwrap();
         let mut asking = report(Some("s-3"), Some(HookTurn::Done));
         asking.waiting = Some(vec!["Bash".to_owned()]);
-        facts.record("w1:p3", &asking, 0).unwrap();
+        facts.record("w1:p3", &asking, 0, 0).unwrap();
         facts
-            .record("w1:p4", &report(Some("s-4"), Some(HookTurn::Working)), 0)
+            .record("w1:p4", &report(Some("s-4"), Some(HookTurn::Working)), 0, 0)
             .unwrap();
         let path = root.path().join("facts.json");
         std::fs::write(&path, encode(&facts.panes).unwrap()).unwrap();
@@ -1769,7 +1809,7 @@ mod tests {
             ("w1:p1".to_owned(), HookTurn::Working),
         ] {
             facts
-                .record(&pane, &report(Some("s-1"), Some(turn)), 0)
+                .record(&pane, &report(Some("s-1"), Some(turn)), 0, 0)
                 .unwrap();
         }
         let owns = |pane: &str| crate::address::is_pane_of(pane, "mini");

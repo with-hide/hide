@@ -1260,7 +1260,7 @@ mod tests {
             "session": "s-1", "turn": "working"
         }))
         .unwrap();
-        hooks.record("w1:p1", &working, 0).unwrap();
+        hooks.record("w1:p1", &working, 0, 0).unwrap();
         pane.facts(at(ProgramState::Working));
         let mut before = snapshot(&pane, None);
         hooks.lay(&mut before, str::to_owned, |_| true);

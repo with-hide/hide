@@ -145,7 +145,7 @@ fn cut_on_device(runtime: &Runtime, device: &str, pane: &str, session: &str) {
         asked: None,
     };
     let scoped = crate::address::scoped_pane_id(device, pane);
-    facts.record(&scoped, &working, 1).unwrap();
+    facts.record(&scoped, &working, 1, 0).unwrap();
     facts.engine_ended(|pane| crate::address::is_pane_of(pane, device));
 }
 
