@@ -5,7 +5,12 @@ It grew a second requirement the day a change's whole subject was one of the
 integrated CLIs: text that cannot name them cannot describe that change. These
 tests hold both ends, so neither is loosened by accident.
 """
+import contextlib
 import importlib.util
+import io
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +19,49 @@ SPEC = importlib.util.spec_from_file_location(
     'check_no_attribution', ROOT / 'scripts' / 'check-no-attribution.py')
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
+
+
+class APlantedCommitFailsItsRange(unittest.TestCase):
+    """The policy job checks base..head; one planted trailer in that range must fail it."""
+
+    def setUp(self):
+        self._checked_root = CHECK.ROOT
+        self._directory = tempfile.TemporaryDirectory()
+        CHECK.ROOT = Path(self._directory.name)
+        self.git('init', '-q', '-b', 'main')
+        self.base = self.commit('Start the parser')
+        self.clean = self.commit('Add the lexer')
+        self.planted = self.commit('Add the router\n\nCo-authored-by: Claude <noreply@example.invalid>')
+        self.head = self.commit('Fix the lexer edge case')
+
+    def tearDown(self):
+        CHECK.ROOT = self._checked_root
+        self._directory.cleanup()
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+             '-c', 'commit.gpgsign=false', *args],
+            cwd=CHECK.ROOT, text=True).strip()
+
+    def commit(self, message):
+        self.git('commit', '-q', '--allow-empty', '-m', message)
+        return self.git('rev-parse', 'HEAD')
+
+    def check(self, base, head):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            original = sys.argv
+            sys.argv = ['check-no-attribution.py', '--range', f'{base}..{head}']
+            try:
+                return CHECK.main()
+            finally:
+                sys.argv = original
+
+    def test_a_range_with_a_planted_trailer_fails(self):
+        self.assertEqual(self.check(self.base, self.head), 1)
+
+    def test_a_range_before_the_planted_commit_passes(self):
+        self.assertEqual(self.check(self.base, self.clean), 0)
 
 
 class AttributionIsRejected(unittest.TestCase):

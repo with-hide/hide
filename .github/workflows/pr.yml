@@ -271,6 +271,23 @@ jobs:
           python3 scripts/check-retired-spellings.py
           python3 scripts/check-shell-structure.py
 
+      # Reads the pull request's commits and body, which no merge group carries,
+      # so a merge group's `policy` leaves both out. The checkout is two commits
+      # deep, so the fetch brings only the pull request's own commits (those
+      # not on the base branch) and the base commit, never the whole history.
+      - name: No AI tooling attribution in the pull request's commits or body
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          git fetch --quiet --no-tags --shallow-exclude="$BASE_REF" origin "$HEAD_SHA"
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          python3 scripts/check-no-attribution.py --range "$BASE_SHA..$HEAD_SHA" --pr-body "$RUNNER_TEMP/pr-body.md"
+
       # Reads the pull request's body, which no merge group carries, so a merge
       # group's `policy` leaves it out.
       - name: A pull request that changes a screen shows it
