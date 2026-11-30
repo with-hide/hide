@@ -11,11 +11,11 @@ Instead of failing after a fixed time, such a registration waits in the ledger (
 
 `hide agent spawn` still waits up to 5 seconds for the child's session.
 The agent runs by then, so an agent list the engine does not answer inside that wait is logged as `identity.read_failed` and read again, never taken as the spawn's failure: a spawn that ended on that read left a running child that no wait and no registration tracked.
-When none shows in that time it records the wait and answers `native_identity_unavailable`, an error with no agent, whose next action says the agent started and Hide registers it when it reports its session; the pane and the agent stay as they are, and nothing is typed again.
+A start records its wait before its agent runs, so the start holds its place whatever fails once the agent runs, and with all 64 waits held nothing starts; when no session shows in that time it keeps the wait and answers `native_identity_unavailable`, an error with no agent, whose next action says the agent started and Hide registers it when it reports its session; the pane and the agent stay as they are, and nothing is typed again.
 Until the child is bound, `hide agent list` does not show it, the parent has no watch on it and its pane carries no lineage tokens.
 Once the engine shows the session in the spawn's pane under the spawn's agent name, the lineage writer binds the child as the spawn's own answer would: the registration with its parent, or for a handoff its origin, the initial watch of a delegated child, and the lineage tokens on its pane, logged as `identity_wait.bound` with the wait, the agent and the pane.
 Running the same command with the same intent then answers that child from the spawn's receipt and types nothing.
-Asked again before the session shows, it answers `native_identity_unavailable` and keeps the one wait; asked after the session shows but before the core settled the wait, it binds the child itself, and the core's settle finds that same child, so either order leaves one registration and no wait.
+Asked again before the session shows, it answers `native_identity_unavailable` and keeps the one wait; asked after the session shows but before the core settled the wait, it binds the child itself, which ends the wait, and the core then finds no wait to settle, so either order leaves one registration and no wait.
 
 Fork agent records the wait once the fork's agent has started: the source is registered then, while it is the execution that was forked, and the fork once the engine shows the fork's own session, as the operator's root whose origin is the source ([status-model.md](../status-model.md#where-a-parent-comes-from)).
 The source's consent is the wait, so a fork whose source closed while the fork rested still names it as its origin.
@@ -26,9 +26,10 @@ A late session past what a registration keeps ends the wait as `session_too_long
 Each end is logged as `identity_wait.ended` with the wait and the reason, and for a spawn's wait the spawn and what became of its brief (`SpawnRecord::brief_phase`: `none`, `not_typed`, `confirmed`, or `sending`, `typed`, `launched`, `queued` or `lost` with `_unconfirmed`, never "undelivered" for a brief that may have arrived); `agent.ended` says the same of a spawn's registered child, and nothing reaches the screen.
 A bind of a spawn whose brief is not typed yet registers the child and leaves the spawn open, so the same intent types the brief once and completes it.
 An agent's absence is judged only by an agent list read after the wait was recorded, because a list asked before may predate the agent's start.
+While a start's run holds the start line its wait is the run's alone: a list read meanwhile judges nothing of it, a settle the writer planned before the run took the line is answered `held`, logged as `identity_wait.held` and asked again, and once the run lets the line go the first list after it is left to the next, which judges it even when nothing changed.
 A settle that failed, such as one the store did not take, is logged as `identity_wait.settle_failed` and asked again at the next agent list, as a failed token write is; a settle converges, so a repeat binds or ends the wait once, and a queued settle is never asked twice.
 At most 64 waits are held at once: a spawn past that answers `identity_waits_full`, whose next action is to give one of the waiting agents a first prompt or close its pane, and a fork past it is logged as `registration_failed` with that code.
-The waits ride on the existing one-second agent refresh, with no timer, no engine read of their own and no work under `Mutex<Runtime>`; an unchanged list with unchanged waits plans nothing.
+The waits ride on the existing one-second agent refresh, with no timer, no engine read of their own and no work under `Mutex<Runtime>`; an unchanged list with unchanged waits plans nothing, unless a wait was left to a later list or handed back.
 A ledger with no wait writes no `identity_waits` field, and a build from before waits ignores the field.
 
 ## Pane commands
