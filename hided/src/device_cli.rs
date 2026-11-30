@@ -586,7 +586,7 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
                 // helper's `hide`), told apart by what is installed for it.
                 Err(Refused::Unreachable(code)) => Err(Refused::Looked {
                     code,
-                    look: look(installed(env), false),
+                    look: look(installed(&env.home, &env.state_dir), false),
                 }),
                 // A core runs and refused the question, as a build before
                 // this one answers it (with-hide/hide#3267): the look still
@@ -701,13 +701,15 @@ fn carry(env: &Env, ssh: bool) -> Result<(), String> {
     }
 }
 
-/// Whether this account has a Hide of its own, running or not: a core ran
-/// on its state folder (the daemon's lock), an app opens it, or a login
-/// item keeps a build of it. A device helper's `hide` alone is none of them.
-fn installed(env: &Env) -> bool {
-    hide_kit::layout::daemon_lock(&env.state_dir).exists()
-        || hide_kit::app::present(&env.state_dir).unwrap_or(false)
-        || std::fs::read_dir(hide_kit::layout::core_root(&env.home)).is_ok_and(|mut builds| {
+/// Whether this account has a Hide of its own installed, running or not:
+/// an app opens it, or a build of it is in the account's core root, which a
+/// login item runs. A device helper's `hide` alone is neither, and neither
+/// is a lock file a core once left in the state folder: a Hide a switch
+/// started from the helper's build and never paired installed nothing of
+/// its own, and reads as none, which the next switch starts again.
+fn installed(home: &std::path::Path, state_dir: &std::path::Path) -> bool {
+    hide_kit::app::present(state_dir).unwrap_or(false)
+        || std::fs::read_dir(hide_kit::layout::core_root(home)).is_ok_and(|mut builds| {
             builds.any(|build| {
                 build.is_ok_and(|build| {
                     hide_kit::is_build_name(&build.file_name().to_string_lossy())
@@ -1866,6 +1868,20 @@ mod tests {
         assert!(parse_words(&["add", "hide://pair#x", "--ssh"]).is_err());
         assert!(parse_words(&["add", "studio", "--ssh", "--ssh"]).is_err());
         assert!(parse_words(&["list", "--ssh"]).is_err());
+    }
+
+    /// A lock file a core left in the state folder is no installed Hide;
+    /// a build in the account's core root is one.
+    #[test]
+    fn a_stale_lock_is_no_installed_hide_and_a_kept_build_is() {
+        let root = tempfile::tempdir().unwrap();
+        let (home, state) = (root.path().join("home"), root.path().join("state"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(hide_kit::layout::daemon_lock(&state), b"").unwrap();
+        assert!(!installed(&home, &state));
+        let build = hide_kit::layout::core_root(&home).join("0123456789abcdef");
+        std::fs::create_dir_all(&build).unwrap();
+        assert!(installed(&home, &state), "{}", build.display());
     }
 
     /// The default of `hide device add <alias>` (operator decision
