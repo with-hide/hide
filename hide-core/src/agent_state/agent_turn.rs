@@ -351,30 +351,13 @@ pub(crate) fn close_allows(screen: &Screen, approved: bool) -> bool {
 pub struct Hook {
     turn: Option<HookTurn>,
     question: bool,
-    /// The hook reported its turn stopped (Claude Code's `Stop`, Codex's
-    /// `Interrupt`) under an engine state the session's last read came
-    /// before: the read that says how the turn ended, and what it still
-    /// waits on, is still to land.
-    stop_unread: bool,
 }
 
 impl Hook {
     /// What the hook reported: its turn, and whether its wait is the
     /// agent's own question.
     pub(crate) fn reported(turn: Option<HookTurn>, question: bool) -> Self {
-        Self {
-            turn,
-            question,
-            stop_unread: false,
-        }
-    }
-
-    /// The same report, with the read of its stop still to land.
-    pub(crate) fn stop_unread(self, unread: bool) -> Self {
-        Self {
-            stop_unread: unread,
-            ..self
-        }
+        Self { turn, question }
     }
 }
 
@@ -412,6 +395,10 @@ pub struct Record {
     /// How the session's last turn ended; `None` while it runs or the read
     /// does not settle it.
     ended: Option<hide_session::turns::TurnEnded>,
+    /// The read saw the session's last turn still running, with the engine
+    /// not yet reading the agent at rest: a stop the agent's hook reports is
+    /// not read yet.
+    runs_unsettled: bool,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the facts above were read under.
@@ -455,6 +442,13 @@ impl Record {
     pub(crate) fn wake(mut self, devices: u32, subagents: u32, vanished: bool) -> Self {
         (self.wake_devices, self.wake_subagents, self.wake_vanished) =
             (devices, subagents, vanished);
+        self
+    }
+
+    /// The read saw the turn still running (`runs`) and was not made with the
+    /// agent at rest (`at_rest`).
+    pub(crate) fn running(mut self, runs: bool, at_rest: bool) -> Self {
+        self.runs_unsettled = runs && !at_rest;
         self
     }
 
@@ -509,9 +503,8 @@ fn record(agent: &SessionAgentPayload) -> Option<&Record> {
     agent.facts.as_ref().map(|facts| &facts.record)
 }
 
-/// The engine state the session's last read was made under, for the hook
-/// facts to tell whether a stop their hook reported was read since.
-pub(crate) fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
+/// The engine state the session's last read was made under.
+fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
     record(agent).and_then(|record| record.seq)
 }
 
@@ -816,7 +809,7 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     }
     match hook_turn(agent) {
         Some(HookTurn::Working) => return AgentActivity::Working,
-        Some(HookTurn::Done | HookTurn::Idle) if agent.hook.stop_unread => {
+        Some(HookTurn::Done | HookTurn::Idle) if stop_read_owed(agent) => {
             return AgentActivity::Working;
         }
         // An agent that asks goes on only once it is answered.
@@ -836,6 +829,18 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     } else {
         AgentActivity::Unknown
     }
+}
+
+/// Whether a stop the agent's hook reported (Claude Code's `Stop`, the Codex
+/// CLI's `Interrupt`) is not read yet: the session's last read still saw the
+/// turn running and was made before the engine read the agent at rest. The
+/// read after the stop says how the turn ended and what it waits on, so
+/// until it lands the turn still works (#902). A read that finds the end, or
+/// any read made at rest, settles it, so a format that records no end holds
+/// it only until the read the engine's rest asks for; a session never read
+/// never holds it.
+fn stop_read_owed(agent: &SessionAgentPayload) -> bool {
+    record(agent).is_some_and(|record| record.runs_unsettled)
 }
 
 /// Whether the engine ended the agent's turn and its session is not read yet:

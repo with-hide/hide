@@ -465,6 +465,16 @@ impl PaneRecord {
         ))
     }
 
+    /// Whether the last read saw the session's turn still running, and
+    /// whether that read was made with the engine reading the agent at rest.
+    pub(crate) fn turn_runs(&self) -> (bool, bool) {
+        let runs = self
+            .turns
+            .as_ref()
+            .is_some_and(hide_session::turns::TurnTracker::runs);
+        (runs, self.turns_at_rest)
+    }
+
     /// How the session's last turn ended, with the engine state it was read
     /// under; `None` while it runs or the read does not settle it.
     pub(crate) fn turn_ended(&self) -> Option<(u64, hide_session::turns::TurnEnded)> {

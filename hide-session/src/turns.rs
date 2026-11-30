@@ -569,6 +569,17 @@ impl TurnTracker {
             })
     }
 
+    /// Whether the last turn still runs as the records read it: it began,
+    /// no end is written and nobody answered it. `false` where the records
+    /// cannot say.
+    pub fn runs(&self) -> bool {
+        !self.unreadable
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|turn| !turn.answered && turn.end.is_none())
+    }
+
     /// Whether the records read hold something a dialog could ask the
     /// operator about: a native question or plan waiting, a call of this turn
     /// with no result yet, or records that do not settle what the turn waits

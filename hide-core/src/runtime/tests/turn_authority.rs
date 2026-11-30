@@ -602,6 +602,41 @@ fn a_stop_the_agent_s_hook_reports_is_no_finish_until_its_read_lands() {
     let gap = row(&runtime);
     assert_eq!((gap.turn.phase, gap.turn.ended), (TurnPhase::Working, None));
     assert!(gap.group != "done" && gap.state.ask_keys.is_empty());
+    // Live (verify round 2), the stop reached the core before the engine's
+    // state moved, and the session was last read under that same state while
+    // the turn worked: that read is no read of the stop either.
+    let (mut same_state, _) = synced(&working);
+    hook_reports(&mut same_state, "claude", HookTurn::Done);
+    ingest_at(&mut same_state, &working, 4, false);
+    let unmoved = row(&same_state);
+    assert_eq!(
+        (unmoved.turn.phase, unmoved.turn.ended),
+        (TurnPhase::Working, None)
+    );
+    assert!(unmoved.group != "done" && unmoved.state.ask_keys.is_empty());
+    // The engine reads the agent at rest; until the read it asks for lands,
+    // the stop is still unread, and that read settles it.
+    let (payload, overlay) = sync_inputs_read_at(&stopped, 5, 4, false);
+    let _ = same_state.ingest_observed_session(payload, None, None, Some(overlay));
+    assert_eq!(row(&same_state).turn.phase, TurnPhase::Working);
+    ingest_at(
+        &mut same_state,
+        &Witnesses {
+            session: &[Read::Finished],
+            ..stopped
+        },
+        5,
+        false,
+    );
+    let settled = row(&same_state);
+    assert_eq!(
+        (
+            settled.turn.phase,
+            settled.turn.ended,
+            settled.group.as_str()
+        ),
+        (TurnPhase::Resting, Some(TurnEnd::Done), "done")
+    );
     ingest_at(
         &mut runtime,
         &Witnesses {

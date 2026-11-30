@@ -176,15 +176,6 @@ impl Laid {
             Self::BeforeThisEngine => true,
         }
     }
-
-    /// Whether a read made under the engine state `read` covers what was
-    /// laid under this one: made under it or a later one.
-    fn covered_by(self, read: u64) -> bool {
-        match self {
-            Self::At(since) => read >= since,
-            Self::BeforeThisEngine => true,
-        }
-    }
 }
 
 /// Where the permission dialog of a session's open wait stands on the
@@ -664,15 +655,7 @@ impl HookFacts {
                     .waiting
                     .iter()
                     .all(|call| hide_session::calls::asks_question(call));
-            // A stop the hook reported itself (Claude Code's `Stop`, Codex's
-            // `Interrupt`) is read once a session read made under its state or
-            // a later one lands; an Idle a read made (`end_by_session_read`)
-            // is read already.
-            let stop_unread = matches!(turn, Some(HookTurn::Idle | HookTurn::Done))
-                && fact.turn_seq.is_some_and(|since| {
-                    agent_turn::read_seq(agent).is_some_and(|read| !since.covered_by(read))
-                });
-            agent.hook = Hook::reported(turn, question).stop_unread(stop_unread);
+            agent.hook = Hook::reported(turn, question);
             agent.hook_refused = fact
                 .refused
                 .clone()
