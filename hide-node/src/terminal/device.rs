@@ -699,10 +699,6 @@ impl NodeTerminals {
             .map(|reservation| reservation.cwd)
     }
 
-    /// The service of a node whose core runs on another machine (PRD
-    /// core-host-node-remote-core D-06): its panes run in its pane holders,
-    /// and their output reaches its own `screen` always, and its link only
-    /// while the core says a screen of the core's own draws them.
     /// The service's report sink: up the link, a key refusal offered to
     /// the node's screen sink first.
     fn reports(&self) -> Arc<dyn ReportSink> {
@@ -712,6 +708,10 @@ impl NodeTerminals {
         })
     }
 
+    /// The service of a node whose core runs on another machine (PRD
+    /// core-host-node-remote-core D-06): its panes run in its pane holders,
+    /// and their output reaches its own `screen` always, and its link only
+    /// while the core says a screen of the core's own draws them.
     pub fn for_screen(screen: Arc<dyn OutputSink>, install: hide_host::kit::Installation) -> Self {
         let mut terminals = Self::new(install);
         terminals.uplink.withhold(true);
