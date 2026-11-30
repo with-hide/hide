@@ -186,9 +186,9 @@ fn contains(line: &[u8], needle: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    /// codex's order: the host's key held, then the guest's key, then the
-    /// host's hold ends in a refusal: the host is told, and the guest too,
-    /// since both typed within the hold age.
+    /// The order a review raised: the host's key held, then the guest's
+    /// key, then the host's hold ends in a refusal: the host is told, and the
+    /// guest too, since both typed within the hold age.
     #[test]
     fn a_refusal_goes_to_each_side_that_typed_within_the_hold_age() {
         let typists = Typists::default();
