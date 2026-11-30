@@ -755,22 +755,77 @@ describe("a remote screen's device pages", () => {
     expect(views).toHaveLength(2);
     expect(views[1]!.contents.loadURL).toHaveBeenCalledExactlyOnceWith(ROUTE);
     const page = views[1]!.contents;
-    const ask = (url: string, resourceType: string) => {
+    const answerTo = (url: string, resourceType: string) => {
       native.fromId = () => contentsOf(page.id, ROUTE);
-      let answer: { cancel: boolean } | undefined;
+      let answer: { cancel?: boolean; redirectURL?: string } | undefined;
       sessions.get(DEV)!.beforeRequest({ url, resourceType, webContentsId: page.id }, (given) => { answer = given; });
-      return answer?.cancel;
+      return answer;
     };
+    const ask = (url: string, resourceType: string) => answerTo(url, resourceType)?.cancel;
     expect(ask(ROUTE, "mainFrame")).toBe(false);
     expect(ask("http://127.0.0.1:5001/src/main.ts", "script")).toBe(false);
-    // That computer's own loopback, and its other routes, are not the device's page.
-    expect(ask("http://127.0.0.1:5173/api", "xhr")).toBe(true);
+    // The page's own site by an address it spells itself (absolute, either
+    // loopback name) goes to its route, as that computer's window sends it.
+    expect(answerTo("http://localhost:5173/api", "xhr")).toEqual({ redirectURL: "http://127.0.0.1:5001/api" });
+    expect(answerTo("http://127.0.0.1:5173/api?q=1", "fetch")).toEqual({ redirectURL: "http://127.0.0.1:5001/api?q=1" });
+    // That computer's other loopback ports and routes are not the device's page.
     expect(ask("http://127.0.0.1:5000/s3cret/report.html", "xhr")).toBe(true);
+    expect(ask("https://localhost:5173/api", "xhr")).toBe(true);
     expect(ask("file:///etc/hosts", "xhr")).toBe(true);
     // A sync of the same address keeps the page where it is.
     sync([display("d1", true, RECT, PAGE)]);
     await settle();
     expect(views).toHaveLength(2);
+  });
+
+  // The core follows a page's own move with the load it had
+  // (`view_areas.rs`), so a link, a redirect or `pushState` inside the
+  // device's site reaches the screen as a new address with the same load:
+  // the page stays, as it does in that computer's own window, and a move
+  // to another site is made again in the logins' storage.
+  it("keep their page and storage through the page's own moves inside its site, and leave both for another site", async () => {
+    const { sync, display, views, route, settle } = screen();
+    route.mockImplementation(routed());
+    sync([display("d1", true, RECT, PAGE)]);
+    await settle();
+    expect(views).toHaveLength(2);
+    const asked = route.mock.calls.length;
+    for (const moved of ["http://localhost:5173/app/", "http://localhost:5173/app/#settings", "http://localhost:5173/login?next=%2F"]) {
+      sync([display("d1", true, RECT, moved)]);
+      await settle();
+    }
+    expect(views).toHaveLength(2);
+    expect(views[1]!.contents.close).not.toHaveBeenCalled();
+    expect(views[1]!.contents.loadURL).toHaveBeenCalledOnce();
+    expect(route).toHaveBeenCalledTimes(asked);
+    const away = "https://sso.example/";
+    route.mockImplementation(async (_workspace, _id, load) => ({ url: away, source_url: away, load, own: false }));
+    sync([display("d1", true, RECT, away)]);
+    await settle();
+    expect(views[1]!.contents.close).toHaveBeenCalled();
+    expect(views).toHaveLength(3);
+    expect(vi.mocked(session.fromPartition).mock.calls.at(-1)![0]).toBe(PARTITION);
+    expect(views[2]!.contents.loadURL).toHaveBeenCalledExactlyOnceWith(away);
+  });
+
+  // Its route is a forward that computer ends with the screen's tile, as a
+  // file page's is, so Reload asks for a new one at the address the screen
+  // names now rather than reloading the ended one.
+  it("ask for a new route on Reload, at the address their screen names now, in the same storage", async () => {
+    const { subject, remote, sync, display, views, route, settle } = screen();
+    route.mockImplementation(routed());
+    sync([display("d1", true, RECT, PAGE)]);
+    await settle();
+    const moved = "http://localhost:5173/app/";
+    sync([display("d1", true, RECT, moved)]);
+    await settle();
+    const asked = route.mock.calls.length;
+    route.mockImplementation(async (_workspace, _id, load) => ({ url: "http://127.0.0.1:5002/app/", source_url: moved, load, own: false, device: "dev-1" }));
+    subject.remoteCommand(remote, { workspace, id: "d1" }, "reload");
+    await settle();
+    expect(route).toHaveBeenCalledTimes(asked + 1);
+    expect(views).toHaveLength(2);
+    expect(views[1]!.contents.loadURL.mock.calls.at(-1)?.[0]).toBe("http://127.0.0.1:5002/app/");
   });
 
   it("load nothing from an answer that names no device or a route off that computer's loopback, nor past the device limit", async () => {
@@ -805,7 +860,7 @@ describe("a remote screen's device pages", () => {
     sync([{ ...display("d1", true, RECT, own), load: 4 }]);
     await settle();
     expect(views.at(-1)!.contents.loadURL).toHaveBeenCalledExactlyOnceWith(own);
-    expect(views.at(-1)!.options.webPreferences.partition ?? null).not.toBe(DEV);
+    expect(vi.mocked(session.fromPartition).mock.calls.at(-1)![0]).toBe(PARTITION);
     subject.closeRemotePages(DEVICE, KEY);
     expect(views.every((view) => view.contents.close.mock.calls.length > 0)).toBe(true);
   });

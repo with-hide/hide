@@ -465,6 +465,17 @@ export function sameFileAddress(a: string, b: string): boolean {
   }
 }
 
+/** Whether two web addresses share an origin (scheme, host and port): a page's move inside its own site. */
+export function sameWebOrigin(a: string | undefined, b: string): boolean {
+  try {
+    const one = new URL(a ?? "");
+    const other = new URL(b);
+    return (one.protocol === "http:" || one.protocol === "https:") && one.origin === other.origin;
+  } catch {
+    return false;
+  }
+}
+
 /** An address's scheme as `URL` spells it (`https:`), or `unparsable`. */
 export function protocolOf(url: string): string {
   try {
