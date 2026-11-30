@@ -94,7 +94,8 @@ Regression owners: `a_read_pane_stays_read_through_a_restored_servers_steps`, `a
 ## Completion is separate from stopped
 
 An agent can be stopped because it has completed a turn or because a newly opened pane is ready for its first instruction.
-A completion is `agent_status: done`, or `idle` with a `completion_seq`: the engine keeps `done` and its `completion_seq` until the agent works again, and the core also reads `idle` with a `completion_seq` as a completion, a shape the own engine does not produce.
+A completion is a turn that ended done ([ADR 0064](../adr/0064-one-turn-per-agent.md)): a turn the agent's session says was interrupted or never ran is none, whatever the screen shows.
+For a turn the core did not see run, the screen shows it: `agent_status: done`, or `idle` with a `completion_seq`: the engine keeps `done` and its `completion_seq` until the agent works again, and the core also reads `idle` with a `completion_seq` as a completion, a shape the own engine does not produce.
 An `idle` lifecycle with no `completion_seq` reports a ready stopped pane and does not put it in Done, even though a missing read record still makes its read axis unread.
 The engine has no seen state, so an unread finished pane stays Done until the operator reads it in Hide.
 The completion fact is part of the pane read fingerprint, so a ready-to-completed transition becomes unread even when the engine's process-local sequence does not move.

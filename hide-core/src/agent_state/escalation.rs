@@ -282,11 +282,11 @@ pub(crate) fn lift(
     let mut human_below: HashMap<usize, Vec<RaisedAsk>> = HashMap::new();
     let mut raised_below: HashMap<usize, usize> = HashMap::new();
     let mut working_below: HashMap<usize, usize> = HashMap::new();
-    // The most recently changed working descendant under each ancestor.
+    // The most recently changed unfinished descendant under each ancestor.
     let mut latest_working: HashMap<usize, usize> = HashMap::new();
     for i in 0..rows.len() {
         let chain = ancestors(i);
-        if rows[i].activity == "working" {
+        if super::agent_turn::unfinished(&rows[i]) {
             for &a in &chain {
                 *working_below.entry(a).or_default() += 1;
                 let latest = latest_working.entry(a).or_insert(i);
@@ -604,6 +604,41 @@ mod tests {
     }
 
     /// A root, its child and a grandchild the given cause raised, as `lift` reads them.
+    /// mission-115 turn-readers, row 4b: a parent counts the descendants
+    /// whose turn has not finished, the ones that work and the ones that
+    /// wait on work they started, as every count of them does; a resting
+    /// one is not counted.
+    #[test]
+    fn a_parent_counts_its_descendants_that_work_or_wait_on_their_own_work() {
+        use crate::model::TurnPhase;
+        let mut root = child();
+        root.pane_id = "root".into();
+        root.delegated = false;
+        root.lineage_parent_pane_id = None;
+        let below = |pane: &str, activity: &str, phase: TurnPhase| {
+            let mut row = child();
+            row.pane_id = pane.into();
+            row.lineage_parent_pane_id = Some("root".into());
+            row.activity = activity.into();
+            row.turn.phase = phase;
+            row
+        };
+        let mut rows = vec![
+            root,
+            below("working", "working", TurnPhase::Working),
+            below("waiting", "stopped", TurnPhase::Waiting),
+            below("resting", "stopped", TurnPhase::Resting),
+        ];
+        lift(&mut rows, |_| None);
+        assert_eq!(
+            rows[0].descendant_mark,
+            Some(DescendantMark {
+                kind: MarkKind::Working,
+                count: 2,
+            })
+        );
+    }
+
     fn raised_lineage(cause: Cause) -> Vec<SidebarAgentSnapshot> {
         let mut root = child();
         root.pane_id = "root".into();

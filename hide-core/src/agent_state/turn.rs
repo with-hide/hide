@@ -110,7 +110,9 @@ pub struct RowState {
     /// Every ask a Needs You row stands for, each as a key that stays the
     /// same for as long as that ask stands, whatever the row's read or group
     /// does meanwhile (`ask_keys`): the row is announced only for an ask it
-    /// has not stood with (`push::Transitions`). Empty outside Needs You.
+    /// has not stood with (`push::Transitions`). A Done row stands for the
+    /// turn that finished, by its start, so each turn is announced once.
+    /// Empty elsewhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ask_keys: Vec<String>,
     /// Where the row stands among its siblings in a tree (PRD B11): asking or
@@ -388,6 +390,11 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
     let ask = ask_of(agent, needs_you);
     let standing_asks = if needs_you {
         ask_keys(agent, ask.as_ref())
+    } else if group == "done" {
+        // A finished turn is said once: the turn is its key, by its start.
+        super::agent_turn::row_time(&agent.turn)
+            .map(|start| vec![format!("done:{start}")])
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1558,7 +1565,7 @@ pub mod push {
         }
 
         /// Records what `agent` stands with now: every person's turn on it,
-        /// and in Needs You every ask it stands for.
+        /// and in Needs You or Done every ask it stands for.
         fn stand(&mut self, key: &AgentKey, agent: &PhoneAgent, state: Effective) {
             self.tick += 1;
             let tick = self.tick;
@@ -1570,7 +1577,7 @@ pub mod push {
                     agent
                         .ask_keys
                         .iter()
-                        .filter(|_| state == Effective::NeedsYou)
+                        .filter(|_| keyed(state, agent))
                         .cloned(),
                 )
                 .collect::<Vec<_>>();
@@ -1599,6 +1606,18 @@ pub mod push {
             {
                 self.roots.remove(&oldest);
             }
+        }
+    }
+
+    /// Whether the row's keys name what it is announced for in `state`:
+    /// the asks of a row in Needs You, and the finished turn of a row Done
+    /// in its own group (`RowState::ask_keys`). A finalized notice that says
+    /// Done for a row now in Needs You stands for no ask of it.
+    fn keyed(state: Effective, agent: &PhoneAgent) -> bool {
+        match state {
+            Effective::NeedsYou => true,
+            Effective::Done => agent.notice_group == "done",
+            _ => false,
         }
     }
 
@@ -1700,7 +1719,7 @@ pub mod push {
                     // The row's own notice when it moved, unless it came
                     // back to Needs You with an ask already said, then every
                     // new declaration it does not already say.
-                    let entered = (before != *state && (*state != Effective::NeedsYou || ask_new))
+                    let entered = (before != *state && (!keyed(*state, agent) || ask_new))
                         .then(|| agent.subject.clone());
                     let declarations = declared_now
                         .iter()

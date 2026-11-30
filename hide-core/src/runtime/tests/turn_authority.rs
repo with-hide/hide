@@ -33,6 +33,8 @@ enum Read {
     PlanProposed,
     /// An asynchronous question the agent asked and went on working past.
     AsyncQuestion,
+    /// A turn that ran and was interrupted.
+    Interrupted,
 }
 
 fn marks(reads: &[Read]) -> Vec<TurnMark> {
@@ -54,6 +56,14 @@ fn marks(reads: &[Read]) -> Vec<TurnMark> {
                 },
                 TurnMark::Plan { turn: turn.clone() },
                 TurnMark::Completed { turn: turn.clone() },
+            ],
+            Read::Interrupted => vec![
+                TurnMark::Started {
+                    turn: turn.clone(),
+                    mode: TurnMode::Other,
+                },
+                TurnMark::Reply,
+                TurnMark::Aborted { turn: turn.clone() },
             ],
             Read::AsyncQuestion => vec![
                 TurnMark::Started {
@@ -778,5 +788,60 @@ fn a_prompt_the_last_turn_took_is_no_draft_once_the_turn_rests() {
         assert!(!observation.unsent_draft(), "{kind}");
         let quiet = unix_milliseconds() + crate::delivery::INPUT_QUIET_MS;
         assert_eq!(verdict(&runtime, &actor, typed, quiet), Ok(()), "{kind}");
+    }
+}
+
+/// mission-115 turn-readers, row 3: the finished notice reads how the turn
+/// ended. A turn the agent's session says was interrupted is no finished
+/// turn, whatever the screen says, so the row stands in no Done group and
+/// says no finished notice; a turn that finished does, keyed by its start,
+/// so the notice is said once for that turn (`push::Transitions`).
+#[test]
+fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_start() {
+    for kind in ["claude", "codex"] {
+        let at = |status: &'static str, session: &'static [Read]| Witnesses {
+            kind,
+            engine_status: status,
+            hook: None,
+            session,
+        };
+        let row = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .navigator
+                .agents
+                .iter()
+                .find(|row| row.pane_id == PANE)
+                .expect("the agent is a row")
+                .clone()
+        };
+        for (ended, completed) in [
+            (&[Read::Interrupted][..], false),
+            (&[Read::Finished][..], true),
+        ] {
+            let mut runtime = runtime();
+            ingest_at(&mut runtime, &at("idle", &[]), 4, false);
+            ingest_at(&mut runtime, &at("working", &[]), 5, false);
+            let started = shown_turn(&runtime).started_at_unix_ms;
+            assert!(started.is_some(), "{kind}");
+            ingest_at(
+                &mut runtime,
+                &Witnesses {
+                    session: ended,
+                    ..at("done", &[])
+                },
+                6,
+                false,
+            );
+            let row = row(&runtime);
+            assert_eq!(row.completed, completed, "{kind}");
+            assert_eq!(row.group == "done", completed, "{kind}");
+            let key = started.map(|start| format!("done:{start}"));
+            assert_eq!(
+                row.state.ask_keys,
+                key.filter(|_| completed).into_iter().collect::<Vec<_>>(),
+                "{kind}"
+            );
+        }
     }
 }

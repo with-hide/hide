@@ -133,6 +133,8 @@ Every ■ path, the phone's included, hands the core the write as it came back (
 - One start clock: delivery's own `entered_working_at` and the projection's `changed_at` are gone; delivery reads the start of the latest turn (`agent_turn::row_time`, the one running or, at rest, the one the agent rested from, so input that turn took is no draft) and the time it rested (`ProjectedTurn::rested_at_unix_ms`, from the turn's kept rest).
 - One interrupt decision: the hook facts' end by a session read (`agent_hooks/facts.rs` `end_by_session_read`) asks the module how the read ends the hook's turn (`agent_turn::read_ends_hook_turn`), and the label worker spends no summary on a turn the session record ends interrupted (`labels/worker.rs`), instead of scanning its events for one; Pi's read reports its turns for that, its stopped turn read as interrupted like the others' (`hide_session` `turns::native::omp`, the format Pi and omp share).
 - The row's time at rest: the start of the last turn (`AgentTurnSnapshot::rested_start_unix_ms`, else the session's latest request), on the wire, so the phone's rows count from the same start as the desktop's, for every agent.
+- The finished notice (`sidebar.rs` `completed`, `agent_state/turn.rs` `push`): a row is finished only when its turn ended `Done`, so a turn cancelled or never run is no finished notice; a turn ends `Done` only where the materials show it finished (`agent_turn::completion_shown`: the hook's finished turn, else the screen's `done` or its kept completion), and a stop they show no completion of has no end. A Done row stands for that turn by its start (`done:<start>` in `RowState::ask_keys`), so each turn is announced once however often the row comes back to Done.
+- Every count of a row's unfinished descendants (`agent_state/escalation.rs` `lift`, `agent_state/tally/lineage.rs` badges, `agent_state/axes.rs` `descendant_state`): a descendant counts while its turn is `Working` or `Waiting`, or its pull request's checks still run (`agent_turn::unfinished`); the lineage pass, which counts before a row's wait is settled, counts the waits that settle it: its own background tasks, its checks, a reply or its subagents.
 
 ### The materials are private to the module
 
@@ -143,7 +145,7 @@ The overlay's mask of a judged end the agent has worked past asks the module too
 
 ### Readers left
 
-- The finished notice gate (`agent_state/turn.rs`), the working descendant counts (`agent_state/tally/lineage.rs`, `agent_state/tally/tasks.rs`), the operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`).
+- The operator's turn (`coordination/human_turn.rs`) and the link ledger's turn judgments (`links/ledger.rs`, `links/ledger_store.rs`): the ledger keeps the session's history, its requests and its analysed ends, and judges no live turn.
 
 ### Earlier decisions this edits
 

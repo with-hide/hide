@@ -235,7 +235,7 @@ pub struct SessionAgentPayload {
     #[serde(default)]
     pub state_change_seq: Option<u64>,
     /// The engine's record that the agent's current stop finished work, which a
-    /// tab-scoped seen does not clear (`agent_state::agent_completed`).
+    /// tab-scoped seen does not clear (`agent_turn::completion_shown`).
     #[serde(default)]
     pub completion_seq: Option<u64>,
     /// The engine still holds open the start it made of this agent
@@ -789,7 +789,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let last_activity = projected_last_activity(&agent, &pane_id)?;
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
-    let completed = agent_completed(&agent);
     let blocked = agent_blocked(&agent);
     let user_turn = crate::agent_state::native_user_turn(&agent);
     let workspace_label = non_empty(agent.workspace_label.as_deref())
@@ -838,6 +837,9 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         .shown;
     // The turn's answer for the row's time (`agent_turn::row_time`).
     let last_prompt_at_unix_ms = crate::agent_state::agent_turn::row_time(&turn);
+    // A finished turn is one that ended done: a cancelled turn or one that
+    // never ran is no completion, and the row says none.
+    let completed = turn.ended == Some(crate::model::TurnEnd::Done);
     let projected = SidebarAgentSnapshot {
         turn,
         thread_capability,
@@ -1720,7 +1722,10 @@ mod tests {
             agent.hook = hook.into();
             (
                 agent_activity(&agent),
-                agent_completed(&agent),
+                crate::agent_state::agent_turn::AgentTurn::unkept(&agent)
+                    .shown
+                    .ended
+                    == Some(crate::model::TurnEnd::Done),
                 agent_blocked(&agent),
             )
         };

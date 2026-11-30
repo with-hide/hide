@@ -1,8 +1,7 @@
 //! Lifecycle, completion, read and ownership axes, including lineage.
 use super::agent_turn::reports_nothing;
 pub(crate) use super::agent_turn::{
-    TurnProjection, agent_activity, agent_blocked, agent_completed, agent_demand, background_left,
-    native_user_turn,
+    TurnProjection, agent_activity, agent_blocked, agent_demand, background_left, native_user_turn,
 };
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
 use crate::labels::analysis::LabelEnd;
@@ -641,22 +640,26 @@ impl DescendantState {
 }
 
 /// The one state a descendant counts under: its demand first, then whether
-/// it is running or waits on its own (`own_wait`), then whether it reported a
-/// completion. The order is the badge's own, worst first (PRD D-08).
+/// its turn has not finished, then whether it reported a completion. The
+/// order is the badge's own, worst first (PRD D-08). The lineage pass counts
+/// before the row's wait is settled, so an unfinished descendant is the one
+/// the row settles to (`agent_turn::unfinished`): working, or waiting on its
+/// own work (`own_wait`: background tasks, its pull request's checks, a
+/// reply) or its subagents.
 fn descendant_state(agent: &SidebarAgentSnapshot, own_wait: Option<AgentWait>) -> DescendantState {
-    let (demand, activity, _) = axes_of(agent);
+    use crate::model::TurnPhase;
+    let (demand, _, _) = axes_of(agent);
+    let waits = own_wait.is_some() || subagents_running(agent);
     match demand {
         AgentDemand::Error => DescendantState::Error,
         AgentDemand::Approval => DescendantState::Approval,
         AgentDemand::Question => DescendantState::Question,
-        AgentDemand::None => match activity {
-            AgentActivity::Working => DescendantState::Working,
-            AgentActivity::Stopped if own_wait.is_some() || subagents_running(agent) => {
-                DescendantState::Working
-            }
-            AgentActivity::Stopped if agent.completed => DescendantState::Done,
-            AgentActivity::Stopped => DescendantState::Ready,
-            AgentActivity::Unknown => DescendantState::Unknown,
+        AgentDemand::None => match agent.turn.phase {
+            TurnPhase::Working => DescendantState::Working,
+            TurnPhase::Unknown => DescendantState::Unknown,
+            _ if waits => DescendantState::Working,
+            _ if agent.completed => DescendantState::Done,
+            _ => DescendantState::Ready,
         },
     }
 }

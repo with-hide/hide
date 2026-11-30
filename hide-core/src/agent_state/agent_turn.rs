@@ -580,13 +580,13 @@ pub(crate) fn label_end_past(agent: &SessionAgentPayload) -> bool {
     screen(agent).working()
 }
 
-/// Whether this stopped pane has actually completed work: its hook saying the
-/// turn ended, or, without a hook's turn, the engine's `done`, or its `idle` with
-/// the completion it keeps (`completion_seq`) after its tab-scoped seen turned
-/// `done` into `idle`. A ready pane has no completion. It is deliberately
-/// separate from activity and read state; the engine's tab-scoped seen value never
-/// decides Hide's pane-level read axis.
-pub(crate) fn agent_completed(agent: &SessionAgentPayload) -> bool {
+/// Whether the materials show a finished turn the core may not have seen
+/// run: its hook saying the turn ended, or, without a hook's turn, the
+/// engine's `done`, or its `idle` with the completion it keeps
+/// (`completion_seq`) after its tab-scoped seen turned `done` into `idle`. A
+/// ready pane shows none. The engine's tab-scoped seen value never decides
+/// Hide's pane-level read axis.
+fn completion_shown(agent: &SessionAgentPayload) -> bool {
     if reports_nothing(agent) {
         return false;
     }
@@ -737,7 +737,9 @@ impl AgentTurn {
 fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
     let projection = turn_projection(agent);
     let (phase, asks) = own_phase(agent, &projection);
-    let ended = (phase == TurnPhase::Resting).then(|| ended(agent, &projection));
+    let ended = (phase == TurnPhase::Resting)
+        .then(|| ended(agent, &projection))
+        .flatten();
     AgentTurn {
         shown: AgentTurnSnapshot {
             phase,
@@ -820,6 +822,16 @@ fn operator_request_at(agent: &SessionAgentPayload) -> Option<u64> {
         .filter(|at| *at > 0)
 }
 
+/// Whether the row's work has not finished: its turn works, or rests
+/// waiting on work it started (its background tasks, subagents, children
+/// or a reply), or its pull request's checks still run. Every count of a
+/// row's unfinished descendants reads this, on rows whose wait is settled
+/// (`settle`).
+pub(crate) fn unfinished(row: &SidebarAgentSnapshot) -> bool {
+    matches!(row.turn.phase, TurnPhase::Working | TurnPhase::Waiting)
+        || row.wait == Some(AgentWait::Checks)
+}
+
 /// The time a row counts from: the running turn's start, else, at rest,
 /// the start of the last turn (`rested_start`). Every screen's row time
 /// reads this, and the phone reads the same two fields of the turn; a
@@ -858,16 +870,24 @@ fn own_phase(
 /// read ever found recorded nothing of the turn, whatever ended it: a prompt
 /// cancelled before its first output is never ran though its hook's turn
 /// reads interrupted (`agent_hooks::facts` ends a working hook turn on that
-/// read as `idle`). Only the hook's own finished turn outranks it.
-fn ended(agent: &SessionAgentPayload, projection: &TurnProjection) -> TurnEnd {
+/// read as `idle`). Only the hook's own finished turn outranks it. A turn
+/// ended done only where the materials show it finished
+/// (`completion_shown`); none where they show no completion, or the agent
+/// reports nothing.
+fn ended(agent: &SessionAgentPayload, projection: &TurnProjection) -> Option<TurnEnd> {
     let unanswered = record(agent).and_then(|record| record.ended)
         == Some(hide_session::turns::TurnEnded::Unanswered);
-    if unanswered && hook_turn(agent).is_none_or(|turn| turn != HookTurn::Done) {
-        TurnEnd::NeverRan
+    if reports_nothing(agent) {
+        None
+    } else if unanswered && hook_turn(agent).is_none_or(|turn| turn != HookTurn::Done) {
+        Some(TurnEnd::NeverRan)
     } else if projection.interrupted {
-        TurnEnd::Interrupted
+        Some(TurnEnd::Interrupted)
+    } else if completion_shown(agent) {
+        Some(TurnEnd::Done)
     } else {
-        TurnEnd::Done
+        // A ready pane, or a stop the screen shows no completion of.
+        None
     }
 }
 
@@ -1167,6 +1187,9 @@ impl Turns {
                     kept.began = agent.state_change_seq;
                 }
             }
+            turn.shown.ended = (turn.shown.phase == TurnPhase::Resting)
+                .then(|| ended(agent, &turn.projection))
+                .flatten();
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
             turn.shown.rested_start_unix_ms = rested_start(agent, kept.kept, turn.shown.phase);
             turn.rested_at_unix_ms = match kept.kept {
@@ -1260,8 +1283,8 @@ fn take_screen(pane: &mut Pane, agent: &SessionAgentPayload, turn: &mut AgentTur
     }
     match saw {
         ScreenSaw::Rest => {
+            // How it ended is laid with the kept turn (`Turns::lay`).
             turn.shown.phase = TurnPhase::Resting;
-            turn.shown.ended = Some(ended(agent, &turn.projection));
         }
         ScreenSaw::Asking => {
             turn.shown.phase = TurnPhase::Asking;
@@ -1418,8 +1441,10 @@ mod tests {
         // The next turn begins under state 7 and rests under 8 before its
         // read lands: the read under 5 is the last turn's.
         laid(&mut starts, read("working", 7, Unanswered, 5), 5_000);
+        // The screen shows no completion of it, so it has no end until the
+        // read lands.
         let unread = turn(&mut starts, read("idle", 8, Interrupted, 7), 6_000);
-        assert_eq!(unread.ended, Some(TurnEnd::Done));
+        assert_eq!(unread.ended, None);
         let landed = turn(&mut starts, read("idle", 8, Interrupted, 8), 7_000);
         assert_eq!(landed.ended, Some(TurnEnd::Interrupted));
     }
