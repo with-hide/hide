@@ -551,7 +551,6 @@ fn shown_turn(runtime: &Runtime) -> crate::model::AgentTurnSnapshot {
         .find(|row| row.pane_id == PANE)
         .expect("the agent is a row")
         .turn
-        .clone()
 }
 
 /// Review round 1 (turn-one): the core held a working state (4) when ■ went,
