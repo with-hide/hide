@@ -132,7 +132,7 @@ impl Machine {
         // Fixtures never inherit operator capability, pane or server routing.
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
-            if ["HERDR_", "HIDE_", "HCOORD_"]
+            if ["HIDE_", "HCOORD_"]
                 .iter()
                 .any(|prefix| name.starts_with(prefix))
             {
