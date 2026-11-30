@@ -105,8 +105,8 @@ A screen given a row with no turn, from a core that predates it, reads that row'
 - The turns are memory only and capped by the panes the last pass listed; a restart starts with none, so every running turn takes the session's request as its start.
 - The row's time is the turn's answer too (`agent_turn::row_time`): the running turn's start, else at rest the session's request; the phone's header and list rows read that one start while the turn works.
 - A stop's end is the agent's own record.
-  Hide's stop asks for the pane's session to be read when its keys land (`interrupt_answered`), and a read that finds the turn's end not written yet reads again when this machine's session file is next written (`labels::session_watch`), not on a clock: Claude Code writes `[Request interrupted by user]` about 90 ms after its screen rests.
-  A device's session file is read again after `FOLLOW_UP_READ`, since its helper says nothing when one is written (`docs/INSTALL.md`, What each system supports).
+  Hide's stop asks for the pane's session to be read when its keys land (`interrupt_answered`), and a read that finds the turn's end not written yet reads again when the session file is next written, not on a clock: Claude Code writes `[Request interrupted by user]` about 90 ms after its screen rests.
+  The node that holds the file watches it, this machine's and a device's alike (`Call::SessionWatch`, asked by `labels::session_watch` only while a stop waits for its record, at most `SESSION_WATCH_LIMIT` files per node); a node too old to know the call is read again after `FOLLOW_UP_READ`.
 - What the session record says (how the turn ended, the operator's question, the calls answered, the background tasks left) holds until a newer read replaces it, tagged with the engine state it was read under (`RowFacts::record_seq`), never only for that state: a key, a resize or a tab switched to moves the state without writing the session.
   A read made under the state the turn began in, or before, says nothing of how that turn ended (`forget_end_read_before`).
 
