@@ -537,9 +537,9 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
                 .resting_since_unix_ms
                 .is_some_and(|since| now.saturating_sub(since) >= SECOND_WARNING_MS);
         // Quiet is counted from the episode's activity the loop above kept,
-        // never from this reading's own: a reading older than the last one
-        // (a session read that failed, an older session file, a device's
-        // clock behind) moves no clock back.
+        // never from this reading's own: a reading that brings no movement
+        // (a session read that failed, a look whose write mark stayed) moves
+        // no clock back.
         let due = rested
             || !reading.resting()
                 && match (watch.warning_count, watch.first_warning_at_unix_ms) {

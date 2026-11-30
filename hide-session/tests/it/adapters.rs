@@ -6047,8 +6047,8 @@ fn a_turn_hands_on_only_the_tool_calls_it_left_failed() {
 /// mark only when a record is written. A touch and a rewrite with the same bytes
 /// (a new file put in its place) move the session's time and leave its
 /// reach, which `SessionActivity::wrote_since` reads as nothing written; an
-/// appended record moves it. OpenCode keeps no file: a row rewritten in place
-/// moves its time and leaves its count, and a new message moves the count.
+/// appended record moves it. OpenCode keeps no file: a touch of its database
+/// leaves its mark, and a row written again inside a turn moves it.
 #[test]
 fn a_look_moves_its_write_mark_only_when_a_record_is_written() {
     use hide_session::session_activity::{

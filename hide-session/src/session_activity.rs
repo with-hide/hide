@@ -1,8 +1,9 @@
 //! Native session activity without conversation projection.
 //!
 //! The helper and local watcher use the same root confinement and provider
-//! ownership proof as labels. Only file modification time and size cross
-//! the boundary; paths, native IDs and conversation records never do.
+//! ownership proof as labels. Only the session's modification time, its
+//! reach and its write mark cross the boundary; paths, native IDs and
+//! conversation records never do.
 
 use crate::account::Accounts;
 use crate::label_owner::ConfirmedLabelSession;
@@ -65,9 +66,11 @@ impl SessionActivity {
     /// the same session answered `mark` ([`SessionActivity::mark`]). A time
     /// that moves with the mark where it was is a touch or a rewrite in
     /// place, which adds no record (Claude Code moves a resting session's
-    /// time with nothing new at its end), so it is not activity. No time is
-    /// compared, so neither a clock that went back nor a device whose clock
-    /// is behind this machine's hides a write.
+    /// time with nothing new at its end), so it is not activity. No file
+    /// time is compared, so a device whose clock is behind this machine's
+    /// hides no write; only OpenCode's mark is a time, one its agent writes
+    /// into its rows, so a clock stepped back on its machine hides its writes
+    /// until it passes the newest one, as before.
     pub fn wrote_since(&self, mark: u64) -> bool {
         self.mark() != mark
     }
@@ -114,7 +117,7 @@ pub fn read(
 
 /// Where plain looks found their sessions, the one used last at the end; past
 /// `FOUND_CAP` the one used longest ago is dropped (engineering rule 15).
-/// Paths stay on this machine: only a look's time and size cross the boundary.
+/// Paths stay on this machine: only a look's answer crosses the boundary.
 static FOUND: Mutex<Held> = Mutex::new(Vec::new());
 const FOUND_CAP: usize = 64;
 
@@ -372,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn both_providers_return_only_mtime_and_size_without_parsing_conversation() {
+    fn both_providers_return_only_time_reach_and_mark_without_parsing_conversation() {
         for agent in [Agent::Claude, Agent::Codex] {
             let home = tempfile::tempdir().unwrap();
             let path = transcript(home.path(), agent);
