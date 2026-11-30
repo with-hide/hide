@@ -1676,19 +1676,22 @@ fn serve(
     // The link's end closes its stream (`LinkEnd::Shut`), whichever end
     // ended the link.
     let ending = writer.shutdown_handle();
-    hide_host::serve::serve_with(
-        reader,
-        writer,
-        hide_host::serve::Services {
-            end: hide_host::serve::LinkEnd::Shut(Box::new(move || ending.shutdown())),
-            terminals: Some(terminals),
-            checkout_callers: true,
-            opened_roots: Some(roots),
-            browser,
-            worktree_facts: identity.worktree_facts.clone(),
-            panes: None,
-        },
-    )
+    crate::screen_net::with_node_proxy(|proxy| {
+        hide_host::serve::serve_with(
+            reader,
+            writer,
+            hide_host::serve::Services {
+                end: hide_host::serve::LinkEnd::Shut(Box::new(move || ending.shutdown())),
+                terminals: Some(terminals),
+                checkout_callers: true,
+                opened_roots: Some(roots),
+                browser,
+                page_proxy: Some(proxy),
+                worktree_facts: identity.worktree_facts.clone(),
+                panes: None,
+            },
+        )
+    })
     .map(|()| "link_closed".to_owned())
     .map_err(|error| format!("link_failed: {error}"))
 }

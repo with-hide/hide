@@ -446,7 +446,7 @@ export class RemoteScreens {
       ensure: () => this.deps.egress?.ensure(device, key) ?? Promise.resolve("remote_update_here"),
       partition: () => this.deps.egress?.partition(device, key) ?? null,
       filePartition: () => this.deps.egress?.filePartition(device, key) ?? null,
-      devicePartition: (page) => this.deps.egress?.devicePartition(device, key, page) ?? Promise.resolve({ refused: "remote_update_here" }),
+      devicePartition: (page, listener) => this.deps.egress?.devicePartition(device, key, page, listener) ?? Promise.resolve({ refused: "remote_update_here" }),
       holds: (partition) => this.deps.egress?.holds(device, key, partition) ?? false,
       storage: () => {
         const pairing = this.deps.egress?.pairing(device, key) ?? null;
@@ -470,10 +470,11 @@ export class RemoteScreens {
    * the answer; a route this misses still ends with its view.
    */
   private releaseRoute(device: string, key: string, workspace: string, id: string, load: number): void {
+    this.deps.egress?.releaseIdleDevices(device, key);
     const daemon = this.deps.daemon();
     const body = this.routeQuestion(workspace, id, load);
     if (!daemon || body === null) return;
-    void fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}`, {
+    void fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}&owner=${process.pid}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
       body,
@@ -492,7 +493,7 @@ export class RemoteScreens {
     if (!daemon || question === null) return { refused: "not_connected" };
     let answer: Response;
     try {
-      answer = await fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}`, {
+      answer = await fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}&owner=${process.pid}`, {
         method: "POST",
         headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
         body: question,
@@ -505,11 +506,11 @@ export class RemoteScreens {
     const body: unknown = await answer.json().catch(() => null);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
     if (!answer.ok) return { refused: typeof fields.reason === "string" && fields.reason.length <= 64 ? fields.reason : "not_connected" };
-    const { url, source_url, own, root, device: page } = fields;
+    const { url, source_url, own, root, device: page, proxy_port, proxy_secret } = fields;
     if (typeof url !== "string" || typeof source_url !== "string" || fields.load !== load || typeof own !== "boolean" || url.length > 8192 || (root !== undefined && (typeof root !== "string" || root.length > 8192))) return { refused: "remote_route_invalid" };
     // The device whose page it is, which a routed loopback page keeps its storage by (`devicePartition`); an older core there names none.
     if (page !== undefined && (typeof page !== "string" || page.length === 0 || page.length > 256)) return { refused: "remote_route_invalid" };
-    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}) };
+    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}), ...(typeof proxy_port === "number" && typeof proxy_secret === "string" ? { proxy_port, proxy_secret } : {}) };
   }
 
   /**

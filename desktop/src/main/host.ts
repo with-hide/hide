@@ -19,7 +19,7 @@ import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src
 import type { MenuCommand } from "./menu";
 import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
-import { BrowserViews, type ResolvedPage } from "./browser";
+import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
 import { RemoteEgress, RemoteStorage } from "./remoteEgress";
 import { parseGo, parsePaired, parseShow } from "./remotePage";
@@ -417,7 +417,7 @@ export class DesktopHost {
     // Chromium's to ask.
     app.on("login", (event, _contents, _details, authInfo, callback) => {
       if (!authInfo.isProxy) return;
-      const credentials = egress.credentials(authInfo.host, authInfo.port);
+      const credentials = this.browsers?.proxyCredentials(authInfo.host, authInfo.port) ?? egress.credentials(authInfo.host, authInfo.port);
       if (!credentials) return;
       event.preventDefault();
       callback(credentials.username, credentials.password);
@@ -1744,13 +1744,13 @@ export class DesktopHost {
     const result: unknown = await answer.json();
     if (!answer.ok) {
       const reason = result && typeof result === "object" && "reason" in result ? String(result.reason) : `HTTP ${answer.status}`;
-      throw new Error(reason);
+      throw new PageRouteRefusal(reason);
     }
     if (!result || typeof result !== "object" || !("url" in result) || !("source_url" in result) || !("load" in result)
       || typeof result.url !== "string" || typeof result.source_url !== "string" || result.load !== load
       || ("root" in result && (typeof result.root !== "string" || result.root.length === 0 || result.root.length > 8192))) throw new Error("Invalid Browser route answer");
-    const { url, source_url, root } = result as ResolvedPage;
-    return { url, source_url, load, ...(root === undefined ? {} : { root }) };
+    const { url, source_url, root, device, proxy_port, proxy_secret } = result as ResolvedPage;
+    return { url, source_url, load, ...(root === undefined ? {} : { root }), ...(device === undefined ? {} : { device }), ...(proxy_port === undefined ? {} : { proxy_port, proxy_secret }) };
   }
 
   private releaseBrowserRoute(workspace: string, id: string, load: number): void {

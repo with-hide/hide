@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
 import { BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
 import { BrowserViews, type RemoteRoute, type RemoteSource } from "./browser";
-import { placeIn, REMOTE_DEVICE_PARTITION, remoteDevicePartition, remoteFilePartition, remotePagePartition } from "./browserSync";
+import { browserPartition, placeIn, REMOTE_DEVICE_PARTITION, remoteDevicePartition, remoteFilePartition, remotePagePartition } from "./browserSync";
 import { session } from "electron";
 import { ExternalFiles } from "./externalFiles";
 import type { HostLog } from "./log";
@@ -723,12 +723,17 @@ describe("a remote screen's file pages", () => {
     expect((web.navigationHistory as { clear: ReturnType<typeof vi.fn> }).clear).not.toHaveBeenCalled();
   });
 
-  it("say so when the screen holds as many routes as it may", async () => {
+  it.each([
+    ["host_unavailable", "coreError.deviceNotConnected"],
+    ["browser_route_limit", "native.browser.remotePageLimit"],
+    ["browser_device_limit", "native.browser.devicePageLimit"],
+    ["a_future_route_cause", "native.browser.remoteNetUnavailable"],
+  ] as const)("shows the core's %s cause in the screen's existing failure row", async (cause, words) => {
     const { sync, display, route, events, settle } = screen();
-    route.mockResolvedValueOnce({ refused: "browser_route_limit" });
+    route.mockResolvedValueOnce({ refused: cause });
     sync([display("f1", true, RECT, FILE)]);
     await settle();
-    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remotePageLimit"));
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english(words));
   });
 });
 
@@ -737,11 +742,12 @@ describe("a remote screen's file pages", () => {
 // computer's own window loads it, in storage of that device's own here.
 describe("a remote screen's device pages", () => {
   const PAGE = "http://localhost:5173/";
-  const ROUTE = "http://127.0.0.1:5001/";
+  const ROUTE = PAGE;
+  const PROXY = { proxy_port: 5001, proxy_secret: "ab".repeat(16) };
   const DEV = remoteDevicePartition(DEVICE, KEY, PAIRING, "dev-1");
-  const routed = (device: string | null = "dev-1", url = ROUTE) => async (_workspace: string, _id: string, load: number): Promise<RemoteRoute> => ({ url, source_url: PAGE, load, own: false, ...(device ? { device } : {}) });
+  const routed = (device: string | null = "dev-1", url = ROUTE) => async (_workspace: string, _id: string, load: number): Promise<RemoteRoute> => ({ url, source_url: PAGE, load, own: false, ...PROXY, ...(device ? { device } : {}) });
 
-  it("load from that computer's route in their device's own storage, apart from the logins and the file pages, and reach that route alone", async () => {
+  it("load from that computer's route in their device's own storage, apart from the logins and the file pages, and send every allowed web request through its proxy", async () => {
     const { sync, display, views, route, remote, sessions, contentsOf, settle } = screen();
     route.mockImplementation(routed());
     sync([display("d1", true, RECT, PAGE)]);
@@ -749,7 +755,7 @@ describe("a remote screen's device pages", () => {
     // Made first in the logins' storage, which loads nothing, then again in the device's once the answer named it.
     expect(views[0]!.contents.loadURL).not.toHaveBeenCalled();
     expect(views[0]!.contents.close).toHaveBeenCalled();
-    expect(remote.devicePartition).toHaveBeenCalledWith("dev-1");
+    expect(remote.devicePartition).toHaveBeenCalledWith("dev-1", { port: 5001, secret: PROXY.proxy_secret });
     expect(session.fromPartition).toHaveBeenCalledWith(DEV);
     expect(new Set([DEV, PARTITION, FILE_PARTITION]).size).toBe(3);
     expect(views).toHaveLength(2);
@@ -766,11 +772,11 @@ describe("a remote screen's device pages", () => {
     expect(ask("http://127.0.0.1:5001/src/main.ts", "script")).toBe(false);
     // The page's own site by an address it spells itself (absolute, either
     // loopback name) goes to its route, as that computer's window sends it.
-    expect(answerTo("http://localhost:5173/api", "xhr")).toEqual({ redirectURL: "http://127.0.0.1:5001/api" });
-    expect(answerTo("http://127.0.0.1:5173/api?q=1", "fetch")).toEqual({ redirectURL: "http://127.0.0.1:5001/api?q=1" });
+    expect(answerTo("http://localhost:5173/api", "xhr")).toEqual({ cancel: false });
+    expect(answerTo("http://127.0.0.1:5173/api?q=1", "fetch")).toEqual({ cancel: false });
     // That computer's other loopback ports and routes are not the device's page.
-    expect(ask("http://127.0.0.1:5000/s3cret/report.html", "xhr")).toBe(true);
-    expect(ask("https://localhost:5173/api", "xhr")).toBe(true);
+    expect(ask("http://127.0.0.1:5000/s3cret/report.html", "xhr")).toBe(false);
+    expect(ask("https://localhost:5173/api", "xhr")).toBe(false);
     expect(ask("file:///etc/hosts", "xhr")).toBe(true);
     // A sync of the same address keeps the page where it is.
     sync([display("d1", true, RECT, PAGE)]);
@@ -783,7 +789,7 @@ describe("a remote screen's device pages", () => {
   // device's site reaches the screen as a new address with the same load:
   // the page stays, as it does in that computer's own window, and a move
   // to another site is made again in the logins' storage.
-  it("keep their page and storage through the page's own moves inside its site, and leave both for another site", async () => {
+  it("keep their page and storage through the page's own moves inside its site, and keep device storage for another web site", async () => {
     const { sync, display, views, route, settle } = screen();
     route.mockImplementation(routed());
     sync([display("d1", true, RECT, PAGE)]);
@@ -799,13 +805,12 @@ describe("a remote screen's device pages", () => {
     expect(views[1]!.contents.loadURL).toHaveBeenCalledOnce();
     expect(route).toHaveBeenCalledTimes(asked);
     const away = "https://sso.example/";
-    route.mockImplementation(async (_workspace, _id, load) => ({ url: away, source_url: away, load, own: false }));
+    route.mockImplementation(async (_workspace, _id, load) => ({ url: away, source_url: away, load, own: false, device: "dev-1", ...PROXY }));
     sync([display("d1", true, RECT, away)]);
     await settle();
-    expect(views[1]!.contents.close).toHaveBeenCalled();
-    expect(views).toHaveLength(3);
-    expect(vi.mocked(session.fromPartition).mock.calls.at(-1)![0]).toBe(PARTITION);
-    expect(views[2]!.contents.loadURL).toHaveBeenCalledExactlyOnceWith(away);
+    expect(views[1]!.contents.close).not.toHaveBeenCalled();
+    expect(views).toHaveLength(2);
+    expect(vi.mocked(session.fromPartition).mock.calls.at(-1)![0]).toBe(DEV);
   });
 
   // Its route is a forward that computer ends with the screen's tile, as a
@@ -820,12 +825,44 @@ describe("a remote screen's device pages", () => {
     sync([display("d1", true, RECT, moved)]);
     await settle();
     const asked = route.mock.calls.length;
-    route.mockImplementation(async (_workspace, _id, load) => ({ url: "http://127.0.0.1:5002/app/", source_url: moved, load, own: false, device: "dev-1" }));
+    route.mockImplementation(async (_workspace, _id, load) => ({ url: moved, source_url: moved, load, own: false, device: "dev-1", ...PROXY, proxy_port: 5002 }));
     subject.remoteCommand(remote, { workspace, id: "d1" }, "reload");
     await settle();
     expect(route).toHaveBeenCalledTimes(asked + 1);
     expect(views).toHaveLength(2);
-    expect(views[1]!.contents.loadURL.mock.calls.at(-1)?.[0]).toBe("http://127.0.0.1:5002/app/");
+    expect(views[1]!.contents.loadURL.mock.calls.at(-1)?.[0]).toBe(moved);
+  });
+
+  it("asks to update here when this guest cannot apply a device route", async () => {
+    const { sync, display, views, route, events, settle } = screen();
+    route.mockResolvedValue({ refused: "remote_update_here" });
+    sync([display("d1", true, RECT, PAGE)]);
+    await settle();
+    expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remoteUpdateHere"));
+  });
+
+  it("asks to update an older host instead of loading its direct device answer", async () => {
+    const { sync, display, views, route, events, settle } = screen();
+    route.mockResolvedValue({ refused: "unsupported_there" });
+    sync([display("d1", true, RECT, PAGE)]);
+    await settle();
+    expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remoteUpdateThere"));
+  });
+
+  it("keep an allocated route when a live display changes device storage, and end it on close", async () => {
+    const { subject, sync, display, views, route, remote, settle } = screen();
+    route.mockImplementation(routed());
+    sync([display("d1", true, RECT, PAGE)]);
+    await settle();
+    route.mockImplementation(routed("dev-2"));
+    sync([{ ...display("d1", true, RECT, PAGE), load: 4 }]);
+    await settle();
+    expect(views.at(-1)!.contents.loadURL).toHaveBeenCalledExactlyOnceWith(PAGE);
+    expect(remote.release).not.toHaveBeenCalled();
+    subject.closeRemotePages(DEVICE, KEY);
+    expect(remote.release).toHaveBeenCalledExactlyOnceWith(workspace, "d1", 4);
   });
 
   it("load nothing from an answer that names no device or a route off that computer's loopback, nor past the device limit", async () => {
@@ -843,11 +880,12 @@ describe("a remote screen's device pages", () => {
     }
     const { sync, display, views, route, remote, events, settle } = screen();
     route.mockImplementation(routed());
-    vi.mocked(remote.devicePartition).mockResolvedValueOnce({ refused: "browser_route_limit" });
+    vi.mocked(remote.devicePartition).mockResolvedValueOnce({ refused: "browser_device_limit" });
     sync([display("d1", true, RECT, PAGE)]);
     await settle();
     expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);
-    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remotePageLimit"));
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.devicePageLimit"));
+    expect(remote.release).toHaveBeenCalledExactlyOnceWith(workspace, "d1", 3);
   });
 
   it("go back to the logins' storage when the address is that computer's own page again, and close with their pair", async () => {
@@ -997,5 +1035,73 @@ describe("a remote screen's keyboard", () => {
     // The screen's own close, which the host makes after this, finds nothing left to close.
     expect(() => subject.removeRemote(remote)).not.toThrow();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// The owning window uses the same reach policy as a paired screen, including
+// workers that have no document and a session whose last display closed.
+describe("a device session in the owning window", () => {
+  it("keeps reverse-core public and loopback requests usable without a device proxy", () => {
+    const { subject, sessions } = screen();
+    const workspace = "core\u0000/repo";
+    const pages = Reflect.get(subject, "pages") as Map<string, unknown>;
+    for (const [source, target] of [["https://public.example/", "https://public.example/"], ["http://localhost:3000/", "http://127.0.0.1:5000/"]]) {
+      const partition = browserPartition(workspace, source!, "viewing-node");
+      pages.set("reverse", { source: Reflect.get(subject, "local"), contentsId: 10, partition, workspace, route: { url: target, source_url: source, device: "core" }, remoteRefusals: new Set<string>() });
+      Reflect.get(subject, "sessionFor").call(subject, partition);
+      let answer: { cancel: boolean } | undefined;
+      sessions.get(partition)!.beforeRequest({ url: target, webContentsId: 10, resourceType: "mainFrame" }, (given) => { answer = given; });
+      expect(answer?.cancel, source).not.toBe(true);
+    }
+  });
+
+  it("disables direct UDP before a device page or its popup loads", async () => {
+    const { subject, views, window, contentsOf, settle } = screen();
+    const source = Reflect.get(subject, "local");
+    const workspace = "device-a\u0000/repo";
+    const url = "http://printer.local/";
+    const route = { url, source_url: url, load: 1, device: "device-a", proxy_port: 5001, proxy_secret: "ab".repeat(16) };
+    Reflect.set(subject, "resolve", vi.fn(async () => route));
+    const partition = browserPartition(workspace, "http://localhost/", "local");
+    const page = Reflect.get(subject, "construct").call(subject, source, window, workspace, { id: "device", url, load: 1 }, partition);
+    // Its already configured session needs no new proxy setup for a load.
+    page.route = route;
+    Reflect.get(subject, "load").call(subject, page, url);
+    await settle();
+    const contents = views[0]!.contents;
+    const policy = contents.setWebRTCIPHandlingPolicy as ReturnType<typeof vi.fn>;
+    expect(policy).toHaveBeenCalledWith("disable_non_proxied_udp");
+    expect(policy.mock.invocationCallOrder[0]).toBeLessThan(contents.loadURL.mock.invocationCallOrder[0]!);
+    const popup = Object.assign(new EventEmitter(), { webContents: contentsOf(900), isVisible: () => true });
+    Reflect.get(subject, "adopt").call(subject, page, popup, false);
+    expect(popup.webContents.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith("disable_non_proxied_udp");
+  });
+
+  it("refuses public-document local requests and workers without a live display", () => {
+    const { subject, sessions, contentsOf, log } = screen();
+    const partition = browserPartition("device-a\u0000/repo", "http://printer.local/", "local", { device: "device-a", proxy_port: 5001 });
+    const pages = Reflect.get(subject, "pages") as Map<string, unknown>;
+    pages.set("device-page", { source: Reflect.get(subject, "local"), contentsId: 10, partition, route: { url: "http://printer.local/", source_url: "http://printer.local/", device: "device-a", proxy_port: 5001, proxy_secret: "ab".repeat(16) }, remoteRefusals: new Set<string>() });
+    Reflect.get(subject, "sessionFor").call(subject, partition);
+    let document = "https://public.example/";
+    native.fromId = (id) => id === 10 ? contentsOf(id, document) : null;
+    const ask = (url: string, webContentsId?: number, resourceType = "xhr") => {
+      let answer: { cancel: boolean } | undefined;
+      sessions.get(partition)!.beforeRequest({ url, webContentsId, resourceType }, (given) => { answer = given; });
+      return answer?.cancel;
+    };
+    for (const local of ["http://127.0.0.1/", "http://10.0.0.1/", "http://100.64.0.1/", "http://169.254.169.254/", "http://printer.local/", "http://printer/", "http://0.0.0.0/"]) {
+      expect(ask(local, 10), local).toBe(true);
+      expect(ask(local), `worker ${local}`).toBe(true);
+      expect(ask(local, 10, "mainFrame"), `navigation ${local}`).toBe(false);
+    }
+    expect(ask("https://public.example/resource")).toBe(false);
+    document = "http://printer.local/";
+    expect(ask("http://10.0.0.1/resource", 10)).toBe(false);
+    expect(ask("ws://printer/socket", 10)).toBe(false);
+    expect(ask("file:///secret", 10)).toBe(true);
+    pages.delete("device-page");
+    expect(ask("https://public.example/resource")).toBe(true);
+    expect(log.event).toHaveBeenCalledWith("browser.request_refused", { reason: "remote_no_page", scheme: "https:" });
   });
 });
