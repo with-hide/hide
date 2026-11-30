@@ -357,7 +357,7 @@ export class DesktopHost {
       if (outcome === "refused") this.log.event("language.refused", { reason: "value" });
       else if (outcome === "changed") {
         apply();
-        this.remote?.languageChanged();
+        this.remote?.viewerChanged();
       }
     });
   }
@@ -746,10 +746,10 @@ export class DesktopHost {
     return updater;
   }
 
-  /** Tells the shell in `window` that the window entered or left fullscreen. */
+  /** Tells the shell in `window`, and each screen of another computer it shows, that the window entered or left fullscreen. */
   private sendWindowChrome(window: BrowserWindow): void {
-    if (window.isDestroyed() || !this.isDaemonUrl(window.webContents.getURL())) return;
-    window.webContents.send(WINDOW_CHROME_CHANNEL, windowChrome(process.platform, window.isFullScreen()));
+    if (!window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(WINDOW_CHROME_CHANNEL, windowChrome(process.platform, window.isFullScreen()));
+    if (window === this.window) this.remote?.viewerChanged();
   }
 
   /**

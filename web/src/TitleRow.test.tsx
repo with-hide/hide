@@ -66,3 +66,44 @@ it("names the computer whose screen the window shows by its one name, the one it
     vi.unstubAllGlobals();
   }
 });
+
+// Another computer's screen in this window is a view that starts after this
+// window's rail, under the window's buttons: the page draws its own top row
+// there, and only the window knows how much of the view's left end those
+// buttons cover. The page starts its row past the width the window says,
+// where This Mac's row starts, and as before when the window says none (a
+// desktop app of an earlier build, or a system without the buttons).
+it("starts another computer's top row past the width the showing window says its buttons cover, and as before when it says none", async () => {
+  vi.resetModules();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tell: ((viewer: { language: string; name: string | null; buttons?: unknown }) => void) | null = null;
+  (window as { hideRemote?: unknown }).hideRemote = { bridge: 1, onViewer: (listener: typeof tell) => { tell = listener; } };
+  const { createActions: actionsOf } = await import("./actions");
+  const { TooltipProvider: Tips } = await import("./components/ui/tooltip");
+  const { useShellStore: shellStore } = await import("./store");
+  const { TitleRow: Row } = await import("./TitleRow");
+  const start = () => (document.querySelector("[data-title-row] > div") as HTMLElement | null)?.style.paddingLeft ?? null;
+  try {
+    await act(async () => shellStore.setState({ rest: { navigator: { devices: [own], peers: [], focused_device_id: "local" } } } as never));
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root.render(<Tips><Row actions={actionsOf(() => true)} /></Tips>));
+    // Before the window has said anything, the row starts as it did.
+    expect(start()).toBe("var(--spacing-sm)");
+    // The view starts 48 points in (after the rail); the buttons cover its first 21.
+    const covered = 21;
+    await act(async () => tell!({ language: "en", name: "build-box", buttons: covered }));
+    expect(start()).toBe(`calc(${covered}px + var(--spacing-xs))`);
+    // Full screen, or a rail wide enough to clear them: nothing covered.
+    await act(async () => tell!({ language: "en", name: "build-box", buttons: 0 }));
+    expect(start()).toBe("var(--spacing-sm)");
+    // A desktop app of an earlier build says no width at all.
+    await act(async () => tell!({ language: "en", name: "build-box", buttons: covered }));
+    await act(async () => tell!({ language: "en", name: "build-box" }));
+    expect(start()).toBe("var(--spacing-sm)");
+    await act(async () => root.unmount());
+  } finally {
+    delete (window as { hideRemote?: unknown }).hideRemote;
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
