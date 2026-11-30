@@ -119,8 +119,14 @@ pub enum Looked {
     UpdateHere,
     /// It has no Hide of its own.
     Absent,
-    /// Its Hide is too old to pair over SSH.
+    /// Its own Hide runs a build older than this one and an app there opens
+    /// it, which updates it: left to that computer.
     UpdateThere,
+    /// Its `hide` answered the look with no line this build reads: one from
+    /// before the look, so older than this build, which says nothing of an
+    /// app. Left to that computer like [`Looked::UpdateThere`], since an
+    /// app may own it (ADR 0045, The standing of a Hide there).
+    Unread,
     /// Its Hide runs and refused the look, for a reason this build has no
     /// state of its own for: never read as an older Hide.
     Refused { code: String },
@@ -382,14 +388,6 @@ fn desktop_of(said: &Said) -> Option<bool> {
     look_in(said).and_then(|look| look["desktop"].as_bool())
 }
 
-/// Whether the target said an app of its account opens its Hide
-/// (`hide_kit::app::present`, in its look): `None` when its answer does not
-/// say, as an older Hide's does not, or as one that could not read its
-/// note does not.
-fn app_of(said: &Said) -> Option<bool> {
-    look_in(said).and_then(|look| look["app"].as_bool())
-}
-
 /// Why this machine starts no Hide on a target that runs `target` (PRD
 /// device-connect-iroh D-45, B7): a Mac takes one only from a Mac, and only
 /// while someone is logged in to its desktop, where its login item runs.
@@ -455,7 +453,7 @@ fn look_of(said: Said) -> Looked {
         Said::NoProgram => Looked::Absent,
         // A `hide` that answers no line this build reads is one from
         // before the look.
-        Said::Unread => Looked::UpdateThere,
+        Said::Unread => Looked::Unread,
         Said::Answer(answer) if answer["ok"] == true => Looked::Ready,
         Said::Answer(answer) => {
             let refused = || Looked::Refused {
@@ -1037,82 +1035,105 @@ pub(crate) fn ready_there(
     packages: &HelperPackages,
     install: bool,
 ) -> Result<There, &'static str> {
+    let mut read = None;
+    let ready = bring_up(login, reach, packages, install, &mut read);
+    // One line where the step stops, whichever row stopped it.
+    if let Err(reason) = ready {
+        hide_core::diagnostic!(serde_json::json!({
+            "component": "pairing",
+            "kind": "ssh.not_ready",
+            "alias": login.name(),
+            "look": read,
+            "reason": reason,
+        }));
+    }
+    ready
+}
+
+/// What [`ready_there`] does for a Hide that stands as a look read it:
+/// one row of ADR 0045's table (The standing of a Hide there) each.
+#[derive(Debug, PartialEq, Eq)]
+enum Act {
+    /// It answers for the account: pair with it.
+    GoOn,
+    /// Update it to this build first ([`update_on`]).
+    Update,
+    /// Start this build's Hide there first.
+    Start,
+    /// It has none, and the caller did not ask for one.
+    InstallNeeded,
+    /// Stop with this reason: what is left is on that computer.
+    Stop(&'static str),
+}
+
+/// The table: what to do for each standing, `install` being whether the
+/// caller may start a Hide where there is none, and `unreached` the
+/// channel's code for a machine it did not reach.
+fn act(looked: &Looked, install: bool, unreached: &'static str) -> Act {
+    match looked {
+        Looked::Ready => Act::GoOn,
+        Looked::UpdateHere => Act::Update,
+        Looked::Absent if install => Act::Start,
+        Looked::Absent => Act::InstallNeeded,
+        // A Hide a machine started over a login, which a switch that ended
+        // before its pairing left with nothing to keep it running: the
+        // consent was for a Hide there, and starting it again is within it.
+        Looked::NotRunning {
+            app: Some(false), ..
+        } => Act::Start,
+        // An app opens it, or its look did not say: it is opened there.
+        Looked::NotRunning { .. } => Act::Stop("ssh_hide_not_running"),
+        Looked::UpdateThere | Looked::Unread => Act::Stop("ssh_update_there"),
+        Looked::Refused { .. } => Act::Stop("ssh_refused_there"),
+        Looked::NotReached => Act::Stop(unreached),
+    }
+}
+
+/// [`ready_there`]'s steps, with the look it read in `read`.
+fn bring_up(
+    login: &dyn Login,
+    reach: &Reach,
+    packages: &HelperPackages,
+    install: bool,
+    read: &mut Option<Looked>,
+) -> Result<There, &'static str> {
     let unreached = login.channel().not_reached();
-    let (looked, desktop, app) = match run(login, reach, &["look-ssh"]) {
+    let (looked, desktop) = match run(login, reach, &["look-ssh"]) {
         Ok(said) => {
-            let (desktop, app) = (desktop_of(&said), app_of(&said));
-            (logged_look(login, look_of(said)), desktop, app)
+            let desktop = desktop_of(&said);
+            (logged_look(login, look_of(said)), desktop)
         }
         Err(error) => return Err(not_reached(login, "look", &error)),
     };
-    // A Hide of the account's own that stopped and that no app there opens
-    // is one a machine started over a login: a switch that ended before
-    // its pairing leaves it with nothing to keep it running, and nobody
-    // can open it there. This machine starts it again; one an app opens
-    // is the app's to open, and one that did not say is left alone.
-    let stopped = matches!(
-        looked,
-        Looked::NotRunning {
-            app: Some(false),
-            ..
-        }
-    );
+    *read = Some(looked.clone());
+    let act = act(&looked, install, unreached);
     // A target this machine would start a Hide on is asked nothing more
     // when it may not start one there: said before the operator is asked
     // to allow it, and before anything is started.
-    if looked == Looked::Absent || stopped {
+    if matches!(act, Act::Start | Act::InstallNeeded) {
         let system = login
             .system()
             .map_err(|error| not_reached(login, "system", &error))?;
         if let Some(refusal) = install_refusal(&system, std::env::consts::OS, desktop) {
             return Err(refusal);
         }
-    }
-    // Starts the account's Hide and has it answer for the account.
-    let start = || -> Result<(), &'static str> {
-        start_core(login, reach)?;
-        match look_on(login, reach) {
-            Looked::Ready => Ok(()),
-            Looked::NotReached => Err(unreached),
-            _ => Err("ssh_core_not_started"),
-        }
-    };
-    match looked {
-        // A Hide there older than this build that no app opens is this
-        // machine's to update, as a step of the switch, before anything is
-        // asked of it (with-hide/hide#3267).
-        Looked::UpdateHere => update_on(login, reach, packages)?,
-        Looked::Ready => {}
-        Looked::Absent if install => {
-            start()?;
-        }
-        // The operator allowed a Hide there when it was first started.
-        Looked::NotRunning { .. } if stopped => {
-            start()?;
-        }
-        Looked::Absent => {
-            let system = login
-                .system()
-                .map_err(|error| not_reached(login, "system", &error))?;
+        if act == Act::InstallNeeded {
             return Ok(There::InstallNeeded { system });
         }
-        // Older, and opened by an app there, which updates it: the one
-        // thing to do is on that computer.
-        Looked::UpdateThere => {
-            // One that answered no line this build reads says nothing of an
-            // app: it is left as one from before the look.
-            hide_core::diagnostic!(serde_json::json!({
-                "component": "pairing",
-                "kind": "ssh.update_left_to_app",
-                "alias": login.name(),
-                "app": app,
-                "read": if app.is_some() { "app" } else { "unread" },
-            }));
-            return Err("ssh_update_there");
+    }
+    match act {
+        Act::GoOn | Act::InstallNeeded => {}
+        Act::Update => update_on(login, reach, packages)?,
+        // Starts the account's Hide and has it answer for the account.
+        Act::Start => {
+            start_core(login, reach)?;
+            match look_on(login, reach) {
+                Looked::Ready => {}
+                Looked::NotReached => return Err(unreached),
+                _ => return Err("ssh_core_not_started"),
+            }
         }
-        Looked::Refused { .. } => return Err("ssh_refused_there"),
-        Looked::NotRunning { .. } => return Err("ssh_hide_not_running"),
-        Looked::NotReached => return Err(unreached),
+        Act::Stop(reason) => return Err(reason),
     }
     Ok(There::Ready)
 }
@@ -1350,7 +1371,7 @@ mod tests {
         // Hide (with-hide/hide#3267).
         assert_eq!(
             look_of(said(2, b"usage: hide device list\n")),
-            Looked::UpdateThere
+            Looked::Unread
         );
         for code in [
             "usage",
@@ -1385,6 +1406,126 @@ mod tests {
         };
         assert_eq!(running("0.0.0", Value::Null), refused);
         assert_eq!(running("999.0.0", json!(false)), refused);
+    }
+
+    /// ADR 0045's table (The standing of a Hide there), one row each: what
+    /// the target answers, the standing the look reads, and what the step
+    /// before every pairing over a login does with it. A new standing is a
+    /// new row here and there.
+    #[test]
+    fn each_standing_of_a_hide_there_has_its_one_action() {
+        let refusal = |look: Value| {
+            line(json!({"ok":false,"error":{"code":"device_connect_unavailable"},"look":look}))
+        };
+        let stopped =
+            |app: Value| refusal(json!({"system":"linux","core":true,"running":false,"app":app}));
+        let running = |version: &str, app: Value| {
+            refusal(
+                json!({"system":"linux","core":true,"running":true,"app":app,
+                "build":"b","release":{"version":version,"order":0}}),
+            )
+        };
+        let ready = line(json!({"ok":true,"value":{"look":{"system":"linux","core":true}}}));
+        let refused = Looked::Refused {
+            code: "device_connect_unavailable".to_owned(),
+        };
+        let not_running = |app| Looked::NotRunning {
+            system: "linux".to_owned(),
+            app,
+        };
+        let rows: [(&str, Said, Looked, Act, Act); 11] = [
+            (
+                "none",
+                said(127, b""),
+                Looked::Absent,
+                Act::Start,
+                Act::InstallNeeded,
+            ),
+            (
+                "stopped, no app",
+                said(1, &stopped(json!(false))),
+                not_running(Some(false)),
+                Act::Start,
+                Act::Start,
+            ),
+            (
+                "stopped, app",
+                said(1, &stopped(json!(true))),
+                not_running(Some(true)),
+                Act::Stop("ssh_hide_not_running"),
+                Act::Stop("ssh_hide_not_running"),
+            ),
+            (
+                "stopped, app unread",
+                said(1, &stopped(Value::Null)),
+                not_running(None),
+                Act::Stop("ssh_hide_not_running"),
+                Act::Stop("ssh_hide_not_running"),
+            ),
+            (
+                "running, same build or newer",
+                said(0, &ready),
+                Looked::Ready,
+                Act::GoOn,
+                Act::GoOn,
+            ),
+            (
+                "running older, no app",
+                said(1, &running("0.0.0", json!(false))),
+                Looked::UpdateHere,
+                Act::Update,
+                Act::Update,
+            ),
+            (
+                "running older, app",
+                said(1, &running("0.0.0", json!(true))),
+                Looked::UpdateThere,
+                Act::Stop("ssh_update_there"),
+                Act::Stop("ssh_update_there"),
+            ),
+            (
+                "running newer and refused",
+                said(1, &running("999.0.0", json!(false))),
+                refused.clone(),
+                Act::Stop("ssh_refused_there"),
+                Act::Stop("ssh_refused_there"),
+            ),
+            (
+                "running and refused, app unread",
+                said(1, &running("0.0.0", Value::Null)),
+                refused.clone(),
+                Act::Stop("ssh_refused_there"),
+                Act::Stop("ssh_refused_there"),
+            ),
+            (
+                "running and refused, build unread",
+                said(
+                    1,
+                    &refusal(json!({"system":"linux","core":true,"running":true,"app":false})),
+                ),
+                refused.clone(),
+                Act::Stop("ssh_refused_there"),
+                Act::Stop("ssh_refused_there"),
+            ),
+            (
+                "answer unread (a hide from before the look)",
+                said(2, b"usage: hide device list\n"),
+                Looked::Unread,
+                Act::Stop("ssh_update_there"),
+                Act::Stop("ssh_update_there"),
+            ),
+        ];
+        for (row, answer, standing, with_install, without) in rows {
+            let looked = look_of(answer);
+            assert_eq!(looked, standing, "{row}");
+            assert_eq!(act(&looked, true, "ssh_not_reached"), with_install, "{row}");
+            assert_eq!(act(&looked, false, "ssh_not_reached"), without, "{row}");
+        }
+        // Not reached: no answer to read, the channel's own code.
+        assert_eq!(
+            act(&Looked::NotReached, true, "wsl_not_reached"),
+            Act::Stop("wsl_not_reached")
+        );
     }
 
     /// A running core's look names it, node and build, which is what a node

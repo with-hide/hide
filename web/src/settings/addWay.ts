@@ -47,7 +47,10 @@ export function addWay(answer: HostAnswer): AddWay {
     // two read alike from here.
     case "not_reached":
       return { kind: "ssh", reason: "pairing.add.leaves.notReached" };
+    // Older and opened by an app there, or a `hide` from before the look,
+    // which says nothing of an app: either is left to that computer.
     case "update_there":
+    case "unread":
       return { kind: "ssh", reason: "pairing.ssh.updateThere" };
     case "refused":
       return { kind: "ssh", reason: "pairing.ssh.refusedThere" };

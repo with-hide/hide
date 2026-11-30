@@ -796,7 +796,7 @@ esac
             Looked::Absent
         );
         let old = pc(Some("#!/bin/sh\necho 'usage: hide device list'\nexit 2\n"));
-        assert_eq!(look(&old.access, &old.reach, "Ubuntu"), Looked::UpdateThere);
+        assert_eq!(look(&old.access, &old.reach, "Ubuntu"), Looked::Unread);
 
         let gone = pc(Some(HIDE));
         std::fs::remove_file(gone.dir.path().join("wsl.exe")).unwrap();

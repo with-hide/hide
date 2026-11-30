@@ -945,7 +945,7 @@ fn alias_way(alias: &str, looked: Option<&Value>) -> AliasWay {
         }
         (Some("absent"), None) => return AliasWay::Server,
         (Some("absent"), Some(code)) => leaves_line(alias, code),
-        (Some("update_there"), _) => format!(
+        (Some("update_there" | "unread"), _) => format!(
             "Hide on {alias} is too old to connect as a Hide: update it there to connect that way."
         ),
         (Some("refused"), _) => format!(
