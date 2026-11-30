@@ -2487,6 +2487,19 @@ mod tests {
     // The core reports the page's current address without replacing its
     // load. The collector must keep the page's existing endpoint, including
     // when the report of a move arrives after the file request.
+    /// Waits until nothing listens at `address`. A route's server ends when
+    /// it sees its route dropped, on a task of its own, so the address may
+    /// still take a connection right after the reaper returned.
+    async fn closed(address: &str) {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while tokio::net::TcpStream::connect(address).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("a route still listens at {address}"));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_file_route_survives_its_pages_same_load_moves() {
         for (device, in_screen) in [("host", true), ("device-c", false), ("device-c", true)] {
@@ -2562,7 +2575,7 @@ mod tests {
                 .split('/')
                 .next()
                 .unwrap();
-            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+            closed(address).await;
         }
     }
 
@@ -2642,7 +2655,7 @@ mod tests {
             .split('/')
             .next()
             .unwrap();
-        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+        closed(address).await;
     }
 
     #[test]
