@@ -54,12 +54,13 @@ export function systemMachineKey(platform: string): MachineKey {
 /**
  * The same for a machine this window can see: with no `platform`, the system
  * the shell runs on, which is this window's machine. Another machine's
- * screen runs in the window that shows it, whose system is not this
- * machine's, so there it is This computer.
+ * screen runs in the window that shows it, whose system may not be this
+ * machine's and whose This Mac names the viewer's, so there it is This
+ * computer, until that window says the name it calls it by (issue 3081).
  */
 function thisMachineKey(platform: string | null | undefined): MachineKey {
-  if (platform) return systemMachineKey(platform);
   if (isRemoteView()) return "common.thisComputer";
+  if (platform) return systemMachineKey(platform);
   return systemMachineKey(hostBridge()?.platform ?? (typeof navigator === "undefined" ? "" : navigator.platform));
 }
 

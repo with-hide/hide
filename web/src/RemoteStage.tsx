@@ -13,12 +13,11 @@ import type { Actions } from "./actions";
 import { overlayRects, intersects } from "./browserViews";
 import { DeviceRail } from "./components/device-rail";
 import { Button } from "./components/ui/button";
-import { screenState, screenStateKey, type ScreenState } from "./computers";
+import { screenState, screenStateKey, shownComputer, type ScreenState } from "./computers";
 import { ownDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { railShown } from "./devices";
 import { hostBridge, type BrowserRect, type RemoteScreenState } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
-import { pairedMachines } from "./pairing";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -44,7 +43,7 @@ export function failedState(reason: string | undefined): Exclude<ScreenState, "r
 export function RemoteStage({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const device = useUiStore((s) => s.remoteScreen);
-  const peer = useShellStore((s) => pairedMachines(s.rest).find((row) => row.device_id === device) ?? null);
+  const peer = useShellStore((s) => shownComputer(s.rest, device));
   // The key the machine is paired under now: a page is the screen of that key only.
   const key = peer?.key ?? null;
   // What this window calls the machine, which its page names itself by.

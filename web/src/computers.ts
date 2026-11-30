@@ -38,6 +38,19 @@ export function computerTiles(rest: SnapshotRest | null | undefined): ComputerTi
   return [...tiles, ...openedMachines(rest).map((peer): ComputerTile => ({ id: peer.device_id, screen: peer }))];
 }
 
+/**
+ * The paired computer whose own screen this window shows (`remoteScreen`,
+ * a device id), or null for none: the one place its name is read, by the
+ * window's top row, the stage under it and the name that computer's page
+ * calls itself by (`RemoteStage`), as the rail's tile reads the same row
+ * (with-hide/hide issue 3081). Its name is its pairing's here, the one the
+ * operator chose, else its own; This Mac over it would name this window's
+ * machine.
+ */
+export function shownComputer(rest: SnapshotRest | null | undefined, device: string | null): Peer | null {
+  return device === null ? null : (pairedMachines(rest).find((row) => row.device_id === device) ?? null);
+}
+
 /** The tile id at each number ⌥⌘n selects; a tile drawn before the core named its machine has none. */
 export function numberedComputers(tiles: readonly ComputerTile[]): Map<Digit, string> {
   return numberedPanes(tiles.map((tile) => tile.id).filter((id) => id !== ""));
