@@ -3079,31 +3079,37 @@ impl Runtime {
                 {
                     self.code_hosts.admit_place(place, repository)?;
                 }
-                let named = [
-                    patch.reviewer.as_deref(),
-                    patch.verifier.as_deref(),
-                    patch.agent_id.as_ref().and_then(Option::as_deref),
-                ];
-                // A new binding requires a live registration. Existing
-                // bindings, including a replan's history, remain valid.
-                // Another machine is admitted only where a spawn for this
-                // node would start it.
+                // A new binding is the live registration in the named one's
+                // place, found by the lookup that hands every role on
+                // (`coordination::live_successor`, `follow_successors`), so an
+                // agent whose id moved in its pane is bound as it runs now
+                // (with-hide/hide#2811); a line that ended with no agent after
+                // it is refused. Existing bindings, including a replan's
+                // history, remain valid. Another machine is admitted only
+                // where a spawn for this node would start it.
+                let mut patch = patch;
                 let held = &current.nodes[index];
-                for id in named.into_iter().flatten() {
-                    if held.agent_id.as_deref() != Some(id) && !Self::checks_node(held, id) {
-                        let ledger = self.delivery_state()?;
-                        let record = ledger
-                            .agents
-                            .iter()
-                            .find(|record| record.id == id)
-                            .ok_or("agent_unavailable")?;
-                        if record.ended {
-                            return Err("agent_ended".into());
-                        }
-                        if record.machine != current.device_id {
-                            self.admit_elsewhere(current, &record.machine, Some(held))?;
-                        }
+                for id in [
+                    patch.reviewer.as_mut(),
+                    patch.verifier.as_mut(),
+                    patch.agent_id.as_mut().and_then(Option::as_mut),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if held.agent_id.as_ref() == Some(id) || Self::checks_node(held, id) {
+                        continue;
                     }
+                    let ledger = self.delivery_state()?;
+                    let record = match crate::coordination::live_successor(&ledger, id) {
+                        Some(Ok(record)) => record,
+                        Some(Err(_)) => return Err("agent_ended".into()),
+                        None => return Err("agent_unavailable".into()),
+                    };
+                    if record.machine != current.device_id {
+                        self.admit_elsewhere(current, &record.machine, Some(held))?;
+                    }
+                    id.clone_from(&record.id);
                 }
                 let mut bound = current.nodes[index].clone();
                 for (kind, checker) in [

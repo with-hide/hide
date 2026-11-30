@@ -2459,6 +2459,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_ambiguous",
             "mission_commit_required",
             "mission_rerun_spent",
+            "mission_relook_spent",
             "mission_evidence_missing",
             "mission_evidence_too_long",
             "mission_summary_invalid",

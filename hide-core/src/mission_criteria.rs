@@ -720,13 +720,17 @@ impl Criterion {
     }
 
     /// A bound checker's answer for its own slot of a review or
-    /// verification (B6).
+    /// verification (B6), under the mission's round `limit`: while the line
+    /// holds its node at the limit (`budget_spent`), an answer that opens a
+    /// round is the re-look the Conductor asked for, allowed once in the
+    /// worker's rounds, so a line already past its limit refuses it
+    /// (`mission_relook_spent`, with-hide/hide#3295).
     pub(crate) fn record_checker(
         &mut self,
         slot: usize,
         pass: bool,
         answer: Answer,
-        now: u64,
+        (now, limit): (u64, u32),
     ) -> Result<bool, String> {
         let checker = self
             .checkers
@@ -754,6 +758,11 @@ impl Criterion {
                 (Some(last), Some(head)) => !same_commit(last, head),
                 _ => true,
             };
+        let relook_spent = self.budget_spent(limit) && self.budget_rounds() > limit;
+        if opens && relook_spent {
+            return Err("mission_relook_spent".into());
+        }
+        let checker = &mut self.checkers[slot];
         if opens {
             checker.rounds = checker.rounds.saturating_add(1);
             self.rounds = self.rounds.max(checker.rounds);
@@ -782,7 +791,8 @@ impl Criterion {
     /// stands failed (`WarningKind::ReviewFails`), and a skip of the line
     /// names a follow-up node (`Runtime::skip_criterion`). It ends only
     /// when the line passes (a re-look the Conductor asked the checker
-    /// for), is skipped, or the node's fresh worker starts a fresh budget
+    /// for, once: `record_checker` refuses a second), is skipped, or the
+    /// node's fresh worker starts a fresh budget
     /// (`fresh_budget`): a fresh checker bound in an ended one's place
     /// carries that slot's rounds (`bind`), so it keeps the stop.
     pub fn budget_spent(&self, limit: u32) -> bool {
@@ -1266,15 +1276,15 @@ mod tests {
             Err("mission_criterion_not_yours".into())
         );
         review
-            .record_checker(0, true, Answer::default(), 2)
+            .record_checker(0, true, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Open);
         review
-            .record_checker(1, false, Answer::default(), 2)
+            .record_checker(1, false, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Open);
         review
-            .record_checker(2, true, Answer::default(), 2)
+            .record_checker(2, true, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
         let mut all = review.clone();
@@ -1302,7 +1312,7 @@ mod tests {
         review.checkers[0].agent_id = Some("agent-10".into());
         review.checkers[1].agent_id = Some("agent-11".into());
         review
-            .record_checker(0, true, Answer::default(), 1)
+            .record_checker(0, true, Answer::default(), (1, u32::MAX))
             .unwrap();
         assert_eq!(
             review.state,
@@ -1310,7 +1320,7 @@ mod tests {
             "agent-11 has not answered"
         );
         review
-            .record_checker(1, true, Answer::default(), 2)
+            .record_checker(1, true, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
     }
@@ -1332,11 +1342,11 @@ mod tests {
             ..Answer::default()
         };
         review
-            .record_checker(0, false, on("a1b2c3d4e5f6"), 1)
+            .record_checker(0, false, on("a1b2c3d4e5f6"), (1, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         review
-            .record_checker(1, true, on("b2c3d4e5f6a1"), 2)
+            .record_checker(1, true, on("b2c3d4e5f6a1"), (2, u32::MAX))
             .unwrap();
         assert_eq!(
             review.state,
@@ -1347,7 +1357,7 @@ mod tests {
         // answer sent again is no new answer.
         assert!(
             !review
-                .record_checker(1, true, on("b2c3d4e5f6a1"), 3)
+                .record_checker(1, true, on("b2c3d4e5f6a1"), (3, u32::MAX))
                 .unwrap()
         );
         let again = Answer {
@@ -1355,15 +1365,15 @@ mod tests {
             commit: Some("a1b2c3d4e5f6".into()),
             ..Answer::default()
         };
-        review.record_checker(0, false, again, 4).unwrap();
+        review.record_checker(0, false, again, (4, u32::MAX)).unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         // With no head named by anyone, every answer counts.
         let mut unnamed = bound(lines[1].clone());
         unnamed
-            .record_checker(0, false, Answer::default(), 1)
+            .record_checker(0, false, Answer::default(), (1, u32::MAX))
             .unwrap();
         unnamed
-            .record_checker(1, true, Answer::default(), 2)
+            .record_checker(1, true, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(unnamed.state, CriterionState::Fail);
     }
@@ -1381,7 +1391,7 @@ mod tests {
         let mut review = lines[1].clone();
         review.bind("agent-10", "codex", |_| false).unwrap();
         review
-            .record_checker(0, true, Answer::default(), 1)
+            .record_checker(0, true, Answer::default(), (1, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
         review.bind("agent-11", "claude", |_| false).unwrap();
@@ -1402,7 +1412,7 @@ mod tests {
             Err("mission_checker_unknown\u{1f}the line names no grok checker".into())
         );
         review
-            .record_checker(1, true, Answer::default(), 2)
+            .record_checker(1, true, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
     }
@@ -1427,7 +1437,7 @@ mod tests {
             ..Answer::default()
         };
         review
-            .record_checker(0, true, on("a1b2c3d4e5f6"), 1)
+            .record_checker(0, true, on("a1b2c3d4e5f6"), (1, u32::MAX))
             .unwrap();
         assert_eq!(
             review.tally,
@@ -1437,7 +1447,7 @@ mod tests {
             })
         );
         review
-            .record_checker(1, false, on("b2c3d4e5f6a1"), 2)
+            .record_checker(1, false, on("b2c3d4e5f6a1"), (2, u32::MAX))
             .unwrap();
         assert_eq!(
             review.tally,
@@ -1489,7 +1499,7 @@ mod tests {
                         commit: head.map(str::to_owned),
                         ..Answer::default()
                     },
-                    at,
+                    (at, u32::MAX),
                 )
                 .unwrap()
             };
@@ -1535,7 +1545,7 @@ mod tests {
                     evidence: Some(evidence.into()),
                     ..Answer::default()
                 },
-                at,
+                (at, u32::MAX),
             )
             .unwrap()
         };
@@ -1570,7 +1580,7 @@ mod tests {
         review.bind("agent-10", "codex", |_| false).unwrap();
         review.bind("agent-11", "claude", |_| false).unwrap();
         review
-            .record_checker(1, true, Answer::default(), 1)
+            .record_checker(1, true, Answer::default(), (1, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Open, "agent-10 never answers");
         // Every slot taken and both checkers alive: nothing is free.
@@ -1586,12 +1596,12 @@ mod tests {
         assert_eq!(review.checkers[0].agent_id.as_deref(), Some("agent-12"));
         assert_eq!(review.checkers[1].agent_id.as_deref(), Some("agent-11"));
         review
-            .record_checker(0, true, Answer::default(), 2)
+            .record_checker(0, true, Answer::default(), (2, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
         // A failed answer leaves with its checker: the line waits again.
         review
-            .record_checker(1, false, Answer::default(), 3)
+            .record_checker(1, false, Answer::default(), (3, u32::MAX))
             .unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         review
@@ -1639,7 +1649,7 @@ mod tests {
                         commit: Some(head.into()),
                         ..Answer::default()
                     },
-                    1,
+                    (1, u32::MAX),
                 )
                 .unwrap();
         }
@@ -1676,7 +1686,7 @@ mod tests {
                         commit: Some(head.into()),
                         ..Answer::default()
                     },
-                    1,
+                    (1, u32::MAX),
                 )
                 .unwrap();
         }
@@ -1691,7 +1701,7 @@ mod tests {
                     commit: Some("c3d4e5f6a1b2".into()),
                     ..Answer::default()
                 },
-                2,
+                (2, u32::MAX),
             )
             .unwrap();
         assert_eq!((again[1].state, again[1].rounds), (CriterionState::Fail, 3));

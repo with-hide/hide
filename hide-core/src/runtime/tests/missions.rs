@@ -20129,6 +20129,157 @@ fn a_fresh_checker_bound_at_the_round_limit_keeps_the_node_stopped_until_a_re_lo
     );
 }
 
+/// with-hide/hide#3295: the re-look is allowed once in a worker's rounds.
+/// The node stops at its limit, the Conductor's re-look passes the line, the
+/// worker's next check opens a round past the limit that fails, and the node
+/// stops again: a second re-look is refused, the line stays failed and the
+/// node stays stopped, so only a skip naming a follow-up node, a fresh worker
+/// or the operator's decision ends it.
+#[test]
+fn a_second_re_look_at_the_round_limit_is_refused_and_the_node_stays_stopped() {
+    use crate::missions::WarningKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    reviewed_fix(&mut runtime);
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    let now = crate::runtime::unix_milliseconds();
+    for head in [HEAD, HEAD_2, HEADS_LATER[0]] {
+        failed_round(&mut runtime, "recipient", head);
+        read_cells(&mut runtime, "agent-2");
+    }
+    assert_eq!(fix_rounds(&runtime), Some((3, 3)));
+    // The re-look of the fixed commit the Conductor asked for passes.
+    checkout_at(&mut runtime, HEADS_LATER[1]);
+    command(
+        &mut runtime,
+        "reviewer",
+        record_of("fix", "review", json!({"commit": HEADS_LATER[1]})),
+    )
+    .unwrap();
+    assert_eq!(fix_rounds(&runtime), Some((4, 3)));
+    // A defect fixed afterwards: the worker's next check opens a round past
+    // the limit, which fails and stops the node again.
+    failed_round(&mut runtime, "recipient", HEADS_LATER[2]);
+    read_cells(&mut runtime, "agent-2");
+    assert_eq!(fix_rounds(&runtime), Some((5, 3)));
+    runtime.drive_mission_health(now);
+    assert_eq!(warnings_of(&runtime).0, [WarningKind::ReviewFails]);
+    // The re-look chosen a second time is refused.
+    checkout_at(&mut runtime, HEADS_LATER[3]);
+    let refused = command(
+        &mut runtime,
+        "reviewer",
+        record_of("fix", "review", json!({"commit": HEADS_LATER[3]})),
+    )
+    .unwrap_err();
+    assert!(refused.contains("mission_relook_spent"), "{refused}");
+    assert_eq!(fix_rounds(&runtime), Some((5, 3)), "no round opened");
+    let mission = runtime.missions.book.get("mission-1").unwrap();
+    let held = mission.nodes[0]
+        .round_hold(crate::mission_health::review_limit(mission))
+        .map(|line| (line.key.as_str(), line.state));
+    assert_eq!(
+        held,
+        Some(("review", crate::mission_criteria::CriterionState::Fail)),
+        "the node stays stopped"
+    );
+    runtime.drive_mission_health(now);
+    assert_eq!(warnings_of(&runtime).0, [WarningKind::ReviewFails]);
+}
+
+/// The reviewer `agent-3`'s pane runs another conversation twice over, as a
+/// Codex checker's did in with-hide/hide#2811: `agent-3` ended for `agent-5`,
+/// which ended for `agent-6`, the live registration of the pane's session
+/// now. The ledger holds the handovers; the mission book is left as it was,
+/// as it is between a handover and the book following it.
+fn reviewer_moved_twice(runtime: &mut Runtime) {
+    let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":3,"lineage_session":"sender-session"},
+        {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"working","state_change_seq":3,"lineage_session":"recipient-session"},
+        {"id":"reviewer","pane_id":"reviewer","agent":"codex","agent_status":"working","state_change_seq":3,"lineage_session":"reviewer-third-session"},
+    ]}))
+    .unwrap();
+    runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+    let mut ledger = (**runtime.delivery_ledger.as_ref().unwrap()).clone();
+    let first = ledger
+        .agents
+        .iter_mut()
+        .find(|record| record.id == "agent-3")
+        .unwrap();
+    first.ended = true;
+    first.successor = Some("agent-5".into());
+    let mut between = first.clone();
+    between.id = "agent-5".into();
+    between.session = "reviewer-second-session".into();
+    between.actor.session = Some("reviewer-second-session".into());
+    between.successor = Some("agent-6".into());
+    let mut now = between.clone();
+    now.id = "agent-6".into();
+    now.session = "reviewer-third-session".into();
+    now.actor = runtime.delivery_observations["reviewer"].actor.clone();
+    now.ended = false;
+    now.successor = None;
+    ledger.agents.extend([between, now]);
+    runtime.delivery_ledger = Ok(Arc::new(ledger));
+}
+
+/// with-hide/hide#2811: the Conductor binds a checker by the id it was
+/// started with after that agent's id changed twice in its pane; the binding
+/// is the live registration in its place, found by the lookup that hands
+/// roles on (`coordination::live_successor`), never an ended id or a refusal.
+#[test]
+fn a_checker_bound_by_an_id_that_moved_twice_is_bound_to_its_live_successor() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    running_criteria_mission(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"agent_id": "agent-2", "pr": 7}}),
+    )
+    .unwrap();
+    reviewer_moved_twice(&mut runtime);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"reviewer": "agent-3"}}),
+    )
+    .unwrap();
+    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
+    assert_eq!(node.checker_agents().collect::<Vec<_>>(), ["agent-6"]);
+}
+
+/// with-hide/hide#2433 (one way it happens): a bound checker whose id
+/// changed in its pane records its line before the mission book follows the
+/// handover; the record is its own, judged by the registration that stands
+/// in the bound one's place now, and its own line is recorded.
+#[test]
+fn a_bound_checker_whose_id_moved_records_its_own_line_before_the_book_follows() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    reviewed_fix(&mut runtime);
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    command(
+        &mut runtime,
+        "recipient",
+        record_of("fix", "check", json!({"commit": HEAD})),
+    )
+    .unwrap();
+    reviewer_moved_twice(&mut runtime);
+    let fail = json!({"commit": HEAD, "pass": false, "evidence": "serious: drops v1"});
+    command(&mut runtime, "reviewer", record_of("fix", "review", fail)).unwrap();
+    let line = runtime.missions.book.get("mission-1").unwrap().nodes[0]
+        .criteria
+        .iter()
+        .find(|line| line.key == "review")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        line.checkers[0].state,
+        crate::mission_criteria::CriterionState::Fail
+    );
+}
+
 /// mission-112 c2: a review or verification that spent its round budget is
 /// skipped only naming a follow-up node of the same mission that is not
 /// done or dropped; an issue number alone is refused with what to do, the
