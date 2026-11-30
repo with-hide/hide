@@ -285,13 +285,12 @@ fn connection(
     // code is the failure's, and a policy's block is the row's cause.
     let start_refused = start_refused.filter(|_| problem.is_none());
     // An attempt runs while the link to the device's node is being made, and
-    // from there until its session answers, unless the device's system
-    // refused the start. A link whose last attempt ended is not one: its
+    // from there until its session answers. A link whose last attempt ended
+    // is not one, a start the device's system refused among them: its
     // session stays not connected for as long as nobody tries again,
     // whatever kind of link it is.
     if device.host.state == "connecting"
         || device.host.state == "ready"
-            && start_refused.is_none()
             && matches!(remote_state, Some("not_connected" | "connecting"))
     {
         return connecting;
