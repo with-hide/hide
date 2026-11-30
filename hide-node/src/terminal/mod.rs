@@ -28,6 +28,7 @@ mod echo_timing;
 pub mod engine_panes;
 pub mod holder;
 mod input;
+pub use input::{Refusal, Refusals, Unreported};
 mod permit;
 pub mod protocol;
 pub mod router;
@@ -47,8 +48,7 @@ use hide_node_link::terminal::{
 use serde_json::json;
 
 use self::input::{
-    AttachmentHold, HeldChunk, InputFact, InputFacts, KeyRoute, PaneHold, Refusal, Refusals,
-    Requests, Typed, Typist,
+    AttachmentHold, HeldChunk, InputFact, InputFacts, KeyRoute, PaneHold, Requests, Typed, Typist,
 };
 use self::protocol::SessionEvent;
 pub use self::session::{Attacher, Cleanup, OpenFailure, SessionEvents, SessionWriter, Transport};
@@ -82,6 +82,20 @@ pub use hide_node_link::terminal::ReportSink;
 /// forgotten (`Inner::forget_unowned`); with none to forget, a view of a
 /// pane the node does not know is refused.
 const MAX_UNATTACHED_PANES: usize = 2 * MAX_ATTACHED_PANES;
+
+/// The refusals of typed input the operator can act on while the pane
+/// stays connected: keys a pane's hold or writer could not take, keys a
+/// link or tap never sent, and keys sent just before a link ended that may
+/// not have arrived. A node reports them as errors; a device's and a
+/// guest's reach the operator's screen as this node's do, and the screen
+/// shows each as the input-lost notice (`web/src/errorNotice.ts`,
+/// `KEYS_LOST`, which also holds the core's own hold failure). Every other
+/// error a device sends stays a note in the log.
+pub const KEYS_NOT_SENT: [&str; 3] = [
+    "terminal.input_discarded",
+    "terminal.input_unconfirmed",
+    "terminal.input_overflow",
+];
 
 /// Seconds between a failed control attach and its next attempt.
 const RETRY_SECONDS: [u64; 4] = [5, 10, 20, 30];
@@ -1835,8 +1849,9 @@ impl Inner {
         attachment.hold.clear();
         attachment.delivering = true;
         let finished = unconfirmed.is_some();
+        let now = Instant::now();
         for refused in [unconfirmed, behind].into_iter().flatten() {
-            self.error(&pane, "terminal.write_failed", refused.message(&pane));
+            self.refuse_write(&pane, refused, now);
         }
         if finished {
             self.attachment_written(intent, true);
@@ -2034,7 +2049,7 @@ impl Inner {
                 .and_then(|entry| entry.session.as_ref())
             {
                 if let Err(refused) = Self::write_session_chunk(session, chunk) {
-                    self.error(pane, "terminal.write_failed", refused.message(pane));
+                    self.refuse_write(pane, refused, now);
                 }
             } else {
                 permit.finish(Ok(()));
@@ -2280,18 +2295,27 @@ impl Inner {
                 return;
             }
         };
-        match result {
-            Ok(()) => {}
-            Err(session::WriteRefused::Full) => self.refuse(
+        if let Err(refused) = result {
+            self.refuse_write(pane, refused, now);
+        }
+    }
+
+    /// Tells why a session did not take input: a full writer refuses it as
+    /// overflow, one window a second (the pane stays connected, so the
+    /// screen says nothing else); a failed writer is the session failing,
+    /// which the pane's state shows next.
+    fn refuse_write(&mut self, pane: &str, refused: session::WriteRefused, now: Instant) {
+        match refused {
+            session::WriteRefused::Full => self.refuse(
                 pane,
                 "terminal.input_overflow",
                 session::WriteRefused::Full.message(pane),
                 now,
             ),
-            Err(session::WriteRefused::Failed(message)) => {
+            session::WriteRefused::Failed(message) => {
                 self.error(pane, "terminal.write_failed", message)
             }
-            Err(session::WriteRefused::Unsupported(message)) => {
+            session::WriteRefused::Unsupported(message) => {
                 self.refuse(pane, "terminal.unsupported_holder", message, now)
             }
         }
@@ -2696,7 +2720,7 @@ impl Inner {
         self.refuse_discarded(pane, stale, now);
         for chunk in held {
             if let Err(refused) = Self::write_session_chunk(&session, chunk) {
-                self.error(pane, "terminal.write_failed", refused.message(pane));
+                self.refuse_write(pane, refused, now);
             }
         }
         let reader_shared = Arc::downgrade(shared);

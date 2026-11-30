@@ -11,8 +11,8 @@ type Shell = { rest: SnapshotRest | null };
 /** The failures of an open the keyboard may be waiting on, each an open that showed nothing: a file whose read failed, a refused page, and focus mode refused for a View's chip (its pane in no Agent tab, or its Workspace gone). */
 const OPEN_FAILURES: ReadonlySet<string> = new Set(["file.open_failed", "browser.open_refused", "pair_view.no_agent_tab", "pair_view.other_workspace", "agent_group.workspace_unavailable"]);
 
-/** Typed keys a pane did not take: held keys that could not be delivered, keys never sent, and keys sent just before a connection dropped that may not have arrived. */
-const KEYS_LOST: ReadonlySet<string> = new Set(["terminal.input_hold_failed", "terminal.input_discarded", "terminal.input_unconfirmed"]);
+/** Typed keys a connected pane did not take: held keys that could not be delivered, keys never sent or past a full writer, and keys sent just before a connection dropped that may not have arrived. The node's `KEYS_NOT_SENT` (hide-node/src/terminal/mod.rs) plus the core's hold failure; a Rust test holds the two lists together. */
+const KEYS_LOST: ReadonlySet<string> = new Set(["terminal.input_hold_failed", "terminal.input_discarded", "terminal.input_unconfirmed", "terminal.input_overflow"]);
 
 /** The core's `last_error` when it is new in `state` (a different occurrence than `previous` carried), else null. */
 export function freshError(state: Shell, previous: Shell) {

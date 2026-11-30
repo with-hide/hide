@@ -128,6 +128,7 @@ const KEYS = new Map<string, MessageKey>([
 
   ["terminal.input_hold_failed", "coreError.notice.inputLost"],
   ["terminal.input_discarded", "coreError.notice.inputLost"],
+  ["terminal.input_overflow", "coreError.notice.inputLost"],
   ["terminal.input_unconfirmed", "coreError.notice.inputUnconfirmed"],
   ["remote.control.close_status_unknown", "coreError.notice.closeStatusUnknown"],
   ["remote.control.close_confirmation_required", "coreError.notice.closeNeedsConfirm"],

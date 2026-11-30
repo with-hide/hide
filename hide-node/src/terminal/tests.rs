@@ -3273,3 +3273,22 @@ fn keys_past_a_panes_hold_are_refused() {
             if pane == "w1:p1" && kind == "terminal.input_discarded")
     });
 }
+
+/// Every input refusal a node reports as the operator's to act on is one the
+/// screen shows as the input-lost notice: the web shell's `KEYS_LOST` names
+/// each kind of [`super::KEYS_NOT_SENT`], so a kind added here without the
+/// screen's word reads as the silent drop it replaces.
+#[test]
+fn every_key_refusal_a_node_reports_is_one_the_screen_shows() {
+    let notices = include_str!("../../../web/src/errorNotice.ts");
+    let keys_lost = notices
+        .lines()
+        .find(|line| line.starts_with("const KEYS_LOST"))
+        .expect("errorNotice.ts declares KEYS_LOST on one line");
+    for kind in super::KEYS_NOT_SENT {
+        assert!(
+            keys_lost.contains(&format!("\"{kind}\"")),
+            "{kind} is not in web/src/errorNotice.ts KEYS_LOST: {keys_lost}"
+        );
+    }
+}
