@@ -21,6 +21,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use hide_host::kit::{Installation, PaneInstall};
 use hide_host::pane_holders::PaneSlot;
 use hide_host::serve::{KitPlace, LinkEnd, Services, Terminals as _};
 use hide_node::terminal::device::{NodeTerminals, ResidentFolders};
@@ -190,28 +191,40 @@ impl Helper {
     }
 }
 
-/// Where the kit of the node that runs `program` takes its parts from. A
-/// node that runs from its guest's install root keeps that installation's
+/// The installation the node that runs `program` is: where its kit takes
+/// its parts from and the name its panes carry, one value (`Installation`).
+/// A node that runs from its guest's install root keeps that installation's
 /// hook entries on this account, which its core asks for as it asks any
 /// device's kit (D-77 (4)); a copy anywhere else, a development build among
 /// them, installs nothing. On a helper's folder the installation is the
-/// helper's, kept as the helper kept it.
-fn kit_place(helper: Option<&Helper>, install_root: Option<&Path>, program: &Path) -> KitPlace {
-    match (
-        helper,
-        install_root,
-        program.parent().and_then(Path::file_name),
-    ) {
-        // The host's own Hide keeps its installation on this account; this
-        // node keeps the entries of the build it runs, as a guest's does.
-        (Some(helper), _, Some(version)) if helper.placed && helper.panes.is_some() => {
-            match &helper.root {
-                Some(root) => KitPlace::Guest {
-                    root: root.clone(),
-                    version: version.to_string_lossy().into_owned(),
-                },
-                None => KitPlace::Standalone,
-            }
+/// helper's, kept as the helper kept it; on a folder a split left, the one
+/// its panes already name (`Installation::left_by_split`).
+fn installation(
+    helper: Option<&Helper>,
+    install_root: Option<&Path>,
+    program: &Path,
+) -> Installation {
+    let version = program
+        .parent()
+        .and_then(Path::file_name)
+        .map(|version| version.to_string_lossy().into_owned());
+    let kit = match (helper, install_root, version) {
+        // The folder a split left this account: its panes, and the ones
+        // this node starts, name the host's own installation, whose hook
+        // entries act in them and which keeps them (D-46).
+        (Some(helper), _, Some(_)) if helper.placed && helper.panes.is_some() => {
+            let panes = helper.panes.as_ref().and_then(|panes| {
+                panes
+                    .id
+                    .clone()
+                    .zip(panes.cli.clone())
+                    .map(|(id, cli)| PaneInstall {
+                        id,
+                        cli,
+                        path_first: None,
+                    })
+            });
+            return Installation::left_by_split(panes);
         }
         // The helper's installation, kept as the helper kept it, but its
         // builds are the host's now: the host places them for this guest
@@ -222,16 +235,17 @@ fn kit_place(helper: Option<&Helper>, install_root: Option<&Path>, program: &Pat
         (Some(helper), _, Some(version)) if helper.placed => match &helper.root {
             Some(root) => KitPlace::Build {
                 root: root.clone(),
-                version: version.to_string_lossy().into_owned(),
+                version,
             },
             None => KitPlace::Standalone,
         },
         (None, Some(root), Some(version)) => KitPlace::Guest {
             root: root.to_path_buf(),
-            version: version.to_string_lossy().into_owned(),
+            version,
         },
         _ => KitPlace::Standalone,
-    }
+    };
+    Installation::of(kit, program, &[])
 }
 
 fn build_name(build: &Path) -> String {
@@ -290,22 +304,6 @@ pub fn run(dir: &str) -> ! {
             std::env::set_var("HIDE_STATE_DIR", &dir);
         }
     }
-    // The panes a split left in this folder name the host's own
-    // installation, and so does everything this node answers and starts:
-    // their `hide` and hooks ask for that name (D-46).
-    if let Some(panes) = helper.as_ref().and_then(|helper| helper.panes.as_ref()) {
-        let install =
-            panes
-                .id
-                .clone()
-                .zip(panes.cli.clone())
-                .map(|(id, cli)| hide_host::kit::PaneInstall {
-                    id,
-                    cli,
-                    path_first: None,
-                });
-        hide_host::kit::answer_as(install);
-    }
     hide_node::diagnostics::install(diagnostic);
     let bind = |name: &str| -> LocalListener {
         let path = dir.join(name);
@@ -334,12 +332,9 @@ pub fn run(dir: &str) -> ! {
     };
 
     let install_root = launch::runs_from_install_root(&dir, &program);
-    let kit = kit_place(helper.as_ref(), install_root.as_deref(), &program);
     // The panes this node starts name the installation whose hook entries
-    // that kit writes, before its terminals read the name; a node that
-    // installs nothing names none. The panes a split left here already
-    // answer as the host's own installation, said above, and keep it.
-    hide_host::kit::adopt_kit(&kit, &program, &[]);
+    // its kit writes; a node that installs nothing names none.
+    let install = installation(helper.as_ref(), install_root.as_deref(), &program);
     let hub = Arc::new(tap::TapHub::default());
     let terminals = Arc::new(NodeTerminals::resident(
         Arc::clone(&hub) as Arc<dyn hide_node::terminal::OutputSink>,
@@ -354,6 +349,7 @@ pub fn run(dir: &str) -> ! {
                 None => install_root.clone().unwrap_or_else(|| dir.clone()),
             },
         },
+        install,
     ));
     // The node owns its panes from its start to its end: it takes them
     // before any guest connects, so a pane is ended, and a lost holder is
@@ -475,7 +471,6 @@ pub fn run(dir: &str) -> ! {
                 opened_roots: None,
                 browser: None,
                 worktree_facts: Some(worktree_facts.clone()),
-                kit: kit.clone(),
                 panes: Some(slot.clone()),
             },
         );
@@ -731,52 +726,95 @@ mod tests {
     /// host's guests' service owns that root's builds. The helper's own
     /// place (`KitPlace::Installed`) removes every build but its own, and on
     /// 2026-11-28 took the build the host was placing for the guest's next
-    /// node. A folder a split left keeps the host's installation, and a
-    /// guest's own root its own.
+    /// node. A guest's own root keeps its own installation.
+    ///
+    /// In every form the panes the node starts name the installation whose
+    /// hook entries its kit writes and judges, so a start there is judged on
+    /// a hook that acts in its panes. On a folder a split left (D-46) the
+    /// panes name the host's own installation, whose entries act in them and
+    /// which its own Hide keeps: the node keeps none, so nothing there is
+    /// judged on entries that act in no pane. Before, its kit wrote and
+    /// judged entries under the guest's root while its panes named `app`.
     #[test]
-    fn a_node_on_the_helpers_folder_keeps_its_installation_and_removes_no_build() {
-        let root = PathBuf::from("/home/example/.hide/host-helper");
+    fn a_guest_nodes_panes_name_the_installation_its_kit_writes_the_hooks_of() {
+        let home = PathBuf::from("/home/example");
+        let root = home.join(".hide/host-helper");
         let id = "0123456789abcdef";
         let program = root.join(id).join("hided");
         let helper = |panes| Helper {
-            home: PathBuf::from("/home/example"),
+            home: home.clone(),
             placed: true,
             root: Some(root.clone()),
             panes,
         };
+        // What its panes are handed and what its link's kit writes, both read
+        // from the terminals the node serves with (`run`).
+        let served = |install: Installation| {
+            let terminals = NodeTerminals::resident(
+                Arc::new(tap::TapHub::default()),
+                ResidentFolders {
+                    state_dir: PathBuf::new(),
+                    holders_home: PathBuf::new(),
+                },
+                install,
+            );
+            let kit = hide_host::kit::kit_target(
+                &hide_host::serve::Terminals::installation(&terminals).kit,
+                &home,
+                Default::default(),
+            )
+            .ok();
+            (terminals.pane_install().map(|pane| pane.id.clone()), kit)
+        };
+        let agrees = |install: &Installation| {
+            let (panes, kit) = served(install.clone());
+            assert_eq!(panes, kit.map(|target| target.install), "{install:?}");
+        };
+
+        let on_helper = installation(Some(&helper(None)), None, &program);
         assert_eq!(
-            kit_place(Some(&helper(None)), None, &program),
+            on_helper.kit,
             KitPlace::Build {
                 root: root.clone(),
                 version: id.to_owned(),
             }
         );
-        let split = hide_kit::layout::PanesInstall {
-            id: Some("app".to_owned()),
-            cli: None,
-        };
-        assert_eq!(
-            kit_place(Some(&helper(Some(split))), None, &program),
-            KitPlace::Guest {
-                root: root.clone(),
-                version: id.to_owned(),
-            }
+        agrees(&on_helper);
+
+        let guest_root = home.join(".hide/state/g/0123456789abcdef/i");
+        let on_guest_root = installation(
+            None,
+            Some(guest_root.as_path()),
+            &guest_root.join(id).join("hided"),
         );
-        let guest_root = PathBuf::from("/home/example/.hide/state/g/0123456789abcdef/i");
         assert_eq!(
-            kit_place(
-                None,
-                Some(guest_root.as_path()),
-                &guest_root.join(id).join("hided")
-            ),
+            on_guest_root.kit,
             KitPlace::Guest {
                 root: guest_root.clone(),
                 version: id.to_owned(),
             }
         );
+        agrees(&on_guest_root);
+
+        let development = installation(None, None, &PathBuf::from("/work/hide/target/debug/hided"));
+        assert_eq!(development.kit, KitPlace::Standalone);
+        agrees(&development);
+
+        let split = hide_kit::layout::PanesInstall {
+            id: Some("app".to_owned()),
+            cli: Some(PathBuf::from(
+                "/Applications/hide.app/Contents/Resources/hide",
+            )),
+        };
+        let left = installation(Some(&helper(Some(split))), None, &program);
+        assert_eq!(left.kit, KitPlace::KeptByAccount);
+        // Its panes name the account's own Hide, and its kit keeps nothing:
+        // it reads every part as that Hide's and writes none.
+        let (panes, kit) = served(left);
+        assert_eq!(panes.as_deref(), Some("app"));
         assert_eq!(
-            kit_place(None, None, &PathBuf::from("/work/hide/target/debug/hided")),
-            KitPlace::Standalone
+            kit.map(|target| target.keeps),
+            Some(hide_kit::Keeps::Nothing)
         );
     }
 }

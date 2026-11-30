@@ -468,49 +468,48 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
   }, []);
   return (
     <>
-      <div ref={back} className="flex shrink-0 flex-col gap-md px-lg pt-sm pb-md" data-automation-detail-head="true">
-        <div className="flex flex-wrap items-center gap-x-sm gap-y-xs">
-          <BackButton label={t("automationScreen.back")} onBack={() => useUiStore.getState().setAutomations({ selected: null, run: null })} />
-          <span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-xs">
-            <RunNowButton automation={automation} actions={actions} />
-            {/* A once automation whose time was taken has none left to pause for; [편집] with a new date turns it on again (S-3). */}
-            {onceTaken(automation) ? null : automation.paused ? (
-              <Button variant="secondary" size="sm" onClick={() => actions.automation("resume", automation.id)} data-automation-resume={automation.id}>
-                <PlayIcon aria-hidden="true" />
-                {t("automationScreen.resume")}
-              </Button>
-            ) : (
-              <Button variant="secondary" size="sm" onClick={() => actions.automation("pause", automation.id)} data-automation-pause={automation.id}>
-                <PauseIcon aria-hidden="true" />
-                {t("automationScreen.pause")}
-              </Button>
-            )}
-            <Button variant="secondary" size="sm" onClick={() => useUiStore.getState().setAutomations({ form: "edit" })} data-automation-edit={automation.id}>
-              <PencilIcon aria-hidden="true" />
-              {t("automationScreen.edit")}
+      {/* Only the actions stay put; a task of any length scrolls with the facts and runs under it. */}
+      <div ref={back} className="flex shrink-0 flex-wrap items-center gap-x-sm gap-y-xs px-lg pt-sm pb-md" data-automation-detail-bar="true">
+        <BackButton label={t("automationScreen.back")} onBack={() => useUiStore.getState().setAutomations({ selected: null, run: null })} />
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-xs">
+          <RunNowButton automation={automation} actions={actions} />
+          {/* A once automation whose time was taken has none left to pause for; [편집] with a new date turns it on again (S-3). */}
+          {onceTaken(automation) ? null : automation.paused ? (
+            <Button variant="secondary" size="sm" onClick={() => actions.automation("resume", automation.id)} data-automation-resume={automation.id}>
+              <PlayIcon aria-hidden="true" />
+              {t("automationScreen.resume")}
             </Button>
-            {canOpenFolder ? (
-              <Button variant="secondary" size="sm" onClick={() => actions.openOwnedFile(automation.folder.path)} data-automation-open-folder={automation.id}>
-                <FolderOpenIcon aria-hidden="true" />
-                {t("automationScreen.openFolder")}
-              </Button>
-            ) : null}
-            <RemoveButton automation={automation} actions={actions} />
-          </span>
-        </div>
-        <div className="flex min-w-0 items-start gap-md">
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => actions.automation("pause", automation.id)} data-automation-pause={automation.id}>
+              <PauseIcon aria-hidden="true" />
+              {t("automationScreen.pause")}
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => useUiStore.getState().setAutomations({ form: "edit" })} data-automation-edit={automation.id}>
+            <PencilIcon aria-hidden="true" />
+            {t("automationScreen.edit")}
+          </Button>
+          {canOpenFolder ? (
+            <Button variant="secondary" size="sm" onClick={() => actions.openOwnedFile(automation.folder.path)} data-automation-open-folder={automation.id}>
+              <FolderOpenIcon aria-hidden="true" />
+              {t("automationScreen.openFolder")}
+            </Button>
+          ) : null}
+          <RemoveButton automation={automation} actions={actions} />
+        </span>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg" data-automation-detail-body="true">
+        <div className="flex min-w-0 shrink-0 items-start gap-md" data-automation-detail-head="true">
           <span className="flex pt-xxs"><AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} /></span>
           <div className="flex min-w-0 flex-1 flex-col gap-xs">
             <h1 className="flex min-w-0 items-center gap-xs">
               <span className="min-w-0 truncate text-headline font-semibold text-foreground" title={automation.name}>{automation.name}</span>
               <StateBadge automation={automation} />
             </h1>
-            <p className="max-w-(--size-editor-measure) whitespace-pre-wrap text-body text-subtle-foreground" data-automation-task="true">{automation.task}</p>
+            <p className="max-w-(--size-editor-measure) whitespace-pre-wrap break-words text-body text-subtle-foreground" data-automation-task="true">{automation.task}</p>
             {automation.recent_spend ? <p className="text-caption tabular-nums text-muted-foreground" data-automation-recent-spend={automation.recent_spend.runs}>{recentSpendText(automation.recent_spend, words.language, t)}</p> : null}
           </div>
         </div>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg">
         <dl className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border missions-split:grid-cols-4" data-automation-facts="true">
           <Fact label={t("automationScreen.detail.schedule")}>
             <span className="flex min-w-0 items-center gap-xs">

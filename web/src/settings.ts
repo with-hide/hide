@@ -9,7 +9,7 @@ import type { DaemonInfo } from "./store";
 import type { MessageKey } from "./i18n/catalogs";
 import type { AccentName } from "./theme";
 import { kitWhyText } from "./kitWhy";
-import type { AgentRow, CoreDiagnostic, Device, DeviceHost, DeviceProblem, EnvironmentStatus, GithubFailureCategory, GithubStatus, HostDeclaration, EngineStatus, KitComponent, KitRefusal, RemoteStatus, TaskSource, Workspace } from "./snapshot";
+import type { AgentRow, CoreDiagnostic, Device, DeviceHost, DeviceProblem, EnvironmentStatus, GithubFailureCategory, GithubStatus, HostDeclaration, EngineStatus, KitComponent, KitProblem, KitRefusal, RemoteStatus, TaskSource, Workspace } from "./snapshot";
 import { readsHere } from "./devices";
 import { GH_REFUSAL_KEY, isGhRefusal } from "./githubFailure";
 import { registeredName } from "./screenMachine";
@@ -426,16 +426,6 @@ export function kitPartLine(part: Pick<KitComponent, "state">, t: Translate): { 
   }
 }
 
-/** Whether Reinstall would change this part: the same four states the core repairs (B8). */
-/**
- * Whether Reinstall repairs a part in this state. A part refused because the agent's copy is older than Hide's minimum
- * (`update_agent`) would be refused again; updating the agent installs it, so its row shows the update instead.
- */
-export function kitPartNeedsReinstall(part: Pick<KitComponent, "state"> & { why?: KitComponent["why"] }): boolean {
-  if (part.why?.cause === "update_agent") return false;
-  return part.state === "outdated" || part.state === "not_installed" || part.state === "removed" || part.state === "failed";
-}
-
 /**
  * A part as the details list words it: its state, and why when the reason says
  * something the state does not. A part that is not on the machine because its
@@ -449,14 +439,12 @@ export function kitPartText(part: Pick<KitComponent, "state" | "why">, t: Transl
 }
 
 /**
- * The parts of a machine's kit that need the operator, which are the only ones
- * a device row mentions (B54): the four states Reinstall repairs. A healthy kit,
- * a part whose agent is not on the machine and one the operator switched off
- * are not problems and say nothing.
+ * What the core says Reinstall repairs on a machine (B54), the only things a
+ * device row mentions; none for a machine whose kit does not run.
  */
-export function kitProblems(kit: Device["kit"]): KitComponent[] {
+export function kitProblems(kit: Device["kit"]): KitProblem[] {
   if (!kit || kit.unavailable) return [];
-  return kit.components.filter((part) => kitPartNeedsReinstall(part));
+  return kit.problems;
 }
 
 /**

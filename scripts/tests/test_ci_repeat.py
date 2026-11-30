@@ -300,7 +300,7 @@ class Detection(unittest.TestCase):
         found = repeat.select(entries("hide-kit/src/process.rs"), CRATE_DIRS, TARGETS)
         self.assertEqual(found["rust_sources"], [{"package": "hide-kit", "test": "lib", "module": "process::tests"}])
         # A product file with no test of its own selects nothing.
-        self.assertEqual(repeat.select(entries("hided/src/node_cli.rs"), CRATE_DIRS, TARGETS)["rust_sources"], [])
+        self.assertEqual(repeat.select(entries("hided/src/project_open.rs"), CRATE_DIRS, TARGETS)["rust_sources"], [])
 
     def test_a_changed_src_file_selects_only_the_tests_it_declares_itself(self):
         # `runtime.rs` declares `runtime::tests` as a file and holds a

@@ -280,6 +280,32 @@ impl Record {
         self.mine_mut().targets.remove(key).is_some()
     }
 
+    /// Forgets the piece `code` that the installation `install` put in an
+    /// agent's account, its default account or the profile account `target`,
+    /// because this installation's write takes that installation's entries
+    /// over ([`hide_agent_hooks::Taken`]): they are then gone by Hide's hand,
+    /// not the operator's, and that installation's next pass puts its own
+    /// back rather than reading them as removed (D-26, with-hide/hide#3233).
+    fn forget_taken(&mut self, install: &str, code: &str, target: Option<&str>) -> bool {
+        let part = if is_app(install) {
+            Some(&mut self.app)
+        } else {
+            self.installs
+                .as_mut()
+                .and_then(|installs| installs.get_mut(install))
+        };
+        let Some(part) = part else {
+            return false;
+        };
+        match target {
+            None => part.installed.remove(code),
+            Some(key) => part
+                .targets
+                .get_mut(key)
+                .is_some_and(|target| target.pieces.remove(code)),
+        }
+    }
+
     pub(crate) fn remember_cli(&mut self, destination: PathBuf) -> bool {
         let mine = self.mine_mut();
         if mine.cli_destination.as_ref() == Some(&destination) {
@@ -287,6 +313,44 @@ impl Record {
         }
         mine.cli_destination = Some(destination);
         true
+    }
+}
+
+/// What a write or a removal of the piece `code` in an agent's account (its
+/// default account, or the profile account `target`) does before it takes
+/// another installation's entries over: forgets the piece in each such
+/// installation's part of `record` and saves the record, so a write that
+/// never lands leaves only a record the owner's next pass mends.
+pub(crate) fn taking_over<'r>(
+    record: &'r mut Record,
+    home: &'r Path,
+    code: &'r str,
+    target: Option<&'r str>,
+) -> impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String> + 'r {
+    move |taken| {
+        let mut changed = false;
+        for install in taken {
+            changed |= record.forget_taken(install, code, target);
+        }
+        if changed {
+            save(home, record)?;
+        }
+        Ok(())
+    }
+}
+
+/// [`taking_over`] for a removal from the default account with a record
+/// that may not have been read: with none, a removal that would take
+/// another installation's entries is refused, since nothing could tell
+/// that installation they went.
+pub(crate) fn taking_over_read<'r>(
+    record: &'r mut Result<Record, crate::KitRefusal>,
+    home: &'r Path,
+    code: &'r str,
+) -> impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String> + 'r {
+    move |taken| match record {
+        Ok(record) => taking_over(record, home, code, None)(taken),
+        Err(refusal) => Err(refusal.detail.clone()),
     }
 }
 

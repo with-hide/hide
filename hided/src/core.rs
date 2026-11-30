@@ -1186,10 +1186,14 @@ impl CoreHandle {
     /// This machine's panes run in the node's holders under the core's own
     /// engine. `panes` is where each device's node link sends its panes'
     /// proofs and command streams (`node_panes`).
+    /// `install` is the installation this core is, decided at its start
+    /// (`always_on::core_installation`): its panes name it and its node's
+    /// kit installs from it.
     pub fn spawn(
         options: CoreOptions,
         panes: hide_node::ssh::PaneEventsSlot,
         peers: Option<Arc<dyn hide_node::ssh::host::peer::PeerDial>>,
+        install: hide_host::kit::Installation,
     ) -> Result<Self, String> {
         let node = options.node_id.clone();
         let state_dir = std::path::Path::new(&options.app_state_path)
@@ -1219,8 +1223,9 @@ impl CoreHandle {
         holders.on_holder_lost(crate::holder_restart::on_holder_lost(state_dir.clone()));
         // One node answers for this machine, to the core and to its engine
         // alike, so the core's stop closes the one that owns the panes.
-        let own_node = Arc::new(own_node(&options, &state_dir, holders, &local)?);
-        let engine = local_engine(&options, &state_dir, Arc::clone(&own_node))?;
+        let records_install = install.id().map(str::to_owned);
+        let own_node = Arc::new(own_node(&options, &state_dir, holders, &local, install)?);
+        let engine = local_engine(&options, &state_dir, Arc::clone(&own_node), records_install)?;
         let terminals = Arc::new(Router::new(
             Arc::clone(&local) as Arc<dyn hide_node_link::terminal::TerminalNode>,
             Arc::clone(&outputs) as Arc<dyn OutputSink>,
@@ -1900,12 +1905,21 @@ fn own_node(
     state_dir: &std::path::Path,
     holders: Arc<Holders>,
     service: &Arc<Service>,
+    install: hide_host::kit::Installation,
 ) -> Result<hide_node::Local, String> {
     let home = core_home(options)?;
     // A start's prompt file left by a line that never ran, from before this
     // daemon started, is finished.
     hide_host::prompt_files::sweep(Some(state_dir));
-    let mut node = hide_node::Local::new(Some(home.clone()))
+    // The install kit's parts ship beside this binary: in the app bundle, or
+    // in the build folder a login item, a core update or a move before 1.2.0
+    // placed in one of this account's install roots, which the login item's
+    // core runs on a machine that may have no app; a login item's copy of
+    // the app's build installs the app's kit, from the package it stands in
+    // for. A daemon anywhere else, a development build among them, installs
+    // nothing (PRD device-parity D-19). The start decided it once, with the
+    // installation the panes name (`always_on::core_installation`).
+    let node = hide_node::Local::new(Some(home.clone()))
         // What the node measured of each repository's worktrees outlives
         // the daemon, in the core's state folder.
         .keeping_worktree_facts_in(hide_kit::layout::worktree_facts(state_dir))
@@ -1914,26 +1928,22 @@ fn own_node(
             holders,
             Arc::clone(service),
             home.clone(),
-        )));
-    // The install kit's parts ship beside this binary: in the app bundle, or
-    // in the build folder a login item, a core update or a move before 1.2.0
-    // placed in one of this account's install roots, which the login item's
-    // core runs on a machine that may have no app; a login item's copy of
-    // the app's build installs the app's kit, from the package it stands in
-    // for. A daemon anywhere else, a development build among them, installs
-    // nothing (PRD device-parity D-19). The start decided it once, with the
-    // installation the panes name (`always_on::adopt_core_kit`).
-    node = node.with_kit(crate::always_on::core_kit());
+            install.panes.clone(),
+        )))
+        .with_install(install);
     Ok(node)
 }
 
 /// The engine that runs this machine's panes: the core's own engine over
 /// `node`'s pane holders, standing for this state folder's engine folder
-/// (PRD engine-bundle-3-core-owns D-5).
+/// (PRD engine-bundle-3-core-owns D-5). `install` is the installation whose
+/// panes this daemon starts, which its hooks' records folder is composed
+/// with.
 fn local_engine(
     options: &CoreOptions,
     state_dir: &std::path::Path,
     node: Arc<hide_node::Local>,
+    install: Option<String>,
 ) -> Result<EngineHandle, String> {
     let home = core_home(options)?;
     // The operator's agents are known as the engine opens, so the restore
@@ -1941,10 +1951,6 @@ fn local_engine(
     // leaves the built-in ones, and the core's read logs why.
     let definitions = hide_kit::agent_definitions::read(&home)
         .unwrap_or_else(|_| hide_agent_adapter::definition::Catalog::read(Vec::new()));
-    // The installation whose panes this daemon starts, which its hooks' records
-    // folder is composed with; this process is where it is read, so the core
-    // is handed it rather than reaching for the machine itself.
-    let install = hide_host::kit::running_install().map(|install| install.id);
     EngineHandle::own(node, state_dir.to_path_buf(), home, definitions, install)
 }
 
@@ -2552,6 +2558,7 @@ impl CoreHandle {
             },
             Default::default(),
             None,
+            hide_host::kit::Installation::default(),
         )
         .unwrap()
     }

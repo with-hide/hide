@@ -1274,6 +1274,7 @@ pub const COMMANDS: &[Spec] = &[
             "agent_not_set_up",
             "agent_hook_untrusted",
             "agent_hook_missing",
+            "agent_too_old",
             "agent_hook_unconfirmed",
             "agent_hook_unchecked",
             "intent_conflict",

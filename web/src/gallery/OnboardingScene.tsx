@@ -206,7 +206,7 @@ const PLATFORM: Record<OnboardingSystem, string> = { mac: "darwin", windows: "wi
 
 /** The kit's agents in its order, each as KitAgentSnapshot reports it on a Mac whose kit has not run. */
 function kitAgents(state: OnboardingState, system: OnboardingSystem): KitAgent[] {
-  const piece = (location: string | null, failed: string | null = null): KitPiece => ({ state: failed ? "failed" : "off", why: failed ? { cause: failed } : null, location });
+  const piece = (location: string | null, failed: string | null = null): KitPiece => ({ state: failed ? "failed" : "off", why: failed ? { cause: failed } : null, location, repairs: failed !== null });
   const shared = `${HOME}/.agents/skills/hide/SKILL.md`;
   const none = state === "agents-none";
   const row = (id: string, label: string, installed: boolean, pieces: { hook?: string; skill: string }, extra: Partial<KitAgent> = {}): KitAgent => ({

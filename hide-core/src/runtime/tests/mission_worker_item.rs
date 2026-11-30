@@ -27,6 +27,7 @@ fn work_listed(runtime: &mut Runtime) {
         state: hide_kit::ComponentState::Installed,
         why: None,
         location: None,
+        repairs: false,
     };
     kit.agents = vec![crate::model::KitAgentSnapshot {
         id: "codex".into(),

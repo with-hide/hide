@@ -16,9 +16,14 @@ vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
 });
 
-const part = (id: KitComponent["id"], state: KitComponent["state"], over: Partial<KitComponent> = {}): KitComponent => ({ id, label: id === "codex_hook" ? "Codex hook" : id === "claude_code_hook" ? "Claude Code hook" : "hide command", state, why: null, location: "~/somewhere", ...over });
+// What the core's `reinstall_repairs` answers for a part in this state.
+const part = (id: KitComponent["id"], state: KitComponent["state"], over: Partial<KitComponent> = {}): KitComponent => ({ id, label: id === "codex_hook" ? "Codex hook" : id === "claude_code_hook" ? "Claude Code hook" : "hide command", state, why: null, location: "~/somewhere", repairs: ["outdated", "not_installed", "removed", "failed"].includes(state), ...over });
 
-const kit = (components: KitComponent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components, agents: [], offers_reinstall: components.some((c) => ["outdated", "not_installed", "removed", "failed"].includes(c.state)), shares_account_with: null, ...over });
+// The core's `problems`: each part Reinstall repairs, then what `over` adds.
+const kit = (components: KitComponent[], over: Partial<Kit> = {}): Kit => {
+  const problems = [...components.filter((c) => c.repairs).map(({ label, state, why }) => ({ label, state, why })), ...(over.problems ?? [])];
+  return { unavailable: null, busy: false, components, agents: [], shares_account_with: null, ...over, problems, offers_reinstall: problems.length > 0 };
+};
 
 const host: DeviceHost = { consent: "granted", helper_root: "~/.hide/host-helper", cli_dir: "~/.local/bin", contract: 3, bound_identity: "SHA256:abc", granted_at_unix_ms: 1, state: "ready", message: null, platform: "macos aarch64", helper_path: "~/.hide/host-helper/current/hided" };
 
@@ -88,6 +93,14 @@ it("grows one line under the device for a failed part, with Reinstall, and the l
   expect(whole.q('[data-kit-problem="mini"]')).toBeNull();
   expect(whole.q('[data-kit-reinstall="mini"]')).toBeNull();
   await whole.unmount();
+});
+
+it("grows the same line, with Reinstall, for an agent's hook the core says Reinstall repairs while every part is whole (with-hide/hide issue 3233)", async () => {
+  const taken = remote("mini", { kit: kit([part("cli", "installed"), part("claude_code_hook", "installed")], { problems: [{ label: "Grok hook", state: "removed", why: { cause: "taken_out" } }] }) });
+  const view = await mount(state([taken]));
+  expect(view.q('[data-kit-problem="mini"]')?.textContent).toContain("Grok hook: Removed");
+  expect(view.q('[data-kit-reinstall="mini"]')).not.toBeNull();
+  await view.unmount();
 });
 
 it("says a pass that stopped before changing anything once, naming the folder and what to change, and its Retry runs the pass again", async () => {
