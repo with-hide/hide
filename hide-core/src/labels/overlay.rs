@@ -60,12 +60,6 @@ struct ProvenLabel {
     /// How the session's last turn ended, with the engine state it was read
     /// under.
     turn_ended: Option<(u64, hide_session::turns::TurnEnded)>,
-    /// Whether the read that stands leaves a hook-reported stop unread
-    /// (`PaneRecord::turn_unsettled`).
-    turn_unsettled: bool,
-    /// Where the newest read that has answered started in the order of
-    /// session reads (`PaneRecord::read_answered`).
-    read_answered: u64,
     answered_calls: Option<(u64, Vec<String>)>,
     /// The expiries of the background tasks the session read proves alive,
     /// with the engine state it was read under.
@@ -112,8 +106,6 @@ impl LabelOverlay {
                     turn: record.turn_read(),
                     user_turn: record.user_turn(),
                     turn_ended: record.turn_ended(),
-                    turn_unsettled: record.turn_unsettled(),
-                    read_answered: record.read_answered,
                     answered_calls: record.answered_calls(),
                     wake: record.wake_read(),
                     turn_end_owed: record.turn_end_owed,
@@ -324,9 +316,6 @@ impl LabelOverlay {
                 ),
             };
             facts.record = std::mem::take(&mut facts.record).awaiting_operator(awaiting_operator);
-            facts.record = std::mem::take(&mut facts.record)
-                .unsettled(label.turn_unsettled)
-                .answered(label.read_answered);
             if let Some((_, read)) = label.wake.as_ref() {
                 let live = read
                     .expiries

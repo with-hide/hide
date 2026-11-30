@@ -330,8 +330,6 @@ enum WorkerResult {
         from_start: bool,
         /// The engine's `state_change_seq` the read was asked under.
         state_change_seq: Option<u64>,
-        /// Where the read started in the order of session reads.
-        order: u64,
         result: Box<Result<LabelTranscript, ReadFailure>>,
     },
     Analysis(Box<AnalysisOutcome>),
@@ -402,9 +400,6 @@ struct ReadJob {
     reference: String,
     from_start: bool,
     state_change_seq: Option<u64>,
-    /// Where the read started in the order of session reads
-    /// (`crate::read_order`): a hook's stop recorded before it is read by it.
-    order: u64,
     request: LabelTranscriptRequest,
     discover: bool,
     metadata: Option<(String, SessionMetadata)>,
@@ -1086,54 +1081,18 @@ impl LabelWorker {
     /// Runs what came due: the generator role, provider waits, follow-up
     /// reads. Returns whether anything shown changed.
     /// Reads the sessions of `panes` again on the next schedule, for typed
-    /// input waiting on the agent's own record (`delivery::typed`) and for a
-    /// stop the agent's hook reported, whose read says how the turn ended
-    /// (`agent_state::agent_turn`): an agent can write the prompt to its
-    /// session file after the read its stop asked for. A pane this worker
-    /// does not follow, one with no session to read and every pane while this
-    /// worker reads nothing are answered at once, as a failed read is: no read
-    /// is coming, and what waits on one must not wait for it. Whether
-    /// anything shown changed.
+    /// input waiting on the agent's own record (`delivery::typed`): an agent
+    /// can write the prompt to its session file after the read its stop
+    /// asked for. A pane this worker does not follow is skipped. Whether
+    /// any read was asked.
     pub(crate) fn read_again(&mut self, panes: &[String]) -> bool {
-        let reads = self.generator.held();
-        let mut changed = false;
+        let mut asked = false;
         for pane_id in panes {
-            let asked = crate::read_order::next();
-            let coming = reads
-                && self.panes.get_mut(pane_id).is_some_and(|pane| {
-                    pane.needs_read |= pane.reference_token.is_some();
-                    pane.needs_read
-                });
-            changed |= coming;
-            let Some(record) = self.records.get_mut(pane_id) else {
-                continue;
-            };
-            record.read_asked = asked;
-            if !coming {
-                changed |= record.read_answered < asked;
-                record.read_answered = asked;
+            if let Some(pane) = self.panes.get_mut(pane_id) {
+                pane.needs_read |= pane.reference_token.is_some();
+                asked |= pane.needs_read;
             }
         }
-        changed
-    }
-
-    /// A read that started at `order` answered, by landing or by failing: the
-    /// stops the agent's hook reported before it are read. Whether that
-    /// settled one a read was asked for (`read_again`), which a stop shown as
-    /// working is waiting on.
-    fn answer_read(&mut self, pane_id: &str, generation: u64, order: u64) -> bool {
-        if !self
-            .panes
-            .get(pane_id)
-            .is_some_and(|pane| pane.generation == generation)
-        {
-            return false;
-        }
-        let Some(record) = self.records.get_mut(pane_id) else {
-            return false;
-        };
-        let asked = record.read_asked > record.read_answered;
-        record.read_answered = record.read_answered.max(order);
         asked
     }
 
@@ -1184,21 +1143,17 @@ impl LabelWorker {
                     metadata,
                     from_start,
                     state_change_seq,
-                    order,
                     result,
-                } => {
-                    let read = self.accept_read(
-                        &pane,
-                        generation,
-                        &reference,
-                        resolved_reference,
-                        *metadata,
-                        (from_start, state_change_seq),
-                        *result,
-                        (now, now_unix_ms),
-                    );
-                    read | self.answer_read(&pane, generation, order)
-                }
+                } => self.accept_read(
+                    &pane,
+                    generation,
+                    &reference,
+                    resolved_reference,
+                    *metadata,
+                    (from_start, state_change_seq),
+                    *result,
+                    (now, now_unix_ms),
+                ),
                 WorkerResult::Analysis(outcome) => self.handle_analysis(*outcome, now),
                 WorkerResult::Watch(super::session_watch::Told::Written(path)) => {
                     self.read_written(path.as_deref());
@@ -1635,7 +1590,6 @@ impl LabelWorker {
             reference,
             from_start: !pane.events_loaded || checkpoint.is_none(),
             state_change_seq: record.map(|record| record.state_change_seq),
-            order: crate::read_order::next(),
             request: LabelTranscriptRequest {
                 agent: pane.agent,
                 account: pane.account.clone(),
@@ -3971,7 +3925,6 @@ impl Reader {
                             metadata: Box::new(metadata),
                             from_start,
                             state_change_seq: job.state_change_seq,
-                            order: job.order,
                             result: Box::new(result),
                         })
                         .is_err()

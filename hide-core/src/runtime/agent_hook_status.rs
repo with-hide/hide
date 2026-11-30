@@ -51,21 +51,11 @@ impl Runtime {
     ) -> Result<(), &'static str> {
         let local = device == self.node.as_str();
         let pane = crate::address::named_pane_id(self.node.as_str(), device, caller);
-        // A stop of a pane of this machine asks its label reader to read the
-        // session (below), and is held until a read made after that ask has
-        // answered: its place in the order is taken first. A device's pane is
-        // read on its own machine on its state changes alone, so no read is
-        // asked of it and it is held for none.
-        let order = if local && report.turn.is_some() {
-            crate::read_order::next()
-        } else {
-            0
-        };
         let recorded = self
             .hook_facts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .record(&pane, report, crate::observed::now_unix_ms(), order)?;
+            .record(&pane, report, crate::observed::now_unix_ms())?;
         // A session's start says which account its agent runs in; the rows
         // and the profile lists follow it (D-03, D-35).
         let account_moved =

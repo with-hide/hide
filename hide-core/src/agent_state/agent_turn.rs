@@ -351,9 +351,11 @@ pub(crate) fn close_allows(screen: &Screen, approved: bool) -> bool {
 pub struct Hook {
     turn: Option<HookTurn>,
     question: bool,
-    /// Where the stop that ended the turn stands in the order of session
-    /// reads (`crate::read_order`); zero for a stop no read was asked after.
-    stop_order: u64,
+    /// How many tasks other than subagents the agent's own list at the turn's
+    /// end said still run (Claude Code's `Stop` input, `background_tasks`).
+    /// The list is the agent's word at the instant it stops, so the turn
+    /// rests waiting on them at once, with no read to wait for.
+    background: u32,
 }
 
 impl Hook {
@@ -363,15 +365,16 @@ impl Hook {
         Self {
             turn,
             question,
-            stop_order: 0,
+            background: 0,
         }
     }
 
-    /// The stop it reported was recorded at `order` in the order of session
-    /// reads, before the core asked the label reader to read the session.
-    pub(crate) fn stopped_at(mut self, order: u64) -> Self {
-        self.stop_order = order;
-        self
+    /// The same report, with the tasks its turn's end listed as running.
+    pub(crate) fn background(self, running: u32) -> Self {
+        Self {
+            background: running,
+            ..self
+        }
     }
 }
 
@@ -387,9 +390,7 @@ impl From<Option<HookTurn>> for Hook {
 /// rest of the session's facts by the label overlay (`labels::overlay`):
 /// how it ended, the calls answered, a plan that waits for the operator,
 /// the background work it left, and the engine state it was read under.
-/// Each but the last stands with the read it came from: a newer read replaces
-/// it, and a read that fails or is refused takes it away, `runs_unsettled`
-/// included.
+/// Each holds until a newer read replaces it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Record {
     /// The session's last turn proposed a plan and waits for the operator
@@ -411,15 +412,6 @@ pub struct Record {
     /// How the session's last turn ended; `None` while it runs or the read
     /// does not settle it.
     ended: Option<hide_session::turns::TurnEnded>,
-    /// The read that stands saw the session's last turn still running, with
-    /// the engine not yet reading the agent at rest: a stop the agent's hook
-    /// reports is not read yet.
-    runs_unsettled: bool,
-    /// Where the newest read of the session that has answered, by landing or
-    /// by failing, started in the order of session reads (`crate::read_order`):
-    /// a stop the agent's hook reported before it is not read yet. Not a fact
-    /// of a read that stands: a read that fails answers too.
-    read_answered: u64,
     /// The keys of the session's last tool calls that have a result.
     answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the facts above were read under.
@@ -463,20 +455,6 @@ impl Record {
     pub(crate) fn wake(mut self, devices: u32, subagents: u32, vanished: bool) -> Self {
         (self.wake_devices, self.wake_subagents, self.wake_vanished) =
             (devices, subagents, vanished);
-        self
-    }
-
-    /// The read that stands saw the turn still running and was not made with
-    /// the agent at rest (`PaneRecord::turn_unsettled`).
-    pub(crate) fn unsettled(mut self, unsettled: bool) -> Self {
-        self.runs_unsettled = unsettled;
-        self
-    }
-
-    /// The newest read of the session to have answered started at `order`
-    /// (`PaneRecord::read_answered`).
-    pub(crate) fn answered(mut self, order: u64) -> Self {
-        self.read_answered = order;
         self
     }
 
@@ -532,7 +510,7 @@ fn record(agent: &SessionAgentPayload) -> Option<&Record> {
 }
 
 /// The engine state the session's last read was made under.
-fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
+pub(crate) fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
     record(agent).and_then(|record| record.seq)
 }
 
@@ -747,20 +725,27 @@ fn completion_shown(agent: &SessionAgentPayload) -> bool {
         || (screen.named() == Some("idle") && agent.completion_seq.is_some())
 }
 
-/// How many background tasks the row's session proves still run that are
-/// not subagents: a stopped Claude Code turn's running subagent is one it
-/// launched in the background, so its session proves it as a task too, and
-/// it is counted once, as a subagent. Both counts are the same read's; the
-/// hook's subagent count moves before that read, and taking it away from the
-/// read's tasks dropped a running shell from the count until the read caught
-/// up.
+/// How many background tasks that are not subagents the row still waits on:
+/// the more of what the agent's own list at the turn's end named and what
+/// the session read proves. A stopped Claude Code turn's running subagent is
+/// one it launched in the background, so the session proves it as a task
+/// too, and it is counted once, as a subagent; the read's two counts are the
+/// same read's. The list comes with the stop, before any read of it, so a
+/// task the agent ran shows as a wait the moment it rests; it ends with the
+/// next end's list, or when the read proves the work died with its process
+/// (`wake_vanished`).
 pub(crate) fn background_left(agent: &SidebarAgentSnapshot) -> u32 {
-    agent.row_facts.as_ref().map_or(0, |facts| {
-        facts
-            .record
-            .wake_devices
-            .saturating_sub(facts.record.wake_subagents)
-    })
+    let (proven, vanished) = agent.row_facts.as_ref().map_or((0, false), |facts| {
+        (
+            facts
+                .record
+                .wake_devices
+                .saturating_sub(facts.record.wake_subagents),
+            facts.record.wake_vanished,
+        )
+    });
+    let listed = if vanished { 0 } else { agent.hook.background };
+    proven.max(listed)
 }
 
 /// Whether the work the agent waited for died with its process and nothing
@@ -837,9 +822,6 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     }
     match hook_turn(agent) {
         Some(HookTurn::Working) => return AgentActivity::Working,
-        Some(HookTurn::Done | HookTurn::Idle) if stop_read_owed(agent) => {
-            return AgentActivity::Working;
-        }
         // An agent that asks goes on only once it is answered.
         Some(HookTurn::Done | HookTurn::Idle | HookTurn::Waiting) => {
             return AgentActivity::Stopped;
@@ -857,25 +839,6 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     } else {
         AgentActivity::Unknown
     }
-}
-
-/// Whether a stop the agent's hook reported (Claude Code's `Stop`, the Codex
-/// CLI's `Interrupt`) is not read yet. The read after the stop says how the
-/// turn ended and what it waits on, so until it lands the turn still works
-/// (#902). The stop asked the label reader to read the session when the core
-/// recorded it, and a read that started after that and has answered, by
-/// landing or by failing, reads it: judged by the order the two happened in,
-/// not by the engine's state (which the stop often comes before) nor by what
-/// an earlier read found (a session never read, or read before this turn
-/// began, has nothing to judge by). A read that landed on the session before
-/// its turn's end was written, with the engine not yet reading the agent at
-/// rest, leaves it unread too. So the hold ends on every path of the read,
-/// and a stop nothing asked a read after, a device's, holds nothing.
-fn stop_read_owed(agent: &SessionAgentPayload) -> bool {
-    record(agent).is_some_and(|record| {
-        record.runs_unsettled
-            || (agent.hook.stop_order > 0 && agent.hook.stop_order > record.read_answered)
-    })
 }
 
 /// Whether the engine ended the agent's turn and its session is not read yet:
@@ -2040,6 +2003,43 @@ mod tests {
         row.wait = Some(AgentWait::Background);
         settle(&mut row);
         assert_eq!(row.turn.started_at_unix_ms, Some(500));
+    }
+
+    /// Review of #3298, verify F1: the agent's own list at its turn's end
+    /// is the first word of what it left running, before any read of it,
+    /// and the session read adds to it or, proving the work died with its
+    /// process, ends it.
+    #[test]
+    fn the_tasks_the_turn_end_listed_are_a_wait_until_the_read_proves_them_dead() {
+        let mut payload = payload("idle", 3, Some(HookTurn::Done));
+        payload.agents[0].hook = Hook::reported(Some(HookTurn::Done), false).background(1);
+        let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
+        assert_eq!(background_left(&row), 1, "no read has landed");
+        let read = |devices, subagents, vanished| {
+            Some(crate::request_view::RowFacts {
+                record: Record::default().wake(devices, subagents, vanished),
+                ..Default::default()
+            })
+        };
+        // A read that finds the same shell, or more, counts the larger once.
+        row.row_facts = read(1, 0, false);
+        assert_eq!(background_left(&row), 1);
+        row.row_facts = read(3, 1, false);
+        assert_eq!(
+            background_left(&row),
+            2,
+            "the read's tasks are not subagents"
+        );
+        // A read that has not caught up with the shell never lowers the wait.
+        row.row_facts = read(0, 0, false);
+        assert_eq!(background_left(&row), 1);
+        // The work died with its process: nothing is left to wait on.
+        row.row_facts = read(0, 0, true);
+        assert_eq!(background_left(&row), 0);
+        // A report with no list is the read's alone, as it was.
+        row.hook = Hook::reported(Some(HookTurn::Done), false);
+        row.row_facts = read(2, 0, false);
+        assert_eq!(background_left(&row), 2);
     }
 
     #[test]

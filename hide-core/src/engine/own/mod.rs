@@ -6496,8 +6496,9 @@ mod tests {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             };
-            facts.record(&pane, &report, 0, 0).unwrap();
+            facts.record(&pane, &report, 0).unwrap();
             engine
                 .hook_session(&pane, "claude-code", "s-1", None)
                 .unwrap();

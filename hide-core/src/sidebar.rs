@@ -1001,6 +1001,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         lineage_collapsed: false,
         sleep: None,
         row_facts: agent.facts,
+        hook: agent.hook,
         notification_pending: agent.notification_pending,
         notification_finalized: agent.notification_finalized,
         awaited_replies: Vec::new(),

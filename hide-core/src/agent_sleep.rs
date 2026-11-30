@@ -1044,6 +1044,7 @@ mod tests {
             lineage_collapsed: false,
             sleep: None,
             row_facts: None,
+            hook: crate::agent_state::agent_turn::Hook::default(),
             notification_pending: false,
             notification_finalized: false,
             awaited_replies: Vec::new(),

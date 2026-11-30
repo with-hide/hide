@@ -147,18 +147,6 @@ pub(crate) struct PaneRecord {
     /// never ran. Not saved, as `turns_seq` is not.
     #[serde(skip)]
     pub(crate) unrecorded: Option<(String, u64)>,
-    /// Where the newest read this worker asked of the session through
-    /// `read_again` was asked, in the order of session reads
-    /// (`crate::read_order`); zero when none was. Not saved.
-    #[serde(skip)]
-    pub(crate) read_asked: u64,
-    /// Where the newest read of the session that has answered, by landing or
-    /// by failing, started in that order. A hook's stop is read once this is
-    /// past the stop's own place (`agent_state::agent_turn::Record`); unlike
-    /// the facts of a read it does not stand with that read, so a read that
-    /// failed has answered. Not saved.
-    #[serde(skip)]
-    pub(crate) read_answered: u64,
     /// The stopped lifecycle state whose final analysis must land before
     /// announcing Done. Ephemeral: restarting never replays old notices.
     #[serde(skip)]
@@ -475,20 +463,6 @@ impl PaneRecord {
                 vanished: turns.wake_vanished(),
             },
         ))
-    }
-
-    /// Whether a stop the agent's hook reports is not read yet: the read that
-    /// stands saw the session's turn still running and was made before the
-    /// engine read the agent at rest. Like every fact of the read it stands
-    /// only with the read (`turns_seq`), so a read that failed, was refused
-    /// or belongs to an earlier engine takes it away with the rest.
-    pub(crate) fn turn_unsettled(&self) -> bool {
-        self.turns_seq.is_some()
-            && !self.turns_at_rest
-            && self
-                .turns
-                .as_ref()
-                .is_some_and(hide_session::turns::TurnTracker::runs)
     }
 
     /// How the session's last turn ended, with the engine state it was read

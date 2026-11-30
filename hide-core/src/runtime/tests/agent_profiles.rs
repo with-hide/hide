@@ -790,6 +790,7 @@ fn a_finished_wrapper_start_frees_the_profile_it_did_not_run_in() {
                 )]),
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();

@@ -172,6 +172,7 @@ A pane the engine has stopped listing has its file swept on the next session boo
 | `counts.working` | Subagents currently running |
 | `counts.done` | Subagents this session has finished |
 | `turn` | `working`, `done`, `waiting` or `idle`, when the event says one ([The turn the hook reports](turn-and-subagents.md#the-turn-the-hook-reports)) |
+| `background` | With Claude Code's own `Stop` (a subagent's names an `agent_id` and says none): how many tasks other than subagents its `background_tasks` lists as `running`, such as a shell started in the background; `0` for a list that names none, absent from an input with no list (Claude Code before 2.1.332) and from every other event and agent ([The tasks a turn end lists](turn-and-subagents.md#the-tasks-a-turn-end-lists)) |
 | `refused` | With a `done` turn the provider refused (`StopFailure`): `kind` (`limit` for a usage or rate limit, else `error`) and `line`, the first line of what the agent wrote of it, at most 200 bytes (`report::HookRefusal`) |
 
 No adapter can observe a blocked subagent from the events it has, so the blocked count stays unknown rather than being drawn as a zero.

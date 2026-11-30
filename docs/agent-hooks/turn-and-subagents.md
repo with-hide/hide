@@ -81,6 +81,16 @@ The parent's `Stop` replaces the running ids with the ones it lists: a subagent 
 A `Stop` that lists nothing (an input cut off, or a Claude Code that sends no `background_tasks`) changes nothing; nothing sweeps, since no signal says a running subagent ended.
 The running ids are capped at 256 per session, the remembered finished ids at 256 (the oldest go first, and the done count keeps them); crossing the running cap fails the event and is written down as the pane's last report failure.
 
+### The tasks a turn end lists
+
+Claude Code 2.1.332 lists what runs at the instant its turn ends in the `Stop` input's `background_tasks`: a shell it started in the background is `{"type": "shell", "status": "running", "description", "command"}`, beside the subagents above, and the shell's end wakes the agent into a turn of its own whose `Stop` lists `[]`.
+The helper reports the count of running tasks other than subagents with the turn's end (`HookStatusReport::background`, read by `counters::SubagentInput`), the core keeps it with the `done` turn it came with (`agent_hooks::facts`, `Hook::background`), and the turn rests as waiting on them at once (`agent_turn::background_left`), with no finished notice until the turn that follows ends with nothing running.
+This is the only same-instant fact there is: the engine's state moves tens of milliseconds after the hook, and Claude Code writes the session file's `turn_duration` record 250 to 390 ms after the last assistant record, so a rule that holds a stop for a read of it cannot say, when the stop comes, what the turn left.
+The wait ends with the next turn end's list (a turn that goes on, waits or rests carries none), or when the session read proves the work died with its process (`wake_vanished`); the read's own count of running tasks adds to it and never lowers it, so a read that has not seen the shell yet changes nothing.
+A shell that is killed from `/tasks` with no wake sends no hook event, so its wait stands until the session's next hook event.
+Claude Code before 2.1.332, a hook binary or device node of an earlier build (a node of another protocol is refused at its Hello), and every other agent send no list: their turn rests at the stop's word, as it did, and a shell it left shows as a wait when the session read finds it.
+Regression owners: `claude_subagent_counts::a_turn_end_reports_how_many_background_tasks_other_than_subagents_the_agent_lists_running`, `runtime::tests::turn_authority::a_stop_that_lists_a_running_shell_rests_waiting_at_once_and_is_announced_when_it_ends`, `agent_turn::tests::the_tasks_the_turn_end_listed_are_a_wait_until_the_read_proves_them_dead`.
+
 Codex names every subagent too (`agent_id`, the subagent's thread id, beside the main session's `session_id` in every subagent event), and sends these facts (Codex 0.167.2, measured in an interactive session with both of its subagent tool sets, the current one and the older one some models and old sessions still use):
 
 - The main agent's `Stop` fires while subagents still run, each of which sends its `SubagentStop` when it ends; with the older tools the `Stop` even comes before the subagents' `SubagentStart`.

@@ -569,17 +569,6 @@ impl TurnTracker {
             })
     }
 
-    /// Whether the last turn still runs as the records read it: it began,
-    /// no end is written and nobody answered it. `false` where the records
-    /// cannot say.
-    pub fn runs(&self) -> bool {
-        !self.unreadable
-            && self
-                .last
-                .as_ref()
-                .is_some_and(|turn| !turn.answered && turn.end.is_none())
-    }
-
     /// Whether the records read hold something a dialog could ask the
     /// operator about: a native question or plan waiting, a call of this turn
     /// with no result yet, or records that do not settle what the turn waits
@@ -1245,27 +1234,6 @@ mod tests {
         tracker.fold(0, &TurnMark::Plan { turn: id("t1") });
         tracker.fold(10, &TurnMark::Completed { turn: id("t1") });
         assert_eq!(tracker.waiting(), None);
-    }
-
-    /// A turn runs while it began and no end is written, whatever the agent
-    /// replied meanwhile; records that cannot say read as not running, never
-    /// as running.
-    #[test]
-    fn a_turn_runs_until_its_end_is_written() {
-        let started = TurnMark::Started {
-            turn: id("t1"),
-            mode: TurnMode::Other,
-        };
-        assert!(folded(std::slice::from_ref(&started)).runs());
-        assert!(folded(&[started.clone(), TurnMark::Reply]).runs());
-        assert!(!folded(&[]).runs(), "no turn read");
-        for end in [
-            TurnMark::Completed { turn: id("t1") },
-            TurnMark::Aborted { turn: id("t1") },
-        ] {
-            assert!(!folded(&[started.clone(), TurnMark::Reply, end]).runs());
-        }
-        assert!(!folded(&[started, TurnMark::Unreadable]).runs());
     }
 
     #[test]

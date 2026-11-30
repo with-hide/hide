@@ -84,6 +84,14 @@ pub struct HookStatusReport {
     /// that says a turn and carries none ends the one before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<HookAsked>,
+    /// How many tasks other than subagents the agent's own list says run as
+    /// its turn ends (Claude Code's `Stop` input, `background_tasks`: a shell
+    /// it started in the background): the turn waits on them, and the core
+    /// rests it as waiting at once instead of waiting for the session read
+    /// that would show them. Absent on every other event and from an agent
+    /// whose input has no such list, and zero is a list that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<u32>,
 }
 
 /// The most bytes of a command a permission request reports. A card shows
@@ -641,6 +649,7 @@ mod tests {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         assert_eq!(
             serde_json::to_value(&report).unwrap(),

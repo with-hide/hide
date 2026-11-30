@@ -2802,6 +2802,10 @@ pub struct SidebarAgentSnapshot {
     /// block is built from (PRD overview-request-view D-14).
     #[serde(skip_serializing)]
     pub(crate) row_facts: Option<crate::request_view::RowFacts>,
+    /// What the agent's hook reported of its turn, carried to the turn alone
+    /// (`agent_state::agent_turn`): the tasks its end listed as running.
+    #[serde(skip_serializing)]
+    pub(crate) hook: crate::agent_state::agent_turn::Hook,
     /// Notification delivery waits for the final turn-end analysis; the
     /// visible row continues to follow its own activity and demand facts.
     pub notification_pending: bool,

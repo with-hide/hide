@@ -1208,6 +1208,7 @@ fn a_hook_turn_ends_when_the_session_file_reads_an_interruption_after_it() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
@@ -1303,6 +1304,7 @@ fn a_hook_turn_whose_session_left_no_record_ends_at_rest() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1377,6 +1379,7 @@ fn an_interruption_the_session_file_reads_closes_the_open_approvals() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1501,6 +1504,7 @@ fn a_hook_turn_ends_on_the_session_files_interruption_with_summaries_off() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1614,6 +1618,7 @@ fn a_hook_turn_whose_prompt_the_session_file_shows_unanswered_ends_at_rest() {
                     account: None,
                     refused: None,
                     asked: None,
+                    background: None,
                 },
             )
             .unwrap();
@@ -1759,6 +1764,7 @@ fn an_approval_ends_when_the_session_file_reads_the_refused_calls_result() {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
