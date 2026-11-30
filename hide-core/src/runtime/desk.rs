@@ -2336,6 +2336,7 @@ mod tests {
                     state: hide_kit::ComponentState::Installed,
                     why: None,
                     location: None,
+                    repairs: false,
                 },
                 hook: None,
                 partial: false,

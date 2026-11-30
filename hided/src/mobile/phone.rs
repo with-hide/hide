@@ -2678,22 +2678,19 @@ async fn input(
             if reply && sent.is_ok() {
                 writer.note_submit(&core_pane_id);
             }
-            // ■'s answer: keys that may have landed pause the pane's waiting
-            // words; a refusal that typed nothing leaves them as they were.
-            if stopping {
-                let landed = sent
-                    .as_ref()
-                    .map_or_else(|unwritten| !unwritten.certain(), |_| true);
-                if let Err(message) = writer
-                    .config
-                    .core
-                    .interrupt(&core_pane_id, hide_core::InterruptStep::Answered { landed })
-                {
-                    hide_core::diagnostic!(json!({
-                        "component": "mobile_phone", "kind": "input.interrupt_unsettled",
-                        "pane_id": core_pane_id, "message": message,
-                    }));
-                }
+            // ■'s answer, as the write came back: the core pauses the pane's
+            // waiting words when the keys may have landed, and takes the
+            // screen's refusal as a fact of the turn.
+            if stopping
+                && let Err(message) = writer.config.core.interrupt(
+                    &core_pane_id,
+                    hide_core::InterruptStep::Answered { written: sent },
+                )
+            {
+                hide_core::diagnostic!(json!({
+                    "component": "mobile_phone", "kind": "input.interrupt_unsettled",
+                    "pane_id": core_pane_id, "message": message,
+                }));
             }
             sent.map(|()| Written::Typed).map_err(|unwritten| {
                 if unwritten.certain() {

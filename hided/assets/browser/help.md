@@ -8,7 +8,7 @@ A web page, a blank one, and an HTML file are driven alike: a file of your check
 
 ## Commands
 
-    hide browser snapshot <display> [--interactive] [--diff | --grep <pattern>]
+    hide browser snapshot <display> [--interactive] [--diff | --grep <pattern>] [--json]
     hide browser click <display> (@ref | --text <label> | --xy <x> <y> [--space css|image])
     hide browser fill <display> @ref <text>
     hide browser type <display> <text>
@@ -19,13 +19,14 @@ A web page, a blank one, and an HTML file are driven alike: a file of your check
     hide browser wait <display> (--text <text> | --selector <selector|@ref> [--gone]) [--timeout <ms>]
     hide browser screenshot <display> <path> [--ref @ref]
     hide browser eval <display> <expression>
-    hide browser console <display>
-    hide browser network <display>
+    hide browser console <display> [--json]
+    hide browser network <display> [--json]
 
 click, fill, type, press, hover, drag and scroll also take `--verify <ms>` (how long to wait before checking what changed, default 300, at most 10000) or `--no-verify`.
 `wait --timeout` defaults to 5000 and is at most 60000.
 `press` knows Enter, Tab, Escape, Backspace, Delete, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp and PageDown.
 Put `--` before a value that starts with `--`.
+`snapshot`, `console` and `network` print text; with `--json` they print it as `{"ok":true,"value":"<the text>"}`.
 
 ## Reading a page
 
@@ -66,7 +67,7 @@ While a frame that did not answer may be the ref's frame, the ref cannot be told
 
 ## Acting and checking
 
-An action answers with one line of JSON: what it did, `changed`, and `next`, the command to look again.
+An action answers with one line of JSON, `{"ok":true,"value":{…}}`: what it did, `changed`, and `next`, the command to look again.
 `changed` lists the snapshot lines the action added (`+`) or removed (`-`), checked again for about two seconds on a slow page.
 "no visible change within ~2s" means the action was sent but nothing showed yet: confirm with `wait` or `snapshot --diff` before you repeat it, or you may submit twice.
 After three actions in a row that changed nothing, the answer says you are likely stuck: try another element, dismiss what covers the page, or hand off to the operator.
@@ -94,10 +95,10 @@ A selected View of a Workspace that is not in front takes input and screenshots 
 
 ## When something fails
 
-A failure prints one line of JSON, `{"ok":false,"reason":...,"display":...,"next_action":...}`, and exits non-zero.
-Follow `next_action`; the reasons you will meet:
+A failure prints one line of JSON, `{"ok":false,"error":{"code":...,"message":...,"display":...}}`, and exits non-zero.
+Follow `error.message`; the codes you will meet:
 
-| reason | what to do |
+| code | what to do |
 | --- | --- |
 | `ref_stale` | Take a fresh snapshot and use its refs. |
 | `target_hidden` | The element is not visible; find a visible one in a snapshot. |

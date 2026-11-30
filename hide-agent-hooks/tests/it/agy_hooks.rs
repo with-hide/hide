@@ -33,9 +33,9 @@ const FAKE_HIDE: &str = r#"#!/bin/sh
 echo "$@" >> "${HOME%/*}/hide-calls"
 case "$1 $2" in
   "workspace bootstrap") echo '{"ok":true,"reference":"/x"}' ;;
-  "inbox --hook") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"]}}' ;;
-  "inbox --confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
-  "workspace status") cat >> "${HOME%/*}/hide-reports"; echo >> "${HOME%/*}/hide-reports"; exit 1 ;;
+  "hook letter_pull") echo '{"ok":true,"result":{"context":"LETTER-FOR-THIS-PANE","ids":["letter-1"]}}' ;;
+  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-1"]}}' ;;
+  "hook status") cat >> "${HOME%/*}/hide-reports"; echo >> "${HOME%/*}/hide-reports"; exit 1 ;;
   *) exit 1 ;;
 esac
 "#;
@@ -192,12 +192,12 @@ impl Machine {
         })
     }
 
-    /// The calls `hide` was asked for `inbox`.
+    /// The letter requests the stand-in was asked.
     fn inbox_calls(&self) -> Vec<String> {
         std::fs::read_to_string(self.root.join("hide-calls"))
             .unwrap_or_default()
             .lines()
-            .filter(|line| line.starts_with("inbox"))
+            .filter(|line| line.starts_with("hook letter_"))
             .map(str::to_owned)
             .collect()
     }
@@ -363,8 +363,8 @@ fn a_prompts_first_model_call_injects_the_panes_letter_and_then_confirms_it() {
     assert_eq!(
         machine.inbox_calls(),
         [
-            format!("inbox --hook --session {CONVERSATION}"),
-            "inbox --confirm letter-1".to_owned(),
+            format!("hook letter_pull --session {CONVERSATION}"),
+            "hook letter_confirm letter-1".to_owned(),
         ]
     );
 
@@ -381,8 +381,8 @@ fn a_prompts_first_model_call_injects_the_panes_letter_and_then_confirms_it() {
     assert_eq!(
         machine.inbox_calls()[2..],
         [
-            format!("inbox --hook --session {CONVERSATION} --tool"),
-            "inbox --confirm letter-1".to_owned(),
+            format!("hook letter_pull --session {CONVERSATION} --tool"),
+            "hook letter_confirm letter-1".to_owned(),
         ]
     );
 
@@ -420,7 +420,7 @@ fn a_prompts_first_model_call_names_its_prompt_by_digest() {
     assert_eq!(
         machine.inbox_calls()[0],
         format!(
-            "inbox --hook --prompt-digest \
+            "hook letter_pull --prompt-digest \
              d5f5d18e68c6739345b7f53abb632b17c1c3663c1aebedc5a7d23987ec1ae706 \
              --session {CONVERSATION}"
         )

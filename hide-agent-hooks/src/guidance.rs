@@ -862,36 +862,58 @@ fn entry_is_mine(agent: GuidanceAgent, entry: &Value, install: Option<&str>) -> 
     let Some(install) = install else {
         return true;
     };
+    crate::route::owns_entry(install, entry_install(entry).as_deref(), || {
+        entry_helper(agent, entry).is_some_and(|helper| !Path::new(&helper).exists())
+    })
+}
+
+/// The installation a Hide entry names, none for one an earlier build wrote
+/// without a name.
+fn entry_install(entry: &Value) -> Option<String> {
     let mut found = Vec::new();
     strings(entry, &mut found);
     let words: Vec<String> = found
         .into_iter()
         .map(|text| decoded_windows_command(text).unwrap_or_else(|| text.to_owned()))
         .collect();
-    let named = crate::route::install_in_command(&words.join(" "))
+    crate::route::install_in_command(&words.join(" "))
         .ok()
-        .flatten();
-    crate::route::owns_entry(install, named.as_deref(), || {
-        entry_helper(agent, entry).is_some_and(|helper| !Path::new(&helper).exists())
-    })
+        .flatten()
 }
 
 /// Takes the installation `install`'s own hooks out of `list`
 /// ([`entry_is_mine`]) and nothing else. A group another tool shares with
 /// Hide (`{"matcher": "*", "hooks": [hide, theirs]}`) keeps the other tool's
 /// hook and loses only Hide's; a group left with no hook goes, and so does a
-/// flat entry of Hide's. Returns how many of Hide's hooks were taken out.
-fn strip_owned(agent: GuidanceAgent, list: &mut Vec<Value>, install: Option<&str>) -> usize {
+/// flat entry of Hide's. Returns how many of Hide's hooks were taken out; the name of another
+/// installation whose entry is taken with them goes into `taken`.
+fn strip_owned(
+    agent: GuidanceAgent,
+    list: &mut Vec<Value>,
+    install: Option<&str>,
+    taken: &mut crate::install::Taken,
+) -> usize {
+    let mut taken_one = |entry: &Value| {
+        if !entry_is_mine(agent, entry, install) {
+            return false;
+        }
+        if let Some(other) =
+            entry_install(entry).filter(|named| install.is_some_and(|install| install != named))
+        {
+            taken.insert(other);
+        }
+        true
+    };
     let mut removed = 0;
     list.retain_mut(|entry| {
         if let Some(hooks) = entry.get_mut("hooks").and_then(Value::as_array_mut) {
             let before = hooks.len();
-            hooks.retain(|hook| !entry_is_mine(agent, hook, install));
-            let taken = before - hooks.len();
-            removed += taken;
-            return taken == 0 || !hooks.is_empty();
+            hooks.retain(|hook| !taken_one(hook));
+            let gone = before - hooks.len();
+            removed += gone;
+            return gone == 0 || !hooks.is_empty();
         }
-        if entry_is_mine(agent, entry, install) {
+        if taken_one(entry) {
             removed += 1;
             return false;
         }
@@ -1082,6 +1104,18 @@ pub fn install<'a, 'h>(
     at: impl Into<AccountAt<'h>>,
     helper: impl Into<HookTarget<'a>>,
 ) -> Result<InstallOutcome, InstallFailure> {
+    install_with(agent, at, helper, |_| Ok(()))
+}
+
+/// [`install`], telling `before_write` which other installations' entries
+/// the write takes over before the file changes, as
+/// [`crate::install::install_with`] does for a settings file.
+pub fn install_with<'a, 'h>(
+    agent: GuidanceAgent,
+    at: impl Into<AccountAt<'h>>,
+    helper: impl Into<HookTarget<'a>>,
+    before_write: impl FnOnce(&crate::install::Taken) -> Result<(), String>,
+) -> Result<InstallOutcome, InstallFailure> {
     let at = at.into();
     let helper = helper.into();
     if agent.is_retired() {
@@ -1096,7 +1130,7 @@ pub fn install<'a, 'h>(
             path: agent.config_path(at).display().to_string(),
             detail: why.to_owned(),
         })?;
-    let outcome = install_any(agent, at, helper)?;
+    let outcome = install_any(agent, at, helper, before_write)?;
     if agent == GuidanceAgent::Antigravity {
         crate::antigravity_trust::prepare_read_only(at.home())?;
     }
@@ -1111,8 +1145,10 @@ fn install_any<'a>(
     agent: GuidanceAgent,
     at: AccountAt<'_>,
     helper: impl Into<HookTarget<'a>>,
+    before_write: impl FnOnce(&crate::install::Taken) -> Result<(), String>,
 ) -> Result<InstallOutcome, InstallFailure> {
     let helper = helper.into();
+    let mut taken = crate::install::Taken::new();
     let layout = agent.layout(at);
     let mut document =
         read_document(&layout.path)?.unwrap_or_else(|| HookDocument::new(blank_document(&layout)));
@@ -1141,13 +1177,13 @@ fn install_any<'a>(
             preserved += list.len() - 1;
             continue;
         }
-        strip_owned(agent, list, helper.install());
+        strip_owned(agent, list, helper.install(), &mut taken);
         preserved += list.len();
         list.push(wanted);
     }
     for key in agent.retired_keys() {
         if let Some(list) = entries(&mut document, &layout, key, false)?
-            && strip_owned(agent, list, helper.install()) != 0
+            && strip_owned(agent, list, helper.install(), &mut taken) != 0
         {
             let left = list.len();
             if left == 0 {
@@ -1162,6 +1198,12 @@ fn install_any<'a>(
             changed: false,
             preserved_entries: preserved,
         });
+    }
+    if !taken.is_empty() {
+        before_write(&taken).map_err(|detail| InstallFailure::NotWritable {
+            path: layout.path.display().to_string(),
+            detail,
+        })?;
     }
     // Grok's own file sits in `~/.grok/hooks`, which a Grok that has made
     // `~/.grok` may not have made yet; the agent's own folder is never made.
@@ -1188,6 +1230,18 @@ pub fn remove<'h>(
     at: impl Into<AccountAt<'h>>,
     install: Option<&str>,
 ) -> Result<RemoveOutcome, InstallFailure> {
+    remove_with(agent, at, install, |_| Ok(()))
+}
+
+/// [`remove`], telling `before_write` which other installations' entries
+/// each file's removal takes out with this installation's before that file
+/// changes, as [`crate::install::remove_with`] does for a settings file.
+pub fn remove_with<'h>(
+    agent: GuidanceAgent,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+    mut before_write: impl FnMut(&crate::install::Taken) -> Result<(), String>,
+) -> Result<RemoveOutcome, InstallFailure> {
     let at = at.into();
     // Every file Hide could have written to, so an entry written beside a
     // settings file is still found after a `hooks.json` appeared (Droid).
@@ -1209,7 +1263,7 @@ pub fn remove<'h>(
         preserved_entries: 0,
     };
     for layout in &layouts {
-        let outcome = remove_in(agent, layout, install)?;
+        let outcome = remove_in(agent, layout, install, &mut before_write)?;
         total.changed |= outcome.changed;
         total.removed_entries += outcome.removed_entries;
         total.preserved_entries += outcome.preserved_entries;
@@ -1243,6 +1297,7 @@ fn remove_in(
     agent: GuidanceAgent,
     layout: &Layout,
     install: Option<&str>,
+    before_write: &mut impl FnMut(&crate::install::Taken) -> Result<(), String>,
 ) -> Result<RemoveOutcome, InstallFailure> {
     let Some(mut document) = read_document(&layout.path)? else {
         return Ok(RemoveOutcome {
@@ -1253,6 +1308,7 @@ fn remove_in(
     };
     let mut removed = 0;
     let mut preserved = 0;
+    let mut others = crate::install::Taken::new();
     let keys = agent
         .slots()
         .iter()
@@ -1262,7 +1318,7 @@ fn remove_in(
         let Some(list) = entries(&mut document, layout, key, false)? else {
             continue;
         };
-        let taken = strip_owned(agent, list, install);
+        let taken = strip_owned(agent, list, install, &mut others);
         removed += taken;
         preserved += list.len();
         if taken != 0 && list.is_empty() {
@@ -1275,6 +1331,12 @@ fn remove_in(
             removed_entries: 0,
             preserved_entries: preserved,
         });
+    }
+    if !others.is_empty() {
+        before_write(&others).map_err(|detail| InstallFailure::NotWritable {
+            path: layout.path.display().to_string(),
+            detail,
+        })?;
     }
     if layout.own_file && only_scaffolding(&document, layout) {
         std::fs::remove_file(&layout.path).map_err(|error| InstallFailure::NotWritable {

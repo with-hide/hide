@@ -49,7 +49,7 @@ class PaneCommand:
             value = None
         reason = None
         if isinstance(value, dict) and value.get("ok") is False:
-            reason = value.get("reason")
+            reason = (value.get("error") or {}).get("code")
         elif self.code:
             reason = self.stderr.strip()
         if isinstance(reason, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,127}", reason):
@@ -392,7 +392,7 @@ class Runtime:
                     if self.owner.cancelled.wait(min(0.15, max(0, deadline.end - time.monotonic()))):
                         raise Cancelled("run_cancelled")
                     continue
-                raw_reference = answer.get("reference")
+                raw_reference = (answer.get("value") or {}).get("reference")
                 if not isinstance(raw_reference, str) or not raw_reference:
                     raise ProcessError("private_checkout_not_registered: unreadable_answer")
                 reference = Path(raw_reference)

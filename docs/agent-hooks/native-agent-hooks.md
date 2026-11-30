@@ -26,10 +26,10 @@ The helper (`src/bin/hide-agent-hooks.rs`, `run_basic_hook`; the payload and ans
 | Turn end | `Stop`: `subagentType` marks a subagent's own stop, `backgroundTasks` lists what still runs, `stopHookActive` prevents another letter pull; due letters go in `{"decision":"block","reason":<letters>}` |
 
 The refusal's reason and every rule of what is refused are the opener guard's above, through the same `guard_refusal`.
-A call that runs, in a pane and with a session in its payload, then asks for the letters (`hide inbox --hook --session <id> --tool`) due while the agent works and answers them as the row above shows, confirming them once the answer is printed ([docs/delivery.md: Letters while the agent works](../delivery.md#letters-while-the-agent-works)); a refused call carries none, and the Pre entry has no matcher so every tool reaches that path.
+A call that runs, in a pane and with a session in its payload, then asks for the letters due while the agent works (the letter pull at the `tool` point) and answers them as the row above shows, confirming them once the answer is printed ([docs/delivery.md: Letters while the agent works](../delivery.md#letters-while-the-agent-works)); a refused call carries none, and the Pre entry has no matcher so every tool reaches that path.
 Grok's `UserPromptSubmit` reads `prompt` and the native session, sends only the trimmed prompt's digest and session to the core, and prints and confirms nothing, because Grok discards its stdout.
 Its `Stop` reads the payload once for both the subagent count and turn-end letters; a child stop, missing session or malformed payload takes none.
-It asks for them as `hide inbox --hook --session <id> --turn-end` does, prints `{"decision":"block","reason":<letters>}` when something is due, and confirms after the flush.
+It asks for them with the letter pull at the `turn_end` point, prints `{"decision":"block","reason":<letters>}` when something is due, and confirms after the flush.
 A Stop with `stopHookActive: true` makes no letter pull and allows the turn to end even if confirmation failed; it still updates the subagent count.
 Prompt, tool and Stop intake share the session parser: either `sessionId` or `session_id` is accepted, equal pairs are accepted, and conflicting pairs take no letters and record `session_conflict` without either value.
 The core recognizes a bell's turn and keeps the normal five-minute wait for letters arriving during an operator's turn ([delivery.md](../delivery.md#safe-intake-and-manual-fallback)).

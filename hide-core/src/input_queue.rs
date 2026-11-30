@@ -172,10 +172,13 @@ pub enum InterruptStep {
     /// The agent still works and asks nothing, looked at last before the
     /// keys are typed (D-24).
     Ready,
-    /// The keys' answer: `landed` when they may have reached the agent,
-    /// which pauses the line; a refusal that typed nothing leaves it as it
-    /// was (B12).
-    Answered { landed: bool },
+    /// The keys' answer, the write as it came back: keys that may have
+    /// reached the agent pause the line, and a refusal that typed nothing
+    /// leaves it as it was (B12); the screen's own refusal is a fact the
+    /// agent's turn takes.
+    Answered {
+        written: Result<(), crate::operator_input::Unwritten>,
+    },
 }
 
 /// How a typed line ended.

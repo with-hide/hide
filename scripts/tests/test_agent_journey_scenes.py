@@ -181,7 +181,7 @@ class Repetitions(unittest.TestCase):
         pane = "p1"
 
         def hide(self, args):
-            return {"result": {"state": "pending", "bell_attempts": 0}}
+            return {"value": {"state": "pending", "bell_attempts": 0}}
 
         def shown(self, letter, record, done, seconds): return {"state": "delivered", "bell_attempts": 1}
         def wait_turn(self, since, value, after, seconds): return "turn", {"events": []}, []

@@ -38,7 +38,7 @@ fn grok_observes_a_prompt_without_printing_or_confirming_its_answer() {
     assert_eq!(
         machine.calls(),
         [format!(
-            "inbox --hook --prompt-digest {} --session grok-session",
+            "hook letter_pull --prompt-digest {} --session grok-session",
             hide_agent_hooks::delivery::prompt_digest(prompt)
         )]
     );
@@ -71,8 +71,8 @@ fn grok_stop_cannot_loop_even_when_confirmation_fails() {
         assert_eq!(
             machine.calls(),
             [
-                "inbox --hook --session grok-session --turn-end",
-                "inbox --confirm letter-1",
+                "hook letter_pull --session grok-session --turn-end",
+                "hook letter_confirm letter-1",
             ]
         );
     }
@@ -371,7 +371,7 @@ fn a_grok_question_tool_stays_native_without_a_question_guard() {
         // The call ran, so the hook asked for the letters due and nothing else.
         assert_eq!(
             machine.calls(),
-            ["inbox --hook --session grok-session --tool"],
+            ["hook letter_pull --session grok-session --tool"],
             "{tool}"
         );
     }
@@ -406,8 +406,8 @@ fn a_running_tool_receives_grok_letters_while_retired_cursor_takes_none() {
     assert_eq!(
         machine.calls(),
         [
-            "inbox --hook --session grok-session --tool",
-            "inbox --confirm letter-1"
+            "hook letter_pull --session grok-session --tool",
+            "hook letter_confirm letter-1"
         ]
     );
 

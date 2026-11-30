@@ -429,16 +429,18 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   // The one working decision the desktop reads too: the row's own, from a computer that sends it.
   const working = agent ? agentWorking(agent) : false;
   const commandSince = working && running?.kind === "command" ? running.since_ms : null;
-  // While it works, the owl says what the turn does now, by the clock from when its command began or from its last word or
-  // change (Doop 02, 09); an unknown running line claims neither, since a command may run among the calls the computer did not keep.
+  // While it works, the owl says what the turn does now (Doop 02, 09), timed as the desktop's line is: from the turn's one
+  // start. A Mac that predates the turn times it as it did, from its command's start or the last word or change. An
+  // unknown running line draws no owl, since a command may run among the calls the computer did not keep.
+  const footed = working && running?.kind !== "unknown";
   const lastAt = lines.findLast((line) => line.kind === "agent")?.atMs ?? 0;
-  const since = commandSince ?? (working && running?.kind !== "unknown" ? Math.max(lastAt, agent?.changed_at_unix_ms ?? 0) || null : null);
+  const since = !footed ? null : agent?.turn ? (agent.turn.started_at_unix_ms ?? null) : (commandSince ?? (Math.max(lastAt, agent?.changed_at_unix_ms ?? 0) || null));
   const phase = commandSince !== null ? "other" : conversationPhase(turns.at(-1));
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   // A row keeps the key it was drawn with while one of its keys still names it (`carryKeys`), as the desktop's thread keeps
   // it, so an older page that extends a run at its start does not draw that run anew; only the last drawing's keys are kept.
   const drawnKeys = useRef<ReadonlySet<string>>(new Set());
-  const rows = useMemo(() => carryKeys(conversationRows(turns, { working, open, handed: false, foot: since !== null || ask !== null }), drawnKeys.current), [turns, working, open, since, ask]);
+  const rows = useMemo(() => carryKeys(conversationRows(turns, { working, open, handed: false, foot: footed || ask !== null }), drawnKeys.current), [turns, working, open, footed, ask]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);
@@ -470,7 +472,7 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const capped = before !== null && count >= MAX_MESSAGES;
   const foot = (
     <>
-      {since !== null ? <WorkingLine phase={phase} since={since} /> : null}
+      {footed ? <WorkingLine phase={phase} since={since} /> : null}
       {ask ? <AskCard ask={ask} disabled={disabled} /> : null}
     </>
   );

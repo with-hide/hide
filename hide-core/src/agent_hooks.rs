@@ -157,6 +157,7 @@ mod tests {
                 state,
                 why: None,
                 location: None,
+                repairs: crate::model::reinstall_repairs(state, None, true),
             }],
             ..Default::default()
         };
@@ -194,6 +195,7 @@ mod tests {
             state,
             why: None,
             location: None,
+            repairs: crate::model::reinstall_repairs(state, None, true),
         };
         let kit = |id: &str, hook| crate::model::KitSnapshot {
             agents: vec![crate::model::KitAgentSnapshot {

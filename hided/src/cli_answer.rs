@@ -25,7 +25,7 @@
 //! and a real answer of the real `hide` checks a mission's and an
 //! automation's, whose answers have no typed schema there.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::OnceLock;
 
 /// Each refusal code the core writes in its old spelling, and the spelling
@@ -102,9 +102,8 @@ pub const VARIABLES: &[(&str, &str)] = &[(crate::env::HIDE_ACCESS, crate::env::H
 pub const SECTIONS: &[(&str, &str)] = &[("access", "bot")];
 
 /// Where one command's answer carries what [`FIELDS`] and [`CODES`]
-/// rename. A path is read inside the answer (the line's `value`, or its
-/// `result` on the topics that still print that) or, for `refused`, inside a
-/// refusal's `error`: `""` is the object itself, a name steps into a key,
+/// rename. A path is read inside the answer (the line's `value`, once the
+/// line is in the one shape) or, for `refused`, inside a refusal's `error`: `""` is the object itself, a name steps into a key,
 /// and `[]` into each item of a list.
 #[derive(Clone, Copy, Debug)]
 pub struct Renames {
@@ -300,14 +299,15 @@ pub fn text_for(command: &[&str], error: &str) -> String {
 }
 
 /// `line`, an answer of `command` (its current words), as the command line
-/// prints it.
-pub fn line_for(command: &[&str], mut line: Value) -> Value {
+/// prints it: in the one shape, `{"ok":true,"value":…}` or
+/// `{"ok":false,"error":{"code","message",…}}`, with the old words renamed.
+pub fn line_for(command: &[&str], line: Value) -> Value {
     if kept(command) {
         return line;
     }
+    let mut line = shaped(command, line);
     if line.get("ok") == Some(&Value::Bool(false)) {
         rename_code(line.pointer_mut("/error/code"));
-        rename_code(line.get_mut("reason"));
     }
     let Some(renames) = RENAMES
         .iter()
@@ -316,14 +316,12 @@ pub fn line_for(command: &[&str], mut line: Value) -> Value {
     else {
         return line;
     };
-    for key in ["value", "result"] {
-        if let Some(answer) = line.get_mut(key) {
-            for path in renames.fields {
-                at(answer, path, &mut rename_fields);
-            }
-            for path in renames.codes {
-                at(answer, path, &mut |value| rename_code(Some(value)));
-            }
+    if let Some(answer) = line.get_mut("value") {
+        for path in renames.fields {
+            at(answer, path, &mut rename_fields);
+        }
+        for path in renames.codes {
+            at(answer, path, &mut |value| rename_code(Some(value)));
         }
     }
     if let Some(error) = line.get_mut("error") {
@@ -332,6 +330,124 @@ pub fn line_for(command: &[&str], mut line: Value) -> Value {
         }
     }
     line
+}
+
+/// A refusal's own keys, which keep their names under `error`
+/// (`changes.md` S4). `request_id` is among them only beside `applied`,
+/// where it is the caller's retry key ([`shaped`]).
+pub const REFUSAL_KEYS: &[&str] = &[
+    "detail",
+    "applied",
+    "view_id",
+    "display",
+    "page",
+    "result",
+    "request_id",
+];
+
+/// What a success on the result side carries beside `result` that is part
+/// of its answer, and so moves into the `value` (`design.md` D1): a loaded
+/// page (P+), a View's context and the View (C+), and a pane's reference
+/// (B+).
+const ANSWER_KEYS: &[&str] = &["page", "context", "view", "reference"];
+
+/// A success's round trip, which the one shape does not print: the
+/// transport tag, the daemon's own request id and a hook's installation.
+const ROUND_TRIP_KEYS: &[&str] = &["type", "request_id", "install"];
+
+/// `line`, an answer of `command`, in the one shape: the one place each
+/// shape 1.2.13 printed becomes it (`design.md` D1). The daemon, the core
+/// and the commands answer in those shapes, from this Hide and from an older
+/// one alike, so no printer writes the envelope itself.
+///
+/// - A page action's record (A+, `{"ok":true,"clicked":…}`, `eval`'s
+///   `{"ok":true,"value":V}`, or `{"ok":true,"value":V,"type":T}` for a
+///   value with no JSON form) is the `value` whole: the page printer
+///   (`browser_page::run`) is its only source and always hands that record,
+///   whose `eval` form is the same bytes as a line in the one shape. A text
+///   a page command was asked to print as JSON (T) is the `value` as it is.
+/// - A success on the result side (R+, R2+, P+, and C+ and B+ with no
+///   `result`): `result` is the `value`, the keys of [`ANSWER_KEYS`] move
+///   into it, and those of [`ROUND_TRIP_KEYS`] go.
+/// - A refusal on the result side (R-, R2-, P-, U-): `reason` and
+///   `next_action` are the `error`'s `code` and `message`, and the keys of
+///   [`REFUSAL_KEYS`] move under `error` by the same names; `request_id`
+///   is the daemon's own round trip, except beside `applied`, where it is
+///   the key the caller retries with.
+///
+/// A key no move names stays where it was, after `ok` and the `value` or
+/// `error`; a line already in the one shape is only put in that order, and
+/// one with no `ok` is printed as it is.
+fn shaped(command: &[&str], line: Value) -> Value {
+    let page_action = matches!(command, ["browser", verb, ..]
+        if crate::browser_page::VERBS.contains(verb));
+    let mut map = match line {
+        Value::String(_) if page_action => return json!({"ok": true, "value": line}),
+        Value::Object(map) => map,
+        other => return other,
+    };
+    match map.get("ok") {
+        Some(Value::Bool(true)) if page_action => {
+            map.remove("ok");
+            let record = Value::Object(std::mem::take(&mut map));
+            map.insert("value".to_owned(), record);
+        }
+        Some(Value::Bool(true))
+            if !map.contains_key("value")
+                && (map.contains_key("result")
+                    || ANSWER_KEYS.iter().any(|key| map.contains_key(*key))) =>
+        {
+            for key in ROUND_TRIP_KEYS {
+                map.remove(*key);
+            }
+            let mut value = map
+                .remove("result")
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+            if let Value::Object(answer) = &mut value {
+                for key in ANSWER_KEYS {
+                    if let Some(moved) = map.remove(*key) {
+                        answer.insert((*key).to_owned(), moved);
+                    }
+                }
+            }
+            map.insert("value".to_owned(), value);
+        }
+        Some(Value::Bool(false)) if !map.contains_key("error") && map.contains_key("reason") => {
+            map.remove("type");
+            if !map.contains_key("applied") {
+                map.remove("request_id");
+            }
+            let mut error = serde_json::Map::new();
+            error.insert(
+                "code".to_owned(),
+                map.remove("reason").unwrap_or(Value::Null),
+            );
+            if let Some(message) = map.remove("next_action") {
+                error.insert("message".to_owned(), message);
+            }
+            for key in REFUSAL_KEYS {
+                if let Some(value) = map.remove(*key) {
+                    error.insert((*key).to_owned(), value);
+                }
+            }
+            map.insert("error".to_owned(), Value::Object(error));
+        }
+        Some(Value::Bool(_)) => {}
+        _ => return Value::Object(map),
+    }
+    // `ok` first, then the answer or the error, then any key no move named.
+    let mut ordered = serde_json::Map::new();
+    ordered.insert(
+        "ok".to_owned(),
+        map.remove("ok").unwrap_or(Value::Bool(true)),
+    );
+    for key in ["value", "error"] {
+        if let Some(value) = map.remove(key) {
+            ordered.insert(key.to_owned(), value);
+        }
+    }
+    ordered.extend(map);
+    Value::Object(ordered)
 }
 
 fn rename_code(value: Option<&mut Value>) {
@@ -385,7 +501,6 @@ fn at(value: &mut Value, path: &str, act: &mut dyn FnMut(&mut Value)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn every_old_code_prints_its_new_spelling_in_a_refusal_of_either_shape() {
@@ -398,7 +513,7 @@ mod tests {
             let result_side = json!({"ok": false, "reason": old, "next_action": "m"});
             assert_eq!(
                 line_for(&["mission", "node"], result_side),
-                json!({"ok": false, "reason": new, "next_action": "m"}),
+                json!({"ok": false, "error": {"code": new, "message": "m"}}),
             );
         }
         // A code that did not move, and a `reason` of a success, stay.
@@ -472,7 +587,7 @@ mod tests {
     /// own settings, a page's result.
     #[test]
     fn an_authored_or_saved_machine_key_is_never_renamed() {
-        let mission = json!({"ok": true, "result": {"mission": {
+        let mission = json!({"ok": true, "value": {"mission": {
             "checkers": {"machine": "legacy", "access": "x", "workspace": "w"},
             "plan": {"nodes": [{"key": "n1", "machine": "authored"}]},
             "nodes": [{"key": "n1", "machine": "d1",
@@ -481,7 +596,7 @@ mod tests {
         }}});
         assert_eq!(
             line_for(&["mission", "show"], mission),
-            json!({"ok": true, "result": {"mission": {
+            json!({"ok": true, "value": {"mission": {
                 "checkers": {"machine": "legacy", "access": "x", "workspace": "w"},
                 "plan": {"nodes": [{"key": "n1", "machine": "authored"}]},
                 "nodes": [{"key": "n1", "device_id": "d1",
@@ -489,7 +604,7 @@ mod tests {
                                          "evidence": {"machine": "kept"}}]}],
             }}})
         );
-        let letter = json!({"ok": true, "result": {"id": "l1", "body": "{\"machine\":\"m\"}",
+        let letter = json!({"ok": true, "value": {"id": "l1", "body": "{\"machine\":\"m\"}",
                                                   "sender": {"machine": "kept"}}});
         assert_eq!(line_for(&["letter", "show"], letter.clone()), letter);
         let store = json!({"ok": true, "value": {"machine": "d1",
@@ -499,8 +614,11 @@ mod tests {
             json!({"ok": true, "value": {"device_id": "d1",
                 "item": {"settings": {"machine": "kept", "env": {"machine": "kept"}}}}})
         );
-        let page = json!({"ok": true, "value": {"value": {"machine": "page"}}});
-        assert_eq!(line_for(&["browser", "eval"], page.clone()), page);
+        let page = json!({"ok": true, "value": {"machine": "page"}});
+        assert_eq!(
+            line_for(&["browser", "eval"], page),
+            json!({"ok": true, "value": {"value": {"machine": "page"}}})
+        );
     }
 
     #[test]
@@ -537,8 +655,8 @@ mod tests {
         let connect = json!({"ok": true, "machine": "build"});
         assert_eq!(line_for(&["connect"], connect.clone()), connect);
         assert_eq!(
-            line_for(&["device", "list"], look)["reason"],
-            "device_unavailable"
+            line_for(&["device", "list"], look),
+            json!({"ok": false, "error": {"code": "device_unavailable"}, "look": {"machine": "m"}}),
         );
     }
 
@@ -558,6 +676,91 @@ mod tests {
             text_for(&["device", "look-ssh"], "machine_unavailable"),
             "machine_unavailable"
         );
+    }
+
+    /// Each shape 1.2.13 printed (`design.md` D1), as 1.2.13 printed it,
+    /// through the edge every answer leaves by: the lines are the capture's
+    /// (`answers-1.2.13/`), or for a row the capture could not reach (one
+    /// that needs a desktop window, or a View that is open) the line
+    /// 1.2.13's source builds, named in the row; each expected line is
+    /// written from D1's table, not from this module.
+    #[test]
+    fn every_shape_1_2_13_printed_prints_in_the_one_shape() {
+        let rows: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/one-shape-rows.json")).unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for row in &rows {
+            let command: Vec<&str> = row["command"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|word| word.as_str().unwrap())
+                .collect();
+            let printed = line_for(&command, row["printed"].clone());
+            assert_eq!(
+                printed, row["format_2"],
+                "{} ({})",
+                row["row"], row["source"]
+            );
+            let keys: Vec<&String> = printed.as_object().unwrap().keys().collect();
+            let side = if printed["ok"] == true {
+                "value"
+            } else {
+                "error"
+            };
+            assert_eq!(keys, ["ok", side], "{}", row["row"]);
+            seen.insert(
+                row["row"]
+                    .as_str()
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            [
+                "A+", "B+", "C+", "P+", "P-", "R+", "R-", "R2+", "R2-", "T", "U-", "V-"
+            ],
+        );
+    }
+
+    /// A key no move names stays where it was, after the answer.
+    #[test]
+    fn a_key_no_move_names_stays_where_it_was() {
+        let other = json!({"ok": false, "reason": "r", "next_action": "n", "elsewhere": 1});
+        assert_eq!(
+            line_for(&["wait", "pr"], other),
+            json!({"ok": false, "error": {"code": "r", "message": "n"}, "elsewhere": 1}),
+        );
+        let connect = json!({"ok": true, "machine": "build"});
+        assert_eq!(line_for(&["connect"], connect.clone()), connect);
+    }
+
+    /// V+ and V-: already the one shape, printed as they are but for the
+    /// renamed words.
+    #[test]
+    fn a_line_in_the_one_shape_keeps_it() {
+        let success = json!({"ok": true, "value": {"result": 1, "reason": "kept"}});
+        assert_eq!(line_for(&["agent", "read"], success.clone()), success);
+        let refusal = json!({"ok": false, "error": {"code": "pane_unknown", "message": "m",
+                             "sent": {"bytes": 3}}});
+        assert_eq!(line_for(&["pane", "send"], refusal.clone()), refusal);
+    }
+
+    /// A line in the one shape that names `error` before `ok`, as a serde
+    /// struct of 1.2.13 printed `agent list`'s refusal (row V-), prints
+    /// `ok` first; the map compares equal in any order, so the keys are
+    /// read in order.
+    #[test]
+    fn a_line_in_the_one_shape_prints_ok_first() {
+        let reversed: Value =
+            serde_json::from_str(r#"{"error":{"code":"c","message":"m"},"ok":false}"#).unwrap();
+        let printed = line_for(&["agent", "list"], reversed);
+        let keys: Vec<&String> = printed.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["ok", "error"]);
     }
 
     #[test]

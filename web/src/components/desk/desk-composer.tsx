@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { Textarea } from "../ui/textarea";
 import { Hint } from "../ui/tooltip";
+import { useEscapeLayer } from "../ui/layer";
 import { composingKey } from "../../keys";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../ui";
@@ -118,7 +119,7 @@ export function SentAttachments({ files }: { files: readonly SentAttachment[] })
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
  * it is a plain text box.
  */
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -133,6 +134,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
   stopHint?: string;
+  /** Esc in the box stops as stop does, while stop stands: a session's conversation, where Esc stops the turn as it does
+   * in the agent's terminal. Desk's own chat keeps Esc for the room (hiding Desk's desk, closing the session beside it). */
+  escapeStops?: boolean;
   /** Drawn as the keyboard's place, as `답하기` leaves it (B29). */
   focused?: boolean;
   /** Send waits: the words have nowhere to go yet, or the last ones are still on their way. */
@@ -169,6 +173,11 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (!blocked) onSend();
     else if (!empty && held) onHeld?.();
   };
+  // Esc in the box stops what stop stops, while stop stands: an inline Escape layer, so a menu opened over the box and an
+  // input method's composition keep their own Esc, and at rest Escape goes on to what it did before (closing the session
+  // beside Desk).
+  const [inside, setInside] = useState(false);
+  useEscapeLayer(escapeStops && inside && onStop !== undefined, () => onStop?.(), false, true);
   const over = useFileDropOver();
   // A paste that carries files attaches them; words paste as words.
   const paste = (event: ClipboardEvent<HTMLElement>) => {
@@ -192,6 +201,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : "border-input")}
             data-desk-composer-frame={over ? "drop" : "rest"}
             onPasteCapture={paste}
+            onFocus={() => setInside(true)}
+            onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
             {files.length > 0 ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.

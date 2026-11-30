@@ -252,7 +252,7 @@ fn agent_exec(
         .map_err(|reason| (reason.to_owned(), "Start the agent again"))
 }
 
-/// The answer an agent hook's `hide workspace info --hook` gets, its page commands told
+/// The answer an agent hook's Workspace probe (`WorkspaceInfo`) gets, its page commands told
 /// as the command loop tells them (`Seen::scope`).
 fn workspace_info(
     core: &CoreHandle,
@@ -442,11 +442,11 @@ mod tests {
         memory_ask(event, "claude", "s-1", "", None).unwrap()
     }
 
-    /// A hook's confirmation names at most one bundle of letters, each an id
-    /// `hide inbox --confirm` would take; an empty list, an empty id, one
+    /// A hook's confirmation names at most one bundle of letters, each a
+    /// letter id; an empty list, an empty id, one
     /// that reads as a flag or one with a line break is refused before the
     /// core sees it. Whose letters they are is the core's to decide
-    /// (`hide_core::delivery`), as for the command.
+    /// (`hide_core::delivery`).
     #[test]
     fn a_letter_confirmation_names_letters_the_inbox_would_take() {
         let request = |ids: Vec<String>| HookRequest {

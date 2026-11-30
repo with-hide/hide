@@ -3293,6 +3293,7 @@ fn start_failure(code: String) -> Failure {
         | "agent_hook_off"
         | "agent_not_set_up"
         | "agent_hook_missing"
+        | "agent_too_old"
         | "agent_hook_untrusted" => Failure::Person(PauseReason::AgentMissing),
         crate::coordination::FOLDER_GONE => Failure::Person(PauseReason::FolderMissing),
         _ => Failure::Transient(code),

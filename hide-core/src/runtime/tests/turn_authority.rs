@@ -133,13 +133,24 @@ fn synced(witnesses: &Witnesses) -> (Runtime, crate::delivery::Actor) {
 fn sync_inputs(
     witnesses: &Witnesses,
 ) -> (SessionSnapshotPayload, crate::labels::overlay::LabelOverlay) {
-    let seq = 4;
+    sync_inputs_at(witnesses, 4, false)
+}
+
+/// The same at the engine's state `seq`; `unrecorded` says the read under it
+/// found no session file, which no read had found before (`read_no_record`).
+fn sync_inputs_at(
+    witnesses: &Witnesses,
+    seq: u64,
+    unrecorded: bool,
+) -> (SessionSnapshotPayload, crate::labels::overlay::LabelOverlay) {
     let mut turns = hide_session::turns::TurnTracker::default();
     for (offset, mark) in marks(witnesses.session).iter().enumerate() {
         turns.fold(offset as u64 * 10, mark);
     }
+    let owner = hide_session::label_reference_token(witnesses.kind, "id", NATIVE);
     let record = crate::labels::store::PaneRecord {
-        owner: hide_session::label_reference_token(witnesses.kind, "id", NATIVE),
+        unrecorded: unrecorded.then(|| (owner.clone().expect("a reference"), seq)),
+        owner,
         turns: Some(turns),
         turns_seq: Some(seq),
         ..Default::default()
@@ -474,4 +485,221 @@ fn a_question_read_under_an_unchanged_engine_state_never_rings_on_the_last_turn(
             "{letter:?}"
         );
     }
+}
+
+/// mission-115, one turn per agent: the conversation drew Claude Code working
+/// by its hook while its screen read it at rest, and ■ answered that there
+/// was nothing to stop, so the screen stayed showing a turn no one could
+/// stop. The screen's refusal, looked at last before the keys, is a fact the
+/// turn takes for that engine state: the row rests, and the core refuses ■
+/// as the screen did, until the engine's state moves.
+#[test]
+fn a_stop_the_screen_refused_at_rest_ends_the_turn_the_row_showed_working() {
+    use crate::model::TurnPhase;
+    use crate::operator_input::Unwritten;
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Working),
+        session: &[],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    let phase = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .map(|row| row.turn.phase)
+    };
+    assert_eq!(phase(&runtime), Some(TurnPhase::Working));
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Ok(Vec::new())
+    );
+    runtime
+        .interrupt_step(
+            PANE,
+            crate::InterruptStep::Answered {
+                written: Err(Unwritten::Busy("agent_not_working")),
+            },
+        )
+        .expect("the answer is taken");
+    let (payload, overlay) = sync_inputs(&witnesses);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    assert_eq!(phase(&runtime), Some(TurnPhase::Resting));
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Err("agent_not_working")
+    );
+}
+
+/// One more sync pass over `witnesses` at the engine's state `seq`.
+fn ingest_at(runtime: &mut Runtime, witnesses: &Witnesses, seq: u64, unrecorded: bool) {
+    let (payload, overlay) = sync_inputs_at(witnesses, seq, unrecorded);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+}
+
+/// The pane's row's turn as the last pass published it.
+fn shown_turn(runtime: &Runtime) -> crate::model::AgentTurnSnapshot {
+    runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .find(|row| row.pane_id == PANE)
+        .expect("the agent is a row")
+        .turn
+}
+
+/// Review round 1 (turn-one): the core held a working state (4) when ■ went,
+/// and the engine refused at its own later state (5), already idle. The
+/// refusal holds over that later state, where the hook still reports the
+/// turn running, so the row is not left working with nothing to stop; the
+/// next state that reads the agent working is a new turn.
+#[test]
+fn a_stop_refused_at_a_later_state_than_the_core_held_still_rests_the_turn() {
+    use crate::model::TurnPhase;
+    use crate::operator_input::Unwritten;
+    let working = Witnesses {
+        kind: "claude",
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[],
+    };
+    let (mut runtime, _) = synced(&working);
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working);
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Ok(Vec::new())
+    );
+    runtime
+        .interrupt_step(
+            PANE,
+            crate::InterruptStep::Answered {
+                written: Err(Unwritten::Busy("agent_not_working")),
+            },
+        )
+        .expect("the answer is taken");
+    let idle = Witnesses {
+        engine_status: "idle",
+        ..working
+    };
+    ingest_at(&mut runtime, &idle, 5, false);
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Resting);
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Err("agent_not_working")
+    );
+    ingest_at(&mut runtime, &working, 6, false);
+    let again = shown_turn(&runtime);
+    assert_eq!(again.phase, TurnPhase::Working);
+    assert!(
+        again.started_at_unix_ms.is_some(),
+        "a new turn the core saw begin"
+    );
+}
+
+/// Review round 1 (turn-one): the hook reports the turn running while the
+/// engine reads a blocked prompt. The core's stop permission reads the turn
+/// (working), not the engine's word, so ■ reaches the screen's last look;
+/// the screen's refusal as asking comes back as the turn's, and the next ■
+/// is refused as asking.
+#[test]
+fn a_stop_reads_the_turn_and_the_screen_s_asking_comes_back_as_its_phase() {
+    use crate::model::TurnPhase;
+    use crate::operator_input::Unwritten;
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "blocked",
+        hook: Some(HookTurn::Working),
+        session: &[],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working);
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Ok(Vec::new())
+    );
+    runtime
+        .interrupt_step(
+            PANE,
+            crate::InterruptStep::Answered {
+                written: Err(Unwritten::Busy("agent_asking")),
+            },
+        )
+        .expect("the answer is taken");
+    ingest_at(&mut runtime, &witnesses, 4, false);
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Asking);
+    assert_eq!(
+        runtime.interrupt_step(PANE, crate::InterruptStep::Ready),
+        Err("agent_asking")
+    );
+}
+
+/// Review round 1 (turn-one): a Claude Code turn its prompt hook reported,
+/// cancelled before its first output. The read under the engine's rest finds
+/// no session file, which no read ever found; the hook facts end the turn as
+/// `idle` on that read (`agent_hooks::facts`), and the turn still ended as
+/// never ran, not interrupted.
+#[test]
+fn a_hooked_turn_cancelled_before_its_first_output_ended_as_never_ran() {
+    use crate::model::{TurnEnd, TurnPhase};
+    let working = Witnesses {
+        kind: "claude",
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[],
+    };
+    let (mut runtime, _) = synced(&working);
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working);
+    let idle = Witnesses {
+        engine_status: "idle",
+        ..working
+    };
+    ingest_at(&mut runtime, &idle, 5, true);
+    let ended = shown_turn(&runtime);
+    assert_eq!(
+        (ended.phase, ended.ended),
+        (TurnPhase::Resting, Some(TurnEnd::NeverRan))
+    );
+}
+
+/// Review round 1 (turn-one): a turn that rests waiting (here on a
+/// background task, as the published row settled it) and works again is the
+/// same turn and keeps its start (ADR 0064); one that rested without waiting
+/// starts anew. The turn here was already running when the core first saw
+/// the pane, so it has no start the core saw, and going on after the wait
+/// keeps that rather than taking the pass's time.
+#[test]
+fn a_turn_that_works_again_after_a_wait_keeps_its_start() {
+    use crate::model::TurnPhase;
+    let at = |status: &'static str| Witnesses {
+        kind: "codex",
+        engine_status: status,
+        hook: None,
+        session: &[],
+    };
+    let (mut runtime, _) = synced(&at("working"));
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working);
+    assert_eq!(shown_turn(&runtime).started_at_unix_ms, None);
+    ingest_at(&mut runtime, &at("idle"), 5, false);
+    // The rows the pass published settle the rest as a wait
+    // (`agent_turn::settle`, tested beside it).
+    for row in &mut runtime.snapshot.navigator.agents {
+        row.turn.phase = TurnPhase::Waiting;
+    }
+    ingest_at(&mut runtime, &at("working"), 6, false);
+    let after_wait = shown_turn(&runtime);
+    assert_eq!(
+        (after_wait.phase, after_wait.started_at_unix_ms),
+        (TurnPhase::Working, None)
+    );
+    ingest_at(&mut runtime, &at("idle"), 7, false);
+    ingest_at(&mut runtime, &at("working"), 8, false);
+    assert!(
+        shown_turn(&runtime).started_at_unix_ms.is_some(),
+        "a rest that did not wait ends the turn, and the next one starts in the core's sight"
+    );
 }

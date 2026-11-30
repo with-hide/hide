@@ -131,6 +131,82 @@ fn two_profiles_of_one_folder_get_the_pieces_once_and_lose_them_with_the_last() 
     );
 }
 
+/// The folder a split left keeps nothing (`Keeps::Nothing`): a profile's
+/// own account reads as the account's own Hide's, as its default account
+/// does, so a start is not judged on a hook it never kept, and a profile
+/// being removed can go, since it put nothing there. Nothing is written.
+#[test]
+fn an_installation_that_keeps_nothing_reads_a_profiles_account_as_the_accounts_own() {
+    let mut fixture = Fixture::new();
+    let folder = fixture.root.join("accounts/work");
+    let work = claude("p-work", &folder.display().to_string());
+    let going = claude(
+        "p-going",
+        &fixture.root.join("accounts/old").display().to_string(),
+    );
+    added(&fixture, &work);
+    added(&fixture, &going);
+    with_profiles(&mut fixture, &[&work, &going], &[]);
+    apply(&fixture.target, &Scope::automatic());
+    assert!(hide_hooks(&folder.join("settings.json")) > 0);
+    // A profile in the agent's default account, and one whose folder was
+    // never made, so no kit can find its account.
+    let plain = Profile {
+        id: ProfileId("p-plain".to_owned()),
+        name: "plain".to_owned(),
+        version: 1,
+        ..Profile::builtin_default("claude-code")
+    };
+    let unmade = claude(
+        "p-unmade",
+        &fixture.root.join("accounts/unmade").display().to_string(),
+    );
+    with_profiles(&mut fixture, &[&work, &plain, &unmade], &[&going]);
+    let mut kept = crate::kept_elsewhere_target(fixture.home(), Default::default());
+    kept.profiles = fixture.target.profiles.clone();
+    let before = home_tree(fixture.home());
+
+    let reinstall = BTreeSet::from([work.id.clone()]);
+    // Each step is compared with the files right after it runs.
+    let steps: [(&str, &dyn Fn() -> Vec<ProfileReport>); 5] = [
+        ("status", &|| status(&kept).profiles),
+        ("pass", &|| apply(&kept, &Scope::automatic()).profiles),
+        ("agent switch", &|| {
+            apply(&kept, &Scope::agents([], ["claude-code"])).profiles
+        }),
+        ("profile status", &|| crate::profile_status(&kept).unwrap()),
+        ("profile reinstall", &|| {
+            crate::apply_profiles(&kept, &reinstall).unwrap().profiles
+        }),
+    ];
+    for (step, run) in steps {
+        let reports = run();
+        let ProfilePlace::Own { hook, skill, .. } = place(&reports, "p-work") else {
+            panic!("{step}: p-work reads no account of its own: {reports:?}");
+        };
+        for piece in [hook, skill] {
+            let piece = piece.as_ref().expect("the account's piece is named");
+            assert_eq!(piece.state, ComponentState::Absent, "{step}: {piece:?}");
+            assert_eq!(
+                piece.why.as_ref().map(|why| why.cause),
+                Some(PartCause::OtherInstall),
+                "{step}"
+            );
+        }
+        assert_eq!(place(&reports, "p-plain"), &ProfilePlace::Default, "{step}");
+        assert!(
+            matches!(place(&reports, "p-unmade"), ProfilePlace::Refused { .. }),
+            "{step}: {reports:?}"
+        );
+        assert_eq!(
+            place(&reports, "p-going"),
+            &ProfilePlace::Removing { failure: None },
+            "{step}"
+        );
+        assert_eq!(home_tree(fixture.home()), before, "{step} writes nothing");
+    }
+}
+
 #[test]
 fn a_missing_profile_folder_is_made_private_and_gets_the_hook() {
     let mut fixture = Fixture::new();

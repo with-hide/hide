@@ -65,8 +65,8 @@ test("Comment on a local HTML page: point at an element and drag an area, and th
   };
   const file = path.join(fixture.root, "fixture", "index.html");
   fs.writeFileSync(file, PAGE);
-  const opened = JSON.parse(ok(await agent(["browser", "open", pathToFileURL(file).href, "--wait"])).trim().split("\n").at(-1)!) as { result: { view_id: string } };
-  const display = opened.result.view_id;
+  const opened = JSON.parse(ok(await agent(["browser", "open", pathToFileURL(file).href, "--wait"])).trim().split("\n").at(-1)!) as { value: { view_id: string } };
+  const display = opened.value.view_id;
   const url = await shownAs("index.html");
 
   // The page takes Comment: the overlay is drawn in it, and it says so.

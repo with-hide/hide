@@ -79,13 +79,34 @@ pub fn recorded_syntax(update: &Value) -> Option<Syntax> {
     }
 }
 
+/// A line a `hide` call printed, as JSON.
+fn printed(line: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(line.trim()).ok()
+}
+
+/// What a printed success answered: its `value`, the one shape every
+/// command prints since contract format 2, or its `result`, which letters,
+/// files, Views and missions printed before it (1.2.13), so a session file
+/// written by either reads alike.
+fn answered(answer: &Value) -> &Value {
+    answer.get("value").unwrap_or(&answer["result"])
+}
+
+/// A refusal's own field `key`: under `error` since contract format 2, at
+/// the top of the line before it.
+fn refused<'a>(answer: &'a Value, key: &str) -> &'a Value {
+    answer
+        .pointer(&format!("/error/{key}"))
+        .unwrap_or(&answer[key])
+}
+
 /// The agent a `hide agent spawn` call's output names: the id of the
-/// `workspace_result` it printed.
+/// answer it printed.
 pub fn spawned_agent(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
-        let answer = serde_json::from_str::<Value>(line.trim()).ok()?;
-        let result = &answer["result"];
-        [&result["agent_id"], &result["id"]]
+        let answer = printed(line)?;
+        let made = answered(&answer);
+        [&made["agent_id"], &made["id"]]
             .into_iter()
             .find_map(Value::as_str)
             .filter(|id| id.starts_with("agent-"))
@@ -94,15 +115,15 @@ pub fn spawned_agent(output: &str) -> Option<String> {
 }
 
 /// The addressee a `hide letter send` or `hide letter reply` call's output
-/// names: the `to` of the letter its `workspace_result` printed, the agent
-/// the letter went to; a refused letter names none.
+/// names: the `to` of the letter its answer printed, the agent the letter
+/// went to; a refused letter names none.
 pub fn letter_addressee(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
-        let answer = serde_json::from_str::<Value>(line.trim()).ok()?;
+        let answer = printed(line)?;
         if answer["ok"] != true {
             return None;
         }
-        answer["result"]["to"]
+        answered(&answer)["to"]
             .as_str()
             .filter(|to| !to.is_empty())
             .map(str::to_owned)
@@ -110,16 +131,21 @@ pub fn letter_addressee(output: &str) -> Option<String> {
 }
 
 /// The View a `hide browser|file|diff open` call's output names: the
-/// `view_id` of the `workspace_result` it printed, or of a `--wait`
-/// refusal that came after the View was placed (`applied`), whose View
-/// stands; a refused open names none.
+/// `view_id` of the answer it printed, or of a `--wait` refusal that came
+/// after the View was placed (`applied`), whose View stands; a refused
+/// open names none.
 pub fn opened_view(output: &str) -> Option<String> {
     output.lines().find_map(|line| {
-        let answer = serde_json::from_str::<Value>(line.trim()).ok()?;
-        let placed = answer["applied"] == "applied";
-        answer["result"]["view_id"]
-            .as_str()
-            .or_else(|| answer["view_id"].as_str().filter(|_| placed))
+        let answer = printed(line)?;
+        if answer["ok"] == true {
+            return answered(&answer)["view_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+        }
+        (refused(&answer, "applied") == "applied")
+            .then(|| refused(&answer, "view_id").as_str())
+            .flatten()
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
     })
@@ -375,6 +401,77 @@ mod tests {
         );
     }
 
+    /// What a hide of the 1.2.13 line printed, which a session file written
+    /// then keeps: the capture of hide 1.2.13 (`b9e47bb8`, ids written as
+    /// placeholders: `letter-send`, `file-open`, `file-open-missing`,
+    /// `agent-spawn-refused`); the same build's `file open` from a folder no
+    /// project holds (`file-open-not-applied`); a spawn the installed
+    /// `1.2.13-main.226ae657` answered in a saved session, its paths replaced
+    /// (`agent-spawn`); and, marked `from-source`, the line 1.2.13's source
+    /// builds where no run reached it.
+    fn printed_by_1_2_13(name: &str) -> String {
+        let path = format!(
+            "{}/tests/fixtures/answers-1.2.13/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    #[test]
+    fn a_session_file_of_1_2_13_reads_as_it_did() {
+        assert_eq!(
+            letter_addressee(&printed_by_1_2_13("letter-send.txt")).as_deref(),
+            Some("<agent-cap-b>")
+        );
+        assert_eq!(
+            opened_view(&printed_by_1_2_13("file-open.txt")).as_deref(),
+            Some("d4")
+        );
+        assert_eq!(
+            opened_view(&printed_by_1_2_13("file-open-missing.txt")),
+            None
+        );
+        assert_eq!(
+            spawned_agent(&printed_by_1_2_13("agent-spawn-refused.txt")),
+            None
+        );
+        assert_eq!(
+            spawned_agent(&printed_by_1_2_13("agent-spawn.txt")).as_deref(),
+            Some("agent-50265")
+        );
+        // Refused with `applied` and its retry key, and nothing was opened.
+        assert_eq!(
+            opened_view(&printed_by_1_2_13("file-open-not-applied.txt")),
+            None
+        );
+        // No run reaches an open refused after its View stood: that needs a
+        // desktop window showing the page. This is the line 1.2.13's
+        // `browser open --wait` builds for a page that failed
+        // (`hided/src/cli.rs:2068` at b9e47bb8), not a captured one.
+        assert_eq!(
+            opened_view(&printed_by_1_2_13(
+                "browser-open-wait-failed.from-source.txt"
+            ))
+            .as_deref(),
+            Some("d5")
+        );
+    }
+
+    /// The same answers in the one shape a format-2 `hide` prints.
+    #[test]
+    fn the_one_shape_reads_as_the_result_side_did() {
+        let letter = "{\"ok\":true,\"value\":{\"id\":\"letter-2\",\"to\":\"agent-7\"}}";
+        assert_eq!(letter_addressee(letter).as_deref(), Some("agent-7"));
+        let opened = "{\"ok\":true,\"value\":{\"view_id\":\"d4\",\"page\":{\"state\":\"loaded\"}}}";
+        assert_eq!(opened_view(opened).as_deref(), Some("d4"));
+        let failed = "{\"ok\":false,\"error\":{\"code\":\"page_failed\",\"message\":\"m\",\"applied\":\"applied\",\"view_id\":\"d5\",\"request_id\":\"r1\"}}";
+        assert_eq!(opened_view(failed).as_deref(), Some("d5"));
+        let refused = "{\"ok\":false,\"error\":{\"code\":\"file_missing\",\"message\":\"m\",\"view_id\":\"d6\"}}";
+        assert_eq!(opened_view(refused), None);
+        let spawned = "{\"ok\":true,\"value\":{\"id\":\"agent-42\",\"name\":\"review\"}}";
+        assert_eq!(spawned_agent(spawned).as_deref(), Some("agent-42"));
+    }
+
     #[test]
     fn an_opens_answer_names_the_view_it_placed_and_a_refusal_names_none() {
         let placed = "{\"type\":\"workspace_result\",\"ok\":true,\"result\":{\"view_id\":\"v3\",\"load\":7}}\n";
@@ -394,6 +491,8 @@ mod tests {
 
     #[test]
     fn a_spawns_answer_names_the_agent_it_made() {
+        // `agent spawn` printed the value side (`agent-spawn.txt`); a
+        // result-side line is read as well.
         let output = "{\"type\":\"workspace_result\",\"ok\":true,\"result\":{\"id\":\"agent-42\",\"name\":\"review\"}}\n";
         assert_eq!(spawned_agent(output).as_deref(), Some("agent-42"));
         assert_eq!(

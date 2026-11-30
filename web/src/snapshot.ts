@@ -136,6 +136,17 @@ export type HideAiCheckout = { device_id: string; path: string; task?: HideAiTas
 
 export type ThreadCapability = "none" | "pending" | "ready";
 
+/** One agent's turn as the core makes it (`AgentTurnSnapshot`). Waiting is not working: nothing of it can be stopped. */
+export type RowTurn = {
+  phase: "working" | "asking" | "waiting" | "resting" | "unknown";
+  asks?: "permission" | "question";
+  waits_on?: "background" | "children" | "subagents" | "reply";
+  /** When the core saw this turn begin (epoch ms); absent at rest and for a turn whose start it did not see. */
+  started_at_unix_ms?: number;
+  ended?: "done" | "interrupted" | "never_ran";
+  left: { background: number; children: number; subagents: number };
+};
+
 export type AgentRow = {
   /** Absent on older cores; the shell offers no conversation toggle then. */
   thread_capability?: ThreadCapability;
@@ -213,6 +224,9 @@ export type AgentRow = {
   unknown?: boolean;
   demand?: string;
   activity?: string;
+  /** The agent's turn, the one answer for whether it works, asks, waits or rests and since when (`AgentTurnSnapshot`,
+   * docs/adr/0064-one-turn-per-agent.md). */
+  turn?: RowTurn;
   /** Work another agent delegated; ordinary children are Working or Seen, with core escalation as the exception (docs/status-model.md). */
   delegated?: boolean;
   lineage_parent_pane_id?: string | null;
@@ -1263,7 +1277,7 @@ export type PaneHeader = {
   waiting_on_children?: number;
   /** The agent rests while subagents run inside its session: how many, said after the request. */
   waiting_on_subagents?: number;
-  /** The ended turn, waiting or finished and not looked at, left background tasks running: how many, the count its sidebar row says. */
+  /** The turn, waiting or finished and not looked at, left background tasks running: how many, by its turn's work left. */
   waiting_on_background?: number;
 };
 /** The shown request in one line and its images, which the row counts. */
@@ -2412,6 +2426,8 @@ export type KitPiece = {
   state: KitComponentState;
   why?: KitWhy | null;
   location: string | null;
+  /** Whether Reinstall repairs this piece, judged once in the core (`reinstall_repairs`). */
+  repairs: boolean;
 };
 
 /**
@@ -2466,6 +2482,15 @@ export type KitComponent = {
   state: KitComponentState;
   why?: KitWhy | null;
   location: string | null;
+  /** Whether Reinstall repairs this part, judged once in the core (`reinstall_repairs`). */
+  repairs: boolean;
+};
+
+/** One thing Reinstall repairs on a machine, as its row names it (`KitProblemSnapshot`). */
+export type KitProblem = {
+  label: string;
+  state: KitComponentState;
+  why?: KitWhy | null;
 };
 
 /** Why a machine's kit does not run at all (`contracts/snapshot-wire-enums.json`: `kit_unavailable`). */
@@ -2474,7 +2499,7 @@ export type KitUnavailable = "standalone" | "no_consent" | "consent_outdated" | 
 /**
  * A machine's install kit (PRD device-parity B7): the same parts on This Mac
  * and every device. `unavailable` says why the kit does not run there at all;
- * `offers_reinstall` is true only while a part needs it; `shares_account_with`
+ * `offers_reinstall` is true only while `problems`, what Reinstall repairs, is not empty; `shares_account_with`
  * names another registered device that reaches the same account there.
  */
 /** What stopped a machine's kit pass before it changed anything (`contracts/snapshot-wire-enums.json`: `kit_refusal_cause`). */
@@ -2505,6 +2530,8 @@ export type Kit = {
   /** Why the machine's last read failed, a code; null when it did not (B10). */
   check_failed?: string | null;
   offers_reinstall: boolean;
+  /** What Reinstall repairs on this machine, one line per thing, judged once in the core: the line its row draws. */
+  problems: KitProblem[];
   shares_account_with: string | null;
   /** What the machine's Codex answered about its shared daemon: true has it, false is older, null no answer. */
   codex_daemon?: boolean | null;

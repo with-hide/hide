@@ -102,6 +102,12 @@ pub(crate) struct PaneRecord {
     /// The reference whose file `checkpoint` and `anchor` belong to.
     #[serde(default)]
     pub(crate) read_reference: Option<String>,
+    /// The reference whose file a read found once. A refusal forgets where
+    /// the read stood (`forget_position`), never that the file was there: a
+    /// session whose file is gone since recorded turns, so its missing file
+    /// is never the proof of a turn that never ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) found_reference: Option<String>,
     /// Where the last read stopped.
     #[serde(default)]
     pub(crate) checkpoint: Option<ConversationCheckpoint>,
@@ -127,6 +133,14 @@ pub(crate) struct PaneRecord {
     /// session again and shows its rows as the engine reports them meanwhile.
     #[serde(skip)]
     pub(crate) turn_end_owed: Option<u64>,
+    /// The session (its reference token) whose read under this engine state
+    /// found no session file: the session recorded no turn. Claude Code
+    /// writes its file at the first record it keeps and keeps nothing of a
+    /// prompt interrupted before its first output, so a first turn the
+    /// operator cancelled at once leaves none, and only this says the turn
+    /// never ran. Not saved, as `turns_seq` is not.
+    #[serde(skip)]
+    pub(crate) unrecorded: Option<(String, u64)>,
     /// The stopped lifecycle state whose final analysis must land before
     /// announcing Done. Ephemeral: restarting never replays old notices.
     #[serde(skip)]
@@ -261,6 +275,15 @@ impl PaneRecord {
         }
     }
 
+    /// A record saved before `found_reference` was kept names the file its
+    /// read found only as `read_reference`: that is the same proof, so a
+    /// file it read never becomes a turn that never ran after an upgrade.
+    fn carry_found_reference(&mut self) {
+        if self.found_reference.is_none() {
+            self.found_reference = self.read_reference.clone();
+        }
+    }
+
     /// A worker starts on an engine that counts each pane's states from its
     /// own start (`docs/status-model.md`, Across an engine restart): what was
     /// known for a state of an earlier engine, the read that answered it and
@@ -270,6 +293,7 @@ impl PaneRecord {
     /// already said.
     pub(crate) fn forget_engine_state(&mut self) {
         self.turns_seq = None;
+        self.unrecorded = None;
         self.turn_end_owed = None;
         self.notice_owed = None;
         self.notice_finalized = None;
@@ -407,6 +431,7 @@ impl PaneRecord {
         self.incarnation = None;
         self.turns = None;
         self.turns_seq = None;
+        self.unrecorded = None;
     }
 
     /// What the last complete read says the agent waits for, with the engine
@@ -750,6 +775,7 @@ impl LabelStore {
         }
         for record in targets.values_mut().flat_map(BTreeMap::values_mut) {
             record.upgrade_v3();
+            record.carry_found_reference();
         }
         let store = Self {
             // A future or broken file is preserved byte-for-byte. The

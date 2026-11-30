@@ -22,13 +22,13 @@ import { quietFor } from "./wait";
 test.describe.configure({ timeout: 300_000 });
 
 type Hide = (args: string[]) => Promise<HideAnswer>;
-type Answer = { ok: boolean; reason?: string; value?: Record<string, unknown>; result?: Record<string, unknown> };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
 
 /** The last JSON line one `hide` command printed. */
 async function answer(hide: Hide, args: string[]): Promise<Answer> {
   const ran = await hide(args);
   const line = ran.out.trim().split("\n").at(-1) ?? "";
-  if (!line) return { ok: ran.status === 0, reason: ran.status === 0 ? undefined : `exit ${ran.status}` };
+  if (!line) return ran.status === 0 ? { ok: true } : { ok: false, error: { code: `exit ${ran.status}` } };
   return JSON.parse(line) as Answer;
 }
 
@@ -102,7 +102,7 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     const show = async (id: string) => JSON.stringify(await answer(conductor, ["request", "show", id]));
     const holds = (id: string) => JSON.stringify(diagnostics(live, "doorbell.held").filter((record) => record.letter_id === id).slice(-6));
     const control = await ok(conductor, ["request", "send", worker.id, "--intent", "control", "--kind", "request", "--body", "깨어 있는 동안의 확인"]);
-    const controlId = ((control.value ?? control.result) as { id: string }).id;
+    const controlId = (control.value as { id: string }).id;
     await expect.poll(() => show(controlId), { message: `an awake worker's request rings; holds ${holds(controlId)}`, timeout: 40_000 })
       .toMatch(/"bell_sent":true|"state":"(delivered|acknowledged)"/);
     // The fixture runs no hook to confirm it; settle it so no pending request is left to wake for.
@@ -117,14 +117,14 @@ test("a finished worker sleeps, a request letter wakes it into the same conversa
     // B1, B3: a report to the sleeper is accepted, waits, and wakes no one.
     const report = await ok(conductor, ["request", "send", worker.id, "--intent", "status-report", "--kind", "report", "--body", "참고: 리뷰가 시작됐어요"]);
     expect(JSON.stringify(report)).toContain('"state":"pending"');
-    const reportId = ((report.value ?? report.result) as { id: string }).id;
+    const reportId = (report.value as { id: string }).id;
     const sleepRecords = () => JSON.stringify(diagnostics(live, "agent_sleep.").slice(-12));
     await quietFor(page, 8_000, "a report letter starts no wake; a request starts one within a tick");
     expect(await asleep(), `a report wakes no one; ${sleepRecords()}`).toBe(true);
 
     // B2, B5: a request wakes it into the same conversation; the operator's pane keeps the focus.
     const request = await ok(conductor, ["request", "send", worker.id, "--intent", "review-fix", "--kind", "request", "--body", "리뷰 지적 하나를 고쳐 주세요"]);
-    const requestId = ((request.value ?? request.result) as { id: string }).id;
+    const requestId = (request.value as { id: string }).id;
     await expect.poll(asleep, { message: "the request wakes the worker", timeout: 60_000 }).toBe(false);
     // The wake was the letter's, resuming the conversation rather than starting a new one.
     const wakes = () => diagnostics(live, '"agent_sleep.waking"').filter((record) => record.pane_id === worker.pane);

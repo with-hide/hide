@@ -48,7 +48,7 @@ export const AGENT_PROFILES_STATES = [
 type State = (typeof AGENT_PROFILES_STATES)[number];
 
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
-const ok: KitPiece = { state: "installed", why: null, location: null };
+const ok: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 const kit = (id: string, label: string, sessions = 0): KitAgent => ({ id, label, availability: "available", enabled: true, chosen: true, skill: ok, hook: ok, partial: false, features: FEATURES.map((feature) => ({ id: feature, supported: true })), sessions, doc_url: "" });
 
 const KIT: KitAgent[] = [kit("claude-code", "Claude Code", 12), kit("codex", "Codex", 3), kit("omp", "omp", 1), kit("antigravity", "Antigravity")];
@@ -218,7 +218,7 @@ export function AgentProfilesScene({ params }: { params: URLSearchParams }) {
   const lang = params.get("lang") ?? "ko";
   if (!["en", "ko", "ja", "zh-CN"].includes(lang)) throw new Error(`Unknown agent profiles language ${lang}`);
   const scale = Number(params.get("scale") ?? "1");
-  const device = useMemo<Device>(() => ({ id: "local", kind: "local", label: null, machine_name: "Mac mini", state: "local", kit: { unavailable: null, busy: false, components: [{ id: "cli", state: "installed" }], agents: KIT, offers_reinstall: false, shares_account_with: null } }) as never, []);
+  const device = useMemo<Device>(() => ({ id: "local", kind: "local", label: null, machine_name: "Mac mini", state: "local", kit: { unavailable: null, busy: false, components: [{ id: "cli", state: "installed" }], agents: KIT, offers_reinstall: false, problems: [], shares_account_with: null } }) as never, []);
   useLayoutEffect(() => {
     useShellStore.setState({
       connection: "live",

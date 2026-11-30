@@ -144,9 +144,9 @@ pub struct Panes {
     clients: AtomicUsize,
     next: AtomicU64,
     checkout_callers: bool,
-    /// The installation this node is ([`crate::kit::running_install`]),
-    /// which its answers name; `None` for a build of no installation.
-    install: Option<String>,
+    /// The installation this node is ([`crate::kit::Installation`]), which
+    /// its answers name.
+    install: crate::kit::Installation,
     opens: Mutex<Opens>,
 }
 
@@ -198,7 +198,7 @@ impl Panes {
             clients: AtomicUsize::new(0),
             next: AtomicU64::new(1),
             checkout_callers: false,
-            install: None,
+            install: crate::kit::Installation::default(),
             opens: Mutex::new(Opens::default()),
         }
     }
@@ -215,8 +215,8 @@ impl Panes {
     /// even by its folder, and every answer this node gives names this one,
     /// which the pane's `hide` and hooks require
     /// (`hide_agent_hooks::hook_request::install`).
-    pub fn with_install(mut self, install: Option<String>) -> Self {
-        self.install = install;
+    pub fn with_install(mut self, install: &crate::kit::Installation) -> Self {
+        self.install = install.clone();
         self
     }
 
@@ -255,7 +255,7 @@ impl Panes {
             private::restrict_to_owner(&folder)?;
             // Before the socket is there, so a live bridge always says whose
             // node it is and a pane of another installation never asks it.
-            install::declare_bridge(&folder, self.install.as_deref())?;
+            install::declare_bridge(&folder, self.install.id())?;
             let wire = hide_platform::path::to_wire(&socket)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
             let listener = LocalListener::bind(&socket)?;
@@ -477,14 +477,12 @@ impl Panes {
             let _ = answer_client(&mut stream, Err("bridge_unavailable".to_owned()), None);
             return;
         };
-        // A pane naming one of the other names this process answers for
-        // (`crate::kit::also_answers`) is answered under that name.
-        let own = request
-            .get("install")
-            .and_then(Value::as_str)
-            .filter(|asked| crate::kit::also_answers(asked))
-            .map(str::to_owned)
-            .or_else(|| self.install.clone());
+        // A pane naming one of the other names this node answers for is
+        // answered under that name (`Installation::answering_as`).
+        let own = self
+            .install
+            .answering_as(request.get("install").and_then(Value::as_str))
+            .map(str::to_owned);
         let mut core_refused = false;
         let mut issued_token = None;
         let mut token_new = false;
@@ -1191,10 +1189,19 @@ mod tests {
     #[test]
     fn a_node_answers_only_for_its_own_installation() {
         use std::io::BufRead;
+        let install = crate::kit::Installation::of(
+            crate::serve::KitPlace::Build {
+                root: PathBuf::from("/helper"),
+                version: "0123456789abcdef".to_owned(),
+            },
+            Path::new("/helper/0123456789abcdef/hided"),
+            &[],
+        );
         let mine = "root:/helper";
+        assert_eq!(install.id(), Some(mine));
         let panes = Panes::new()
             .with_checkout_callers(true)
-            .with_install(Some(mine.to_owned()));
+            .with_install(&install);
         let request = |install: &str| json!({"pane_id": "w1:p1", "nonce": "0".repeat(32), "install": install});
         with_service_of(panes, |_, events, socket| {
             let answer = ask(socket, request("app")).join().unwrap();
@@ -1209,7 +1216,7 @@ mod tests {
         // pane's proof, which this node, given no pane holders, cannot make.
         // Its bridge folder names its installation before the socket is
         // there, so a pane of another installation never asks it.
-        let panes = Panes::new().with_install(Some(mine.to_owned()));
+        let panes = Panes::new().with_install(&install);
         with_service_of(panes, |_, _, socket| {
             assert_eq!(
                 install::bridge_declared(socket.parent().unwrap()),

@@ -194,7 +194,7 @@ impl Machine {
             .args(["workspace", "info"])
             .current_dir(&self.home);
         let (_, line) = self.answer(info);
-        line["reason"].as_str().map(str::to_owned)
+        line["error"]["code"].as_str().map(str::to_owned)
     }
 
     /// The raise a paired machine runs with the build it put here (B23):

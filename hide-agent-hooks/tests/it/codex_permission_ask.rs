@@ -1,7 +1,7 @@
 //! What Codex's permission request tells the core about the call it asks
 //! to run, run the way Codex runs the hook: the compiled helper with Codex's
 //! payload on stdin, beside a stand-in `hide` that keeps every report sent to
-//! `hide workspace status --hook`. What it asserts is what the core receives.
+//! the status report request. What it asserts is what the core receives.
 //!
 //! Codex writes a call to its session file only once it is allowed, so the
 //! request's `tool_input` is the one place the command is named while the

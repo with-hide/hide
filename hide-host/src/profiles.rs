@@ -1203,7 +1203,7 @@ fn log(kind: &str, reason: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::Call;
+    use crate::protocol::{Call, KitAction};
     use crate::serve::{KitPlace, handle_in};
     use serde_json::Value;
 
@@ -1228,7 +1228,7 @@ mod tests {
                 hide_platform::fs::private::create_dir_all(folder).unwrap();
             }
             let mut env = Env::standalone(Some(home));
-            env.kit = KitPlace::Bundled(kit);
+            env.install.kit = KitPlace::Bundled(kit);
             env.state = Some(state);
             // Raised, so the kit asks no login shell for its search: what it
             // finds then is the process's own `PATH`, which these tests
@@ -1515,6 +1515,50 @@ mod tests {
         assert_eq!(node.list(false).profiles, Vec::new());
         let gone = node.call(Call::ProfileInstall { profile: id }).unwrap_err();
         assert_eq!(gone.code, ErrorCode::NotFound);
+    }
+
+    /// The node on a folder a split left keeps nothing
+    /// (`KitPlace::KeptByAccount`): a profile's own account reads as the
+    /// account's own Hide's, in the profile list and in the kit's answer,
+    /// and a removed profile leaves the file at once, since this node put
+    /// nothing in its account.
+    #[test]
+    fn a_node_that_keeps_nothing_reads_a_profiles_account_as_the_accounts_own() {
+        let mut node = Node::new();
+        node.env.install.kit = KitPlace::KeptByAccount;
+        let added = node.apply(add("claude-code", "work", folder("~/work")));
+        assert_eq!(added.refused, None, "{added:?}");
+        let id = added.added.clone().unwrap();
+        let kept_by_account = |place: Option<&hide_kit::ProfilePlace>| match place {
+            Some(hide_kit::ProfilePlace::Own {
+                hook: Some(hook), ..
+            }) => {
+                hook.state == hide_kit::ComponentState::Absent
+                    && hook.why.as_ref().map(|why| why.cause)
+                        == Some(hide_kit::PartCause::OtherInstall)
+            }
+            _ => false,
+        };
+        let listed = node.list(false);
+        assert!(
+            kept_by_account(listed.profiles[0].place.as_ref()),
+            "{listed:?}"
+        );
+        let answer = crate::kit::handle(KitAction::Status, "", &[], &node.env).unwrap();
+        let reports: Vec<hide_kit::ProfileReport> =
+            serde_json::from_value(answer["profiles"].clone()).unwrap();
+        assert!(
+            reports
+                .iter()
+                .any(|report| report.id == id && kept_by_account(Some(&report.place))),
+            "{reports:?}"
+        );
+
+        let removed = node.apply(ProfileOp::Remove { id });
+
+        assert_eq!(removed.refused, None, "{removed:?}");
+        assert!(removed.list.profiles.is_empty(), "{removed:?}");
+        assert_eq!(node.list(false).profiles, Vec::new());
     }
 
     #[test]

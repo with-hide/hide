@@ -353,7 +353,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // name, is decided once, before its first pane: a login item's copy of
     // the app's build is the app's, and a core that installs nothing names
     // none.
-    always_on::adopt_core_kit(&env.home, &env.state_dir);
+    let installation = always_on::core_installation(&env.home, &env.state_dir);
     // Stored state from before node ids is converted once, before the core
     // reads it; a store that cannot be converted stops the start and names
     // the file (PRD core-host-node B2).
@@ -528,12 +528,13 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         options,
         Arc::clone(&pane_events),
         Some(Arc::clone(&peer_dial) as Arc<dyn hide_node::ssh::host::peer::PeerDial>),
+        installation.clone(),
     )?);
     seat.starting("core.services");
     // After the core installed the diagnostic log beside its state.
     #[cfg(unix)]
     state_move::log_left_behind(env.legacy_state_dir.as_deref(), &env.state_dir);
-    let pane_capabilities = Arc::new(pane_auth::Registry::new(&env.state_dir)?);
+    let pane_capabilities = Arc::new(pane_auth::Registry::new(&env.state_dir, installation)?);
     // Desk's agent runs the `hide` beside this hided, as its capability.
     if let Some(hide_dir) = std::env::current_exe()
         .ok()

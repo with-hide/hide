@@ -25,6 +25,7 @@ fn kit_on(runtime: &mut Runtime, machine: &str, ids: &[&str]) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                repairs: false,
             },
             hook: None,
             partial: false,

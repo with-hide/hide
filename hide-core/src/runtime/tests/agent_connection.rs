@@ -125,6 +125,7 @@ pub(super) fn kit_rows(runtime: &mut Runtime, codex_daemon_on: Option<bool>) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                repairs: false,
             };
             crate::model::KitAgentSnapshot {
                 id: adapter.id.to_owned(),
@@ -1195,6 +1196,71 @@ fn a_waiting_hook_report_reaches_the_row_as_an_approval_until_the_turn_runs_agai
     assert!(runtime.take_republish_request());
     publish(&mut runtime);
     assert_eq!(row(&runtime), ("none".into(), "working".into()));
+}
+
+/// mission-115: a second message showed the last turn's time until the session
+/// read landed. The row's time is the running turn's start, dated in the
+/// publish that shows the row working, here by the hook alone while the
+/// engine still reads the pane idle.
+#[test]
+fn a_hook_started_turn_dates_the_row_in_the_publish_that_shows_it_working() {
+    use hide_node_link::panes::HookTurn;
+    let mut runtime = runtime();
+    runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
+    let idle = session(&[("w1:p1", "claude", false)]);
+    let publish = |runtime: &mut Runtime| {
+        runtime.ingest_session(Ok(
+            crate::sidebar::owned_label_fixture(idle.clone()).expect("session payload")
+        ));
+    };
+    let turn = |runtime: &mut Runtime, turn| {
+        let report = hide_node_link::panes::HookStatusReport {
+            runtime: "claude-code".to_owned(),
+            version: hide_agent_hooks::HOOK_VERSION,
+            session: Some("session-w1:p1".to_owned()),
+            turn: Some(turn),
+            counts: None,
+            subagents: None,
+            session_start: false,
+            waiting: None,
+            account: None,
+            refused: None,
+            asked: None,
+        };
+        runtime
+            .ingest_hook_status(crate::node::TEST_NODE, "w1:p1", &report)
+            .expect("the report is recorded");
+    };
+    let row = |runtime: &Runtime| {
+        let row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == "w1:p1")
+            .expect("the agent is a row");
+        (row.activity.clone(), row.last_prompt_at_unix_ms)
+    };
+    publish(&mut runtime);
+    assert_eq!(row(&runtime), ("stopped".into(), None));
+
+    turn(&mut runtime, HookTurn::Working);
+    let before = crate::links::now_ms();
+    publish(&mut runtime);
+    let after = crate::links::now_ms();
+    let (activity, started) = row(&runtime);
+    assert_eq!(activity, "working");
+    assert!(
+        started.is_some_and(|at| (before..=after).contains(&at)),
+        "{started:?} not in {before}..={after}"
+    );
+    // A later publish of the same turn keeps its start.
+    publish(&mut runtime);
+    assert_eq!(row(&runtime).1, started);
+
+    turn(&mut runtime, HookTurn::Done);
+    publish(&mut runtime);
+    assert_eq!(row(&runtime), ("stopped".into(), None));
 }
 
 /// D-10: an approval is a call's, not the turn's. A background subagent's

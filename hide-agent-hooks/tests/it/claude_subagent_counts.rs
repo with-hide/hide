@@ -1,7 +1,7 @@
 //! Claude Code's subagent counts and turns as its hook helper reports them,
 //! run the way Claude Code runs the hook: the compiled helper with the
 //! documented payload on stdin, beside a stand-in `hide` that keeps every
-//! report sent to `hide workspace status --hook`. What it asserts is what the
+//! report sent to the status report request. What it asserts is what the
 //! core receives (PRD engine-bundle-1 D-7, D-10).
 //!
 //! The payload order is the one Claude Code 2.1.300 sent in a live session

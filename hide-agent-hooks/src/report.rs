@@ -1,7 +1,6 @@
 //! Reporting a pane's agent to the core: its turn and its subagent counts.
 //!
-//! The report is one hook request to hided (`HookCommand::Status`, which
-//! `hide workspace status --hook` also sends), which proves the caller is in
+//! The report is one hook request to hided (`HookCommand::Status`), which proves the caller is in
 //! the pane like every other hook request and hands the report to the core
 //! (PRD engine-bundle-1 D-7). The request ends
 //! within [`REPORT_TIMEOUT`], so a daemon that is gone or does not answer

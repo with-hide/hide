@@ -326,10 +326,13 @@ pub struct Registry {
     directory: PathBuf,
     entries: Mutex<HashMap<String, Capability>>,
     closed: AtomicBool,
+    /// The installation this daemon is, which its own panes name and its
+    /// answers confirm (`hide_host::kit::Installation`).
+    install: hide_host::kit::Installation,
 }
 
 impl Registry {
-    pub fn new(state_dir: &Path) -> Result<Self, String> {
+    pub fn new(state_dir: &Path, install: hide_host::kit::Installation) -> Result<Self, String> {
         let directory = state_dir.join("pane-capabilities");
         if let Ok(metadata) = fs::symlink_metadata(&directory)
             && (!metadata.is_dir() || metadata.file_type().is_symlink())
@@ -350,6 +353,7 @@ impl Registry {
             directory,
             entries: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            install,
         })
     }
 
@@ -821,26 +825,6 @@ impl Drop for Registry {
     }
 }
 
-/// The installation this daemon is (`hide_host::kit::running_install`), the
-/// one its own panes name; `None` for a build run from anywhere else, whose
-/// panes name none.
-fn own_install() -> Option<&'static str> {
-    static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    OWN.get_or_init(|| hide_host::kit::running_install().map(|install| install.id))
-        .as_deref()
-}
-
-/// The installation this daemon answers a pane naming `asked` as: that name
-/// when it is one this daemon also answers for (`hide_host::kit::also_answers`,
-/// a login core's other name), so the answer confirms the pane's own
-/// (`install::confirm`), and [`own_install`] otherwise.
-fn answering_as(asked: Option<&str>) -> Option<&str> {
-    match asked {
-        Some(asked) if hide_host::kit::also_answers(asked) => Some(asked),
-        _ => own_install(),
-    }
-}
-
 /// Whether `peer` runs in a pane another machine's node holds on this
 /// account: the device folder was this machine's own node's until the two
 /// were split, and the paired machine's node took it over with its panes
@@ -1305,7 +1289,7 @@ pub struct Answering {
     pub core: Arc<CoreHandle>,
     pub engine: Option<EngineHandle>,
     pub port: u16,
-    /// What shows this machine's pages, which a hook's `hide workspace info --hook`
+    /// What shows this machine's pages, which a hook's Workspace probe (`WorkspaceInfo`)
     /// is told of (`crate::server::Screens`).
     pub screens: crate::server::Screens,
     /// What `hide device` asks about pairing (`crate::pairing`).
@@ -1474,7 +1458,10 @@ fn answer_bootstrap(
             crate::access::answer_bootstrap(peer, request, ask, registry, core, engine, port);
         let mut answer = answer;
         if answer["ok"] == true {
-            install::stamp(&mut answer, answering_as(request.install.as_deref()));
+            install::stamp(
+                &mut answer,
+                registry.install.answering_as(request.install.as_deref()),
+            );
         }
         if writeln!(stream, "{answer}").is_err()
             && let Some(path) = issued
@@ -1591,7 +1578,7 @@ fn answer_bootstrap(
                 request,
                 engine,
                 core,
-                answering_as(request.install.as_deref()),
+                registry.install.answering_as(request.install.as_deref()),
                 &guests_pane,
             )
             .map_err(|refused| refused.reason())?;
@@ -1632,7 +1619,10 @@ fn answer_bootstrap(
             };
             let mut answer =
                 crate::hook_request::answer(core, &cap, hook, executor, lineage, screens);
-            install::stamp(&mut answer, answering_as(request.install.as_deref()));
+            install::stamp(
+                &mut answer,
+                registry.install.answering_as(request.install.as_deref()),
+            );
             if answer.to_string().len() + 1 > hide_node_link::panes::HOOK_RESPONSE_LIMIT {
                 return Err("response_too_large");
             }
@@ -1680,7 +1670,7 @@ fn answer_bootstrap(
                 &request,
                 engine,
                 core,
-                answering_as(request.install.as_deref()),
+                registry.install.answering_as(request.install.as_deref()),
                 &guests_pane,
             ) {
                 Ok(attested) => attested,
@@ -1725,7 +1715,7 @@ fn answer_bootstrap(
     let answer = match (&result, &wire) {
         (Ok(_), Some(reference)) => {
             let mut answer = json!({"ok": true, "reference": reference});
-            install::stamp(&mut answer, answering_as(asked.as_deref()));
+            install::stamp(&mut answer, registry.install.answering_as(asked.as_deref()));
             answer
         }
         (Ok(_), None) => json!({"ok": false, "reason": "reference_unavailable"}),
@@ -1871,7 +1861,7 @@ mod tests {
     #[test]
     fn a_device_credential_answers_only_on_the_link_that_vouched_for_it() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let link_a = RemoteHost::detached("ssh:a");
         let link_b = RemoteHost::detached("ssh:b");
         let next_a = RemoteHost::detached("ssh:a");
@@ -1913,7 +1903,7 @@ mod tests {
     #[test]
     fn a_hook_token_ends_on_return_and_unwind_and_cannot_be_reused() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let link = RemoteHost::detached("node-a");
         for unwind in [false, true] {
             let (token, _) = registry
@@ -1942,7 +1932,7 @@ mod tests {
     #[test]
     fn a_named_hook_reference_constrains_the_proved_pane_and_identity() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let link = RemoteHost::detached("node-a");
         let (token, _) = registry
             .issue_remote(&device_attestation("node-a"), device_grant("node-a", &link))
@@ -1977,7 +1967,7 @@ mod tests {
     #[test]
     fn a_named_hook_token_from_another_node_or_link_is_refused_but_a_gone_one_is_not_authority() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let link = RemoteHost::detached("node-a");
         let other = RemoteHost::detached("node-b");
         let (token, _) = registry
@@ -2017,7 +2007,7 @@ mod tests {
         use hide_node_link::protocol::{Outcome, Request, Response};
         use std::io::BufRead;
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let (core_end, node_end) = hide_platform::ipc::LocalStream::pair().unwrap();
         // The real node has already forgotten the waiting caller. Its false
         // receipt travels back over the real link to the core's claim path.
@@ -2146,7 +2136,7 @@ mod tests {
     #[test]
     fn a_node_attested_stream_is_checked_without_asking_the_node_again() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let core = CoreHandle::bare(directory.path());
         // The identity `device_attestation` binds.
         let proved = PaneIdentity {
@@ -2285,7 +2275,7 @@ mod tests {
     #[test]
     fn a_desk_capability_holds_while_its_process_runs_and_ends_when_revoked() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let context = hide_core::desk::desk_context("local");
         let nonce = "0123456789abcdef0123456789abcdef";
         let path = registry.issue_desk(nonce, 12345, context.clone()).unwrap();
@@ -2410,7 +2400,7 @@ mod tests {
     #[test]
     fn registry_releases_references_and_refuses_issuance_after_shutdown() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let pid = std::process::id() as i32;
         let attestation = Attestation {
             pane_id: "pane".to_owned(),
@@ -2445,7 +2435,7 @@ mod tests {
     #[test]
     fn bootstrap_retries_do_not_fill_the_registry_when_no_client_claims() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let core = CoreHandle::bare(directory.path());
         let pid = std::process::id() as i32;
         let attestation = Attestation {
@@ -2488,7 +2478,7 @@ mod tests {
     #[test]
     fn repeated_claimed_bootstrap_reuses_one_pane_capability() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let pid = std::process::id() as i32;
         let attestation = Attestation {
             pane_id: "pane".to_owned(),
@@ -2634,7 +2624,7 @@ mod tests {
     #[test]
     fn sweep_drops_a_checkout_capability_whose_checkout_no_longer_resolves() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let core = CoreHandle::bare(directory.path());
         let pid = std::process::id() as i32;
         let gone = checkout_attestation(&format!("{:032x}", 3), "/srv/gone");
@@ -2679,7 +2669,7 @@ mod tests {
     #[test]
     fn checkout_bound_bootstraps_reuse_one_persistent_capability_across_nonces() {
         let directory = tempfile::tempdir().unwrap();
-        let registry = Registry::new(directory.path()).unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
         let first = format!("{:032x}", 1);
         let (path, created) = registry
             .issue(

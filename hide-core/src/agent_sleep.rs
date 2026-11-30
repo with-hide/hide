@@ -521,6 +521,7 @@ impl SleepRecord {
                 .unwrap_or_default(),
             label,
             changed_at_unix_ms,
+            turn: None,
             facts: None,
             notification_pending: false,
             notification_finalized: false,
@@ -930,6 +931,7 @@ mod tests {
 
     fn agent(pane_id: &str) -> SidebarAgentSnapshot {
         SidebarAgentSnapshot {
+            turn: Default::default(),
             thread_capability: crate::model::ThreadCapability::Pending,
             thread_identity: None,
             profile: None,

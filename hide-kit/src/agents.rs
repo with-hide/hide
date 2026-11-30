@@ -910,17 +910,6 @@ pub fn repairable(state: ComponentState, why: Option<&crate::PartWhy>) -> bool {
 }
 
 impl AgentReport {
-    /// Whether Reinstall would repair something for this agent: only an
-    /// agent that is on has pieces to repair, and a piece refused because its
-    /// copy is too old is not one ([`repairable`]).
-    pub fn reinstall_repairs(&self) -> bool {
-        self.enabled
-            && [Some(&self.skill), self.hook.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|piece| repairable(piece.state, piece.why.as_ref()))
-    }
-
     /// Whether Reinstall would change something for this agent: only an
     /// agent that is on has pieces to repair.
     pub fn needs_attention(&self) -> bool {

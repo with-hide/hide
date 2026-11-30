@@ -8,7 +8,7 @@ const agent = (id: string, overrides: Partial<KitAgent> = {}): KitAgent => ({
   availability: "available",
   enabled: false,
   chosen: false,
-  skill: { state: "off", why: null, location: `/home/me/.${id}/skills/hide` },
+  skill: { state: "off", why: null, location: `/home/me/.${id}/skills/hide`, repairs: false },
   hook: null,
   doc_url: "https://example.test",
   ...overrides,
@@ -54,13 +54,13 @@ describe("a tile's line (B8, B9)", () => {
 describe("What changes (B11)", () => {
   it("lists each place for the agents on, one row per place naming every agent that shares it, skips a piece the agent lacks, and ends with the hide link", () => {
     const kit = { components: [{ id: "cli", label: "hide", state: "off", why: null, location: "/home/me/.local/bin/hide" }] } as unknown as Kit;
-    const shared = { state: "off" as const, why: null, location: "/home/me/.agents/skills/hide/SKILL.md" };
+    const shared = { state: "off" as const, why: null, location: "/home/me/.agents/skills/hide/SKILL.md", repairs: false };
     const agents = [
-      agent("claude-code", { hook: { state: "off", why: null, location: "/home/me/.claude/settings.json" } }),
-      agent("codex", { skill: shared, hook: { state: "off", why: null, location: "/home/me/.codex/hooks.json" } }),
-      agent("opencode", { label: "OpenCode", skill: shared, hook: { state: "off", why: null, location: "/home/me/.config/opencode/plugins/hide.js" } }),
+      agent("claude-code", { hook: { state: "off", why: null, location: "/home/me/.claude/settings.json", repairs: false } }),
+      agent("codex", { skill: shared, hook: { state: "off", why: null, location: "/home/me/.codex/hooks.json", repairs: false } }),
+      agent("opencode", { label: "OpenCode", skill: shared, hook: { state: "off", why: null, location: "/home/me/.config/opencode/plugins/hide.js", repairs: false } }),
       agent("pi", { skill: shared }),
-      agent("grok", { skill: { state: "absent", why: { cause: "agent_absent" }, location: null } }),
+      agent("grok", { skill: { state: "absent", why: { cause: "agent_absent" }, location: null, repairs: false } }),
     ];
     expect(whatChanges(agents, new Set(["claude-code", "codex", "opencode", "grok"]), kit)).toEqual({
       rows: [
@@ -84,7 +84,7 @@ describe("What changes (B11)", () => {
     expect(underHome("/Users/alice/.claude", "/Users/al")).toBe("/Users/alice/.claude");
     expect(underHome("/opt/hide", "/Users/me")).toBe("/opt/hide");
     const kit = { components: [{ id: "cli", label: "hide", state: "off", why: null, location: "/Users/me/.local/bin/hide" }] } as unknown as Kit;
-    const claude = agent("claude-code", { skill: { state: "off", why: null, location: "/Users/me/.claude/skills/hide" } });
+    const claude = agent("claude-code", { skill: { state: "off", why: null, location: "/Users/me/.claude/skills/hide", repairs: false } });
     expect(whatChanges([claude], new Set(["claude-code"]), kit)).toEqual({
       rows: [{ path: "~/.claude/skills/hide", labels: ["claude-code"] }],
       cli: "~/.local/bin/hide",
@@ -94,12 +94,12 @@ describe("What changes (B11)", () => {
 
 describe("a failed agent (B12)", () => {
   it("is a chosen agent that is on with a failed piece, named with the kit's reason", () => {
-    const agents = [agent("claude-code", { enabled: true, hook: { state: "failed", why: { cause: "not_changed" }, location: "/x" } }), agent("codex", { enabled: true, skill: { state: "failed", why: { cause: "not_changed" }, location: "/y" } })];
+    const agents = [agent("claude-code", { enabled: true, hook: { state: "failed", why: { cause: "not_changed" }, location: "/x", repairs: true } }), agent("codex", { enabled: true, skill: { state: "failed", why: { cause: "not_changed" }, location: "/y", repairs: true } })];
     expect(failedAgents(agents, ["claude-code"])).toEqual([{ id: "claude-code", label: "claude-code", why: { cause: "not_changed" } }]);
   });
 
   it("is not an agent whose piece was refused only because its copy is too old: the update installs it", () => {
-    const old = agent("omp", { enabled: true, hook: { state: "failed", why: { cause: "update_agent", value: "0.2.0" }, location: "/x" } });
+    const old = agent("omp", { enabled: true, hook: { state: "failed", why: { cause: "update_agent", value: "0.2.0" }, location: "/x", repairs: false } });
     expect(failedAgents([old], ["omp"])).toEqual([]);
   });
 });

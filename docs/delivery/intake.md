@@ -8,7 +8,7 @@
 A doorbell types one line that says what arrived ([The bell line](bell-and-composer.md#the-bell-line)).
 It is typed when every one of these hide-owned facts holds, and the verdict reads no terminal screen, so a redrawn footer or a user's statusline cannot change it (the one screen read, of a composer held as a draft, happens before the verdict and can only release that draft, [Reading the composer](bell-and-composer.md#reading-the-composer)).
 
-Whether the agent is at rest, works or waits for the operator is the core's one turn, the same answer its row is drawn from ([status-model.md](../status-model.md#where-each-axis-comes-from)): the hook's turn first, then the session read, then the engine (`agent_state::turn_projection`).
+Whether the agent is at rest, works or waits for the operator is the core's one turn, the same answer its row is drawn from ([status-model.md](../status-model.md#where-each-axis-comes-from)): the hook's turn first, then the session read, then the engine (`agent_state::agent_turn`).
 The runtime lays it on the pane's delivery observation where it lays the hook's and the session read's facts, and it stands only for the pass that last observed the pane and the engine state it was laid under (`Observation::projected_turn`).
 A sync pass observes the engine's list for delivery and lays that pass's turn in one step under the lock: for this machine the session ingest observes the payload before it lays the pane moves, the label overlay and the hook's facts on it (`ingest_observed_session`), and for a device its coordinator's first step does the same before the session is projected outside the lock (`observe_device_session`).
 No ask and no bell therefore meets an observation without its turn, and a turn laid by an earlier pass is never read with a newer observation: each observation carries its pass's number (`observed_generation`), so a question the session read finds while the engine's state and sequence stay the same never rings on the turn before it.
@@ -24,7 +24,7 @@ Whether the pane takes input now is apart from the turn, and a row shown at rest
 - Hide has routed no key to the pane for 30 seconds.
 - No input hide routed is newer than the later of the pane's last submission and the last time it entered `working`.
   Typed keys, a pasted attachment, a phone key and the keys of an agent's own find box all count as input, and none of them, Enter included, counts as a submission.
-  A submission is a prompt hook that ran with the pane's own native session id, which the hook passes to `hide inbox --hook --session`, or a phone reply.
+  A submission is a prompt hook that ran with the pane's own native session id, which the hook passes with its letter pull (`LetterPull`), or a phone reply.
   A pane that entered `working` was submitted to as well, which is how an answered menu or a custom slash command that starts a turn clears the hold.
   A key after both is an unsent draft, an Esc-restored prompt or a recalled input; a pane held by one stays held until the next real prompt, or until its composer is read empty ([Reading the composer](bell-and-composer.md#reading-the-composer)).
 - The pane still hosts the native session the letter was written for, and the agent kind is one the bell targets.

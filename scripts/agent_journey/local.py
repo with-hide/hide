@@ -517,7 +517,7 @@ def allow_one_shot_references(sandbox, runtime):
     candidate daemon writes for it.
 
     A spawned agent's pane holds no persistent reference, so each `hide` it
-    runs (its hook's `hide inbox --confirm`, for one) bootstraps a one-shot
+    runs bootstraps a one-shot
     reference that the daemon writes as `<nonce>.json` under the private
     state and the command then reads. The bell check's profile hides the
     whole run, so without this every such command answers credential_expired.
