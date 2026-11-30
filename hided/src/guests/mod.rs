@@ -156,6 +156,20 @@ struct Hosted {
     links: watch::Sender<usize>,
 }
 
+/// Takes `guest` out of the hosted map, the only way out of it (given
+/// back, forgotten, or dropped at the cap), with the map's lock held. Its
+/// tap is let go first: the tap's reader writes the guest's pane list into
+/// the guest's folder, and an entry that left the map owns that folder no
+/// more, so once this returns nothing of the entry writes there again
+/// (with-hide/hide issue 2833). It takes the tap's state lock under the
+/// hosted lock; the tap calls back into the guests only after it dropped
+/// its own lock, so the two are never taken the other way round.
+fn unhost(hosted: &mut HashMap<PeerKey, Hosted>, guest: &PeerKey) -> Option<Hosted> {
+    let dropped = hosted.remove(guest)?;
+    dropped.tap.let_go();
+    Some(dropped)
+}
+
 /// One node link while it is carried, counted in its guest's
 /// [`Hosted::links`].
 struct Carried(watch::Sender<usize>);
@@ -905,12 +919,9 @@ impl Guests {
     fn give_helper_back(&self, guest: &PeerKey) {
         let dropped = {
             let mut hosted = lock(&self.hosted);
-            let dropped = hosted.remove(guest);
+            let dropped = unhost(&mut hosted, guest);
             if let Some(dropped) = &dropped {
                 dropped.node.stop();
-                // Its tap writes the pane list into the folder that goes
-                // next: it stops first (with-hide/hide issue 2833).
-                dropped.tap.let_go();
             }
             // Under the lock, as a forgotten guest's folder goes: a guest
             // paired again takes the folder only after this.
@@ -938,11 +949,10 @@ impl Guests {
         let panes = dropped
             .as_ref()
             .map_or(0, |dropped| dropped.tap.panes().len());
-        if let Some(dropped) = dropped {
-            dropped.tap.detach();
-            if let Some(screens) = &self.screens {
-                screens.core.terminals.remove_guest(dropped.tap.device());
-            }
+        if let Some(dropped) = dropped
+            && let Some(screens) = &self.screens
+        {
+            screens.core.terminals.remove_guest(dropped.tap.device());
         }
         record("guests.helper_given_back", guest, json!({"panes": panes}));
         self.tell_core();
@@ -985,12 +995,7 @@ impl Guests {
             if !done {
                 return;
             }
-            let dropped = hosted.remove(guest);
-            // Its tap writes the pane list into the folder that goes next:
-            // it stops first (with-hide/hide issue 2833).
-            if let Some(dropped) = &dropped {
-                dropped.tap.let_go();
-            }
+            let dropped = unhost(&mut hosted, guest);
             // Under the lock: a guest that is paired again makes its
             // folder, and its node its hook entries, only after these are
             // gone.
@@ -998,11 +1003,10 @@ impl Guests {
             self.remove_folder(guest);
             dropped
         };
-        if let Some(dropped) = dropped {
-            dropped.tap.detach();
-            if let Some(screens) = &self.screens {
-                screens.core.terminals.remove_guest(dropped.tap.device());
-            }
+        if let Some(dropped) = dropped
+            && let Some(screens) = &self.screens
+        {
+            screens.core.terminals.remove_guest(dropped.tap.device());
         }
         record("guests.forgotten", guest, json!({}));
         self.tell_core();
@@ -1260,7 +1264,7 @@ impl Guests {
                 .map(|(key, _)| *key)
                 .collect();
             for key in idle {
-                if let (Some(dropped), Some(screens)) = (hosted.remove(&key), &self.screens) {
+                if let (Some(dropped), Some(screens)) = (unhost(&mut hosted, &key), &self.screens) {
                     screens.core.terminals.remove_guest(dropped.tap.device());
                 }
             }
@@ -2670,6 +2674,55 @@ mod tests {
         );
         assert!(first.stopped_by(Instant::now()));
         assert!(first.running().is_none());
+    }
+
+    /// A guest dropped at the cap for another leaves with its tap let go:
+    /// a frame its reader still takes writes no pane list, and once the
+    /// sweep removed the folder of a guest with no grant, a later frame does
+    /// not make it again (with-hide/hide issue 2833).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_guest_dropped_at_the_cap_writes_nothing_into_its_folder_again() {
+        let state = short_root();
+        let home = tempfile::tempdir().unwrap();
+        let guests = Guests::new(
+            state.path().to_path_buf(),
+            home.path().to_path_buf(),
+            HelperPackages::new(None, crate::cli::RELEASE),
+            None,
+        );
+        let full = u8::try_from(limits::MAX_GRANTS).unwrap();
+        for guest in 1..=full {
+            guests
+                .node_for(&key(guest), &format!("device-{guest}"))
+                .unwrap();
+        }
+        let folder = layout::guest_dir(state.path(), &key(1));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(layout::guest_key(state.path(), &key(1)), key(1).to_hex()).unwrap();
+        let dropped = guests.hosted_tap(&key(1)).unwrap();
+        use hide_peer::protocol::tap::{NEWEST_TAP, PaneSize, ToHost};
+        let welcome = || ToHost::Welcome {
+            version: NEWEST_TAP,
+            panes: vec![PaneSize {
+                pane: "w1:p1".to_owned(),
+                rows: 24,
+                cols: 80,
+            }],
+        };
+
+        guests
+            .node_for(&key(full + 1), &format!("device-{}", full + 1))
+            .unwrap();
+        assert!(guests.hosted_tap(&key(1)).is_none(), "dropped at the cap");
+        dropped.take_frame(welcome());
+        assert!(!layout::guest_panes(state.path(), &key(1)).exists());
+
+        // Every guest but the dropped one keeps its grant.
+        let granted: Vec<PeerKey> = (2..=full + 1).map(key).collect();
+        guests.sweep(&granted);
+        assert!(!folder.exists());
+        dropped.take_frame(welcome());
+        assert!(!folder.exists(), "a late frame makes no folder again");
     }
 
     /// What an earlier run of this daemon left of `guest`: its folder, its

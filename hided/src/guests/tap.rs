@@ -301,6 +301,12 @@ impl GuestTap {
         self.detach();
     }
 
+    /// Hands the tap a frame as its reader would.
+    #[cfg(test)]
+    pub(super) fn take_frame(&self, frame: ToHost) {
+        self.take(frame);
+    }
+
     /// Whether the node's tap welcomed this host on its connection.
     #[cfg(test)]
     pub(super) fn welcomed(&self) -> bool {
@@ -845,9 +851,6 @@ pub(crate) mod tests {
         assert_eq!(counted[0].count, 2);
     }
 
-    /// The node's refusal of keys this machine typed reaches the screens
-    /// under the pane's guest address, in the node's kind, once a window; a
-    /// kind this build does not know stays in the log.
     /// A tap let go before its guest's folder goes writes nothing into the
     /// folder again, whatever its node still sends: a frame taken after it
     /// leaves no pane list behind.
@@ -866,6 +869,9 @@ pub(crate) mod tests {
         assert!(!root.path().join("h").exists());
     }
 
+    /// The node's refusal of keys this machine typed reaches the screens
+    /// under the pane's guest address, in the node's kind, once a window; a
+    /// kind this build does not know stays in the log.
     #[test]
     fn a_nodes_refusal_of_the_keys_typed_here_reaches_the_screens() {
         let root = short_root();
