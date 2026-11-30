@@ -1386,7 +1386,10 @@ mod tests {
             record_seq: Some(6),
             ..Default::default()
         });
-        assert_eq!(turn(&mut starts, ended, 2_600).ended, Some(TurnEnd::NeverRan));
+        assert_eq!(
+            turn(&mut starts, ended, 2_600).ended,
+            Some(TurnEnd::NeverRan)
+        );
         assert_eq!(
             starts.owed(),
             [(PANE.to_owned(), "이 폴더의 파일 목록을 보여 줘".to_owned())]
