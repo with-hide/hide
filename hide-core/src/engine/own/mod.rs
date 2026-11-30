@@ -5008,7 +5008,7 @@ mod tests {
         let listed = engine.agents(WAIT).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name.as_deref(), Some("worker"));
-        assert_eq!(listed[0].agent_status.as_deref(), Some("done"));
+        assert_eq!(listed[0].agent_status, "done".into());
         assert_eq!(engine.pane_agent_status(WAIT, &pane).unwrap(), "done");
     }
 
@@ -5871,7 +5871,7 @@ mod tests {
         let agents = engine.agents(WAIT).unwrap();
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].pane_id, pane);
-        assert_eq!(agents[0].agent_status.as_deref(), Some("working"));
+        assert_eq!(agents[0].agent_status, "working".into());
         assert_eq!(
             holders.rules_given(1),
             [(pane, Some("claude-code".to_owned()))]
@@ -5960,7 +5960,7 @@ mod tests {
             agents[0].agent_session.as_ref().unwrap().value,
             "old-session"
         );
-        assert_eq!(agents[0].agent_status.as_deref(), Some("working"));
+        assert_eq!(agents[0].agent_status, "working".into());
         assert!(!holders.typed(&pane).contains("codex"));
     }
 
@@ -6493,7 +6493,7 @@ mod tests {
                 .iter()
                 .find(|agent| agent.pane_id.as_deref() == Some(pane.as_str()))
                 .expect("the session lists the pane's agent");
-            assert_eq!(agent.hook, Some(HookTurn::Working));
+            assert_eq!(agent.hook.turn(), Some(HookTurn::Working));
         }
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -6822,7 +6822,7 @@ mod tests {
         assert_eq!(
             published,
             (
-                Some("idle".to_owned()),
+                "idle".into(),
                 true,
                 Some(started + agents::START_SETTLE)
             ),
@@ -6839,7 +6839,7 @@ mod tests {
         );
         assert_eq!(
             read(&engine),
-            (Some("idle".to_owned()), false, None),
+            ("idle".into(), false, None),
             "the coordinator's read at the moment the published read named"
         );
     }

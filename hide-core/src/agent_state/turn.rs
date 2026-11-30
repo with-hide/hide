@@ -631,7 +631,7 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
 /// Runtime gates deliberately distinguish a running process from a root
 /// waiting on work it delegated. Both prevent sleep and reopening.
 pub(crate) fn is_running(agent: &SidebarAgentSnapshot) -> bool {
-    agent.activity == "working"
+    agent.turn.phase == crate::model::TurnPhase::Working
 }
 
 /// A root shown Done for a finished turn not read yet still has children at
@@ -647,17 +647,12 @@ pub(crate) fn is_waiting_for_operator(agent: &SidebarAgentSnapshot) -> bool {
     agent.demand != "none" || agent.blocked
 }
 
-/// A session plan approval Enter starts the person's next request, unlike
-/// an Enter at the engine's ordinary blocked prompt. Preserve the observed status
-/// when present and the existing row fallback when it is not.
-pub(crate) fn submit_answers_prompt(
-    agent: &SidebarAgentSnapshot,
-    observed_status: Option<&str>,
-) -> bool {
-    match observed_status {
-        Some(status) => status == "blocked",
-        None => agent.blocked && agent.activity != "stopped",
-    }
+/// Whether an Enter at the pane answers the permission the turn asks for: a
+/// session plan approval or the agent's own question starts the person's
+/// next request instead.
+pub(crate) fn submit_answers_prompt(agent: &SidebarAgentSnapshot) -> bool {
+    agent.turn.phase == crate::model::TurnPhase::Asking
+        && agent.turn.asks == Some(crate::model::TurnAsk::Permission)
 }
 
 pub(crate) fn is_seen(agent: &SidebarAgentSnapshot) -> bool {
@@ -2179,7 +2174,7 @@ mod row_tests {
         let facts = |end| {
             Some(crate::request_view::RowFacts {
                 end,
-                wake_devices: 2,
+                record: crate::agent_state::agent_turn::Record::default().wake(2, 0, false),
                 ..Default::default()
             })
         };
@@ -2242,8 +2237,7 @@ mod row_tests {
         rows[0].subagents = 2;
         rows[0].row_facts = Some(crate::request_view::RowFacts {
             end: Some(LabelEnd::Done),
-            wake_devices: 2,
-            wake_subagents: 2,
+            record: crate::agent_state::agent_turn::Record::default().wake(2, 2, false),
             ..Default::default()
         });
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
@@ -2295,7 +2289,7 @@ mod row_tests {
         rows[0].subagents = 0;
         let facts = rows[0].row_facts.as_mut().unwrap();
         facts.end = Some(LabelEnd::Waiting);
-        (facts.wake_devices, facts.wake_subagents) = (1, 0);
+        facts.record = crate::agent_state::agent_turn::Record::default().wake(1, 0, false);
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
         assert_eq!(
             (rows[0].wait, rows[0].wait_count),
@@ -2313,14 +2307,14 @@ mod row_tests {
         rows[0].activity = "stopped".into();
         rows[0].subagents = 1;
         rows[0].row_facts = Some(crate::request_view::RowFacts {
-            wake_devices: 1,
+            record: crate::agent_state::agent_turn::Record::default().wake(1, 0, false),
             ..Default::default()
         });
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
         assert_eq!(rows[0].turn.left.background, 1);
         // The read lands: the shell and the subagent, one of each.
         let facts = rows[0].row_facts.as_mut().unwrap();
-        (facts.wake_devices, facts.wake_subagents) = (2, 1);
+        facts.record = crate::agent_state::agent_turn::Record::default().wake(2, 1, false);
         crate::agent_state::apply_lineage(&mut rows, &[], &[]);
         assert_eq!(
             (rows[0].turn.left.background, rows[0].turn.left.subagents),

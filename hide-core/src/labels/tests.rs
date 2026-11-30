@@ -4373,7 +4373,7 @@ fn waits(worker: &LabelWorker, agent: &ObservedAgent) -> (Option<Waiting>, Optio
         .agents
         .remove(0)
         .facts
-        .map(|facts| facts.awaiting_operator);
+        .map(|facts| facts.record.is_awaiting_operator());
     (waiting, row)
 }
 
@@ -5308,7 +5308,7 @@ fn a_codex_session_not_found_is_not_known_until_a_later_state_reads_it() {
     // was recorded under this state, a fact of the row's own.
     assert_eq!(waits(&worker, &by_id(2)), (None, Some(false)));
     assert_eq!(
-        shown_facts(&worker, &by_id(2)).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &by_id(2)).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Unanswered)
     );
 
@@ -5486,7 +5486,7 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     );
     settle(&mut worker, &woken);
     assert_eq!(activity_shown(&worker, &done), "stopped");
-    assert_eq!(shown_facts(&worker, &done).unwrap().wake_devices, 1);
+    assert_eq!(shown_facts(&worker, &done).unwrap().record.wake_devices(), 1);
 }
 
 /// Mission-115 stop-restore: a turn that wrote only text is stopped, and the
@@ -5504,7 +5504,7 @@ fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written(
     let (path, stopped) = stopped_before_its_answer(&harness, &mut worker, &woken, "race");
     let reads = source.reads.load(Ordering::SeqCst);
     assert_eq!(
-        shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Unanswered),
         "the read under the stop finds the request alone"
     );
@@ -5524,7 +5524,7 @@ fn a_stop_read_before_its_record_is_read_again_when_the_session_file_is_written(
     drop(file);
     // No tick: only the file's write asks for the read.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended)
+    while shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended())
         != Some(hide_session::turns::TurnEnded::Interrupted)
     {
         assert!(Instant::now() < deadline, "the write was not read");
@@ -5598,7 +5598,7 @@ fn a_stop_whose_session_file_cannot_be_watched_ends_on_the_clock() {
     });
     settle(&mut worker, &woken);
     assert_eq!(
-        shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Unanswered),
         "the reads under the stop find the request alone"
     );
@@ -5615,7 +5615,7 @@ fn a_stop_whose_session_file_cannot_be_watched_ends_on_the_clock() {
             "message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}),
     );
     let deadline = Instant::now() + Duration::from_secs(10);
-    while shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended)
+    while shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended())
         != Some(hide_session::turns::TurnEnded::Interrupted)
     {
         assert!(Instant::now() < deadline, "the stop was never read again");
@@ -5643,13 +5643,13 @@ fn the_record_s_facts_hold_while_the_engine_state_moves_until_a_newer_read() {
     observe(&mut worker, &done);
     settle(&mut worker, &woken);
     let read = shown_facts(&worker, &done).expect("the read's facts");
-    assert_eq!((read.wake_devices, read.record_seq), (1, Some(5)));
+    assert_eq!((read.record.wake_devices(), read.record.seq()), (1, Some(5)));
 
     // The engine moves on, and no read under the new state has landed.
     let moved = agent(&path, "done", 6);
     let facts = shown_facts(&worker, &moved).expect("the facts after the state moved");
-    assert_eq!(facts.wake_devices, 1, "the task is still running");
-    assert_eq!(facts.record_seq, Some(5), "read under the state before");
+    assert_eq!(facts.record.wake_devices(), 1, "the task is still running");
+    assert_eq!(facts.record.seq(), Some(5), "read under the state before");
     assert_eq!(
         crate::agent_state::axes::background_left(&shown_row(&worker, &moved)),
         1
@@ -5672,7 +5672,7 @@ fn the_record_s_facts_hold_while_the_engine_state_moves_until_a_newer_read() {
     .unwrap();
     observe(&mut worker, &moved);
     settle(&mut worker, &woken);
-    assert_eq!(shown_facts(&worker, &moved).unwrap().wake_devices, 0);
+    assert_eq!(shown_facts(&worker, &moved).unwrap().record.wake_devices(), 0);
 }
 
 /// A turn that asked the operator something and stopped, its answer not yet
@@ -6138,7 +6138,7 @@ fn a_read_that_finds_no_task_releases_the_turn_end_and_publishes_it() {
         "the release reaches the projection"
     );
     assert_eq!(activity_shown(&worker, &done), "stopped");
-    assert_eq!(shown_facts(&worker, &done).unwrap().wake_devices, 0);
+    assert_eq!(shown_facts(&worker, &done).unwrap().record.wake_devices(), 0);
 }
 
 #[test]
@@ -6396,7 +6396,7 @@ fn native_session_read_once_then_gone(legacy: bool) {
 
     std::fs::remove_file(&path).unwrap();
     let unrecorded = |worker: &LabelWorker, agent: &ObservedAgent| {
-        shown_facts(worker, agent).and_then(|facts| facts.turn_ended)
+        shown_facts(worker, agent).and_then(|facts| facts.record.ended())
             == Some(hide_session::turns::TurnEnded::Unanswered)
     };
     let gone = ObservedAgent {
@@ -7319,7 +7319,7 @@ fn an_interruption_is_read_from_the_session_file_with_summaries_off() {
     settle(&mut worker, &woken);
     assert_eq!(source.reads.load(Ordering::SeqCst), 1);
     assert_eq!(
-        shown_facts(&worker, &done).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &done).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Interrupted)
     );
     assert_eq!(harness.backend.calls(), 0, "nothing is analyzed");
@@ -7356,7 +7356,7 @@ fn a_refusal_written_after_the_stops_read_is_read_again_with_summaries_off() {
     settle(&mut worker, &woken);
     let reads = source.reads.load(Ordering::SeqCst);
     assert_eq!(
-        shown_facts(&worker, &stopped).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &stopped).and_then(|facts| facts.record.ended()),
         None,
         "the read under the stop finds the call still open"
     );
@@ -7375,7 +7375,7 @@ fn a_refusal_written_after_the_stops_read_is_read_again_with_summaries_off() {
     assert_eq!(source.reads.load(Ordering::SeqCst), reads + 1);
     let facts = shown_facts(&worker, &stopped).expect("the stop's facts");
     assert_eq!(
-        facts.turn_ended,
+        facts.record.ended(),
         Some(hide_session::turns::TurnEnded::Interrupted)
     );
     assert_eq!(harness.backend.calls(), 0, "nothing is analyzed");
@@ -7400,13 +7400,13 @@ fn a_read_that_finds_no_session_file_says_no_turn_ran_for_its_state() {
     observe(&mut worker, &rested);
     settle(&mut worker, &woken);
     assert_eq!(
-        shown_facts(&worker, &rested).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &rested).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Unanswered)
     );
     // The engine's state moving writes nothing in the session: the read
     // holds until another lands (mission-115 stop-restore).
     assert_eq!(
-        shown_facts(&worker, &agent(&path, "done", 6)).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &agent(&path, "done", 6)).and_then(|facts| facts.record.ended()),
         Some(hide_session::turns::TurnEnded::Unanswered)
     );
 
@@ -7420,7 +7420,7 @@ fn a_read_that_finds_no_session_file_says_no_turn_ran_for_its_state() {
     observe(&mut worker, &working);
     settle(&mut worker, &woken);
     assert_eq!(
-        shown_facts(&worker, &working).and_then(|facts| facts.turn_ended),
+        shown_facts(&worker, &working).and_then(|facts| facts.record.ended()),
         None,
         "a read that lands says what the file holds"
     );

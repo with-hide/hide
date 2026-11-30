@@ -467,9 +467,8 @@ impl SleepRecord {
             .flatten();
         SessionAgentPayload {
             record: None,
-            hook: None,
+            hook: Default::default(),
             hook_refused: None,
-            hook_question: false,
             hook_asked: None,
             telemetry_stale: false,
             terminal_failed: false,
@@ -485,7 +484,7 @@ impl SleepRecord {
             workspace_label: workspace_label.or_else(|| Some(self.workspace_label.clone())),
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
-            agent_status: Some(if self.completed { "done" } else { "idle" }.to_owned()),
+            agent_status: if self.completed { "done" } else { "idle" }.into(),
             agent_session: self
                 .session_id
                 .clone()

@@ -65,7 +65,8 @@ pub(crate) struct ProjectedAgent {
     pub(crate) tab_id: String,
     pub(crate) cwd: Option<String>,
     pub(crate) agent: Option<String>,
-    pub(crate) agent_status: Option<String>,
+    /// The engine's reading of the agent's screen, which only the turn reads.
+    pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
     pub(crate) agent_session: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub(crate) spawned_from_pane_id: Option<String>,
     pub(crate) spawned_from_machine_id: Option<String>,
@@ -188,9 +189,8 @@ impl ProjectionState {
                     .map(str::to_owned);
                 SessionAgentPayload {
                     record: None,
-                    hook: None,
+                    hook: Default::default(),
                     hook_refused: None,
-                    hook_question: false,
                     hook_asked: None,
                     telemetry_stale: false,
                     // Laid on from the pane by `project_agents`.

@@ -257,14 +257,13 @@ impl Runtime {
             .projected_turn()
             .map(|projected| projected.phase)
         {
-            Some(crate::model::TurnPhase::Asking) => Agent::Asking,
-            Some(crate::model::TurnPhase::Working) => Agent::Working,
-            Some(_) => Agent::AtRest,
-            None => match observation.status.as_str() {
-                "blocked" => Agent::Asking,
-                "working" => Agent::Working,
-                _ => Agent::AtRest,
-            },
+            Some(phase) => phase,
+            None => crate::agent_state::agent_turn::screen_phase(&observation.status),
+        };
+        let agent = match agent {
+            crate::model::TurnPhase::Asking => Agent::Asking,
+            crate::model::TurnPhase::Working => Agent::Working,
+            _ => Agent::AtRest,
         };
         (agent, observation.state_change_seq)
     }

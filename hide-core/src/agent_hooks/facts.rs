@@ -47,6 +47,7 @@ use hide_node_link::panes::{HookCounts, HookStatusReport, HookSubagent, HookTurn
 use serde::{Deserialize, Serialize};
 
 use super::PaneHookTokens;
+use crate::agent_state::agent_turn::{self, DialogOnScreen, Hook, ReadEnd};
 use crate::latest_file::{LatestFile, read_capped};
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 
@@ -589,9 +590,8 @@ impl HookFacts {
         let mut tokens = BTreeMap::new();
         let mut moved = false;
         for agent in &mut payload.agents {
-            agent.hook = None;
+            agent.hook = Hook::default();
             agent.hook_refused = None;
-            agent.hook_question = false;
             agent.hook_asked = None;
             let Some(pane) = agent.pane_id.clone().or_else(|| agent.id.clone()) else {
                 continue;
@@ -631,7 +631,7 @@ impl HookFacts {
             // An answered dialog leaves the call it allowed running, and the
             // turn that waited on it going on.
             let asks = fact.dialog != Dialog::Answered;
-            agent.hook = match fact.turn {
+            let turn = match fact.turn {
                 _ if asks && !fact.waiting.is_empty() => Some(HookTurn::Waiting),
                 Some(HookTurn::Waiting) if !asks => Some(HookTurn::Working),
                 turn => turn,
@@ -643,22 +643,23 @@ impl HookFacts {
             // Only an agent whose key table says its command comes from the
             // hook (`by_hook`) has it on the row: no other card reads it.
             agent.hook_asked = fact.asked.clone().filter(|_| {
-                agent.hook == Some(HookTurn::Waiting)
+                turn == Some(HookTurn::Waiting)
                     && agent
                         .agent
                         .as_deref()
                         .is_some_and(crate::operator_input::permission_by_hook)
             });
-            agent.hook_question = asks
+            let question = asks
                 && !fact.waiting.is_empty()
                 && fact
                     .waiting
                     .iter()
                     .all(|call| hide_session::calls::asks_question(call));
+            agent.hook = Hook::reported(turn, question);
             agent.hook_refused = fact
                 .refused
                 .clone()
-                .filter(|_| agent.hook == Some(HookTurn::Done));
+                .filter(|_| turn == Some(HookTurn::Done));
             tokens.insert(
                 pane,
                 PaneHookTokens {
@@ -760,46 +761,31 @@ fn engine_session(agent: &SessionAgentPayload) -> Option<&str> {
         .map(|session| session.value.as_str())
 }
 
-/// The engine state the session's last complete read was made under: the
-/// record facts on the row (`RowFacts::turn_ended`, `answered_calls`) are
-/// that read's, and hold while the engine's state moves on.
-fn record_seq(agent: &SessionAgentPayload) -> Option<u64> {
-    agent.facts.as_ref().and_then(|facts| facts.record_seq)
-}
-
 /// Ends the hook's running or waiting turn when the session read, made under
 /// a later engine state than the one the turn was first laid under, finds
-/// the session's last turn ended while the engine reads the agent at rest.
-/// The read is the later fact, so the turn stands until the session's next
-/// hook event or that read, and no timer is involved (D-9); a state the
-/// engine moved to after the read (a key, a resize) does not take it back.
+/// the session's last turn ended while the engine reads the agent at rest
+/// (`agent_turn::read_ends_hook_turn`). The turn stands until the session's
+/// next hook event or that read; how it ended is the turn's to say
+/// (`agent_turn`, from the same read).
 fn end_by_session_read(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     close_answered_waits(fact, agent);
     if fact.turn.is_some() && fact.turn_seq.is_none() {
         fact.turn_seq = agent.state_change_seq.map(Laid::At);
     }
-    let (Some(HookTurn::Working | HookTurn::Waiting), Some(since), Some(read)) =
-        (fact.turn, fact.turn_seq, record_seq(agent))
+    let (Some(HookTurn::Working | HookTurn::Waiting), Some(since)) = (fact.turn, fact.turn_seq)
     else {
         return;
     };
-    let at_rest = matches!(agent.agent_status.as_deref(), Some("idle" | "done"));
-    let ended = agent.facts.as_ref().and_then(|facts| facts.turn_ended);
-    if since.before(read) && at_rest {
-        fact.turn = match ended {
-            Some(hide_session::turns::TurnEnded::Completed) => Some(HookTurn::Done),
-            // An interrupt closes every dialog of the turn, a subagent's too.
-            Some(
-                hide_session::turns::TurnEnded::Interrupted
-                | hide_session::turns::TurnEnded::Unanswered,
-            ) => {
-                fact.waiting.clear();
-                fact.waiting_seq = None;
-                Some(HookTurn::Idle)
-            }
-            None => return,
-        };
-    }
+    fact.turn = match agent_turn::read_ends_hook_turn(agent, |read| since.before(read)) {
+        Some(ReadEnd::Finished) => Some(HookTurn::Done),
+        // A stop closes every dialog of the turn, a subagent's too.
+        Some(ReadEnd::Stopped) => {
+            fact.waiting.clear();
+            fact.waiting_seq = None;
+            Some(HookTurn::Idle)
+        }
+        None => return,
+    };
 }
 
 /// Ends each open approval whose call the session read, made under a later
@@ -813,13 +799,11 @@ fn close_answered_waits(fact: &mut SessionFact, agent: &SessionAgentPayload) {
     if fact.waiting_seq.is_none() {
         fact.waiting_seq = agent.state_change_seq.map(Laid::At);
     }
-    let (Some(since), Some(read)) = (fact.waiting_seq, record_seq(agent)) else {
+    let Some(since) = fact.waiting_seq else {
         return;
     };
-    let Some(answered) = agent.facts.as_ref().map(|facts| &facts.answered_calls) else {
-        return;
-    };
-    if since.before(read) && !answered.is_empty() {
+    let answered = agent_turn::calls_answered_after(agent, |read| since.before(read));
+    if !answered.is_empty() {
         fact.waiting.retain(|open| !answered.contains(open));
     }
 }
@@ -837,9 +821,9 @@ fn follow_dialog(fact: &mut SessionFact, agent: &SessionAgentPayload) {
         fact.dialog = Dialog::Unseen;
         return;
     }
-    fact.dialog = match (agent.agent_status.as_deref(), fact.dialog) {
-        (Some("blocked"), _) => Dialog::Shown,
-        (Some("working" | "idle" | "done"), Dialog::Shown) => Dialog::Answered,
+    fact.dialog = match (agent_turn::dialog_on_screen(agent), fact.dialog) {
+        (DialogOnScreen::Shown, _) => Dialog::Shown,
+        (DialogOnScreen::Gone, Dialog::Shown) => Dialog::Answered,
         (_, kept) => kept,
     };
 }
@@ -989,7 +973,7 @@ mod tests {
     fn laid_turn(facts: &mut HookFacts, session: &str) -> Option<HookTurn> {
         let mut laid = payload(session);
         lay(facts, &mut laid);
-        laid.agents[0].hook
+        laid.agents[0].hook.turn()
     }
 
     /// The pane's agent as the engine reads it, `status` at state `seq`, with
@@ -1002,12 +986,14 @@ mod tests {
         answered: &[&str],
     ) -> SessionSnapshotPayload {
         let mut read = payload("s-1");
-        read.agents[0].agent_status = Some(status.to_owned());
+        read.agents[0].agent_status = status.into();
         read.agents[0].state_change_seq = Some(seq);
         read.agents[0].facts = Some(crate::request_view::RowFacts {
-            turn_ended: ended,
-            answered_calls: answered.iter().map(|call| (*call).to_owned()).collect(),
-            record_seq: Some(seq),
+            record: crate::agent_state::agent_turn::Record::read(
+                Some(seq),
+                ended,
+                answered.iter().map(|call| (*call).to_owned()).collect(),
+            ),
             ..Default::default()
         });
         read
@@ -1025,7 +1011,7 @@ mod tests {
             .unwrap()
             .waiting
             .clone();
-        (read.agents[0].hook, open)
+        (read.agents[0].hook.turn(), open)
     }
 
     fn asking(call: &str) -> HookStatusReport {
@@ -1050,7 +1036,7 @@ mod tests {
             lay(facts, &mut laid);
             let agent = &laid.agents[0];
             (
-                agent.hook,
+                agent.hook.turn(),
                 agent
                     .hook_refused
                     .as_ref()
@@ -1105,7 +1091,7 @@ mod tests {
             read.agents[0].agent = Some(agent.to_owned());
             lay(facts, &mut read);
             (
-                read.agents[0].hook,
+                read.agents[0].hook.turn(),
                 read.agents[0]
                     .hook_asked
                     .as_ref()
@@ -1546,7 +1532,7 @@ mod tests {
             .unwrap();
         let mut laid = payload("s-1");
         let tokens = lay(&mut facts, &mut laid);
-        assert_eq!(laid.agents[0].hook, Some(HookTurn::Working));
+        assert_eq!(laid.agents[0].hook.turn(), Some(HookTurn::Working));
         assert_eq!(
             tokens["w1:p1"].version,
             Some(hide_agent_hooks::HOOK_VERSION)
@@ -1676,7 +1662,7 @@ mod tests {
         let mut facts = HookFacts::restore(path, Vec::new);
         let mut laid = payload("s-1");
         let tokens = lay(&mut facts, &mut laid);
-        assert_eq!(laid.agents[0].hook, None);
+        assert_eq!(laid.agents[0].hook.turn(), None);
         assert_eq!(
             (tokens["w1:p1"].working, tokens["w1:p1"].done),
             (Some(2), Some(1))

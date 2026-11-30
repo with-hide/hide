@@ -1239,8 +1239,7 @@ mod tests {
             }))
             .unwrap();
             snapshot.agents[0].facts = Some(crate::request_view::RowFacts {
-                turn_ended: ended,
-                record_seq: Some(agent.live.seq),
+                record: crate::agent_state::agent_turn::Record::read(Some(agent.live.seq), ended, Vec::new()),
                 ..Default::default()
             });
             snapshot
@@ -1255,12 +1254,12 @@ mod tests {
         pane.facts(at(ProgramState::Working));
         let mut before = snapshot(&pane, None);
         hooks.lay(&mut before, str::to_owned, |_| true);
-        assert_eq!(before.agents[0].hook, Some(HookTurn::Working));
+        assert_eq!(before.agents[0].hook.turn(), Some(HookTurn::Working));
         pane.facts(at(ProgramState::Error));
         let completion = pane.agent.as_ref().unwrap().live.completion;
         let mut ended = snapshot(&pane, Some(hide_session::turns::TurnEnded::Completed));
         hooks.lay(&mut ended, str::to_owned, |_| true);
-        assert_eq!(ended.agents[0].hook, Some(HookTurn::Done));
+        assert_eq!(ended.agents[0].hook.turn(), Some(HookTurn::Done));
         assert!(completion.is_some());
         pane.facts(at(ProgramState::Idle));
         assert_eq!(pane.status(), Some("done"));

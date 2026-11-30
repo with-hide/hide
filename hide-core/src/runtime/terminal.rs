@@ -725,12 +725,7 @@ impl Runtime {
         let Some(row) = self.agent_row(pane_id) else {
             return;
         };
-        let at_prompt = crate::agent_state::submit_answers_prompt(
-            row,
-            self.delivery_observations
-                .get(pane_id)
-                .map(|observation| observation.status.as_str()),
-        );
+        let at_prompt = crate::agent_state::submit_answers_prompt(row);
         if at_prompt {
             return;
         }

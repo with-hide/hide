@@ -403,16 +403,15 @@ fn check_failed_terminals(
                                         .find(|agent| agent.pane_id == pane.pane_id)
                                         .and_then(|agent| agent.agent_session.as_ref())
                         });
-                        let allowed = |status: &str| {
-                            matches!(status, "idle" | "done")
-                                || (approved && matches!(status, "working" | "blocked"))
+                        let allowed = |screen: &crate::agent_state::agent_turn::Screen| {
+                            crate::agent_state::agent_turn::close_allows(screen, approved)
                         };
-                        allowed(&pane.agent_status)
+                        allowed(&pane.agent_status.as_str().into())
                             && snapshot
                                 .agents
                                 .iter()
                                 .filter(|agent| agent.pane_id == pane.pane_id)
-                                .all(|agent| agent.agent_status.as_deref().is_some_and(allowed))
+                                .all(|agent| allowed(&agent.agent_status))
                     })
         }),
     };

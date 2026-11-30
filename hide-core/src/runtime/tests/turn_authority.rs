@@ -119,7 +119,7 @@ fn synced(witnesses: &Witnesses) -> (Runtime, crate::delivery::Actor) {
     observation.status_changed_at_unix_ms = long_ago;
     observation.last_input_at_unix_ms = long_ago - 2;
     observation.last_submit_at_unix_ms = long_ago - 1;
-    observation.entered_working_at_unix_ms = long_ago;
+    observation.turn_started(long_ago);
     assert!(
         observation.projected_turn().is_some(),
         "the ingest after an observation lays its turn"
@@ -467,8 +467,8 @@ fn a_question_read_under_an_unchanged_engine_state_never_rings_on_the_last_turn(
     // shows the question.
     let observation = &runtime.delivery_observations[PANE];
     assert_eq!(
-        (observation.status.as_str(), observation.state_change_seq),
-        ("idle", Some(4))
+        (observation.status.clone(), observation.state_change_seq),
+        ("idle".into(), Some(4))
     );
     let row = runtime
         .snapshot

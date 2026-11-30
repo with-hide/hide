@@ -473,7 +473,7 @@ fn pane_header_leads_with_the_request_only_while_its_row_shows_the_turn() {
     // counted on the row with the request, the count the sidebar row says,
     // beside a children wait too and after a finished turn not looked at.
     agent.row_facts = Some(crate::request_view::RowFacts {
-        wake_devices: 1,
+        record: crate::agent_state::agent_turn::Record::default().wake(1, 0, false),
         ..Default::default()
     });
     let background = head(&agent);

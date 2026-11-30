@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use crate::agent_state::agent_turn::{self, KeysRefused, ScreenUnsettled};
 use crate::engine::{Engine, EngineError, Readiness, Wait};
+use crate::model::TurnPhase;
 use crate::runtime::Runtime;
 use crate::runtime::delivery::{Observation, ProjectedTurn};
 use crate::runtime::mission_events::SendFailure;
@@ -258,7 +260,6 @@ pub(crate) fn judge_operator(observation: &Observation) -> Result<(), Hold> {
 /// `letter` is the waiting letter's patience; `None` for the operator's
 /// own line.
 fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Result<(), Hold> {
-    use crate::agent_state::AgentActivity;
     let forced = letter.is_some_and(|patience| patience.forced);
     if observation.telemetry_stale {
         return Err(Hold::Status);
@@ -270,15 +271,18 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
         return Err(Hold::Session);
     }
     let projected = unheld_turn(observation)?;
-    match projected.turn.activity {
-        AgentActivity::Stopped => {}
-        AgentActivity::Working
+    // A turn that waits on work of its own (a background task, children,
+    // subagents) leaves the agent's prompt free: it is not working.
+    match projected.phase {
+        TurnPhase::Resting | TurnPhase::Waiting => {}
+        TurnPhase::Working
             if letter.is_some_and(|patience| {
                 !super::mailbox::tool_letters(&observation.actor.kind)
                     && (patience.forced || patience.due(projected.working_since(observation), now))
             }) => {}
-        AgentActivity::Working => return Err(Hold::Working),
-        AgentActivity::Unknown => return Err(Hold::Status),
+        TurnPhase::Working => return Err(Hold::Working),
+        // `unheld_turn` holds a turn that asks.
+        TurnPhase::Asking | TurnPhase::Unknown => return Err(Hold::Status),
     }
     takes_keys(observation)?;
     if observation.turn == Turn::Unread && !forced {
@@ -306,10 +310,10 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
 pub(crate) fn unheld_turn(observation: &Observation) -> Result<&ProjectedTurn, Hold> {
     // The engine confirms the state it reports by its sequence, and names no
     // state of an agent it does not know.
-    match (observation.status.as_str(), observation.state_change_seq) {
-        ("working", None) => return Err(Hold::Working),
-        ("idle" | "done" | "working" | "blocked", Some(_)) => {}
-        _ => return Err(Hold::Status),
+    match agent_turn::screen_unsettled(&observation.status, observation.state_change_seq) {
+        Some(ScreenUnsettled::Unconfirmed) => return Err(Hold::Working),
+        Some(ScreenUnsettled::Unnamed) => return Err(Hold::Status),
+        None => {}
     }
     let projected = observation.projected_turn().ok_or(Hold::Unprojected)?;
     if projected.turn.prompt {
@@ -324,19 +328,18 @@ pub(crate) fn unheld_turn(observation: &Observation) -> Result<&ProjectedTurn, H
 /// Whether the engine lets keys into a pane whose turn allows typing: the second
 /// half of that gate, apart from the turn.
 pub(crate) fn takes_keys(observation: &Observation) -> Result<(), Hold> {
-    // The engine holds the pane at a prompt the turn does not show (a hook that
-    // reported the turn outranks it on the screen), and refuses input there.
-    if observation.status == "blocked" {
-        return Err(Hold::NotReady);
+    // The last look before keys (D-24): a prompt the turn does not show, or
+    // a tool-letter kind's screen the engine reads as work (Grok's plan
+    // review), so a turn the core reads as ended is not typed into while the
+    // engine says so.
+    match agent_turn::keys_refused(
+        &observation.status,
+        super::mailbox::tool_letters(&observation.actor.kind),
+    ) {
+        Some(KeysRefused::Prompt) => Err(Hold::NotReady),
+        Some(KeysRefused::Working) => Err(Hold::Working),
+        None => Ok(()),
     }
-    // A kind that takes letters at its tools is typed into only at rest, and
-    // the engine reads its own screens that take keys as work (Grok's plan
-    // review), so a turn the core reads as ended is not typed into while
-    // the engine says so.
-    if observation.status == "working" && super::mailbox::tool_letters(&observation.actor.kind) {
-        return Err(Hold::Working);
-    }
-    Ok(())
 }
 
 /// The panes the operator is shown letters waiting on, with how many and
@@ -408,7 +411,8 @@ pub(crate) fn letters_waiting(
 #[derive(Clone, PartialEq, Eq)]
 struct Episode {
     working: bool,
-    turn_changed_at: Option<u64>,
+    turn_started_at: Option<u64>,
+    turn_rested_at: Option<u64>,
     sequence: Option<u64>,
     input: u64,
     session: Option<String>,
@@ -418,10 +422,9 @@ impl From<&Observation> for Episode {
     fn from(value: &Observation) -> Self {
         let turn = value.projected_turn();
         Self {
-            working: turn.is_some_and(|turn| {
-                turn.turn.activity == crate::agent_state::AgentActivity::Working
-            }),
-            turn_changed_at: turn.and_then(|turn| turn.changed_at_unix_ms),
+            working: turn.is_some_and(ProjectedTurn::working),
+            turn_started_at: turn.and_then(|turn| turn.started_at_unix_ms),
+            turn_rested_at: turn.and_then(|turn| turn.rested_at_unix_ms),
             sequence: value.state_change_seq,
             input: value.last_input_at_unix_ms,
             session: value.actor.session.clone(),
@@ -643,7 +646,7 @@ impl Doorbell {
                 continue;
             };
             if !observed.projected_turn().is_some_and(|projected| {
-                projected.turn.activity == crate::agent_state::AgentActivity::Stopped
+                matches!(projected.phase, TurnPhase::Resting | TurnPhase::Waiting)
             }) {
                 continue;
             }
@@ -1807,7 +1810,7 @@ fn native_current(
         {
             Err(Hold::Identity)
         }
-        _ if agent.status != observed.status
+        _ if crate::agent_state::agent_turn::Screen::from(agent.status.as_str()) != observed.status
             || Some(agent.state_change_seq) != observed.state_change_seq =>
         {
             Err(Hold::Moved)
@@ -2244,7 +2247,6 @@ mod tests {
             status_changed_at_unix_ms: NOW - 60_000,
             last_input_at_unix_ms: NOW - 60_000,
             last_submit_at_unix_ms: NOW - 60_000,
-            entered_working_at_unix_ms: NOW - 120_000,
             released_input_at_unix_ms: 0,
             input_generation: 0,
             pane_send_generation: None,
@@ -2349,7 +2351,7 @@ mod tests {
             pane.engine(status);
             assert_eq!(judge(&pane, WAITED, NOW), Ok(()));
         }
-        pane.entered_working_at_unix_ms = 1;
+        pane.turn_started(1);
         pane.engine("working");
         assert_eq!(judge(&pane, WAITED, NOW), Err(Hold::Working));
         assert_eq!(
@@ -2468,7 +2470,7 @@ mod tests {
         let mut pane = at_rest("codex");
         pane.last_input_at_unix_ms = NOW - 90_000;
         pane.last_submit_at_unix_ms = NOW - 200_000;
-        pane.entered_working_at_unix_ms = NOW - 80_000;
+        pane.turn_started(NOW - 80_000);
         assert_eq!(judge(&pane, WAITED, NOW), Ok(()));
         // The same key typed after work began is still a draft, minutes later.
         pane.last_input_at_unix_ms = NOW - 70_000;
@@ -2498,7 +2500,7 @@ mod tests {
             forced: false,
         };
         let mut pane = at_rest("claude");
-        pane.entered_working_at_unix_ms = NOW - MID_TURN_WAIT_MS;
+        pane.turn_started(NOW - MID_TURN_WAIT_MS);
         pane.status_changed_at_unix_ms = NOW - MID_TURN_WAIT_MS;
         pane.engine("working");
         // Arrived as the work began: due at five minutes, not before.
@@ -2518,7 +2520,7 @@ mod tests {
             Ok(())
         );
         // Sent with --now: at the next gap, forty seconds into the work.
-        pane.entered_working_at_unix_ms = NOW - 40_000;
+        pane.turn_started(NOW - 40_000);
         pane.status_changed_at_unix_ms = NOW - 40_000;
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Ok(()));
@@ -3707,8 +3709,8 @@ mod tests {
         let guard = bell.runtime.lock().unwrap();
         let observed = crate::runtime::delivery::tests::observed(&guard, "recipient");
         assert_eq!(
-            (observed.status.as_str(), observed.state_change_seq),
-            ("idle", Some(2))
+            (observed.status.clone(), observed.state_change_seq),
+            ("idle".into(), Some(2))
         );
     }
 
@@ -4702,7 +4704,7 @@ mod tests {
         let mut pane = recipient.clone();
         pane.status = "idle".into();
         pane.last_submit_at_unix_ms = NOW - 600_000;
-        pane.entered_working_at_unix_ms = NOW - 600_000;
+        pane.turn_started(NOW - 600_000);
         pane.status_changed_at_unix_ms = NOW - 500_000;
         pane.last_input_at_unix_ms = NOW - WAITING_MARK_REST_MS;
         let pane_id = pane.actor.pane_id.clone();
@@ -4812,7 +4814,7 @@ mod tests {
         let mut pane = recipient.clone();
         pane.status = "idle".into();
         pane.last_submit_at_unix_ms = NOW - 600_000;
-        pane.entered_working_at_unix_ms = NOW - 600_000;
+        pane.turn_started(NOW - 600_000);
         pane.status_changed_at_unix_ms = NOW - 500_000;
         pane.last_input_at_unix_ms = NOW - 700_000;
         assert!(!pane.unsent_draft());

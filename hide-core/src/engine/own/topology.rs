@@ -1720,7 +1720,7 @@ fn projected_agent(
             agents::definition(catalog, &agent.kind)
                 .map_or_else(|| agent.kind.clone(), agents::kind_name),
         ),
-        agent_status: Some(agent.live.status.as_str().to_owned()),
+        agent_status: agent.live.status.as_str().into(),
         agent_session: agent
             .session
             .as_ref()

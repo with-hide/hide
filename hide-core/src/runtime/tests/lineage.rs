@@ -2881,7 +2881,7 @@ fn a_quiet_row_waits_on_children_then_a_proven_device_then_a_reply() {
     );
 
     rows[child].row_facts = Some(crate::request_view::RowFacts {
-        wake_devices: 2,
+        record: crate::agent_state::agent_turn::Record::default().wake(2, 0, false),
         ..Default::default()
     });
     crate::agent_state::apply_lineage(&mut rows, &[], &[]);

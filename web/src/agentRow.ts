@@ -13,7 +13,7 @@ import { statusText } from "./agentStatus";
 import { toneClass } from "./lineage";
 import { askSubjectText } from "./askSubject";
 import { humanTurnText } from "./humanTurn";
-import type { AgentRow, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, HumanKind, LineMode, MarkCounts, RowMark, TabAgent } from "./snapshot";
+import type { AgentRow, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, HumanKind, LineMode, MarkCounts, RowMark, RowTurn, TabAgent } from "./snapshot";
 
 /**
  * Why a row's second line is on screen at rest (the core's `RowLine::mode`).
@@ -131,7 +131,7 @@ export function asksBehindTail(t: TFunction<"translation">, agent: { asks_behind
 }
 
 /** What a waiting row's word reads: what it waits on, how many, and how many of its own subagents it waits on beside its children, as the core counts them. */
-export type WaitAgent = { wait?: AgentWait | null; wait_count?: number | null; wait_subagents?: number | null };
+export type WaitAgent = { wait?: AgentWait | null; wait_count?: number | null; wait_subagents?: number | null; turn?: Pick<RowTurn, "phase" | "left"> | null };
 
 /** Status codes that lead a line as its word: what was asked, how a turn ended (D-04). */
 const LEAD_WORDS = new Set<AgentStatusCode>(["error", "question", "approval", "done", "unfinished"]);
@@ -210,12 +210,22 @@ export function lineText(t: TFunction<"translation">, agent: LineAgent, line: Ro
  * What a waiting row's line leads with: what it waits for and how many,
  * `자식 2개 기다림`, `서브에이전트 3개 기다림`, `백그라운드 1개 기다림`, `답장 1개
  * 기다림` or `CI 기다림`, so 대기 never reads as waiting on the operator; children
- * and the row's own subagents together, `자식 1개 · 서브에이전트 2개 기다림`; with no
- * proven cause, `대기` (needs-you-cleanup D-14).
+ * and the row's own subagents together, `자식 1개 · 서브에이전트 2개 기다림`; the
+ * background work the turn left beside a wait on children or subagents after it,
+ * `서브에이전트 1개 기다림 · 백그라운드 1개 기다림`, the words the pane header says; with
+ * no proven cause, `대기` (needs-you-cleanup D-14).
  */
 export function waitWord(t: TFunction<"translation">, agent: WaitAgent): string {
   const { wait } = agent;
   if (!wait) return statusText(t, "waiting");
+  const word = waitLead(t, wait, agent);
+  // The background work the turn left beside what it waits on first, as the pane header says it (`turn.left`).
+  const background = wait !== "background" && agent.turn?.phase === "waiting" ? agent.turn.left.background : 0;
+  return background > 0 ? `${word} · ${t("agents.waitCount.background", { count: background })}` : word;
+}
+
+/** What a waiting row waits on first, with its count. */
+function waitLead(t: TFunction<"translation">, wait: AgentWait, agent: WaitAgent): string {
   const count = agent.wait_count ?? 0;
   if (wait === "children" && count > 0 && agent.wait_subagents) return t("agents.wait.childrenAndSubagents", { children: count, subagents: agent.wait_subagents });
   if (wait !== "checks" && count > 0) return t(`agents.waitCount.${wait}`, { count });

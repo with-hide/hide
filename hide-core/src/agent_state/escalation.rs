@@ -79,7 +79,7 @@ pub(crate) fn of(
             human_notice: false,
         });
     }
-    if child.activity == "working" {
+    if child.turn.phase == crate::model::TurnPhase::Working {
         return None;
     }
     // The core lays it only once the parent had its grace to clear it.
@@ -160,18 +160,13 @@ pub(crate) fn of(
     None
 }
 
-/// Whether the child's session took up a request written after `at`: a new
-/// turn means the child moved on without the answer, so its letter no longer
-/// raises it, however the turn ends. The time is the session's own record,
-/// which the label store keeps across restarts (and reads again for a
-/// device), never this daemon's view of the pane.
+/// Whether the child began a turn after `at`: a new turn means the child
+/// moved on without the answer, so its letter no longer raises it, however
+/// the turn ends. The time is the turn's (`agent_turn::row_time`): the
+/// running turn's start, else the session's own request, which the label
+/// store keeps across restarts (and reads again for a device).
 pub(crate) fn took_up_request_after(child: &SidebarAgentSnapshot, at: u64) -> bool {
-    child.row_facts.as_ref().is_some_and(|facts| {
-        [&facts.operator_request, &facts.other_request]
-            .into_iter()
-            .flatten()
-            .any(|request| request.at_unix_ms > at)
-    })
+    child.last_prompt_at_unix_ms.is_some_and(|began| began > at)
 }
 
 impl RaisedAsk {
@@ -484,7 +479,7 @@ mod tests {
         ]}))
         .unwrap();
         payload.agents[0].facts = Some(crate::request_view::RowFacts {
-            awaiting_operator: true,
+            record: crate::agent_state::agent_turn::Record::default().awaiting_operator(true),
             ..Default::default()
         });
         let mut row = project_agents(payload).agents.remove(0);

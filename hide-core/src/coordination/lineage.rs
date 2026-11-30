@@ -818,7 +818,7 @@ mod tests {
             tab_id: "fixture:tab".into(),
             cwd: None,
             agent: Some("codex".into()),
-            agent_status: Some("idle".into()),
+            agent_status: "idle".into(),
             agent_session: None,
             spawned_from_pane_id: None,
             spawned_from_machine_id: None,
