@@ -657,7 +657,10 @@ impl Turns {
             if !first {
                 take_screen(kept, agent, &mut turn);
                 let asked = Asked {
-                    typed: kept.words.as_ref().is_some_and(|words| words.turn.is_none()),
+                    typed: kept
+                        .words
+                        .as_ref()
+                        .is_some_and(|words| words.turn.is_none()),
                     operator_at: operator_request_at(agent),
                 };
                 let (next, began) = kept.kept.step(
@@ -1158,8 +1161,10 @@ mod tests {
         let mut payload = payload(status, seq, None);
         payload.agents[0].facts = Some(crate::request_view::RowFacts {
             operator_request: Some(
-                serde_json::from_value(json!({"text": "다음", "at_unix_ms": asked, "requester": {"kind": "operator"}}))
-                    .expect("a request"),
+                serde_json::from_value(
+                    json!({"text": "다음", "at_unix_ms": asked, "requester": {"kind": "operator"}}),
+                )
+                .expect("a request"),
             ),
             ..Default::default()
         });
