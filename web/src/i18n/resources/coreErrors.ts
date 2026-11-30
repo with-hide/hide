@@ -423,7 +423,7 @@ const ja = {
   "coreError.group.reopenFailed": "タブを復元できませんでした。タブを1つ閉じてからもう一度お試しください。",
 
   "coreError.notice.inputLost": "待機中の入力を届けられませんでした。ペインの準備ができたらもう一度入力してください。",
-  "coreError.notice.inputUnconfirmed": "入力した直後に接続が切れたため、最後のキーが届いていない可能性があります。ターミナルを確認してからもう一度入力してください。",
+  "coreError.notice.inputUnconfirmed": "入力した直後に接続が切れたため、最後のキーが届いていない可能性があります。ペインを確認してからもう一度入力してください。",
   "coreError.notice.closeStatusUnknown": "このペインの状態が分からないため、閉じませんでした。状態を更新してから閉じてください。",
   "coreError.notice.closeNeedsConfirm": "作業中か確認が必要なエージェントがいるため、閉じませんでした。閉じることを確認すると閉じます。",
   "coreError.notice.remoteFailed": "デバイスで処理できませんでした。もう一度お試しください。",
@@ -574,7 +574,7 @@ const zhCN = {
   "coreError.group.reopenFailed": "无法恢复标签页。请关闭一个标签页后重试。",
 
   "coreError.notice.inputLost": "排队的输入未能送达。窗格就绪后请重新输入。",
-  "coreError.notice.inputUnconfirmed": "输入后连接随即断开，最后的按键可能没有送达。请先查看终端再重新输入。",
+  "coreError.notice.inputUnconfirmed": "输入后连接随即断开，最后的按键可能没有送达。请先查看窗格再重新输入。",
   "coreError.notice.closeStatusUnknown": "此窗格的状态未知，因此未关闭。请刷新状态后再关闭。",
   "coreError.notice.closeNeedsConfirm": "有智能体正在工作或需要你处理，因此未关闭。确认关闭后才会关闭。",
   "coreError.notice.remoteFailed": "设备未能处理此请求。请重试。",

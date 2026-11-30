@@ -354,20 +354,23 @@ impl TapHub {
     }
 
     fn read(&self, client: u64, mut stream: LocalStream) {
+        // Keys this connection sent after a later host connection took the
+        // tap over: their sender is gone, so they are counted and logged
+        // once, when the stream the takeover shut ends.
+        let mut after_takeover = 0u64;
         while let Some(frame) = read_frame(&mut stream) {
+            let input = matches!(frame, ToNode::Input { .. } | ToNode::Paste { .. });
             if lock(&self.state).client != client {
-                // A later host connection took the tap over: this one's
-                // sender is gone, so the log keeps what it still sent.
-                record(
-                    "guest_node.tap_frame_after_takeover",
-                    json!({
-                        "client": client,
-                        "input": matches!(frame, ToNode::Input { .. } | ToNode::Paste { .. }),
-                    }),
-                );
-                return;
+                after_takeover += u64::from(input);
+                continue;
             }
-            let Some(node) = self.node() else { break };
+            let Some(node) = self.node() else {
+                record(
+                    "guest_node.tap_frame_without_terminals",
+                    json!({"client": client, "input": input}),
+                );
+                break;
+            };
             match frame {
                 ToNode::Hello { .. } => {}
                 ToNode::Input { pane, bytes } => {
@@ -398,6 +401,12 @@ impl TapHub {
                 }
                 ToNode::Redraw { pane } => node.redraw(&pane),
             }
+        }
+        if after_takeover > 0 {
+            record(
+                "guest_node.tap_input_after_takeover",
+                json!({"client": client, "frames": after_takeover}),
+            );
         }
         self.detach(client);
     }

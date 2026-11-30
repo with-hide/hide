@@ -5,7 +5,7 @@ describe("input behind a composition", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("waits one task behind it, in order, and is sent even if its terminal went meanwhile", () => {
+  it("waits one task behind it and sends each in the order typed, with no check of its own that could drop one", () => {
     const composing = { commitPending: true, keysWaiting: 0 };
     const sent: string[] = [];
     afterComposition(composing, () => sent.push("first"));
