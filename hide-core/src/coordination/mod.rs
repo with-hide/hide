@@ -202,7 +202,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         live: bool,
         /// Another machine whose own core is asked for its agents (`hide
-        /// agent list --machine`, PRD device-connect-iroh B66); absent
+        /// agent list --device`, PRD device-connect-iroh B66); absent
         /// lists this core's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<String>,

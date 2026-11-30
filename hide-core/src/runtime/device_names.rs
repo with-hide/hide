@@ -41,7 +41,7 @@ pub(super) enum NameVerdict {
 
 impl Runtime {
     /// The machine `name` names wherever an agent or the operator names one
-    /// (`--machine`, `hide device`): this core's node, a registered device's
+    /// (`--device`, `hide device`): this core's node, a registered device's
     /// id, or the SSH alias a dialed device was added with, which stays its
     /// name for people while its id is its machine's. An alias two devices
     /// share is refused with their ids; any other name is answered as given,

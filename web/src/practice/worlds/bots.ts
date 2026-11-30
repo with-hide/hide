@@ -2,7 +2,7 @@
 // bot already connected as 전체. The learner makes a second bot in Settings ›
 // 봇, and the world answers as the core does (`access_call`): the bot waits for
 // its AI with an invented code, and the learner copies the sentence for that AI.
-// An outside AI running `hide access join` is something a practice screen
+// An outside AI running `hide bot join` is something a practice screen
 // cannot run, so the join is staged: a few seconds after the learner sent the
 // sentence, its AI joins, the bot is connected in the mode picked and, in its
 // own space, its owl lands on the rail. A few seconds later the 전체
@@ -82,7 +82,7 @@ function apply(model: BotsModel, event: CoreEvent): BotsModel | null {
     // The learner waits for the AI: it joins a few seconds from now.
     case SENT:
       return model.made && !joined(model) ? { ...model, sentAt: Date.now() } : null;
-    // The made bot's AI ran `hide access join`: the bot is connected in its mode from then on.
+    // The made bot's AI ran `hide bot join`: the bot is connected in its mode from then on.
     case "practice_bot_joins": {
       if (!model.made || joined(model)) return null;
       return { ...model, modes: { ...model.modes, [MADE.id]: model.made.mode }, joinedAt: Date.now() };

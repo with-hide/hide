@@ -528,7 +528,7 @@ fn sections(agents: &[&SidebarAgentSnapshot]) -> Vec<Section> {
 /// `all` is the rows of the scope's own device, which its requests and close
 /// lists read. `family` indexes every device's rows once per refresh, and a
 /// tree opens its children there: a delegation crosses machines
-/// (`spawn --machine`), so a parent's child is not always on its device.
+/// (`spawn --device`), so a parent's child is not always on its device.
 pub(super) fn scope(
     physical: &[&SidebarAgentSnapshot],
     members: Vec<Member>,

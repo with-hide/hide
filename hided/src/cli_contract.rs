@@ -1,6 +1,6 @@
 //! The contract of the commands other tools call (`hide agent`, `ps`,
 //! `request`, `inbox`, `watch`, `mission`, `task`, `automation`, `device`, `phone`, `pane`,
-//! `access`, `skill`, `mcp`, `checkout purpose`, `checkout remove`, `browser`, `file`, `diff`,
+//! `bot`, `skill`, `mcp`, `checkout purpose`, `checkout remove`, `browser`, `file`, `diff`,
 //! `view`, `links`, `session`, `memory`): each command's words, arguments and options, where its
 //! answer sits in the line it prints, and the JSON Schema of that answer. The answers of
 //! `browser`, `file`, `diff`, `view`, `links`, `session` (but `fold-ask`) and `memory` are not
@@ -20,7 +20,7 @@ use hide_shell::retired;
 use serde_json::{Map, Value, json};
 
 /// The document's own format; a caller that reads another refuses it.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The `hide device` verbs one Hide runs on another machine's account while
 /// they pair or connect, over SSH or `wsl.exe`. The CLI admits them and the
@@ -61,7 +61,7 @@ const TOPICS: &[&str] = &[
     "device",
     "phone",
     "pane",
-    "access",
+    "bot",
     "skill",
     "mcp",
     "browser",
@@ -557,12 +557,12 @@ const CONFIRM_REFUSALS: &[&str] = &[
 ];
 
 /// The options every store command takes.
-const STORE_OPTIONS: &[Opt] = &[optional("--machine", Text), switch("--json")];
+const STORE_OPTIONS: &[Opt] = &[optional("--device", Text), switch("--json")];
 
 /// A switch of one item, for every agent or one kind (`--kind`).
 const STORE_SWITCH: &[Opt] = &[
     optional("--kind", Text),
-    optional("--machine", Text),
+    optional("--device", Text),
     switch("--json"),
 ];
 
@@ -606,7 +606,7 @@ const MCP_REACH: &[Opt] = &[
         conflicts: &["--url", "--sse", "--header"],
         repeats: Some(hide_agent_hooks::mcp::MAX_KEY_NAMES),
     },
-    optional("--machine", Text),
+    optional("--device", Text),
     switch("--json"),
 ];
 
@@ -853,7 +853,7 @@ pub const COMMANDS: &[Spec] = &[
         }],
         &[
             repeated("--name", Text, hide_core::store_command::NAMES_LIMIT),
-            optional("--machine", Text),
+            optional("--device", Text),
             switch("--json"),
         ],
         &["store_changed"],
@@ -929,7 +929,7 @@ pub const COMMANDS: &[Spec] = &[
         &[],
         &[
             optional("--kind", Text),
-            optional("--machine", Text),
+            optional("--device", Text),
             switch("--json"),
         ],
         &["agent_profiles"],
@@ -942,7 +942,7 @@ pub const COMMANDS: &[Spec] = &[
             optional("--program", Text),
             repeated("--env", Text, 64),
             switch("--default"),
-            optional("--machine", Text),
+            optional("--device", Text),
             switch("--json"),
         ],
         &["agent_profile"],
@@ -956,7 +956,7 @@ pub const COMMANDS: &[Spec] = &[
             clearing("--no-program", &["--program"]),
             repeated("--env", Text, 64),
             repeated("--unset-env", Text, 64),
-            optional("--machine", Text),
+            optional("--device", Text),
             switch("--json"),
         ],
         &["agent_profile"],
@@ -964,19 +964,19 @@ pub const COMMANDS: &[Spec] = &[
     profile_spec(
         &["agent", "profile", "default"],
         PROFILE,
-        &[optional("--machine", Text), switch("--json")],
+        &[optional("--device", Text), switch("--json")],
         &["agent_profile"],
     ),
     profile_spec(
         &["agent", "profile", "remove"],
         PROFILE,
-        &[optional("--machine", Text), switch("--json")],
+        &[optional("--device", Text), switch("--json")],
         &["agent_profile_removed"],
     ),
     profile_spec(
         &["agent", "profile", "reinstall"],
         PROFILE,
-        &[optional("--machine", Text), switch("--json")],
+        &[optional("--device", Text), switch("--json")],
         &["agent_profile"],
     ),
     spec(
@@ -984,7 +984,7 @@ pub const COMMANDS: &[Spec] = &[
         &[],
         &[
             switch("--check"),
-            optional("--machine", Text),
+            optional("--device", Text),
             required("--host-scope", Text),
             required("--session", Session),
             required("--instance", Text),
@@ -997,7 +997,7 @@ pub const COMMANDS: &[Spec] = &[
         &["agent", "agent_register_check"],
     ),
     // Every registration, or with `--live` only those not ended (running
-    // or asleep). With `--machine`, the registrations another machine's
+    // or asleep). With `--device`, the registrations another machine's
     // core keeps, asked of that core (PRD device-connect-iroh D-72).
     Spec {
         words: &["agent", "list"],
@@ -1006,7 +1006,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             switch("--live"),
-            optional("--machine", Text),
+            optional("--device", Text),
             switch("--json"),
         ],
         rest: None,
@@ -1235,7 +1235,7 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[
             optional("--parent", Text),
-            optional("--machine", Text),
+            optional("--device", Text),
             switch("--beside"),
             required("--name", Text),
             // One of the two: a plan step's intent is the core's to make.
@@ -1347,7 +1347,7 @@ pub const COMMANDS: &[Spec] = &[
     // the mode and disconnecting are the operator's, in Settings › Bots; no
     // command does them (B8).
     Spec {
-        words: &["access", "join"],
+        words: &["bot", "join"],
         arguments: &[Arg {
             name: "code",
             value: Key,
@@ -1368,7 +1368,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     Spec {
-        words: &["access", "request"],
+        words: &["bot", "request"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
@@ -1390,7 +1390,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     Spec {
-        words: &["access", "status"],
+        words: &["bot", "status"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
@@ -1407,7 +1407,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     Spec {
-        words: &["access", "leave"],
+        words: &["bot", "leave"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
@@ -1422,7 +1422,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
     },
     Spec {
-        words: &["access", "list"],
+        words: &["bot", "list"],
         arguments: &[],
         repeats: None,
         needs_one_of: &[],
@@ -2277,7 +2277,7 @@ pub const COMMANDS: &[Spec] = &[
     spec(
         &["agent", "catalog"],
         &[],
-        &[optional("--machine", Text), switch("--json")],
+        &[optional("--device", Text), switch("--json")],
         &["agent_catalog"],
     ),
     Spec {
@@ -3674,10 +3674,14 @@ fn command_json(spec: &Spec) -> Value {
             value
         }).collect::<Vec<_>>(),
         "rest": spec.rest.map(Rest::text),
-        "answers": spec.answers,
+        "answers": spec
+            .answers
+            .iter()
+            .map(|name| crate::cli_answer::answer_name(name))
+            .collect::<Vec<_>>(),
     });
     if !spec.refusals.is_empty() {
-        command["refusals"] = json!(spec.refusals);
+        command["refusals"] = json!(printed_codes(spec.refusals));
     }
     if !spec.needs_one_of.is_empty() {
         command["needs_one_of"] = json!(spec.needs_one_of);
@@ -3804,7 +3808,7 @@ fn envelopes(table: &retired::Table) -> Value {
         "pane": {"ok": "ok", "answer": "value", "code": "error.code"},
         "workspace": {"ok": "ok", "answer": "value", "code": "error.code"},
         "checkout": {"ok": "ok", "answer": "value", "code": "error.code"},
-        "access": {"ok": "ok", "answer": "value", "code": "error.code"},
+        "bot": {"ok": "ok", "answer": "value", "code": "error.code"},
         "skill": {"ok": "ok", "answer": "value", "code": "error.code"},
         "mcp": {"ok": "ok", "answer": "value", "code": "error.code"},
     });
@@ -3873,17 +3877,20 @@ fn body() -> Value {
         // A bot runs the commands above as its connection, in the mode the
         // operator chose; any of them may answer one of these, with its
         // next_action (PRD hide-external-control B20-B23, mission-87).
-        "access": {
-            "choose": crate::env::HIDE_ACCESS,
+        "bot": {
+            "choose": crate::env::HIDE_BOT,
             "modes": ["own", "all"],
             "refusals": crate::access::REFUSALS
                 .iter()
                 .map(|code| (
-                    (*code).to_owned(),
+                    crate::cli_answer::code(code).to_owned(),
                     json!(crate::access::next_action(code).unwrap_or_default()),
                 ))
                 .collect::<Map<String, Value>>(),
         },
+        // What format 1 called by another name, so a tool written against
+        // it moves by this table: the command line's edge (`cli_answer`).
+        "renamed": renamed(),
         // A pane of another Hide's work on this machine, while that Hide
         // is not connected: a letter is kept and answered `queued`, and any
         // other command above answers `owner_offline` (PRD
@@ -3901,10 +3908,92 @@ fn body() -> Value {
     })
 }
 
+/// `codes`, which the table writes in the core's words, as the command line
+/// prints them (`cli_answer`), once each: the core's `machine_unknown` and
+/// `device_unknown` both print `device_unknown`.
+fn printed_codes(codes: &[&'static str]) -> Vec<&'static str> {
+    let mut printed: Vec<&'static str> = Vec::with_capacity(codes.len());
+    for &code in codes {
+        let code = crate::cli_answer::code(code);
+        if !printed.contains(&code) {
+            printed.push(code);
+        }
+    }
+    printed
+}
+
+/// The old names format 2 prints by their new ones (`cli_answer`).
+fn renamed() -> Value {
+    let map = |table: &[(&str, &str)]| {
+        table
+            .iter()
+            .map(|(old, new)| ((*old).to_owned(), json!(new)))
+            .collect::<Map<String, Value>>()
+    };
+    json!({
+        "codes": map(crate::cli_answer::CODES),
+        "fields": map(crate::cli_answer::FIELDS),
+        "answers": map(crate::cli_answer::ANSWERS),
+        "variables": map(crate::cli_answer::VARIABLES),
+        "sections": map(crate::cli_answer::SECTIONS),
+    })
+}
+
+/// `schema` with each property [`crate::cli_answer::FIELDS`] renames under
+/// its new name, in every object the schema describes: the answer schemas
+/// come from the core's typed answers, whose own fields these are.
+fn printed_fields(schema: &mut Value) {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::Object(properties)) = map.get_mut("properties") {
+                *properties = std::mem::take(properties)
+                    .into_iter()
+                    .map(|(key, value)| (printed_field(&key), value))
+                    .collect();
+            }
+            if let Some(Value::Array(required)) = map.get_mut("required") {
+                for name in required.iter_mut() {
+                    if let Some(key) = name.as_str() {
+                        *name = json!(printed_field(key));
+                    }
+                }
+            }
+            for value in map.values_mut() {
+                printed_fields(value);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(printed_fields),
+        _ => {}
+    }
+}
+
+fn printed_field(key: &str) -> String {
+    crate::cli_answer::FIELDS
+        .iter()
+        .find(|(old, _)| *old == key)
+        .map_or(key, |(_, new)| new)
+        .to_owned()
+}
+
 /// The answer schemas: the delivery answers' own, and the mission
 /// commands' envelopes, whose mission object is documented by `hide
 /// mission help` and the snapshot it is drawn from.
 fn answers() -> Value {
+    let mut answers = core_answers();
+    let map = answers.as_object_mut().expect("the answers are an object");
+    // The schemas describe what the command line prints: each answer and
+    // each owned field in its printed name.
+    for (old, new) in crate::cli_answer::ANSWERS {
+        if let Some(schema) = map.remove(*old) {
+            map.insert((*new).into(), schema);
+        }
+    }
+    printed_fields(&mut answers);
+    answers
+}
+
+/// The answer schemas in the core's words, before the edge renames them.
+fn core_answers() -> Value {
     let mut answers = hide_core::delivery::answer::answer_schemas();
     let object = json!({"type": "object"});
     let shape = |fields: &[&str]| {
@@ -4942,7 +5031,11 @@ mod tests {
         ),
         (
             "--name",
-            "key on access request (a bot's name), text elsewhere; one type changes the contract",
+            "key on bot request (a bot's name), text elsewhere; one type changes the contract",
+        ),
+        (
+            "--device",
+            "text on every command that acts on a device (it was --machine, text), key on device accept-ssh, the asking machine's id, which another Hide sends",
         ),
     ];
 
@@ -5800,6 +5893,208 @@ mod tests {
             assert_eq!(state["value"], status["value"]);
             assert_eq!(state["required"], false);
         }
+    }
+
+    /// Each command renames exactly the objects of its answer that carry an
+    /// owned field (`cli_answer::RENAMES`, keyed by the command's words):
+    /// every path a command lists is in its own answer's schema, in the
+    /// core's words, and every object of that answer carrying `machine`,
+    /// `machine_label` or `parent_machine` is listed, so a path the answer
+    /// does not have and an answer the table misses both fail. A mission's
+    /// and an automation's answers have no typed schema here (their
+    /// `mission` and `automation` name their top keys only); a real answer
+    /// of the real `hide` checks their paths (`web/e2e/mission-letters.spec.ts`,
+    /// `hided/tests/it/automations.rs`).
+    #[test]
+    fn each_command_renames_exactly_the_paths_its_answer_has() {
+        fn flat<'a>(root: &'a Value, schema: &'a Value) -> Vec<&'a Value> {
+            let schema = match schema["$ref"].as_str() {
+                Some(reference) => &root["definitions"][reference.rsplit('/').next().unwrap()],
+                None => schema,
+            };
+            let mut all = vec![schema];
+            for key in ["anyOf", "oneOf", "allOf"] {
+                for inner in schema[key].as_array().into_iter().flatten() {
+                    all.extend(flat(root, inner));
+                }
+            }
+            all
+        }
+        /// Each path under `schema` whose object carries an owned field.
+        fn owned(root: &Value, schema: &Value, path: &str, depth: usize, found: &mut Vec<String>) {
+            if depth > 6 {
+                return;
+            }
+            for object in flat(root, schema) {
+                let Some(properties) = object["properties"].as_object() else {
+                    continue;
+                };
+                if crate::cli_answer::FIELDS
+                    .iter()
+                    .any(|(old, _)| properties.contains_key(*old))
+                    && !found.iter().any(|seen| seen == path)
+                {
+                    found.push(path.to_owned());
+                }
+                for (key, inner) in properties {
+                    let step = if path.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    for inner in flat(root, inner) {
+                        if let Some(items) = inner.get("items") {
+                            owned(root, items, &format!("{step}[]"), depth + 1, found);
+                        } else if inner.get("properties").is_some() {
+                            owned(root, inner, &step, depth + 1, found);
+                        }
+                    }
+                }
+            }
+        }
+        let untyped = |words: &[&str]| matches!(words.first(), Some(&"mission" | &"automation"));
+        let schemas = core_answers();
+        let document = document();
+        let mut rows_used = Vec::new();
+        for command in document["commands"].as_array().unwrap() {
+            if command.get("retired_for").is_some() {
+                continue;
+            }
+            let words: Vec<&str> = command["command"].as_str().unwrap().split(' ').collect();
+            if untyped(&words) {
+                continue;
+            }
+            let mut found = Vec::new();
+            for printed in command["answers"].as_array().into_iter().flatten() {
+                let printed = printed.as_str().unwrap();
+                let name = crate::cli_answer::ANSWERS
+                    .iter()
+                    .find(|(_, new)| *new == printed)
+                    .map_or(printed, |(old, _)| old);
+                let schema = &schemas[name];
+                owned(schema, schema, "", 0, &mut found);
+            }
+            let row = crate::cli_answer::RENAMES
+                .iter()
+                .filter(|row| words.starts_with(row.command))
+                .max_by_key(|row| row.command.len());
+            let listed: Vec<String> = row
+                .map(|row| row.fields.iter().map(|path| (*path).to_owned()).collect())
+                .unwrap_or_default();
+            found.sort();
+            let mut sorted = listed.clone();
+            sorted.sort();
+            assert_eq!(
+                sorted,
+                found,
+                "hide {}: the paths its answer carries an owned field at",
+                words.join(" ")
+            );
+            if let Some(row) = row {
+                rows_used.push(row.command);
+            }
+        }
+        // Every row names a command of the contract, by its exact words.
+        for row in crate::cli_answer::RENAMES {
+            let exact = document["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|command| {
+                    command["command"]
+                        .as_str()
+                        .unwrap()
+                        .split(' ')
+                        .eq(row.command.iter().copied())
+                });
+            assert!(exact, "{:?} is no command of the contract", row.command);
+            if !untyped(row.command) && !row.fields.is_empty() {
+                assert!(
+                    rows_used.contains(&row.command),
+                    "{:?} is no command's row",
+                    row.command
+                );
+            }
+        }
+    }
+
+    /// The contract says what the command line prints (format 2): every
+    /// code a command declares, its answer names, the answer schemas' fields,
+    /// the bot section and the variable are the edge's current spellings, and
+    /// `renamed` maps each old one to them (`cli_answer`).
+    #[test]
+    fn the_contract_names_only_what_the_command_line_prints() {
+        let document = document();
+        let old = |table: &[(&str, &str)], word: &str| table.iter().any(|(from, _)| *from == word);
+        for command in document["commands"].as_array().unwrap() {
+            for code in command["refusals"].as_array().into_iter().flatten() {
+                let code = code.as_str().unwrap();
+                assert!(
+                    !old(crate::cli_answer::CODES, code),
+                    "{}: {code}",
+                    command["command"]
+                );
+            }
+            for answer in command["answers"].as_array().into_iter().flatten() {
+                let answer = answer.as_str().unwrap();
+                assert!(
+                    !old(crate::cli_answer::ANSWERS, answer),
+                    "{}: {answer}",
+                    command["command"]
+                );
+            }
+        }
+        for code in document["bot"]["refusals"].as_object().unwrap().keys() {
+            assert!(!old(crate::cli_answer::CODES, code), "bot: {code}");
+        }
+        assert_eq!(document["bot"]["choose"], crate::env::HIDE_BOT);
+        assert!(document.get("access").is_none());
+        for (name, _) in crate::cli_answer::ANSWERS {
+            assert!(document["answers"].get(*name).is_none(), "{name}");
+        }
+        let schemas = document["answers"].to_string();
+        for (field, _) in crate::cli_answer::FIELDS {
+            assert!(!schemas.contains(&format!("\"{field}\"")), "{field}");
+        }
+        assert_eq!(
+            document["answers"]["agent"]["properties"]["device_id"]["type"],
+            "string"
+        );
+        assert_eq!(
+            document["renamed"]["codes"]["machine_unknown"],
+            "device_unknown"
+        );
+        assert_eq!(document["renamed"]["variables"]["HIDE_ACCESS"], "HIDE_BOT");
+        // The topic's first word keeps its commands and envelope for good.
+        for verb in ["join", "request", "status", "leave", "list"] {
+            let entry = document["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|command| command["command"] == format!("access {verb}"))
+                .unwrap_or_else(|| panic!("access {verb}"));
+            assert_eq!(entry["retired_for"], format!("bot {verb}"));
+        }
+        assert_eq!(
+            document["envelopes"]["access"],
+            document["envelopes"]["bot"]
+        );
+        // `--machine` stays on each command that took it, as `--device`'s
+        // retired spelling.
+        let spawn = document["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|command| command["command"] == "agent spawn")
+            .unwrap();
+        let machine = spawn["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["name"] == "--machine")
+            .unwrap();
+        assert_eq!(machine["retired_for"], "--device");
+        assert_eq!(machine["value"]["type"], "text");
     }
 
     /// The committed copy is the contract this build exports, so a change to

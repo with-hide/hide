@@ -213,6 +213,6 @@ A later build adds a kind to the list, and a reader skips a type it does not kno
 The daemon asks the core for what waits for a connected peer whenever the core says its outbox moved or a stream opens, and sends a letter again after 30 s without an answer and on the next stream; the receiving core keeps the same letter once.
 A letter is handed to the core in the order it came and answered on the stream it came on; a call runs beside the letters, four at a time per peer, and one past that is answered `capacity` and logged (`peer_core.call_refused`).
 The four places are the peer's, not a stream's (`PeerCore::place`): a call keeps its place until its work ended and its answer was handed over, whatever became of the stream it came on, so a peer that opens stream after stream has four calls at work and no more; the place list drops a peer's entry once it has no stream open and none of its places is held, and the daemon's end stops the calls still at work.
-A read waits at most 15 s for the other core and a start 180 s (`delivery_timeout`), and a call whose stream ends first is answered `machine_unavailable`.
+A read waits at most 15 s for the other core and a start 180 s (`delivery_timeout`), and a call whose stream ends first is answered `device_unavailable`.
 What the daemon remembers is of this run only: which letters wait for their answer and which calls for theirs, each dropped when its peer's last stream ends.
 A peer of a build from before this stream refuses the kind (`unknown_kind`), which is logged and asked again at the next connection.

@@ -335,7 +335,9 @@ class Scenario:
         if machine is None:
             raise NotInRelease("the core opens no paired machine")
         device = machine["device_id"]
+        # retired-spellings: kept from here: this drives a released core's own hide, which knows a device's option only by this spelling
         listed = self.checked("core-a", f"hide agent list --machine {device}")
+        # retired-spellings: kept to here
         agent = next((row.get("id") for row in listed.get("items") or [] if row.get("id")), None)
         if agent is None:
             raise Stop(f"{device} lists no agent to write to")

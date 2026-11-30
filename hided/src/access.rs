@@ -23,7 +23,7 @@ mod origin;
 
 /// What a command refused because the connection is gone says to do.
 pub const REVOKED_NEXT_ACTION: &str =
-    "The operator disconnected this tool; run hide access request --name <name> to ask again";
+    "The operator disconnected this tool; run hide bot request --name <name> to ask again";
 
 /// Every refusal a tool's command can get, each with its `next_action`
 /// (`hide contract --json` lists them, B36).
@@ -56,42 +56,42 @@ pub const REFUSALS: &[&str] = &[
 pub fn next_action(reason: &str) -> Option<&'static str> {
     Some(match hide_core::coordination::split_refusal(reason).0 {
         "access_from_pane" => {
-            "An agent in a Hide pane acts as itself; run hide access request from the tool, outside Hide's panes"
+            "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes"
         }
         "access_pending" => {
             "Wait until the operator approves the request in Settings > Bots; the next hide command then runs as the tool"
         }
         "access_refused" => {
-            "The operator refused this tool; run hide access request --name <name> to ask again"
+            "The operator refused this tool; run hide bot request --name <name> to ask again"
         }
         "access_request_expired" => {
-            "The request was dropped; run hide access request --name <name> to ask again"
+            "The request was dropped; run hide bot request --name <name> to ask again"
         }
         "access_limit" => {
-            "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide access request again"
+            "16 tools are connected; ask the operator to disconnect one in Settings > Bots, then run hide bot request again"
         }
         "access_name_taken" => {
-            "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide access request again"
+            "A connected bot, or one the operator made, has this name; ask the operator to disconnect it in Settings > Bots, or choose another --name, then run hide bot request again"
         }
         "access_code_invalid" => {
-            "The code is wrong, used or older than ten minutes; ask the operator for a new code in Settings > Bots and run hide access join with it"
+            "The code is wrong, used or older than ten minutes; ask the operator for a new code in Settings > Bots and run hide bot join with it"
         }
         "access_join_pending" => {
-            "This home has a join that did not finish; run the hide access join command it names again to finish it, then run this one"
+            "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one"
         }
         "access_key_exists" => {
-            "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_ACCESS=<name> hide access leave, or join from another home, then run the same hide access join again"
+            "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again"
         }
         "access_revoked" => REVOKED_NEXT_ACTION,
         "access_ambiguous" => {
-            "This home keeps several tools' keys; set HIDE_ACCESS=<name> to choose one"
+            "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one"
         }
-        "access_not_connected" => "Run hide access request --name <name> first",
+        "access_not_connected" => "Run hide bot request --name <name> first",
         "access_key_unreadable" => {
-            "This tool's key file cannot be read; run hide access request --name <name>, which replaces it and asks the operator again"
+            "This tool's key file cannot be read; run hide bot request --name <name>, which replaces it and asks the operator again"
         }
         "access_reapprove" => {
-            "External tools became bots with two modes, and a tool that was View only is approved again before it runs anything; run hide access request --name <name> to ask the operator"
+            "External tools became bots with two modes, and a tool that was View only is approved again before it runs anything; run hide bot request --name <name> to ask the operator"
         }
         "access_not_own_work" => hide_core::access::NOT_OWN_WORK_NEXT_ACTION,
         "access_operator_only" => {
@@ -377,7 +377,7 @@ pub(crate) fn fresh_code() -> Option<String> {
     )
 }
 
-/// The program that ran `hide access request`, as the kernel names the
+/// The program that ran `hide bot request`, as the kernel names the
 /// requesting process's parent: its file where the system says, else its
 /// name. Shown to the operator beside the request, never trusted.
 fn program_of(peer: i32) -> Option<String> {

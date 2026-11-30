@@ -8,15 +8,16 @@ Do not copy those contracts here.
 
 - Before adding a word, look for the thing in the table below and in [docs/LOCALIZATION.md](../docs/LOCALIZATION.md#glossary); a second name for a thing that has one is a review finding.
 - A new thing adds its row here in the same pull request.
-- This table rules command words and options only.
-  An answer field, a refusal code or a variable that still carries an older word (`machine`, `access_*`, `HIDE_ACCESS`, the envelope key `plan`) moves with its command in a release that changes the contract's format, never before it.
+- This table rules command words and options; what the command line prints follows it.
+  An answer field, a refusal code or a variable moves only in a release that changes the contract's format, never before it, and only at the command line's edge (`cli_answer.rs`), whose one table renames the core's old words as they are printed and writes the contract's `renamed` section: format 2 moved `machine` to `device_id` and `access_*` to `bot_*` there, while the core, the screen and the link between two Hides keep the old words.
 
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
-| A machine that runs panes | topic `device`, option `--machine <device id>` | `--device`, which `device accept-ssh` uses between two Hides for the asking machine's id |
+| A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
+| A program outside Hide's panes that the operator lets use `hide` | topic `bot`, variable `HIDE_BOT` | `access`, the topic's retired word, and `HIDE_ACCESS`, still read beside `HIDE_BOT` |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
 | The text an agent starts with | `--brief <text>` | `--task`, retired on `automation add` and `edit` |
-| A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `access request`; the topic word `request` is the letters' retired spelling |
+| A message one agent sends another, kept with its answer | topic `letter` (`hide letter send\|reply\|show\|cancel\|ack`) | `request`, which names a letter's kind (`--kind request`) and the verb of `device request` and `bot request`; the topic word `request` is the letters' retired spelling |
 | The checkout a pane works in | topic `checkout` (`show`, `purpose`, `remove`) | `workspace`, the engine's word, which only a hook's own commands keep (`workspace info --hook`, `status --hook`, `bootstrap`, `memory`) |
 | The project a command works in | `--repo <path>`, cleared by `--no-repo` | `--folder` and `--own-folder`, retired on `automation add` and `edit` |
 | A plan document given on the command line | `--inline <plan>` | `--json <plan>`, retired on `mission plan` and `task set` |
@@ -80,6 +81,8 @@ Do not copy those contracts here.
   An argument's name or a value's type does not change outside a release that changes the contract's format.
 - A retired (command, word) is never used again for something else.
 - Text that must keep the spelling of its day (an earlier build's skill stub in `RETIRED_SKILLS`, which a kit pass recognises byte for byte) sits between `retired-spellings: kept from here: <why>` and `retired-spellings: kept to here`, and only that region is left out of the retired-spelling check.
+- A printed name (a refusal code, an answer field or name, a variable) is renamed by a row of the edge table in `cli_answer.rs`, never at its source, so what the core and an older Hide write prints in the new spelling too.
+  The contract table in `cli_contract.rs` writes a command's refusals and answer names in the core's words, and the contract prints them through the same edge table, so the two cannot name different spellings.
 - The same pull request changes what teaches the word: the guide, the help texts, the skill stubs and their versions, the session-start note, Desk's instructions, the core's `next_action` texts and answer values that are commands, `site/src/data/cli-notes.json`, and the documents that name it.
 
 ## What fails when this drifts
@@ -88,6 +91,7 @@ Do not copy those contracts here.
 | --- | --- |
 | An old spelling reads as the command it is now, in the parser and in both readers; a retired (command, word) is not used by a current command | `each_retired_spelling_parses_as_the_command_it_is_now` (`cli_contract.rs`), `a_retired_spelling_is_read_as_the_command_it_is_now` (`hide-session/src/thread/hide_call.rs`), `a_retired_spelling_counts_as_the_command_it_is_now` (`hide-desk/src/permission/tests.rs`) |
 | A retired command keeps its contract entry and its envelope | `a_retired_command_keeps_its_entry_and_its_envelope` |
+| Every old code, field and answer name prints in its new spelling, a field only at its command's listed paths, each listed path is in the answer it names, and the contract names only printed spellings, written from the edge table | the tests of `cli_answer.rs`, `the_contract_names_only_what_the_command_line_prints`, `each_command_renames_exactly_the_paths_its_answer_has`; for a mission's and an automation's answers, the real answers in `web/e2e/mission-letters.spec.ts` and `hided/tests/it/automations.rs` |
 | One value type per option name | `an_option_name_takes_one_value_type_across_the_table` |
 | Every verb has its line | `every_verb_of_the_table_is_in_the_registry` |
 | Usage and table agree both ways | `the_usage_and_the_table_name_the_same_commands_and_options` |
@@ -98,5 +102,5 @@ Do not copy those contracts here.
 
 ## Before a pull request
 
-- `contracts/hide-cli.json` is regenerated, and its diff only adds.
+- `contracts/hide-cli.json` is regenerated, and its diff only adds, but for the printed names a release that changes the format renames, which are exactly its `renamed` section's.
 - A new word has its row in "One name per thing", a new verb its line in the registry.
