@@ -711,13 +711,12 @@ fn still_needed(said: Option<PeerUpdate>, behind: Behind) -> PeerUpdate {
 /// machine and loses it with the machine ([`Raises::keep`]).
 #[derive(Default)]
 struct Raises {
-    /// An update under way or failed: what the machine's row shows in
-    /// place of who has to update.
-    shown: HashMap<PeerKey, PeerUpdate>,
-    /// The build each machine named when its update was last begun: one
-    /// that failed is begun again only for a new build or the operator's
-    /// Retry, never on a reconnect.
-    tried: HashMap<PeerKey, String>,
+    /// The update of each machine last begun: the build it named then and
+    /// how the update ended, none while it runs. What the machine's row
+    /// shows is read from it ([`Raises::shown`]), and one that ended is
+    /// begun again only for a new build or the operator's Retry, never on a
+    /// reconnect.
+    tried: HashMap<PeerKey, Tried>,
     /// The build a machine's hello named when this build refused it
     /// (`PeerEvent::UpdateNeeded`), until the two connect: what its
     /// connection updates when no link carries a hello.
@@ -728,39 +727,119 @@ struct Raises {
     running: HashMap<PeerKey, Arc<tokio::sync::Mutex<()>>>,
 }
 
+/// What each machine's row says of who updates, with this machine's own
+/// updates (`raised`, [`Raises::shown_all`]) over what the two Hides said:
+/// an update under way or failed is what the row says, as this machine is
+/// who updates that Hide. A failure Retry cannot change, of a machine whose
+/// hello this build refused, leaves its row saying that the Hide there
+/// needs an update, which its operator can do, in place of a line no Retry
+/// helps (flow row 4a).
+fn with_raises(updates: &mut HashMap<PeerKey, PeerUpdate>, raised: HashMap<PeerKey, PeerUpdate>) {
+    for (key, shown) in raised {
+        let refused = matches!(
+            updates.get(&key),
+            Some(PeerUpdate::There | PeerUpdate::ThereAsked)
+        );
+        if !(refused && shown == PeerUpdate::UpdateFailed) {
+            updates.insert(key, shown);
+        }
+    }
+}
+
+/// One machine's update: the build it replaced and how it ended.
+struct Tried {
+    build: String,
+    ended: Option<Result<Raised, Failure>>,
+}
+
+/// Whether an update is to be run, or how the one for that build ended.
+#[derive(Debug, PartialEq)]
+enum Begun {
+    /// This attempt runs it.
+    Now,
+    /// It ran for this build already: whether it restarted the core there
+    /// on this build, which an attempt that waited for it waits on too.
+    Ended { restarted: bool },
+}
+
 impl Raises {
     /// Begins the update of `key`'s machine, which names the build
-    /// `theirs`: false when that build was tried already and nobody asked
-    /// again.
-    fn begin(&mut self, key: PeerKey, theirs: &str) -> bool {
-        if self.tried.get(&key).map(String::as_str) == Some(theirs) {
-            return false;
+    /// `theirs`, unless one for that build ended and nobody asked again.
+    fn begin(&mut self, key: PeerKey, theirs: &str) -> Begun {
+        if let Some(Tried {
+            build,
+            ended: Some(ended),
+        }) = self.tried.get(&key)
+            && build == theirs
+        {
+            return Begun::Ended {
+                restarted: *ended == Ok(Raised::Updated),
+            };
         }
-        self.tried.insert(key, theirs.to_owned());
-        self.shown.insert(key, PeerUpdate::Updating);
-        true
+        self.tried.insert(
+            key,
+            Tried {
+                build: theirs.to_owned(),
+                ended: None,
+            },
+        );
+        Begun::Now
     }
 
     /// Writes how the update of `key`'s machine to replace `theirs` ended.
     /// One whose machine was taken off, or asked again, while it ran
     /// writes nothing and answers false.
     fn finish(&mut self, key: PeerKey, theirs: &str, raised: Result<Raised, Failure>) -> bool {
-        if self.tried.get(&key).map(String::as_str) != Some(theirs) {
-            return false;
+        match self.tried.get_mut(&key) {
+            Some(tried) if tried.build == theirs && tried.ended.is_none() => {
+                tried.ended = Some(raised);
+                true
+            }
+            _ => false,
         }
-        match raised {
-            Ok(_) => self.shown.remove(&key),
-            Err(failure) => self.shown.insert(key, raise_failure(failure)),
-        };
-        true
+    }
+
+    /// What `key`'s machine's row says of its update: under way, or how it
+    /// failed; nothing once it ended well or for a machine never updated.
+    fn shown(&self, key: &PeerKey) -> Option<PeerUpdate> {
+        match &self.tried.get(key)?.ended {
+            None => Some(PeerUpdate::Updating),
+            Some(Err(failure)) => Some(raise_failure(*failure)),
+            Some(Ok(_)) => None,
+        }
+    }
+
+    /// Every machine's row line ([`Raises::shown`]).
+    fn shown_all(&self) -> HashMap<PeerKey, PeerUpdate> {
+        self.tried
+            .keys()
+            .filter_map(|key| Some((*key, self.shown(key)?)))
+            .collect()
+    }
+
+    /// The machine runs this build or a newer one: nothing of an earlier
+    /// update stands. Answers whether its row said something.
+    fn caught_up(&mut self, key: &PeerKey) -> bool {
+        let said = self.shown(key).is_some();
+        if self
+            .tried
+            .get(key)
+            .is_some_and(|tried| tried.ended.is_some())
+        {
+            self.tried.remove(key);
+        }
+        said
     }
 
     /// The operator asks again: the next connection of `key`'s machine
     /// updates it whatever build it names.
     fn ask_again(&mut self, key: PeerKey) {
-        if self.shown.get(&key) != Some(&PeerUpdate::Updating) {
+        if self
+            .tried
+            .get(&key)
+            .is_some_and(|tried| tried.ended.is_some())
+        {
             self.tried.remove(&key);
-            self.shown.remove(&key);
         }
     }
 
@@ -770,12 +849,14 @@ impl Raises {
     }
 
     /// Keeps only what belongs to a machine among `paired`: what an update
-    /// left of a machine goes with the machine.
+    /// left of a machine goes with the machine. A lock an update still
+    /// holds stays until it ends, so a machine paired again meanwhile waits
+    /// for it rather than updating beside it.
     fn keep(&mut self, paired: &std::collections::HashSet<PeerKey>) {
-        self.shown.retain(|key, _| paired.contains(key));
         self.tried.retain(|key, _| paired.contains(key));
         self.behind.retain(|key, _| paired.contains(key));
-        self.running.retain(|key, _| paired.contains(key));
+        self.running
+            .retain(|key, lock| paired.contains(key) || Arc::strong_count(lock) > 1);
     }
 }
 
@@ -1099,13 +1180,15 @@ impl Pairing {
             };
             if !crate::build_order::may_be_older(&ours, &theirs) {
                 // It caught up, by this machine's update or another's.
-                if raises.shown.remove(&key).is_some() {
+                if raises.caught_up(&key) {
                     self.look.send_modify(|count| *count += 1);
                 }
                 return false;
             }
-            if !raises.begin(key, &theirs) {
-                return false;
+            // An attempt that waited behind the one which ran this update
+            // waits for the core it restarted as that one does.
+            if let Begun::Ended { restarted } = raises.begin(key, &theirs) {
+                return restarted;
             }
             theirs
         };
@@ -1243,9 +1326,7 @@ impl Pairing {
         let hosts = peers.hosts();
         let guests = peers.grants(|grants, now| grants.list(now).cloned().collect::<Vec<_>>());
         let mut updates = lock(&self.updates).clone();
-        // A raise under way or failed is what its row says: this machine
-        // is who updates that Hide.
-        updates.extend(lock(&self.raises).shown.clone());
+        with_raises(&mut updates, lock(&self.raises).shown_all());
         let routes = self.host.ssh();
         let (mut paired, away) = rows(
             &hosts,
@@ -3325,6 +3406,29 @@ mod tests {
         assert!(next_action("switch_cut").contains("Try the switch again"));
     }
 
+    /// A refused hello whose update failed for a cause Retry cannot change
+    /// leaves the row saying the Hide there needs an update; a failure
+    /// Retry can change, and an update under way, are the row's line.
+    #[test]
+    fn a_refused_hellos_failed_update_leaves_the_update_there_line() {
+        let (refused, linked) = (PeerKey::from_bytes([1; 32]), PeerKey::from_bytes([2; 32]));
+        let mut updates = HashMap::from([(refused, PeerUpdate::There)]);
+        with_raises(
+            &mut updates,
+            HashMap::from([
+                (refused, PeerUpdate::UpdateFailed),
+                (linked, PeerUpdate::UpdateFailed),
+            ]),
+        );
+        assert_eq!(updates[&refused], PeerUpdate::There);
+        assert_eq!(updates[&linked], PeerUpdate::UpdateFailed);
+        with_raises(
+            &mut updates,
+            HashMap::from([(refused, PeerUpdate::UpdateNotReached)]),
+        );
+        assert_eq!(updates[&refused], PeerUpdate::UpdateNotReached);
+    }
+
     /// A failed update is begun once for the build a machine names: the
     /// connection that drops and comes back three times does not begin it
     /// again, the operator's Retry or a new build does, and an update whose
@@ -3333,23 +3437,48 @@ mod tests {
     fn a_failed_update_is_begun_again_only_when_asked_or_for_a_new_build() {
         let (kept, gone) = (PeerKey::from_bytes([1; 32]), PeerKey::from_bytes([2; 32]));
         let mut raises = Raises::default();
-        assert!(raises.begin(kept, "1.2.9"));
-        assert_eq!(raises.shown.get(&kept), Some(&PeerUpdate::Updating));
+        assert_eq!(raises.begin(kept, "1.2.9"), Begun::Now);
+        assert_eq!(raises.shown(&kept), Some(PeerUpdate::Updating));
         assert!(raises.finish(kept, "1.2.9", Err(Failure::NotReached)));
-        assert_eq!(raises.shown.get(&kept), Some(&PeerUpdate::UpdateNotReached));
-        let begun = (0..3).filter(|_| raises.begin(kept, "1.2.9")).count();
+        assert_eq!(raises.shown(&kept), Some(PeerUpdate::UpdateNotReached));
+        let begun = (0..3)
+            .filter(|_| raises.begin(kept, "1.2.9") == Begun::Now)
+            .count();
         assert_eq!(begun, 0, "a reconnect begins no update of a build tried");
-        assert_eq!(raises.shown.get(&kept), Some(&PeerUpdate::UpdateNotReached));
+        assert_eq!(
+            raises.begin(kept, "1.2.9"),
+            Begun::Ended { restarted: false }
+        );
+        assert_eq!(raises.shown(&kept), Some(PeerUpdate::UpdateNotReached));
         raises.ask_again(kept);
-        assert!(raises.begin(kept, "1.2.9"), "Retry begins it again");
+        assert_eq!(
+            raises.begin(kept, "1.2.9"),
+            Begun::Now,
+            "Retry begins it again"
+        );
         assert!(raises.finish(kept, "1.2.9", Ok(Raised::Updated)));
-        assert_eq!(raises.shown.get(&kept), None);
-        assert!(raises.begin(kept, "1.2.10"), "a new build is updated");
+        assert_eq!(raises.shown(&kept), None);
+        // An attempt that waited behind it waits for the restarted core too.
+        assert_eq!(
+            raises.begin(kept, "1.2.9"),
+            Begun::Ended { restarted: true }
+        );
+        assert_eq!(
+            raises.begin(kept, "1.2.10"),
+            Begun::Now,
+            "a new build is updated"
+        );
 
-        assert!(raises.begin(gone, "1.2.9"));
+        assert_eq!(raises.begin(gone, "1.2.9"), Begun::Now);
+        let held = raises.running(gone);
         raises.keep(&std::collections::HashSet::from([kept]));
         assert!(!raises.finish(gone, "1.2.9", Err(Failure::Failed)));
-        assert_eq!(raises.shown.get(&gone), None);
+        assert_eq!(raises.shown(&gone), None);
+        // The lock an update still holds stays until it ends.
+        assert!(Arc::ptr_eq(&held, &raises.running(gone)));
+        drop(held);
+        raises.keep(&std::collections::HashSet::from([kept]));
+        assert!(!raises.running.contains_key(&gone));
     }
 
     /// An address an operator gives goes first and the last ones past the
