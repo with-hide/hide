@@ -1066,14 +1066,42 @@ mod tests {
         };
         let cells: [(&str, Vec<Value>, bool, [LabelEnd; 2]); 7] = [
             ("none", vec![], false, [Done, Question]),
-            ("new quoted to parent", vec![ask("parent", asked, None)], false, [Question, Question]),
-            ("new quoted to operator", vec![ask("operator", asked, None)], false, [Question, Question]),
-            ("new not quoted", vec![ask("parent", "Merge it now?", None)], false, [Done, Question]),
-            ("repeat only", vec![ask("operator", asked, Some("m1"))], false, [Unfinished, Unfinished]),
-            ("repeat, only asks again", vec![ask("operator", asked, Some("m1"))], true, [Question, Question]),
+            (
+                "new quoted to parent",
+                vec![ask("parent", asked, None)],
+                false,
+                [Question, Question],
+            ),
+            (
+                "new quoted to operator",
+                vec![ask("operator", asked, None)],
+                false,
+                [Question, Question],
+            ),
+            (
+                "new not quoted",
+                vec![ask("parent", "Merge it now?", None)],
+                false,
+                [Done, Question],
+            ),
+            (
+                "repeat only",
+                vec![ask("operator", asked, Some("m1"))],
+                false,
+                [Unfinished, Unfinished],
+            ),
+            (
+                "repeat, only asks again",
+                vec![ask("operator", asked, Some("m1"))],
+                true,
+                [Question, Question],
+            ),
             (
                 "repeat and new quoted",
-                vec![ask("operator", "Merge it now?", Some("m1")), ask("parent", asked, None)],
+                vec![
+                    ask("operator", "Merge it now?", Some("m1")),
+                    ask("parent", asked, None),
+                ],
                 false,
                 [Question, Question],
             ),
