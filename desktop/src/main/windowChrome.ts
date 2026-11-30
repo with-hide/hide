@@ -10,7 +10,7 @@
 
 import type { BrowserWindowConstructorOptions } from "electron";
 import tokens from "../../../design/tokens.json";
-import type { WindowChrome } from "../../../web/src/host";
+import { buttonsShow, type WindowChrome } from "../../../web/src/host";
 
 /** The shell's top row (`--size-tab-strip`); the traffic lights are centered in it. */
 export const TOP_ROW_HEIGHT = 32;
@@ -43,5 +43,5 @@ export function windowChrome(platform: NodeJS.Platform, fullscreen: boolean): Wi
  * them: none past them, in fullscreen, or on a system without them.
  */
 export function buttonsCover(chrome: WindowChrome, viewLeft: number): number {
-  return chrome.trafficLights && !chrome.fullscreen ? Math.max(0, TRAFFIC_LIGHTS_INSET - viewLeft) : 0;
+  return buttonsShow(chrome) ? Math.max(0, TRAFFIC_LIGHTS_INSET - viewLeft) : 0;
 }

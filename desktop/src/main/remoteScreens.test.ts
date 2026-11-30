@@ -118,13 +118,13 @@ afterEach(async () => {
 });
 
 /** A host with the fakes above, its daemon at `server`'s port. */
-function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko", frame: { platform: NodeJS.Platform; fullscreen: boolean } = { platform: "linux", fullscreen: false }): RemoteScreens {
+function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko", frame: { platform: NodeJS.Platform; fullscreen: boolean; zoom?: number } = { platform: "linux", fullscreen: false }): RemoteScreens {
   const window = {
     isDestroyed: () => false,
     isFullScreen: () => frame.fullscreen,
     isFocused: () => false,
     webContents: {
-      getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }),
+      getZoomFactor: () => frame.zoom ?? 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }),
       on: (event: string, handler: (...args: unknown[]) => void) => shellHandlers.set(event, handler),
     },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },
@@ -310,6 +310,23 @@ describe("an ask of a remote screen", () => {
     frame.fullscreen = false;
     screens.viewerChanged();
     expect(covered()).toEqual([21, 69, 0, 69]);
+  });
+
+  // The shell's row reserves the buttons' inset in its own pixels, scaled by
+  // the window's zoom; the screen's page draws at its own zoom. The width is
+  // said in the page's pixels, so its row starts where this window's does.
+  it("says the covered width in the page's own pixels when the window and the page are zoomed", async () => {
+    const frame = { platform: "darwin" as NodeJS.Platform, fullscreen: false, zoom: 1.25 };
+    const screens = screensOn(9, { event: vi.fn() }, undefined, () => "ko", frame);
+    screens.show({ device: DEVICE, key: KEY, rect: { ...RECT, x: 48 }, name: "build-box", display: null });
+    const view = views.at(-1)!;
+    (view.webContents as unknown as { getZoomFactor: () => number }).getZoomFactor = () => 0.8;
+    await loaded(1);
+    const covered = () => (view.webContents as unknown as { sent: { channel: string; value: { buttons: number } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value.buttons);
+    // The view starts at 48 x 1.25 = 60 window points; the row's inset ends at
+    // 69 x 1.25 = 86.25, so 26.25 points, 33 of the page's pixels at 0.8, are covered.
+    screens.viewerChanged();
+    expect(covered().at(-1)).toBe(33);
   });
 
   it("tells the page no buttons cover it on Windows and Linux", async () => {

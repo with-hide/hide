@@ -315,7 +315,11 @@ export class RemoteScreens {
     if (window && !window.isDestroyed()) window.webContents.send(REMOTE_WORK_RESULT_CHANNEL, { device, ...result });
   }
 
-  /** This window's language changed, or it entered or left fullscreen: every loaded page hears it. */
+  /**
+   * This window's language changed, or it entered or left fullscreen: every
+   * loaded page hears it, even when its width did not move (always 0 on
+   * Windows and Linux); a page drops a viewer that says nothing new.
+   */
   viewerChanged(): void {
     const window = this.deps.window();
     if (!window || window.isDestroyed()) return;
@@ -327,6 +331,7 @@ export class RemoteScreens {
 
   /** How much of `screen`'s left end this window's buttons cover, in its page's pixels, where the shell placed it. */
   private buttonsOver(screen: Screen, window: BrowserWindow): number {
+    if (screen.view.webContents.isDestroyed()) return screen.buttons;
     const zoom = window.webContents.getZoomFactor();
     const chrome = windowChrome(this.deps.platform ?? process.platform, window.isFullScreen());
     return Math.round((buttonsCover(chrome, screen.bounds.x / zoom) * zoom) / screen.view.webContents.getZoomFactor());

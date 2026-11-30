@@ -6,7 +6,7 @@
 // its buttons cover; this page never guesses which system that window runs.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { hostBridge, type WindowChrome } from "./host";
+import { buttonsShow, hostBridge, type WindowChrome } from "./host";
 import { isRemoteView, readViewer, subscribeViewer } from "./remoteView";
 
 /** Before the host has answered, a macOS window is assumed to have its traffic lights, so no first frame draws under them. */
@@ -31,5 +31,5 @@ export function useButtonsCover(): string | null {
   const chrome = useWindowChrome();
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
   if (isRemoteView()) return viewer?.buttons ? `${viewer.buttons}px` : null;
-  return chrome.trafficLights && !chrome.fullscreen ? "var(--size-traffic-light-inset)" : null;
+  return buttonsShow(chrome) ? "var(--size-traffic-light-inset)" : null;
 }

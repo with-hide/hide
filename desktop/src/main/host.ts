@@ -748,9 +748,8 @@ export class DesktopHost {
 
   /** Tells the shell in `window`, and each screen of another computer it shows, that the window entered or left fullscreen. */
   private sendWindowChrome(window: BrowserWindow): void {
+    if (!window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(WINDOW_CHROME_CHANNEL, windowChrome(process.platform, window.isFullScreen()));
     if (window === this.window) this.remote?.viewerChanged();
-    if (window.isDestroyed() || !this.isDaemonUrl(window.webContents.getURL())) return;
-    window.webContents.send(WINDOW_CHROME_CHANNEL, windowChrome(process.platform, window.isFullScreen()));
   }
 
   /**
