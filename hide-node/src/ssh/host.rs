@@ -533,6 +533,8 @@ struct Inner {
     /// link's first stream once its node greeted ([`Greeting`]).
     writer: Arc<tokio::sync::Mutex<LineWriter>>,
     greeting: Mutex<Greeting>,
+    /// Wakes the reader when the greeting's writer was stored or let go.
+    greeted: tokio::sync::Notify,
     pending: Mutex<HashMap<u64, Waiting>>,
     /// Why the connection ended, once it has; waiters subscribe to it
     /// rather than ask again ([`RemoteHost::closed`]).
@@ -577,9 +579,13 @@ type LineWriter = Pin<Box<dyn AsyncWrite + Send>>;
 enum Greeting {
     /// Nothing but pings was written yet: the link is lines.
     Unsent,
-    /// The link's first line was a `Hello`, request `id`, which holds the link's
-    /// writer until it is answered, so nothing follows it on the carrier
-    /// that the node could read as a stream's frame, or the other way.
+    /// The link's first line, a `Hello`, request `id`, is being written.
+    /// Said before the write begins, because its answer may be read before
+    /// the write returns: the reader then waits for [`Self::Asked`].
+    Asking { id: u64 },
+    /// That `Hello` was written. It holds the link's writer until it is
+    /// answered, so nothing follows it on the carrier that the node could
+    /// read as a stream's frame, or the other way.
     Asked {
         id: u64,
         writer: tokio::sync::OwnedMutexGuard<LineWriter>,
@@ -658,6 +664,7 @@ impl RemoteHost {
                 _session_channel: None,
                 writer: Arc::new(tokio::sync::Mutex::new(writer)),
                 greeting: Mutex::new(Greeting::Unsent),
+                greeted: tokio::sync::Notify::new(),
                 pending: Mutex::new(HashMap::new()),
                 closed: tokio::sync::watch::Sender::new(None),
                 gate: Gate::new(MAX_RUNNING),
@@ -946,21 +953,34 @@ impl RemoteHost {
             if let Some(reason) = inner.gate.stopped().filter(|_| !effectless) {
                 return Err(LinkError::NotConnected(reason));
             }
+            // The link's first line decides its carrier at both ends: a
+            // `Hello` asks, and any other line keeps the link in lines.
+            let asking = {
+                let mut greeting = lock_recover(&inner.greeting);
+                let first = matches!(*greeting, Greeting::Unsent);
+                if first {
+                    *greeting = greets.map_or(Greeting::Decided, |id| Greeting::Asking { id });
+                }
+                greets.filter(|_| first)
+            };
             let written = tokio::time::timeout_at(deadline, async {
                 writer.write_all(line).await?;
                 writer.flush().await
             })
             .await;
-            // The link's first line decides its carrier at both ends: a
-            // `Hello` asks, and any other line keeps the link in lines.
-            if matches!(written, Ok(Ok(()))) {
+            if let Some(id) = asking {
+                // A write that did not finish ends the link below, so its
+                // greeting holds no writer.
                 let mut greeting = lock_recover(&inner.greeting);
-                if matches!(*greeting, Greeting::Unsent) {
-                    *greeting = match greets {
-                        Some(id) => Greeting::Asked { id, writer },
-                        None => Greeting::Decided,
+                if matches!(*greeting, Greeting::Asking { .. }) {
+                    *greeting = if matches!(written, Ok(Ok(()))) {
+                        Greeting::Asked { id, writer }
+                    } else {
+                        Greeting::Decided
                     };
                 }
+                drop(greeting);
+                inner.greeted.notify_waiters();
             }
             Ok(written)
         })?;
@@ -1149,6 +1169,7 @@ fn mark_closed(inner: &Inner, reason: String) {
     lock_recover(&inner.pending).clear();
     // A link that ended before its node greeted lets its writer go.
     *lock_recover(&inner.greeting) = Greeting::Decided;
+    inner.greeted.notify_waiters();
     if let Some(streams) = inner.streams.get() {
         streams.end();
     }
@@ -2538,6 +2559,7 @@ fn start_reader(
         _session_channel: session_channel,
         writer: Arc::new(tokio::sync::Mutex::new(writer)),
         greeting: Mutex::new(Greeting::Unsent),
+        greeted: tokio::sync::Notify::new(),
         pending: Mutex::new(HashMap::new()),
         closed: tokio::sync::watch::Sender::new(None),
         gate: Gate::new(MAX_RUNNING),
@@ -2601,7 +2623,7 @@ fn start_reader(
                         // a node its caller refuses and closes. The answer
                         // reaches its caller after, so a stream the caller
                         // opens next finds the link's streams.
-                        if let Some((mut writer, true)) = greeted(&inner, &line) {
+                        if let Some((mut writer, true)) = greeted(&inner, &line).await {
                             let rest = std::mem::take(&mut buffer);
                             let streams = carrier
                                 .take()
@@ -2707,29 +2729,47 @@ fn start_liveness(inner: &Arc<Inner>) {
 
 /// Whether `line` answers the link's first `Hello`: the writer that
 /// greeting held, and whether the node speaks this build's protocol, so the
-/// link's carrier is streams from the next byte ([`Greeting`]).
-fn greeted(inner: &Inner, line: &[u8]) -> Option<(tokio::sync::OwnedMutexGuard<LineWriter>, bool)> {
+/// link's carrier is streams from the next byte ([`Greeting`]). An answer
+/// read before its `Hello`'s write returned waits here for that write to
+/// store the writer, which it does without waiting on this reader.
+async fn greeted(
+    inner: &Inner,
+    line: &[u8],
+) -> Option<(tokio::sync::OwnedMutexGuard<LineWriter>, bool)> {
     #[derive(serde::Deserialize)]
     struct Spoken {
         protocol: u32,
     }
-    let mut greeting = lock_recover(&inner.greeting);
-    let Greeting::Asked { id, .. } = &*greeting else {
-        return None;
-    };
-    let answer = serde_json::from_slice::<AnswerLine<'_>>(line).ok()?;
-    if answer.id != *id {
-        return None;
+    loop {
+        // Made before the greeting is read, so a store in between wakes it.
+        let stored = inner.greeted.notified();
+        tokio::pin!(stored);
+        stored.as_mut().enable();
+        {
+            let mut greeting = lock_recover(&inner.greeting);
+            let id = match &*greeting {
+                Greeting::Asking { id } | Greeting::Asked { id, .. } => *id,
+                Greeting::Unsent | Greeting::Decided => return None,
+            };
+            let answer = serde_json::from_slice::<AnswerLine<'_>>(line).ok()?;
+            if answer.id != id {
+                return None;
+            }
+            if matches!(*greeting, Greeting::Asked { .. }) {
+                let Greeting::Asked { writer, .. } =
+                    std::mem::replace(&mut *greeting, Greeting::Decided)
+                else {
+                    return None;
+                };
+                let streams = answer
+                    .ok
+                    .and_then(|hello| serde_json::from_str::<Spoken>(hello.get()).ok())
+                    .is_some_and(|spoken| spoken.protocol == PROTOCOL_VERSION);
+                return Some((writer, streams));
+            }
+        }
+        stored.await;
     }
-    let Greeting::Asked { writer, .. } = std::mem::replace(&mut *greeting, Greeting::Decided)
-    else {
-        return None;
-    };
-    let streams = answer
-        .ok
-        .and_then(|hello| serde_json::from_str::<Spoken>(hello.get()).ok())
-        .is_some_and(|spoken| spoken.protocol == PROTOCOL_VERSION);
-    Some((writer, streams))
 }
 
 /// Sorts one whole line from the node: a terminal line, a pane event, a
