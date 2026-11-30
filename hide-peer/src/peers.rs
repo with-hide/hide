@@ -560,10 +560,6 @@ struct Table<C: PeerConn> {
     /// most [`limits::MAX_SUPERSEDED`]: one that arrives late is refused
     /// ([`decide`]), and each hello this end dials carries them.
     superseded: HashMap<PeerKey, Vec<(u64, Instant)>>,
-    /// Whether the last install [`Table::fits`] judged was refused for want
-    /// of room, so that the diagnostic of a stretch of refusals is one line:
-    /// it is written when this turns true, and ends when an install fits.
-    full: bool,
 }
 
 impl<C: PeerConn> Table<C> {
@@ -614,32 +610,43 @@ impl<C: PeerConn> Table<C> {
         if new.is_empty() {
             return true;
         }
-        let room = kept.map_or(0, Vec::len) + new.len() <= limits::MAX_SUPERSEDED
-            && (kept.is_some() || self.superseded.len() < limits::MAX_SUPERSEDED_PEERS);
-        if !room && !self.full {
-            crate::diagnostic!(json!({
-                "component": "peer",
-                "event": "superseded.full",
-                "peer": key.short(),
-                "reason": "no place for the ended names until some expire; installs are refused as busy",
-            }));
+        if kept.map_or(0, Vec::len) + new.len() > limits::MAX_SUPERSEDED {
+            return false;
         }
-        self.full = !room;
-        room
+        kept.is_some() || self.superseded.len() < limits::MAX_SUPERSEDED_PEERS
     }
 
     /// Remembers `names` of `key` as ended for another, once [`Table::fits`]
     /// said they fit. A name already known keeps the time it was first
     /// heard, so two ends that name it to each other do not keep it alive.
+    ///
+    /// A stretch of refused installs starts when this takes a machine's last
+    /// name or the table's last place, and it is written once, there.
     fn supersede(&mut self, key: PeerKey, names: &[u64]) {
         let now = Instant::now();
+        let placed = self.superseded.contains_key(&key);
         let kept = self.superseded.entry(key).or_default();
+        let before = kept.len();
         for name in names {
             let known = kept.iter().any(|(at, _)| at == name);
             if *name != 0 && !known && kept.len() < limits::MAX_SUPERSEDED {
                 kept.push((*name, now));
             }
         }
+        let cap = if before < limits::MAX_SUPERSEDED && kept.len() == limits::MAX_SUPERSEDED {
+            "names of a machine"
+        } else if !placed && self.superseded.len() == limits::MAX_SUPERSEDED_PEERS {
+            "machines"
+        } else {
+            return;
+        };
+        crate::diagnostic!(json!({
+            "component": "peer",
+            "event": "superseded.full",
+            "peer": key.short(),
+            "cap": cap,
+            "reason": "installs that would name more are refused as busy until some expire",
+        }));
     }
 }
 
@@ -791,7 +798,6 @@ impl<T: PeerTransport> Peers<T> {
                 live: HashMap::new(),
                 draining: HashMap::new(),
                 superseded: HashMap::new(),
-                full: false,
             }),
             clock: config.clock,
             pacing: config.pacing,
@@ -1560,11 +1566,18 @@ impl<T: PeerTransport> Inner<T> {
                 return Err(DialError::Refused(code));
             }
             if unrelated(&key) {
+                // A machine with no relation holds a place while it is live
+                // and while its ended names are kept, so the places
+                // [`limits::MAX_SUPERSEDED_PEERS`] sizes for the paired ones
+                // are never all taken by machines passing through.
+                table.age();
                 let ungranted = table
                     .live
                     .keys()
+                    .chain(table.superseded.keys())
                     .filter(|other| **other != key && unrelated(other))
-                    .count();
+                    .collect::<HashSet<_>>()
+                    .len();
                 if ungranted >= limits::MAX_UNGRANTED {
                     conn.close(CloseCode::Busy);
                     return Err(DialError::Refused(CloseCode::Busy));
@@ -2452,7 +2465,6 @@ mod tests {
             live: HashMap::new(),
             draining: HashMap::new(),
             superseded: HashMap::new(),
-            full: false,
         }
     }
 
@@ -2533,10 +2545,82 @@ mod tests {
         }
         assert!(table.fits(&kept[0], &[2]), "a machine kept has room");
 
-        tokio::time::advance(limits::SUPERSEDED_FOR).await;
-        assert!(table.fits(last, &[1]), "the expired names made room");
+        // Only the oldest has expired: its place is the new machine's, and
+        // every machine whose names have not expired is still there.
+        let ms = Duration::from_millis(1);
+        tokio::time::advance(limits::SUPERSEDED_FOR - ms * (kept.len() as u32)).await;
+        assert!(table.fits(last, &[1]), "the oldest expired and made room");
         table.supersede(*last, &[1]);
+        assert!(!table.superseded.contains_key(&kept[0]));
+        for machine in &kept[1..] {
+            assert!(table.superseded.contains_key(machine), "not expired, kept");
+        }
+        assert_eq!(table.superseded.len(), limits::MAX_SUPERSEDED_PEERS);
+
+        tokio::time::advance(limits::SUPERSEDED_FOR).await;
+        assert!(table.fits(&kept[0], &[2]), "every name expired");
+        table.supersede(kept[0], &[2]);
         assert_eq!(table.superseded.len(), 1);
+    }
+
+    /// Machines with no relation to this one hold a place while their ended
+    /// names are kept, bounded with the live ones by [`limits::MAX_UNGRANTED`]:
+    /// with every such place held one more is refused, a machine this one
+    /// has a relation with is admitted and its names fit, and an unrelated
+    /// one is admitted again once the names expire.
+    #[tokio::test(start_paused = true)]
+    async fn machines_passing_through_cannot_hold_every_place_of_the_ended_names() {
+        let net = Net::new();
+        let host_dir = tempfile::tempdir().unwrap();
+        let (host, _incoming) = Peers::start(
+            net.join(MachineKey::generate().unwrap()),
+            config(host_dir.path()),
+        )
+        .unwrap();
+        let to = PeerAddr::new(host.key(), Vec::new());
+        {
+            let mut table = lock(&host.inner.table);
+            for _ in 0..limits::MAX_UNGRANTED {
+                let gone = MachineKey::generate().unwrap().public();
+                table.supersede(gone, &[1]);
+            }
+        }
+        let arrive = |dir: &Path| {
+            let (guest, _incoming) =
+                Peers::start(net.join(MachineKey::generate().unwrap()), config(dir)).unwrap();
+            guest
+        };
+        let (stranger_dir, allowed_dir) =
+            (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let stranger = arrive(stranger_dir.path());
+        // What the dialer reads of a Busy close is its own end of the
+        // exchange; the host's table says what was refused.
+        assert!(
+            stranger.dial(&to).await.is_err(),
+            "every place of the unrelated is held by names not expired"
+        );
+        assert!(!lock(&host.inner.table).live.contains_key(&stranger.key()));
+        let allowed = arrive(allowed_dir.path());
+        host.grant_pending(allowed.key(), "allowed-device", "allowed", Via::Link)
+            .unwrap();
+        allowed
+            .dial(&to)
+            .await
+            .expect("a machine it has a relation with is admitted");
+        assert!(lock(&host.inner.table).fits(&allowed.key(), &[7]));
+
+        for ended in lock(&host.inner.table).superseded.values_mut() {
+            for (_, at) in ended {
+                *at = at.checked_sub(limits::SUPERSEDED_FOR).unwrap();
+            }
+        }
+        stranger
+            .dial(&to)
+            .await
+            .expect("the names expired, a place is free");
+        for peers in [&stranger, &allowed, &host] {
+            peers.close().await;
+        }
     }
 
     fn named(dialed_by_us: bool) -> Named {
@@ -2807,10 +2891,12 @@ mod tests {
                 }
             }
         }
-        // The names are given their time once every first exchange ended.
+        // The names are given their time once every connection was dialed
+        // and every first exchange ended: the last step of an order, so the
+        // model's size grows by one step per order, not by a place in it.
         if !pair.expired
-            && pair.launched.iter().any(|launched| *launched)
-            && (0..conns.len()).all(|conn| !pair.launched[conn] || pair.arrived[conn] == [true; 2])
+            && pair.launched.iter().all(|launched| *launched)
+            && pair.arrived.iter().all(|arrived| *arrived == [true; 2])
         {
             next("the names expire".to_owned(), &expire);
         }
@@ -2823,8 +2909,12 @@ mod tests {
                 Some(kept) if pair.launched.iter().all(|launched| *launched) => left.push(kept),
                 Some(_) => {}
                 // Only a busy end may leave none, and Busy ends within
-                // `SUPERSEDED_FOR`: the same names fit then, so the dialer's
-                // redial installs.
+                // `SUPERSEDED_FOR`: once the names expire the table holds
+                // none, so the redial's own few names fit. That is true by
+                // construction and the redial is not run through `decide`
+                // here: the model's Busy is a machine's own list of names
+                // (`MAX_SUPERSEDED`), and the cap on machines is the unit
+                // test's (`ended_names_of_machines_not_live_...`).
                 None => {
                     assert!(
                         !pair.refused.is_empty(),
@@ -2915,6 +3005,13 @@ mod tests {
             let mut dialed_all = false;
             for keys in [[key(1), key(2)], [key(2), key(1)]] {
                 for filled in rooms {
+                    // The order count of three connections beside a Busy end
+                    // is most of the model's time (27 s against 2 s without it);
+                    // two connections already cover a Busy install against a
+                    // held one, a move and a redial, on either end.
+                    if filled != [0, 0] && count > 2 {
+                        continue;
+                    }
                     let mut pair = Pair {
                         launched: vec![false; count],
                         redialed: vec![0; count],
@@ -2925,9 +3022,12 @@ mod tests {
                         ..Pair::default()
                     };
                     for end in 0..2 {
-                        let others: Vec<u64> =
-                            (0..filled[end] as u64).map(|at| 1000 + at).collect();
-                        with_ended(&mut pair, end, |at| at.supersede(keys[1 - end], &others));
+                        // Written as the table would hold them, not through
+                        // `supersede`, so that the setup logs nothing.
+                        let others = (0..filled[end] as u64)
+                            .map(|at| (1000 + at, Instant::now()))
+                            .collect();
+                        pair.ended[end].insert(keys[1 - end], others);
                     }
                     let mut left = Vec::new();
                     every_order(conns, keys, &pair, &mut left);

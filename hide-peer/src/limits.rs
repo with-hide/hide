@@ -185,7 +185,9 @@ pub const MAX_SUPERSEDED: usize = hide_peer_protocol::hello::MAX_SUPERSEDES;
 /// The most machines whose ended names are remembered at once: every host
 /// and every guest this machine may have, and the ones in the middle of
 /// pairing. It counts machines with a name not yet past [`SUPERSEDED_FOR`],
-/// live connection or not, and each name finishes by expiring alone. When
+/// live connection or not, and each name finishes by expiring alone; the
+/// machines with no relation among them are counted with the live ones
+/// against [`MAX_UNGRANTED`], so a paired machine always has a place. When
 /// every place is held: a write (`Table::fits`, an install that would name a
 /// machine not kept) is refused as `Busy` and written once as a diagnostic
 /// until an install fits, never dropping a name that is still needed, and

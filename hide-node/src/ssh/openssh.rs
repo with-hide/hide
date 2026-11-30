@@ -9,8 +9,10 @@
 //! `-o` wins over the configuration (ssh_config(5), first value wins), and
 //! what the connection itself needs to be one owned process with clean input
 //! and output: no terminal, none of the alias's port forwards, no shared
-//! master connection and no command of the configuration's own. `LogLevel` is
-//! never lowered, so a sign-in banner still reaches the row.
+//! master connection and no command of the configuration's own. It also
+//! forwards neither the account's agent, nor X11, nor a GSSAPI credential
+//! (`-a -x -k`), whatever the configuration says. `LogLevel` is never
+//! lowered, so a sign-in banner still reaches the row.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -337,10 +339,10 @@ impl SshProgram {
     }
 
     /// The arguments that open the link to `alias`, its remote command last.
-    /// Every link Hide opens forwards nothing of this account's, whatever
-    /// its configuration says (`-a -x -k`: no agent, no X11, no GSSAPI
-    /// credential): a link lasts as long as its device or peer is kept, and a
-    /// forwarded agent would be the far account's for that long.
+    /// Every link Hide opens forwards no agent, no X11 and no GSSAPI
+    /// credential of this account's, whatever its configuration says
+    /// (`-a -x -k`): a link lasts as long as its device or peer is kept, and
+    /// a forwarded agent would be the far account's for that long.
     pub fn link_args(
         &self,
         alias: &str,
