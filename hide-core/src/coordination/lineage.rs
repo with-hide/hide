@@ -145,27 +145,10 @@ impl Writer {
                             super::identity_wait::Step::Bind(agent) => Some(agent.pane_id.clone()),
                             super::identity_wait::Step::End(_) => None,
                         };
-                        match super::identity_wait::settle(&runtime, &worker_device, &id, step) {
-                            Ok(answer) if answer["bound"].is_string() => crate::diagnostic!(json!({
-                                "component": "identity_wait", "kind": "identity_wait.bound",
-                                "wait": id, "agent_id": answer["bound"], "pane_id": pane,
-                                "device": worker_device,
-                            })),
-                            Ok(answer) if answer["ended"].is_string() => crate::diagnostic!(json!({
-                                "component": "identity_wait", "kind": "identity_wait.ended",
-                                "wait": id, "reason": answer["ended"], "device": worker_device,
-                                "spawn": answer["spawn"], "brief": answer["brief"],
-                            })),
-                            Ok(_) => {}
-                            // Asked again at the next observation: a settle
-                            // converges, so a repeat binds or ends it once.
-                            Err(error) => {
-                                crate::diagnostic!(json!({
-                                    "component": "identity_wait", "kind": "identity_wait.settle_failed",
-                                    "wait": id, "detail": error, "device": worker_device,
-                                }));
-                                let _ = failed_settle.try_send(id);
-                            }
+                        let answer =
+                            super::identity_wait::settle(&runtime, &worker_device, &id, step);
+                        if asked_again(&id, pane, &worker_device, answer) {
+                            let _ = failed_settle.try_send(id);
                         }
                     }
                 }
@@ -375,6 +358,51 @@ impl Writer {
         }
     }
 }
+/// Logs what settling wait `id` on `device` answered and says whether the
+/// wait is asked again at the next observation: a settle that failed, which
+/// converges, so a repeat binds or ends it once; and an ending the store left
+/// to the start's run that holds the start line (`held`), which a list read
+/// after that run let the line go judges.
+fn asked_again(
+    id: &str,
+    pane: Option<String>,
+    device: &str,
+    answer: Result<Value, String>,
+) -> bool {
+    match answer {
+        Ok(answer) if answer["bound"].is_string() => {
+            crate::diagnostic!(json!({
+                "component": "identity_wait", "kind": "identity_wait.bound",
+                "wait": id, "agent_id": answer["bound"], "pane_id": pane, "device": device,
+            }));
+            false
+        }
+        Ok(answer) if answer["ended"].is_string() => {
+            crate::diagnostic!(json!({
+                "component": "identity_wait", "kind": "identity_wait.ended",
+                "wait": id, "reason": answer["ended"], "device": device,
+                "spawn": answer["spawn"], "brief": answer["brief"],
+            }));
+            false
+        }
+        Ok(answer) if answer["settled"] == "held" => {
+            crate::diagnostic!(json!({
+                "component": "identity_wait", "kind": "identity_wait.held",
+                "wait": id, "device": device,
+            }));
+            true
+        }
+        Ok(_) => false,
+        Err(error) => {
+            crate::diagnostic!(json!({
+                "component": "identity_wait", "kind": "identity_wait.settle_failed",
+                "wait": id, "detail": error, "device": device,
+            }));
+            true
+        }
+    }
+}
+
 impl Drop for Writer {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
@@ -1182,6 +1210,114 @@ mod tests {
         batches.unsettled.send("wait-1".into()).unwrap();
         observe(&mut writer, false);
         assert_eq!(settles(batches.try_recv().unwrap()), ["wait-1"]);
+    }
+
+    /// Start `spawn-1`'s wait on this node, as its run writes it before its
+    /// agent runs.
+    fn start_wait_ledger() -> Arc<Ledger> {
+        Arc::new(Ledger {
+            next_id: 2,
+            identity_waits: vec![super::super::identity_wait::IdentityWait {
+                id: "wait-1".into(),
+                machine: crate::node::TEST_NODE.into(),
+                pane: "w2:p1".into(),
+                name: "worker".into(),
+                kind: "codex".into(),
+                owed: super::super::identity_wait::Owed::Spawn {
+                    spawn: "spawn-1".into(),
+                },
+            }],
+            ..Default::default()
+        })
+    }
+
+    fn settled_waits(batch: Batch) -> Vec<String> {
+        batch.waits.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// A start's wait is left to its run while the run holds the start line,
+    /// then judged by the lists the session sync hands on after it, even when
+    /// none of them changed: the list that showed its agent end came while
+    /// the run held the line.
+    #[test]
+    fn a_wait_its_run_held_is_judged_after_the_run_with_no_changed_list() {
+        let _turn = super::super::SPAWN_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut writer, batches, _, _, _) = writer_fixture();
+        let ledger = start_wait_ledger();
+        let observe = |writer: &mut Writer, changed| {
+            writer.observe(
+                &ledger,
+                &[],
+                &|_| true,
+                &BTreeMap::new(),
+                changed,
+                Instant::now(),
+            )
+        };
+        let line = super::super::executor::hold_start_line("spawn-1");
+        observe(&mut writer, true);
+        assert!(batches.try_recv().is_err(), "a held wait is not judged");
+        drop(line);
+        observe(&mut writer, false);
+        assert!(
+            batches.try_recv().is_err(),
+            "the first list after the run may predate its agent"
+        );
+        observe(&mut writer, false);
+        assert_eq!(settled_waits(batches.try_recv().unwrap()), ["wait-1"]);
+    }
+
+    /// An ending planned before a start's run took the start line reaches the
+    /// store while the run holds it and is answered `held`: the wait is handed
+    /// back rather than counted settled, judged nothing of while the run
+    /// holds the line, and ended by the lists after it.
+    #[test]
+    fn an_ending_answered_held_is_asked_again_after_the_run() {
+        let _turn = super::super::SPAWN_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (mut writer, batches, _, _, _) = writer_fixture();
+        let ledger = start_wait_ledger();
+        let observe = |writer: &mut Writer, changed| {
+            writer.observe(
+                &ledger,
+                &[],
+                &|_| true,
+                &BTreeMap::new(),
+                changed,
+                Instant::now(),
+            )
+        };
+        observe(&mut writer, true);
+        observe(&mut writer, false);
+        assert_eq!(
+            settled_waits(batches.try_recv().unwrap()),
+            ["wait-1"],
+            "an ending planned before the run"
+        );
+        let line = super::super::executor::hold_start_line("spawn-1");
+        assert!(
+            asked_again(
+                "wait-1",
+                None,
+                crate::node::TEST_NODE,
+                Ok(json!({"settled": "held"}))
+            ),
+            "the store left the wait to the run"
+        );
+        batches.unsettled.send("wait-1".into()).unwrap();
+        observe(&mut writer, false);
+        assert!(batches.try_recv().is_err(), "a held wait is not judged");
+        drop(line);
+        observe(&mut writer, false);
+        assert!(
+            batches.try_recv().is_err(),
+            "the first list after the run may predate its agent"
+        );
+        observe(&mut writer, false);
+        assert_eq!(settled_waits(batches.try_recv().unwrap()), ["wait-1"]);
     }
 
     /// B13: metadata observations and unrelated durable publications do not

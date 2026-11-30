@@ -97,7 +97,8 @@ pub(crate) enum Settle {
 /// lists. A wait whose agent is not listed is judged only once `known` holds
 /// it, which says it was in the ledger when an earlier list was read: a list
 /// asked before the wait existed may predate the agent's start. The second
-/// value says some wait was left for a later list for that reason.
+/// value says some wait was left for a later list, for that reason or
+/// because its start's run holds the start line.
 pub(crate) fn plan(
     ledger: &Ledger,
     device: &str,
@@ -109,13 +110,17 @@ pub(crate) fn plan(
     let mut deferred = false;
     // A start's run writes its wait before it starts the agent and answers
     // for it while it holds the start line, so its wait is judged only once
-    // that run let the line go ([`held_by_run`]).
+    // that run let the line go ([`held_by_run`]), by a later list.
     let running = super::executor::running();
     for wait in ledger
         .identity_waits
         .iter()
-        .filter(|wait| wait.machine == device && !held_by_run(wait, running.as_deref()))
+        .filter(|wait| wait.machine == device)
     {
+        if held_by_run(wait, running.as_deref()) {
+            deferred = true;
+            continue;
+        }
         let own = agents
             .iter()
             .find(|agent| agent.pane_id == wait.pane && agent.name.as_deref() == Some(&wait.name));
@@ -767,8 +772,8 @@ mod tests {
         let line = crate::coordination::executor::hold_start_line(&start.id);
         assert_eq!(
             plan(&ledger, NODE, &[], |_| true, &known),
-            (Vec::new(), false),
-            "a list read while its run holds the line judges nothing of it"
+            (Vec::new(), true),
+            "a list read while its run holds the line judges nothing of it and leaves it to a later list"
         );
         assert_eq!(
             apply(&mut ledger, &wait.id, &ended, 1, &Held::default()).unwrap(),
