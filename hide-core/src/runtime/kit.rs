@@ -1034,11 +1034,23 @@ impl Runtime {
         // A refused pass needs another automatic pass even when each
         // individual kit part is installed.
         if state.refused.is_some() {
-            if !state.busy
+            let redials = !state.busy
                 && self
                     .link_origin(device_id)
-                    .is_some_and(crate::model::LinkOrigin::core_redials)
-            {
+                    .is_some_and(crate::model::LinkOrigin::core_redials);
+            // The pass runs on the device's connection: one that is not
+            // connected is tried again by the one retry its row's Retry and
+            // `hide device retry` run, never by a helper start of the kit's
+            // own beside it, and the pass waits for that connection.
+            if redials && !self.device_answers(device_id) {
+                self.retry_remote_device(device_id);
+                // What stopped the last pass is not what the next one meets:
+                // until it runs, the row says where the connection stands.
+                let mut kit = self.kit_state(device_id);
+                if kit.refused.take().is_some() {
+                    self.set_kit_state(device_id, kit);
+                }
+            } else if redials {
                 self.begin_device_connect(device_id);
                 if let Some(HostPhase::Ready { platform, .. }) =
                     self.device_hosts.get(device_id).map(|host| &host.phase)
