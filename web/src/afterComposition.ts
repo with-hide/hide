@@ -11,7 +11,7 @@ export type Composing = { commitPending: boolean; keysWaiting: number };
  * behind xterm's send, so the syllable goes first; input sent while one
  * waits queues behind it rather than overtaking it. It is sent even if its
  * terminal went meanwhile: the key names its pane, and a pane that is gone
- * refuses it where it is handled, never silently here (with-hide/hide#2710).
+ * refuses it where it is handled, never silently here (with-hide/hide issue 2710).
  */
 export function afterComposition(composing: Composing, send: () => void) {
   if (!composing.commitPending && composing.keysWaiting === 0) return send();
