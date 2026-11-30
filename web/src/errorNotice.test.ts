@@ -12,7 +12,7 @@ const publish = (next: SnapshotRest) => useShellStore.setState({ rest: next });
 describe("a daemon's error frame about the keys it typed", () => {
   it("words a linked node's key refusals as the core's and leaves every other error frame to the diagnostic log", () => {
     expect(frameKeysNotice({ payload: { kind: "terminal.input_discarded" }, message: "A key for one of the core's panes was not sent: they waited too long" })).toEqual({ level: "important", text: "Queued input could not be delivered. Type it again once the terminal is ready.", refreshable: false });
-    expect(frameKeysNotice({ payload: { kind: "terminal.input_unconfirmed" }, message: "The relay to the core ended just after 1 key lines for its panes were sent, so they may not have arrived" })).toEqual({ level: "important", text: "The connection dropped just after you typed, so the last keys may not have arrived. Check the terminal before typing them again.", refreshable: false });
+    expect(frameKeysNotice({ payload: { kind: "terminal.input_unconfirmed" }, message: "The relay to the core ended just after 1 key lines for its panes were sent, so they may not have arrived" })).toEqual({ level: "important", text: "The connection ended before anything came back after your last keys, so they may not have arrived. Check the terminal before typing them again.", refreshable: false });
     expect(frameKeysNotice({ payload: { kind: "view_feedback", reason: "busy" }, message: "busy" })).toBeNull();
     expect(frameKeysNotice({ payload: {}, message: "device listing failed" })).toBeNull();
   });
@@ -25,7 +25,7 @@ describe("the failures the operator is told about", () => {
     // Keys a pane's hold, a stopped device link or a guest's unconnected tap never sent, or a full writer refused, read as the held keys do (with-hide/hide issue 2710).
     expect(errorNotice(error("terminal.input_discarded", 1))).toEqual({ level: "important", text: "Queued input could not be delivered. Type it again once the terminal is ready.", refreshable: false });
     expect(errorNotice(error("terminal.input_overflow", 1))).toEqual({ level: "important", text: "That was more than the terminal can take at once, so not all of it was sent. Check the terminal, then send the rest in smaller parts.", refreshable: false });
-    expect(errorNotice(error("terminal.input_unconfirmed", 1))).toEqual({ level: "important", text: "The connection dropped just after you typed, so the last keys may not have arrived. Check the terminal before typing them again.", refreshable: false });
+    expect(errorNotice(error("terminal.input_unconfirmed", 1))).toEqual({ level: "important", text: "The connection ended before anything came back after your last keys, so they may not have arrived. Check the terminal before typing them again.", refreshable: false });
     expect(errorNotice(error("remote.control.close_status_unknown", 1))).toEqual({ level: "important", text: "This terminal's state is unknown, so it was not closed. Refresh the state, then close it.", refreshable: true });
     // A kind this build does not word gets its family's general line; the core's sentence is never drawn.
     expect(errorNotice(error("remote.control.refused", 1))).toEqual({ level: "info", text: "The device could not do this. Try again.", refreshable: false });
