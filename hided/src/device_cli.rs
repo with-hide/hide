@@ -855,11 +855,23 @@ fn add_alias(
             let restart = looked
                 .as_ref()
                 .map_or("", |looked| restart_line(&looked["condition"]));
+            let did = match looked
+                .as_ref()
+                .and_then(|looked| looked["looked"]["state"].as_str())
+            {
+                Some("update_here") => {
+                    format!("Hide on {alias} was updated to this version and connected to {name}")
+                }
+                Some("not_running") => {
+                    format!("Hide on {alias} was started again and connected to {name}")
+                }
+                _ => format!(
+                    "{alias} already runs Hide: connected to {name}, and nothing was installed there"
+                ),
+            };
             return Ok(Printed::Value(
                 value,
-                format!(
-                    "{alias} already runs Hide: connected to {name}, and nothing was installed there. hide device list shows it.\n{restart}"
-                ),
+                format!("{did}. hide device list shows it.\n{restart}"),
             ));
         }
         AliasWay::Server => {
@@ -906,7 +918,14 @@ fn alias_way(alias: &str, looked: Option<&Value>) -> AliasWay {
     let state = looked.and_then(|looked| looked["looked"]["state"].as_str());
     let leaves = looked.and_then(|looked| looked["leaves"].as_str());
     let line = match (state, leaves) {
-        (Some("ready"), _) => return AliasWay::Pair,
+        (Some("ready" | "update_here"), _) => return AliasWay::Pair,
+        // A stopped Hide no app opens: the pairing starts it again, as the
+        // Add dialog's does (with-hide/hide issue 2854).
+        (Some("not_running"), _)
+            if looked.is_some_and(|looked| looked["looked"]["app"] == false) =>
+        {
+            return AliasWay::Pair;
+        }
         (Some("absent"), None) => return AliasWay::Server,
         (Some("absent"), Some(code)) => leaves_line(alias, code),
         (Some("update_there"), _) => format!(
@@ -1851,7 +1870,8 @@ mod tests {
 
     /// The default of `hide device add <alias>` (operator decision
     /// 2026-11-28): a Host whose look found no Hide and nothing the switch
-    /// rule leaves is added as a server, one running Hide is paired, any
+    /// rule leaves is added as a server, one running Hide (or one the
+    /// pairing starts or updates) is paired, any
     /// other is added over SSH with the line of why, and one not looked at
     /// (from a Hide pane) is added over SSH as before.
     #[test]
@@ -1862,6 +1882,14 @@ mod tests {
             AliasWay::Server
         );
         assert_eq!(alias_way("box", Some(&look("ready", None))), AliasWay::Pair);
+        // The pairing updates an older Hide no app opens, and starts a
+        // stopped one, as the Add dialog's Connect does.
+        assert_eq!(
+            alias_way("box", Some(&look("update_here", None))),
+            AliasWay::Pair
+        );
+        let stopped = json!({"alias": "box", "looked": {"state": "not_running", "system": "linux", "app": false}, "system": "linux", "leaves": null});
+        assert_eq!(alias_way("box", Some(&stopped)), AliasWay::Pair);
         assert_eq!(alias_way("box", None), AliasWay::OverSsh(None));
         assert_eq!(
             alias_way("box", Some(&look("absent", Some("windows")))),

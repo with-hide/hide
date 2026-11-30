@@ -7,13 +7,14 @@
 // operator (PRD system-ssh-device-link B4-B14) and stopped in each of the
 // three failure states, sign in, server key and cannot connect, on a Mac, or
 // with `system=windows` on the PC.
-// `look=ready|restart|windows|password|update_there|not_running|stopped|sign_in` is
+// `look=ready|restart|windows|password|update_there|not_running|stopped|older|sign_in` is
 // what a chosen SSH Host answers the dialog (PRD device-connect-iroh B7;
 // operator decision 2026-11-28): choose `studio` and its way is drawn, the
 // server card with `서버로 연결` where its own Hide runs (`restart`: a Mac
 // with automatic login off, said on the card), the SSH card with the one
 // line of why where it cannot be a server (`stopped`: a Hide no app opens
-// that is not running, which the switch starts); with no `look` it runs no Hide
+// that is not running, which the press starts; `older`: an older one no
+// app opens, which the press updates); with no `look` it runs no Hide
 // and can take one, and the card says Hide is installed there. `mini` and
 // WSL Debian are added, each with its way to its device's
 // 서버로 연결.
@@ -107,6 +108,7 @@ const LOOKS: Record<string, { looked: SshLook; system: string | null; leaves: st
   update_there: { looked: { state: "update_there" }, system: "windows", leaves: null },
   not_running: { looked: { state: "not_running", system: "linux" }, system: "linux", leaves: null },
   stopped: { looked: { state: "not_running", system: "linux", app: false }, system: "linux", leaves: null },
+  older: { looked: { state: "update_here" }, system: "linux", leaves: null },
   sign_in: { looked: { state: "not_running", system: "macos" }, system: "macos", leaves: null },
 };
 

@@ -110,8 +110,13 @@ pub(crate) fn hide_beside(program: &str) -> Option<String> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Looked {
-    /// Its own Hide runs: pairing only connects, and installs nothing.
+    /// Its own Hide runs this build or one this machine leaves as it is:
+    /// pairing only connects, and installs nothing.
     Ready,
+    /// Its own Hide runs a build older than this one and no app opens it:
+    /// this machine reached it over a login of its own and updates it to
+    /// this build before it pairs (B23, with-hide/hide#3267).
+    UpdateHere,
     /// It has no Hide of its own.
     Absent,
     /// Its Hide is too old to pair over SSH.
@@ -464,14 +469,22 @@ fn look_of(said: Said) -> Looked {
                 // never ran a Hide of its own.
                 Some(look) if look["core"] == false => Looked::Absent,
                 // Its core runs and refused the look: what it runs decides
-                // (with-hide/hide#3267). One this machine updates is ready
-                // once its switch updated it; one an app opens is that
-                // app's to update; any other refusal is passed on.
-                Some(look) if look["running"] == true => match older_there(look) {
-                    Some(Older::Ours) => Looked::Ready,
-                    Some(Older::Apps) => Looked::UpdateThere,
-                    None => refused(),
-                },
+                // (with-hide/hide#3267). An older one no app opens is this
+                // machine's to update; one an app opens is that app's to
+                // update; any other refusal is passed on.
+                Some(look) if look["running"] == true => {
+                    let theirs = look["release"]["version"].as_str();
+                    let ours = crate::build_order::Release::of_this_build().version;
+                    match (
+                        theirs
+                            .is_some_and(|theirs| crate::build_order::may_be_older(&ours, theirs)),
+                        look["app"].as_bool(),
+                    ) {
+                        (true, Some(false)) => Looked::UpdateHere,
+                        (true, Some(true)) => Looked::UpdateThere,
+                        _ => refused(),
+                    }
+                }
                 Some(look) => Looked::NotRunning {
                     system: look["system"].as_str().unwrap_or_default().to_owned(),
                     app: look["app"].as_bool(),
@@ -479,32 +492,6 @@ fn look_of(said: Said) -> Looked {
                 None => refused(),
             }
         }
-    }
-}
-
-/// Whose a running Hide older than this build is to update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Older {
-    /// No app opens it: this machine, which reached it over a login,
-    /// updates it (B23).
-    Ours,
-    /// An app there opens it, and updates it.
-    Apps,
-}
-
-/// Whether the Hide a look found running is older than this build, and
-/// whose to update, from what it said of itself: the release its core
-/// names and whether an app opens it (`started_cores::to_update`). None
-/// for a Hide that is not older, or that did not say.
-fn older_there(look: &Value) -> Option<Older> {
-    let theirs = look["release"]["version"].as_str()?;
-    let ours = crate::build_order::Release::of_this_build().version;
-    if !crate::started_cores::to_update(&ours, theirs) {
-        return None;
-    }
-    match look["app"].as_bool()? {
-        false => Some(Older::Ours),
-        true => Some(Older::Apps),
     }
 }
 
@@ -1043,11 +1030,10 @@ pub(crate) fn ready_there(
     install: bool,
 ) -> Result<There, &'static str> {
     let unreached = login.channel().not_reached();
-    let (looked, desktop, app, older) = match run(login, reach, &["look-ssh"]) {
+    let (looked, desktop, app) = match run(login, reach, &["look-ssh"]) {
         Ok(said) => {
             let (desktop, app) = (desktop_of(&said), app_of(&said));
-            let older = look_in(&said).and_then(older_there);
-            (logged_look(login, look_of(said)), desktop, app, older)
+            (logged_look(login, look_of(said)), desktop, app)
         }
         Err(error) => return Err(not_reached(login, "look", &error)),
     };
@@ -1087,7 +1073,7 @@ pub(crate) fn ready_there(
         // A Hide there older than this build that no app opens is this
         // machine's to update, as a step of the switch, before anything is
         // asked of it (with-hide/hide#3267).
-        Looked::Ready if older == Some(Older::Ours) => update_on(login, reach, packages)?,
+        Looked::UpdateHere => update_on(login, reach, packages)?,
         Looked::Ready => {}
         Looked::Absent if install => {
             start()?;
@@ -1211,18 +1197,12 @@ fn update_on(
             return Err("ssh_not_updated");
         }
     }
-    // Read again: a Hide that still runs an older build than this one was
-    // not updated, whatever the update answered.
-    match run(login, reach, &["look-ssh"]) {
-        Ok(said) => {
-            let older = look_in(&said).and_then(older_there);
-            match look_of(said) {
-                Looked::Ready if older.is_none() => Ok(()),
-                Looked::NotReached => Err(unreached),
-                _ => Err("ssh_not_updated"),
-            }
-        }
-        Err(error) => Err(not_reached(login, "look", &error)),
+    // Read again: a Hide that still runs an older build than this one
+    // (`UpdateHere`) was not updated, whatever the update answered.
+    match look_on(login, reach) {
+        Looked::Ready => Ok(()),
+        Looked::NotReached => Err(unreached),
+        _ => Err("ssh_not_updated"),
     }
 }
 
@@ -1374,8 +1354,8 @@ mod tests {
             );
         }
         // A core that runs and refused the look says what it runs: an older
-        // one no app opens is this machine's to update and reads ready for
-        // the switch that updates it; one an app opens is that app's; one
+        // one no app opens is this machine's to update (`UpdateHere`), never
+        // `Ready`; one an app opens is that app's; one
         // that is not older, or says nothing of an app, passes its refusal.
         let running = |version: &str, app: Value| {
             look_of(said(
@@ -1387,7 +1367,7 @@ mod tests {
                 ),
             ))
         };
-        assert_eq!(running("0.0.0", json!(false)), Looked::Ready);
+        assert_eq!(running("0.0.0", json!(false)), Looked::UpdateHere);
         assert_eq!(running("0.0.0", json!(true)), Looked::UpdateThere);
         let refused = Looked::Refused {
             code: "device_connect_unavailable".to_owned(),

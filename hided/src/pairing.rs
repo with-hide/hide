@@ -1097,7 +1097,7 @@ impl Pairing {
             let Some(theirs) = theirs.or_else(|| raises.behind.get(&key).cloned()) else {
                 return false;
             };
-            if !crate::started_cores::to_update(&ours, &theirs) {
+            if !crate::build_order::may_be_older(&ours, &theirs) {
                 // It caught up, by this machine's update or another's.
                 if raises.shown.remove(&key).is_some() {
                     self.look.send_modify(|count| *count += 1);

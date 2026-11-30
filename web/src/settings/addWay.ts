@@ -18,13 +18,15 @@ export type HostAnswer = { answered: false } | { answered: true; looked: SshLook
 
 /**
  * The way a chosen Host is added: `connect` pairs with the Hide it runs
- * (`pair_ssh`), saying first when that Mac needs one login after a restart
+ * (`pair_ssh`), after starting it again (`then: "start"`, a stopped Hide no
+ * app opens) or updating it to this build (`then: "update"`, an older one no
+ * app opens), saying first when that Mac needs one login after a restart
  * (`signInAfterRestart`: its automatic login is off, or FileVault rules it
  * out); `install` adds it and starts Hide there (`add_server`); and `ssh`
  * adds it over SSH alone, with `reason` saying why it is not a server (none
  * when nothing was read).
  */
-export type AddWay = { kind: "looking" } | { kind: "connect"; system: string | null; signInAfterRestart: boolean } | { kind: "install"; system: string | null } | { kind: "ssh"; reason: MessageKey | null };
+export type AddWay = { kind: "looking" } | { kind: "connect"; system: string | null; signInAfterRestart: boolean; then: "start" | "update" | null } | { kind: "install"; system: string | null } | { kind: "ssh"; reason: MessageKey | null };
 
 export function addWay(answer: HostAnswer): AddWay {
   if (!answer.answered) return { kind: "looking" };
@@ -34,7 +36,10 @@ export function addWay(answer: HostAnswer): AddWay {
       // A look hided refused looked at nothing: the Host is added as before.
       return { kind: "ssh", reason: null };
     case "ready":
-      return { kind: "connect", system, signInAfterRestart: condition?.kind === "auto_login_off" };
+      return { kind: "connect", system, signInAfterRestart: condition?.kind === "auto_login_off", then: null };
+    // An older Hide no app opens: the press updates it to this build, then pairs (with-hide/hide issue 3267).
+    case "update_here":
+      return { kind: "connect", system, signInAfterRestart: condition?.kind === "auto_login_off", then: "update" };
     case "absent":
       return leaves === null ? { kind: "install", system } : { kind: "ssh", reason: leavesKey(leaves) };
     // A login that asks for an answer, or a machine ssh did not reach: the
@@ -50,7 +55,7 @@ export function addWay(answer: HostAnswer): AddWay {
     // starts none, and one an app opens is opened there.
     case "not_running":
       if (looked.system === "macos") return { kind: "ssh", reason: "pairing.ssh.signInMac" };
-      return looked.app === false ? { kind: "connect", system, signInAfterRestart: false } : { kind: "ssh", reason: "pairing.ssh.notRunning" };
+      return looked.app === false ? { kind: "connect", system, signInAfterRestart: false, then: "start" } : { kind: "ssh", reason: "pairing.ssh.notRunning" };
   }
 }
 
