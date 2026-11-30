@@ -12,7 +12,7 @@ import { Hint } from "./components/ui/tooltip";
 import { Toast, TOAST_INFO_MS } from "./components/ui/toast";
 import { Input } from "./components/ui/input";
 import { useShellStore } from "./store";
-import { editorTabFor } from "./snapshot";
+import { editorTabFor, type SessionThreadFindSection } from "./snapshot";
 import { focusTerminal } from "./terminals";
 import { keyboardOwner } from "./viewFocus";
 import { useUiStore, type Cycle } from "./ui";
@@ -456,7 +456,11 @@ export function NoticeToasts({ actions }: { actions: Actions }) {
   });
 }
 
-/** ⌘F over the focused pane, through the core's `pane_find`; the count comes back in the snapshot. An agent with its own find gets this bar only when the core answers `bar`. */
+/**
+ * ⌘F over the focused pane, through the core's `pane_find`; the count comes back in the snapshot. An agent with its own
+ * find gets this bar only when the core answers `bar`. A pane that shows its conversation finds in the conversation's
+ * whole record instead (`session_thread_find`), searched on Enter, ↑ and Enter going to older words, ↓ to newer.
+ */
 export function FindBar({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const open = useUiStore((s) => s.overlay === "find");
@@ -464,6 +468,10 @@ export function FindBar({ actions }: { actions: Actions }) {
   const pushEscape = useUiStore((s) => s.pushEscape);
   const find = useShellStore((s) => s.find);
   const paneId = useShellStore((s) => s.focusedPaneId);
+  // The open thread when it is this pane's conversation, shown over its terminal.
+  const thread = useShellStore((s) => (s.sessionThread?.pane_id === paneId && s.sessionThread.state !== "closed" ? s.sessionThread : null));
+  const conversation = useUiStore((s) => paneId !== null && s.paneConversation?.paneId === paneId) && thread !== null;
+  const threadFind = useShellStore((s) => s.sessionThreadFind);
   const pending = useUiStore((s) => s.agentFindRequest);
   const [term, setTerm] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -486,41 +494,53 @@ export function FindBar({ actions }: { actions: Actions }) {
   // searched, so typing continues where it was (B5).
   const dismiss = useRef(() => {});
   dismiss.current = () => {
+    if (conversation && thread) {
+      actions.findInThread(thread.generation, "", 0);
+      close("find");
+      document.querySelector<HTMLElement>(`[data-pane-conversation="${CSS.escape(paneId ?? "")}"] [data-desk-composer-input]`)?.focus();
+      return;
+    }
     if (paneId) actions.find(paneId, "", 0);
     close("find");
     if (paneId) focusTerminal(paneId);
   };
   useEffect(() => (open ? pushEscape(() => dismiss.current(), false, true) : undefined), [open, pushEscape]);
   if (!open) return null;
-  const submit = (step: -1 | 0 | 1) => {
-    if (paneId) actions.find(paneId, term, step);
+  // `older` is up the page: in a conversation the first Enter lands on the newest hit and each next one goes older.
+  const submit = (older: boolean) => {
+    if (conversation && thread) actions.findInThread(thread.generation, term, older ? 1 : -1);
+    else if (paneId) actions.find(paneId, term, older ? -1 : 1);
   };
   // The core's index is already 1-based, and 0 while nothing matches.
-  const count = find && find.pane_id === paneId && find.term === term ? `${find.index}/${find.total}${find.truncated ? "+" : ""}` : "";
+  const found = conversation ? threadFindCount(threadFind, thread?.generation ?? null, term, { searching: t("shell.findSearching"), changed: t("shell.findRecordChanged"), unavailable: t("shell.findUnavailable") }) : null;
+  const count = found ?? (find && find.pane_id === paneId && find.term === term ? `${find.index}/${find.total}${find.truncated ? "+" : ""}` : "");
+  const reason = conversation ? null : find?.unavailable_reason && find.pane_id === paneId ? find.unavailable_reason : null;
   return (
     <div data-find-bar="true" className="flex items-center gap-sm border-b border-border bg-card px-md py-xs text-caption">
       <Input
         ref={inputRef}
         value={term}
-        placeholder={t("commands.find_in_pane")}
+        placeholder={t(conversation ? "shell.findInConversation" : "commands.find_in_pane")}
         className="h-(--size-control-sm) flex-1"
+        data-find-conversation={conversation || undefined}
         onChange={(event) => setTerm(event.target.value)}
         onKeyDown={(event) => {
           if (composingKey(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            submit(event.shiftKey ? -1 : 1);
+            // The terminal's Enter goes on (down) and Shift+Enter back; a conversation's goes up to older words.
+            submit(conversation ? !event.shiftKey : event.shiftKey);
           }
         }}
       />
-      <span className="text-muted-foreground">{find?.unavailable_reason && find.pane_id === paneId ? find.unavailable_reason : count}</span>
+      <span className="text-muted-foreground" data-find-count={count}>{reason ?? count}</span>
       <Hint label={t("shell.previousMatch")}>
-        <Button variant="ghost" size="icon-sm" aria-label={t("shell.previousMatch")} onClick={() => submit(-1)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("shell.previousMatch")} onClick={() => submit(true)}>
           <ChevronUpIcon />
         </Button>
       </Hint>
       <Hint label={t("shell.nextMatch")}>
-        <Button variant="ghost" size="icon-sm" aria-label={t("shell.nextMatch")} onClick={() => submit(1)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("shell.nextMatch")} onClick={() => submit(false)}>
           <ChevronDownIcon />
         </Button>
       </Hint>
@@ -556,3 +576,17 @@ export function AgentCloseNotice({ actions }: { actions: Actions }) {
     </Toast>
   );
 }
+
+/**
+ * What a conversation's find bar counts for `term`: `찾는 중` while the core reads the record, why it stopped short, or
+ * the hit shown of all it found (`+` when the record holds more than was searched); nothing before the term is searched.
+ */
+function threadFindCount(find: SessionThreadFindSection | null, generation: number | null, term: string, words: { searching: string; changed: string; unavailable: string }): string {
+  if (!find || find.generation !== generation || find.term !== term || term.trim() === "") return "";
+  if (find.searching) return words.searching;
+  const count = `${find.index}/${find.total}${find.truncated ? "+" : ""}`;
+  if (find.unavailable_reason === "record_changed") return words.changed;
+  if (find.unavailable_reason) return `${count} · ${words.unavailable}`;
+  return count;
+}
+

@@ -3,10 +3,10 @@
 // `session_thread_history` and the page the session is still writing in
 // `session_thread`, each on its own revision; the screen draws them as one.
 
-import { letterKindOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
+import { letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type DeskOutput, type DeskSessionRef, type ThreadHidePart, type ThreadLine, type ThreadReadFailure } from "./desk";
 import { missionCounts, missionTurn } from "./missions";
 import { heldBy } from "./components/mission-hold";
-import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
+import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
 
 export type ThreadConversation = {
   /** Every update the thread holds, oldest first. */
@@ -40,6 +40,29 @@ export function threadConversation(thread: SessionThreadSection | null, history:
     sessions: Object.assign({}, ...pages.map((page) => page.sessions)) as Record<string, ThreadSession>,
     ids: pages.flatMap((page) => page.updates.map((_, index) => `${page.record}@${page.start}:${index}`)),
   };
+}
+
+/**
+ * The line a find's current hit is in, while the pages it is on are held: the operator's or the agent's words whose
+ * first update stands at or before the hit's (`threadLines` joins a message's chunks from its first), with the term
+ * to light and the hit's name, which each step changes. Null while its page is still being read.
+ */
+export function threadFound(thread: SessionThreadSection | null, history: SessionThreadHistorySection | null, lines: readonly ThreadLine[], find: SessionThreadFindSection | null): { id: string; term: string; at: string } | null {
+  if (!thread || !find?.current || find.generation !== thread.generation || find.term === "") return null;
+  const { ids } = threadConversation(thread, history);
+  const at = `${find.current.record}@${find.current.start}:${find.current.update}`;
+  const place = ids.indexOf(at);
+  if (place < 0) return null;
+  const index = new Map(ids.map((id, position) => [lineIdOf(id), position]));
+  let id: string | null = null;
+  for (const line of lines) {
+    if (line.kind !== "user" && line.kind !== "agent") continue;
+    const first = index.get(line.id);
+    if (first === undefined) continue;
+    if (first > place) break;
+    id = line.id;
+  }
+  return id === null ? null : { id, term: find.term, at };
 }
 
 /**
