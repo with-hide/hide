@@ -26,7 +26,11 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { APP_STORE_URL, checklistView, codeCountdown, exposureLine, lastSeen, phoneLine, phoneProblem, type FailedStep, type MobileState, type PhoneRow } from "../mobileSettings";
 import { coreMachineName } from "../screenMachine";
 import { useShellStore } from "../store";
+import { FixCommand } from "./FixCommand";
 import { RenameDevice } from "./RenameDevice";
+
+/** What pairs a phone on a computer with no window of its own, run in a terminal outside Hide's panes (`hide phone pair`, docs/install/connect.md). */
+const PAIR_COMMAND = "hide phone pair";
 
 /**
  * The phone group. `own`: this machine's own window, the only one that
@@ -71,7 +75,11 @@ export function PhoneGroup({ actions, own, pairing, onPairingClose }: { actions:
         ) : undefined}
       >
         {/* Turning phones on and pairing one happen on the machine itself (PRD device-connect-iroh D-53, D-70). */}
-        {own ? null : <Row label={<Note data-mobile-remote-line="true">{t("mobileSetup.remoteScreen", { machine })}</Note>} />}
+        {own ? null : (
+          <Row label={<Note data-mobile-remote-line="true">{t("mobileSetup.remoteScreen", { machine })}</Note>}>
+            <FixCommand command={PAIR_COMMAND} what="phone pair command" actions={actions} data-mobile-pair-command="true" />
+          </Row>
+        )}
         {problem ? (
           <Row data-mobile-problem={mobile.method} label={<Note tone="warn">{problem.text}</Note>}>
             {problem.action === "update" ? (

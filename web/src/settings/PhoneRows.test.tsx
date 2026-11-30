@@ -92,6 +92,8 @@ it("shows a phone as a device row in its own group, with the switch at the group
   const group = q('[data-device-section="phones"]')!;
   expect(group.querySelector("h3")?.textContent).toBe("Phones");
   expect(q('[data-mobile-switch="true"]')?.getAttribute("aria-checked")).toBe("true");
+  // The computer's own window turns phones on and pairs from its Add device menu: no remote line, no command.
+  expect(q("[data-mobile-remote-line], [data-mobile-pair-command]")).toBeNull();
   expect(q('[data-mobile-phone-state="p1:connected"]')?.textContent).toBe("●connected");
   expect(q('[data-mobile-phone-line="p1"]')?.textContent).toBe("Receiving notifications");
   // The relay's state and Tailscale are one row; nothing pairs from the group itself.
@@ -234,7 +236,10 @@ it("disconnects a phone only after its confirm", async () => {
 it("lists the phones with Disconnect alone on a screen another machine shows of this one, and pairs nothing there (D-53, D-70)", async () => {
   const { events, q, unmount } = await mount(frame({ relay: { state: "retrying" } }), false);
   expect(q('[data-mobile-remote="true"]')).not.toBeNull();
-  expect(q('[data-mobile-remote-line="true"]')?.textContent).toBe("Turning this on or off and pairing a phone happen on This computer. Here you can revoke a phone.");
+  expect(q('[data-mobile-remote-line="true"]')?.textContent).toBe("Turning this on or off and pairing a phone happen on This computer: run this command in a terminal there, outside Hide's panes. Here you can revoke a phone.");
+  // The line carries the one command that pairs a phone there, copyable, and builds no ssh command.
+  expect(q('[data-mobile-pair-command="true"] code')?.textContent).toBe("hide phone pair");
+  expect(q('[data-mobile-pair-command="true"] button')).not.toBeNull();
   expect(q("[data-mobile-switch], [data-mobile-method-open], [data-device-add-open]")).toBeNull();
   // The relay's reason is still said, and its retry still reaches hided.
   expect(q('[data-mobile-problem="relay"]')).not.toBeNull();
