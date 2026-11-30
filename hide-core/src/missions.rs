@@ -5025,7 +5025,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Name the worker's profile as hide agent catalog lists it for that agent (its profile value), or leave profile out for the agent's built-in default"
         }
         "mission_cap_reached" => {
-            "Wait for a worker to finish (end its registration with hide agent end <id>) and retry; a start that failed stops counting after 10 minutes"
+            "Wait for a worker to finish (end its registration with hide agent end <id>) and retry; a start that failed counts no more, and one still starting is given up with hide agent end <spawn id>"
         }
         "mission_projects_loading" => {
             "Retry in a few seconds; Hide is still reading that machine's projects"

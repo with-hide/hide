@@ -1648,6 +1648,7 @@ fn delivery_of(
         status: agent.live.status.as_str().to_owned(),
         state_change_seq: agent.live.seq,
         readiness: agent.readiness(std::time::Instant::now()),
+        asks: agent.live.asks,
     }
 }
 

@@ -1817,7 +1817,7 @@ fn type_first_prompt(
     };
     match ladder::ready(engine, pane_id, name, crate::coordination::BRIEF_READY_WAIT) {
         Ok(()) => {}
-        Err(not @ (NotReady::Asking(_) | NotReady::Late(_))) => return waiting(&not.detail()),
+        Err(not @ (NotReady::Asking(..) | NotReady::Late(_))) => return waiting(&not.detail()),
         Err(not) => return failed(not.detail()),
     }
     let target = InputTarget {

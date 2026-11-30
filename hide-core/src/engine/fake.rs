@@ -120,7 +120,7 @@ pub(crate) fn processes(value: &Value) -> PaneProcessGroup {
 
 /// An agent written as JSON (`pane_id`, `name`, `agent`, `agent_status`,
 /// `state_change_seq`, `agent_session.value`, `interactive_ready`,
-/// `launch_pending`) as the delivery check reads it.
+/// `launch_pending`, `asks`) as the delivery check reads it.
 pub(crate) fn delivery_agent(agent: &Value) -> DeliveryAgent {
     let text = |key: &str| agent[key].as_str().map(str::to_owned);
     let pane_id = text("pane_id").expect("the fixture agent names its pane");
@@ -137,6 +137,7 @@ pub(crate) fn delivery_agent(agent: &Value) -> DeliveryAgent {
             agent["interactive_ready"].as_bool(),
             agent["launch_pending"].as_bool(),
         ),
+        asks: serde_json::from_value(agent["asks"].clone()).unwrap_or(None),
     }
 }
 
@@ -294,6 +295,17 @@ impl FakeEngine<'_> {
         Ok(())
     }
 
+    /// Tells each gate's placement the pane a call made, as the core's own
+    /// engine names a pane before it runs anything ([`Placement`]): a
+    /// spawn's record names the pane from then on, whatever its next step
+    /// does.
+    fn placed(&self, pane: &str) -> Result<(), EngineError> {
+        self.gates
+            .iter()
+            .filter_map(|gate| gate.placement.as_ref())
+            .try_for_each(|placement| placement.place(pane))
+    }
+
     fn ask<T: Any>(&self, method: &'static str, args: Value) -> Answer<T> {
         self.check()?;
         lock(&self.shared.calls).push((method, args.clone()));
@@ -413,10 +425,12 @@ impl<'g> Engine for FakeEngine<'g> {
         focus: bool,
         env: Env,
     ) -> Answer<(String, String, String)> {
-        self.ask(
+        let made: (String, String, String) = self.ask(
             "create_workspace",
             json!({"cwd": cwd, "label": label, "focus": focus, "env": env}),
-        )
+        )?;
+        self.placed(&made.2)?;
+        Ok(made)
     }
 
     fn workspace_active_tab(&self, _wait: Wait, workspace: &str) -> Answer<String> {
@@ -460,10 +474,12 @@ impl<'g> Engine for FakeEngine<'g> {
         focus: bool,
         env: Env,
     ) -> Answer<(String, String)> {
-        self.ask(
+        let made: (String, String) = self.ask(
             "create_tab",
             json!({"workspace": workspace, "cwd": cwd, "label": label, "focus": focus, "env": env}),
-        )
+        )?;
+        self.placed(&made.1)?;
+        Ok(made)
     }
 
     fn launch_tab(
@@ -477,11 +493,13 @@ impl<'g> Engine for FakeEngine<'g> {
         env: Env,
         command: &[String],
     ) -> Answer<(String, String)> {
-        self.ask(
+        let made: (String, String) = self.ask(
             "launch_tab",
             json!({"workspace": workspace, "replace": replace, "label": label, "focus": focus,
                    "cwd": cwd, "env": env, "command": command}),
-        )
+        )?;
+        self.placed(&made.1)?;
+        Ok(made)
     }
 
     fn launch_checkout_tab(
@@ -495,11 +513,13 @@ impl<'g> Engine for FakeEngine<'g> {
         command: Option<&[String]>,
         claim: &str,
     ) -> Answer<(String, String)> {
-        self.ask(
+        let made: (String, String) = self.ask(
             "launch_checkout_tab",
             json!({"workspace": workspace, "seed_tab": seed_tab, "cwd": cwd, "label": label,
                    "env": env, "command": command, "claim": claim}),
-        )
+        )?;
+        self.placed(&made.1)?;
+        Ok(made)
     }
 
     fn close_tab(&self, _wait: Wait, tab: &str) -> Answer<()> {
@@ -575,10 +595,12 @@ impl<'g> Engine for FakeEngine<'g> {
         cwd: Option<&str>,
         env: Env,
     ) -> Answer<String> {
-        self.ask(
+        let made: String = self.ask(
             "split_beside",
             json!({"parent": parent, "cwd": cwd, "env": env}),
-        )
+        )?;
+        self.placed(&made)?;
+        Ok(made)
     }
 
     fn split_replacement(&self, _wait: Wait, pane: &str, cwd: &str, env: Env) -> Answer<String> {
@@ -862,11 +884,13 @@ impl<'g> Engine for FakeEngine<'g> {
         path: Option<&str>,
         focus: bool,
     ) -> Answer<CreatedWorktree> {
-        self.ask(
+        let made: CreatedWorktree = self.ask(
             "create_worktree",
             json!({"cwd": cwd, "branch": branch, "base": base, "label": label, "path": path,
                    "focus": focus}),
-        )
+        )?;
+        self.placed(&made.pane_id)?;
+        Ok(made)
     }
 
     fn worktree_path(&self, _wait: Wait, cwd: &str, branch: &str) -> Answer<Option<String>> {
@@ -880,10 +904,12 @@ impl<'g> Engine for FakeEngine<'g> {
         repository_root: &str,
         focus: bool,
     ) -> Answer<OpenedWorktree> {
-        self.ask(
+        let made: OpenedWorktree = self.ask(
             "open_worktree",
             json!({"path": path, "repository_root": repository_root, "focus": focus}),
-        )
+        )?;
+        self.placed(&made.pane_id)?;
+        Ok(made)
     }
 
     fn remove_worktree(&self, _wait: Wait, workspace: &str) -> Answer<()> {

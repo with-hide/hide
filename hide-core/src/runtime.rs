@@ -2924,6 +2924,22 @@ impl Runtime {
         self.import_held = Arc::new(held);
     }
 
+    /// Tells the shell that the start whose run holds the start line moved
+    /// (`coordination::executor::StartLine`), so a mission's view, which
+    /// counts that start under its cap, is made again on the next snapshot.
+    /// A run that let the line go answered for its start's wait until now:
+    /// the machine that start waits on (`released`) reads its session again,
+    /// so the wait is judged by lists read after the run whether or not
+    /// anything there moved (`identity_wait::plan`).
+    pub(crate) fn start_line_moved(&mut self, released: Option<&str>) {
+        if let Some(context) = self.worker_context.as_ref() {
+            context.notifier.notify();
+        }
+        if let Some(machine) = released {
+            self.read_machine_again(machine);
+        }
+    }
+
     pub fn install_worker_context(
         &mut self,
         runtime: Weak<Mutex<Runtime>>,

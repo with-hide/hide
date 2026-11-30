@@ -39,11 +39,104 @@ fn worktree_create_refusal(error: EngineError) -> String {
 // read, so they are not: each is bounded by `TARGET_CHECK_TIMEOUT` and runs
 // beside another spawn's.
 pub(crate) static SPAWN: Mutex<()> = Mutex::new(());
+/// The start whose run holds [`SPAWN`] now; only [`StartLine`] writes it.
+static RUNNING: Mutex<Option<String>> = Mutex::new(None);
+
+/// This core's start line, held by one run: it names the start it runs
+/// once the run reserved it ([`StartLine::runs`]), for [`running`], and lets
+/// the name go with the line on every exit, a refusal, an early return and
+/// a panic alike, so a start that failed holds no place at once
+/// (`SpawnRecord::going`). A restart starts with no run. Ending a start
+/// holds it too (`end::end_start`), naming no run, so no run adds a wait or
+/// a child under the end.
+pub(super) struct StartLine {
+    _line: std::sync::MutexGuard<'static, ()>,
+    /// The core told when the run this line names moves, so a mission's
+    /// view counts it as admission does (`Runtime::start_line_moved`).
+    core: Option<std::sync::Weak<Mutex<crate::runtime::Runtime>>>,
+    /// The machine the run's start waits on, asked to read its session
+    /// again when the run lets the line go.
+    machine: Option<String>,
+}
+
+impl StartLine {
+    pub(super) fn take() -> Result<Self, String> {
+        SPAWN
+            .try_lock()
+            .map(|line| Self {
+                _line: line,
+                core: None,
+                machine: None,
+            })
+            .map_err(|_| SPAWN_BUSY.to_owned())
+    }
+
+    /// Names the run's start `spawn`, whose agent runs on `machine`.
+    fn runs(
+        &mut self,
+        spawn: &str,
+        machine: &str,
+        core: std::sync::Weak<Mutex<crate::runtime::Runtime>>,
+    ) {
+        *running_slot() = Some(spawn.to_owned());
+        self.core = Some(core);
+        self.machine = Some(machine.to_owned());
+        self.moved(None);
+    }
+
+    /// Announces the move to the core, outside any lock this line holds
+    /// but its own (the start line is only ever tried, never waited for);
+    /// `released` names the machine of the run that let the line go.
+    fn moved(&self, released: Option<&str>) {
+        if let Some(core) = self.core.as_ref().and_then(std::sync::Weak::upgrade)
+            && let Ok(mut core) = core.lock()
+        {
+            core.start_line_moved(released);
+        }
+    }
+}
+
+impl Drop for StartLine {
+    fn drop(&mut self) {
+        if running_slot().take().is_some() {
+            self.moved(self.machine.as_deref());
+        }
+    }
+}
+
+fn running_slot() -> std::sync::MutexGuard<'static, Option<String>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Holds the start line naming `spawn`, as a run that reserved it does,
+/// until the value returned is dropped. Take `SPAWN_TURN` first.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn hold_start_line(spawn: &str) -> impl Sized {
+    let line = StartLine::take().expect("the start line is free");
+    *running_slot() = Some(spawn.to_owned());
+    line
+}
+
+/// The start whose run holds the start line now, if any ([`StartLine`]).
+pub(crate) fn running() -> Option<String> {
+    running_slot().clone()
+}
 
 /// A start's answer when another start holds this machine's start line:
 /// nothing was started, and the same start asked again goes through once
 /// the line is free.
 pub(crate) const SPAWN_BUSY: &str = "spawn_busy";
+
+/// The cause of a start whose agent runs and asks nothing yet has not
+/// registered: it waits for its first turn ([`identity_unavailable`]).
+const FIRST_TURN: &str = "first_turn";
+
+/// The cause of a start whose agent runs and whose screen or listing the
+/// engine could not read: it may still register, and holds its place.
+const UNREAD: &str = "unread";
 
 /// Waits until no start holds this machine's start line, each holding it
 /// for the seconds a start takes. False for a line a panicked start
@@ -195,11 +288,7 @@ impl Shown {
             Found::Agent(Box::new(record.clone()), facts)
         };
         let found = if key == super::HERE {
-            registered(super::here(
-                &ledger,
-                actor,
-                crate::runtime::unix_milliseconds(),
-            )?)
+            registered(super::here(&ledger, actor, running().as_deref())?)
         } else {
             // A bare pane id is one of the caller's own machine.
             let pane =
@@ -379,16 +468,29 @@ fn agents_with_timeout(
     engine
         .agents(Wait::Each(timeout))
         .map_err(|error| match error {
-            EngineError::Answer(_) => "native_identity_unavailable".into(),
+            EngineError::Answer(_) => super::refusal("native_identity_unavailable", UNREAD),
             error => error.to_string(),
         })
 }
-fn native_matches(agent: &ProjectedAgent, pane: &str, name: Option<&str>, kind: &str) -> bool {
+/// Whether the engine lists `agent` as the start's: in `pane`, under the
+/// start's `name` when one is given, and of its `kind`.
+pub(super) fn native_matches(
+    agent: &ProjectedAgent,
+    pane: &str,
+    name: Option<&str>,
+    kind: &str,
+) -> bool {
     agent.pane_id == pane
         && name.is_none_or(|name| agent.name.as_deref() == Some(name))
         && agent.agent.as_deref().is_some_and(|observed| {
             hide_agent_adapter::canonical_kind(observed) == hide_agent_adapter::canonical_kind(kind)
         })
+}
+/// Whether the engine shows `agent`'s session, both the one Hide's lineage
+/// reads and the agent's own: what registers an agent a start made, by its
+/// run or by the core's wait (`identity_wait::plan`).
+pub(super) fn shows_session(agent: &ProjectedAgent) -> bool {
+    agent.lineage_session.is_some() && agent.agent_session.is_some()
 }
 #[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn wait_native_identity(
@@ -420,11 +522,10 @@ fn wait_native_identity(
                 Vec::new()
             }
         };
-        if let Some(agent) = observed.into_iter().find(|agent| {
-            native_matches(agent, pane, name, kind)
-                && agent.lineage_session.is_some()
-                && agent.agent_session.is_some()
-        }) {
+        if let Some(agent) = observed
+            .into_iter()
+            .find(|agent| native_matches(agent, pane, name, kind) && shows_session(agent))
+        {
             return Ok(agent);
         }
         std::thread::sleep(
@@ -453,10 +554,10 @@ fn brief_ready(
         let kind = match &not {
             NotReady::Request(_) => return BriefNotReady::Refused(not.detail()),
             NotReady::Unread(_) => "brief.agent_unread",
-            NotReady::Late(_) | NotReady::Asking(_) => "brief.agent_not_ready",
+            NotReady::Late(_) | NotReady::Asking(..) => "brief.agent_not_ready",
             NotReady::Ended(_) => "brief.agent_ended",
         };
-        let cause = not.cause().unwrap_or("unread");
+        let cause = not.cause().unwrap_or(UNREAD);
         let reason = brief_refused_because(spawn, pane, kind, cause, not.detail());
         if cause == "agent_ended" {
             BriefNotReady::Ended(reason)
@@ -534,29 +635,40 @@ fn brief_refused_because(
     super::refusal("brief_not_submitted", cause)
 }
 
-/// The answer of a spawn whose agent runs but has not reported its session:
-/// `native_identity_unavailable`, with the cause `question` while the agent's
-/// screen asks a question of its own (#2888: a folder's trust it was given
-/// none of), which only someone at its pane answers and the agent would
-/// otherwise wait on unseen. A screen the engine cannot read gives no cause,
-/// logged, since the agent may still report its session.
+/// The answer of a spawn whose agent runs but has not registered:
+/// `native_identity_unavailable`, with the cause its screen gives
+/// (`DeliveryAgent::asking`): `folder_trust`, `sign_in` or `question` while
+/// it asks a person something (#2888: a folder's trust it was given none
+/// of), which only someone at its pane answers and the agent would otherwise
+/// wait on unseen, and `first_turn` while it asks nothing, since some agents
+/// report their session only at their first turn. A screen the engine cannot
+/// read, or answers for another agent, gives `unread`, logged, since the
+/// agent may still report its session.
 fn identity_unavailable(engine: &dyn Engine, spawn: &str, pane: &str, name: &str) -> String {
     const CODE: &str = "native_identity_unavailable";
     match engine.delivery_agent(Wait::Each(Duration::from_secs(2)), pane) {
-        Ok(agent) if agent.pane_id == pane && agent.name == name && agent.status == "blocked" => {
+        Ok(agent) if agent.pane_id == pane && agent.name == name => {
+            let cause = agent.asking().unwrap_or(FIRST_TURN);
             crate::diagnostic!(json!({
-                "component": "spawn", "kind": "identity.question", "spawn": spawn,
-                "pane_id": pane,
+                "component": "spawn", "kind": "identity.waits", "spawn": spawn,
+                "pane_id": pane, "cause": cause,
             }));
-            super::refusal(CODE, "question")
+            super::refusal(CODE, cause)
         }
-        Ok(_) => CODE.to_owned(),
+        Ok(agent) => {
+            crate::diagnostic!(json!({
+                "component": "spawn", "kind": "identity.screen_unread", "spawn": spawn,
+                "pane_id": pane, "detail": "another agent answers for the pane",
+                "shown": agent.name,
+            }));
+            super::refusal(CODE, UNREAD)
+        }
         Err(error) => {
             crate::diagnostic!(json!({
                 "component": "spawn", "kind": "identity.screen_unread", "spawn": spawn,
                 "pane_id": pane, "detail": error.to_string(),
             }));
-            CODE.to_owned()
+            super::refusal(CODE, UNREAD)
         }
     }
 }
@@ -1533,7 +1645,7 @@ fn spawn(
     // The device checks above only read, so a slow device never holds the
     // process-wide lock that local and Factory spawns need; everything that
     // creates something runs under it.
-    let single = SPAWN.try_lock().map_err(|_| SPAWN_BUSY)?;
+    let mut line = StartLine::take()?;
     let parent_id = if parent.as_deref().is_none_or(|parent| parent == super::HERE) {
         // A device's path names no project of the caller's machine.
         own_registration(
@@ -1561,6 +1673,13 @@ fn spawn(
     )?;
     let mut reserved: SpawnRecord =
         serde_json::from_value(reserved).map_err(|_| "spawn_unavailable")?;
+    // Everything the child needs happens on its own device; only the parent's
+    // authority and watch stay with the caller.
+    let child_device = reserved
+        .machine
+        .clone()
+        .unwrap_or_else(|| actor.device_id.clone());
+    line.runs(&reserved.id, &child_device, client.runtime.clone());
     if reserved.completed {
         let (ledger, sleeping) = registrations(client)?;
         return Ok(view(
@@ -1574,12 +1693,6 @@ fn spawn(
             actor.pane_reader(),
         ));
     }
-    // Everything the child needs happens on its own device; only the parent's
-    // authority and watch stay with the caller.
-    let child_device = reserved
-        .machine
-        .clone()
-        .unwrap_or_else(|| actor.device_id.clone());
     let CoordinationContext {
         engine,
         host_scope,
@@ -1618,7 +1731,12 @@ fn spawn(
     let (spawn_id, on_device) = (reserved.id.clone(), reserved.machine.is_some());
     // A worktree spawn of a mission is judged against its project first.
     let placed = (|| -> Result<Value, String> {
-        if reserved.pane.is_none() {
+        // A start stopped after the engine named its pane and before its
+        // place was recorded makes its place again: the worktree and the
+        // pane it made are found again, the folder's trust is recorded, and
+        // the folder is (with-hide/hide#3174).
+        let was_placed = reserved.placed();
+        if !was_placed {
             // An engine that names a pane before it runs anything there (the
             // core's own) has this record name it first, so the pane is
             // never seen running unregistered, and a pane whose holder does
@@ -1938,6 +2056,32 @@ fn spawn(
         }
         let pane = reserved.pane.clone().ok_or("spawn_unavailable")?;
         let pane = pane.as_str();
+        // A start asked again whose pane was closed, or now runs another
+        // terminal, has nothing left to finish there, and holds no place
+        // from this answer on: the wait that owed its registration ends now
+        // rather than at its writer's next pass.
+        if was_placed
+            && reserved.child.is_none()
+            && let Some(terminal) = reserved.terminal.as_deref()
+            && matches!(
+                recorded_pane(engine.as_ref(), Some(terminal), pane),
+                Ok(RecordedPane::Gone | RecordedPane::Replaced)
+            )
+        {
+            mutate(
+                client,
+                authority,
+                actor,
+                Mutation::EndStart {
+                    id: reserved.id.clone(),
+                    actor: None,
+                },
+            )?;
+            return Err(super::refusal(
+                "agent_not_started",
+                super::identity_wait::PANE_CLOSED,
+            ));
+        }
         let shell = ShellStart::launched(reserved.shell.clone());
         let observed = agents(engine.as_ref())?;
         let live = observed
@@ -1961,7 +2105,24 @@ fn spawn(
                         && agent.agent.is_none()
                 });
                 if held && !name_released(engine.as_ref(), name) {
-                    return Err("native_identity_unavailable".into());
+                    // Its agent may still come up: the core owes its
+                    // registration, so the start stays going.
+                    await_identity(
+                        client,
+                        authority,
+                        actor,
+                        &child_device,
+                        pane,
+                        name,
+                        kind,
+                        &reserved.id,
+                    )?;
+                    return Err(identity_unavailable(
+                        engine.as_ref(),
+                        &reserved.id,
+                        pane,
+                        name,
+                    ));
                 }
                 // The engine gave that start up. Only a shell back at rest, with
                 // nothing of its own in the foreground, takes the start again,
@@ -2024,6 +2185,34 @@ fn spawn(
                     Ok(())
                 }
             };
+            // The start owns its place before its agent can run: the wait
+            // that owes its registration is written first, so whatever fails
+            // once the agent runs, it keeps that place until it registers or
+            // the core sees it end (`identity_wait`). With every wait held,
+            // nothing starts, and a pane nothing was typed into closes.
+            if let Err(reason) = await_identity(
+                client,
+                authority,
+                actor,
+                &child_device,
+                pane,
+                name,
+                kind,
+                &reserved.id,
+            ) {
+                if reserved.typed == 0 {
+                    close_unstarted_pane(
+                        client,
+                        authority,
+                        actor,
+                        engine.as_ref(),
+                        &reserved,
+                        pane,
+                        "identity_wait_refused",
+                    );
+                }
+                return Err(reason);
+            }
             let started = crate::live::start_agent(
                 engine.as_ref(),
                 node.as_deref(),
@@ -2136,7 +2325,23 @@ fn spawn(
             }
             match brief_ready(engine.as_ref(), &reserved.id, pane, name, answer_by) {
                 Ok(()) => {}
-                Err(BriefNotReady::Refused(code) | BriefNotReady::Ended(code)) => return Err(code),
+                Err(BriefNotReady::Refused(code)) => return Err(code),
+                // The engine no longer has the agent: nothing of this start
+                // runs, so it owes no registration and holds no place from
+                // this answer on, as a start whose pane closed; the same
+                // command starts the agent there once more.
+                Err(BriefNotReady::Ended(code)) => {
+                    mutate(
+                        client,
+                        authority,
+                        actor,
+                        Mutation::EndStart {
+                            id: reserved.id.clone(),
+                            actor: None,
+                        },
+                    )?;
+                    return Err(code);
+                }
                 // The agent runs on with its brief untyped: the core watches
                 // it as the spawn's (`identity_wait`), so its end is logged
                 // with the brief it never took, and it is bound if the
@@ -2338,7 +2543,7 @@ fn spawn(
     })();
     // Nothing after this creates anything, so a device that has gone quiet
     // never holds the lock for the probe below.
-    drop(single);
+    drop(line);
     placed.map_err(|reason| {
         // The caller may have stopped waiting for this answer, so the log is
         // where a spawn that stopped partway is seen; the same intent
@@ -2697,14 +2902,19 @@ pub(super) fn close_refused_pane(
 }
 
 /// Closes the pane `record`'s start made, for its owner's cleanup (PRD
-/// automations D-13): only while it still runs the terminal the start
-/// recorded, so a pane that later answers to the same id is never closed.
-/// What became of it: `closed`, `none` (the start made no pane), `gone`,
-/// `replaced` (another terminal runs there) or `unrecorded` (a record from
-/// before terminals were kept, which proves nothing and is left).
+/// automations D-13) and for `hide agent end <spawn id>`: only while it
+/// still runs the terminal the start recorded and no other conversation runs
+/// there (`identity_wait::other_conversation`, `owed` saying a wait still
+/// owes its registration), so neither a pane that later answers to the same
+/// id nor a conversation started in the start's shell after it is ever
+/// closed. What became of it: `closed`, `none` (the start made no pane),
+/// `gone`, `replaced` (another terminal runs there), `other_agent` (another
+/// conversation runs there) or `unrecorded` (a record from before terminals
+/// were kept, which proves nothing and is left).
 pub(crate) fn close_spawn_pane(
     engine: &dyn Engine,
     record: &SpawnRecord,
+    owed: bool,
 ) -> Result<&'static str, String> {
     let Some(pane) = record.pane.as_deref() else {
         return Ok("none");
@@ -2713,6 +2923,11 @@ pub(crate) fn close_spawn_pane(
         return Ok("unrecorded");
     };
     match recorded_pane(engine, Some(recorded), pane).map_err(String::from)? {
+        RecordedPane::Same
+            if super::identity_wait::other_conversation(&agents(engine)?, record, pane, owed) =>
+        {
+            Ok("other_agent")
+        }
         RecordedPane::Same => close_pane(engine, pane).map(|()| "closed"),
         RecordedPane::Gone => Ok("gone"),
         RecordedPane::Replaced | RecordedPane::Unrecorded => Ok("replaced"),
@@ -3194,6 +3409,26 @@ mod tests {
     }
 
     use super::*;
+
+    /// A run that lets the start line go asks the machine its start waits on
+    /// to read its session again, so that start's wait is judged by lists
+    /// read after the run; a run naming itself asks nothing, nor does the
+    /// line an end holds, which names no run.
+    #[test]
+    fn letting_the_start_line_go_asks_the_runs_machine_to_read_again() {
+        let _turn = SPAWN_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let core = std::sync::Arc::new(Mutex::new(crate::runtime::tests::runtime()));
+        let asked = || core.lock().unwrap().take_republish_request();
+        let node = core.lock().unwrap().node().as_str().to_owned();
+        asked();
+        let mut line = StartLine::take().unwrap();
+        line.runs("spawn-1", &node, std::sync::Arc::downgrade(&core));
+        assert!(!asked(), "a run naming itself");
+        drop(line);
+        assert!(asked(), "the run let the line go");
+        drop(StartLine::take().unwrap());
+        assert!(!asked(), "the line an end holds");
+    }
     use crate::engine::fake::{FakeEngine, processes, reply, session};
     use std::sync::atomic::{AtomicUsize, Ordering};
 

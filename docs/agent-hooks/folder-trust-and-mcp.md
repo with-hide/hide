@@ -92,7 +92,7 @@ The pull request runs no registry install, so a failure that is not Hide's never
 
 ### Agents whose folder trust Hide does not record
 
-Devin and Muse Code draw a folder trust question too (`workspace_trust_prompt` in `devin.toml`, `workspace_trust_blocked` in `muse.toml`), so a start Hide makes in a worktree waits on it, and the spawn reports that its agent waits on a question (`error.spawn.cause: question`).
+Devin and Muse Code draw a folder trust question too (`workspace_trust_prompt` in `devin.toml`, `workspace_trust_blocked` in `muse.toml`), so a start Hide makes in a worktree waits on it, and the spawn reports that its agent waits on that question (`error.spawn.cause: folder_trust`, read from the rule its screen matched).
 Their rules say so (`asks = "folder_trust"`), but neither declares a trust file, because neither CLI's own source or documentation says where its answer is kept, and Hide writes no file of an agent's from a third party's reading of it:
 
 - Devin's CLI is closed source and its documentation names no trust file. Its binary (`@cognition-ai/cli-darwin-arm64` 3000.6.11) names `trusted_workspaces.json` and `trusted_paths`, and other tools write `{"trusted_paths": [...]}` in `~/.local/share/devin/cli/trusted_workspaces.json`, but which entry its "Yes, trust" answer writes, how it compares a folder and its Windows place are unconfirmed.

@@ -2193,10 +2193,14 @@ impl Runtime {
             && target == crate::coordination::PARENT
         {
             let ledger = self.delivery_state()?;
-            *target = crate::coordination::here(&ledger, &actor, unix_milliseconds())?
-                .parent
-                .clone()
-                .ok_or("no_parent")?;
+            *target = crate::coordination::here(
+                &ledger,
+                &actor,
+                crate::coordination::running().as_deref(),
+            )?
+            .parent
+            .clone()
+            .ok_or("no_parent")?;
         }
         // A send under an intent its sender already used is a retry of the
         // same letter, answered with it: the store is handed that letter's
@@ -4624,20 +4628,21 @@ pub(crate) mod tests {
     }
 
     /// A child its spawn started and has not registered yet writes to
-    /// `parent` (with-hide/hide#2482). While the spawn is younger than the
-    /// time its caller waits for its answer, the child is told its
-    /// registration is under way, a refusal that passes; a spawn that old
-    /// with no child bound is not going to answer, so the child is no one,
-    /// as before. Neither records a letter.
+    /// `parent` (with-hide/hide#2482). While the start is going, here a
+    /// wait owing its registration, the child is told its registration is
+    /// under way, a refusal that passes; a start that failed with no child
+    /// bound is not going to answer, so the child is no one, as before.
+    /// Neither records a letter.
     #[test]
-    fn a_letter_to_parent_from_a_child_its_spawn_is_still_registering_is_refused_until_the_spawns_answer_time()
+    fn a_letter_to_parent_from_a_child_its_spawn_is_still_registering_is_refused_once_the_start_failed()
      {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _, target, path) = fixture(root.path());
         // The parent in `sender` started the agent in `recipient`, which the
-        // engine lists under the spawn's name, with a spawn reserved at
-        // `reserved_at`, its pane placed and its start typed, nothing bound.
-        let started = |reserved_at: u64| {
+        // engine lists under the spawn's name: its pane placed and its start
+        // typed, nothing bound, and a wait owing its registration while
+        // `going`.
+        let started = |going: bool| {
             use crate::coordination::{AgentRecord, Mutation, apply};
             let mut guard = runtime.lock().unwrap();
             let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
@@ -4697,21 +4702,40 @@ pub(crate) mod tests {
                     profile: None,
                 },
             };
-            let spawn = apply(&mut ledger, &parent, &reserve, reserved_at).unwrap()["id"]
+            let spawn = apply(&mut ledger, &parent, &reserve, 1).unwrap()["id"]
                 .as_str()
                 .unwrap()
                 .to_owned();
-            for step in [
-                Mutation::Place {
+            let mut steps = vec![
+                Mutation::Advance {
+                    seed_tab: None,
                     id: spawn.clone(),
-                    pane: "recipient".into(),
+                    path: Some("/checkouts/fixture.worktrees/topic".into()),
+                    made: true,
+                    pane: Some("recipient".into()),
+                    terminal: Some("terminal-recipient".into()),
+                    shell: None,
+                    child: None,
                 },
                 Mutation::Typed {
-                    id: spawn,
+                    id: spawn.clone(),
                     profile: None,
                 },
-            ] {
-                apply(&mut ledger, &parent, &step, reserved_at).unwrap();
+            ];
+            if going {
+                steps.push(Mutation::AwaitIdentity {
+                    wait: crate::coordination::identity_wait::IdentityWait {
+                        id: String::new(),
+                        machine: crate::node::TEST_NODE.into(),
+                        pane: "recipient".into(),
+                        name: "recipient".into(),
+                        kind: "codex".into(),
+                        owed: crate::coordination::identity_wait::Owed::Spawn { spawn },
+                    },
+                });
+            }
+            for step in steps {
+                apply(&mut ledger, &parent, &step, 1).unwrap();
             }
             ledger.validate().unwrap();
             crate::delivery::store::save(&path, &ledger).unwrap();
@@ -4735,11 +4759,9 @@ pub(crate) mod tests {
             )?;
             prepared.run(Duration::from_secs(5))
         };
-        let answer_time = crate::coordination::SPAWN_ANSWER_WAIT.as_millis() as u64;
-        let now = unix_milliseconds();
-        started(now - answer_time + 10_000);
+        started(true);
         assert_eq!(send().err().as_deref(), Some("participant_registering"));
-        started(now - answer_time - 1);
+        started(false);
         assert_eq!(send().err().as_deref(), Some("participant_unavailable"));
         drop(worker);
         assert!(

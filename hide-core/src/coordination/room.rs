@@ -1253,7 +1253,7 @@ pub(crate) mod tests {
             "the oldest ended one nothing names went"
         );
         assert_eq!(
-            crate::coordination::mission_workers(&ledger, "mission-1", &[], NOW),
+            crate::coordination::mission_workers(&ledger, "mission-1", &[], None),
             1
         );
 
@@ -1310,7 +1310,7 @@ pub(crate) mod tests {
         );
         assert!(holds_spawn(&ledger, 2999) && holds_agent(&ledger, 5));
         assert_eq!(
-            crate::coordination::mission_workers(&ledger, "mission-1", &[], NOW),
+            crate::coordination::mission_workers(&ledger, "mission-1", &[], None),
             1
         );
     }
