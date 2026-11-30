@@ -667,6 +667,61 @@ fn a_hooked_turn_cancelled_before_its_first_output_ended_as_never_ran() {
     );
 }
 
+/// Mission-115 stop-restore, row 3 and 4: a phone's reply begins a turn
+/// (the words come with `pane_input_sent`, before the write), Hide's stop
+/// lands on it, and the read at rest finds the turn never ran. Codex, whose
+/// definition says it leaves its input empty, has the words given back at
+/// once, and the row's turn carries them; Claude Code, which puts them back
+/// in its own input, waits for the doorbell's composer read and gives
+/// nothing back without it.
+#[test]
+fn a_reply_a_stop_ended_before_the_agent_did_anything_is_given_back_to_the_box() {
+    use crate::model::TurnEnd;
+    for kind in ["codex", "claude"] {
+        let resting = Witnesses {
+            kind,
+            engine_status: "idle",
+            hook: None,
+            session: &[],
+        };
+        let (mut runtime, _) = synced(&resting);
+        runtime.dispatch_json(
+            &serde_json::to_vec(&serde_json::json!({
+                "schema_version": crate::model::SCHEMA_VERSION,
+                "kind": "pane_input_sent",
+                "payload": {"pane_id": PANE, "words": "이름을 바꿔 줘"},
+            }))
+            .unwrap(),
+        );
+        let working = Witnesses {
+            engine_status: "working",
+            ..resting
+        };
+        ingest_at(&mut runtime, &working, 5, false);
+        runtime
+            .interrupt_step(PANE, crate::InterruptStep::Answered { written: Ok(()) })
+            .expect("the answer is taken");
+        ingest_at(&mut runtime, &resting, 6, true);
+        assert_eq!(shown_turn(&runtime).ended, Some(TurnEnd::NeverRan), "{kind}");
+        let due = runtime.words_back_due(9_000);
+        ingest_at(&mut runtime, &resting, 6, true);
+        let given = shown_turn(&runtime).given_back;
+        if kind == "codex" {
+            assert!(due.is_empty());
+            assert_eq!(
+                given,
+                Some(crate::model::GivenBack {
+                    words: "이름을 바꿔 줘".to_owned(),
+                    at_unix_ms: 9_000,
+                })
+            );
+        } else {
+            assert!(due.iter().all(|owed| owed.presses == ["ctrl-u"]), "{kind}");
+            assert_eq!(given, None, "{kind}: not without the composer read");
+        }
+    }
+}
+
 /// Review round 1 (turn-one): a turn that rests waiting (here on a
 /// background task, as the published row settled it) and works again is the
 /// same turn and keeps its start (ADR 0064); one that rested without waiting
