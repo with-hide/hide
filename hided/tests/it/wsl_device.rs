@@ -889,28 +889,26 @@ fn page_over(runtime: &tokio::runtime::Runtime, link: &Arc<dyn NodeLink>) {
         .expect("a WSL link carries streams")
         .clone();
     wait_for("the page through the link", || {
-        let mut page = link.page_proxy_stream().ok()?;
-        page.write_all(
-            format!(
-                "GET http://127.0.0.1:{PAGE_PORT}/index.html HTTP/1.0\r\nHost: localhost\r\n\r\n"
-            )
-            .as_bytes(),
-        )
-        .ok()?;
-        let closer = page.closer();
-        let mut reading = runtime.spawn_blocking(move || {
-            let mut answer = Vec::new();
-            page.read_to_end(&mut answer).map(|_| answer)
-        });
         let answer = runtime.block_on(async {
-            match tokio::time::timeout(Duration::from_secs(10), &mut reading).await {
-                Ok(result) => result.ok()?.ok(),
-                Err(_) => {
-                    closer.close();
-                    let _ = reading.await;
-                    None
-                }
-            }
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            // A page whose server never answers is let go with its stream.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let mut page = link.page_proxy_stream().await.ok()?;
+                page.write_all(
+                    format!(
+                        "GET http://127.0.0.1:{PAGE_PORT}/index.html HTTP/1.0\r\nHost: localhost\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .ok()?;
+                let mut answer = Vec::new();
+                page.read_to_end(&mut answer).await.ok()?;
+                Some(answer)
+            })
+            .await
+            .ok()
+            .flatten()
         })?;
         String::from_utf8_lossy(&answer)
             .contains(PAGE)

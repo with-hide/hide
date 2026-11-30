@@ -30,6 +30,7 @@ mod link_streams;
 pub mod peer;
 #[path = "wsl.rs"]
 pub mod wsl;
+pub use crate::streams::LinkStream;
 use hide_node_link::HostError;
 pub use hide_node_link::LinkError;
 use hide_node_link::liveness::{Liveness, PING_LINE};
@@ -37,7 +38,7 @@ use hide_node_link::panes::{NodeEvent, PanesStarted};
 use hide_node_link::protocol::{Call, Hello, PROTOCOL_VERSION, Request};
 use hide_node_link::{LinkAnswer, NodeLink, call_as};
 pub use kit::ReleaseIdentity;
-pub use link_streams::{LinkStream, LinkWriter, OpenError, StreamCloser};
+pub use link_streams::OpenError;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -528,7 +529,10 @@ struct Inner {
     /// The link's place among the connection's session channels; a link
     /// over a local stream takes none.
     _session_channel: Option<tokio::sync::OwnedSemaphorePermit>,
-    writer: tokio::sync::Mutex<Pin<Box<dyn AsyncWrite + Send>>>,
+    /// Where the link's lines are written: the carrier itself, or the
+    /// link's first stream once its node greeted ([`Greeting`]).
+    writer: Arc<tokio::sync::Mutex<LineWriter>>,
+    greeting: Mutex<Greeting>,
     pending: Mutex<HashMap<u64, Waiting>>,
     /// Why the connection ended, once it has; waiters subscribe to it
     /// rather than ask again ([`RemoteHost::closed`]).
@@ -552,9 +556,10 @@ struct Inner {
     readers: std::sync::OnceLock<hide_node_link::sessions::ReaderFeatures>,
     /// The protocol the node's Hello named.
     protocol: std::sync::OnceLock<u32>,
-    /// The streams to the node's browser relay and loopback servers
-    /// open on this link, for a node that dialed its core (`link_streams`).
-    streams: link_streams::LinkStreams,
+    /// The link's streams, once its node greeted with this build's
+    /// protocol: the streams to the node's browser relay and page proxy
+    /// are opened on them (`link_streams`).
+    streams: std::sync::OnceLock<link_streams::Streams>,
     /// The link runs over the attach role's local stream: a node that dialed
     /// this core, not a device it dialed.
     dialed_by_node: bool,
@@ -563,10 +568,35 @@ struct Inner {
     liveness: Arc<Liveness>,
 }
 
+/// What writes a link's lines: one type whatever the link speaks.
+type LineWriter = Pin<Box<dyn AsyncWrite + Send>>;
+
+/// Whether a link is lines on its carrier or streams, which its first line
+/// asks and its node's answer decides, in the link's reader and nowhere
+/// else (`crate::streams`).
+enum Greeting {
+    /// Nothing but pings was written yet: the link is lines.
+    Unsent,
+    /// The link's first line was a `Hello`, request `id`, which holds the link's
+    /// writer until it is answered, so nothing follows it on the carrier
+    /// that the node could read as a stream's frame, or the other way.
+    Asked {
+        id: u64,
+        writer: tokio::sync::OwnedMutexGuard<LineWriter>,
+    },
+    /// The node answered, or the link's first line was another than a
+    /// `Hello`, which asks for nothing: the link speaks what that decided
+    /// for as long as it lives.
+    Decided,
+}
+
 impl Drop for Inner {
     fn drop(&mut self) {
         self.closing.notify_one();
         self.liveness.end();
+        if let Some(streams) = self.streams.get() {
+            streams.end();
+        }
     }
 }
 
@@ -619,14 +649,15 @@ impl RemoteHost {
             .enable_all()
             .build()
             .expect("a test runtime");
-        let writer: Pin<Box<dyn AsyncWrite + Send>> = Box::pin(tokio::io::sink());
+        let writer: LineWriter = Box::pin(tokio::io::sink());
         RemoteHost {
             inner: Arc::new(Inner {
                 target: target.to_owned(),
                 runtime: Arc::new(OwnedRuntime::new(runtime)),
                 closing: Arc::new(tokio::sync::Notify::new()),
                 _session_channel: None,
-                writer: tokio::sync::Mutex::new(writer),
+                writer: Arc::new(tokio::sync::Mutex::new(writer)),
+                greeting: Mutex::new(Greeting::Unsent),
                 pending: Mutex::new(HashMap::new()),
                 closed: tokio::sync::watch::Sender::new(None),
                 gate: Gate::new(MAX_RUNNING),
@@ -638,7 +669,7 @@ impl RemoteHost {
                 terminals: std::sync::OnceLock::new(),
                 readers: std::sync::OnceLock::new(),
                 protocol: std::sync::OnceLock::new(),
-                streams: Default::default(),
+                streams: std::sync::OnceLock::new(),
                 dialed_by_node: false,
                 liveness: Arc::default(),
             }),
@@ -822,6 +853,7 @@ impl RemoteHost {
         // A cancel adds no effect on the device and is how a draining link
         // ends the reporting calls it waits for.
         let cancels = matches!(call, Call::Cancel { .. });
+        let greets = matches!(call, Call::Hello);
         let encoded = serde_json::to_vec(&Request { id, call });
         let mut line = match encoded {
             Ok(line) => line,
@@ -833,7 +865,7 @@ impl RemoteHost {
             }
         };
         line.push(b'\n');
-        let written = self.write_line(&line, deadline, cancels);
+        let written = self.write(&line, deadline, cancels, greets.then_some(id));
         if written.is_err() {
             lock_recover(&inner.pending).remove(&id);
         }
@@ -876,6 +908,21 @@ impl RemoteHost {
         deadline: Instant,
         effectless: bool,
     ) -> Result<(), LinkError> {
+        self.write(line, deadline, effectless, None)
+    }
+
+    /// [`Self::write_line`]; `greets` is the request the line carries when
+    /// it is a `Hello`. The link's first one keeps the writer once it is
+    /// written, until the reader has read its answer and decided what the
+    /// link speaks ([`Greeting`]): every other line waits for that, within
+    /// its own deadline.
+    fn write(
+        &self,
+        line: &[u8],
+        deadline: Instant,
+        effectless: bool,
+        greets: Option<u64>,
+    ) -> Result<(), LinkError> {
         let inner = &self.inner;
         if let Some(reason) = self.closed_reason() {
             return Err(LinkError::NotConnected(reason));
@@ -885,8 +932,8 @@ impl RemoteHost {
         // that started and did not finish can have sent part of a line.
         let deadline = tokio::time::Instant::from_std(deadline);
         let written = inner.runtime.block_on(async {
-            let Ok(mut writer) = tokio::time::timeout_at(deadline, inner.writer.lock()).await
-            else {
+            let writing = Arc::clone(&inner.writer).lock_owned();
+            let Ok(mut writer) = tokio::time::timeout_at(deadline, writing).await else {
                 return Err(LinkError::Busy);
             };
             // The writer came free as the deadline passed: nothing was sent,
@@ -899,11 +946,23 @@ impl RemoteHost {
             if let Some(reason) = inner.gate.stopped().filter(|_| !effectless) {
                 return Err(LinkError::NotConnected(reason));
             }
-            Ok(tokio::time::timeout_at(deadline, async {
+            let written = tokio::time::timeout_at(deadline, async {
                 writer.write_all(line).await?;
                 writer.flush().await
             })
-            .await)
+            .await;
+            // The link's first line decides its carrier at both ends: a
+            // `Hello` asks, and any other line keeps the link in lines.
+            if matches!(written, Ok(Ok(()))) {
+                let mut greeting = lock_recover(&inner.greeting);
+                if matches!(*greeting, Greeting::Unsent) {
+                    *greeting = match greets {
+                        Some(id) => Greeting::Asked { id, writer },
+                        None => Greeting::Decided,
+                    };
+                }
+            }
+            Ok(written)
         })?;
         self.written(written)
     }
@@ -1088,7 +1147,11 @@ fn mark_closed(inner: &Inner, reason: String) {
     });
     // Dropping the senders wakes every waiting request as disconnected.
     lock_recover(&inner.pending).clear();
-    inner.streams.end_all();
+    // A link that ended before its node greeted lets its writer go.
+    *lock_recover(&inner.greeting) = Greeting::Decided;
+    if let Some(streams) = inner.streams.get() {
+        streams.end();
+    }
     inner.stop_gates(&reason);
     inner.liveness.end();
 }
@@ -1249,20 +1312,19 @@ impl HelperPackages {
     }
 }
 
-/// Where a link's lines come from: the pipes of the child that runs a
+/// Where a link's bytes come from: the pipes of the child that runs a
 /// device's helper, or the bytes of a node that dialed this core, as its
 /// attach role hands them over a local stream (PRD core-host-node-remote-core
 /// D-04, D-10).
-enum LinkSource {
+enum Arrivals {
     Stream(tokio::sync::mpsc::Receiver<Vec<u8>>),
-    /// The stdout and stderr of a child this process owns, and what ends
-    /// it ([`ChildLink`]): what its start script left unread comes first.
+    /// The stdout and stderr of a child this process owns ([`ChildLink`]):
+    /// what its start script left unread comes first.
     Child {
         pending: Option<Vec<u8>>,
         stderr: Option<Vec<u8>>,
         ended: Option<String>,
         arrivals: tokio::sync::mpsc::Receiver<Arrival>,
-        ending: ChildEnding,
     },
 }
 
@@ -1275,19 +1337,18 @@ enum Arrival {
     Ended(String),
 }
 
-impl LinkSource {
+impl Arrivals {
     async fn next(&mut self) -> Arrival {
         match self {
-            LinkSource::Stream(chunks) => match chunks.recv().await {
+            Arrivals::Stream(chunks) => match chunks.recv().await {
                 Some(chunk) => Arrival::Data(chunk),
                 None => Arrival::Ended("the node's attach stream closed".to_owned()),
             },
-            LinkSource::Child {
+            Arrivals::Child {
                 pending,
                 stderr,
                 ended,
                 arrivals,
-                ..
             } => {
                 if let Some(data) = pending.take() {
                     return Arrival::Data(data);
@@ -1305,18 +1366,232 @@ impl LinkSource {
             }
         }
     }
+}
+
+/// Where a link's lines come from: its carrier's bytes, or the link's first
+/// stream once its node greeted (`crate::streams`). Either way the child
+/// that carries a device's link ends with it.
+enum LinkSource {
+    Lines {
+        arrivals: Arrivals,
+        ending: Option<ChildEnding>,
+    },
+    Streams {
+        /// None once the streams could not start, which ends the link.
+        lines: Option<hide_peer::mux::PipeRecv>,
+        tail: Arc<Mutex<CarrierTail>>,
+        ending: Option<ChildEnding>,
+    },
+}
+
+/// What a carrier under streams said beside its bytes, for the link's end.
+#[derive(Default)]
+struct CarrierTail {
+    /// The latest of a child's standard error.
+    stderr: Vec<u8>,
+    /// Why the carrier's bytes ended.
+    ended: Option<String>,
+}
+
+/// The most of a child's standard error a link keeps for its end.
+const STDERR_TAIL: usize = 4096;
+
+fn keep_tail(tail: &mut Vec<u8>, data: &[u8]) {
+    tail.extend_from_slice(data);
+    if tail.len() > STDERR_TAIL {
+        tail.drain(..tail.len() - STDERR_TAIL);
+    }
+}
+
+/// A carrier's bytes for the streams' reading thread. The thread is the
+/// multiplexer's own; each read waits on the link's runtime for the next
+/// arrival or for the carrier's end, whichever comes first.
+struct CarrierRead {
+    arrivals: Arrivals,
+    chunk: Vec<u8>,
+    at: usize,
+    tail: Arc<Mutex<CarrierTail>>,
+    over: Arc<CarrierOver>,
+    runtime: tokio::runtime::Handle,
+}
+
+/// Says a carrier is over to the thread that reads it.
+#[derive(Default)]
+struct CarrierOver {
+    over: AtomicBool,
+    told: tokio::sync::Notify,
+}
+
+impl CarrierOver {
+    fn end(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        self.told.notify_one();
+    }
+}
+
+impl std::io::Read for CarrierRead {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.at < self.chunk.len() {
+                let taken = buffer.len().min(self.chunk.len() - self.at);
+                buffer[..taken].copy_from_slice(&self.chunk[self.at..self.at + taken]);
+                self.at += taken;
+                return Ok(taken);
+            }
+            if self.over.over.load(Ordering::SeqCst) {
+                return Ok(0);
+            }
+            let (arrivals, over) = (&mut self.arrivals, &self.over);
+            let arrival = self.runtime.block_on(async {
+                tokio::select! {
+                    arrival = arrivals.next() => Some(arrival),
+                    () = over.told.notified() => None,
+                }
+            });
+            match arrival {
+                Some(Arrival::Data(data)) => {
+                    self.chunk = data;
+                    self.at = 0;
+                }
+                Some(Arrival::Stderr(data)) => {
+                    keep_tail(&mut lock_recover(&self.tail).stderr, &data);
+                }
+                Some(Arrival::StderrClosed) => {}
+                Some(Arrival::Ended(reason)) => {
+                    lock_recover(&self.tail).ended = Some(reason);
+                    self.over.over.store(true, Ordering::SeqCst);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+/// A carrier's writing side for the streams' writing thread: the same
+/// stream the link's lines were written to.
+struct CarrierWrite(Arc<std::sync::Mutex<Option<Box<dyn std::io::Write + Send>>>>);
+
+impl std::io::Write for CarrierWrite {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut stream = lock_recover(&self.0);
+        let stream = stream.as_mut().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the link's input closed")
+        })?;
+        stream.write_all(bytes)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match lock_recover(&self.0).as_mut() {
+            Some(stream) => stream.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+impl LinkSource {
+    async fn next(&mut self) -> Arrival {
+        match self {
+            LinkSource::Lines { arrivals, .. } => arrivals.next().await,
+            LinkSource::Streams { lines, tail, .. } => {
+                let ended = |why: &str| {
+                    let said = lock_recover(tail).ended.clone();
+                    Arrival::Ended(said.unwrap_or_else(|| why.to_owned()))
+                };
+                let Some(lines) = lines else {
+                    return ended("the link's streams did not start");
+                };
+                let mut buffer = vec![0u8; hide_peer::mux::MAX_CHUNK];
+                match tokio::io::AsyncReadExt::read(lines, &mut buffer).await {
+                    Ok(0) => ended("the node ended the link's lines"),
+                    Ok(read) => {
+                        buffer.truncate(read);
+                        Arrival::Data(buffer)
+                    }
+                    Err(error) => ended(&format!("the link's streams ended: {error}")),
+                }
+            }
+        }
+    }
+
+    /// Makes the link's carrier streams, at the node's answer to the
+    /// link's `Hello`: `rest` is what was read past that answer and `write`
+    /// the carrier's writing side. The core opens the link's first stream,
+    /// which carries its lines from here: `writer` writes them and this
+    /// source reads them. Only the core opens streams, so what the node
+    /// opens is ended unread.
+    fn streams(
+        &mut self,
+        rest: Vec<u8>,
+        write: CarrierWrite,
+        inner: &Inner,
+        writer: &mut LineWriter,
+    ) -> Result<(), String> {
+        let tail = Arc::new(Mutex::new(CarrierTail::default()));
+        let (arrivals, ending) = match std::mem::replace(
+            self,
+            LinkSource::Streams {
+                lines: None,
+                tail: Arc::clone(&tail),
+                ending: None,
+            },
+        ) {
+            LinkSource::Lines { arrivals, ending } => (arrivals, ending),
+            LinkSource::Streams { .. } => return Err("the link already speaks streams".to_owned()),
+        };
+        let LinkSource::Streams {
+            lines,
+            ending: kept,
+            ..
+        } = self
+        else {
+            unreachable!("the source was just made streams")
+        };
+        *kept = ending;
+        let over = Arc::new(CarrierOver::default());
+        let read = CarrierRead {
+            arrivals,
+            chunk: rest,
+            at: 0,
+            tail,
+            over: Arc::clone(&over),
+            runtime: inner.runtime.handle().clone(),
+        };
+        let carrier = hide_peer::mux::Carrier::new(read, write, move || over.end());
+        let started = hide_peer::mux::Pipe::start(carrier, true)
+            .and_then(|(pipe, _opened)| Ok((pipe.open(crate::streams::lines_priority())?, pipe)))
+            .map_err(|error| format!("the link's streams could not start: {error}"));
+        let ((send, recv), pipe) = started?;
+        *writer = Box::pin(send);
+        *lines = Some(recv);
+        // Set once: a link is greeted once.
+        let _ = inner.streams.set(link_streams::Streams::on(pipe));
+        Ok(())
+    }
+
+    /// What the carrier said beside its bytes while it carried streams.
+    fn stderr_tail(&self) -> Vec<u8> {
+        match self {
+            LinkSource::Lines { .. } => Vec::new(),
+            LinkSource::Streams { tail, .. } => lock_recover(tail).stderr.clone(),
+        }
+    }
 
     /// Ends what the link read from, so its far end reads the end of its
     /// input and exits.
     async fn finish(self) {
-        match self {
-            LinkSource::Stream(chunks) => drop(chunks),
-            LinkSource::Child {
-                arrivals, ending, ..
-            } => {
+        let ending = match self {
+            LinkSource::Lines { arrivals, ending } => {
                 drop(arrivals);
-                ending.end();
+                ending
             }
+            LinkSource::Streams { lines, ending, .. } => {
+                drop(lines);
+                ending
+            }
+        };
+        if let Some(ending) = ending {
+            ending.end();
         }
     }
 }
@@ -1380,7 +1655,7 @@ pub fn over_stream(
                 }
             }
         })?;
-    let writer: Pin<Box<dyn AsyncWrite + Send>> = Box::pin(BlockingWriter::new(writing));
+    let writer = BlockingWriter::new(writing);
     // The read thread ends with the stream, whichever side ended it. The
     // stream is closed as this closure goes, run or not: a link dropped
     // right after its close (a refused node) tears its runtime down before
@@ -1395,7 +1670,10 @@ pub fn over_stream(
         runtime,
         None,
         writer,
-        LinkSource::Stream(arrivals),
+        LinkSource::Lines {
+            arrivals: Arrivals::Stream(arrivals),
+            ending: None,
+        },
         panes,
         ended,
     ))
@@ -1754,21 +2032,23 @@ impl ChildLink {
         } = self;
         let mut first = pending;
         first.append(&mut stdout);
-        let writer: Pin<Box<dyn AsyncWrite + Send>> = Box::pin(BlockingWriter {
+        let writer = BlockingWriter {
             stream: input,
             writing: None,
-        });
+        };
         start_reader(
             target,
             runtime,
             None,
             writer,
-            LinkSource::Child {
-                pending: (!first.is_empty()).then_some(first),
-                stderr: (!stderr.is_empty()).then_some(stderr),
-                ended: stdout_ended,
-                arrivals,
-                ending,
+            LinkSource::Lines {
+                arrivals: Arrivals::Child {
+                    pending: (!first.is_empty()).then_some(first),
+                    stderr: (!stderr.is_empty()).then_some(stderr),
+                    ended: stdout_ended,
+                    arrivals,
+                },
+                ending: Some(ending),
             },
             panes,
             on_close,
@@ -2234,19 +2514,30 @@ fn start_reader(
     target: String,
     runtime: Arc<OwnedRuntime>,
     session_channel: Option<tokio::sync::OwnedSemaphorePermit>,
-    writer: Pin<Box<dyn AsyncWrite + Send>>,
+    writer: BlockingWriter,
     mut source: LinkSource,
     panes: Option<PaneHook>,
     on_close: Box<dyn FnOnce(String) + Send + 'static>,
 ) -> RemoteHost {
     let closing = Arc::new(tokio::sync::Notify::new());
-    let dialed_by_node = matches!(source, LinkSource::Stream(_));
+    let dialed_by_node = matches!(
+        source,
+        LinkSource::Lines {
+            arrivals: Arrivals::Stream(_),
+            ..
+        }
+    );
+    // The carrier's writing side, for the link's streams once its node
+    // greets.
+    let mut carrier = Some(CarrierWrite(Arc::clone(&writer.stream)));
+    let writer: LineWriter = Box::pin(writer);
     let inner = Arc::new(Inner {
         target,
         runtime: Arc::clone(&runtime),
         closing: Arc::clone(&closing),
         _session_channel: session_channel,
-        writer: tokio::sync::Mutex::new(writer),
+        writer: Arc::new(tokio::sync::Mutex::new(writer)),
+        greeting: Mutex::new(Greeting::Unsent),
         pending: Mutex::new(HashMap::new()),
         closed: tokio::sync::watch::Sender::new(None),
         gate: Gate::new(MAX_RUNNING),
@@ -2258,7 +2549,7 @@ fn start_reader(
         terminals: std::sync::OnceLock::new(),
         readers: std::sync::OnceLock::new(),
         protocol: std::sync::OnceLock::new(),
-        streams: Default::default(),
+        streams: std::sync::OnceLock::new(),
         dialed_by_node,
         // Until the node's first byte, the program may still be starting (a
         // new helper's first start on Windows is scanned for tens of
@@ -2299,6 +2590,29 @@ fn start_reader(
                         if let Some(reason) = overlong_line(&line) {
                             break 'read reason;
                         }
+                        // The one place a link becomes streams: its node
+                        // answered the first `Hello` with this build's
+                        // protocol, so what follows that answer on the
+                        // carrier is the streams' frames, and the writer the
+                        // greeting held writes the link's first stream. Any
+                        // other answer leaves the link lines: an audited
+                        // protocol-24 helper, which goes when
+                        // `helper_protocol_refusal` stops admitting 24, and
+                        // a node its caller refuses and closes. The answer
+                        // reaches its caller after, so a stream the caller
+                        // opens next finds the link's streams.
+                        if let Some((mut writer, true)) = greeted(&inner, &line) {
+                            let rest = std::mem::take(&mut buffer);
+                            let streams = carrier
+                                .take()
+                                .ok_or_else(|| "the link greeted twice".to_owned())
+                                .and_then(|write| {
+                                    source.streams(rest, write, &inner, &mut writer)
+                                });
+                            if let Err(reason) = streams {
+                                break 'read reason;
+                            }
+                        }
                         deliver_line(&inner, panes.as_ref(), &line);
                     }
                     scanned = buffer.len();
@@ -2306,18 +2620,14 @@ fn start_reader(
                         break reason;
                     }
                 }
-                Arrival::Stderr(data) => {
-                    stderr.extend_from_slice(&data);
-                    if stderr.len() > 4096 {
-                        stderr.drain(..stderr.len() - 4096);
-                    }
-                }
+                Arrival::Stderr(data) => keep_tail(&mut stderr, &data),
                 Arrival::StderrClosed => {}
                 Arrival::Ended(reason) => break reason,
             }
         };
         // Whatever ended the loop, the source ends with it, so the node
         // reads the end of its input and exits.
+        keep_tail(&mut stderr, &source.stderr_tail());
         source.finish().await;
         if let Some(inner) = reader.upgrade() {
             crate::diagnostic!(json!({
@@ -2395,6 +2705,33 @@ fn start_liveness(inner: &Arc<Inner>) {
     }
 }
 
+/// Whether `line` answers the link's first `Hello`: the writer that
+/// greeting held, and whether the node speaks this build's protocol, so the
+/// link's carrier is streams from the next byte ([`Greeting`]).
+fn greeted(inner: &Inner, line: &[u8]) -> Option<(tokio::sync::OwnedMutexGuard<LineWriter>, bool)> {
+    #[derive(serde::Deserialize)]
+    struct Spoken {
+        protocol: u32,
+    }
+    let mut greeting = lock_recover(&inner.greeting);
+    let Greeting::Asked { id, .. } = &*greeting else {
+        return None;
+    };
+    let answer = serde_json::from_slice::<AnswerLine<'_>>(line).ok()?;
+    if answer.id != *id {
+        return None;
+    }
+    let Greeting::Asked { writer, .. } = std::mem::replace(&mut *greeting, Greeting::Decided)
+    else {
+        return None;
+    };
+    let streams = answer
+        .ok
+        .and_then(|hello| serde_json::from_str::<Spoken>(hello.get()).ok())
+        .is_some_and(|spoken| spoken.protocol == PROTOCOL_VERSION);
+    Some((writer, streams))
+}
+
 /// Sorts one whole line from the node: a terminal line, a pane event, a
 /// call's report, or an answer.
 fn deliver_line(inner: &Arc<Inner>, panes: Option<&PaneHook>, line: &[u8]) {
@@ -2411,12 +2748,6 @@ fn deliver_line(inner: &Arc<Inner>, panes: Option<&PaneHook>, line: &[u8]) {
         return;
     }
     if line == PING_LINE {
-        return;
-    }
-    if line.starts_with(b"{\"event\":\"link_data\"")
-        || line.starts_with(b"{\"event\":\"link_closed\"")
-    {
-        deliver_link(inner, line);
         return;
     }
     if line.starts_with(b"{\"event\":") {
@@ -2511,33 +2842,6 @@ fn deliver_report(inner: &Arc<Inner>, line: &[u8]) {
     let _ = waiting
         .sender
         .send(Delivery::Report(report.report.to_owned()));
-}
-
-/// Hands what the node read from a stream's end to the stream the core
-/// opened (`link_streams`); these never reach hided's pane events.
-fn deliver_link(inner: &Arc<Inner>, line: &[u8]) {
-    match serde_json::from_slice::<NodeEvent>(line) {
-        Ok(NodeEvent::LinkData { stream, data }) => {
-            inner.streams.data(&inner.target, stream, &data);
-        }
-        Ok(NodeEvent::LinkClosed { stream, reason }) => {
-            crate::diagnostic!(json!({
-                "component": "remote_host",
-                "kind": "link_stream.closed_by_node",
-                "target": inner.target,
-                "stream": stream,
-                "end": inner.streams.end_of(stream),
-                "reason": reason.chars().take(64).collect::<String>(),
-            }));
-            inner.streams.end(stream, "the node ended the stream");
-        }
-        Ok(_) | Err(_) => crate::diagnostic!(json!({
-            "component": "remote_host",
-            "kind": "host.event_unreadable",
-            "target": inner.target,
-            "bytes": line.len(),
-        })),
-    }
 }
 
 fn deliver_event(inner: &Arc<Inner>, panes: Option<&PaneHook>, line: &[u8]) {

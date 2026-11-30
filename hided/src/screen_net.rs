@@ -831,8 +831,10 @@ impl ScreenNet {
             &head,
             stream.recv,
             stream.send,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &place.slot,
             &|| *lock(&listener.unsupported) = None,
         )
@@ -960,7 +962,6 @@ pub(crate) async fn listen_device<F, R>(
 {
     let admitted = Arc::new(admitted);
     let unproven = Arc::new(tokio::sync::Semaphore::new(MAX_UNPROVEN));
-    let budget = Arc::new(RelayBudget::new(RELAY_BUDGET));
     let mut children = JoinSet::new();
     let mut accept_failed = false;
     loop {
@@ -990,7 +991,6 @@ pub(crate) async fn listen_device<F, R>(
         };
         let link = link.clone();
         let admitted = Arc::clone(&admitted);
-        let budget = Arc::clone(&budget);
         children.spawn(async move {
             let head = match tokio::time::timeout(HEAD_WITHIN, read_head(&mut near)).await {
                 Ok(Ok(head)) => head,
@@ -1010,19 +1010,19 @@ pub(crate) async fn listen_device<F, R>(
                 answer(&mut near, "407 Proxy Authentication Required", None).await;
                 return;
             }
-            let stream = match tokio::task::spawn_blocking(move || link.page_proxy_stream()).await {
-                Ok(Ok(stream)) => stream,
-                _ => { answer(&mut near, "503 Service Unavailable", Some("not_connected")).await; return; }
+            // One stream of the device's link: its writer waits for this
+            // connection's reads, so a page of any size arrives whole.
+            let Ok(far) = link.page_proxy_stream().await else {
+                answer(&mut near, "503 Service Unavailable", Some("not_connected")).await;
+                return;
             };
-            let Ok(far) = crate::browser_relay::bridge(stream) else { return; };
             let Ok(request) = proxy_head(&head, None) else { return; };
             let (recv, send) = tokio::io::split(far);
-            // The guest hop already charges its pair's relay budget; a
-            // local node hop has no relay bytes to charge again.
-            let relay = || false;
             let answered = || {};
             let reset = {
-                let carried = pipe(&mut near, &request, recv, send, &budget, &relay, &place.slot, &answered);
+                // The link crosses no relay of its own: a pair's hop counts
+                // its bytes where there is one.
+                let carried = pipe(&mut near, &request, recv, send, None, &place.slot, &answered);
                 tokio::pin!(carried);
                 let mut check = tokio::time::interval(CHECK_EVERY);
                 loop {
@@ -1040,8 +1040,10 @@ pub(crate) async fn listen_device<F, R>(
     }
 }
 
-/// One stream of the host's forward proxy, over any byte stream.
-async fn serve_proxy<IO>(io: IO, tunnel: u64, hosts: Arc<HashMap<String, IpAddr>>)
+/// One stream of the host's forward proxy, over any byte stream: a pair's
+/// page stream here, and a stream of its link on a node
+/// (`crate::node_streams`).
+pub(crate) async fn serve_proxy<IO>(io: IO, tunnel: u64, hosts: Arc<HashMap<String, IpAddr>>)
 where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -1062,33 +1064,6 @@ where
     // The set's Drop aborts all children if this stream's owner cancels it.
     let mut children = std::mem::take(&mut *lock(&children));
     while children.join_next().await.is_some() {}
-}
-
-/// A node role serves the same proxy as a paired host. The link's request
-/// loop owns the runtime, and closing that loop cancels every proxy task.
-/// LinkBridge receives only local byte streams, never a destination to dial.
-pub(crate) fn with_node_proxy<T>(
-    serve: impl FnOnce(&hide_host::link_bridge::PageProxy) -> io::Result<T>,
-) -> io::Result<T> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
-    let handle = runtime.handle().clone();
-    let tunnels = AtomicU64::new(0);
-    let proxy = move || {
-        let _entered = handle.enter();
-        let (near, far) = hide_platform::ipc::LocalStream::pair().map_err(|error| {
-            hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
-        })?;
-        let far = crate::browser_relay::bridge_local(far).map_err(|error| {
-            hide_host::error::HostError::new(hide_host::error::ErrorCode::Io, error.to_string())
-        })?;
-        let tunnel = tunnels.fetch_add(1, Ordering::Relaxed);
-        handle.spawn(serve_proxy(far, tunnel, Arc::new(HashMap::new())));
-        Ok(near)
-    };
-    serve(&proxy)
 }
 
 type ProxyBody = BoxBody<Bytes, hyper::Error>;
@@ -1356,16 +1331,32 @@ enum Copied {
     WriteFailed,
 }
 
+/// What a tunnel's bytes are counted against while its connection takes
+/// the relay: `budget`, for as long as `relay` says so. A hop that crosses
+/// no relay has none (a device's own link, whose bytes a pair's hop already
+/// counted when there is one).
+#[derive(Clone, Copy)]
+pub(crate) struct Metered<'a> {
+    pub(crate) budget: &'a RelayBudget,
+    pub(crate) relay: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+impl<'a> Metered<'a> {
+    fn on_relay(metered: Option<Self>) -> Option<&'a RelayBudget> {
+        metered
+            .filter(|metered| (metered.relay)())
+            .map(|metered| metered.budget)
+    }
+}
+
 /// Copies `from` into `to` in chunks of at most `CHUNK`, each read only
-/// while `budget` is not spent and counted against it before it is written,
-/// while `relay` says the connection takes the relay.
-#[allow(clippy::too_many_arguments)]
+/// while `metered`'s budget is not spent and counted against it before it
+/// is written, while its connection takes the relay.
 async fn copy_reserved<R, W>(
     mut from: R,
     mut to: W,
     first: &[u8],
-    budget: &RelayBudget,
-    relay: &(dyn Fn() -> bool + Send + Sync),
+    metered: Option<Metered<'_>>,
     slot: &Slot,
     moved: &AtomicU64,
     answered: &(dyn Fn() + Send + Sync),
@@ -1377,7 +1368,7 @@ where
     // What was read before the copy began (a connection's head) goes first,
     // checked and counted as every later read is.
     for chunk in first.chunks(CHUNK) {
-        if relay() {
+        if let Some(budget) = Metered::on_relay(metered) {
             if budget.spent() {
                 return Copied::Budget;
             }
@@ -1394,8 +1385,8 @@ where
         // On the relay a read is made only while the day's bytes are under
         // the budget, and what it read is counted before it is written; a
         // read that is cancelled counts nothing.
-        let on_relay = relay();
-        if on_relay && budget.spent() {
+        let on_relay = Metered::on_relay(metered);
+        if on_relay.is_some_and(RelayBudget::spent) {
             return Copied::Budget;
         }
         let read = match from.read(&mut buffer).await {
@@ -1406,7 +1397,7 @@ where
             Ok(read) => read,
             Err(_) => return Copied::ReadFailed,
         };
-        if on_relay {
+        if let Some(budget) = on_relay {
             budget.add(read as u64);
         }
         if to.write_all(&buffer[..read]).await.is_err() || to.flush().await.is_err() {
@@ -1424,14 +1415,12 @@ where
 /// taken; with the bytes that came back. The host closing the stream, or
 /// refusing the head's write, before any byte came back while the page
 /// still waited is a build with no handler for the kind.
-#[allow(clippy::too_many_arguments)]
 async fn pipe<L, FR, FW>(
     local: &mut L,
     head: &[u8],
     far_recv: FR,
     far_send: FW,
-    budget: &RelayBudget,
-    relay: &(dyn Fn() -> bool + Send + Sync),
+    metered: Option<Metered<'_>>,
     slot: &Slot,
     answered: &(dyn Fn() + Send + Sync),
 ) -> (Piped, u64)
@@ -1442,26 +1431,8 @@ where
 {
     let (local_read, local_write) = tokio::io::split(local);
     let (sent, back) = (AtomicU64::new(0), AtomicU64::new(0));
-    let up = copy_reserved(
-        local_read,
-        far_send,
-        head,
-        budget,
-        relay,
-        slot,
-        &sent,
-        &|| {},
-    );
-    let down = copy_reserved(
-        far_recv,
-        local_write,
-        &[],
-        budget,
-        relay,
-        slot,
-        &back,
-        answered,
-    );
+    let up = copy_reserved(local_read, far_send, head, metered, slot, &sent, &|| {});
+    let down = copy_reserved(far_recv, local_write, &[], metered, slot, &back, answered);
     tokio::pin!(up, down);
     let (mut up_closed, mut down_closed) = (false, false);
     let unanswered = |up_closed: bool| back.load(Ordering::Relaxed) == 0 && !up_closed;

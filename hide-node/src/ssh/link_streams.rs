@@ -1,203 +1,56 @@
 //! What the core reaches on a node's machine through the node's link (PRD
 //! core-host-node-remote-core D-18, D-19, B15; PRD wsl-device B9): every
-//! connection is one stream inside the link, which the node bridges to the
-//! end the core names (`hide_host::link_bridge`). The browser relay of a
-//! node that dialed its core is one end, which carries a caller's CDP to
-//! the node's desktop window ([`RemoteHost::browser_relay_stream`]); a
-//! device page proxy is the other, which a Browser View of the
-//! core's machine uses ([`RemoteHost::page_proxy_stream`]).
+//! connection is one stream of the link's carrier (`crate::streams`), which
+//! the node hands to the end the stream's first byte names. The browser
+//! relay of a node that dialed its core is one end, which carries a caller's
+//! CDP to the node's desktop window ([`RemoteHost::browser_relay_stream`]);
+//! a device's page proxy is the other, which a Browser View of the core's
+//! machine uses ([`RemoteHost::page_proxy_stream`]).
 //!
-//! A stream reads what the node sent, in order, from a bounded queue: one
-//! the reader leaves past [`MAX_PAGE_PENDING`] chunks is ended as stalled,
-//! and a link holds at most [`LinkEnd::cap`] streams to each end at once.
-//! The link ending ends every stream on it. A stream a runtime thread
-//! closes is told to the node by the link's one close worker, in order,
-//! with at most [`MAX_CLOSE_NOTICES`] waiting.
+//! Nothing is queued here. A stream's writer waits for its reader's credit
+//! (`crate::streams`), so a response of any size reaches a reader of any
+//! speed, and what the link holds for it is one window. A link carries at
+//! most [`LinkEnd::cap`] streams to each end at once, counted here, at the
+//! end that opens them; the next open is refused. The link ending ends
+//! every stream on it, and a stream ends with whoever holds it.
 
-use std::collections::HashMap;
-use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::sync::Arc;
 
-use base64::Engine as _;
-use hide_node_link::panes::MAX_CHUNK;
-use hide_node_link::protocol::{Call, LinkEnd};
+use hide_node_link::protocol::LinkEnd;
+use hide_peer::mux::Pipe;
 use serde_json::json;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::Semaphore;
 
-use super::{RemoteHost, lock_recover};
+use super::RemoteHost;
+use crate::streams::{LinkStream, bytes_priority};
 
-/// Chunks one browser relay stream holds: more than the 4 MiB a CDP
-/// message may be, so a large answer to a caller that is slow to read is
-/// held whole rather than ending the relay.
-pub const MAX_BROWSER_PENDING: usize = 128;
-/// Chunks one page stream holds for the browser reading it.
-pub const MAX_PAGE_PENDING: usize = 64;
-/// How long an open, a write or a close may take on the link.
-const CALL_TIMEOUT: Duration = Duration::from_secs(5);
-/// Close notices waiting for the link's close worker: every stream a link
-/// can hold at once. A notice past it is dropped and logged; the node's
-/// end of that stream closes with the link.
-pub const MAX_CLOSE_NOTICES: usize =
-    hide_node_link::panes::MAX_BROWSER_STREAMS + hide_node_link::panes::MAX_PAGE_STREAMS;
-
-fn pending(end: LinkEnd) -> usize {
-    match end {
-        LinkEnd::BrowserRelay => MAX_BROWSER_PENDING,
-        LinkEnd::PageProxy => MAX_PAGE_PENDING,
-    }
+/// The streams of one link whose node greeted with this build's protocol.
+pub(super) struct Streams {
+    pipe: Pipe,
+    pages: Arc<Semaphore>,
+    relays: Arc<Semaphore>,
 }
 
-/// Writes at most one chunk of `buffer` to `stream`, waiting `timeout` for
-/// the node to take it.
-fn write_chunk(
-    link: &RemoteHost,
-    stream: u64,
-    buffer: &[u8],
-    timeout: Duration,
-) -> io::Result<usize> {
-    let taken = buffer.len().min(MAX_CHUNK);
-    let data = base64::engine::general_purpose::STANDARD.encode(&buffer[..taken]);
-    link.call(Call::LinkWrite { stream, data }, timeout)
-        .map_err(|error| io::Error::new(io::ErrorKind::BrokenPipe, error.to_string()))?;
-    Ok(taken)
-}
-
-enum Piece {
-    Data(Vec<u8>),
-    Ended(String),
-}
-
-/// The streams open on one link, by the id the core gave each. A
-/// stream this side gave up (its reader fell behind, or the node sent what
-/// is not base64) keeps its entry, with no sender, until its owner drops
-/// it and the node is told to close it; only the node ending a stream
-/// removes its entry unasked. So every stream the node holds is one the
-/// cap counts, and none is left open on the node unseen.
-#[derive(Default)]
-pub(super) struct LinkStreams {
-    open: Mutex<HashMap<u64, Entry>>,
-    next: AtomicU64,
-    /// The close worker's queue, once a stream closed; dropped with the
-    /// link, which ends the worker.
-    closes: Mutex<Option<mpsc::SyncSender<u64>>>,
-}
-
-struct Entry {
-    end: LinkEnd,
-    sender: Option<mpsc::SyncSender<Piece>>,
-}
-
-impl LinkStreams {
-    /// Bytes the node read from `stream`'s end. A reader that has fallen
-    /// its end's pending chunks behind loses its stream.
-    pub(super) fn data(&self, target: &str, stream: u64, data: &str) {
-        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
-            self.give_up(stream, "the node sent a link chunk that is not base64");
-            return;
-        };
-        let mut open = lock_recover(&self.open);
-        let Some(entry) = open.get_mut(&stream) else {
-            return;
-        };
-        let Some(sender) = &entry.sender else {
-            return;
-        };
-        match sender.try_send(Piece::Data(bytes)) {
-            Ok(()) => {}
-            Err(mpsc::TrySendError::Full(_)) => {
-                // The reader finds the queue's end after what it holds.
-                entry.sender = None;
-                let end = entry.end;
-                drop(open);
-                crate::diagnostic!(json!({
-                    "component": "remote_host",
-                    "kind": "link_stream.overflow",
-                    "target": target,
-                    "stream": stream,
-                    "end": end,
-                    "cap": pending(end),
-                }));
-            }
-            Err(mpsc::TrySendError::Disconnected(_)) => {
-                entry.sender = None;
-            }
+impl Streams {
+    pub(super) fn on(pipe: Pipe) -> Self {
+        Self {
+            pipe,
+            pages: Arc::new(Semaphore::new(LinkEnd::PageProxy.cap())),
+            relays: Arc::new(Semaphore::new(LinkEnd::BrowserRelay.cap())),
         }
     }
 
-    /// This side stops reading `stream`: its reader reads `reason` as the
-    /// end, and the entry stays until the reader's owner closes it.
-    fn give_up(&self, stream: u64, reason: &str) {
-        let mut open = lock_recover(&self.open);
-        if let Some(entry) = open.get_mut(&stream)
-            && let Some(sender) = entry.sender.take()
-        {
-            let _ = sender.try_send(Piece::Ended(reason.to_owned()));
-        }
+    /// Ends every stream with the link.
+    pub(super) fn end(&self) {
+        self.pipe
+            .close(hide_peer::protocol::CloseCode::Shutdown.number());
     }
 
-    /// The node ended `stream`; nothing is left open there to close.
-    pub(super) fn end(&self, stream: u64, reason: &str) {
-        if let Some(Entry {
-            sender: Some(sender),
-            ..
-        }) = lock_recover(&self.open).remove(&stream)
-        {
-            let _ = sender.try_send(Piece::Ended(reason.to_owned()));
-        }
-    }
-
-    /// The end `stream` reaches, while it is open.
-    pub(super) fn end_of(&self, stream: u64) -> Option<LinkEnd> {
-        lock_recover(&self.open).get(&stream).map(|entry| entry.end)
-    }
-
-    /// The link ended: every stream reads its end, and the close worker
-    /// ends.
-    pub(super) fn end_all(&self) {
-        lock_recover(&self.open).clear();
-        lock_recover(&self.closes).take();
-    }
-
-    /// Queues the notice that `stream` closed for the link's close worker,
-    /// starting it on the first. The worker holds the link only while it
-    /// tells one notice, so the link's last clone still ends it.
-    fn tell_closed(&self, link: &RemoteHost, stream: u64) {
-        let mut closes = lock_recover(&self.closes);
-        let queue = match closes.as_ref() {
-            Some(queue) => queue,
-            None => {
-                let (queue, notices) = mpsc::sync_channel(MAX_CLOSE_NOTICES);
-                let weak = Arc::downgrade(&link.inner);
-                let started = std::thread::Builder::new()
-                    .name("link-stream-close".into())
-                    .spawn(move || tell_closes(&weak, &notices));
-                if let Err(error) = started {
-                    crate::diagnostic!(json!({
-                        "component": "remote_host",
-                        "kind": "link_stream.close_unsent",
-                        "target": link.target(),
-                        "stream": stream,
-                        "reason": format!("the close worker could not start: {error}"),
-                    }));
-                    return;
-                }
-                closes.insert(queue)
-            }
-        };
-        if let Err(error) = queue.try_send(stream) {
-            let reason = match error {
-                mpsc::TrySendError::Full(_) => "the close queue is full",
-                mpsc::TrySendError::Disconnected(_) => "the close worker ended",
-            };
-            crate::diagnostic!(json!({
-                "component": "remote_host",
-                "kind": "link_stream.close_unsent",
-                "target": link.target(),
-                "stream": stream,
-                "reason": reason,
-                "cap": MAX_CLOSE_NOTICES,
-            }));
+    fn places(&self, end: LinkEnd) -> &Arc<Semaphore> {
+        match end {
+            LinkEnd::PageProxy => &self.pages,
+            LinkEnd::BrowserRelay => &self.relays,
         }
     }
 }
@@ -209,8 +62,9 @@ pub enum OpenError {
     Ended(String),
     /// The link already carries its cap of streams to this end.
     Cap(usize),
-    /// The node refused it or never answered.
-    Refused(hide_node_link::LinkError),
+    /// The link carries lines only: its node has not greeted with this
+    /// build's protocol.
+    Lines,
 }
 
 impl std::fmt::Display for OpenError {
@@ -221,69 +75,53 @@ impl std::fmt::Display for OpenError {
                 formatter,
                 "the node's link already carries {cap} streams to this end"
             ),
-            Self::Refused(error) => error.fmt(formatter),
+            Self::Lines => formatter.write_str("the node's link carries no streams"),
         }
     }
 }
 
 impl RemoteHost {
     /// The HTTP proxy on this node's network, over the admitted link.
-    /// The caller owns the returned stream and its close.
-    pub fn page_proxy_stream(&self) -> Result<LinkStream, OpenError> {
-        self.open_stream(LinkEnd::PageProxy)
+    /// The caller owns the returned stream; dropping it ends it.
+    pub async fn page_proxy_stream(&self) -> Result<LinkStream, OpenError> {
+        self.open_stream(LinkEnd::PageProxy).await
     }
+
     /// A stream to the browser relay of the node's daemon at the other end
     /// of this link (B15): its first bytes ask for a relay ticket the node
     /// handed out over this link.
-    pub fn browser_relay_stream(&self) -> Result<LinkStream, OpenError> {
-        self.open_stream(LinkEnd::BrowserRelay)
+    pub async fn browser_relay_stream(&self) -> Result<LinkStream, OpenError> {
+        self.open_stream(LinkEnd::BrowserRelay).await
     }
 
-    fn open_stream(&self, end: LinkEnd) -> Result<LinkStream, OpenError> {
-        let streams = &self.inner.streams;
+    async fn open_stream(&self, end: LinkEnd) -> Result<LinkStream, OpenError> {
         if let Some(reason) = self.closed_reason() {
             return Err(OpenError::Ended(reason));
         }
-        let stream = streams.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let (sender, receiver) = mpsc::sync_channel(pending(end));
-        {
-            let mut open = lock_recover(&streams.open);
-            let cap = end.cap();
-            if open
-                .values()
-                .filter(|entry| entry.end.shares_cap(end))
-                .count()
-                >= cap
-            {
-                drop(open);
-                crate::diagnostic!(json!({
-                    "component": "remote_host",
-                    "kind": "link_stream.cap_reached",
-                    "target": self.target(),
-                    "end": end,
-                    "cap": cap,
-                }));
-                return Err(OpenError::Cap(cap));
-            }
-            open.insert(
-                stream,
-                Entry {
-                    end,
-                    sender: Some(sender),
-                },
-            );
-        }
-        if let Err(error) = self.call(Call::LinkOpen { stream, end }, CALL_TIMEOUT) {
-            // An open whose answer never came may have opened the stream on
-            // the node, so it is told to close; one refused or never sent
-            // left nothing there.
-            if matches!(error, hide_node_link::LinkError::Unknown(_)) {
-                close_stream(self, stream);
-            } else {
-                lock_recover(&streams.open).remove(&stream);
-            }
-            return Err(OpenError::Refused(error));
-        }
+        let Some(streams) = self.inner.streams.get() else {
+            return Err(OpenError::Lines);
+        };
+        let cap = end.cap();
+        let Ok(place) = Arc::clone(streams.places(end)).try_acquire_owned() else {
+            crate::diagnostic!(json!({
+                "component": "remote_host",
+                "kind": "link_stream.cap_reached",
+                "target": self.target(),
+                "end": end,
+                "cap": cap,
+            }));
+            return Err(OpenError::Cap(cap));
+        };
+        let ended = |error: std::io::Error| {
+            OpenError::Ended(
+                self.closed_reason()
+                    .unwrap_or_else(|| format!("the link's streams ended: {error}")),
+            )
+        };
+        let (mut send, recv) = streams.pipe.open(bytes_priority()).map_err(ended)?;
+        // The stream's first byte names its end to the node. A new stream
+        // has its whole window, so this waits for no reader.
+        send.write_all(&[end.byte()]).await.map_err(ended)?;
         // A browser relay stream carries a caller's CDP across the link: the
         // count a check of where CDP runs reads (B4). Page streams are too
         // many to log one by one.
@@ -293,631 +131,751 @@ impl RemoteHost {
                 "kind": "link_stream.opened",
                 "target": self.target(),
                 "end": end,
-                "stream": stream,
             }));
         }
-        Ok(LinkStream {
-            link: self.clone(),
-            stream,
-            state: Arc::new(StreamState {
-                receiver: Mutex::new(receiver),
-                ended: Mutex::new(None),
-            }),
-            held: Vec::new(),
-        })
-    }
-}
-
-struct StreamState {
-    receiver: Mutex<mpsc::Receiver<Piece>>,
-    ended: Mutex<Option<String>>,
-}
-
-/// One stream of a linked node's link, to the end it was opened for.
-pub struct LinkStream {
-    link: RemoteHost,
-    stream: u64,
-    state: Arc<StreamState>,
-    /// Bytes read from a chunk and not yet taken.
-    held: Vec<u8>,
-}
-
-impl LinkStream {
-    /// The next chunk, waiting for it; `None` at the end.
-    fn next_chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
-        if self
-            .state
-            .ended
-            .lock()
-            .map(|ended| ended.is_some())
-            .unwrap_or(true)
-        {
-            return Ok(None);
-        }
-        let piece = lock_recover(&self.state.receiver).recv();
-        match piece {
-            Ok(Piece::Data(bytes)) => Ok(Some(bytes)),
-            Ok(Piece::Ended(reason)) => {
-                *lock_recover(&self.state.ended) = Some(reason);
-                Ok(None)
-            }
-            Err(_) => {
-                // No delivered end means bytes may have been lost. Keep the
-                // receiver disconnected so later reads fail in the same way.
-                Err(io::Error::new(
-                    io::ErrorKind::ConnectionReset,
-                    "the link stream lost its reader queue",
-                ))
-            }
-        }
-    }
-}
-
-impl Read for LinkStream {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.held.is_empty() {
-            match self.next_chunk()? {
-                Some(bytes) => self.held = bytes,
-                None => return Ok(0),
-            }
-        }
-        let taken = self.held.len().min(buffer.len());
-        buffer[..taken].copy_from_slice(&self.held[..taken]);
-        self.held.drain(..taken);
-        Ok(taken)
-    }
-}
-
-impl Write for LinkStream {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        write_chunk(&self.link, self.stream, buffer, CALL_TIMEOUT)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Drop for LinkStream {
-    fn drop(&mut self) {
-        close_stream(&self.link, self.stream);
-    }
-}
-
-/// Ends one link stream from any thread.
-pub struct StreamCloser {
-    link: RemoteHost,
-    stream: u64,
-}
-
-impl StreamCloser {
-    /// Ends the stream: its reader reads the end, and the node is told.
-    pub fn close(&self) {
-        close_stream(&self.link, self.stream);
-    }
-}
-
-/// Writes to one link stream from another thread than its reader's.
-pub struct LinkWriter {
-    link: RemoteHost,
-    stream: u64,
-}
-
-impl Write for LinkWriter {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        write_chunk(&self.link, self.stream, buffer, CALL_TIMEOUT)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl LinkStream {
-    /// A writer for this stream that another thread holds, while this one
-    /// reads; dropping the stream ends both.
-    pub fn writer(&self) -> LinkWriter {
-        LinkWriter {
-            link: self.link.clone(),
-            stream: self.stream,
-        }
-    }
-
-    /// What ends this stream from another thread.
-    pub fn closer(&self) -> StreamCloser {
-        StreamCloser {
-            link: self.link.clone(),
-            stream: self.stream,
-        }
-    }
-}
-
-/// Ends `stream` on this side at once, so its reader reads the end, and
-/// tells the node, which closes its connection to the stream's end. Telling
-/// the node waits on the link: a plain thread tells it before it goes on, so
-/// an open it makes next finds the node's slot free, and a runtime thread,
-/// which must not wait, leaves it to the link's close worker.
-fn close_stream(link: &RemoteHost, stream: u64) {
-    let open = lock_recover(&link.inner.streams.open).remove(&stream);
-    let Some(Entry { sender, .. }) = open else {
-        return;
-    };
-    if let Some(sender) = sender {
-        let _ = sender.try_send(Piece::Ended("closed by this side".to_owned()));
-    }
-    if link.closed_reason().is_some() {
-        return;
-    }
-    if tokio::runtime::Handle::try_current().is_ok() {
-        link.inner.streams.tell_closed(link, stream);
-    } else {
-        tell_close(link, stream);
-    }
-}
-
-fn tell_close(link: &RemoteHost, stream: u64) {
-    if let Err(error) = link.call(Call::LinkClose { stream }, CALL_TIMEOUT) {
-        crate::diagnostic!(json!({
-            "component": "remote_host",
-            "kind": "link_stream.close_unanswered",
-            "target": link.target(),
-            "stream": stream,
-            "error": error.to_string(),
-        }));
-    }
-}
-
-/// The link's close worker: tells the node each stream a runtime thread
-/// closed, one at a time, until the link ends or its last clone is dropped.
-fn tell_closes(link: &std::sync::Weak<super::Inner>, notices: &mpsc::Receiver<u64>) {
-    while let Ok(stream) = notices.recv() {
-        let Some(inner) = link.upgrade() else {
-            return;
-        };
-        let link = RemoteHost { inner };
-        if link.closed_reason().is_some() {
-            return;
-        }
-        tell_close(&link, stream);
+        Ok(LinkStream::new(send, recv, Some(place)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hide_node_link::panes::MAX_PAGE_STREAMS;
-    use std::io::{BufRead, BufReader};
-    use std::time::Instant;
+    use std::io::{self, Read, Write};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::time::Duration;
 
-    /// One line the stream carries back.
-    fn read_line(stream: &mut LinkStream) -> String {
+    use hide_node_link::call_as;
+    use hide_node_link::panes::{MAX_BROWSER_STREAMS, MAX_PAGE_STREAMS};
+    use hide_node_link::protocol::{Call, Hello, PROTOCOL_VERSION, Request};
+    use hide_peer::mux::{Carrier, MAX_CHUNK, WINDOW};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use crate::streams::Ends;
+
+    /// A hang guard, never a measure: every wait below ends on its event.
+    const WITHIN: Duration = Duration::from_secs(120);
+
+    /// What one direction of one stream holds for a reader that takes
+    /// nothing: the multiplexer's window.
+    const WINDOW_BYTES: u64 = (WINDOW * MAX_CHUNK) as u64;
+
+    /// What carries the link under test.
+    #[derive(Clone, Copy, Debug)]
+    enum Form {
+        /// A local stream: the attach role's link, and a guest node's.
+        Local,
+        /// The node link stream of a connection between two Hides, itself
+        /// a stream of a carrier: a paired computer's device.
+        PeerStream,
+    }
+
+    /// Counts the halves of a carrier still held by a thread or a task.
+    #[derive(Clone, Default)]
+    struct Held(Arc<AtomicUsize>);
+
+    struct Half<T>(T, Held);
+
+    impl<T> Half<T> {
+        fn of(inner: T, held: &Held) -> Self {
+            held.0.fetch_add(1, Ordering::SeqCst);
+            Self(inner, held.clone())
+        }
+    }
+
+    impl<T> Drop for Half<T> {
+        fn drop(&mut self) {
+            self.1.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl<T: Read> Read for Half<T> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buffer)
+        }
+    }
+
+    impl<T: Write> Write for Half<T> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    /// A node and the core's link to it, greeted; both end with the value.
+    struct Linked {
+        /// Empty once the test let its last clone go.
+        link: Option<RemoteHost>,
+        runtime: Arc<tokio::runtime::Runtime>,
+        node: Option<std::thread::JoinHandle<()>>,
+        /// The carrier's four halves, two at each end.
+        held: Held,
+        /// The far end of the carrier that carries the link's carrier, for
+        /// [`Form::PeerStream`]: ending it is that connection dropping.
+        outer: Option<hide_platform::ipc::ShutdownHandle>,
+    }
+
+    impl Linked {
+        fn link(&self) -> &RemoteHost {
+            self.link.as_ref().expect("the link was let go")
+        }
+
+        /// Drops the link's last clone, which ends it.
+        fn let_go(&mut self) {
+            self.link = None;
+        }
+
+        fn on<T>(&self, work: impl Future<Output = T>) -> T {
+            self.runtime.block_on(async {
+                tokio::time::timeout(WITHIN, work)
+                    .await
+                    .expect("the link's streams hung")
+            })
+        }
+
+        /// Waits until nothing holds a half of the carrier: every thread
+        /// and task that read or wrote it has ended.
+        fn nothing_left(&self) {
+            self.on(async {
+                while self.held.0.load(Ordering::SeqCst) != 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            });
+        }
+    }
+
+    impl Drop for Linked {
+        fn drop(&mut self) {
+            if let Some(link) = &self.link {
+                link.close("the test ended");
+            }
+            if let Some(outer) = &self.outer {
+                outer.shutdown();
+            }
+            if let Some(node) = self.node.take() {
+                let _ = node.join();
+            }
+        }
+    }
+
+    /// A page end that sends back what it reads.
+    fn echo() -> Arc<Ends> {
+        Arc::new(|_, stream| {
+            tokio::spawn(async move {
+                let (mut read, mut write) = tokio::io::split(stream);
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        })
+    }
+
+    fn serve_node(
+        read: impl Read + Send + 'static,
+        write: impl Write + Send + 'static,
+        end: impl Fn() + Send + Sync + 'static,
+        runtime: &tokio::runtime::Handle,
+        ends: Arc<Ends>,
+    ) {
+        let ending = Arc::new(end);
+        let carrier_end = Arc::clone(&ending);
+        let _ = crate::streams::serve(
+            read,
+            write,
+            move || carrier_end(),
+            runtime,
+            ends,
+            |input, output| {
+                hide_host::serve::serve_with(
+                    input,
+                    output,
+                    hide_host::serve::Services::none(hide_host::serve::LinkEnd::Shut(Box::new(
+                        move || ending(),
+                    ))),
+                )
+            },
+        );
+    }
+
+    /// A link over `form` to a node whose streams reach `ends`, with its
+    /// `Hello` answered.
+    fn linked(form: Form, ends: Arc<Ends>) -> Linked {
+        let linked = unlinked(form, ends);
+        let hello: Hello =
+            call_as(linked.link(), Call::Hello, WITHIN).expect("the node answers its Hello");
+        assert_eq!(hello.protocol, PROTOCOL_VERSION);
+        linked
+    }
+
+    /// [`linked`], before the core's `Hello`.
+    fn unlinked(form: Form, ends: Arc<Ends>) -> Linked {
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("a runtime"),
+        );
+        let held = Held::default();
+        let (core_end, node_end) = hide_platform::ipc::LocalStream::pair().expect("a pair");
+        match form {
+            Form::Local => {
+                let handle = runtime.handle().clone();
+                let node_held = held.clone();
+                let node = std::thread::spawn(move || {
+                    let end = node_end.shutdown_handle();
+                    serve_node(
+                        Half::of(node_end.duplicate(), &node_held),
+                        Half::of(node_end, &node_held),
+                        move || end.shutdown(),
+                        &handle,
+                        ends,
+                    );
+                });
+                let close = core_end.shutdown_handle();
+                let link = super::super::over_stream(
+                    "test:local",
+                    Box::new(Half::of(core_end.duplicate(), &held)),
+                    Box::new(Half::of(core_end, &held)),
+                    Box::new(move || close.shutdown()),
+                    None,
+                    Box::new(|_| {}),
+                )
+                .expect("a link");
+                Linked {
+                    link: Some(link),
+                    runtime,
+                    node: Some(node),
+                    held,
+                    outer: None,
+                }
+            }
+            Form::PeerStream => {
+                let outer = node_end.shutdown_handle();
+                let (ours, _) = Pipe::start(Carrier::from(core_end), true).expect("a connection");
+                let (theirs, mut opened) =
+                    Pipe::start(Carrier::from(node_end), false).expect("a connection");
+                let (send, recv) = ours
+                    .open(hide_peer::protocol::StreamKind::NodeLink.priority())
+                    .expect("the node link stream");
+                let handle = runtime.handle().clone();
+                let node_held = held.clone();
+                let node = std::thread::spawn(move || {
+                    let Some((send, recv)) = handle.block_on(opened.recv()) else {
+                        return;
+                    };
+                    let (write, read) = hide_peer::blocking::blocking(send, recv, handle.clone());
+                    let closing = theirs.clone();
+                    serve_node(
+                        Half::of(read, &node_held),
+                        Half::of(write, &node_held),
+                        move || closing.close(0),
+                        &handle,
+                        ends,
+                    );
+                    theirs.close(0);
+                });
+                let (write, read) =
+                    hide_peer::blocking::blocking(send, recv, runtime.handle().clone());
+                let link = super::super::over_stream(
+                    "test:peer",
+                    Box::new(Half::of(read, &held)),
+                    Box::new(Half::of(write, &held)),
+                    Box::new(move || ours.close(0)),
+                    None,
+                    Box::new(|_| {}),
+                )
+                .expect("a link");
+                Linked {
+                    link: Some(link),
+                    runtime,
+                    node: Some(node),
+                    held,
+                    outer: Some(outer),
+                }
+            }
+        }
+    }
+
+    /// The core reaches a page end on the node through the link: what is
+    /// written on a stream comes back on it, and two streams do not share
+    /// bytes (PRD wsl-device B9).
+    #[test]
+    fn a_page_on_the_node_answers_through_the_link() {
+        for form in [Form::Local, Form::PeerStream] {
+            let linked = linked(form, echo());
+            linked.on(async {
+                let mut first = linked.link().page_proxy_stream().await.expect("a stream");
+                let mut second = linked.link().page_proxy_stream().await.expect("a stream");
+                first.write_all(b"first\n").await.unwrap();
+                second.write_all(b"second\n").await.unwrap();
+                let mut answer = [0_u8; 6];
+                first.read_exact(&mut answer).await.unwrap();
+                assert_eq!(&answer, b"first\n", "{form:?}");
+                let mut answer = [0_u8; 7];
+                second.read_exact(&mut answer).await.unwrap();
+                assert_eq!(&answer, b"second\n", "{form:?}");
+            });
+        }
+    }
+
+    /// 50 MiB through a page stream to a reader that takes one 32 KiB chunk
+    /// each 10 ms. Its writer waits for the reader, so every byte arrives
+    /// and the stream then ends cleanly; the bridge this replaced ended the
+    /// stream once the reader was 64 chunks behind.
+    fn a_slow_reader_gets_all_of_a_large_page(form: Form) {
+        const BYTES: usize = 50 * 1024 * 1024;
+        const CHUNK: usize = 32 * 1024;
+        let linked = linked(form, echo());
+        linked.on(async {
+            let stream = linked
+                .link()
+                .page_proxy_stream()
+                .await
+                .expect("a page stream");
+            let (mut read, mut write) = tokio::io::split(stream);
+            let sent = tokio::spawn(async move {
+                let chunk = [0x5a_u8; CHUNK];
+                for _ in 0..BYTES / CHUNK {
+                    write.write_all(&chunk).await?;
+                }
+                write.shutdown().await
+            });
+            let mut received = 0;
+            let mut chunk = vec![0_u8; CHUNK];
+            while received < BYTES {
+                read.read_exact(&mut chunk).await.unwrap_or_else(|error| {
+                    panic!("{form:?}: cut after {received} bytes: {error}")
+                });
+                assert!(chunk.iter().all(|byte| *byte == 0x5a));
+                received += CHUNK;
+                // The reader's deliberately limited rate is the workload.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(read.read(&mut chunk).await.unwrap(), 0, "a clean end");
+            sent.await.unwrap().expect("every byte was taken");
+        });
+    }
+
+    #[test]
+    fn a_slow_reader_gets_all_of_a_large_page_over_a_local_stream() {
+        a_slow_reader_gets_all_of_a_large_page(Form::Local);
+    }
+
+    #[test]
+    fn a_slow_reader_gets_all_of_a_large_page_over_a_peer_stream() {
+        a_slow_reader_gets_all_of_a_large_page(Form::PeerStream);
+    }
+
+    /// A page end that writes without end and counts what the link took,
+    /// until its stream's reader goes.
+    fn flood() -> (Arc<Ends>, Arc<AtomicU64>, Arc<AtomicBool>) {
+        let (taken, stopped) = (
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let ends = {
+            let (taken, stopped) = (Arc::clone(&taken), Arc::clone(&stopped));
+            Arc::new(move |_, mut stream: LinkStream| {
+                let (taken, stopped) = (Arc::clone(&taken), Arc::clone(&stopped));
+                tokio::spawn(async move {
+                    let chunk = [0x5a_u8; MAX_CHUNK];
+                    while stream.write_all(&chunk).await.is_ok() {
+                        taken.fetch_add(chunk.len() as u64, Ordering::SeqCst);
+                    }
+                    stopped.store(true, Ordering::SeqCst);
+                });
+            })
+        };
+        (ends, taken, stopped)
+    }
+
+    /// A reader that takes nothing holds its writer at one window: the
+    /// link takes that much of the page and no more, the link's calls and
+    /// its other streams go on beside it, and the reader going (its display
+    /// closed, or its route let go) fails the writer and gives the stream's
+    /// place back.
+    #[test]
+    fn a_reader_that_stops_holds_one_window_and_frees_it_when_it_goes() {
+        let (ends, taken, stopped) = flood();
+        let linked = linked(Form::Local, ends);
+        linked.on(async {
+            let stalled = linked
+                .link()
+                .page_proxy_stream()
+                .await
+                .expect("a page stream");
+            // The first byte named the end, so the window is whole again
+            // only once the node read it: the writer stops within one.
+            while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // Every other place still opens, and each stream takes its own
+            // window and no more, while the first stays where it stopped.
+            let mut others = Vec::new();
+            for _ in 1..MAX_PAGE_STREAMS {
+                others.push(linked.link().page_proxy_stream().await.expect("a place"));
+            }
+            assert!(matches!(
+                linked.link().page_proxy_stream().await,
+                Err(OpenError::Cap(MAX_PAGE_STREAMS))
+            ));
+            let every = MAX_PAGE_STREAMS as u64 * (WINDOW_BYTES - MAX_CHUNK as u64);
+            while taken.load(Ordering::SeqCst) < every {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(
+                taken.load(Ordering::SeqCst) <= MAX_PAGE_STREAMS as u64 * WINDOW_BYTES,
+                "a stream took more than its window"
+            );
+            assert!(!stopped.load(Ordering::SeqCst));
+            drop(stalled);
+            while !stopped.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // The place it held is free again.
+            let _again = linked
+                .link()
+                .page_proxy_stream()
+                .await
+                .expect("the freed place");
+            drop(others);
+        });
+        // A call on the link answers while streams are held.
+        let _: Hello = call_as(linked.link(), Call::Hello, WITHIN).expect("the link's lines");
+    }
+
+    /// A stream whose reader stopped holds no other stream and no line of
+    /// the link: a second page goes both ways whole and a call answers,
+    /// while the first stays at its window.
+    #[test]
+    fn two_streams_of_one_link_do_not_hold_each_other() {
+        let (flooding, taken, _stopped) = flood();
+        let echoing = echo();
+        let first = AtomicBool::new(true);
+        let ends: Arc<Ends> =
+            Arc::new(
+                move |end, stream| match first.swap(false, Ordering::SeqCst) {
+                    true => flooding(end, stream),
+                    false => echoing(end, stream),
+                },
+            );
+        let linked = linked(Form::Local, ends);
+        linked.on(async {
+            let _stalled = linked
+                .link()
+                .page_proxy_stream()
+                .await
+                .expect("a page stream");
+            while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let page = linked
+                .link()
+                .page_proxy_stream()
+                .await
+                .expect("a second stream");
+            let (mut read, mut write) = tokio::io::split(page);
+            const BYTES: usize = 4 * 1024 * 1024;
+            let sent = tokio::spawn(async move {
+                write.write_all(&vec![0x33_u8; BYTES]).await?;
+                write.shutdown().await
+            });
+            let mut back = Vec::new();
+            read.read_to_end(&mut back).await.expect("the second page");
+            assert_eq!(back.len(), BYTES);
+            sent.await.unwrap().unwrap();
+            assert!(taken.load(Ordering::SeqCst) <= WINDOW_BYTES);
+        });
+        let _: Hello = call_as(linked.link(), Call::Hello, WITHIN).expect("the link's lines");
+    }
+
+    /// A link that drops in the middle of a page fails the page's reader:
+    /// what it read so far is never a clean end.
+    #[test]
+    fn a_link_that_drops_mid_page_fails_its_reader() {
+        for form in [Form::Local, Form::PeerStream] {
+            let (ends, taken, _stopped) = flood();
+            let linked = linked(form, ends);
+            let failure = linked.on(async {
+                let mut page = linked
+                    .link()
+                    .page_proxy_stream()
+                    .await
+                    .expect("a page stream");
+                let mut chunk = vec![0_u8; MAX_CHUNK];
+                page.read_exact(&mut chunk).await.expect("the page began");
+                while taken.load(Ordering::SeqCst) < WINDOW_BYTES {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                linked.link().close("the link dropped");
+                loop {
+                    match page.read(&mut chunk).await {
+                        Ok(0) => panic!("{form:?}: a cut page ended cleanly"),
+                        Ok(_) => {}
+                        Err(error) => break error,
+                    }
+                }
+            });
+            assert_eq!(failure.kind(), io::ErrorKind::ConnectionReset, "{form:?}");
+            assert!(matches!(
+                linked.on(linked.link().page_proxy_stream()),
+                Err(OpenError::Ended(_))
+            ));
+        }
+    }
+
+    /// The browser relay has its own count: past it the next open is
+    /// refused while page streams still open, and one closing makes room
+    /// (B15, D-20). Both are counted here, at the end that opens them.
+    #[test]
+    fn browser_relay_streams_have_their_own_cap() {
+        let linked = linked(Form::Local, echo());
+        linked.on(async {
+            let mut relays = Vec::new();
+            for _ in 0..MAX_BROWSER_STREAMS {
+                relays.push(linked.link().browser_relay_stream().await.expect("a relay"));
+            }
+            assert!(matches!(
+                linked.link().browser_relay_stream().await,
+                Err(OpenError::Cap(MAX_BROWSER_STREAMS))
+            ));
+            let _page = linked
+                .link()
+                .page_proxy_stream()
+                .await
+                .expect("a page stream");
+            relays.pop();
+            let mut relay = linked
+                .link()
+                .browser_relay_stream()
+                .await
+                .expect("the freed place");
+            relay.write_all(b"cdp").await.unwrap();
+            let mut answer = [0_u8; 3];
+            relay.read_exact(&mut answer).await.unwrap();
+            assert_eq!(&answer, b"cdp");
+        });
+    }
+
+    /// One line of the link's carrier while it is lines.
+    fn read_line(from: &mut impl Read) -> Vec<u8> {
         let mut line = Vec::new();
         let mut byte = [0_u8; 1];
-        while stream.read(&mut byte).unwrap() == 1 {
+        while from.read(&mut byte).unwrap_or(0) == 1 {
             line.push(byte[0]);
             if byte[0] == b'\n' {
                 break;
             }
         }
-        String::from_utf8(line).unwrap()
+        line
     }
 
-    /// A link whose other end is a node with no browser relay.
-    fn linked_node() -> RemoteHost {
-        linked_node_with(None)
-    }
-
-    /// A browser gateway whose relay echoes what it reads, and whose
-    /// capability names the scope it was asked for.
-    struct EchoGateway(std::net::SocketAddr);
-
-    impl hide_host::link_bridge::BrowserGateway for EchoGateway {
-        fn capability(
-            &self,
-            scope: &serde_json::Value,
-            relay: bool,
-        ) -> Result<serde_json::Value, String> {
-            if scope["workspace"] == "refused" {
-                return Err("browser_control_unavailable".to_owned());
-            }
-            Ok(json!({"scope": scope, "relay": relay}))
-        }
-
-        fn relay_address(&self) -> std::net::SocketAddr {
-            self.0
-        }
-    }
-
-    fn echo_relay() -> &'static EchoGateway {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a relay port");
-        let address = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            while let Ok((connection, _)) = listener.accept() {
-                std::thread::spawn(move || {
-                    let mut reader = connection.try_clone().unwrap();
-                    let mut writer = connection;
-                    let _ = std::io::copy(&mut reader, &mut writer);
-                });
+    /// A node that answers the core's `Hello` with `protocol` and, like a
+    /// node of that protocol, goes on in lines: the answer to each further
+    /// request is `null`.
+    fn node_in_lines(protocol: u32) -> (RemoteHost, std::thread::JoinHandle<()>) {
+        let (core_end, mut node_end) = hide_platform::ipc::LocalStream::pair().expect("a pair");
+        let node = std::thread::spawn(move || {
+            let mut reading = node_end.duplicate();
+            loop {
+                let line = read_line(&mut reading);
+                if line.is_empty() {
+                    return;
+                }
+                if line == hide_node_link::liveness::PING_LINE {
+                    continue;
+                }
+                let request: Request = serde_json::from_slice(&line).expect("a request line");
+                let answer = match request.call {
+                    Call::Hello => serde_json::json!({"id": request.id, "ok": {
+                        "protocol": protocol, "version": "0", "os": "test", "arch": "test",
+                        "home": null, "home_real": null,
+                        "machine_identity": {"state": "unavailable", "reason": "a test"},
+                    }}),
+                    _ => serde_json::json!({"id": request.id, "ok": null}),
+                };
+                let mut answer = serde_json::to_vec(&answer).unwrap();
+                answer.push(b'\n');
+                if node_end.write_all(&answer).is_err() {
+                    return;
+                }
             }
         });
-        Box::leak(Box::new(EchoGateway(address)))
+        let link = super::super::over_local_stream("test:lines", core_end, None, Box::new(|_| {}))
+            .expect("a link");
+        (link, node)
     }
 
-    fn linked_node_with(
-        browser: Option<&'static dyn hide_host::link_bridge::BrowserGateway>,
-    ) -> RemoteHost {
-        let (core_end, node_end) = hide_platform::ipc::LocalStream::pair().expect("a pair");
-        std::thread::spawn(move || {
-            let input = node_end.duplicate();
-            let ending = node_end.shutdown_handle();
-            let page_proxy = || {
-                let (near, far) = hide_platform::ipc::LocalStream::pair().unwrap();
-                std::thread::spawn(move || {
-                    let mut reader = far.duplicate();
-                    let mut writer = far;
-                    let _ = std::io::copy(&mut reader, &mut writer);
-                });
-                Ok(near)
-            };
-            let _ = hide_host::serve::serve_with(
-                input,
-                node_end,
-                hide_host::serve::Services {
-                    end: hide_host::serve::LinkEnd::Shut(Box::new(move || ending.shutdown())),
-                    terminals: None,
-                    checkout_callers: false,
-                    opened_roots: None,
-                    worktree_facts: None,
-                    browser,
-                    page_proxy: Some(&page_proxy),
-                    panes: None,
-                },
+    /// A node of another protocol keeps its link in lines, where the
+    /// caller's refusal reads its answer and ends it with the words it
+    /// always had; the audited protocol-24 helper goes on answering calls
+    /// in lines, and neither is offered a stream.
+    #[test]
+    fn a_node_of_another_protocol_keeps_its_link_in_lines() {
+        for protocol in [24, PROTOCOL_VERSION - 1] {
+            let (link, node) = node_in_lines(protocol);
+            let hello: Hello = call_as(&link, Call::Hello, WITHIN).expect("its Hello");
+            assert_eq!(hello.protocol, protocol);
+            assert_eq!(
+                super::super::helper_protocol_refusal(&hello).is_some(),
+                protocol != 24
             );
-        });
-        super::super::over_local_stream("inbound:test", core_end, None, Box::new(|_| {}))
-            .expect("a local link")
+            // The next request reaches it as a line and is answered.
+            link.call(Call::HoldersStart, WITHIN)
+                .unwrap_or_else(|error| panic!("protocol {protocol}: a line after Hello: {error}"));
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            assert!(matches!(
+                runtime.block_on(link.page_proxy_stream()),
+                Err(OpenError::Lines)
+            ));
+            link.close("the test ended");
+            node.join().unwrap();
+        }
     }
 
-    /// The core reaches a server on the node's loopback through the link: a
-    /// request written on a stream gets the server's answer, line by line,
-    /// and two streams do not share bytes (PRD wsl-device B9).
+    /// Only the core opens streams: one a node opens is ended by the core
+    /// unread, so its writer fails and its reader reads the end.
     #[test]
-    fn a_page_on_the_node_answers_through_the_link() {
-        let link = linked_node();
-        let mut first = link.page_proxy_stream().expect("a first stream");
-        let mut second = link.page_proxy_stream().expect("a second stream");
-        first.write_all(b"{\"id\":\"a\"}\n").unwrap();
-        second.write_all(b"{\"id\":\"b\"}\n").unwrap();
-        assert_eq!(read_line(&mut first), "{\"id\":\"a\"}\n");
-        assert_eq!(read_line(&mut second), "{\"id\":\"b\"}\n");
-    }
-
-    /// A public response can exceed the stream's pending-byte bound while
-    /// its browser reads slowly. Until link-flow supplies backpressure,
-    /// the approved contract is an explicit failure, never a short EOF.
-    #[test]
-    #[allow(clippy::disallowed_methods)] // the delay is the browser's deliberately limited read rate
-    fn a_large_page_response_fails_explicitly_when_its_reader_falls_behind() {
-        const BYTES: usize = 50 * 1024 * 1024;
-        let link = linked_node();
-        let mut stream = link.page_proxy_stream().expect("a page stream");
-        let mut writer = stream.writer();
-        let sent = std::thread::spawn(move || {
-            let chunk = [0x5a; 32 * 1024];
-            for _ in 0..BYTES / chunk.len() {
-                writer.write_all(&chunk)?;
-            }
-            Ok::<_, io::Error>(())
-        });
-        let mut received = 0;
-        let mut chunk = [0; 32 * 1024];
-        let failure = loop {
-            let read = match stream.read(&mut chunk) {
-                Ok(0) => panic!("a short response ended cleanly after {received} bytes"),
-                Ok(read) => read,
-                Err(error) => break error,
-            };
-            assert!(chunk[..read].iter().all(|byte| *byte == 0x5a));
-            received += read;
-            std::thread::sleep(Duration::from_millis(10)); // wait-ok: a browser limited to one chunk per 10 ms is the workload under test
-        };
-        assert_eq!(failure.kind(), io::ErrorKind::ConnectionReset);
-        assert!(received < BYTES, "the test must reach the pending-byte cap");
-        assert_eq!(
-            stream.read(&mut chunk).unwrap_err().kind(),
-            io::ErrorKind::ConnectionReset
-        );
-        drop(stream);
-        let _ = sent.join().unwrap();
-    }
-
-    /// At most `MAX_PAGE_STREAMS` streams are open on a link; the next is
-    /// refused rather than queued, and one closing makes room (D-20).
-    #[test]
-    fn a_link_holds_at_most_its_cap_of_page_streams() {
-        let link = linked_node();
-        let mut open: Vec<_> = (0..MAX_PAGE_STREAMS)
-            .map(|_| link.page_proxy_stream().expect("a stream under the cap"))
-            .collect();
-        let refused = link
-            .page_proxy_stream()
-            .err()
-            .expect("the stream past the cap");
-        assert!(refused.to_string().contains("already carries"), "{refused}");
-        open.pop();
-        link.page_proxy_stream().expect("room after a close");
-    }
-
-    /// A node that opens every stream at once and holds its answer to each
-    /// close until the test lets it go; each close it reads is reported.
-    fn node_holding_closes() -> (RemoteHost, mpsc::Receiver<u64>, mpsc::Sender<()>) {
-        use hide_node_link::protocol::{Outcome, Request, Response};
-        let (core_end, node_end) = hide_platform::ipc::LocalStream::pair().expect("a pair");
-        let (closed, closes) = mpsc::channel();
-        let (release, released) = mpsc::channel::<()>();
-        let writer = Arc::new(Mutex::new(node_end.duplicate()));
-        let answer = |writer: &Mutex<hide_platform::ipc::LocalStream>, id: u64| {
-            let response = Response {
-                id,
-                outcome: Outcome::Ok(json!({})),
-            };
-            let mut line = serde_json::to_vec(&response).unwrap();
-            line.push(b'\n');
-            let _ = lock_recover(writer).write_all(&line);
-        };
-        let (held, holding) = mpsc::channel::<u64>();
-        {
-            let writer = Arc::clone(&writer);
-            std::thread::spawn(move || {
-                while let Ok(id) = holding.recv() {
-                    if released.recv().is_err() {
-                        return;
+    fn a_stream_the_node_opens_is_ended_by_the_core() {
+        let (core_end, mut node_end) = hide_platform::ipc::LocalStream::pair().expect("a pair");
+        let link = super::super::over_local_stream("test:opens", core_end, None, Box::new(|_| {}))
+            .expect("a link");
+        let node = std::thread::spawn(move || {
+            let mut reading = node_end.duplicate();
+            let request: Request =
+                serde_json::from_slice(&read_line(&mut reading)).expect("the core's Hello");
+            assert_eq!(request.call, Call::Hello);
+            let mut answer = serde_json::to_vec(&serde_json::json!({"id": request.id, "ok": {
+                "protocol": PROTOCOL_VERSION, "version": "0", "os": "test", "arch": "test",
+                "home": null, "home_real": null,
+                "machine_identity": {"state": "unavailable", "reason": "a test"},
+            }}))
+            .unwrap();
+            answer.push(b'\n');
+            node_end.write_all(&answer).unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let end = node_end.shutdown_handle();
+            let (pipe, mut opened) = Pipe::start(
+                Carrier::new(reading, node_end, move || end.shutdown()),
+                false,
+            )
+            .expect("the node's streams");
+            runtime.block_on(async {
+                let _lines = tokio::time::timeout(WITHIN, opened.recv())
+                    .await
+                    .expect("the core opens the link's lines")
+                    .expect("the link's lines");
+                let (mut send, mut recv) = pipe.open(bytes_priority()).expect("an open");
+                let mut unread = Vec::new();
+                let ended = tokio::time::timeout(WITHIN, recv.read_to_end(&mut unread)).await;
+                assert_eq!(ended.expect("the core ended the stream").unwrap(), 0);
+                // A whole window was the stream's credit; the core stopped
+                // it, so no write is taken however much is offered.
+                let chunk = vec![0_u8; MAX_CHUNK];
+                let mut refused = false;
+                for _ in 0..=WINDOW {
+                    if send.write_all(&chunk).await.is_err() {
+                        refused = true;
+                        break;
                     }
-                    answer(&writer, id);
+                }
+                assert!(refused, "the core took a stream its node opened");
+            });
+            pipe.close(0);
+        });
+        let hello: Hello = call_as(&link, Call::Hello, WITHIN).expect("the node's Hello");
+        assert_eq!(hello.protocol, PROTOCOL_VERSION);
+        node.join().unwrap();
+        link.close("the test ended");
+    }
+
+    /// A stream whose first byte names no end is ended by the node unread,
+    /// and the node opens no stream of its own.
+    #[test]
+    fn a_stream_to_no_end_is_ended_by_the_node() {
+        let reached = Arc::new(AtomicUsize::new(0));
+        let ends: Arc<Ends> = {
+            let reached = Arc::clone(&reached);
+            Arc::new(move |_, _| {
+                reached.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        let linked = linked(Form::Local, ends);
+        let streams = linked
+            .link()
+            .inner
+            .streams
+            .get()
+            .expect("the link's streams");
+        linked.on(async {
+            let (mut send, mut recv) = streams.pipe.open(bytes_priority()).expect("an open");
+            send.write_all(&[0xff, 1, 2, 3]).await.unwrap();
+            let mut unread = Vec::new();
+            assert_eq!(recv.read_to_end(&mut unread).await.unwrap(), 0);
+            drop((send, recv));
+            // One stream holds a place then, the link's lines: the node
+            // opened none.
+            while streams.pipe.streams() != 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        assert_eq!(reached.load(Ordering::SeqCst), 0);
+    }
+
+    /// A link's threads and tasks are the link's: once it ends, by a close,
+    /// by its last clone dropped, or by a node the caller refuses, nothing
+    /// holds a half of its carrier at either end.
+    #[test]
+    fn nothing_of_a_link_outlives_it() {
+        for form in [Form::Local, Form::PeerStream] {
+            // Closed, with a stream open and its reader stopped.
+            let (ends, taken, _stopped) = flood();
+            let linked = linked(form, ends);
+            let page = linked
+                .on(linked.link().page_proxy_stream())
+                .expect("a stream");
+            linked.on(async {
+                while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             });
-        }
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(node_end);
-            let mut line = String::new();
-            while reader.read_line(&mut line).is_ok_and(|read| read > 0) {
-                let request: Request = serde_json::from_str(&line).unwrap();
-                line.clear();
-                match request.call {
-                    Call::LinkClose { stream } => {
-                        let _ = closed.send(stream);
-                        let _ = held.send(request.id);
-                    }
-                    _ => answer(&writer, request.id),
+            linked.link().close("closed");
+            linked.nothing_left();
+            drop(page);
+
+            // Dropped, with a stream open and its reader stopped.
+            let (ends, taken, _stopped) = flood();
+            let mut linked = self::linked(form, ends);
+            let page = linked
+                .on(linked.link().page_proxy_stream())
+                .expect("a stream");
+            linked.on(async {
+                while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
                 }
-            }
-        });
-        let link =
-            super::super::over_local_stream("inbound:test", core_end, None, Box::new(|_| {}))
-                .expect("a local link");
-        (link, closes, release)
-    }
+            });
+            linked.let_go();
+            linked.nothing_left();
+            drop(page);
 
-    /// Streams closed together on a runtime thread are told to the node one
-    /// at a time by the link's one close worker, not by a thread each: while
-    /// the node holds its answer to the first close, no second is sent, and
-    /// every close arrives in turn once it answers (arch review item 4).
-    #[test]
-    fn closes_reach_the_node_one_at_a_time_from_one_worker() {
-        let (link, closes, release) = node_holding_closes();
-        let streams: Vec<_> = (0..MAX_PAGE_STREAMS)
-            .map(|_| link.page_proxy_stream().expect("a stream"))
-            .collect();
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(async move { drop(streams) });
-        let first = closes
-            .recv_timeout(Duration::from_secs(10))
-            .expect("the first close reaches the node");
-        // A second close would be on its way at once had each its own
-        // thread; with one worker none is until the first is answered.
-        assert_eq!(
-            closes.recv_timeout(Duration::from_millis(300)).ok(),
-            None,
-            "a second close was sent while the first waited"
-        );
-        let mut told = vec![first];
-        for _ in 1..MAX_PAGE_STREAMS {
-            release.send(()).unwrap();
-            told.push(
-                closes
-                    .recv_timeout(Duration::from_secs(10))
-                    .expect("the next close once the last was answered"),
-            );
+            // Never greeted: the caller let it go before its Hello. A link
+            // in lines keeps its carrier's writing half in its own value,
+            // no thread's, so that goes with the last clone.
+            let mut linked = unlinked(form, echo());
+            linked.link().close("refused");
+            linked.let_go();
+            linked.nothing_left();
         }
-        told.sort_unstable();
-        assert_eq!(told, (1..=MAX_PAGE_STREAMS as u64).collect::<Vec<_>>());
-    }
-
-    /// A stream this side gives up, its reader fallen behind, is closed on
-    /// the node once its owner drops it, so it takes none of the node's
-    /// stream slots after: a full set of streams opens again (R2).
-    #[test]
-    fn a_stream_given_up_for_a_slow_reader_is_closed_on_the_node() {
-        let link = linked_node();
-        let given_up = link.page_proxy_stream().expect("a stream");
-        // The node's chunks for it, past what its reader holds.
-        let chunk = base64::engine::general_purpose::STANDARD.encode(b"x");
-        for _ in 0..=MAX_PAGE_PENDING {
-            link.inner.streams.data("inbound:test", 1, &chunk);
-        }
-        drop(given_up);
-        let open: Vec<_> = (0..MAX_PAGE_STREAMS)
-            .map(|index| {
-                link.page_proxy_stream()
-                    .unwrap_or_else(|error| panic!("stream {index} was refused: {error}"))
-            })
-            .collect();
-        assert_eq!(open.len(), MAX_PAGE_STREAMS);
-    }
-
-    /// Every background slot held by a Git watch, which runs until stopped:
-    /// a machine call still answers and a page stream still opens, writes
-    /// and reads at once, since each has its own lane at both ends (R4).
-    #[test]
-    fn machine_calls_and_page_streams_do_not_wait_behind_git_watches() {
-        let folder = tempfile::tempdir().unwrap();
-        let common = folder.path().join("common");
-        std::fs::create_dir_all(common.join("refs/heads")).unwrap();
-        let link = linked_node();
-        let (reported, reports) = mpsc::channel();
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let watches: Vec<_> = (0..crate::ssh::host::MAX_BACKGROUND_RUNNING)
-            .map(|_| {
-                let link = link.clone();
-                let common = common.to_string_lossy().into_owned();
-                let reported = reported.clone();
-                let stop = Arc::clone(&stop);
-                std::thread::spawn(move || {
-                    let _ = link.call_with_progress(
-                        Call::GitWatch {
-                            common_dirs: vec![common],
-                        },
-                        Duration::from_secs(60),
-                        &mut |_| {
-                            let _ = reported.send(());
-                            !stop.load(Ordering::SeqCst)
-                        },
-                    );
-                })
-            })
-            .collect();
-        for _ in 0..crate::ssh::host::MAX_BACKGROUND_RUNNING {
-            reports
-                .recv_timeout(Duration::from_secs(20))
-                .expect("a watch that reports");
-        }
-        let started = Instant::now();
-        let machine = link.call(
-            Call::Directory {
-                path: folder.path().to_string_lossy().into_owned(),
-            },
-            Duration::from_secs(10),
-        );
-        assert!(
-            !matches!(
-                machine,
-                Err(hide_node_link::LinkError::Busy | hide_node_link::LinkError::Unknown(_))
-            ),
-            "{machine:?}"
-        );
-        let mut stream = link.page_proxy_stream().expect("a stream");
-        stream.write_all(b"{\"id\":\"c\"}\n").unwrap();
-        assert_eq!(read_line(&mut stream), "{\"id\":\"c\"}\n");
-        assert!(
-            started.elapsed() < Duration::from_secs(4),
-            "the call and the stream waited {:?} behind Git watches",
-            started.elapsed()
-        );
-        stop.store(true, Ordering::SeqCst);
-        // A watch reports again on a change; the link ending ends the rest.
-        link.close("test finished");
-        for watch in watches {
-            watch.join().unwrap();
-        }
-    }
-
-    /// The link ending ends every stream on it: a blocked reader reads the
-    /// end, and a new stream is refused.
-    #[test]
-    fn the_link_ending_ends_its_streams() {
-        let link = linked_node();
-        let mut stream = link.page_proxy_stream().expect("a stream");
-        let reader = std::thread::spawn(move || {
-            let mut byte = [0_u8; 1];
-            stream.read(&mut byte)
-        });
-        link.close("test ended the link");
-        assert_eq!(
-            reader.join().unwrap().unwrap_err().kind(),
-            io::ErrorKind::ConnectionReset
-        );
-        assert!(link.page_proxy_stream().is_err());
-    }
-
-    fn answer_value(answer: hide_node_link::LinkAnswer) -> serde_json::Value {
-        match answer {
-            hide_node_link::LinkAnswer::Parsed(value) => value,
-            hide_node_link::LinkAnswer::Raw(raw) => serde_json::from_str(raw.get()).unwrap(),
-        }
-    }
-
-    /// A stream to the node's browser relay carries bytes both ways, and the
-    /// relay has its own cap: past it the next open is refused while page
-    /// streams still open, and one closing makes room (B15, D-20).
-    #[test]
-    fn browser_relay_streams_reach_the_node_s_relay_under_their_own_cap() {
-        let link = linked_node_with(Some(echo_relay()));
-        let mut open: Vec<_> = (0..hide_node_link::panes::MAX_BROWSER_STREAMS)
-            .map(|_| link.browser_relay_stream().expect("a stream under the cap"))
-            .collect();
-        open[0].write_all(b"GET /browser-relay/t\r\n").unwrap();
-        let mut read = [0_u8; 22];
-        open[0].read_exact(&mut read).unwrap();
-        assert_eq!(&read, b"GET /browser-relay/t\r\n");
-        let refused = link.browser_relay_stream().err().expect("past the cap");
-        assert!(matches!(refused, OpenError::Cap(4)), "{refused}");
-        link.page_proxy_stream()
-            .expect("a page stream beside a full relay");
-        open.pop();
-        link.browser_relay_stream().expect("room after a close");
-    }
-
-    /// The core's question for a capability reaches the node's gateway with
-    /// the scope the core decided, and the gateway's refusal comes back as
-    /// its reason; a node with no gateway refuses both the question and a
-    /// relay stream.
-    #[test]
-    fn the_node_s_gateway_answers_the_core_s_capability_question() {
-        let link = linked_node_with(Some(echo_relay()));
-        let scope = json!({"workspace": "local\u{0}/checkout", "area_id": "area"});
-        let answer = link
-            .call(
-                Call::BrowserGateway {
-                    scope: scope.clone(),
-                    relay: true,
-                },
-                CALL_TIMEOUT,
-            )
-            .expect("the gateway's answer");
-        assert_eq!(answer_value(answer), json!({"scope": scope, "relay": true}));
-        let refused = link
-            .call(
-                Call::BrowserGateway {
-                    scope: json!({"workspace": "refused"}),
-                    relay: false,
-                },
-                CALL_TIMEOUT,
-            )
-            .expect_err("the gateway's refusal");
-        assert!(
-            refused.to_string().contains("browser_control_unavailable"),
-            "{refused}"
-        );
-        let bare = linked_node();
-        let refused = bare
-            .call(
-                Call::BrowserGateway {
-                    scope,
-                    relay: false,
-                },
-                CALL_TIMEOUT,
-            )
-            .expect_err("no gateway");
-        assert!(
-            refused.to_string().contains("no browser relay"),
-            "{refused}"
-        );
-        let refused = bare.browser_relay_stream().err().expect("no relay");
-        assert!(
-            refused.to_string().contains("no browser relay"),
-            "{refused}"
-        );
+        // Greeted by a node of another protocol, which the caller refuses.
+        let (link, node) = node_in_lines(PROTOCOL_VERSION - 1);
+        let _: Hello = call_as(&link, Call::Hello, WITHIN).expect("its Hello");
+        drop(link);
+        node.join().unwrap();
     }
 }

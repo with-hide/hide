@@ -40,7 +40,7 @@
 
 mod streams;
 
-pub use streams::{PROOF_PRIORITY, Pipe, PipeRecv, PipeSend};
+pub use streams::{MAX_CHUNK, PROOF_PRIORITY, Pipe, PipeRecv, PipeSend, WINDOW};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufReader, Read, Write};

@@ -47,6 +47,7 @@ pub mod node_browser;
 pub mod node_cli;
 pub mod node_daemon;
 pub mod node_pages;
+mod node_streams;
 pub mod node_uploads;
 mod outside_open;
 pub mod page_forward;

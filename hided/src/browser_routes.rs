@@ -1390,23 +1390,43 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let input = far.duplicate();
             let end = far.shutdown_handle();
-            crate::screen_net::with_node_proxy(|proxy| {
-                let mut services = hide_host::serve::Services::none(
-                    hide_host::serve::LinkEnd::Shut(Box::new(move || end.shutdown())),
-                );
-                services.page_proxy = Some(proxy);
-                hide_host::serve::serve_with(input, far, services)
-            })
+            let carrier_end = far.shutdown_handle();
+            crate::node_streams::serve(
+                input,
+                far,
+                move || carrier_end.shutdown(),
+                None,
+                |input, output| {
+                    let services = hide_host::serve::Services::none(
+                        hide_host::serve::LinkEnd::Shut(Box::new(move || end.shutdown())),
+                    );
+                    hide_host::serve::serve_with(input, output, services)
+                },
+            )
             .unwrap();
         });
-        Arc::new(DevicePages {
-            link: hide_node::ssh::host::over_local_stream(
-                "device-pages-test",
-                near,
-                None,
-                Box::new(|_| {}),
+        let link = hide_node::ssh::host::over_local_stream(
+            "device-pages-test",
+            near,
+            None,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        // A device's link is greeted before any page is opened on it, on a
+        // thread of its own as a link's calls are (they block).
+        let greeting = link.clone();
+        std::thread::spawn(move || {
+            hide_node_link::call_as::<hide_node_link::protocol::Hello>(
+                &greeting,
+                hide_node_link::protocol::Call::Hello,
+                Duration::from_secs(30),
             )
-            .unwrap(),
+        })
+        .join()
+        .unwrap()
+        .expect("the fixture's node greets");
+        Arc::new(DevicePages {
+            link,
             worker: std::sync::Mutex::new(Some(worker)),
             displays: std::sync::Mutex::default(),
         })
@@ -1833,7 +1853,18 @@ mod tests {
             socket.write_u8(n as u8).await.unwrap();
             assert_eq!(origins[n].read_u8().await.unwrap(), n as u8);
         }
+        // The window closes a tunnel: its origin reads the end through the
+        // device and closes its own side, as a server does, which ends the
+        // tunnel and frees its place. A direction is a link stream's own,
+        // so the window's end alone leaves the origin's answer its way back.
         drop(sockets.pop());
+        let mut ended = origins.remove(sockets.len());
+        assert_eq!(
+            ended.read(&mut [0_u8; 1]).await.unwrap(),
+            0,
+            "the window's close did not reach its origin"
+        );
+        drop(ended);
         let (recovered, head) = tunnel(&b, port).await;
         assert!(head.starts_with("HTTP/1.1 200"), "after a close: {head}");
         origins.push(origin.accept().await.unwrap().0);
@@ -1986,11 +2017,13 @@ mod tests {
         pages.link.close("test complete");
     }
 
-    // The operator-approved queue-loss contract: an opaque close-delimited
-    // body must not turn into a successful short EOF in this window. The
-    // same socket reset also rejects a Content-Length body.
+    // A response larger than anything the link holds, to a window that
+    // reads slower than its origin writes: the origin waits for the window,
+    // so every byte arrives and the body ends where its origin ended it,
+    // with a length or without one. Before the link's streams waited for
+    // their reader, this window was cut about 3 MiB behind.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_slow_device_response_resets_the_windows_socket_for_both_http_lengths() {
+    async fn a_slow_window_gets_all_of_a_large_device_response_for_both_http_lengths() {
         use base64::Engine as _;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         const BYTES: usize = 50 * 1024 * 1024;
@@ -2029,10 +2062,12 @@ mod tests {
                 socket.write_all(head.as_bytes()).await.unwrap();
                 let chunk = [0x5a; 32 * 1024];
                 for _ in 0..BYTES / chunk.len() {
-                    if socket.write_all(&chunk).await.is_err() {
-                        break;
-                    }
+                    socket
+                        .write_all(&chunk)
+                        .await
+                        .expect("the window's connection was cut");
                 }
+                socket.shutdown().await.unwrap();
             });
             let mut browser =
                 tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
@@ -2050,24 +2085,30 @@ mod tests {
                 .write_all(b"GET /response HTTP/1.1\r\nHost: fixture\r\n\r\n")
                 .await
                 .unwrap();
-            // Stop reading until the origin has offered its large response.
-            // There is no timer that assumes when the queue has filled.
-            tokio::time::timeout(Duration::from_secs(30), sending)
-                .await
-                .unwrap()
-                .unwrap();
-            let mut response = Vec::new();
-            let result =
-                tokio::time::timeout(Duration::from_secs(30), browser.read_to_end(&mut response))
-                    .await
-                    .unwrap();
-            assert_eq!(
-                result.unwrap_err().kind(),
-                std::io::ErrorKind::ConnectionReset,
-                "Content-Length={length}, bytes={}",
-                response.len()
-            );
-            assert!(response.len() < BYTES);
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(browser.read_u8().await.unwrap());
+            }
+            let mut received = 0;
+            let mut chunk = vec![0_u8; 64 * 1024];
+            let whole = tokio::time::timeout(Duration::from_secs(300), async {
+                loop {
+                    let read = browser.read(&mut chunk).await.unwrap_or_else(|error| {
+                        panic!("Content-Length={length}: cut after {received} bytes: {error}")
+                    });
+                    if read == 0 {
+                        break;
+                    }
+                    assert!(chunk[..read].iter().all(|byte| *byte == 0x5a));
+                    received += read;
+                    // The window's deliberately limited rate is the workload.
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+            assert!(whole.is_ok(), "Content-Length={length}: the response hung");
+            assert_eq!(received, BYTES, "Content-Length={length}");
+            sending.await.unwrap();
             pages.link.close("test complete");
         }
     }
