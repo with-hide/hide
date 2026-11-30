@@ -9,7 +9,8 @@
 // is the rows a device reached over SSH or WSL opens on (operator decision
 // 2026-11-24, Doop canvas 1N77v1reLZ), one `frame` per state of that
 // canvas: the list, each condition a machine can be in beside 서버로 연결,
-// a switch under way, done, failed and refused, a switched machine opened,
+// a switch under way, done, failed (`4-e`: the older Hide there could not be
+// updated) and refused, a switched machine opened,
 // one that restarted with nobody logged in, and how to turn automatic
 // login on;
 // `view=update` is two Hides too far apart to connect (B22): the
@@ -55,6 +56,9 @@ const PEERS: Peer[] = [
   // keeps at its own version (B23).
   peer("0", "render-box", { opens: "active", update: "updating" }),
   peer("1", "WSL Debian", { opens: "active", path: "local", update: "update_rolled_back" }),
+  // An update Retry cannot change says nothing on the row: it runs on, and
+  // the cause is in the log and `hide device list`.
+  peer("2", "Lab box", { opens: "active", update: "update_failed" }),
 ];
 
 /** Hides too far apart to connect (B22): one this computer opens and may ask, one it asked, and one that opens this computer and asked it. */
@@ -121,6 +125,7 @@ const WAYS: Record<string, WaysFrame> = {
   "4-b": { ...MINI_SERVER, open: "mac-mini", look: { kind: "auto_login_on" }, landed: "mac-mini" },
   "4-c": mini({ kind: "auto_login_on" }, { outcome: { kind: "failed", reason: "ssh_core_not_started" } }),
   "4-d": mini({ kind: "auto_login_on" }, { outcome: { kind: "held", by: "Office MacBook", terminals: 3 } }),
+  "4-e": build({ kind: "linger_on" }, { outcome: { kind: "failed", reason: "ssh_not_updated" } }),
   "5": { devices: [server("build-server", "build-server", "i", LINUX)], peers: [peer("i", "build-server", { opens: "active" })], open: "build-server", look: { kind: "linger_on" } },
   "5-b": { devices: MINI_SERVER.devices, peers: [peer("b", "Mac mini", { opens: "active", connected: false, path: null })], look: { kind: "signed_out" }, down: ["mac-mini"] },
   "6": mini({ kind: "auto_login_off", how: true }),
@@ -162,7 +167,11 @@ export function PairingScene({ params }: { params: URLSearchParams }) {
       createActions((event) => {
         if (frame && event.kind === "pairing_look_switch") {
           const { request_id, device } = event.payload as { request_id?: unknown; device?: unknown };
-          queueMicrotask(() => useShellStore.setState({ pairingResult: lookAnswer(frame, request_id, device) }));
+          queueMicrotask(() => {
+            useShellStore.setState({ pairingResult: lookAnswer(frame, request_id, device) });
+            // How the frame's press ended, drawn after the read the opened row makes, which clears an earlier one.
+            if (frame.outcome && frame.open !== undefined && frame.open === device) useUiStore.getState().setSwitchOutcome(frame.open, frame.outcome);
+          });
         }
         return true;
       }),
