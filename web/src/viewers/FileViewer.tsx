@@ -3,7 +3,7 @@
 // kind for. Every viewer reads the same way - hided file bytes behind the
 // checkout boundary - and every failure is one line in the document's place.
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFPageProxy } from "pdfjs-dist";
 import { loadPdfjs } from "./pdfjs";
 import type { Actions } from "../actions";
@@ -14,9 +14,10 @@ import type { EditorDocumentSnapshot } from "../snapshot";
 import { useShellStore } from "../store";
 import { PdfPages } from "./pdfPages";
 import { useFileBytes, type FileBytesState } from "./useFileBytes";
+import { useZoomableImage } from "./zoomableImage";
 import { useViewerZoom, type LayoutAt } from "./useViewerZoom";
 import { isVideoPath, videoMime } from "./video";
-import { columnLayout, imageFit, pdfFit, type Layout, type Size } from "./viewerZoom";
+import { columnLayout, pdfFit, type Layout, type Size } from "./viewerZoom";
 import { bytesRevision, cropToPng, RegionHint, RegionLayer, type RegionPage, type RegionSource } from "../ViewComments";
 import { commentsOn, noteReadable } from "../viewFeedback";
 import type { ViewRect } from "../snapshot";
@@ -75,18 +76,10 @@ function ImageView({ path, displayId, comments }: { path: string; displayId: str
 export function ImageBody({ path, state, displayId, comments }: { path: string; state: FileBytesState; displayId: string; comments?: ViewerComments }) {
   const { t } = useInterfaceTranslation();
   const url = useBlob(state, "image/*");
-  const [natural, setNatural] = useState<Size | null>(null);
-  const [decodeFailed, setDecodeFailed] = useState(false);
-  const layoutAt = useMemo<LayoutAt>(
-    () => (natural ? (zoom, viewport) => columnLayout([scaled(natural, imageFit(natural, viewport) * zoom)], viewport, "center") : null),
-    [natural],
-  );
-  const { zoom, layout, viewport, scroller, scrollerRef } = useViewerZoom(displayId, layoutAt);
-  const box = layout?.boxes[0];
-  const pannable = !!layout && !!viewport && (layout.width > viewport.width || layout.height > viewport.height);
-  const pan = usePan(scroller, pannable);
+  const view = useZoomableImage(displayId);
+  const { natural, box } = view;
   const image = useRef<HTMLImageElement>(null);
-  const failed = state.status === "failed" || decodeFailed;
+  const failed = state.status === "failed" || view.failed;
   useReadable(displayId, failed ? false : natural ? true : null);
   const revision = useRevision(state, displayId, comments);
   const regions = useMemo<RegionSource | null>(() => {
@@ -98,34 +91,13 @@ export function ImageBody({ path, state, displayId, comments }: { path: string; 
     };
   }, [box, natural, revision]);
   if (state.status === "failed") return <ViewerNotice state="image-failed" reason={t("documents.imageUnavailable", { reason: state.reason })} />;
-  if (decodeFailed) return <ViewerNotice state="image-failed" reason={t("documents.imageUnavailable", { reason: "decode_failed" })} />;
+  if (view.failed) return <ViewerNotice state="image-failed" reason={t("documents.imageUnavailable", { reason: "decode_failed" })} />;
   if (!url) return <ViewerNotice state="image-loading" reason={t("documents.imageLoading")} />;
   return (
-    <div
-      ref={scrollerRef}
-      className={`relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] [scrollbar-gutter:stable] ${pannable ? (pan.dragging ? "cursor-grabbing" : "cursor-grab") : ""}`}
-      data-viewer="image"
-      data-viewer-zoom={zoom}
-      {...pan.handlers}
-    >
+    <div {...view.scroller} data-viewer="image">
       <RegionHint displayId={displayId} />
-      <div className="relative" style={layout ? { width: layout.width, height: layout.height } : undefined}>
-        <img
-          ref={image}
-          src={url}
-          alt={path}
-          draggable={false}
-          className="absolute select-none"
-          // Preflight caps an image at its container's width, and `max-w-none`
-          // is the zero spacing token here, so the drawn size is lifted inline.
-          style={box ? { left: box.left, top: box.top, width: box.width, height: box.height, maxWidth: "none" } : { visibility: "hidden" }}
-          onLoad={(event) => {
-            const image = event.currentTarget;
-            if (image.naturalWidth > 0 && image.naturalHeight > 0) setNatural({ width: image.naturalWidth, height: image.naturalHeight });
-            else setDecodeFailed(true);
-          }}
-          onError={() => setDecodeFailed(true)}
-        />
+      <div {...view.sizer}>
+        <img ref={image} src={url} alt={path} {...view.image} />
         {regions && comments ? <RegionLayer displayId={displayId} path={path} source={regions} workspace={comments.workspace} actions={comments.actions} /> : null}
       </div>
     </div>
@@ -134,37 +106,6 @@ export function ImageBody({ path, state, displayId, comments }: { path: string; 
 
 function scaled(size: Size, scale: number): Size {
   return { width: size.width * scale, height: size.height * scale };
-}
-
-/** Dragging a zoomed image moves it under the pointer, as a hand tool does. */
-function usePan(scroller: HTMLElement | null, pannable: boolean) {
-  const [dragging, setDragging] = useState(false);
-  const from = useRef<{ pointer: number; x: number; y: number; left: number; top: number } | null>(null);
-  const end = (event: PointerEvent<HTMLElement>) => {
-    if (from.current?.pointer !== event.pointerId) return;
-    from.current = null;
-    setDragging(false);
-  };
-  return {
-    dragging,
-    handlers: {
-      onPointerDown: (event: PointerEvent<HTMLElement>) => {
-        // A press on the scroller itself is on its scroll bar.
-        if (!pannable || !scroller || event.button !== 0 || event.target === event.currentTarget) return;
-        from.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop };
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setDragging(true);
-      },
-      onPointerMove: (event: PointerEvent<HTMLElement>) => {
-        const start = from.current;
-        if (!start || start.pointer !== event.pointerId || !scroller) return;
-        scroller.scrollLeft = start.left - (event.clientX - start.x);
-        scroller.scrollTop = start.top - (event.clientY - start.y);
-      },
-      onPointerUp: end,
-      onPointerCancel: end,
-    },
-  };
 }
 
 function VideoView({ path }: { path: string }) {

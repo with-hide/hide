@@ -24,11 +24,21 @@ function DialogOverlay({ className, ...props }: ComponentProps<typeof DialogPrim
   return <DialogPrimitive.Overlay data-slot="dialog-overlay" className={cn("fixed inset-0 z-50 bg-scrim", className)} {...props} />;
 }
 
+/** A modal's box: a card in the middle of the window, or a picture's viewer that fills it with no box at all. */
+const CONTENT = {
+  dialog: "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%-var(--spacing-xxl))] w-(--size-worktree-dialog) max-w-[calc(100%-var(--spacing-xxl))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-dialog text-body text-popover-foreground shadow-modal outline-none",
+  viewer: "fixed inset-0 z-50 flex flex-col text-body text-foreground outline-none",
+} as const;
+
 /**
  * The modal surface. Closing hands the keyboard back to whatever held it when
  * the dialog opened, a terminal included, or to `returnFocusTo` when its owner
  * names the place. `initialFocus="container"` focuses
  * the surface itself, so an irreversible choice has no default (design 6).
+ * `variant="viewer"` is a picture opened large over the place it came from:
+ * the content fills the window with no surface of its own, and the scrim
+ * under it also blurs what is behind it; every other modal is a card that
+ * only dims it.
  */
 function DialogContent({
   className,
@@ -38,23 +48,21 @@ function DialogContent({
   onOpenAutoFocus,
   onCloseAutoFocus,
   returnFocusTo,
+  variant = "dialog",
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean; initialFocus?: "first" | "container"; returnFocusTo?: () => HTMLElement | null }) {
+}: ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean; initialFocus?: "first" | "container"; returnFocusTo?: () => HTMLElement | null; variant?: keyof typeof CONTENT }) {
   const { t } = useInterfaceTranslation();
   const surface = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(true, returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
   return (
     <ModalSurface>
       <DialogPrimitive.Portal>
-        <DialogOverlay />
+        <DialogOverlay className={variant === "viewer" ? "backdrop-blur-(--blur-scrim)" : undefined} />
         <DialogPrimitive.Content
           ref={surface}
           data-slot="dialog-content"
           data-modal-surface="true"
-          className={cn(
-            "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%-var(--spacing-xxl))] w-(--size-worktree-dialog) max-w-[calc(100%-var(--spacing-xxl))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-dialog text-body text-popover-foreground shadow-modal outline-none",
-            className,
-          )}
+          className={cn(CONTENT[variant], className)}
           onOpenAutoFocus={(event) => {
             onOpenAutoFocus?.(event);
             if (event.defaultPrevented || initialFocus !== "container") return;

@@ -4,10 +4,12 @@
 // `hide` calls the reader named by tool call id, and where the sessions it
 // names run, beside the agent rows, the plan and the mission those resolve
 // to. Nothing leaves the page: the panel's open, close and input go nowhere.
-import { useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { ThreadPanel } from "../components/desk/thread-panel";
 import { SessionHead } from "../components/desk/desk-session";
+import { sampleShot } from "../components/sample-shot";
+import { keepSent } from "../deskComposer";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskJob } from "../desk";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -29,7 +31,38 @@ export const DESK_THREAD_SCENES = [
   { state: "sleeping", label: "Thread from the store: asleep, dimmed with the sleep card in its middle and no box (operator decision 2026-11-28, A-1)" },
   { state: "waking", label: "Thread from the store: waking, how old the resumed conversation is" },
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
+  { state: "pictures", label: "Thread from the store: a message with a picture it sent and one its record holds, each a press (operator decision 2026-11-30)" },
+  { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
 ] as const;
+
+/** The stage the pictures scenes' sent file was staged under, and the name the operator's file had. */
+const PICTURE_STAGE = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c-0";
+const PICTURE_NAME = "결제 화면.png";
+/** The pictures scenes' message as the composer typed it: the sent file's quoted path before the words. */
+const PICTURE_WORDS = `"/Users/me/.hide/state/attachments/${PICTURE_STAGE}-${PICTURE_NAME}" 이 화면 왜 깨져? 헤더가 잘려 보여`;
+
+/** The token-drawn sample screen (`sampleShot`) as its SVG text, for a sent file's bytes and a recorded image's base64. */
+const sampleSvg = () => decodeURIComponent(sampleShot().slice(sampleShot().indexOf(",") + 1));
+
+/** The picture the composer sent, kept once as this window keeps a sent thumbnail. */
+let sentKept = false;
+function keepSentPicture() {
+  if (sentKept) return;
+  sentKept = true;
+  keepSent(PICTURE_STAGE, PICTURE_NAME, new Blob([sampleSvg()], { type: "image/svg+xml" }));
+}
+
+/** The message of the pictures scenes: a file the composer sent, the words, and an image the record holds. */
+function picturesPage(): ThreadPage {
+  return {
+    record: "r1", start: 0, updates: [
+      asked(PICTURE_WORDS),
+      { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/svg+xml", data: btoa(sampleSvg()) } },
+      said("헤더 폭 계산이 좁은 화면에서 제목 칩까지 빼 버려서 그래요. 고칠게요."),
+    ],
+    parts: {}, sessions: {},
+  };
+}
 
 /** What the agent row says of its sleep in each sleeping scene. */
 const SLEEPS: Partial<Record<SceneState, AgentSleep>> = {
@@ -148,6 +181,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   const theme = params.get("theme") === "light" ? "light" : "dark";
   const state = (params.get("state") ?? "live") as SceneState;
   if (!DESK_THREAD_SCENES.some((scene) => scene.state === state)) throw new Error(`Unknown Desk thread scene ${state}`);
+  if (state === "pictures" || state === "picture-open") keepSentPicture();
   const now = useMemo(() => Date.now(), []);
   const jobs = useMemo(() => storyJobs(now), [now]);
   const actions = useMemo(() => createActions(() => true), []);
@@ -181,6 +215,8 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       sleeping: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       waking: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
+      pictures: thread(job.pane_id!, picturesPage()),
+      "picture-open": thread(job.pane_id!, picturesPage()),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -190,6 +226,21 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
   }, [job, missions, now, plan, state, theme, params]);
+
+  // The open picture is reached as the operator reaches it: a press on the message's first picture, once the conversation draws it.
+  useEffect(() => {
+    if (state !== "picture-open") return undefined;
+    const press = () => {
+      const first = document.querySelector<HTMLElement>("[data-desk-attachment-open]");
+      if (!first) return false;
+      first.click();
+      return true;
+    };
+    if (press()) return undefined;
+    const watch = new MutationObserver(() => { if (press()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [state]);
 
   return (
     <TooltipProvider>

@@ -262,7 +262,8 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
       const id = `pane-narrow-child-${index}`;
       return { ...childExamples[0]!, id, pane_id: id, identity_label: `자식 ${index + 1}`, lineage_parent_pane_id: "narrow", lineage_path_pane_ids: ["narrow", id], lineage_child_pane_ids: [], state: { ...childExamples[0]!.state, tree_rank: index + 1 } };
     });
-    const headerAgents = [...HEADERS.map(([id]) => id), ...PANE_HEADER_CASES.map(([id]) => id)].map((id) => ({ ...seed, id, pane_id: id, subagents: SUBAGENT_CASES[id], subagent_rows: subagentRows(SUBAGENT_CASES[id], Date.now()),
+    // Each case's agent has a conversation to read, so its head carries the conversation toggle as a live pane's does.
+    const headerAgents = [...HEADERS.map(([id]) => id), ...PANE_HEADER_CASES.map(([id]) => id)].map((id) => ({ ...seed, id, pane_id: id, thread_capability: "ready" as const, subagents: SUBAGENT_CASES[id], subagent_rows: subagentRows(SUBAGENT_CASES[id], Date.now()),
       identity_label: PANE_HEADER_CASES.some(([caseId]) => caseId === id) ? "Group tab 기능 설계" : seed.identity_label,
       device_id: id === "device" ? "mini" : seed.device_id,
       lineage_path_pane_ids: [id],

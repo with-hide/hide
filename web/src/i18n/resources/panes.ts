@@ -4,7 +4,6 @@ import type { Catalog, Catalogs } from "../schema";
 // Attachment caps come from the existing attachment constants at the call site.
 
 export const panesEnglish = {
-  "panes.conversation.label": "Conversation",
   "panes.conversation.show": "View conversation",
   "panes.conversation.pending": "Finding the session",
   "panes.conversation.reclaim": "View here again",
@@ -258,7 +257,6 @@ export const panesEnglish = {
 } as const;
 
 const ko = {
-  "panes.conversation.label": "대화",
   "panes.conversation.show": "대화로 보기",
   "panes.conversation.pending": "세션을 찾는 중",
   "panes.conversation.reclaim": "여기서 다시 보기",
@@ -512,7 +510,6 @@ const ko = {
 } satisfies Catalog<typeof panesEnglish>;
 
 const zhCN = {
-  "panes.conversation.label": "对话",
   "panes.conversation.show": "查看对话",
   "panes.conversation.pending": "正在查找会话",
   "panes.conversation.reclaim": "在这里重新查看",
@@ -766,7 +763,6 @@ const zhCN = {
 } satisfies Catalog<typeof panesEnglish>;
 
 const ja = {
-  "panes.conversation.label": "会話",
   "panes.conversation.show": "会話を表示",
   "panes.conversation.pending": "セッションを検索中",
   "panes.conversation.reclaim": "ここでもう一度表示",

@@ -1,5 +1,5 @@
 // The pane's real conversation parts, shown over its terminal and returned to the same screen.
-import { MessageSquareIcon } from "lucide-react";
+import { MessageCircleMoreIcon } from "lucide-react";
 import { useMemo } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { threadLines } from "../../desk";
@@ -25,7 +25,7 @@ export function ConversationScene({ at }: SceneProps) {
     <style>{SCENE_CSS}</style>
     <header className="flex h-(--size-pane-header) shrink-0 items-center gap-sm border-b border-border bg-card px-sm text-caption">
       <span className="min-w-0 flex-1 truncate">{t("whatsNewScene.conversation.title")}</span>
-      <Button variant={open ? "tint" : "ghost"} size="sm" aria-pressed={open}><MessageSquareIcon />{t("panes.conversation.label")}</Button>
+      <Button variant={open ? "tint" : "ghost"} size="icon-sm" aria-pressed={open}><MessageCircleMoreIcon /></Button>
     </header>
     <div className="relative min-h-0 flex-1">
       <pre className="absolute inset-0 p-md font-mono text-caption text-muted-foreground">{`> ${prompt}\n${reply}\n`}</pre>
@@ -33,6 +33,6 @@ export function ConversationScene({ at }: SceneProps) {
         <ThreadView job={null} lines={lines} composer={{ value: "", tray, onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
       </div> : null}
     </div>
-    <ScenePointer left={89} top={8} shown={(at > 500 && at < 2_000) || (at > 6_500 && at < 8_000)} pressed={at >= 1_500 && at < 2_000 || at >= 7_500} />
+    <ScenePointer left={95} top={8} shown={(at > 500 && at < 2_000) || (at > 6_500 && at < 8_000)} pressed={at >= 1_500 && at < 2_000 || at >= 7_500} />
   </div>;
 }
