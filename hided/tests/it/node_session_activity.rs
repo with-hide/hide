@@ -156,7 +156,7 @@ fn assert_activity(answer: &Value, path: &Path) {
         .as_millis() as u64;
     assert_eq!(
         answer["ok"],
-        json!({"modified_at_unix_ms":modified, "bytes":metadata.len()})
+        json!({"modified_at_unix_ms":modified, "bytes":metadata.len(), "write_mark":metadata.len()})
     );
 }
 

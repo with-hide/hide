@@ -454,6 +454,7 @@ pub fn answer_schemas() -> Value {
 const OMITTED: &[&str] = &[
     "ack_command",
     "bell_failure",
+    "last_write_mark",
     "names",
     "resting_since_unix_ms",
 ];

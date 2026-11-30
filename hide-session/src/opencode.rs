@@ -389,9 +389,14 @@ pub(crate) fn activity(
                     cwd: request.cwd.as_deref(),
                 },
             )?;
+            let newest = newest_write(connection, schema, id, &proven)?;
             Ok(crate::session_activity::SessionActivity {
-                modified_at_unix_ms: newest_write(connection, schema, id, &proven)?,
+                modified_at_unix_ms: newest,
                 bytes: proven.messages,
+                // A row's own write time is the conversation's content, moved
+                // by every message and part the agent writes; the database
+                // file's time is not read.
+                write_mark: Some(newest),
             })
         },
     )??)

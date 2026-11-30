@@ -1,6 +1,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use hide_session::session_activity::SessionActivity;
+
 use super::ledger::{Ledger, encoded_len};
 use super::{Actor, FILE_LIMIT, INACTIVITY_MS, QUESTION_WINDOW_MS, SECOND_WARNING_MS, WATCH_LIMIT};
 
@@ -48,6 +50,14 @@ pub struct Watch {
     /// waiting notice ([`waiting`]). Left out of the file while none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resting_since_unix_ms: Option<u64>,
+    /// The target's session's write mark at the last look that answered
+    /// ([`SessionActivity::mark`]): only a look whose mark moved is the
+    /// target's writing ([`SessionActivity::wrote_since`]). Left out of the
+    /// file while none; a watch with none (a new one, or one an older core
+    /// saved) takes its first look as where the session stands, not as
+    /// activity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_write_mark: Option<u64>,
     /// The engine connection `last_status` and `last_state_change_seq` were
     /// read on ([`StateRead::engine`]). Memory only: a core that starts again
     /// connects to every engine anew, so a loaded watch has none, and its first
@@ -263,6 +273,7 @@ pub fn start(
         generation: 0,
         operator_notified: false,
         resting_since_unix_ms: None,
+        last_write_mark: None,
         last_engine: None,
     };
     ledger.watches.push(watch.clone());
@@ -341,7 +352,8 @@ pub struct Reading {
     /// The engine connection the status was read on ([`StateRead::engine`]).
     pub engine: Option<String>,
     pub status_changed_at_unix_ms: u64,
-    pub session_modified_at_unix_ms: Option<u64>,
+    /// The look at the target's session, when one answered this tick.
+    pub session: Option<SessionActivity>,
     pub failure: Option<String>,
     pub gone: bool,
     /// The target's own row says it stopped on a question of its own,
@@ -430,14 +442,23 @@ pub fn tick(ledger: &mut Ledger, readings: &[Reading], now: u64) -> Result<Tick,
             watch.last_state_change_seq = reading.state_change_seq;
             watch.last_engine = reading.engine.clone();
         }
-        let activity = if reading.status_available {
-            reading
-                .session_modified_at_unix_ms
-                .unwrap_or(0)
-                .max(watch.status_changed_at_unix_ms)
-                .min(now)
-        } else {
+        // The session is activity only when the agent wrote to it since the
+        // last look that answered, and then at this tick: a file time is
+        // never compared (`SessionActivity::wrote_since`).
+        let wrote = reading.session.as_ref().is_some_and(|session| {
+            watch
+                .last_write_mark
+                .is_some_and(|mark| session.wrote_since(mark))
+        });
+        if let Some(session) = &reading.session {
+            watch.last_write_mark = Some(session.mark());
+        }
+        let activity = if !reading.status_available {
             watch.last_activity_at_unix_ms
+        } else if wrote {
+            now
+        } else {
+            watch.status_changed_at_unix_ms.min(now)
         };
         watch.activity_failures = if reading.failure.is_some() {
             watch
@@ -603,6 +624,15 @@ mod tests {
             session: Some(format!("session-{id}")),
         }
     }
+    /// A look at a session whose write mark is `mark`.
+    fn look(modified_at_unix_ms: u64, mark: u64) -> SessionActivity {
+        SessionActivity {
+            modified_at_unix_ms,
+            bytes: mark,
+            write_mark: Some(mark),
+        }
+    }
+
     fn reading(id: &str, activity: u64) -> Reading {
         Reading {
             id: id.into(),
@@ -611,7 +641,7 @@ mod tests {
             state_change_seq: Some(activity),
             engine: None,
             status_changed_at_unix_ms: activity,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: None,
             gone: false,
             asking: false,
@@ -961,31 +991,31 @@ mod tests {
 
     /// with-hide/hide#3144: a reading whose activity is behind the
     /// episode's moves no clock back. Its two forms at the tick: a session
-    /// time behind the episode (a session reference that resolves to an
-    /// older or replaced file, a device's clock behind this machine's), and
-    /// a session read that failed (a device helper busy or down, a capacity
-    /// refusal), which leaves only the older status time. Neither is a
-    /// question or a quiet: a backward reading that comes and goes tells the
-    /// parent nothing however often, and one that stays is told once, as
-    /// quiet, when the full window has passed since the episode's last
-    /// activity.
+    /// look whose time is behind the episode with nothing new written (a
+    /// device's clock behind this machine's), and a session read that failed
+    /// (a device helper busy or down, a capacity refusal), which leaves only
+    /// the older status time. Neither is a question or a quiet: a backward
+    /// reading that comes and goes tells the parent nothing however often,
+    /// and one that stays is told once, as quiet, when the full window has
+    /// passed since the episode's last activity.
     #[test]
     fn a_reading_whose_activity_goes_backwards_is_neither_a_question_nor_quiet() {
         let backwards = [
-            ("session time behind", Some(30 * 60_000), None),
-            ("session read failed", None, Some("helper_busy")),
+            ("session time behind", true, None),
+            ("session read failed", false, Some("helper_busy")),
         ];
-        for (source, modified, failure) in backwards {
-            let back = |reading: Reading| Reading {
-                session_modified_at_unix_ms: modified,
+        for (source, looked, failure) in backwards {
+            // A look that reaches where the last one did, its time behind.
+            let back = |reading: Reading, bytes: u64| Reading {
+                session: looked.then_some(look(30 * 60_000, bytes)),
                 failure: failure.map(str::to_owned),
                 ..reading
             };
             let mut ledger = Ledger::default();
             let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
-            // The child's session file moves on every tick but the lapsed ones.
+            // The child writes to its session on every tick but the lapsed ones.
             let active = |now: u64| Reading {
-                session_modified_at_unix_ms: Some(now),
+                session: Some(look(now, now)),
                 ..reading(&watch.id, 10)
             };
             let mut now = 60 * 60_000;
@@ -995,7 +1025,7 @@ mod tests {
                     tick(&mut ledger, &[active(now)], now).unwrap();
                 }
                 now += TICK_MS;
-                tick(&mut ledger, &[back(reading(&watch.id, 10))], now).unwrap();
+                tick(&mut ledger, &[back(reading(&watch.id, 10), now - TICK_MS)], now).unwrap();
                 assert!(
                     summaries(&ledger).is_empty(),
                     "{source} at {now} is told: {:?}",
@@ -1004,7 +1034,7 @@ mod tests {
             }
             let last = now - TICK_MS;
             assert_eq!(ledger.watches[0].last_activity_at_unix_ms, last, "{source}");
-            let stays = back(reading(&watch.id, 10));
+            let stays = back(reading(&watch.id, 10), last);
             tick(
                 &mut ledger,
                 std::slice::from_ref(&stays),
@@ -1169,6 +1199,119 @@ mod tests {
                 "the operator is told at minute {minute}"
             );
         }
+    }
+
+    /// Mission-119 file-time: a resting target whose session file's time
+    /// moves with nothing new at its end (Claude Code 2.1.332 moved a resting
+    /// session's time an hour in, its size and last record unchanged) has not
+    /// moved: its rest's hour stands and is told once. A record at the end
+    /// does end the rest, and so does one whose file time is behind the
+    /// episode (a device's clock behind this machine's): no file time is
+    /// compared.
+    #[test]
+    fn a_session_time_that_moves_with_no_new_record_keeps_the_rest_and_a_record_ends_it() {
+        // (bytes the session reaches from minute 59, its time from then)
+        let behind = 5;
+        for (bytes, modified) in [
+            (772_159, 10 + 59 * TICK_MS - 1),
+            (774_224, 10 + 59 * TICK_MS - 1),
+            (774_224, behind),
+        ] {
+            let mut ledger = Ledger::default();
+            let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+            let mut told = Vec::new();
+            for minute in 1..=90 {
+                let now = 10 + minute * TICK_MS;
+                let session = if minute < 59 {
+                    look(10, 772_159)
+                } else {
+                    look(modified, bytes)
+                };
+                let reading = Reading {
+                    rests: true,
+                    session: Some(session),
+                    ..reading(&watch.id, 10)
+                };
+                tick(&mut ledger, &[reading], now).unwrap();
+                if told.is_empty() && ledger.watches[0].warning_count == 1 {
+                    told.push((minute, summaries(&ledger)));
+                }
+            }
+            if bytes == 772_159 {
+                assert_eq!(
+                    told,
+                    [(
+                        61,
+                        vec![format!(
+                            "Still waiting for 60 minutes (watch {}).",
+                            watch.id
+                        )]
+                    )],
+                    "a time that moves with nothing written is not movement"
+                );
+            } else {
+                assert!(told.is_empty(), "{modified}: {told:?}");
+                assert_eq!(
+                    ledger.watches[0].resting_since_unix_ms,
+                    Some(10 + 59 * TICK_MS),
+                    "{modified}: the new record starts a new stretch"
+                );
+            }
+        }
+    }
+
+    /// Across a core restart: what the target wrote while the core was down
+    /// is its movement, dated at the first tick after the start, so a notice
+    /// can come later, never earlier or falsely; and a watch an older core
+    /// saved, which holds no write mark, takes its first look as where the
+    /// session stands, so its rest's hour still comes once.
+    #[test]
+    fn across_a_restart_a_write_counts_at_the_first_tick_and_an_older_watch_starts_from_its_first_look()
+     {
+        let resting = |id: &str, mark: u64| Reading {
+            rests: true,
+            session: Some(look(10, mark)),
+            ..reading(id, 10)
+        };
+        let mut ledger = Ledger::default();
+        let watch = start(&mut ledger, &actor("parent"), &actor("child"), 10).unwrap();
+        for minute in 1..=30 {
+            tick(&mut ledger, &[resting(&watch.id, 100)], 10 + minute * TICK_MS).unwrap();
+        }
+        let saved = ledger.bytes().unwrap();
+
+        // Down for twenty minutes, while the target wrote once.
+        let mut restarted: Ledger = serde_json::from_slice(&saved).unwrap();
+        let back = 10 + 50 * TICK_MS;
+        tick(&mut restarted, &[resting(&watch.id, 200)], back).unwrap();
+        assert_eq!(restarted.watches[0].last_activity_at_unix_ms, back);
+        assert_eq!(restarted.watches[0].resting_since_unix_ms, Some(back));
+
+        // The same file as an older core wrote it, with no write mark.
+        let mut value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        for watch in value["watches"].as_array_mut().unwrap() {
+            watch.as_object_mut().unwrap().remove("last_write_mark").unwrap();
+        }
+        let mut older: Ledger = serde_json::from_value(value).unwrap();
+        let mut told = Vec::new();
+        for minute in 50..=70 {
+            tick(&mut older, &[resting(&watch.id, 200)], 10 + minute * TICK_MS).unwrap();
+            if told.is_empty() && older.watches[0].warning_count == 1 {
+                told.push((minute, summaries(&older)));
+            }
+        }
+        assert_eq!(older.watches[0].last_write_mark, Some(200));
+        assert_eq!(
+            told,
+            [(
+                61,
+                vec![format!(
+                    "Still waiting for 60 minutes (watch {}).",
+                    watch.id
+                )]
+            )],
+            "the first look after the load is not movement"
+        );
     }
 
     /// The notice is made only on a tick that rests. A rest that ends before
@@ -1528,7 +1671,7 @@ mod tests {
             state_change_seq: None,
             engine: None,
             status_changed_at_unix_ms: 1,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: None,
             gone: false,
             asking: false,
@@ -1627,6 +1770,7 @@ mod tests {
                 for watch in &mut ledger.watches {
                     watch.last_status = "idle".into();
                     watch.last_state_change_seq = Some(1);
+                    watch.last_write_mark = Some(1);
                 }
                 ledger.watches[1].warning_count = 1;
                 ledger.watches[1].first_warning_at_unix_ms = Some(10);
@@ -1646,7 +1790,7 @@ mod tests {
                 let mut exit = reading(&gone.id, 1);
                 exit.gone = true;
                 let mut resumed = reading(&reset.id, 1);
-                resumed.session_modified_at_unix_ms = Some(now);
+                resumed.session = Some(look(now, 2));
                 let mut readings = vec![exit, resumed, reading(&due.id, 1)];
                 if reverse {
                     readings.reverse();
@@ -1734,13 +1878,14 @@ mod tests {
         let mut ledger = Ledger::default();
         let parent = actor("parent");
         let watch = start(&mut ledger, &parent, &actor("target"), 1).unwrap();
+        ledger.watches[0].last_write_mark = Some(1);
         let first = 1 + INACTIVITY_MS;
         tick(&mut ledger, &[reading(&watch.id, 1)], first).unwrap();
         assert_eq!(ledger.watches[0].first_warning_at_unix_ms, Some(first));
         ledger.watches[0].operator_notified = true;
         let accepted_activity = first + 1;
         let mut resumed = reading(&watch.id, 1);
-        resumed.session_modified_at_unix_ms = Some(accepted_activity);
+        resumed.session = Some(look(1, 2));
         tick(&mut ledger, &[resumed], accepted_activity).unwrap();
         assert_eq!(ledger.watches[0].warning_count, 0);
         assert!(

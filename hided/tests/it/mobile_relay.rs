@@ -1082,7 +1082,7 @@ async fn an_operator_notice_reaches_an_app_phone_through_the_relay() {
             state_change_seq: Some(activity),
             engine: None,
             status_changed_at_unix_ms: activity,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: None,
             gone: false,
             asking: false,

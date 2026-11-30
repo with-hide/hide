@@ -584,7 +584,7 @@ fn read_activity(work: WatchWork) -> watch::Reading {
         state_change_seq: work.state_change_seq,
         engine: None,
         status_changed_at_unix_ms: work.status_changed_at_unix_ms,
-        session_modified_at_unix_ms: None,
+        session: None,
         failure: None,
         gone: work.gone,
         asking: work.asking,
@@ -627,7 +627,7 @@ fn read_activity(work: WatchWork) -> watch::Reading {
         })
     })();
     match result {
-        Ok(activity) => reading.session_modified_at_unix_ms = Some(activity.modified_at_unix_ms),
+        Ok(activity) => reading.session = Some(activity),
         Err(code) => {
             reading.failure = Some(code.into());
             reading.gone = folder_gone(&reading.id, work.folder, work.source.link.as_deref());
@@ -2022,7 +2022,7 @@ mod tests {
             ));
             assert_eq!(timeout, Duration::from_secs(5));
             let sample = self.0.fetch_add(100, Ordering::Relaxed) + 100;
-            Ok(json!({"modified_at_unix_ms":sample,"bytes":10}).into())
+            Ok(json!({"modified_at_unix_ms":sample,"bytes":sample}).into())
         }
     }
 
@@ -2111,7 +2111,7 @@ mod tests {
                 ledger
                     .watches
                     .iter()
-                    .all(|watch| watch.last_activity_at_unix_ms == expected)
+                    .all(|watch| watch.last_write_mark == Some(expected))
             );
             assert_eq!(peer.0.load(Ordering::Relaxed), expected);
         }
@@ -2159,7 +2159,7 @@ mod tests {
             let sample = read_activity(work.into_iter().next().unwrap());
             assert_eq!(sample.failure.as_deref(), Some("projection_unavailable"));
             assert!(!sample.status_available);
-            assert_eq!(sample.session_modified_at_unix_ms, None);
+            assert_eq!(sample.session, None);
             watch::tick(&mut ledger, &[sample], 100).unwrap();
             let after = &ledger.watches[0];
             assert_eq!(after.target, before.target);
@@ -2202,9 +2202,13 @@ mod tests {
         let sample = read_activity(work.into_iter().next().unwrap());
         assert!(sample.status_available);
         assert_eq!(sample.failure, None);
-        let activity = sample.session_modified_at_unix_ms.unwrap();
+        let activity = sample.session.as_ref().unwrap().modified_at_unix_ms;
         watch::tick(&mut ledger, &[sample], activity).unwrap();
-        assert_eq!(ledger.watches[0].last_activity_at_unix_ms, activity);
+        // The watch's first look is where the session stands, not activity.
+        assert_eq!(
+            ledger.watches[0].last_write_mark,
+            Some(std::fs::metadata(&path).unwrap().len())
+        );
         assert_eq!(ledger.watches[0].target, observed.actor);
 
         for present in [true, false] {
@@ -2921,7 +2925,7 @@ mod tests {
             state_change_seq: None,
             engine: None,
             status_changed_at_unix_ms: 0,
-            session_modified_at_unix_ms: None,
+            session: None,
             failure: Some("projection_unavailable".into()),
             gone: false,
             asking: false,

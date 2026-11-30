@@ -35,10 +35,46 @@ pub struct SessionActivityRequest {
     pub account: AccountKey,
 }
 
+/// What a look at a session answers, for two questions. "Did the session
+/// change, so it is read again" is the whole answer moving: a reader that
+/// keeps a page compares answers (`session_thread`). "Did the agent write to
+/// its conversation" is [`SessionActivity::wrote_since`], and only that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionActivity {
+    /// When the session last changed: the file's modified time, or for
+    /// OpenCode its newest row's write.
     pub modified_at_unix_ms: u64,
+    /// How far the session reaches, in its maker's unit: a session file's
+    /// length, OpenCode's message count (the unit its conversation read and
+    /// Project Memory count in), the size of Cursor's store.
     pub bytes: u64,
+    /// A mark that moves on each write to the conversation and on nothing
+    /// else, compared only for equality: an append-only session file's
+    /// length, which is where its last record ends; OpenCode's newest row
+    /// write; Cursor's newest root (`latestRootBlobId`), a new one on every
+    /// write to its graph. A touch or a rewrite in place leaves it. An older
+    /// node leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_mark: Option<u64>,
+}
+
+impl SessionActivity {
+    /// Whether the agent wrote to its conversation since an earlier look at
+    /// the same session answered `mark` ([`SessionActivity::mark`]). A time
+    /// that moves with the mark where it was is a touch or a rewrite in
+    /// place, which adds no record (Claude Code moves a resting session's
+    /// time with nothing new at its end), so it is not activity. No time is
+    /// compared, so neither a clock that went back nor a device whose clock
+    /// is behind this machine's hides a write.
+    pub fn wrote_since(&self, mark: u64) -> bool {
+        self.mark() != mark
+    }
+
+    /// The write mark, or for an older node's answer, which has none, the
+    /// session's reach: a session file's length, the same mark.
+    pub fn mark(&self) -> u64 {
+        self.write_mark.unwrap_or(self.bytes)
+    }
 }
 
 /// The session's activity, or why it cannot be read: a read that met the
@@ -104,6 +140,7 @@ impl Found {
             .then_some(SessionActivity {
                 modified_at_unix_ms,
                 bytes: self.bytes,
+                write_mark: Some(self.bytes),
             })
     }
 }
@@ -267,6 +304,7 @@ fn read_found(
     let activity = SessionActivity {
         modified_at_unix_ms,
         bytes: metadata.len(),
+        write_mark: Some(metadata.len()),
     };
     let found = Found {
         path,
@@ -340,9 +378,10 @@ mod tests {
             assert_eq!(result.bytes, fs::metadata(&path).unwrap().len());
             assert!(result.modified_at_unix_ms > 0);
             let value = serde_json::to_value(result).unwrap();
-            assert_eq!(value.as_object().unwrap().len(), 2);
+            assert_eq!(value.as_object().unwrap().len(), 3);
             assert!(value.get("modified_at_unix_ms").is_some());
             assert!(value.get("bytes").is_some());
+            assert_eq!(value["write_mark"], value["bytes"]);
             assert!(!value.to_string().contains("native-a"));
             assert!(!value.to_string().contains("private conversation"));
         }

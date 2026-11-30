@@ -133,6 +133,15 @@
                         "last_status": {
                             "type": "string"
                         },
+                        "last_write_mark": {
+                            "description": "The target's session's write mark at the last look that answered ([`SessionActivity::mark`]): only a look whose mark moved is the target's writing ([`SessionActivity::wrote_since`]). Left out of the file while none; a watch with none (a new one, or one an older core saved) takes its first look as where the session stands, not as activity.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
+                        },
                         "operator_notified": {
                             "description": "The operator was told that the observer did not look at this quiet episode's first warning (`human::claim`); the episode's activity clears it. Left out of the file while false.",
                             "type": "boolean"
@@ -502,6 +511,15 @@
                         },
                         "last_status": {
                             "type": "string"
+                        },
+                        "last_write_mark": {
+                            "description": "The target's session's write mark at the last look that answered ([`SessionActivity::mark`]): only a look whose mark moved is the target's writing ([`SessionActivity::wrote_since`]). Left out of the file while none; a watch with none (a new one, or one an older core saved) takes its first look as where the session stands, not as activity.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "operator_notified": {
                             "description": "The operator was told that the observer did not look at this quiet episode's first warning (`human::claim`); the episode's activity clears it. Left out of the file while false.",
@@ -886,6 +904,15 @@
                         },
                         "last_status": {
                             "type": "string"
+                        },
+                        "last_write_mark": {
+                            "description": "The target's session's write mark at the last look that answered ([`SessionActivity::mark`]): only a look whose mark moved is the target's writing ([`SessionActivity::wrote_since`]). Left out of the file while none; a watch with none (a new one, or one an older core saved) takes its first look as where the session stands, not as activity.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "operator_notified": {
                             "description": "The operator was told that the observer did not look at this quiet episode's first warning (`human::claim`); the episode's activity clears it. Left out of the file while false.",
@@ -1416,6 +1443,15 @@
                         },
                         "last_status": {
                             "type": "string"
+                        },
+                        "last_write_mark": {
+                            "description": "The target's session's write mark at the last look that answered ([`SessionActivity::mark`]): only a look whose mark moved is the target's writing ([`SessionActivity::wrote_since`]). Left out of the file while none; a watch with none (a new one, or one an older core saved) takes its first look as where the session stands, not as activity.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "operator_notified": {
                             "description": "The operator was told that the observer did not look at this quiet episode's first warning (`human::claim`); the episode's activity clears it. Left out of the file while false.",
@@ -4393,6 +4429,15 @@
                 "last_status": {
                     "type": "string"
                 },
+                "last_write_mark": {
+                    "description": "The target's session's write mark at the last look that answered ([`SessionActivity::mark`]): only a look whose mark moved is the target's writing ([`SessionActivity::wrote_since`]). Left out of the file while none; a watch with none (a new one, or one an older core saved) takes its first look as where the session stands, not as activity.",
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                        "integer",
+                        "null"
+                    ]
+                },
                 "operator_notified": {
                     "description": "The operator was told that the observer did not look at this quiet episode's first warning (`human::claim`); the episode's activity clears it. Left out of the file while false.",
                     "type": "boolean"
@@ -4512,6 +4557,15 @@
                         },
                         "last_status": {
                             "type": "string"
+                        },
+                        "last_write_mark": {
+                            "description": "The target's session's write mark at the last look that answered ([`SessionActivity::mark`]): only a look whose mark moved is the target's writing ([`SessionActivity::wrote_since`]). Left out of the file while none; a watch with none (a new one, or one an older core saved) takes its first look as where the session stands, not as activity.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
                         },
                         "operator_notified": {
                             "description": "The operator was told that the observer did not look at this quiet episode's first warning (`human::claim`); the episode's activity clears it. Left out of the file while false.",
