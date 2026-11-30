@@ -31,6 +31,8 @@ function press(init: KeyboardEventInit): void {
 
 let stop: (() => void) | null = null;
 beforeEach(() => {
+  // The showing window is module state of the page: each test starts from one that has sent no set.
+  bridge.tell?.({ language: "en", name: "Mac mini" });
   // That computer's own core keeps a browser set of its own: Split right on ⌥⇧D.
   useShellStore.setState({ connection: "live", rest: { ui_state: { browser_shortcut_bindings: { split_right: "alt+shift+KeyD" } } } } as never);
 });

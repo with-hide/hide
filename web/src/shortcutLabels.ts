@@ -12,7 +12,6 @@ import {
   displayCommand,
   familyModifiers,
   fieldChord,
-  hostRegistry,
   modifierLabel,
   numberedCommand,
   resolvedRegistry,
@@ -123,17 +122,9 @@ export function fieldLabel(code: string): string {
  * peeks at the agent logos; null where the host has no such family, a browser
  * (PRD agent-logo-view-mode D-11, B16).
  */
-export function agentPeekKeyOn(uiState: StoredShortcutSets, host: HostKind, system: KeySystem): string | null {
-  return peekKey(hostRegistry(uiState, host, system).registry, host, system);
-}
-
-function peekKey(registry: readonly Command[], host: HostKind, system: KeySystem): string | null {
-  const modifiers = familyModifiers("agents", registry, host);
-  return modifiers ? modifierLabel(modifiers, system) : null;
-}
-
 export function agentPeekKey(uiState: StoredShortcutSets = useShellStore.getState().rest?.ui_state): string | null {
   const system = keySystem();
   const { host, registry } = screenShortcuts(uiState, system);
-  return peekKey(registry, host, system);
+  const modifiers = familyModifiers("agents", registry, host);
+  return modifiers ? modifierLabel(modifiers, system) : null;
 }

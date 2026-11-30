@@ -4,6 +4,8 @@
 // A chord the operator rebinds in the window's own Settings › Shortcuts
 // works on that screen, and neither the window's old chord nor the host
 // core's own browser chord does; nothing is written to the host's core.
+// An e2e because the flow crosses the window's Settings, the host, the
+// preload, the page and the host's core, which no unit test sees together.
 import { expect, type ElectronApplication } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { connectControl, useControl } from "../../web/e2e/hided-control.mjs";
@@ -72,6 +74,9 @@ test("a chord rebound in the window's Settings works on another computer's scree
       await screen.keyboard.press("Meta+Shift+KeyY");
       const moved = await control.until((rest) => ((rest as HostState).ui_state?.sidebar_lens !== before ? (rest as HostState) : false), "the screen's list switch");
       expect(moved.ui_state?.sidebar_lens).toBe("tasks");
+      // The app menu holds the same chord; it must not run the step a second time.
+      await quietFor(screen, 600, "the chord is handled once, by the page");
+      expect((await lens()).now).toBe("tasks");
       // The window's set did not reach that computer's core.
       expect(moved.ui_state?.shortcut_bindings ?? {}).toEqual({});
     });
