@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
 import { REGISTRY, type Command } from "../../../web/src/shortcuts";
 import { BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL } from "../channel";
-import { BrowserViews, type ResolvedPage } from "./browser";
+import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { browserPartition, MAX_LIVE_VIEWS, viewKey } from "./browserSync";
 import { session } from "electron";
 import { ExternalFiles, UNNAMED_GRANT_GRACE_MS, externalPartition } from "./externalFiles";
@@ -122,7 +122,7 @@ describe("native browser load stages", () => {
         setVisualZoomLevelLimits: vi.fn().mockResolvedValue(undefined), navigationHistory: { canGoBack: () => false, canGoForward: () => false },
       });
       const value = {
-        key: `${workspace}/d1`, source: Reflect.get(subject, "local"), workspace, id: "d1", applied: 3, partition: browserPartition(workspace, url, "local"), route: null, loading: null,
+        key: viewKey(workspace, "d1"), source: Reflect.get(subject, "local"), workspace, id: "d1", applied: 3, partition: browserPartition(workspace, url, "local"), route: null, loading: null,
         state: { url, loading: true, failure: null }, report: null, settled: new Set(), device: null, bounds: null, emulated: null, view: { webContents: contents }, contentsId: contents.id,
       };
       (Reflect.get(subject, "pages") as Map<string, unknown>).set(value.key, value);
@@ -132,11 +132,38 @@ describe("native browser load stages", () => {
         value.applied = load;
         Reflect.get(subject, "load").call(subject, value, url);
       };
-      return { contents, loads, ask };
+      return {
+        contents, loads, ask, state: () => value.state,
+        route: (route: ResolvedPage) => { Object.assign(value, { route }); },
+        reload: () => Reflect.get(subject, "command").call(subject, value.source, { workspace, id: value.id }, "reload"),
+      };
     };
     const logged = () => log.event.mock.calls.filter(([name]) => String(name).startsWith("browser.load_") && name !== "browser.load_failed").map(([name, fields]) => [name, fields]);
     return { page, routes, logged, tick: (ms: number) => { now += ms; }, url };
   }
+
+  it.each([
+    ["host_unavailable", "coreError.deviceNotConnected"],
+    ["browser_route_limit", "native.browser.devicePageLimit"],
+  ] as const)("shows the core's %s cause in this window's existing failure row", async (cause, words) => {
+    const { page, routes } = stages();
+    const shown = page("local\u0000/checkout");
+    shown.ask(3);
+    routes[0]!.refuse(new PageRouteRefusal(cause));
+    await vi.waitFor(() => expect(shown.state().failure).toBe(english(words)));
+    expect(shown.loads).toHaveLength(0);
+  });
+
+  it("asks the core again when Reload meets an ended device route in this window", async () => {
+    const { page, routes, url } = stages();
+    const shown = page("local\u0000/checkout");
+    shown.route({ url, source_url: url, load: 3, proxy_port: 5001, proxy_secret: "ab".repeat(16) });
+    shown.reload();
+    expect(routes).toHaveLength(1);
+    routes[0]!.refuse(new PageRouteRefusal("host_unavailable"));
+    await vi.waitFor(() => expect(shown.state().failure).toBe(english("coreError.deviceNotConnected")));
+    expect(shown.loads).toHaveLength(0);
+  });
 
   it("logs each stage against its own load, so a reopen waiting for its route never takes the commit or stop of the load before it", async () => {
     const { page, routes, logged, tick, url } = stages();

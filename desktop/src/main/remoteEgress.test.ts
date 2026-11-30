@@ -51,6 +51,20 @@ describe("a remote screen's device storage", () => {
   }
   const dev = (n: number) => remoteDevicePartition("mini", KEY, P1, `dev-${n}`);
 
+  it("answers only live device listener logins, rotates their secret and forgets them with the pair", async () => {
+    const { subject } = devices();
+    await subject.ensure("mini", KEY);
+    expect(subject.credentials("127.0.0.1", 4333)).toBeNull();
+    await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "first" });
+    expect(subject.credentials("127.0.0.1", 4333)).toEqual({ username: "hide", password: "first" });
+    expect(subject.credentials("elsewhere.test", 4333)).toBeNull();
+    await subject.devicePartition("mini", KEY, "dev-1", { port: 4334, secret: "next" });
+    expect(subject.credentials("127.0.0.1", 4333)).toBeNull();
+    expect(subject.credentials("127.0.0.1", 4334)).toEqual({ username: "hide", password: "next" });
+    subject.release("mini", KEY);
+    expect(subject.credentials("127.0.0.1", 4334)).toBeNull();
+  });
+
   it("is none before the pair is ready, and each device's is proxied before it is answered and held by the pair", async () => {
     const { subject, calls } = devices();
     expect(await subject.devicePartition("mini", KEY, "dev-1", { port: 4333, secret: "device-secret" })).toEqual({ refused: "not_connected" });

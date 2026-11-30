@@ -602,14 +602,10 @@ export class BrowserViews {
     else if (command === "forward" && contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
     else if (command === "stop") contents.stop();
     else if (command === "reload") {
-      // A page that failed to load has nothing to reload; its address loads
-      // again. A remote screen's page asks that computer's core again for the
-      // display's address as the screen last named it, not a link that
-      // failed in it nor the address its first route answered; a page that
-      // loads from a route that computer made for this screen (a file page,
-      // a device's web page) always does, since its route ends with
-      // the screen's tile.
-      const rerouted = source.remote && page.route && (routed(page.route) || page.route.proxy_port !== undefined);
+      // A failed or routed page asks its owning core again, in either
+      // window: a device link or display may have ended since its route
+      // answered. A screen uses the display address it last named.
+      const rerouted = page.route && (routed(page.route) || page.route.proxy_port !== undefined);
       if (page.state.failure || rerouted) this.load(page, source.remote ? (page.address ?? page.state.url) : page.state.url);
       else contents.reload();
     }
@@ -1609,9 +1605,9 @@ export class BrowserViews {
       if (answered && page.route !== answered) this.abandoned(page, answered);
       if (page.loading === owned) page.loading = null;
       if (this.pages.get(page.key) !== page || page.applied !== stamp) return;
-      const words = error instanceof RemoteRefusal ? error.words : "routeUnavailable";
-      this.log.event("browser.route_failed", { detail: error instanceof RemoteRefusal ? error.reason : String(error) });
-      this.update(page, { url, loading: false, failure: this.words()(`native.browser.${words}`) });
+      const words = error instanceof PageRouteRefusal ? routeWords(error.reason) : "native.browser.routeUnavailable";
+      this.log.event("browser.route_failed", { detail: error instanceof PageRouteRefusal ? error.reason : String(error) });
+      this.update(page, { url, loading: false, failure: this.words()(words) });
     });
   }
 
@@ -1642,22 +1638,22 @@ export class BrowserViews {
   private async remoteRoute(page: Page, remote: RemoteSource, url: string, stamp: number): Promise<ResolvedPage & { own: boolean; partition?: string }> {
     if (url === "about:blank") return { url, source_url: url, load: stamp, own: false };
     const state = await remote.ensure();
-    if (state !== "ready") throw new RemoteRefusal(state, egressWords(state));
+    if (state !== "ready") throw new PageRouteRefusal(state);
     const route = await remote.route(page.workspace, page.id, stamp);
-    if ("refused" in route) throw new RemoteRefusal(route.refused, routeWords(route.refused));
+    if ("refused" in route) throw new PageRouteRefusal(route.refused);
     try {
       // A file page's answer names the same file (its query and fragment are
       // the core's, whose report of a move can land after the question); a
       // web page's, the same address.
       const same = isFileAddress(url) ? sameFileAddress(route.source_url, url) : route.source_url === url;
       if (route.load !== stamp || !same || !remoteRouteAddress(route)
-        || (!route.own && !isFileAddress(route.source_url) && route.proxy_port === undefined)) throw new RemoteRefusal("remote_route_invalid", "routeUnavailable");
+        || (!route.own && !isFileAddress(route.source_url) && route.proxy_port === undefined)) throw new PageRouteRefusal("remote_route_invalid");
       // A device web page loads in that device's own storage, proxied before
       // its first load; the core's answer supplies its authoritative device.
       if (route.proxy_port !== undefined && route.proxy_secret !== undefined) {
-        if (!route.device) throw new RemoteRefusal("remote_route_invalid", "routeUnavailable");
+        if (!route.device) throw new PageRouteRefusal("remote_route_invalid");
         const partition = await remote.devicePartition(route.device, { port: route.proxy_port, secret: route.proxy_secret });
-        if (typeof partition !== "string") throw new RemoteRefusal(partition.refused, routeWords(partition.refused));
+        if (typeof partition !== "string") throw new PageRouteRefusal(partition.refused);
         return { ...route, partition };
       }
       return route;
@@ -2418,9 +2414,9 @@ function isFileAddress(url: string): boolean {
 /** The session of a page whose grant is gone, which loads nothing and shares nothing (a grant's own come from `ExternalFiles.partition`). */
 const GONE_GRANT_PARTITION = "hide-browser-external-gone";
 
-/** Why a remote screen's page does not load, with the words (`native.browser.*`) its slot shows. */
-class RemoteRefusal extends Error {
-  constructor(readonly reason: string, readonly words: string) {
+/** The core's refusal of a page route, shared by this window and a screen. */
+export class PageRouteRefusal extends Error {
+  constructor(readonly reason: string) {
     super(reason);
   }
 }
@@ -2429,21 +2425,24 @@ class RemoteRefusal extends Error {
 function routeWords(reason: string): string {
   switch (reason) {
     case "remote_update_here":
-      return "remoteUpdateHere";
+      return "native.browser.remoteUpdateHere";
     case "remote_device_page_unavailable":
-      return "remoteDevicePage";
+      return "native.browser.remoteDevicePage";
     // Only an older Hide there refuses its own files.
     case "remote_file_unavailable":
     case "unsupported_there":
     case "remote_update_there":
-      return "remoteUpdateThere";
+      return "native.browser.remoteUpdateThere";
     case "browser_route_limit":
-      return "remotePageLimit";
+      return "native.browser.devicePageLimit";
+    case "host_unavailable":
+      return "coreError.deviceNotConnected";
+    case "remote_route_invalid":
     case "view_unavailable":
     case "route_unavailable":
     case "route_busy":
-      return "routeUnavailable";
+      return "native.browser.routeUnavailable";
     default:
-      return egressWords(reason);
+      return `native.browser.${egressWords(reason)}`;
   }
 }

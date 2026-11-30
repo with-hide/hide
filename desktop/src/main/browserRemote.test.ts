@@ -723,12 +723,15 @@ describe("a remote screen's file pages", () => {
     expect((web.navigationHistory as { clear: ReturnType<typeof vi.fn> }).clear).not.toHaveBeenCalled();
   });
 
-  it("say so when the screen holds as many routes as it may", async () => {
+  it.each([
+    ["host_unavailable", "coreError.deviceNotConnected"],
+    ["browser_route_limit", "native.browser.devicePageLimit"],
+  ] as const)("shows the core's %s cause in the screen's existing failure row", async (cause, words) => {
     const { sync, display, route, events, settle } = screen();
-    route.mockResolvedValueOnce({ refused: "browser_route_limit" });
+    route.mockResolvedValueOnce({ refused: cause });
     sync([display("f1", true, RECT, FILE)]);
     await settle();
-    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remotePageLimit"));
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english(words));
   });
 });
 
@@ -879,7 +882,7 @@ describe("a remote screen's device pages", () => {
     sync([display("d1", true, RECT, PAGE)]);
     await settle();
     expect(views.every((view) => view.contents.loadURL.mock.calls.length === 0)).toBe(true);
-    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.remotePageLimit"));
+    expect(events().filter((event) => event.kind === "state").at(-1)?.state?.failure).toBe(english("native.browser.devicePageLimit"));
     expect(remote.release).toHaveBeenCalledExactlyOnceWith(workspace, "d1", 3);
   });
 

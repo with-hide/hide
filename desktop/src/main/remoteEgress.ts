@@ -303,6 +303,9 @@ export class RemoteEgress {
     if (host !== "127.0.0.1") return null;
     for (const pair of this.pairs.values()) {
       if (pair.listener?.port === port) return { username: "hide", password: pair.listener.secret };
+      for (const held of pair.devices.values()) {
+        if (held.listener.port === port) return { username: "hide", password: held.listener.secret };
+      }
     }
     return null;
   }
