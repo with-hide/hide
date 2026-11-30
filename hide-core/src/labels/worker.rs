@@ -2970,20 +2970,21 @@ impl LabelWorker {
                     .is_some_and(|pane| pane.status == "working"));
         match result {
             Ok((provider, mut analysis)) => {
-                // A question the turn only asked again is never a new
-                // demand: unless Hide AI said the answer did nothing else,
-                // the turn ends with work left (`end_without_repeats`). Only
-                // the end changes: Hide AI judges the line from the rest of
-                // the turn, and the row counts the question behind it.
+                // How the stopped turn ends, settled once against the turn's
+                // own answer (`stopped_end`): a question needs its action
+                // stated or a new ask quoted from the answer, one only asked
+                // again is no new demand, a block needs its cause. Only the
+                // end changes: Hide AI's line stays, and the row counts a
+                // repeated question behind it.
                 if let Some(end) = analysis
                     .work
                     .as_ref()
-                    .map(|work| work.end_without_repeats(analysis.end, &outcome.answer))
+                    .map(|work| work.stopped_end(analysis.end, &analysis.line, &outcome.answer))
                     .filter(|end| *end != analysis.end)
                 {
                     crate::diagnostic!(json!({
                         "component": "labels",
-                        "kind": "analysis.repeat_not_asked",
+                        "kind": "analysis.end_settled",
                         "target": self.target,
                         "pane_id": pane_id,
                         "turn": format!("{:016x}", outcome.turn),

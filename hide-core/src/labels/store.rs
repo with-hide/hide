@@ -273,7 +273,9 @@ impl PaneRecord {
     }
 
     /// Carries a v3 record's pending question into v5's fields, so a row
-    /// that was asking still asks after the upgrade.
+    /// that was asking still asks after the upgrade. It carries a saved
+    /// shape only; a live turn's end is settled by
+    /// `context_label::JudgedWork::stopped_end`.
     fn upgrade_v3(&mut self) {
         let question = std::mem::take(&mut self.v3_question);
         let reply = std::mem::take(&mut self.v3_expected_reply);

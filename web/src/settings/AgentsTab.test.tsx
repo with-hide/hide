@@ -17,7 +17,8 @@ vi.hoisted(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 
-const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null });
+// What the core's `reinstall_repairs` answers for a piece in this state.
+const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
 const LABELS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode", pi: "Pi", omp: "omp", antigravity: "Antigravity" };
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
 
@@ -55,7 +56,7 @@ const SEVEN = [
   agent("antigravity", { availability: "not_installed" }),
 ];
 
-const kit = (agents: KitAgent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components: [], agents, offers_reinstall: false, shares_account_with: null, ...over });
+const kit = (agents: KitAgent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null, ...over });
 const device = (id: string, over: Partial<Device> = {}): Device => ({ agent_scope: emptyScope(), id, label: id === "local" ? "mini" : "Studio", kind: id === "local" ? "local" : "remote", state: id === "local" ? "local" : "ready", message: null, ssh_alias: id === "local" ? null : id, agent_count: 0, test: null, kit: kit(SEVEN), ...over });
 
 const state = (devices: Device[]) => ({
@@ -157,7 +158,7 @@ it("shows only how many sessions run for an agent that is on, nothing for a heal
 
 it("shows any broken piece as one plain line on its own row with Reinstall, naming the piece only in its hover and description (B13, B20)", async () => {
   const set = [
-    agent("claude-code", { hook: { state: "removed", why: null, location: "/Users/me/.claude/settings.json" }, skill: piece("failed", "not_changed") }),
+    agent("claude-code", { hook: { state: "removed", why: null, location: "/Users/me/.claude/settings.json", repairs: true }, skill: piece("failed", "not_changed") }),
     agent("codex"),
     agent("opencode", { skill: piece("outdated") }),
   ];
@@ -426,7 +427,7 @@ it("reads each machine's own permission, adds nothing for Ask every time, and sa
 });
 
 it("says why a hook waits in plain words, naming the piece only in its hover (PRD opencode-plugin B14)", async () => {
-  const waiting = { state: "absent" as const, why: { cause: "not_created_yet", value: "~/.config/opencode" }, location: null };
+  const waiting = { state: "absent" as const, why: { cause: "not_created_yet", value: "~/.config/opencode" }, location: null, repairs: false };
   const { q, unmount } = await mount(state([device("local", { kit: kit([agent("opencode", { hook: waiting })]) })]));
   const line = q('[data-agent-hook-wait="local:opencode"]')!;
   expect(line.textContent).toBe("Hide puts it in once the agent makes this folder: ~/.config/opencode");

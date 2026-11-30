@@ -37,6 +37,9 @@ struct Node {
     trusted: Mutex<Vec<(String, String)>>,
     /// Whether the node fails to record the next trust.
     trust_fails: AtomicBool,
+    /// Whether the node fails to read the next look at the worktree's
+    /// repository.
+    repository_fails: AtomicBool,
     /// How many checks the spawn has asked this node.
     calls: AtomicUsize,
     /// What the device's kit answers a pass, and the passes it ran.
@@ -53,6 +56,13 @@ impl NodeLink for Node {
             // Git gives a linked worktree a Git directory of its own under
             // the common one; the main checkout's is the common one, by
             // whatever spelling the path names it.
+            Call::Repository { path }
+                if path == WORKTREE && self.repository_fails.swap(false, Ordering::SeqCst) =>
+            {
+                return Err(LinkError::Unknown(
+                    "the repository read broke off".to_owned(),
+                ));
+            }
             Call::Repository { path } if self.repository.load(Ordering::SeqCst) => {
                 match path.strip_prefix("/srv/repo.worktrees/") {
                     Some(name) => json!({"root": path,
@@ -168,11 +178,13 @@ fn agent_row(session: Option<&str>, shows: bool) -> Value {
 /// and message, `list_fails` is how many agent lists after the start the
 /// engine fails to answer, and while `full` the device's node holds the
 /// most pane holders it keeps, so no pane starts there. `screen` is what the
-/// started agent shows when asked whether it takes input, and a prompt typed
-/// to it is taken.
+/// started agent shows when asked whether it takes input, an agent that ended
+/// no longer listed, and a prompt typed to it is taken. While `terminal_fails` the next read of a pane's terminal
+/// is not answered.
 #[allow(clippy::too_many_arguments)] // each the test's own control of the engine
 fn device_engine(
     started: Arc<AtomicBool>,
+    terminal_fails: Arc<AtomicBool>,
     session: Arc<Mutex<Option<String>>>,
     shows: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
@@ -183,111 +195,130 @@ fn device_engine(
     screen: Arc<AtomicUsize>,
     existing: Arc<Mutex<Option<String>>>,
 ) -> Fake {
-    FakeEngine::start(move |method, _| match method {
-        "worktree_path" => reply(existing.lock().unwrap().clone()),
-        "create_worktree" if full.load(Ordering::SeqCst) => self::refused(
-            hide_node_link::holders::HOLDER_CAP_REFUSAL,
-            "128 holders are recorded in this state folder, the most it keeps (128)",
-        ),
-        "create_worktree" => reply(crate::engine::CreatedWorktree {
-            tab_label: "hide".into(),
-            workspace_id: "w2".into(),
-            tab_id: "w2:t1".into(),
-            pane_id: "w2:p1".into(),
-            path: WORKTREE.into(),
-            branch: Some("topic".into()),
-        }),
-        // A branch the device already has out opens in its own tab.
-        "open_worktree" => reply(crate::engine::OpenedWorktree {
-            tab_label: "hide".into(),
-            workspace_id: "w2".into(),
-            label: "topic".into(),
-            tab_id: "w2:t1".into(),
-            pane_id: "w2:p1".into(),
-            already_open: false,
-        }),
-        // A repository's own folder opens under the folder's name.
-        "rename_workspace" => reply(()),
-        "launch_tab" => reply(("w2:t2".to_owned(), "w2:p1".to_owned())),
-        "pane_terminal" => reply("device-terminal".to_owned()),
-        "pane_token" => {
-            let marked = unmarked
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                    left.checked_sub(1)
-                })
-                .is_err();
-            reply(marked.then(|| "1".to_owned()))
+    // The pane was closed: the engine has no such pane until it makes one.
+    let closed = Arc::new(AtomicBool::new(false));
+    FakeEngine::start(move |method, _| {
+        if matches!(method, "create_worktree" | "open_worktree" | "launch_tab") {
+            closed.store(false, Ordering::SeqCst);
         }
-        "pane_processes" => reply(fake::processes(&json!({
-            "shell_pid": 4100, "foreground_process_group_id": 4100,
-            "foreground_processes": [{"pid": 4100, "name": "zsh"}]}))),
-        // What a shell stopped in its startup files shows last.
-        "read_pane" => reply(crate::engine::PaneText {
-            text: "Last login: today\n".to_owned(),
-            truncated: false,
-        }),
-        "start_agent" if refused.lock().unwrap().is_some() => {
-            let (code, message) = refused.lock().unwrap().take().unwrap();
-            self::refused(code, message)
-        }
-        "start_agent" => {
-            started.store(true, Ordering::SeqCst);
-            held.store(true, Ordering::SeqCst);
-            reply(crate::engine::StartedAgent {
+        match method {
+            "worktree_path" => reply(existing.lock().unwrap().clone()),
+            "create_worktree" if full.load(Ordering::SeqCst) => self::refused(
+                hide_node_link::holders::HOLDER_CAP_REFUSAL,
+                "128 holders are recorded in this state folder, the most it keeps (128)",
+            ),
+            "create_worktree" => reply(crate::engine::CreatedWorktree {
+                tab_label: "hide".into(),
+                workspace_id: "w2".into(),
+                tab_id: "w2:t1".into(),
                 pane_id: "w2:p1".into(),
-                terminal_id: Some("device-terminal".into()),
-            })
-        }
-        // The agent list, and the lineage writer's naming of the spawn's
-        // workspace and tab, which finds none of them here.
-        "session"
-            if started.load(Ordering::SeqCst)
-                && list_fails
+                path: WORKTREE.into(),
+                branch: Some("topic".into()),
+            }),
+            // A branch the device already has out opens in its own tab.
+            "open_worktree" => reply(crate::engine::OpenedWorktree {
+                tab_label: "hide".into(),
+                workspace_id: "w2".into(),
+                label: "topic".into(),
+                tab_id: "w2:t1".into(),
+                pane_id: "w2:p1".into(),
+                already_open: false,
+            }),
+            // A repository's own folder opens under the folder's name.
+            "rename_workspace" => reply(()),
+            "launch_tab" => reply(("w2:t2".to_owned(), "w2:p1".to_owned())),
+            "pane_terminal" if closed.load(Ordering::SeqCst) => {
+                self::refused("pane_not_found", "pane w2:p1 not found")
+            }
+            "pane_terminal" if terminal_fails.swap(false, Ordering::SeqCst) => {
+                self::refused("internal_error", "the terminal read timed out")
+            }
+            "pane_terminal" => reply("device-terminal".to_owned()),
+            "pane_token" => {
+                let marked = unmarked
                     .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
                         left.checked_sub(1)
                     })
-                    .is_ok() =>
-        {
-            self::refused("internal_error", "the agent list timed out")
-        }
-        "session" => {
-            let shows = shows.load(Ordering::SeqCst);
-            let agents = if started.load(Ordering::SeqCst) && (shows || held.load(Ordering::SeqCst))
-            {
-                vec![agent_row(session.lock().unwrap().as_deref(), shows)]
-            } else {
-                Vec::new()
-            };
-            reply(fake::session(json!({"agents": agents})))
-        }
-        "delivery_agent" if screen.load(Ordering::SeqCst) == SCREEN_ENDED => {
-            self::refused("agent_not_found", "agent target worker not found")
-        }
-        "delivery_agent"
-            if started.load(Ordering::SeqCst)
-                && shows.load(Ordering::SeqCst)
-                && screen.load(Ordering::SeqCst) != SCREEN_STARTING =>
-        {
-            let mut row = agent_row(session.lock().unwrap().as_deref(), true);
-            if screen.load(Ordering::SeqCst) == SCREEN_ASKING {
-                // A screen that asks keeps the start pending past its
-                // deadline (`PaneAgent::launch_pending`).
-                row["agent_status"] = json!("blocked");
-                row["launch_pending"] = json!(true);
+                    .is_err();
+                reply(marked.then(|| "1".to_owned()))
             }
-            reply(fake::delivery_agent(&row))
+            "pane_processes" => reply(fake::processes(&json!({
+            "shell_pid": 4100, "foreground_process_group_id": 4100,
+            "foreground_processes": [{"pid": 4100, "name": "zsh"}]}))),
+            // What a shell stopped in its startup files shows last.
+            "read_pane" => reply(crate::engine::PaneText {
+                text: "Last login: today\n".to_owned(),
+                truncated: false,
+            }),
+            "start_agent" if refused.lock().unwrap().is_some() => {
+                let (code, message) = refused.lock().unwrap().take().unwrap();
+                self::refused(code, message)
+            }
+            "start_agent" => {
+                started.store(true, Ordering::SeqCst);
+                held.store(true, Ordering::SeqCst);
+                reply(crate::engine::StartedAgent {
+                    pane_id: "w2:p1".into(),
+                    terminal_id: Some("device-terminal".into()),
+                })
+            }
+            // The agent list, and the lineage writer's naming of the spawn's
+            // workspace and tab, which finds none of them here.
+            "session"
+                if started.load(Ordering::SeqCst)
+                    && list_fails
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                            left.checked_sub(1)
+                        })
+                        .is_ok() =>
+            {
+                self::refused("internal_error", "the agent list timed out")
+            }
+            "session" => {
+                let shows = shows.load(Ordering::SeqCst);
+                let agents = if started.load(Ordering::SeqCst)
+                    && (shows || held.load(Ordering::SeqCst))
+                    && screen.load(Ordering::SeqCst) != SCREEN_ENDED
+                {
+                    vec![agent_row(session.lock().unwrap().as_deref(), shows)]
+                } else {
+                    Vec::new()
+                };
+                reply(fake::session(json!({"agents": agents})))
+            }
+            "delivery_agent" if screen.load(Ordering::SeqCst) == SCREEN_ENDED => {
+                self::refused("agent_not_found", "agent target worker not found")
+            }
+            "delivery_agent"
+                if started.load(Ordering::SeqCst)
+                    && shows.load(Ordering::SeqCst)
+                    && screen.load(Ordering::SeqCst) != SCREEN_STARTING =>
+            {
+                let mut row = agent_row(session.lock().unwrap().as_deref(), true);
+                if matches!(screen.load(Ordering::SeqCst), SCREEN_ASKING | SCREEN_TRUST) {
+                    // A screen that asks keeps the start pending past its
+                    // deadline (`PaneAgent::launch_pending`).
+                    row["agent_status"] = json!("blocked");
+                    row["launch_pending"] = json!(true);
+                }
+                if screen.load(Ordering::SeqCst) == SCREEN_TRUST {
+                    row["asks"] = json!("folder_trust");
+                }
+                reply(fake::delivery_agent(&row))
+            }
+            "prompt_agent" | "send_text" | "press_pane_keys" => reply(()),
+            "delivery_agent" if !held.load(Ordering::SeqCst) => {
+                self::refused("agent_not_found", "agent target worker not found")
+            }
+            "delivery_agent" => reply(fake::delivery_agent(&agent_row(None, false))),
+            "close_pane" => {
+                started.store(false, Ordering::SeqCst);
+                closed.store(true, Ordering::SeqCst);
+                reply(())
+            }
+            "report_pane_tokens" => reply(()),
+            other => panic!("unexpected {other}"),
         }
-        "prompt_agent" | "send_text" | "press_pane_keys" => reply(()),
-        "delivery_agent" if !held.load(Ordering::SeqCst) => {
-            self::refused("agent_not_found", "agent target worker not found")
-        }
-        "delivery_agent" => reply(fake::delivery_agent(&agent_row(None, false))),
-        "close_pane" => {
-            started.store(false, Ordering::SeqCst);
-            reply(())
-        }
-        "report_pane_tokens" => reply(()),
-        other => panic!("unexpected {other}"),
     })
 }
 
@@ -297,6 +328,10 @@ struct Spawner {
     runtime: Arc<Mutex<Runtime>>,
     actor: Actor,
     node: Arc<Node>,
+    /// Whether the device's agent was started and still runs.
+    started: Arc<AtomicBool>,
+    /// Whether the next read of a pane's terminal goes unanswered.
+    terminal_fails: Arc<AtomicBool>,
     /// The native session the device's agent reports; none until it has one.
     session: Arc<Mutex<Option<String>>>,
     /// Whether the device's agent shows at all once its start is typed.
@@ -328,6 +363,8 @@ const SCREEN_ASKING: usize = 1;
 const SCREEN_READY: usize = 2;
 /// The agent ended: the engine no longer lists it.
 const SCREEN_ENDED: usize = 3;
+/// Its folder trust question, which its definition's rule names.
+const SCREEN_TRUST: usize = 4;
 
 /// A caller registered on this machine and a connected device `mini`; a
 /// second registered device, `studio`, is not connected.
@@ -350,6 +387,7 @@ fn spawner() -> Spawner {
         .unwrap()
         .observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
     let started = Arc::new(AtomicBool::new(false));
+    let terminal_fails = Arc::new(AtomicBool::new(false));
     let session = Arc::new(Mutex::new(Some("device-child-session".to_owned())));
     let shows = Arc::new(AtomicBool::new(true));
     let held = Arc::new(AtomicBool::new(false));
@@ -360,7 +398,8 @@ fn spawner() -> Spawner {
     let screen = Arc::new(AtomicUsize::new(SCREEN_STARTING));
     let existing = Arc::new(Mutex::new(None));
     let fake = device_engine(
-        started,
+        started.clone(),
+        terminal_fails.clone(),
         session.clone(),
         shows.clone(),
         held.clone(),
@@ -378,6 +417,7 @@ fn spawner() -> Spawner {
         integrated: AtomicBool::new(false),
         trusted: Mutex::new(Vec::new()),
         trust_fails: AtomicBool::new(false),
+        repository_fails: AtomicBool::new(false),
         calls: AtomicUsize::new(0),
         kit: Mutex::new(None),
         kit_passes: Mutex::new(Vec::new()),
@@ -485,6 +525,8 @@ fn spawner() -> Spawner {
         runtime,
         actor,
         node,
+        started,
+        terminal_fails,
         session,
         shows,
         held,
@@ -591,6 +633,20 @@ impl Spawner {
 
     fn ledger(&self) -> ledger::Ledger {
         store::load(&self.path).unwrap()
+    }
+
+    /// `hide agent end <id>` from the caller.
+    fn end(&self, id: &str) -> Result<Value, String> {
+        crate::coordination::run(
+            self.client.clone(),
+            authority(&self.actor),
+            self.actor.clone(),
+            Command::End {
+                id: id.into(),
+                actor: None,
+                keep_pane: false,
+            },
+        )
     }
 
     /// The ledger the store last published, read while its worker may be
@@ -1147,6 +1203,159 @@ fn a_device_that_cannot_record_the_worktree_trust_starts_no_agent_there() {
     );
     assert_eq!(spawner.count("start_agent"), 0);
     assert!(spawner.node.trusted.lock().unwrap().is_empty());
+}
+
+/// The steps between the engine naming a start's pane and the start
+/// recording its place (with-hide/hide#3174), each made to fail once.
+#[derive(Clone, Copy, Debug)]
+enum PlaceStep {
+    /// Git on the device cannot say whether the folder is a linked worktree.
+    LinkedWorktree,
+    /// The device cannot record the agent's trust of the folder.
+    Trust,
+    /// The engine does not answer which terminal the pane runs.
+    Terminal,
+}
+
+/// #3174: a start refused after the engine placed its pane, at any step
+/// before it recorded its place, left a record with a pane and no folder.
+/// The run let the start line go with nothing going, so the start holds no
+/// place; the same command then makes its place again (the trust and the
+/// folder), starts the agent once, and once the agent shows its session
+/// and the core registers it, answers the agent's id rather than
+/// `spawn_incomplete` for good.
+#[test]
+fn a_start_refused_after_its_pane_was_placed_answers_its_agent_once_it_registers() {
+    for (step, code) in [
+        (PlaceStep::LinkedWorktree, "agent_trust_unavailable"),
+        (PlaceStep::Trust, "agent_trust_failed"),
+        (PlaceStep::Terminal, "internal_error"),
+    ] {
+        let spawner = spawner();
+        *spawner.session.lock().unwrap() = None;
+        match step {
+            // A worktree the spawn did not make is asked about first.
+            PlaceStep::LinkedWorktree => {
+                *spawner.existing.lock().unwrap() = Some(WORKTREE.to_owned());
+                spawner.node.repository_fails.store(true, Ordering::SeqCst);
+            }
+            PlaceStep::Trust => spawner.node.trust_fails.store(true, Ordering::SeqCst),
+            PlaceStep::Terminal => spawner.terminal_fails.store(true, Ordering::SeqCst),
+        }
+        let ask = || spawner.spawn(Some("here"), Some(DEVICE), "place-retry");
+        let refused = ask().expect_err("the step failed");
+        assert!(refused.contains(code), "{step:?}: {refused}");
+        let left = spawner.published().spawns[0].clone();
+        assert_eq!(
+            (left.pane.as_deref(), left.path.as_deref()),
+            (Some("w2:p1"), None),
+            "{step:?}: the engine placed the pane before the step"
+        );
+        assert_eq!(crate::coordination::running(), None, "{step:?}");
+        assert!(
+            !left.going(&spawner.published(), None),
+            "{step:?}: the start that failed holds no place"
+        );
+        // The device has the worktree the first attempt made.
+        *spawner.existing.lock().unwrap() = Some(WORKTREE.to_owned());
+        assert_eq!(
+            split_refusal(&ask().expect_err("no session yet")).0,
+            "native_identity_unavailable",
+            "{step:?}"
+        );
+        // The trust is recorded by the retry, or again where the first
+        // attempt got that far: writing it twice changes nothing.
+        let trusted = spawner.node.trusted.lock().unwrap().clone();
+        assert!(
+            !trusted.is_empty()
+                && trusted
+                    .iter()
+                    .all(|entry| *entry == ("codex".to_owned(), WORKTREE.to_owned())),
+            "{step:?}: {trusted:?}"
+        );
+        let mut writer = spawner.writer();
+        spawner.refresh(&mut writer);
+        wait_for("the writer's worker takes the at-rest batch", || {
+            writer.taken()
+        });
+        *spawner.session.lock().unwrap() = Some("device-child-session".into());
+        spawner.refresh(&mut writer);
+        wait_for("the core registers the agent", || {
+            spawner.published().spawns[0].child.is_some()
+        });
+        let answer = ask().expect("the same command answers the registered agent");
+        assert_eq!(
+            answer["id"].as_str(),
+            spawner.published().spawns[0].child.as_deref(),
+            "{step:?}"
+        );
+        assert_eq!(answer["project"], WORKTREE, "{step:?}");
+        assert_eq!(ask().unwrap()["id"], answer["id"], "{step:?}");
+        assert_eq!(spawner.count("start_agent"), 1, "{step:?}");
+    }
+}
+
+/// #3174 as a ledger an earlier build left it: the start's pane named and no
+/// folder, its agent started there and registered as its child, every ask
+/// refused `spawn_incomplete`. The same command now records the place it
+/// left, types nothing, and answers that child.
+#[test]
+fn a_ledger_left_with_a_bound_child_and_no_folder_answers_that_child() {
+    let spawner = spawner();
+    spawner.node.trust_fails.store(true, Ordering::SeqCst);
+    let ask = || spawner.spawn(Some("here"), Some(DEVICE), "left-behind");
+    ask().expect_err("the trust write failed");
+    // What the earlier build went on to do: start the agent in the pane and
+    // bind it, then refuse at completion for want of a folder.
+    spawner.started.store(true, Ordering::SeqCst);
+    let mut ledger = spawner.ledger();
+    let parent = ledger.agents[0].clone();
+    let child = AgentRecord {
+        id: "agent-9".into(),
+        name: Some("worker".into()),
+        machine: DEVICE.into(),
+        host_scope: "fixture".into(),
+        native_machine: "machine-mini".into(),
+        session: "device-child-session".into(),
+        instance: "device-terminal".into(),
+        pane: "w2:p1".into(),
+        parent: Some(parent.id.clone()),
+        origin: None,
+        project: None,
+        actor: Actor {
+            pane_id: crate::address::scoped_pane_id(DEVICE, "w2:p1"),
+            name: "worker".into(),
+            kind: "codex".into(),
+            device_id: DEVICE.into(),
+            session: crate::engine::tokens::session_digest("device-child-session"),
+        },
+        ended: false,
+        terminal_id: Some("device-terminal".into()),
+        forked: false,
+        successor: None,
+    };
+    ledger.agents.push(child);
+    ledger.next_id = ledger.next_id.max(10);
+    let spawn = &mut ledger.spawns[0];
+    assert_eq!(
+        (spawn.pane.as_deref(), spawn.path.as_deref()),
+        (Some("w2:p1"), None)
+    );
+    spawn.typed = 1;
+    spawn.child = Some("agent-9".into());
+    store::save(&spawner.path, &ledger).unwrap();
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .publish_delivery(Arc::new(store::load(&spawner.path).unwrap()), false);
+    *spawner.existing.lock().unwrap() = Some(WORKTREE.to_owned());
+    let answer = ask().expect("the same command answers the bound child");
+    assert_eq!(answer["id"], "agent-9");
+    let spawn = &spawner.published().spawns[0];
+    assert!(spawn.completed);
+    assert_eq!(spawn.path.as_deref(), Some(WORKTREE));
+    assert_eq!(spawner.count("start_agent"), 0, "nothing is typed again");
 }
 
 /// B4: without `--parent` the device's agent is the operator's, unwatched,
@@ -2132,9 +2341,10 @@ fn a_child_whose_first_agent_list_fails_after_its_start_is_still_registered() {
     assert_eq!(spawner.count("start_agent"), 1);
 }
 
-/// The caller asking again after the session showed binds the child itself;
-/// the core's settle of the same wait then finds that child and registers
-/// nothing more, so either order leaves one registration and no wait.
+/// The caller asking again after the session showed binds the child itself,
+/// which ends the wait its start wrote; the core then finds no wait to settle
+/// and registers nothing more, so either order leaves one registration and
+/// no wait.
 #[test]
 fn a_retry_that_binds_first_and_the_cores_settle_converge_on_one_child() {
     let spawner = spawner();
@@ -2146,13 +2356,17 @@ fn a_retry_that_binds_first_and_the_cores_settle_converge_on_one_child() {
     );
     *spawner.session.lock().unwrap() = Some("device-child-session".into());
     let answer = ask().expect("the retry binds the child");
-    assert_eq!(spawner.published().identity_waits.len(), 1);
+    assert!(
+        spawner.published().identity_waits.is_empty(),
+        "the bind ends the wait its start wrote"
+    );
     let mut writer = spawner.writer();
     spawner.refresh(&mut writer);
-    wait_for("the core settles the wait", || {
-        spawner.published().identity_waits.is_empty()
-    });
+    wait_for("the writer's worker takes its batch", || writer.taken());
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes its batch", || writer.taken());
     let ledger = spawner.published();
+    assert!(ledger.identity_waits.is_empty());
     assert_eq!(ledger.agents.len(), 2);
     assert_eq!(ledger.spawns[0].child.as_deref(), answer["id"].as_str());
     assert_eq!(ask().unwrap()["id"], answer["id"]);
@@ -2478,15 +2692,15 @@ fn brief_cause(refusal: &str) -> (String, Value) {
     (code.to_owned(), detail["cause"].clone())
 }
 
-/// #2888: a spawned agent that stops at a question of its own screen (its
-/// folder's trust) before it reports a session says so in the spawn's
-/// answer, rather than only that it has no session yet; one at rest gives no
-/// cause.
+/// #2888: a spawned agent that has not registered says what it waits on in
+/// the spawn's answer, from the rule its screen matched: its folder's trust
+/// question where its definition names that rule, a question of its own on
+/// any other screen that reads blocked, and its first turn on a screen that
+/// asks nothing. The device's start answers as this machine's would.
 #[test]
-fn a_child_whose_screen_asks_before_its_session_says_so() {
+fn a_child_that_has_not_registered_says_what_it_waits_on() {
     let spawner = spawner();
     *spawner.session.lock().unwrap() = None;
-    spawner.screen.store(SCREEN_ASKING, Ordering::SeqCst);
     let ask = || {
         brief_cause(
             &spawner
@@ -2494,15 +2708,249 @@ fn a_child_whose_screen_asks_before_its_session_says_so() {
                 .expect_err("no session yet"),
         )
     };
+    for (screen, cause) in [
+        (SCREEN_TRUST, "folder_trust"),
+        (SCREEN_ASKING, "question"),
+        (SCREEN_READY, "first_turn"),
+    ] {
+        spawner.screen.store(screen, Ordering::SeqCst);
+        assert_eq!(
+            ask(),
+            ("native_identity_unavailable".to_owned(), json!(cause))
+        );
+    }
+}
+
+/// A start whose pane was closed before its agent registered answers
+/// `agent_not_started` with the cause `pane_closed`, types nothing, and
+/// holds no place from that answer on.
+#[test]
+fn a_start_whose_pane_was_closed_answers_pane_closed_and_holds_no_place() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    let ask = || spawner.spawn(Some("here"), Some(DEVICE), "closed-pane");
     assert_eq!(
-        ask(),
-        ("native_identity_unavailable".to_owned(), json!("question"))
+        split_refusal(&ask().expect_err("no session yet")).0,
+        "native_identity_unavailable"
     );
-    spawner.screen.store(SCREEN_READY, Ordering::SeqCst);
+    assert!(spawner.published().spawns[0].going(&spawner.published(), None));
+    crate::engine::Engine::close_pane(
+        spawner.fake.as_ref(),
+        crate::engine::Wait::Each(Duration::from_secs(2)),
+        "w2:p1",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            brief_cause(&ask().expect_err("its pane is gone")),
+            ("agent_not_started".to_owned(), json!("pane_closed"))
+        );
+        let ledger = spawner.published();
+        assert!(!ledger.spawns[0].going(&ledger, None));
+    }
+    assert_eq!(spawner.count("start_agent"), 1);
+}
+
+/// #2636: `hide agent end <spawn id>` for a device start whose agent never
+/// registered closes its pane there and ends the wait that owed its
+/// registration, so the start holds no place once the command answers;
+/// asked again it answers the same start with its pane gone. A start whose
+/// agent registered meanwhile is ended as that agent.
+#[test]
+fn ending_a_device_start_that_has_not_registered_closes_its_pane_and_frees_its_place() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    let refused = spawner
+        .spawn(Some("here"), Some(DEVICE), "given-up")
+        .expect_err("no session yet");
+    assert_eq!(split_refusal(&refused).0, "native_identity_unavailable");
+    let spawn = spawner.published().spawns[0].id.clone();
+    assert!(spawner.published().spawns[0].going(&spawner.published(), None));
+    let ended = spawner.end(&spawn).expect("the start ends");
+    assert_eq!(ended["spawn"]["id"], spawn);
+    assert_eq!(ended["pane"], "closed");
+    let ledger = spawner.published();
+    assert!(!ledger.spawns[0].going(&ledger, None));
+    assert!(ledger.identity_waits.is_empty());
+    let again = spawner.end(&spawn).expect("the same answer");
+    assert_eq!(again["spawn"], ended["spawn"]);
+    assert_eq!(again["pane"], "gone");
+    assert_eq!(spawner.count("close_pane"), 1);
+}
+
+/// `hide agent end <spawn id>` while a run holds the start line is refused
+/// `spawn_busy` and changes nothing: the start keeps its wait and its place,
+/// and the same end goes through once the line is free.
+#[test]
+fn ending_a_start_while_a_run_holds_the_start_line_is_refused_and_changes_nothing() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner
+        .spawn(Some("here"), Some(DEVICE), "busy-end")
+        .expect_err("no session yet");
+    let spawn = spawner.published().spawns[0].id.clone();
+    let line = crate::coordination::executor::hold_start_line(&spawn);
     assert_eq!(
-        ask(),
-        ("native_identity_unavailable".to_owned(), Value::Null)
+        spawner.end(&spawn).expect_err("a run holds the line"),
+        crate::coordination::executor::SPAWN_BUSY
     );
+    let ledger = spawner.published();
+    assert_eq!(ledger.identity_waits.len(), 1);
+    assert!(ledger.spawns[0].going(&ledger, None));
+    assert_eq!(spawner.count("close_pane"), 0);
+    drop(line);
+    assert_eq!(
+        spawner.end(&spawn).expect("the start ends")["pane"],
+        "closed"
+    );
+    let ledger = spawner.published();
+    assert!(!ledger.spawns[0].going(&ledger, None));
+}
+
+/// A conversation started in a start's shell after its agent ended
+/// unregistered is not the start's, though it runs in the same terminal
+/// under the same name and kind: `hide agent end <spawn id>` leaves its pane
+/// open, says another conversation runs there, and still frees the start's
+/// place, the same way when asked again.
+#[test]
+fn ending_a_start_leaves_a_later_conversation_in_its_shell_open() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner
+        .spawn(Some("here"), Some(DEVICE), "left-early")
+        .expect_err("no session yet");
+    let mut writer = spawner.writer();
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes the at-rest batch", || {
+        writer.taken()
+    });
+    // Its agent ends before it registered, so nothing owes it any more.
+    spawner.started.store(false, Ordering::SeqCst);
+    spawner.refresh(&mut writer);
+    wait_for("the core ends the wait", || {
+        spawner.published().identity_waits.is_empty()
+    });
+    // The operator starts a conversation of their own in the same shell.
+    spawner.started.store(true, Ordering::SeqCst);
+    *spawner.session.lock().unwrap() = Some("operators-own-session".into());
+    let spawn = spawner.published().spawns[0].id.clone();
+    let ended = spawner.end(&spawn).expect("the start ends");
+    assert_eq!(ended["spawn"]["id"], spawn);
+    assert_eq!(ended["pane"], "other_agent");
+    let again = spawner.end(&spawn).expect("the same answer");
+    assert_eq!(again["pane"], "other_agent");
+    assert_eq!(spawner.count("close_pane"), 0, "the conversation runs on");
+    let ledger = spawner.published();
+    assert!(!ledger.spawns[0].going(&ledger, None));
+    assert!(ledger.spawns[0].child.is_none());
+}
+
+/// A start owns its place before its agent can run: with every identity
+/// wait the core keeps held, it starts nothing, closes and withdraws the
+/// pane nothing was typed into, holds no place, and answers
+/// `identity_waits_full`; a start that did start keeps its wait whatever
+/// fails after, so no agent runs that no cap counts.
+#[test]
+fn a_start_writes_its_wait_before_its_agent_runs_and_starts_nothing_without_one() {
+    use crate::coordination::identity_wait::{IdentityWait, LIMIT, Owed};
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    let caller = crate::coordination::run(
+        spawner.client.clone(),
+        authority(&spawner.actor),
+        spawner.actor.clone(),
+        Command::RegisterSelf { project: None },
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for n in 0..LIMIT {
+        crate::coordination::executor::mutate(
+            &spawner.client,
+            &authority(&spawner.actor),
+            &spawner.actor,
+            crate::coordination::Mutation::AwaitIdentity {
+                wait: IdentityWait {
+                    id: String::new(),
+                    machine: crate::node::TEST_NODE.into(),
+                    pane: format!("w9:p{n}"),
+                    name: format!("fork-{n}"),
+                    kind: "codex".into(),
+                    owed: Owed::Fork {
+                        origin: caller.clone(),
+                    },
+                },
+            },
+        )
+        .unwrap();
+    }
+    let refused = spawner
+        .spawn(Some("here"), Some(DEVICE), "unwatched")
+        .expect_err("no wait is left for it");
+    assert_eq!(split_refusal(&refused).0, "identity_waits_full");
+    assert_eq!(spawner.count("start_agent"), 0, "nothing starts");
+    assert_eq!(spawner.count("close_pane"), 1, "its unused pane closed");
+    let ledger = spawner.published();
+    let start = &ledger.spawns[0];
+    assert!(!start.going(&ledger, None));
+    assert_eq!(start.pane, None, "its pane withdrawn");
+    assert!(start.child.is_none());
+}
+
+/// The wait a start writes before its agent runs is still there when a
+/// later step fails (here the agent shows no session in time), so the start
+/// keeps its place without any cleanup deciding it.
+#[test]
+fn a_start_whose_agent_runs_keeps_the_wait_it_wrote_before_the_start() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner.list_fails.store(usize::MAX, Ordering::SeqCst);
+    let refused = spawner
+        .spawn(Some("here"), Some(DEVICE), "unread")
+        .expect_err("its agent list is never answered");
+    assert_eq!(split_refusal(&refused).0, "native_identity_unavailable");
+    assert_eq!(spawner.count("start_agent"), 1);
+    let ledger = spawner.published();
+    assert_eq!(
+        ledger.identity_waits.len(),
+        1,
+        "the wait written before the start"
+    );
+    assert!(ledger.spawns[0].going(&ledger, None));
+    assert_eq!(spawner.count("close_pane"), 0);
+}
+
+/// The spawn id of a start whose agent registered after its refusal ends
+/// that agent, as `hide agent end <agent id>` would.
+#[test]
+fn ending_a_start_whose_agent_registered_meanwhile_ends_that_agent() {
+    let spawner = spawner();
+    *spawner.session.lock().unwrap() = None;
+    spawner
+        .spawn(Some("here"), Some(DEVICE), "registered-late")
+        .expect_err("no session yet");
+    let mut writer = spawner.writer();
+    spawner.refresh(&mut writer);
+    wait_for("the writer's worker takes the at-rest batch", || {
+        writer.taken()
+    });
+    *spawner.session.lock().unwrap() = Some("device-child-session".into());
+    spawner.refresh(&mut writer);
+    wait_for("the core registers the agent", || {
+        spawner.published().spawns[0].child.is_some()
+    });
+    let spawn = spawner.published().spawns[0].clone();
+    let ended = spawner.end(&spawn.id).expect("its agent ends");
+    assert_eq!(ended["id"].as_str(), spawn.child.as_deref());
+    assert!(ended.get("spawn").is_none(), "{ended}");
+    let ledger = spawner.published();
+    let child = ledger
+        .agents
+        .iter()
+        .find(|agent| Some(&agent.id) == spawn.child.as_ref())
+        .unwrap();
+    assert!(child.ended);
 }
 
 /// with-hide/hide-private#717: an agent whose screen asks a question when
@@ -2740,8 +3188,9 @@ fn end_parent(spawner: &Spawner) {
 }
 
 /// An agent that ends before it takes its brief is said to have ended, not
-/// to be late; nothing was typed, and no wait is left for an agent that is
-/// gone.
+/// to be late; nothing was typed, and the start ends the wait it wrote
+/// before the agent ran, since the engine says the agent is gone: it holds
+/// no place from that answer on, with no later list needed.
 #[test]
 fn a_spawn_whose_agent_ended_before_its_brief_says_so_and_types_nothing() {
     let spawner = spawner();
@@ -2758,7 +3207,9 @@ fn a_spawn_whose_agent_ended_before_its_brief_says_so_and_types_nothing() {
     assert!(logged.iter().any(|record| record["kind"] == "brief.agent_ended"
         && record["cause"] == "agent_ended"));
     assert_eq!(spawner.count("prompt_agent"), 0);
-    assert!(spawner.published().identity_waits.is_empty());
+    let ledger = spawner.published();
+    assert!(ledger.identity_waits.is_empty());
+    assert!(!ledger.spawns[0].going(&ledger, None));
 }
 
 /// The wait for a spawn's agent says, when the agent ends, what became of

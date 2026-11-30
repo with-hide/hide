@@ -1041,8 +1041,8 @@ struct ViewsMadeFrom {
     /// Per mission in book order: whether its Conductor's session cannot be
     /// read, which an answer waiting on it shows.
     unreadable: Vec<bool>,
-    /// The earliest time a worker still being made stops counting against
-    /// its mission's cap (`MISSION_RESERVATION_HOLD_MS`).
+    /// The earliest time a held letter of a Conductor or a mission's safety
+    /// net comes due.
     until: u64,
     /// The missions' workers Hide holds asleep, which their cards read.
     sleeping: crate::coordination::RegistrationFacts,
@@ -1066,6 +1066,10 @@ struct ViewsMadeFrom {
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
     tools: Vec<Option<crate::model::ToolWorkSnapshot>>,
+    /// The start whose run holds the start line, which counts under its
+    /// mission's cap as admission counts it (`coordination::running`); the
+    /// line announces when it moves (`executor::StartLine`).
+    running: Option<String>,
     made: bool,
 }
 
@@ -5640,7 +5644,7 @@ impl Runtime {
                 ledger,
                 &mission.id,
                 &closed,
-                crate::delivery::worker::now(),
+                crate::coordination::running().as_deref(),
             )
         });
         MissionView {
@@ -5860,6 +5864,7 @@ impl Runtime {
             .iter()
             .map(|mission| self.mission_tool(mission))
             .collect();
+        let running = crate::coordination::running();
         let before = &self.missions.views;
         let same_ledger = match (&before.ledger, &ledger) {
             (Some(weak), Some(ledger)) => std::ptr::eq(weak.as_ptr(), Arc::as_ptr(ledger)),
@@ -5874,7 +5879,8 @@ impl Runtime {
             && before.sleeping == sleeping
             && before.laid == laid
             && before.defaults == defaults
-            && before.tools == tools;
+            && before.tools == tools
+            && before.running == running;
         if closed_kept
             && same_ledger
             && before.present == present
@@ -5955,11 +5961,7 @@ impl Runtime {
             .filter_map(|mission| self.mission_safety_net_due(mission, now))
             .min()
             .unwrap_or(u64::MAX);
-        let held_due = held_due.min(net_due);
-        let until = ledger.as_deref().map_or(u64::MAX, |ledger| {
-            crate::coordination::mission_reservations_end(ledger, now)
-        });
-        let until = until.min(held_due);
+        let until = held_due.min(net_due);
         let next = MissionsSnapshot { items, failed };
         if self.snapshot.missions != next {
             self.snapshot.missions = next;
@@ -5967,6 +5969,7 @@ impl Runtime {
             self.publish_project_tasks();
         }
         self.missions.views = ViewsMadeFrom {
+            running,
             book_edit: self.missions.book_edit,
             plans_edit: self.plans.edit,
             github_edit: self.missions.github_edit,

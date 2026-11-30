@@ -183,6 +183,25 @@ test("the 자동화 row opens an empty table, the form refuses what the core ref
   }
 });
 
+test("a task taller than the window scrolls with the detail's facts and runs, and the actions stay on screen", async ({ page }) => {
+  const stack = await start(page, "automations-long-task");
+  try {
+    // B11: only the actions stay put; the task, the facts and the runs scroll together.
+    const task = Array.from({ length: 80 }, (_, line) => `${line + 1}. 의존성 점검`).join("\n");
+    const id = await add(page, stack.daemon, { name: "긴 점검", task, agent: { kind: "claude" } });
+    await page.locator("[data-sidebar-automations]").click();
+    await page.locator(`[data-automation-row="${id}"] [data-automation-open]`).click();
+    await expect(page.locator("[data-automation-task]")).toContainText("80. 의존성 점검");
+    const runs = page.locator("[data-automation-runs]");
+    await runs.scrollIntoViewIfNeeded();
+    await expect(page.locator("[data-automation-facts]")).toBeInViewport();
+    await expect(runs).toBeInViewport();
+    await expect(page.locator("[data-automation-remove]")).toBeInViewport();
+  } finally {
+    stop(stack);
+  }
+});
+
 test("a run started now is live in the screen and typed into, asks in Needs You under its automation, and stops by the operator", async ({ page }) => {
   const stack = await start(page, "automations-run");
   try {

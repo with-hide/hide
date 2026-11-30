@@ -126,7 +126,8 @@ impl Machine {
 
 /// B30 / c2: nothing is put in before the first pairing; the first pairing
 /// puts in the login item, which runs a build in the install root with the
-/// marker, once; the last removal takes the item and the marker out.
+/// marker and names the app it belongs to, once; the last removal takes the
+/// item and the marker out.
 #[cfg(unix)]
 #[test]
 fn the_first_pairing_puts_the_login_item_in_and_the_last_removal_takes_it_out() {
@@ -162,6 +163,15 @@ fn the_first_pairing_puts_the_login_item_in_and_the_last_removal_takes_it_out() 
         "{list}"
     );
     assert!(!list.contains("HIDE_KEEP_ALIVE"), "{list}");
+    // Listed under the app in Login Items, by its identifier from the one
+    // statement of the app's identity, not under its signer's name.
+    assert!(
+        list.contains(&format!(
+            "<key>AssociatedBundleIdentifiers</key><string>{}</string>",
+            hide_kit::app_identity::app().identifier
+        )),
+        "{list}"
+    );
 
     assert_eq!(machine.reconcile(false, &installs), Outcome::Kept);
     assert_eq!(installs.get(), 1, "a paired machine's build is put in once");
@@ -449,4 +459,73 @@ fn a_system_with_no_login_items_puts_nothing_in() {
             reason: "this system has no login agents".to_owned()
         }
     );
+}
+
+/// Every form of a core's start names its panes by the installation its
+/// kit writes and judges the hooks of, from the program it runs
+/// (`installation_of`, the decision `core_installation` makes): the app's
+/// own core from its package, a paired machine's login-item core from the
+/// install root without the app's note (the root's) and with it (the app's,
+/// still answering the root's panes), a core moved before 1.2.0 from the
+/// helper root (that root's), and a development build (none; its kit
+/// installs nothing). Held on every system: the package is the shape a
+/// Linux or Windows package has, and each program carries the system's
+/// suffix.
+#[test]
+fn every_core_names_its_panes_by_the_installation_its_kit_writes_the_hooks_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+    let home = root.join("home");
+    let state = root.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let exe =
+        |folder: &Path, name: &str| folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let place = |folder: &Path, names: &[&str]| {
+        std::fs::create_dir_all(folder).unwrap();
+        for name in names {
+            std::fs::write(exe(folder, name), b"stand-in").unwrap();
+        }
+        exe(folder, names[0])
+    };
+    let agrees = |program: &Path| {
+        let install = installation_of(Some(program), &home, &state);
+        let written = hide_host::kit::kit_target(&install.kit, &home, Default::default())
+            .ok()
+            .map(|target| target.install);
+        assert_eq!(
+            install.id().map(str::to_owned),
+            written,
+            "{}",
+            program.display()
+        );
+        install
+    };
+    let whole = ["hided", "hide", "hide-agent-hooks"];
+    let named = |root: &Path| format!("root:{}", root.display());
+
+    let package = root.join("hide-package");
+    place(&package, &["hide"]);
+    let resources = package.join("resources");
+    let app = place(&resources, &["hided"]);
+    std::fs::write(resources.join("app.asar"), b"shell").unwrap();
+    assert_eq!(agrees(&app).id(), Some("app"));
+
+    let core_root = hide_kit::layout::core_root(&home);
+    let login = place(&core_root.join("0123456789abcdef"), &whole);
+    let own = agrees(&login);
+    assert_eq!(own.id(), Some(named(&core_root).as_str()));
+    assert!(own.also.iter().any(|name| name == "app"), "{own:?}");
+    hide_kit::app::note(&state, &resources).unwrap();
+    let apps = agrees(&login);
+    assert_eq!(apps.id(), Some("app"));
+    assert!(apps.also.contains(&named(&core_root)), "{apps:?}");
+
+    let helper_root = hide_kit::layout::helper_root(&home);
+    let moved = place(&helper_root.join("fedcba9876543210"), &whole);
+    assert_eq!(agrees(&moved).id(), Some(named(&helper_root).as_str()));
+
+    let development = place(&root.join("hide/target/debug"), &whole);
+    let none = agrees(&development);
+    assert_eq!(none.id(), None);
+    assert_eq!(none.kit, KitPlace::Standalone);
 }

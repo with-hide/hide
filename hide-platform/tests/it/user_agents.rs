@@ -31,6 +31,8 @@ fn has_no_login_agents(agents: &UserAgents, reason: &str) {
         arguments: &[],
         environment: &[],
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     unsupported(agents.supported(), reason);
     unsupported(agents.login(home, &stop).map(drop), reason);
@@ -248,6 +250,8 @@ fn an_install_loads_its_definition_and_a_removal_unloads_it_first() {
         arguments: &["600"],
         environment: &[("HOME", "/private/tmp/a&b")],
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     let marker = Path::new("/private/tmp/a&b/keep-alive");
     boundary.install(&agent, marker, home, &stop).unwrap();
@@ -299,6 +303,40 @@ fn an_install_loads_its_definition_and_a_removal_unloads_it_first() {
     boundary.unload("example.agent", home, &stop).unwrap();
 }
 
+/// macOS lists a login agent under the app whose bundle identifier its
+/// property list names, and one that names none under whoever signed its
+/// program: the agent's list names the app its caller hands in, written as
+/// one string so the list reads back.
+#[cfg(unix)]
+#[test]
+fn an_agent_names_the_app_it_belongs_to() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::stand_ins::program(&directory.path().join("launchctl"), RECORDING_LAUNCHCTL);
+    let agents = UserAgents::fixture(directory.path());
+    let home = directory.path();
+    let stop = AtomicBool::new(false);
+    let agent = LoginAgent {
+        label: "example.agent",
+        program: Path::new("/bin/sleep"),
+        arguments: &["600"],
+        environment: &[],
+        log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.a&b",
+    };
+    agents
+        .install(&agent, &home.join("keep-alive"), home, &stop)
+        .unwrap();
+    #[cfg(target_os = "macos")]
+    lint(&home.join("list"));
+    let written = std::fs::read_to_string(home.join("list")).unwrap();
+    assert!(
+        written
+            .contains("<key>AssociatedBundleIdentifiers</key><string>dev.example.a&amp;b</string>"),
+        "{written}"
+    );
+}
+
 /// A recording `systemctl`: `show` answers active once a unit was started
 /// and until it is stopped, and a `daemon-reload` keeps a copy of each unit
 /// the folder holds.
@@ -323,6 +361,8 @@ fn an_adopted_agent_keeps_its_run_and_a_dropped_one_is_loaded_again() {
         arguments: &["600"],
         environment: &[],
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     let marker = home.join("keep-alive");
     let missing = agents.load("example.agent", home, &stop).unwrap_err();
@@ -362,6 +402,8 @@ fn a_systemd_agent_is_a_wanted_unit_kept_alive_by_its_marker() {
         arguments: &["core-login", "--state-dir", "/home/example/state"],
         environment: &[],
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     let marker = home.join("keep-alive");
     agents.install(&agent, &marker, home, &stop).unwrap();
@@ -436,6 +478,8 @@ fn a_systemd_adopt_never_stops_a_running_unit() {
         arguments: &["core-login"],
         environment: &[],
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     let marker = home.join("keep-alive");
     agents.install(&agent, &marker, home, &stop).unwrap();
@@ -597,6 +641,8 @@ fn a_task_scheduler_agent_is_a_task_created_from_its_definition() {
         arguments: &["core-login"],
         environment: &[("HOME", "C:\\x")],
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     let refused = agents.install(&agent, &marker, home, &stop).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Unsupported, "{refused}");
@@ -650,6 +696,8 @@ fn a_login_agent_restarts_while_its_marker_exists_and_ends_when_removed() {
         arguments: &[],
         environment: &environment,
         log: &home.join("agent.log"),
+        description: "example agent",
+        app: "dev.example.app",
     };
     let agents = UserAgents::current();
     let stop = AtomicBool::new(false);
@@ -799,6 +847,8 @@ fn what_an_agents_run_started_to_outlive_it_outlives_its_end_and_its_replacement
         arguments: &crate::resident::ROLE_ARGUMENTS,
         environment: &environment,
         log: &log,
+        description: "example agent",
+        app: "dev.example.app",
     };
     let agents = UserAgents::current();
     let stop = AtomicBool::new(false);

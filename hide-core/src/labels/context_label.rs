@@ -365,9 +365,10 @@ struct EndAnswer {
     closed_result: String,
     requests: Vec<RequestAnswer>,
     /// For a question, the one action the operator is asked to take, and for
-    /// a block its cause, written before the verdict. Either without one is
-    /// self-contradictory: a question is read as done and a block as an
-    /// unfinished turn.
+    /// a block its cause, written before the verdict. A block without one is
+    /// read as an unfinished turn; a question without one stands only on a
+    /// new ask quoted from the answer or a repeated one
+    /// ([`JudgedWork::stopped_end`]).
     line: String,
     end: StoppedEnd,
     work: JudgedWork,
@@ -404,6 +405,17 @@ struct MissedAnswer {
     ask_type: Option<AskType>,
     #[serde(deserialize_with = "Option::<Addressee>::deserialize")]
     addressed_to: Option<Addressee>,
+}
+
+impl MissedAnswer {
+    /// Whether this line is a question asked in the turn's answer: an ask
+    /// whose quoted sentence is in `answer`, which the caller has already
+    /// put in [`quote_form`]. The one check every reading of the turn's
+    /// questions makes.
+    fn asked_in(&self, answer: &str) -> bool {
+        let quote = quote_form(&self.quote);
+        self.kind == MissedKind::Ask && !quote.is_empty() && answer.contains(&quote)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -454,10 +466,7 @@ impl JudgedWork {
         let answer = quote_form(answer);
         let mut again: Vec<String> = Vec::new();
         for line in &self.missed {
-            let quote = quote_form(&line.quote);
-            if line.kind == MissedKind::Ask
-                && !quote.is_empty()
-                && answer.contains(&quote)
+            if line.asked_in(&answer)
                 && let Some(id) = &line.same_as
                 && !again.contains(id)
             {
@@ -467,31 +476,58 @@ impl JudgedWork {
         again
     }
 
-    /// How a turn that ended on `end` stands once a question it only asked
-    /// again is taken out: a repeated open question is never a new demand
-    /// (docs/status-model.md, A question still waiting). A turn judged a
-    /// question whose every question repeats an open one (`same_as`), with
-    /// no new one quoted from its answer `answer`, ends with work left,
-    /// unless Hide AI said it did nothing but ask again (`only_asks_again`),
-    /// which [`Self::asked_only_again`] keeps quiet. Any other end stands.
-    pub(crate) fn end_without_repeats(&self, end: LabelEnd, answer: &str) -> LabelEnd {
-        if end != LabelEnd::Question || self.only_asks_again {
-            return end;
-        }
-        let answer = quote_form(answer);
-        let asks = || {
-            self.missed
-                .iter()
-                .filter(|line| line.kind == MissedKind::Ask)
-        };
-        let asked_new = asks().any(|line| {
-            let quote = quote_form(&line.quote);
-            line.same_as.is_none() && !quote.is_empty() && answer.contains(&quote)
-        });
-        if asks().any(|line| line.same_as.is_some()) && !asked_new {
-            LabelEnd::Unfinished
-        } else {
-            end
+    /// How a stopped turn Hide AI judged `end`, with the line `line`, ends:
+    /// the one rule every reader of the label's end reads through
+    /// (docs/status-model/questions.md, What a stopped turn's end reads as).
+    /// A question is settled by the asks Hide AI listed, in this order:
+    ///
+    /// 1. A new ask whose sentence is in the turn's own answer `answer`,
+    ///    whomever it is addressed to, keeps the question.
+    /// 2. Otherwise an ask that repeats an open one (`same_as`) decides: the
+    ///    question stands when Hide AI said the answer did nothing but ask
+    ///    again (`only_asks_again`, which [`Self::asked_only_again`] keeps
+    ///    quiet), and the turn ends with work left when it did not, since a
+    ///    repeated question is never a new demand nor a finished turn.
+    /// 3. With no new ask found in the answer and no repeated one, a stated
+    ///    action (the line) keeps the question.
+    /// 4. With no line, a new ask Hide AI listed whose sentence is not in the
+    ///    answer (a paraphrase, a sentence cut short) is no question to ring,
+    ///    but the turn asked something, so it ends with work left; with no
+    ///    ask listed at all it is a greeting or a courtesy offer, a done turn.
+    ///
+    /// A block with no line names no cause, so its turn ends with work left.
+    /// Any other end stands.
+    pub(crate) fn stopped_end(&self, end: LabelEnd, line: &str, answer: &str) -> LabelEnd {
+        let stated = !line.trim().is_empty();
+        match end {
+            LabelEnd::Question => {
+                let answer = quote_form(answer);
+                let asked_new = self
+                    .missed
+                    .iter()
+                    .any(|line| line.same_as.is_none() && line.asked_in(&answer));
+                let repeated = self
+                    .missed
+                    .iter()
+                    .any(|line| line.kind == MissedKind::Ask && line.same_as.is_some());
+                if asked_new {
+                    LabelEnd::Question
+                } else if repeated {
+                    if self.only_asks_again {
+                        LabelEnd::Question
+                    } else {
+                        LabelEnd::Unfinished
+                    }
+                } else if stated {
+                    LabelEnd::Question
+                } else if self.missed.iter().any(|line| line.kind == MissedKind::Ask) {
+                    LabelEnd::Unfinished
+                } else {
+                    LabelEnd::Done
+                }
+            }
+            LabelEnd::Blocked if !stated => LabelEnd::Unfinished,
+            end => end,
         }
     }
 
@@ -516,8 +552,7 @@ impl JudgedWork {
                 // the question line can show where it was asked; one asked again
                 // brings its new sentence. One longer than [`QUOTE_CHARS`] still
                 // proves the question but is not kept: its line shows the summary.
-                let form = quote_form(&line.quote);
-                let found = ask && !form.is_empty() && answer.contains(&form);
+                let found = line.asked_in(&answer);
                 let quote = line.quote.trim();
                 let quote =
                     (found && quote.chars().count() <= QUOTE_CHARS).then(|| quote.to_owned());
@@ -730,15 +765,8 @@ pub(crate) fn parse(
             answers,
         });
     }
-    // A question with no statable action is a surface-pattern match
-    // (greeting, courtesy offer), not a real request. A block with no
-    // statable cause is a stop without a stated reason, the unfinished turn
-    // it would be had the agent given none.
-    let end = match end {
-        LabelEnd::Question if line.trim().is_empty() => LabelEnd::Done,
-        LabelEnd::Blocked if line.trim().is_empty() => LabelEnd::Unfinished,
-        end => end,
-    };
+    // How a stopped turn ends is settled once its asks are checked against
+    // the turn's own answer (`JudgedWork::stopped_end`), not here.
     let (improvements, improvements_dropped) = improvements_kept(improvements);
     Ok(Analysis {
         goal,
@@ -1031,6 +1059,106 @@ mod tests {
         .work
         .unwrap()
         .checked(answer)
+    }
+
+    /// What a stopped turn's end reads as, decided in one place and in one
+    /// order: a new ask quoted from the turn's own answer, to the parent or
+    /// the operator alike, keeps the question; else a repeated ask decides,
+    /// a question with `only_asks_again` and work left without it; else a
+    /// stated action keeps the question; with no line, an ask whose sentence
+    /// is not found is work left and no ask at all is a courtesy offer, done.
+    /// Every cell of line (empty, stated) by asks; a block with no cause is
+    /// work left; parsing alone settles none of it. The live run of
+    /// 2026-11-30 was the cell (empty, new quoted, to the parent).
+    #[test]
+    fn a_stopped_turns_end_is_settled_by_its_asks_then_its_line_in_one_order() {
+        use LabelEnd::{Blocked, Done, Question, Unfinished};
+        let asked = "Should the next change go on main or dev?";
+        let answer = format!("The split is committed. {asked}");
+        let ask = |to: &str, quote: &str, same_as: Option<&str>| {
+            line("ask", quote, same_as, Some("decision"), Some(to))
+        };
+        let cells: [(&str, Vec<Value>, bool, [LabelEnd; 2]); 7] = [
+            ("none", vec![], false, [Done, Question]),
+            (
+                "new quoted to parent",
+                vec![ask("parent", asked, None)],
+                false,
+                [Question, Question],
+            ),
+            (
+                "new quoted to operator",
+                vec![ask("operator", asked, None)],
+                false,
+                [Question, Question],
+            ),
+            (
+                "new not quoted",
+                vec![ask("parent", "Merge it now?", None)],
+                false,
+                [Unfinished, Question],
+            ),
+            (
+                "repeat only",
+                vec![ask("operator", asked, Some("m1"))],
+                false,
+                [Unfinished, Unfinished],
+            ),
+            (
+                "repeat, only asks again",
+                vec![ask("operator", asked, Some("m1"))],
+                true,
+                [Question, Question],
+            ),
+            (
+                "repeat and new quoted",
+                vec![
+                    ask("operator", "Merge it now?", Some("m1")),
+                    ask("parent", asked, None),
+                ],
+                false,
+                [Question, Question],
+            ),
+        ];
+        for (asks, missed, again, expected) in cells {
+            for (stated, expected) in ["", "브랜치 정해 주기"].into_iter().zip(expected) {
+                let work = json!({"missed": missed, "resolved": [], "only_asks_again": again});
+                let mut value = end_answer(work, "question");
+                value["line"] = json!(stated);
+                let analysis =
+                    parse(AnalysisPhase::TurnEnd, OutputLanguage::Korean, value).unwrap();
+                assert_eq!(analysis.end, Question, "parsing settles nothing");
+                let work = analysis.work.as_ref().unwrap();
+                assert_eq!(
+                    work.stopped_end(analysis.end, &analysis.line, &answer),
+                    expected,
+                    "{asks}, line {stated:?}"
+                );
+            }
+        }
+        // A block needs its cause; any other end stands, asks or not.
+        let work = |missed: Vec<Value>| {
+            parse(
+                AnalysisPhase::TurnEnd,
+                OutputLanguage::Korean,
+                end_answer(json!({"missed": missed, "resolved": []}), "done"),
+            )
+            .unwrap()
+            .work
+            .unwrap()
+        };
+        for (end, stated, expected) in [
+            (Blocked, "", Unfinished),
+            (Blocked, "디스크 여유 없음", Blocked),
+            (Done, "", Done),
+            (Unfinished, "", Unfinished),
+        ] {
+            assert_eq!(
+                work(vec![ask("parent", asked, None)]).stopped_end(end, stated, &answer),
+                expected,
+                "{end:?} {stated:?}"
+            );
+        }
     }
 
     /// A new question stays only when the sentence it quotes is in the

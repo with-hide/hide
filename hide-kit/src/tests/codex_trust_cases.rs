@@ -323,6 +323,7 @@ fn hide_quitting_during_the_check_says_nothing_of_the_part_and_keeps_what_was_re
         &fixture.target,
         hide_agent_hooks::AgentRuntime::Codex,
         (&fixture.target.home).into(),
+        |_| Ok(()),
     )
     .unwrap();
     // A failure the last pass found.

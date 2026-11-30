@@ -23,7 +23,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hide_agent_adapter::definition::{Catalog, Definition, Source};
+use hide_agent_adapter::definition::{Asks, Catalog, Definition, Source};
 use hide_agent_hooks::hook_request::ExecProcess;
 use hide_node_link::holders::{
     ForegroundProgram, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules, ScreenState,
@@ -363,6 +363,12 @@ pub(super) struct Live {
     /// line under the composer shows: a brief typed at the settle on Windows
     /// was refused (journey-win).
     pub(super) ready: StartReady,
+    /// What the screen rule its screen last matched asks, as its definition
+    /// says (`[[rules]] asks`): the agent's folder trust question or its
+    /// sign-in screen; none for any other screen. Taken from the rule the
+    /// holder's read already matched, so the screen is not evaluated again,
+    /// and kept through a read the holder could not make.
+    pub(super) asks: Option<Asks>,
     pub(super) status: Status,
     /// One more each time its status changed, from the engine's own count.
     pub(super) seq: u64,
@@ -780,6 +786,16 @@ pub(super) fn apply(
         if ready != current.live.ready {
             current.live.ready = ready;
             applied.changed |= current.live.started.is_some();
+        }
+        if let ScreenRead::Read { rule, .. } = &facts.screen {
+            let asks = rule.as_deref().and_then(|rule| {
+                known
+                    .and_then(|definition| definition.screen.as_ref())
+                    .and_then(|screen| screen.rules.asks_of(rule))
+            });
+            // Read on request (`delivery_of`) and carried by no published
+            // projection, so a change of it alone publishes nothing.
+            current.live.asks = asks;
         }
         // A start that settled on what the screen read last stays settled
         // whatever this screen reads. Facts
@@ -1600,6 +1616,41 @@ mod tests {
             agent.launch_pending(Instant::now()),
             "its terminal still edits lines"
         );
+    }
+
+    /// What an agent's screen asks is the `asks` of the rule the holder's
+    /// read already matched, as its definition names it: Codex's folder
+    /// trust question reads as that, a read the holder could not make keeps
+    /// it, and its next screen clears it.
+    #[test]
+    fn a_screen_asks_what_its_matched_rule_names() {
+        let at = |screen: ScreenRead| PaneFacts {
+            foreground: program("codex"),
+            screen,
+            line_editing: Some(false),
+            ..PaneFacts::default()
+        };
+        let trust = ScreenRead::Read {
+            state: ScreenState::Blocked,
+            rule: Some("trust_directory".to_owned()),
+        };
+        let asks = |pane: &Pane| pane.agent.as_ref().unwrap().live.asks;
+        let mut pane = Pane::new();
+        pane.agent = Some(PaneAgent::started("codex", Some("worker"), None));
+        pane.facts(at(unmatched()));
+        assert_eq!(asks(&pane), None);
+        pane.facts(at(trust));
+        assert_eq!(asks(&pane), Some(Asks::FolderTrust));
+        pane.facts(at(ScreenRead::Unknown {
+            reason: "watch_lost".to_owned(),
+        }));
+        assert_eq!(
+            asks(&pane),
+            Some(Asks::FolderTrust),
+            "an unread screen keeps it"
+        );
+        pane.facts(at(unmatched()));
+        assert_eq!(asks(&pane), None);
     }
 
     /// OpenCode 2.0.29 reads keys and draws its composer before its model

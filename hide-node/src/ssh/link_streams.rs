@@ -581,7 +581,6 @@ mod tests {
                     opened_roots: None,
                     worktree_facts: None,
                     browser,
-                    kit: hide_host::serve::KitPlace::Standalone,
                     panes: None,
                 },
             );

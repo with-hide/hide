@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { Device, Kit, KitAgent, KitPiece } from "../snapshot";
 import { agentHookWait, agentInstalled, agentLeftover, agentUnsupportedHere, systemName, checkFailedReason, docsUrl, agentMachines, agentProblems, agentStatus, installDocUrl, supportedAgents, SUPPORTED_AGENTS } from "./agentRows";
 
-const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null });
+// What the core's `reinstall_repairs` answers for a piece in this state.
+const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
 const agent = (id: string, patch: Partial<KitAgent> = {}): KitAgent => ({
   id,
   label: id,
@@ -26,7 +27,7 @@ const device = (patch: Partial<Device> & { agents?: KitAgent[]; unavailable?: Ki
     ssh_alias: "studio",
     agent_count: 0,
     test: null,
-    kit: { unavailable, busy: false, components: [], agents, offers_reinstall: false, shares_account_with: null },
+    kit: { unavailable, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null },
     ...rest,
   } as Device;
 };
@@ -86,6 +87,16 @@ describe("the agents of a machine (B8, B9, D-06)", () => {
     expect(machines[1]?.blocked).toBe("unreachable");
     expect(machines[2]).toMatchObject({ blocked: "unavailable", unread: false });
     expect(machines[3]).toMatchObject({ blocked: null, unread: true });
+  });
+
+  it("does not block a machine whose node keeps nothing: every piece is the account's own Hide's, and Agents and Skills read its list", () => {
+    // The folder a split left (`hide_kit::Keeps::Nothing`): no unavailable note, every piece absent with other_install.
+    const kept = piece("absent", "other_install");
+    const split = device({ id: "split", agents: [agent("claude-code", { skill: kept, hook: kept }), agent("codex", { skill: kept, hook: kept })] });
+    const [machine] = agentMachines([split]);
+    expect(machine).toMatchObject({ blocked: null, unlisted: false });
+    expect(machine?.installed.map((row) => row.id)).toEqual(["claude-code", "codex"]);
+    expect(agentProblems(split.kit!.agents[0]!)).toEqual([]);
   });
 
   it("reads as checking only while the core reads or before the first answer, and a machine that answered with no agent says so", () => {

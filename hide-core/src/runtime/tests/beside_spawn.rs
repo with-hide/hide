@@ -550,7 +550,9 @@ fn a_beside_spawn_splits_the_callers_pane_for_the_child() {
 }
 
 /// B11: an attempt cut off after its split reached the engine finds the split it
-/// made on the next run, and no second pane is made.
+/// made on the next run, and no second pane is made. The engine named the
+/// split on the record before the cut (`Mutation::Place`), and the record's
+/// place is whole only once the next run recorded it (with-hide/hide#3174).
 #[test]
 fn a_beside_spawn_asked_again_after_an_interruption_makes_one_pane() {
     let spawner = spawner();
@@ -558,7 +560,11 @@ fn a_beside_spawn_asked_again_after_an_interruption_makes_one_pane() {
     spawner
         .spawn("again", BESIDE)
         .expect_err("the pane's terminal was not read");
-    assert_eq!(spawner.ledger().spawns[0].pane, None);
+    let left = &spawner.ledger().spawns[0];
+    assert_eq!(
+        (left.pane.as_deref(), left.path.as_deref()),
+        (Some("w2:p1"), None)
+    );
     let child = spawner.spawn("again", BESIDE).unwrap();
     assert_eq!(child["pane"], "w2:p1");
     assert_eq!(spawner.count("split_beside"), 1);

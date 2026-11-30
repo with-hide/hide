@@ -59,7 +59,7 @@ export function ProjectSettingsScene({ params }: { params: URLSearchParams }) {
     // The coverage line names the agents of this machine the guardrails do not reach (B25).
     // Agent accounts draws only on a machine that keeps a profile of its own (agent-profiles B15).
     const profiled = state === "agent-accounts";
-    const devices = scene.rest.navigator!.devices!.map((device) => device.id === workspace.device_id && (guard || profiled) ? { ...device, kit: { unavailable: null, busy: false, components: [], agents: sceneAgents(state === "guard-uncovered"), offers_reinstall: false, shares_account_with: null, profiles: profiled ? SCENE_PROFILES : undefined } } : device);
+    const devices = scene.rest.navigator!.devices!.map((device) => device.id === workspace.device_id && (guard || profiled) ? { ...device, kit: { unavailable: null, busy: false, components: [], agents: sceneAgents(state === "guard-uncovered"), offers_reinstall: false, problems: [], shares_account_with: null, profiles: profiled ? SCENE_PROFILES : undefined } } : device);
     const rest = { ...scene.rest, navigator: { ...scene.rest.navigator, workspaces, devices }, ui_state: { ...scene.rest.ui_state, interface_language: lang as "en" | "ko" | "ja" | "zh-CN", project_settings: settings, project_settings_writes: receipt } };
     useShellStore.setState({ rest, agents: scene.agents, connection: state === "unavailable" ? "gone" : "live", memory: { project: { ...memorySceneProject(state === "memory-off" ? "off" : "empty"), workspace_id: workspace.id } } });
     useUiStore.setState({ overlay: "project_settings", projectSettingsTarget: target });
@@ -83,7 +83,7 @@ const GUARD_STATES: Record<string, ProjectSettings["guardrails"]> = {
   "guard-failed": { ...ALL_ON, git_commands: false },
 };
 
-const installed: KitPiece = { state: "installed", why: null, location: null };
+const installed: KitPiece = { state: "installed", why: null, location: null, repairs: false };
 
 const profile = (id: string, name: string): AgentProfileWire => ({ id, kind: "claude-code", name, account: `~/accounts/claude-${name}`, program: null, env_keys: [], version: 1, install: "own", folder: null, hook: installed, skill: installed, startable: true });
 /** Claude Code's two profiles on this machine, `side` its default; Codex and Grok keep none. */
@@ -94,7 +94,7 @@ function sceneAgents(uncovered: boolean): KitAgent[] {
   const agent = (id: string, label: string, hook: KitPiece = installed, enabled = true): KitAgent => ({ id, label, availability: "available", enabled, chosen: true, skill: installed, hook, doc_url: "" });
   return [
     agent("claude-code", "Claude Code"),
-    agent("codex", "Codex", uncovered ? { state: "failed", why: { cause: "codex_untrusted" }, location: null } : installed),
+    agent("codex", "Codex", uncovered ? { state: "failed", why: { cause: "codex_untrusted" }, location: null, repairs: true } : installed),
     agent("grok", "Grok", installed, !uncovered),
   ];
 }

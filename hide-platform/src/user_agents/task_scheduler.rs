@@ -269,7 +269,7 @@ fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n",
             "<Task version=\"1.3\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n",
-            "<RegistrationInfo><Description>{label}</Description></RegistrationInfo>\r\n",
+            "<RegistrationInfo><Description>{description}</Description></RegistrationInfo>\r\n",
             "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId>",
             "<Repetition><Interval>{every}</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>",
             "</LogonTrigger></Triggers>\r\n",
@@ -292,7 +292,7 @@ fn task(agent: &LoginAgent<'_>, conhost: &Path, user: &str) -> String {
             "<Actions Context=\"Author\"><Exec><Command>{command}</Command><Arguments>{arguments}</Arguments></Exec></Actions>\r\n",
             "</Task>\r\n"
         ),
-        label = escape(agent.label),
+        description = escape(agent.description),
         user = escape(user),
         every = EVERY,
         priority = PRIORITY,
@@ -369,6 +369,8 @@ mod tests {
             ],
             environment: &[],
             log: Path::new("C:\\unused"),
+            description: "hide: keeps a&b running",
+            app: "dev.example.app",
         };
         let task = task(
             &agent,
@@ -386,6 +388,14 @@ mod tests {
         // The normal priority class, not the below-normal one a task gets
         // by default and its program's children would inherit.
         assert!(task.contains("<Priority>4</Priority>"), "{task}");
+        // Task Scheduler's Description column shows the line handed in, not
+        // the label.
+        assert!(
+            task.contains(
+                "<RegistrationInfo><Description>hide: keeps a&amp;b running</Description></RegistrationInfo>"
+            ),
+            "{task}"
+        );
         assert!(
             task.contains("<Command>C:\\Windows\\System32\\conhost.exe</Command><Arguments>--headless &quot;C:\\Users\\example\\a&amp;b\\.hide\\core\\0123\\hided.exe&quot; &quot;core-login&quot; &quot;--state-dir&quot; &quot;C:\\Users\\example\\a&amp;b\\.hide\\state&quot;</Arguments>"),
             "{task}"

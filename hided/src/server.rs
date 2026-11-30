@@ -1697,7 +1697,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "That machine already runs the most panes Hide keeps open there (the detail names the machine and the count); end finished agents on it with hide agent end <id>, which closes their panes, then run the same command again with the same intent"
         }
         "pane_close_failed" => {
-            "The registration ended, but the engine did not close its pane; run the same command again to close it"
+            "The registration or start ended and holds no place, but the engine did not close its pane; run the same command again to close it"
         }
         "composer_not_empty" => {
             "Someone is typing in the recipient's input, so nothing was typed or recorded; send it again without --force, and it is delivered once they submit"
@@ -1734,7 +1734,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "The engine had not confirmed the new worktree in time and may still finish it; run the same command again with the same intent"
         }
         "agent_not_started" => {
-            "The agent's start ended in its pane without the agent and was not typed again; check that pane for why, then spawn with a new intent"
+            "The agent's start ended in its pane without the agent and was not typed again, and the start holds no mission place; check that pane for why, then spawn with a new intent"
         }
         "shell_starting" => {
             "The new pane's shell had not finished starting while the spawn could wait, so nothing was typed and Hide closed the tab it opened; find what the account's shell startup files wait on (start a login shell in a terminal of your own), then run the same command again with the same intent"
@@ -1743,7 +1743,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "The new pane's shell kept another program running for the start's 30 s wait, so nothing was typed; let that program finish or end it in that pane, then run the same command again with the same intent"
         }
         "native_identity_unavailable" => {
-            "The agent started and has not reported its session yet (Codex and OpenCode 2 report theirs at their first turn); Hide registers it with its parent and watch when it does, and the same command with the same intent then answers it. When error.spawn.cause is question, its screen asks a question of its own, such as whether to trust its folder: answer it in its pane, or ask a person to with hide agent ask-human permission <pane>, then run the same command again"
+            "The agent started and has not registered yet; Hide registers it with its parent and watch when it does, and the same command with the same intent then answers its id. error.spawn.cause says what it waits on"
         }
         "identity_waits_full" => {
             "Too many agents Hide started are waiting to report their session; give one of them a first prompt or close its pane, then run the same command again"
@@ -1771,7 +1771,7 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "Hide is still registering you from the spawn that started you, which takes a few seconds; run the same command again shortly with the same intent"
         }
         "mission_cap_reached" => {
-            "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id>, then run the same command again with the same intent"
+            "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id> (a start that has not registered by its spawn id), then run the same command again with the same intent"
         }
         "mission_brief_missing" => {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
@@ -1781,8 +1781,14 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "On a node with a reviewer or a verifier Hide ends the brief with what starts the checkers and the worker's self-check, and the whole must fit 16 KiB: shorten the brief by the bytes the refusal names, or move its detail into a file the brief names"
         }
         "invalid_agent_name" => INVALID_AGENT_NAME.as_str(),
+        // A store guard no command reaches while the start line orders its
+        // writes (`coordination::INCOMPLETE_SPAWN`); asking again would
+        // answer the same, so it names the way out.
+        "spawn_incomplete" => {
+            "The start's record lacks a step Hide records before this one, which asking again does not repair: end the start with hide agent end <error.spawn.id>, which closes its pane and frees its mission place, then spawn with a new intent"
+        }
         "brief_not_submitted" => {
-            "The agent started but did not take its brief within 30 seconds, and nothing was typed; error.spawn.cause says why: question (its screen asks a question; answer it in its pane), not_ready, unread, or agent_ended. Then run the same command again with the same intent, which submits the brief, starting the agent once more only if it ended"
+            "The agent started but did not take its brief within 30 seconds, and nothing was typed; error.spawn.cause says why (not_ready, unread or agent_ended when its screen asks nothing). Then run the same command again with the same intent, which submits the brief, starting the agent once more only if it ended"
         }
         "mission_not_started" => {
             "The operator has not approved the mission's plan; show it to them and run hide mission start once they approve"
@@ -1816,6 +1822,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "agent_hook_missing" => {
             "Hide's hook for the agent is not in place on that machine; ask the operator to press Reinstall for that machine in Settings > Devices (This Mac for this machine), then run the same command again with the same intent"
+        }
+        "agent_too_old" => {
+            "The agent's program on that machine is older than the version Hide's hook needs, so Reinstall cannot put the hook in; ask the operator to update the agent there (Settings > Agents for that machine shows how), then run the same command again with the same intent"
         }
         "agent_hook_unconfirmed" => {
             "Hide's check of the agent's hook on that machine did not finish in time; run the same command again with the same intent"
@@ -1933,9 +1942,13 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
             format!("{next_action}; {name} conducts it now"),
         ),
         // A spawn or a send that stopped partway names what it left as a
-        // field of the answer (`refusal_field`), not in the sentence.
+        // field of the answer (`refusal_field`), not in the sentence; a
+        // start's cause adds what to do about it, with its id and pane.
         (code, Some(_)) if refusal_field(&reason).is_some() => {
-            (code.to_owned(), next_action.to_owned())
+            let then = refusal_field(&reason)
+                .and_then(|(_, spawn)| start_waits_on(&spawn))
+                .map_or_else(String::new, |then| format!(". {then}"));
+            (code.to_owned(), format!("{next_action}{then}"))
         }
         // Only an unknown machine's detail lists the devices to name.
         (code @ "machine_unknown", Some("")) => (
@@ -1953,6 +1966,39 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         (code, Some(detail)) => (code.to_owned(), format!("{next_action} ({detail})")),
         (_, None) => (reason, next_action.to_owned()),
     }
+}
+
+/// What to do about a start that has not registered, by the cause its
+/// answer gives (`error.spawn.cause`), with its spawn id and pane filled in:
+/// every cause that keeps the start going says how to go on and how to give
+/// its place back (`hide agent end <spawn id>`, which closes its pane).
+fn start_waits_on(spawn: &Value) -> Option<String> {
+    let (id, pane) = (spawn["id"].as_str()?, spawn["pane"].as_str()?);
+    let end = format!(
+        "To give the start up instead, and the mission place it holds, run hide agent end {id}, which closes its pane"
+    );
+    let asked = |what: &str| {
+        format!(
+            "Its screen asks {what}, which only someone at pane {pane} answers: answer it there, or ask the operator to with hide agent ask-human permission {pane}, then run the same command again with the same intent, which answers its id. {end}"
+        )
+    };
+    Some(match spawn["cause"].as_str()? {
+        "folder_trust" => asked("whether to trust its folder"),
+        "sign_in" => asked("a person to sign in to the agent"),
+        "question" => asked("a question of its own"),
+        "first_turn" => format!(
+            "It runs and asks nothing; some agents register only at their first turn: give it its first prompt in pane {pane}, or wait, then run the same command again with the same intent, which answers its id. {end}"
+        ),
+        "pane_closed" => format!(
+            "Its pane {pane} was closed before the agent registered, so nothing is left to finish there and it holds no mission place; spawn with a new intent"
+        ),
+        "agent_ended" => format!(
+            "Its agent ended in pane {pane} before it registered; run the same command again with the same intent, which starts it there once more"
+        ),
+        // `not_ready`, `unread`, and a cause of a newer core: the start
+        // still holds its place while its agent runs.
+        _ => end,
+    })
 }
 
 /// What a refusal of work that stopped partway left, as a field of the
@@ -6654,7 +6700,8 @@ mod tests {
     fn desk_is_judged_at_the_command_boundary_as_a_bot_of_the_whole_hide() {
         use super::{ScopedRequest, admit_command};
         let directory = tempfile::tempdir().unwrap();
-        let registry = crate::pane_auth::Registry::new(directory.path()).unwrap();
+        let registry =
+            crate::pane_auth::Registry::new(directory.path(), Default::default()).unwrap();
         let path = registry
             .issue_desk(
                 "0123456789abcdef0123456789abcdef",
@@ -7134,10 +7181,66 @@ mod tests {
             "beside_tab_busy",
             "beside_with_parent",
             "beside_pane_unavailable",
+            "spawn_incomplete",
         ] {
             let (reason, next) = refusal_answer(code.to_owned(), delivery_next_action(code));
             assert_eq!(reason, code);
             assert_ne!(next, delivery_next_action("other"), "{code}");
+        }
+    }
+
+    /// Each reason a start has not registered says what to do about it, with
+    /// the start's id and pane filled in: a start that still holds its place
+    /// names the command that gives it back, and one whose pane closed says
+    /// it holds none.
+    #[test]
+    fn each_reason_a_start_waits_names_its_next_action_with_its_id() {
+        for (code, cause, words) in [
+            (
+                "native_identity_unavailable",
+                "folder_trust",
+                "whether to trust its folder",
+            ),
+            ("native_identity_unavailable", "sign_in", "sign in"),
+            (
+                "native_identity_unavailable",
+                "question",
+                "a question of its own",
+            ),
+            (
+                "native_identity_unavailable",
+                "first_turn",
+                "first prompt in pane w1:p2",
+            ),
+            (
+                "brief_not_submitted",
+                "folder_trust",
+                "whether to trust its folder",
+            ),
+            ("brief_not_submitted", "not_ready", "hide agent end spawn-7"),
+            (
+                "native_identity_unavailable",
+                "unread",
+                "hide agent end spawn-7",
+            ),
+            ("agent_not_started", "pane_closed", "holds no mission place"),
+            (
+                "brief_not_submitted",
+                "agent_ended",
+                "starts it there once more",
+            ),
+        ] {
+            let detail = json!({"id": "spawn-7", "pane": "w1:p2", "cause": cause});
+            let reason = format!("{code}\u{1f}{detail}");
+            let (answered, next) = refusal_answer(reason.clone(), delivery_next_action(&reason));
+            assert_eq!(answered, code);
+            assert!(next.starts_with(delivery_next_action(code)), "{next}");
+            assert!(next.contains(words), "{cause}: {next}");
+            assert_eq!(
+                next.contains("hide agent end spawn-7"),
+                !matches!(cause, "pane_closed" | "agent_ended"),
+                "{cause}: {next}"
+            );
         }
     }
 

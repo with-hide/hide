@@ -46,6 +46,11 @@ pub(crate) enum HookRefusal {
     Untrusted,
     /// Hide's hook is not in place there and a pass did not put it back.
     Missing,
+    /// The agent's program there is older than the oldest version Hide's
+    /// hook was proven on, so no pass and no Reinstall puts the hook in
+    /// until it is updated (docs/agent-hooks/agent-support.md, Updating an
+    /// agent that is too old).
+    TooOld,
     /// The pass the spawn asked for did not answer within its wait.
     Unconfirmed,
     /// The machine's kit could not be read, or its pass stopped before
@@ -54,11 +59,12 @@ pub(crate) enum HookRefusal {
 }
 
 impl HookRefusal {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Off,
         Self::NotSetUp,
         Self::Untrusted,
         Self::Missing,
+        Self::TooOld,
         Self::Unconfirmed,
         Self::Unchecked,
     ];
@@ -75,6 +81,7 @@ impl HookRefusal {
             Self::NotSetUp => "agent_not_set_up",
             Self::Untrusted => "agent_hook_untrusted",
             Self::Missing => "agent_hook_missing",
+            Self::TooOld => "agent_too_old",
             Self::Unconfirmed => "agent_hook_unconfirmed",
             Self::Unchecked => "agent_hook_unchecked",
         }
@@ -213,7 +220,10 @@ pub(crate) fn piece_start(piece: &KitPieceSnapshot) -> StartHook {
     match piece.state {
         ComponentState::Installed => StartHook::Ready,
         ComponentState::Off => StartHook::Refused(HookRefusal::Off),
-        // The operator took it out: only Reinstall brings it back (D-26).
+        // The operator took it out: only Reinstall brings it back (D-26),
+        // which the machine's row offers for the same piece, by the same
+        // judgment (`KitPieceSnapshot::repairs`, true for a removed piece of
+        // an agent that is on, its `problems` line).
         ComponentState::Removed => StartHook::Refused(HookRefusal::Missing),
         // The operator's own edit is theirs until Reinstall and may still
         // report; any other older entry is replaced by a pass.
@@ -225,6 +235,12 @@ pub(crate) fn piece_start(piece: &KitPieceSnapshot) -> StartHook {
         // have approved it in Codex since.
         ComponentState::Failed if cause == Some(PartCause::CodexUntrusted) => {
             StartHook::Pass(HookRefusal::Untrusted)
+        }
+        // Only an update of the agent outside Hide puts it in, so the
+        // machine's row offers no Reinstall for it (`reinstall_repairs`); a
+        // pass reads the agent's version again, so an update since counts.
+        ComponentState::Failed if cause == Some(PartCause::UpdateAgent) => {
+            StartHook::Pass(HookRefusal::TooOld)
         }
         ComponentState::Failed => StartHook::Pass(HookRefusal::Missing),
         // The agent's folder may be there by now (`AgentAbsent` is the hook
@@ -395,12 +411,17 @@ mod tests {
                     state: ComponentState::Installed,
                     why: None,
                     location: None,
+                    repairs: false,
                 },
-                hook: Some(KitPieceSnapshot {
-                    state,
-                    why: cause.map(|cause| PartWhy { cause, value: None }),
-                    location: None,
-                }),
+                hook: Some(KitPieceSnapshot::of(
+                    &hide_kit::PieceReport {
+                        state,
+                        reason: None,
+                        why: cause.map(|cause| PartWhy { cause, value: None }),
+                        location: None,
+                    },
+                    true,
+                )),
                 partial: false,
                 features: Vec::new(),
                 sessions: None,
@@ -479,6 +500,11 @@ mod tests {
                 ComponentState::Failed,
                 Some(PartCause::CodexUntrusted),
                 HookRefusal::Untrusted,
+            ),
+            (
+                ComponentState::Failed,
+                Some(PartCause::UpdateAgent),
+                HookRefusal::TooOld,
             ),
             (ComponentState::NotInstalled, None, HookRefusal::Missing),
             (
@@ -566,6 +592,7 @@ mod tests {
             state: ComponentState::Installed,
             why: None,
             location: None,
+            repairs: false,
         });
         report.profiles = Some(profile);
         let account = hide_agent_adapter::AccountKey::Folder("/accounts/work".into());

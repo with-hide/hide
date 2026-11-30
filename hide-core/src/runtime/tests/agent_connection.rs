@@ -125,6 +125,7 @@ pub(super) fn kit_rows(runtime: &mut Runtime, codex_daemon_on: Option<bool>) {
                 state: hide_kit::ComponentState::Installed,
                 why: None,
                 location: None,
+                repairs: false,
             };
             crate::model::KitAgentSnapshot {
                 id: adapter.id.to_owned(),

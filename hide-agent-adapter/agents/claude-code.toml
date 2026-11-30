@@ -3,7 +3,13 @@
 # Copyright 2025 herdr contributors. Licensed under the Apache License,
 # Version 2.0; see NOTICE at the repository root.
 # Changed by Hide: the manifest's id and aliases became this file's identity
-# and its version, engine and rules moved under [screen], unchanged.
+# and its version, engine and rules moved under [screen], unchanged but for
+# the rules marked as added by Hide.
+# Added by Hide: `asks = "sign_in"` on the rules of its first screens in a
+# config folder with no login, and `asks = "folder_trust"` on the rule of its
+# question whether to trust a folder, which no evaluator reads
+# (docs/agent-hooks.md, Folder trust for the folders Hide starts agents in;
+# docs/delivery/registration.md, a start that waits on them).
 schema = 1
 id = "claude-code"
 name = "Claude Code"
@@ -53,9 +59,9 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.10.11.1"
+version = "2026.11.30.1"
 min_engine_version = 2
-updated_at = "2026-10-11T00:00:00Z"
+updated_at = "2026-11-30T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_working"
@@ -127,6 +133,55 @@ any = [
   { contains = ["ctrl+e", "collapse"] },
   { contains = ["↑↓ scroll"] },
   { contains = ["? for shortcuts"] },
+]
+
+# Added by Hide: Claude Code's first screens in a config folder with no login
+# (2.1.332, captured in an isolated CLAUDE_CONFIG_DIR): its text style, a
+# question of its own that a first run shows signed in or not, then its login
+# method, which only a person answers by signing in. Each is read by its menu
+# as drawn, its heading and choices on lines of their own and the login
+# method at the bottom of the screen, never by its words alone, which an
+# answer quoting them carries too.
+[[screen.rules]]
+id = "sign_in"
+state = "blocked"
+asks = "sign_in"
+priority = 990
+region = "bottom_non_empty_lines(6)"
+visible_blocker = true
+all = [
+  { regex = ['(?m)^\s*Select login method:\s*$'] },
+  { regex = ['(?m)^\s*❯\s*\d\.\s'] },
+  { regex = ['(?m)^\s*(❯\s*)?\d\.\s+Claude account with subscription'] },
+]
+
+[[screen.rules]]
+id = "first_run_text_style"
+state = "blocked"
+priority = 990
+region = "whole_recent"
+visible_blocker = true
+all = [
+  { regex = ["(?m)^\\s*Let's get started\\.\\s*$"] },
+  { regex = ['(?m)^\s*Choose the text style that looks best with your terminal\s*$'] },
+  { regex = ['(?m)^\s*(❯\s*)?(✔\s*)?Auto \(match terminal\)\s*$'] },
+  { regex = ['(?m)^\s*(❯\s*)?(✔\s*)?Dark mode\s*$'] },
+]
+
+# Added by Hide: Claude Code's question whether to trust the folder it starts
+# in (2.1.302, captured in an agent journey's repository whose trust Hide
+# recorded none of), which starts on "No, exit".
+[[screen.rules]]
+id = "trust_folder"
+state = "blocked"
+asks = "folder_trust"
+priority = 990
+region = "after_last_horizontal_rule"
+visible_blocker = true
+all = [
+  { contains = ["Accessing workspace:"] },
+  { contains = ["Quick safety check"] },
+  { contains = ["Yes, I trust this folder"] },
 ]
 
 [[screen.rules]]

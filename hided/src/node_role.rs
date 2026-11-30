@@ -27,6 +27,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use hide_host::kit::Installation;
 use hide_node::ssh::session::{SessionError, SshTarget};
 use hide_node::ssh::upstream::Upstream;
 use hide_node::terminal::OutputSink;
@@ -453,6 +454,10 @@ struct Shared {
     sign_ins: watch::Receiver<Option<Shown>>,
     /// Set once this machine was split from its core: the role is over.
     became_core: watch::Sender<bool>,
+    /// The installation this node is, decided once at its start
+    /// ([`node_installation`]): the kit its core keeps through each link and
+    /// the name its panes carry.
+    install: Installation,
 }
 
 /// What a node needs to update its core to this build (PRD
@@ -505,6 +510,8 @@ impl NodeRole {
         roots_changed: Option<RootsChanged>,
         updates: Option<Updates>,
     ) -> Result<Self, String> {
+        let program = std::env::current_exe()
+            .map_err(|error| format!("the node could not tell where it runs from: {error}"))?;
         // A node the operator disconnected stays so from its first look.
         let first = if placement.disconnected {
             Phase::Disconnected
@@ -542,6 +549,7 @@ impl NodeRole {
             sign_in,
             sign_ins,
             became_core: watch::Sender::new(false),
+            install: node_installation(&program, hide_platform::host::home_dir().ok().as_deref()),
         });
         let home = home.to_owned();
         let thread = {
@@ -1284,7 +1292,7 @@ fn split_from_core(
             },
         )
     };
-    let install = hide_host::kit::running_install();
+    let install = shared.install.panes.clone();
     let splitting = crate::moved_core::Splitting {
         home,
         state_dir: &updates.state_dir,
@@ -1606,7 +1614,10 @@ fn carry_link(
     let forward = core
         .forward(accepted.port)
         .map_err(|error| LinkFailure::Transport(format!("relay_forward: {error}")))?;
-    let terminals = Arc::new(NodeTerminals::for_screen(Arc::clone(&shared.screen)));
+    let terminals = Arc::new(NodeTerminals::for_screen(
+        Arc::clone(&shared.screen),
+        shared.install.clone(),
+    ));
     let roots = match &shared.roots_changed {
         Some(changed) => {
             changed(&[]);
@@ -1675,18 +1686,26 @@ fn serve(
             opened_roots: Some(roots),
             browser,
             worktree_facts: identity.worktree_facts.clone(),
-            // The core keeps this machine's kit through the link, from the
-            // app or the build this node runs, for the home the node serves
-            // (a development build installs nothing).
-            kit: std::env::current_exe().map_or(hide_host::serve::KitPlace::Standalone, |exe| {
-                let home = hide_platform::host::home_dir().ok();
-                hide_host::serve::KitPlace::of_program(&exe, home.as_deref())
-            }),
             panes: None,
         },
     )
     .map(|()| "link_closed".to_owned())
     .map_err(|error| format!("link_failed: {error}"))
+}
+
+/// The installation a node-role daemon running `program` is, for the
+/// account at `home`: its kit takes its parts from the app or the build Hide
+/// placed that it runs (a development build installs nothing), and its
+/// panes name the installation that kit writes the hooks of. A call from a
+/// pane an earlier start named by its folder is answered when it holds the
+/// node's reference (`Installation::also`); bridge discovery finds the
+/// node by its own name only.
+fn node_installation(program: &Path, home: Option<&Path>) -> Installation {
+    Installation::of(
+        hide_host::serve::KitPlace::of_program(program, home),
+        program,
+        &[],
+    )
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1698,6 +1717,67 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A node-role daemon's panes name the installation its kit writes and
+    /// judges the hooks of, decided once at its start
+    /// (`node_installation`): a whole build in an install root names that
+    /// root, and a program that installs nothing (a lone `hided` in a build
+    /// folder, a copy anywhere else) names none while it still answers the
+    /// panes an earlier start named by its folder. Before, its panes named
+    /// the folder while its kit, decided again per link, installed nothing
+    /// (with-hide/hide#3034).
+    #[test]
+    fn a_node_roles_panes_name_the_installation_its_kit_writes_the_hooks_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
+        let home = root.join("home");
+        let exe = |folder: &Path, name: &str| {
+            folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+        };
+        let place = |folder: &Path, names: &[&str]| {
+            std::fs::create_dir_all(folder).unwrap();
+            for name in names {
+                std::fs::write(exe(folder, name), b"stand-in").unwrap();
+            }
+            exe(folder, names[0])
+        };
+        struct NoScreen;
+        impl hide_node::terminal::OutputSink for NoScreen {
+            fn output(&self, _: &str, _: &[u8], _: bool) {}
+            fn forget(&self, _: &str) {}
+            fn clipboard(&self, _: &str, _: &[u8]) {}
+        }
+        // What its panes are handed and what its link's kit writes, both read
+        // from the terminals a link of the role serves with (`serve_link`).
+        let agrees = |program: &Path| {
+            let terminals = NodeTerminals::for_screen(
+                Arc::new(NoScreen),
+                node_installation(program, Some(&home)),
+            );
+            let install = hide_host::serve::Terminals::installation(&terminals).clone();
+            let written = hide_host::kit::kit_target(&install.kit, &home, Default::default())
+                .ok()
+                .map(|target| target.install);
+            assert_eq!(
+                terminals.pane_install().map(|pane| pane.id.clone()),
+                written,
+                "{}",
+                program.display()
+            );
+            install
+        };
+        let whole = ["hided", "hide", "hide-agent-hooks"];
+        let core_root = hide_kit::layout::core_root(&home);
+        let named = format!("root:{}", core_root.display());
+
+        let placed = agrees(&place(&core_root.join("0123456789abcdef"), &whole));
+        assert_eq!(placed.id(), Some(named.as_str()));
+        let lone = agrees(&place(&core_root.join("fedcba9876543210"), &["hided"]));
+        assert_eq!(lone.id(), None);
+        assert_eq!(lone.also, [named]);
+        let stray = agrees(&place(&root.join("Downloads/0123456789abcdef"), &whole));
+        assert_eq!(stray.id(), None);
+    }
 
     fn addresses(last: u8) -> Option<BTreeSet<IpAddr>> {
         Some(BTreeSet::from([IpAddr::from([192, 168, 1, last])]))

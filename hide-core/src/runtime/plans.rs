@@ -1799,7 +1799,7 @@ impl Runtime {
             &ledger,
             &link.parent_session,
             &asleep,
-            super::memory::now_ms(),
+            crate::coordination::running().as_deref(),
         ) >= plans::PLAN_DELEGATE_LIMIT
         {
             crate::diagnostic!(json!({

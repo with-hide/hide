@@ -37,7 +37,10 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
             let input = io::stdin().lock();
             // The node's terminals ride the same link (PRD
             // core-host-node-terminal D-18).
-            let terminals = hide_node::terminal::device::NodeTerminals::new();
+            let program = std::env::current_exe().map_err(|error| {
+                format!("The helper could not tell where it runs from: {error}")
+            })?;
+            let terminals = helper_terminals(&program);
             hide_host::serve::serve_with_terminals(input, io::stdout(), &terminals)
                 .map_err(|error| error.to_string())
         }
@@ -57,6 +60,21 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
         }
         _ => Err(USAGE.to_owned()),
     }
+}
+
+/// The installation a device's helper running `program` is: the helper
+/// root its build sits in (`KitPlace::installed`), whose hook entries its
+/// kit writes and judges and whose name its panes carry; a copy outside a
+/// build folder installs nothing and names none.
+fn helper_installation(program: &std::path::Path) -> hide_host::kit::Installation {
+    hide_host::kit::Installation::of(hide_host::serve::KitPlace::installed(program), program, &[])
+}
+
+/// The terminals of a device's helper running `program`, which are its
+/// installation (`hide_host::serve::Terminals::installation`): its panes
+/// name it and its link judges its hooks by it.
+fn helper_terminals(program: &std::path::Path) -> hide_node::terminal::device::NodeTerminals {
+    hide_node::terminal::device::NodeTerminals::new(helper_installation(program))
 }
 
 /// Asks this account's own Hide, once as the node starts, for the folder
@@ -89,4 +107,46 @@ fn ask_for_the_helpers_folder() {
         },
         "by": answer.as_ref().ok().map(|answer| answer["by"].clone()),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device's helper names its panes by the installation its kit writes
+    /// and judges the hooks of: the helper root its build sits in, and none
+    /// for a copy outside a build folder, which installs nothing.
+    #[test]
+    fn a_helpers_panes_name_the_installation_its_kit_writes_the_hooks_of() {
+        let home = std::path::PathBuf::from("/home/example");
+        let root = home.join(".hide/host-helper");
+        for (program, named) in [
+            (
+                root.join("0123456789abcdef").join("hided"),
+                Some(format!("root:{}", root.display())),
+            ),
+            (
+                std::path::PathBuf::from("/work/hide/target/debug/hided"),
+                None,
+            ),
+        ] {
+            // What its panes are handed and what its link's kit writes, both
+            // read from the terminals the helper serves with.
+            let terminals = helper_terminals(&program);
+            let written = hide_host::kit::kit_target(
+                &hide_host::serve::Terminals::installation(&terminals).kit,
+                &home,
+                Default::default(),
+            )
+            .ok()
+            .map(|target| target.install);
+            assert_eq!(
+                terminals.pane_install().map(|pane| pane.id.clone()),
+                named,
+                "{}",
+                program.display()
+            );
+            assert_eq!(written, named, "{}", program.display());
+        }
+    }
 }

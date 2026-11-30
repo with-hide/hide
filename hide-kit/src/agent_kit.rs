@@ -274,21 +274,37 @@ pub(crate) fn no_helper(helper: &Path) -> Reason {
     )
 }
 
+/// Writes this installation's guidance entry; `before_write` hears first
+/// which other installations' entries the write takes over
+/// ([`crate::record::taking_over`]).
 pub(crate) fn install_guidance(
     target: &KitTarget,
     agent: GuidanceAgent,
     at: AccountAt<'_>,
+    before_write: impl FnOnce(&hide_agent_hooks::Taken) -> Result<(), String>,
 ) -> Result<(), String> {
     let helper = helper(target);
     let state = crate::layout::state_dir_from_process(&target.home);
     let hook_target = HookTarget::new(&helper, &state)?.of_install(&target.install)?;
-    hide_agent_hooks::guidance::install(agent, at, hook_target)
+    hide_agent_hooks::guidance::install_with(agent, at, hook_target, before_write)
         .map(|_| ())
         .map_err(|failure| failure.message())
 }
 
-fn remove_guidance(target: &KitTarget, agent: GuidanceAgent) -> RemoveOutcome {
-    match hide_agent_hooks::guidance::remove(agent, &target.home, Some(&target.install)) {
+/// Takes this installation's guidance entries out; `before_write` hears
+/// first which other installations' entries go with them
+/// ([`crate::record::taking_over`]).
+fn remove_guidance(
+    target: &KitTarget,
+    agent: GuidanceAgent,
+    before_write: impl FnMut(&hide_agent_hooks::Taken) -> Result<(), String>,
+) -> RemoveOutcome {
+    match hide_agent_hooks::guidance::remove_with(
+        agent,
+        &target.home,
+        Some(&target.install),
+        before_write,
+    ) {
         Ok(outcome) if outcome.removed_entries > 0 => RemoveOutcome::Removed,
         Ok(_) => RemoveOutcome::Absent,
         Err(failure) => RemoveOutcome::Failed {
@@ -584,7 +600,18 @@ fn report_agent(
 ) -> AgentReport {
     let installed = detection.installed(adapter);
     let availability = availability(installed);
-    let skill = if !on {
+    // An installation that keeps nothing reads every piece as the account's
+    // own Hide's; a hook part reads as its part does.
+    let kept_elsewhere = target.keeps_nothing().then(|| {
+        piece_report(
+            ComponentState::Absent,
+            Some(crate::kept_by_account(String::new())),
+            None,
+        )
+    });
+    let skill = if let Some(absent) = &kept_elsewhere {
+        absent.clone()
+    } else if !on {
         let location = skill_location(adapter.skill_dir, &target.home);
         // A switch-off whose removal failed, or that left Hide's stub behind,
         // is not Off: the stub is still read by the agent.
@@ -646,6 +673,9 @@ fn report_agent(
                 },
                 None => piece_report(ComponentState::Absent, None, None),
             })
+        }
+        HookSupport::Guidance(_) | HookSupport::Plugin(_) if kept_elsewhere.is_some() => {
+            kept_elsewhere.clone()
         }
         HookSupport::Guidance(agent) => Some(guidance_piece(
             target, adapter, agent, record, on, detection, failures,
@@ -826,8 +856,14 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
         let code = hook_code(adapter);
         if !on {
             if scope.agent_off.contains(adapter.id) {
-                match hide_agent_hooks::guidance::remove(agent, &target.home, Some(&target.install))
-                {
+                // Another installation's entries taken out with this one's
+                // are recorded first, as a write records them.
+                match hide_agent_hooks::guidance::remove_with(
+                    agent,
+                    &target.home,
+                    Some(&target.install),
+                    crate::record::taking_over(record, &target.home, &code, None),
+                ) {
                     Ok(_) => changed |= record.forget_piece(&code),
                     Err(failure) => {
                         failures.hook.insert(adapter.id, failure.message());
@@ -851,7 +887,14 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
             Observed::Missing => restore || !recorded,
             _ => false,
         };
-        if install_now && let Err(reason) = install_guidance(target, agent, (&target.home).into()) {
+        if install_now
+            && let Err(reason) = install_guidance(
+                target,
+                agent,
+                (&target.home).into(),
+                crate::record::taking_over(record, &target.home, &code, None),
+            )
+        {
             failures.hook.insert(adapter.id, reason);
             continue;
         }
@@ -932,7 +975,7 @@ pub(crate) fn apply(target: &KitTarget, scope: &Scope, record: &mut Record) -> A
     // Skill folders, shared by every agent that reads one, and by every
     // Hide of the account: an installation that keeps only its hooks here
     // leaves them to the account's own Hide.
-    let skill_dirs: &[SkillDir] = if target.hooks_only {
+    let skill_dirs: &[SkillDir] = if target.hooks_only() {
         &[]
     } else {
         &SkillDir::ALL
@@ -1023,12 +1066,18 @@ pub(crate) fn reports(
 /// Takes every Hide piece off a machine: each guidance hook's marked
 /// entries, each unedited script file of Hide's, each skill stub that is
 /// Hide's and the folder trust Hide recorded.
-pub(crate) fn remove(target: &KitTarget) -> Vec<(String, RemoveOutcome)> {
+pub(crate) fn remove(
+    target: &KitTarget,
+    record: &mut Result<crate::record::Record, crate::KitRefusal>,
+) -> Vec<(String, RemoveOutcome)> {
     let mut outcomes = Vec::new();
     for adapter in ADAPTERS {
         match adapter.hook {
             HookSupport::Guidance(agent) => {
-                outcomes.push((hook_code(adapter), remove_guidance(target, agent)));
+                let code = hook_code(adapter);
+                let taking_over = crate::record::taking_over_read(record, &target.home, &code);
+                let outcome = remove_guidance(target, agent, taking_over);
+                outcomes.push((code, outcome));
             }
             HookSupport::Plugin(dialect) => {
                 outcomes.push((hook_code(adapter), remove_plugin(target, dialect)));
@@ -1039,7 +1088,7 @@ pub(crate) fn remove(target: &KitTarget) -> Vec<(String, RemoveOutcome)> {
     // The skill stubs and what an earlier build left for a retired agent
     // are the account's, not one installation's: an installation that keeps
     // only its hooks here takes neither with it.
-    if target.hooks_only {
+    if target.hooks_only() {
         return outcomes;
     }
     for dir in SkillDir::ALL {

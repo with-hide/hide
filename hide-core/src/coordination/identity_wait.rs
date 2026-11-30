@@ -54,10 +54,28 @@ pub enum Owed {
     Fork { origin: String },
 }
 
+/// Whether a wait owes the registration of spawn `spawn`'s agent: the
+/// start is still going while its pane and agent live
+/// (`SpawnRecord::going`).
+pub(crate) fn owes(ledger: &Ledger, spawn: &str) -> bool {
+    ledger
+        .identity_waits
+        .iter()
+        .any(|wait| matches!(&wait.owed, Owed::Spawn { spawn: owed } if owed == spawn))
+}
+
 /// Why a wait ended with nothing registered.
 pub(crate) const PANE_CLOSED: &str = "pane_closed";
 pub(crate) const AGENT_ENDED: &str = "agent_ended";
 pub(crate) const PANE_TAKEN: &str = "pane_taken";
+
+/// Whether `wait` owes the registration of the start whose run holds the
+/// start line now (`running`, `executor::running`): that run wrote it before
+/// it started the agent and answers for it until it lets the line go, so no
+/// list read meanwhile judges it and no ending decided before it settles it.
+pub(crate) fn held_by_run(wait: &IdentityWait, running: Option<&str>) -> bool {
+    matches!(&wait.owed, Owed::Spawn { spawn } if running == Some(spawn.as_str()))
+}
 
 /// What the writer found for one wait in an agent list.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,49 +93,56 @@ pub(crate) enum Settle {
     End(String),
 }
 
+/// What an agent list left of the waits to a later list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Later {
+    /// A wait no earlier list knew, whose agent this list does not show:
+    /// the next list judges it.
+    pub(crate) unknown: bool,
+    /// A wait whose start's run holds the start line: judged by the lists
+    /// after that run lets the line go.
+    pub(crate) held: bool,
+}
+
 /// The step each wait on `device` takes for `agents`, one of the engine's agent
 /// lists. A wait whose agent is not listed is judged only once `known` holds
 /// it, which says it was in the ledger when an earlier list was read: a list
 /// asked before the wait existed may predate the agent's start. The second
-/// value says some wait was left for a later list for that reason.
+/// value says which waits were left to a later list.
 pub(crate) fn plan(
     ledger: &Ledger,
     device: &str,
     agents: &[ProjectedAgent],
     pane_exists: impl Fn(&str) -> bool,
     known: &HashSet<String>,
-) -> (Vec<(String, Step)>, bool) {
+) -> (Vec<(String, Step)>, Later) {
     let mut steps = Vec::new();
-    let mut deferred = false;
+    let mut later = Later::default();
+    // A start's run writes its wait before it starts the agent and answers
+    // for it while it holds the start line, so its wait is judged only once
+    // that run let the line go ([`held_by_run`]), by a later list.
+    let running = super::executor::running();
     for wait in ledger
         .identity_waits
         .iter()
         .filter(|wait| wait.machine == device)
     {
-        let same_kind = |kind: &str| {
-            hide_agent_adapter::canonical_kind(kind)
-                == hide_agent_adapter::canonical_kind(&wait.kind)
-        };
+        if held_by_run(wait, running.as_deref()) {
+            later.held = true;
+            continue;
+        }
         let own = agents
             .iter()
             .find(|agent| agent.pane_id == wait.pane && agent.name.as_deref() == Some(&wait.name));
         let step = match own {
+            _ if taken(agents, &wait.pane, &wait.name, &wait.kind) => Some(Step::End(PANE_TAKEN)),
             // The engine holds the name with no agent while the start is pending.
-            Some(agent) => match agent.agent.as_deref() {
-                Some(kind) if !same_kind(kind) => Some(Step::End(PANE_TAKEN)),
-                Some(_) if agent.lineage_session.is_some() && agent.agent_session.is_some() => {
-                    Some(Step::Bind(Box::new(agent.clone())))
-                }
-                _ => None,
-            },
-            None if agents.iter().any(|agent| {
-                agent.pane_id == wait.pane && agent.agent.is_some() && agent.agent_session.is_some()
-            }) =>
-            {
-                Some(Step::End(PANE_TAKEN))
+            Some(agent) if agent.agent.is_some() && super::executor::shows_session(agent) => {
+                Some(Step::Bind(Box::new(agent.clone())))
             }
+            Some(_) => None,
             None if !known.contains(&wait.id) => {
-                deferred = true;
+                later.unknown = true;
                 None
             }
             None if !pane_exists(&wait.pane) => Some(Step::End(PANE_CLOSED)),
@@ -127,7 +152,45 @@ pub(crate) fn plan(
             steps.push((wait.id.clone(), step));
         }
     }
-    (steps, deferred)
+    (steps, later)
+}
+
+/// Whether another conversation runs in `pane` than start `name` of `kind`,
+/// by `agents`, one of the engine's agent lists: an agent of another kind
+/// holds the start's name, or, while nothing holds that name, an agent with
+/// its own session shows there. The one judge of a start's pane taken, for
+/// its wait ([`plan`]) and for closing the pane it made
+/// ([`other_conversation`]).
+fn taken(agents: &[ProjectedAgent], pane: &str, name: &str, kind: &str) -> bool {
+    match agents
+        .iter()
+        .find(|agent| agent.pane_id == pane && agent.name.as_deref() == Some(name))
+    {
+        Some(own) => own.agent.is_some() && !super::executor::native_matches(own, pane, None, kind),
+        None => agents.iter().any(|agent| {
+            agent.pane_id == pane && agent.agent.is_some() && agent.agent_session.is_some()
+        }),
+    }
+}
+
+/// Whether another conversation than start `spawn`'s runs in `pane`, the
+/// pane it made, by `agents`, one of the engine's agent lists; `owed` says a
+/// wait still owes its registration. A start with no agent registered and no
+/// wait owing one has no agent of its own any more, so any agent showing its
+/// own session there is another's, whatever its name and kind; otherwise the
+/// pane is another's as [`taken`] judges it.
+pub(crate) fn other_conversation(
+    agents: &[ProjectedAgent],
+    spawn: &super::SpawnRecord,
+    pane: &str,
+    owed: bool,
+) -> bool {
+    if spawn.child.is_none() && !owed {
+        return agents.iter().any(|agent| {
+            agent.pane_id == pane && agent.agent.is_some() && agent.agent_session.is_some()
+        });
+    }
+    taken(agents, pane, &spawn.name, &spawn.kind)
 }
 
 /// Settles wait `id` on `device` as the writer found it, on the writer's
@@ -274,8 +337,7 @@ pub(crate) fn reserve(
             if record.child.is_some() {
                 return Ok(Value::Null);
             }
-            if record.typed == 0
-                || record.pane.as_ref() != Some(&wait.pane)
+            if record.pane.as_ref() != Some(&wait.pane)
                 || record.name != wait.name
                 || hide_agent_adapter::canonical_kind(&record.kind)
                     != hide_agent_adapter::canonical_kind(&wait.kind)
@@ -330,7 +392,9 @@ fn ended(ledger: &Ledger, wait: &IdentityWait, reason: &str) -> Value {
 /// agent as owed and ends the wait; a bind the ledger refuses, and every
 /// end, ends the wait with that reason, so nothing is retried for an agent
 /// that cannot be registered. A wait already gone answers so and changes
-/// nothing, which is what a repeated settle of the same wait reads.
+/// nothing, which is what a repeated settle of the same wait reads; a wait
+/// whose start's run holds the start line answers `held` and changes
+/// nothing, and the writer asks it again ([`held_by_run`]).
 pub(crate) fn apply(
     ledger: &mut Ledger,
     id: &str,
@@ -341,6 +405,15 @@ pub(crate) fn apply(
     let Some(index) = ledger.identity_waits.iter().position(|wait| wait.id == id) else {
         return Ok(json!({"settled": "absent"}));
     };
+    // A settle decided from a list read before a start's run took the start
+    // line never moves the wait that run now answers for: only the run binds
+    // or ends it then, and the writer asks again once the line is let go.
+    if held_by_run(
+        &ledger.identity_waits[index],
+        super::executor::running().as_deref(),
+    ) {
+        return Ok(json!({"settled": "held"}));
+    }
     let record = match settle {
         Settle::End(reason) => {
             let wait = ledger.identity_waits.remove(index);
@@ -549,7 +622,7 @@ mod tests {
         let resting = [listed("w2:p1", &wait.name, None)];
         assert_eq!(
             plan(&ledger, NODE, &resting, |_| true, &known(&ledger)),
-            (Vec::new(), false)
+            (Vec::new(), Later::default())
         );
         let reported = [listed("w2:p1", &wait.name, Some("fork"))];
         let (steps, _) = plan(&ledger, NODE, &reported, |_| true, &known(&ledger));
@@ -571,7 +644,13 @@ mod tests {
         let (ledger, wait) = forked();
         assert_eq!(
             plan(&ledger, NODE, &[], |_| false, &HashSet::new()),
-            (Vec::new(), true),
+            (
+                Vec::new(),
+                Later {
+                    unknown: true,
+                    held: false
+                }
+            ),
             "a list that may predate the start judges nothing"
         );
         let ended =
@@ -595,6 +674,56 @@ mod tests {
         assert_eq!(
             plan(&ledger, NODE, &[claude], |_| true, &known(&ledger)).0,
             [(wait.id.clone(), Step::End(PANE_TAKEN))]
+        );
+    }
+
+    /// The pane a start made is another conversation's, so ending the start
+    /// leaves it open, once one shows there: under another name, as another
+    /// agent under the start's name, or, once nothing owes the start a
+    /// registration, as any agent with its own session, whatever its name
+    /// and kind. The start's own agent, at rest or owed, and the one it
+    /// registered are not another's.
+    #[test]
+    fn a_start_pane_is_another_conversations_once_one_shows_there() {
+        let start = crate::coordination::room::tests::spawn(7, 1, None);
+        let pane = "w2:p1";
+        let other =
+            |agents: &[ProjectedAgent], owed: bool| other_conversation(agents, &start, pane, owed);
+        let resting = listed(pane, &start.name, None);
+        let owned = listed(pane, &start.name, Some("its-own"));
+        let named_other = listed(pane, "someone-else", Some("other"));
+        let mut claude = listed(pane, &start.name, Some("other"));
+        claude.agent = Some("claude".into());
+
+        assert!(
+            !other(std::slice::from_ref(&resting), true),
+            "its agent at rest"
+        );
+        assert!(
+            !other(&[resting], false),
+            "an agent with no session is no conversation"
+        );
+        assert!(
+            !other(std::slice::from_ref(&owned), true),
+            "its agent, owed, about to register"
+        );
+        assert!(other(&[named_other], true), "another name with a session");
+        assert!(other(&[claude], true), "another agent under its name");
+        assert!(
+            other(std::slice::from_ref(&owned), false),
+            "the same name and kind after its wait ended: a later conversation in its shell"
+        );
+        assert!(!other(&[], false), "nothing shows there");
+
+        let registered = crate::coordination::room::tests::spawn(7, 1, Some(1));
+        assert!(
+            !other_conversation(
+                &[listed("w1:p1", &registered.name, Some("s"))],
+                &registered,
+                "w1:p1",
+                false
+            ),
+            "the agent it registered"
         );
     }
 
@@ -627,6 +756,70 @@ mod tests {
             Err(FULL.into())
         );
         super::super::validate_records(&ledger).unwrap();
+    }
+
+    /// A start's wait is its run's while that run holds the start line: a
+    /// list read meanwhile judges nothing of it, an ending or a bind decided
+    /// before the run took the line leaves it in place, and once the line is
+    /// let go a list read after it is the first to judge it.
+    #[test]
+    fn a_start_wait_is_left_to_its_run_while_it_holds_the_start_line() {
+        let _turn = crate::coordination::SPAWN_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let start = crate::coordination::room::tests::spawn(7, 1, None);
+        let wait = IdentityWait {
+            id: "wait-7".into(),
+            machine: NODE.into(),
+            pane: "w2:p1".into(),
+            name: start.name.clone(),
+            kind: start.kind.clone(),
+            owed: Owed::Spawn {
+                spawn: start.id.clone(),
+            },
+        };
+        let mut ledger = Ledger {
+            spawns: vec![start.clone()],
+            identity_waits: vec![wait.clone()],
+            ..Default::default()
+        };
+        let known: HashSet<String> = [wait.id.clone()].into();
+        let ended = Settle::End(AGENT_ENDED.into());
+
+        let line = crate::coordination::executor::hold_start_line(&start.id);
+        assert_eq!(
+            plan(&ledger, NODE, &[], |_| true, &known),
+            (
+                Vec::new(),
+                Later {
+                    unknown: false,
+                    held: true
+                }
+            ),
+            "a list read while its run holds the line judges nothing of it and leaves it to a later list"
+        );
+        assert_eq!(
+            apply(&mut ledger, &wait.id, &ended, 1, &Held::default()).unwrap(),
+            json!({"settled": "held"}),
+            "an ending decided before the run took the line"
+        );
+        let bind = Settle::Bind(Box::new(registration("", "w2:p1", "session-7")));
+        assert_eq!(
+            apply(&mut ledger, &wait.id, &bind, 1, &Held::default()).unwrap(),
+            json!({"settled": "held"}),
+            "a bind decided before the run took the line"
+        );
+        assert_eq!(ledger.identity_waits, std::slice::from_ref(&wait));
+        assert!(ledger.agents.is_empty());
+        drop(line);
+
+        assert_eq!(
+            plan(&ledger, NODE, &[], |_| true, &known).0,
+            [(wait.id.clone(), Step::End(AGENT_ENDED))],
+            "judged once the line is let go"
+        );
+        apply(&mut ledger, &wait.id, &ended, 2, &Held::default()).unwrap();
+        assert!(ledger.identity_waits.is_empty());
     }
 
     /// The fork registers as the operator's root whose origin is its source,
