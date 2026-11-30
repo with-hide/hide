@@ -2393,6 +2393,8 @@ pub const COMMANDS: &[Spec] = &[
             "mission_criteria_unmet",
             "mission_checker_is_worker",
             "mission_checker_unknown",
+            "agent_ended",
+            "agent_unavailable",
             "mission_wait_invalid",
             "mission_machine_node_refused",
             "mission_machine_unavailable",

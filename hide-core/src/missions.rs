@@ -4953,7 +4953,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Give --commit <sha>: the commit the check command ran on, or the head of the pull request a review or verification read (git rev-parse HEAD in the worktree it read)"
         }
         "mission_relook_spent" => {
-            "This line already had its one re-look past the round limit, and the node stays stopped: tell your Conductor, who skips the line naming a follow-up node, hands the node to a fresh worker, or asks the operator with hide mission decide"
+            "This line is stopped past the review round limit, so no new round opens for it; an answer on the head its newest answer read still counts: tell your Conductor, who skips the line naming a follow-up node, hands the node to a fresh worker, or asks the operator with hide mission decide"
         }
         "mission_rerun_spent" => {
             "This commit already had its one rerun: fix the failure, commit, and run the check again on the new commit"

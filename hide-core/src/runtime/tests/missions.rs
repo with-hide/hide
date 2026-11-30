@@ -20187,40 +20187,89 @@ fn a_second_re_look_at_the_round_limit_is_refused_and_the_node_stays_stopped() {
     assert_eq!(warnings_of(&runtime).0, [WarningKind::ReviewFails]);
 }
 
-/// The reviewer `agent-3`'s pane runs another conversation twice over, as a
-/// Codex checker's did in with-hide/hide#2811: `agent-3` ended for `agent-5`,
-/// which ended for `agent-6`, the live registration of the pane's session
-/// now. The ledger holds the handovers; the mission book is left as it was,
-/// as it is between a handover and the book following it.
-fn reviewer_moved_twice(runtime: &mut Runtime) {
-    let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
-        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":3,"lineage_session":"sender-session"},
-        {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"working","state_change_seq":3,"lineage_session":"recipient-session"},
-        {"id":"reviewer","pane_id":"reviewer","agent":"codex","agent_status":"working","state_change_seq":3,"lineage_session":"reviewer-third-session"},
-    ]}))
-    .unwrap();
+/// The agent in `pane`, registered as `chain[0]`, runs another
+/// conversation once per further id of `chain`, as a Codex checker's did in
+/// with-hide/hide#2811: each registration ended for the next, and the last is
+/// the live registration of the pane's session now. The ledger holds the
+/// handovers; the mission book is left as it was, for the caller to follow.
+fn moved_on(runtime: &mut Runtime, pane: &str, chain: &[&str]) {
+    let agents: Vec<Value> = ["sender", "recipient", "reviewer"]
+        .into_iter()
+        .map(|id| {
+            let session = if id == pane {
+                format!("{pane}-moved-session")
+            } else {
+                format!("{id}-session")
+            };
+            json!({"id": id, "pane_id": id, "agent": "codex", "agent_status": "working",
+                   "state_change_seq": 3, "lineage_session": session})
+        })
+        .collect();
+    let payload: SessionSnapshotPayload =
+        serde_json::from_value(json!({ "agents": agents })).unwrap();
     runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
     let mut ledger = (**runtime.delivery_ledger.as_ref().unwrap()).clone();
     let first = ledger
         .agents
-        .iter_mut()
-        .find(|record| record.id == "agent-3")
-        .unwrap();
-    first.ended = true;
-    first.successor = Some("agent-5".into());
-    let mut between = first.clone();
-    between.id = "agent-5".into();
-    between.session = "reviewer-second-session".into();
-    between.actor.session = Some("reviewer-second-session".into());
-    between.successor = Some("agent-6".into());
-    let mut now = between.clone();
-    now.id = "agent-6".into();
-    now.session = "reviewer-third-session".into();
-    now.actor = runtime.delivery_observations["reviewer"].actor.clone();
-    now.ended = false;
-    now.successor = None;
-    ledger.agents.extend([between, now]);
+        .iter()
+        .find(|record| record.id == chain[0])
+        .unwrap()
+        .clone();
+    for (at, id) in chain.iter().enumerate() {
+        let last = at + 1 == chain.len();
+        let mut record = first.clone();
+        record.id = (*id).into();
+        record.ended = !last;
+        record.successor = chain.get(at + 1).map(|next| (*next).into());
+        if last {
+            record.session = format!("{pane}-moved-session");
+            record.actor = runtime.delivery_observations[pane].actor.clone();
+        } else if at > 0 {
+            record.session = format!("{pane}-between-session-{at}");
+            record.actor.session = Some(record.session.clone());
+        }
+        match ledger.agents.iter_mut().find(|kept| kept.id == *id) {
+            Some(kept) => *kept = record,
+            None => ledger.agents.push(record),
+        }
+    }
     runtime.delivery_ledger = Ok(Arc::new(ledger));
+}
+
+/// `moved_on` for the reviewer `agent-3`: `agent-5`, then `agent-6`.
+fn reviewer_moved_twice(runtime: &mut Runtime) {
+    moved_on(runtime, "reviewer", &["agent-3", "agent-5", "agent-6"]);
+}
+
+/// A worker unbound from its node, whose id then moves on in its pane, is
+/// bound again by its first id: the book followed it to `agent-7`, the lines
+/// it recorded included, so the binding is the same worker and its review
+/// rounds keep counting rather than starting a fresh worker's budget.
+#[test]
+fn a_worker_bound_again_after_its_id_moved_keeps_its_round_budget() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    reviewed_fix(&mut runtime);
+    command(&mut runtime, "recipient", record_of("fix", "c1", json!({}))).unwrap();
+    failed_round(&mut runtime, "recipient", HEAD);
+    assert_eq!(fix_rounds(&runtime), Some((1, 3)));
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"agent_id": null}}),
+    )
+    .unwrap();
+    moved_on(&mut runtime, "recipient", &["agent-2", "agent-7"]);
+    runtime.follow_successors();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "fix", "patch": {"agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
+    assert_eq!(node.agent_id.as_deref(), Some("agent-7"));
+    assert_eq!(fix_rounds(&runtime), Some((1, 3)), "no fresh budget");
 }
 
 /// with-hide/hide#2811: the Conductor binds a checker by the id it was
@@ -20249,12 +20298,13 @@ fn a_checker_bound_by_an_id_that_moved_twice_is_bound_to_its_live_successor() {
     assert_eq!(node.checker_agents().collect::<Vec<_>>(), ["agent-6"]);
 }
 
-/// with-hide/hide#2433 (one way it happens): a bound checker whose id
-/// changed in its pane records its line before the mission book follows the
-/// handover; the record is its own, judged by the registration that stands
-/// in the bound one's place now, and its own line is recorded.
+/// with-hide/hide#2433 (one way it happens): a closed mission keeps the
+/// registrations that ran it, and its checker's id moves on in its pane while
+/// it is closed. Reopened, the mission follows the checker to the agent
+/// running now (`Runtime::follow_successors`), so that agent's record is its
+/// own and its place is not read as ended and given away.
 #[test]
-fn a_bound_checker_whose_id_moved_records_its_own_line_before_the_book_follows() {
+fn a_reopened_mission_follows_a_checker_whose_id_moved_while_it_was_closed() {
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     reviewed_fix(&mut runtime);
@@ -20265,7 +20315,22 @@ fn a_bound_checker_whose_id_moved_records_its_own_line_before_the_book_follows()
         record_of("fix", "check", json!({"commit": HEAD})),
     )
     .unwrap();
+    {
+        let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+        mission.status = crate::missions::MissionStatus::Done;
+        mission.closed_at_unix_ms = Some(1);
+    }
     reviewer_moved_twice(&mut runtime);
+    runtime.follow_successors();
+    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
+    assert_eq!(
+        node.checker_agents().collect::<Vec<_>>(),
+        ["agent-3"],
+        "a closed mission keeps who ran it"
+    );
+    command(&mut runtime, "sender", json!({"op": "reopen"})).unwrap();
+    let node = &runtime.missions.book.get("mission-1").unwrap().nodes[0];
+    assert_eq!(node.checker_agents().collect::<Vec<_>>(), ["agent-6"]);
     let fail = json!({"commit": HEAD, "pass": false, "evidence": "serious: drops v1"});
     command(&mut runtime, "reviewer", record_of("fix", "review", fail)).unwrap();
     let line = runtime.missions.book.get("mission-1").unwrap().nodes[0]
@@ -20275,8 +20340,11 @@ fn a_bound_checker_whose_id_moved_records_its_own_line_before_the_book_follows()
         .unwrap()
         .clone();
     assert_eq!(
-        line.checkers[0].state,
-        crate::mission_criteria::CriterionState::Fail
+        (line.checkers[0].agent_id.as_deref(), line.checkers[0].state),
+        (
+            Some("agent-6"),
+            crate::mission_criteria::CriterionState::Fail
+        )
     );
 }
 

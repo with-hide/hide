@@ -9365,6 +9365,8 @@
                 "mission_criteria_unmet",
                 "mission_checker_is_worker",
                 "mission_checker_unknown",
+                "agent_ended",
+                "agent_unavailable",
                 "mission_wait_invalid",
                 "mission_device_node_refused",
                 "mission_device_unavailable",
@@ -12562,7 +12564,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:91f9594c6a6864963b84ba84e2d7661d2400a046b98eae09908c66ae480c9326",
+    "digest": "sha256:7bf985c9f88bc43c3e46c7980f7d6f274a34d738b6aadbd038b85dbcceb02aa1",
     "envelopes": {
         "access": {
             "answer": "value",

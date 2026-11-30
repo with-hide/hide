@@ -3884,6 +3884,15 @@ impl Runtime {
             node.branch_ahead = None;
         }
         target.updated_at_unix_ms = now;
+        // A closed mission's roles stayed on the registrations that ran
+        // them; now that it runs again, the ones that moved on in their panes
+        // while it was closed (its Conductor's, its workers', its checkers'
+        // and its lines' recorders) follow, as an open mission's do on the
+        // ledger that hands them over, so its commands judge and wake the
+        // agents running now. Every way in (the command, a merge that reopens
+        // it, an answered question) reopens here, after the shelf gave the
+        // mission back to the book.
+        self.follow_successors();
         Ok(true)
     }
 
@@ -3992,10 +4001,12 @@ impl Runtime {
     /// agent after it in its pane (`coordination::succeed`, PRD
     /// letters-missions-simplify B2) to the live registration that runs in
     /// its place now (`coordination::live_successor`): a mission's
-    /// Conductor, a node's worker and a line's checker. It reads only what
+    /// Conductor, a node's worker, a line's checker and the recorder of a
+    /// line, which a node with no worker bound reads its last worker from. It reads only what
     /// the ledger and the mission book hold, so a role a stop left behind
     /// between the ledger's save and the book's follows on the next start,
-    /// whichever of the two loads first. A closed mission keeps who ran it.
+    /// whichever of the two loads first. A closed mission keeps who ran it
+    /// until it is reopened (`reopen_mission`).
     pub(super) fn follow_successors(&mut self) {
         let Ok(ledger) = self.delivery_ledger.as_ref() else {
             return;
@@ -4013,6 +4024,7 @@ impl Runtime {
             for node in &mission.nodes {
                 held.extend(node.agent_id.clone());
                 for criterion in &node.criteria {
+                    held.extend(criterion.by.as_ref().and_then(|by| by.agent_id.clone()));
                     held.extend(
                         criterion
                             .checkers
@@ -4086,6 +4098,11 @@ impl Runtime {
             for node in &mut mission.nodes {
                 moved |= bound(&mut node.agent_id);
                 for criterion in &mut node.criteria {
+                    // The recorder too: a node with no worker bound reads its
+                    // last worker from it (`missions::apply_patch`).
+                    if let Some(by) = criterion.by.as_mut() {
+                        moved |= bound(&mut by.agent_id);
+                    }
                     for checker in &mut criterion.checkers {
                         moved |= bound(&mut checker.agent_id);
                     }

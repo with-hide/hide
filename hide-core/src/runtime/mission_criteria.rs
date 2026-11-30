@@ -35,19 +35,12 @@ type Records<'a> = std::collections::HashMap<&'a str, &'a crate::coordination::A
 /// the ledger's retained agents, read in one pass for the whole command:
 /// the caller's own registrations,
 /// ended ones too, and those of every worker and checker the book names,
-/// which the command's answer draws (`Runtime::mission_view_for`), with
-/// those of them the caller stands in now.
+/// which the command's answer draws (`Runtime::mission_view_for`).
 pub(super) struct Caller<'a> {
     pub actor: &'a Actor,
     pub ledger: Option<&'a crate::delivery::ledger::Ledger>,
     registrations: Vec<&'a str>,
     named: Records<'a>,
-    /// The ids the book names whose registration now, as the lookup that
-    /// hands every role on reads it (`coordination::live_successor`,
-    /// `Runtime::follow_successors`), is one of the caller's: a bound agent
-    /// whose id moved in its pane answers for its binding before the book
-    /// follows the handover (with-hide/hide#2433).
-    mine: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> Caller<'a> {
@@ -67,30 +60,20 @@ impl<'a> Caller<'a> {
                 named.insert(record.id.as_str(), record);
             }
         }
-        let mine = named
-            .keys()
-            .copied()
-            .filter(|id| {
-                ledger
-                    .and_then(|ledger| crate::coordination::live_successor(ledger, id))
-                    .is_some_and(|now| {
-                        let now = now.unwrap_or_else(|last| last);
-                        registrations.contains(&now.id.as_str())
-                    })
-            })
-            .collect();
         Self {
             actor,
             ledger,
             registrations,
             named,
-            mine,
         }
     }
 
-    /// Whether the book's registration `id` stands for the caller now.
+    /// Whether registration `id` is the caller's. The book an open mission
+    /// keeps names each role's live registration, which
+    /// `Runtime::follow_successors` moves to its successor on the ledger
+    /// that hands it over and on a reopen.
     pub(super) fn owns(&self, id: Option<&str>) -> bool {
-        id.is_some_and(|id| self.mine.contains(id))
+        id.is_some_and(|id| self.registrations.contains(&id))
     }
 
     /// The registrations of `mission`'s workers and checkers, from those
@@ -712,7 +695,8 @@ impl Runtime {
                         summary,
                         commit,
                     },
-                    (now, limit),
+                    now,
+                    limit,
                 )?;
                 if changed {
                     target.by = Some(by(Role::Checker, agent_id));
