@@ -2412,7 +2412,8 @@ mod tests {
                 for row in &mut rows {
                     if row.pane_id == pane {
                         row.row_facts = Some(crate::request_view::RowFacts {
-                            record: crate::agent_state::agent_turn::Record::default().wake(background, 0, false),
+                            record: crate::agent_state::agent_turn::Record::default()
+                                .wake(background, 0, false),
                             ..Default::default()
                         });
                     }

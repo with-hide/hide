@@ -251,14 +251,12 @@ pub(crate) fn unmoved_since_typing(input: &TypedInput, observation: &Observation
 /// `doorbell::unheld_turn` and `doorbell::takes_keys`), and nobody typed
 /// there for the quiet period, so what it shows is what was left there.
 pub(crate) fn composer_readable(observation: &Observation, now: u64) -> bool {
-    super::doorbell::unheld_turn(observation)
-        .is_ok_and(|projected| {
-            matches!(
-                projected.phase,
-                crate::model::TurnPhase::Resting | crate::model::TurnPhase::Waiting
-            )
-        })
-        && super::doorbell::takes_keys(observation).is_ok()
+    super::doorbell::unheld_turn(observation).is_ok_and(|projected| {
+        matches!(
+            projected.phase,
+            crate::model::TurnPhase::Resting | crate::model::TurnPhase::Waiting
+        )
+    }) && super::doorbell::takes_keys(observation).is_ok()
         && now.saturating_sub(observation.last_input_at_unix_ms) >= super::INPUT_QUIET_MS
 }
 

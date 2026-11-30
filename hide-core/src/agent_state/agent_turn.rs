@@ -20,11 +20,11 @@
 use std::collections::{HashMap, HashSet};
 
 use super::axes::{AgentActivity, AgentDemand};
+use crate::labels::worker::RecordReader;
 use crate::model::{
     AgentTurnSnapshot, AgentWait, SidebarAgentSnapshot, TurnAsk, TurnEnd, TurnPhase, TurnWait,
     WorkLeft,
 };
-use crate::labels::worker::RecordReader;
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 use hide_node_link::panes::HookTurn;
 
@@ -341,7 +341,6 @@ impl Record {
         self.end_unread = unread;
         self
     }
-
 }
 
 /// What a test of the record's reader (`labels::overlay`) checks it laid.
@@ -595,7 +594,8 @@ pub(crate) fn agent_completed(agent: &SessionAgentPayload) -> bool {
         return turn == HookTurn::Done;
     }
     let screen = screen(agent);
-    screen.named() == Some("done") || (screen.named() == Some("idle") && agent.completion_seq.is_some())
+    screen.named() == Some("done")
+        || (screen.named() == Some("idle") && agent.completion_seq.is_some())
 }
 
 /// How many background tasks the row's session proves still run that are
@@ -1350,7 +1350,11 @@ mod tests {
         let mut starts = Turns::default();
         let mut cancelled = payload("idle", 5, None);
         cancelled.agents[0].facts = Some(crate::request_view::RowFacts {
-            record: crate::agent_state::agent_turn::Record::read(None, Some(hide_session::turns::TurnEnded::Unanswered), Vec::new()),
+            record: crate::agent_state::agent_turn::Record::read(
+                None,
+                Some(hide_session::turns::TurnEnded::Unanswered),
+                Vec::new(),
+            ),
             ..Default::default()
         });
         let ended = turn(&mut starts, cancelled, 1_000);
@@ -1368,7 +1372,11 @@ mod tests {
         let unrecorded = |status: &str, seq: u64, hook: HookTurn| {
             let mut payload = payload(status, seq, Some(hook));
             payload.agents[0].facts = Some(crate::request_view::RowFacts {
-                record: crate::agent_state::agent_turn::Record::read(None, Some(hide_session::turns::TurnEnded::Unanswered), Vec::new()),
+                record: crate::agent_state::agent_turn::Record::read(
+                    None,
+                    Some(hide_session::turns::TurnEnded::Unanswered),
+                    Vec::new(),
+                ),
                 ..Default::default()
             });
             payload
@@ -1387,7 +1395,11 @@ mod tests {
         let read = |status: &str, seq: u64, ended, record_seq: u64| {
             let mut payload = payload(status, seq, None);
             payload.agents[0].facts = Some(crate::request_view::RowFacts {
-                record: crate::agent_state::agent_turn::Record::read(Some(record_seq), Some(ended), Vec::new()),
+                record: crate::agent_state::agent_turn::Record::read(
+                    Some(record_seq),
+                    Some(ended),
+                    Vec::new(),
+                ),
                 ..Default::default()
             });
             payload
@@ -1475,7 +1487,11 @@ mod tests {
                 }),
                 ..Default::default()
             });
-            assert_eq!(row_time(&turn(&mut fresh, seen, 1_000)), Some(500), "{kind}");
+            assert_eq!(
+                row_time(&turn(&mut fresh, seen, 1_000)),
+                Some(500),
+                "{kind}"
+            );
         }
     }
 
@@ -1870,7 +1886,11 @@ mod tests {
         assert_eq!(laid(&mut starts, named, 2_400), Some(2_000));
         let mut ended = payload_of("codex", "native-n", "idle", 6, None);
         ended.agents[0].facts = Some(crate::request_view::RowFacts {
-            record: crate::agent_state::agent_turn::Record::read(Some(6), Some(Unanswered), Vec::new()),
+            record: crate::agent_state::agent_turn::Record::read(
+                Some(6),
+                Some(Unanswered),
+                Vec::new(),
+            ),
             ..Default::default()
         });
         assert_eq!(

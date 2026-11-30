@@ -1233,5 +1233,9 @@ fn a_working_rows_time_is_its_turns_start() {
     };
     assert_eq!(pass(&mut rows, &mut verbs), 1_500_000);
     rows[0].turn.started_at_unix_ms = Some(1_800_000);
-    assert_eq!(pass(&mut rows, &mut verbs), 1_800_000, "the next turn's start");
+    assert_eq!(
+        pass(&mut rows, &mut verbs),
+        1_800_000,
+        "the next turn's start"
+    );
 }

@@ -1239,7 +1239,11 @@ mod tests {
             }))
             .unwrap();
             snapshot.agents[0].facts = Some(crate::request_view::RowFacts {
-                record: crate::agent_state::agent_turn::Record::read(Some(agent.live.seq), ended, Vec::new()),
+                record: crate::agent_state::agent_turn::Record::read(
+                    Some(agent.live.seq),
+                    ended,
+                    Vec::new(),
+                ),
                 ..Default::default()
             });
             snapshot

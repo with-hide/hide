@@ -14,10 +14,10 @@ use std::collections::HashMap;
 use hide_session::label_reference_token;
 use hide_session::turns::Waiting;
 
-use crate::agent_state::agent_turn::Record;
 use super::analysis::LabelEnd;
 use super::facts::SessionFacts;
 use super::store::{self, PaneRecord, WakeRead};
+use crate::agent_state::agent_turn::Record;
 use crate::request_view::RowFacts;
 use crate::sidebar::{
     AgentLabel, SessionAgentPayload, SessionAgentSessionPayload, SessionSnapshotPayload,

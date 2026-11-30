@@ -450,8 +450,8 @@ impl Runtime {
             // A pane seen for the first time after a restart, an update or a
             // device's return keeps the draft the last run held in it, unless
             // its turn works, which a submission started (`lay_delivery_turns`).
-            let draft_kept = previous.is_none()
-                && self.composer_marks.iter().any(|mark| mark.matches(&actor));
+            let draft_kept =
+                previous.is_none() && self.composer_marks.iter().any(|mark| mark.matches(&actor));
             let observation = Observation {
                 actor,
                 raw_pane_id: pane.to_owned(),
@@ -611,8 +611,9 @@ impl Runtime {
             if observation.projected.is_none()
                 && turn.shown.phase == crate::model::TurnPhase::Working
             {
-                observation.last_submit_at_unix_ms =
-                    observation.last_submit_at_unix_ms.max(observation.observed_since_unix_ms);
+                observation.last_submit_at_unix_ms = observation
+                    .last_submit_at_unix_ms
+                    .max(observation.observed_since_unix_ms);
             }
             observation.projected = Some(ProjectedTurn {
                 seq,
@@ -1378,7 +1379,10 @@ impl Runtime {
             return;
         };
         let started = observation.turn_started_at();
-        if !observation.projected.is_some_and(|projected| projected.working()) {
+        if !observation
+            .projected
+            .is_some_and(|projected| projected.working())
+        {
             observation.last_submit_at_unix_ms = now;
             observation.hook_submit_at_unix_ms = now;
             self.sync_composer_mark(pane_id, now);
@@ -3773,9 +3777,8 @@ pub(crate) mod tests {
             .unwrap();
             agent.hook = hook.into();
             agent.facts = wait.map(|wait| crate::request_view::RowFacts {
-                record: crate::agent_state::agent_turn::Record::default().awaiting_operator(
-                    matches!(wait, Waiting::Question | Waiting::PlanApproval),
-                ),
+                record: crate::agent_state::agent_turn::Record::default()
+                    .awaiting_operator(matches!(wait, Waiting::Question | Waiting::PlanApproval)),
                 user_turn: (wait == Waiting::Question).then_some(
                     hide_session::turns::UserTurnFact {
                         kind: hide_session::turns::UserTurnKind::Question,

@@ -30,12 +30,11 @@ use hide_session::label_transcript::{
 use hide_session::{Agent, PrSighting, label_reference_token};
 use serde_json::json;
 
-use crate::agent_state::agent_turn::{self, Screen};
 use super::analysis::{AnalysisFailure, LabelEnd};
 use super::analysis::{
     AnalysisPhase, GoalUpdate, OwedLine, TURN_HEAD_CHARS, analysis_context, analysis_phase,
-    context_fingerprint, goal_evidence, message_before, newest_user_is_last,
-    retain_bounded, rolling_analysis_context, task_input_cursor, turn_key,
+    context_fingerprint, goal_evidence, message_before, newest_user_is_last, retain_bounded,
+    rolling_analysis_context, task_input_cursor, turn_key,
 };
 use super::analyzer::{AnalysisJob, AnalysisResult, LabelAnalyzer};
 use super::context_label;
@@ -45,6 +44,7 @@ use super::input::{OperatorInput, Submit};
 use super::overlay::LabelOverlay;
 use super::record::{MetadataWrite, RecordBinding, RecordConnection};
 use super::store::{LabelStore, PaneRecord};
+use crate::agent_state::agent_turn::{self, Screen};
 use crate::links::ledger::{
     FlowChange, LedgerAnswer, LedgerCall, LedgerContext, LedgerUpdate, RecordedRequest,
     RequestSummary, SUMMARY_BATCH, SessionIdentity, SessionMetadata, WorkAuthor,

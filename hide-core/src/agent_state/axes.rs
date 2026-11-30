@@ -1,9 +1,9 @@
 //! Lifecycle, completion, read and ownership axes, including lineage.
-pub(crate) use super::agent_turn::{
-    TurnProjection, agent_activity, agent_blocked, agent_completed, agent_demand,
-    background_left, native_user_turn,
-};
 use super::agent_turn::reports_nothing;
+pub(crate) use super::agent_turn::{
+    TurnProjection, agent_activity, agent_blocked, agent_completed, agent_demand, background_left,
+    native_user_turn,
+};
 use super::turn::{AgentGroup, derive_from_axes, sort_agents};
 use crate::labels::analysis::LabelEnd;
 use crate::model::{AgentWait, PaneReadRecord, SidebarAgentSnapshot};

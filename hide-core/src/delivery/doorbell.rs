@@ -1810,7 +1810,8 @@ fn native_current(
         {
             Err(Hold::Identity)
         }
-        _ if crate::agent_state::agent_turn::Screen::from(agent.status.as_str()) != observed.status
+        _ if crate::agent_state::agent_turn::Screen::from(agent.status.as_str())
+            != observed.status
             || Some(agent.state_change_seq) != observed.state_change_seq =>
         {
             Err(Hold::Moved)

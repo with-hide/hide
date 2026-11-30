@@ -3592,7 +3592,8 @@ mod tests {
                     match wait {
                         Wait::Background => {
                             row.row_facts = Some(crate::request_view::RowFacts {
-                                record: crate::agent_state::agent_turn::Record::default().wake(1, 0, false),
+                                record: crate::agent_state::agent_turn::Record::default()
+                                    .wake(1, 0, false),
                                 ..Default::default()
                             });
                         }

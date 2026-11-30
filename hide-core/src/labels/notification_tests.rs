@@ -444,7 +444,11 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
         "no notice of the last engine's state"
     );
     let facts = facts.unwrap_or_default();
-    assert_eq!(facts.record.ended(), None, "the last engine's read is not laid");
+    assert_eq!(
+        facts.record.ended(),
+        None,
+        "the last engine's read is not laid"
+    );
     assert!(facts.record.answered_calls().is_empty());
     assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
 
@@ -455,7 +459,8 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     assert_eq!(facts.record.ended(), Some(TurnEnded::Interrupted));
     assert!(
         facts
-            .record.answered_calls()
+            .record
+            .answered_calls()
             .iter()
             .any(|call| !first.record.answered_calls().contains(call)),
         "the call answered while the link was down"

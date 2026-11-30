@@ -6821,11 +6821,7 @@ mod tests {
         let published = read(&engine);
         assert_eq!(
             published,
-            (
-                "idle".into(),
-                true,
-                Some(started + agents::START_SETTLE)
-            ),
+            ("idle".into(), true, Some(started + agents::START_SETTLE)),
             "a screen at rest within the settle"
         );
         settle_start(&engine, &pane);

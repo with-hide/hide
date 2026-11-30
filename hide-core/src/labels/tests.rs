@@ -5486,7 +5486,10 @@ fn a_turn_end_is_not_a_stop_until_its_session_read_lands() {
     );
     settle(&mut worker, &woken);
     assert_eq!(activity_shown(&worker, &done), "stopped");
-    assert_eq!(shown_facts(&worker, &done).unwrap().record.wake_devices(), 1);
+    assert_eq!(
+        shown_facts(&worker, &done).unwrap().record.wake_devices(),
+        1
+    );
 }
 
 /// Mission-115 stop-restore: a turn that wrote only text is stopped, and the
@@ -5643,7 +5646,10 @@ fn the_record_s_facts_hold_while_the_engine_state_moves_until_a_newer_read() {
     observe(&mut worker, &done);
     settle(&mut worker, &woken);
     let read = shown_facts(&worker, &done).expect("the read's facts");
-    assert_eq!((read.record.wake_devices(), read.record.seq()), (1, Some(5)));
+    assert_eq!(
+        (read.record.wake_devices(), read.record.seq()),
+        (1, Some(5))
+    );
 
     // The engine moves on, and no read under the new state has landed.
     let moved = agent(&path, "done", 6);
@@ -5672,7 +5678,10 @@ fn the_record_s_facts_hold_while_the_engine_state_moves_until_a_newer_read() {
     .unwrap();
     observe(&mut worker, &moved);
     settle(&mut worker, &woken);
-    assert_eq!(shown_facts(&worker, &moved).unwrap().record.wake_devices(), 0);
+    assert_eq!(
+        shown_facts(&worker, &moved).unwrap().record.wake_devices(),
+        0
+    );
 }
 
 /// A turn that asked the operator something and stopped, its answer not yet
@@ -6015,7 +6024,9 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                 observe(
                     &mut worker,
                     &ObservedAgent {
-                        status: crate::agent_state::agent_turn::Screen::reported(Some("working".to_owned())),
+                        status: crate::agent_state::agent_turn::Screen::reported(Some(
+                            "working".to_owned(),
+                        )),
                         state_change_seq: 6,
                         ..done.clone()
                     },
@@ -6138,7 +6149,10 @@ fn a_read_that_finds_no_task_releases_the_turn_end_and_publishes_it() {
         "the release reaches the projection"
     );
     assert_eq!(activity_shown(&worker, &done), "stopped");
-    assert_eq!(shown_facts(&worker, &done).unwrap().record.wake_devices(), 0);
+    assert_eq!(
+        shown_facts(&worker, &done).unwrap().record.wake_devices(),
+        0
+    );
 }
 
 #[test]
