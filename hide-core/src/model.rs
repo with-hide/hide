@@ -2060,8 +2060,10 @@ pub enum DeviceProblem {
     OpenSshOld,
     Unsupported,
     HideUpdated,
-    /// Hide's program was started on a Windows device and never answered,
-    /// which Smart App Control's block looks like from here (issue #2855).
+    /// The device's Windows refused to start Hide's program by a policy the
+    /// operator can turn off: Smart App Control's or an application
+    /// control policy's block (4551), or a software restriction policy's
+    /// (1260), the code the device's start script answered (issue #2855).
     WindowsNotStarted,
 }
 
@@ -2078,6 +2080,15 @@ impl DeviceProblem {
             (FailureAction::Retry, SshProblem::Unsupported) => Self::Unsupported,
             (FailureAction::Retry, _) => Self::CannotConnect,
         }
+    }
+
+    /// The row's cause for a start of Hide's program the device's system
+    /// refused with `code`: a policy's block, which the operator turns off
+    /// on that machine, and no other. Any other code is a failure the row
+    /// says in its generic line with Retry, the code in its details and the
+    /// diagnostic log.
+    pub fn of_start_refused(code: i64) -> Option<Self> {
+        matches!(code, 4551 | 1260).then_some(Self::WindowsNotStarted)
     }
 
     pub fn code(self) -> &'static str {
