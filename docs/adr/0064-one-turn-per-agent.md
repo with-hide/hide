@@ -42,7 +42,9 @@ pub struct AgentTurnSnapshot {
     pub waits_on: Option<TurnWait>,
     /// When this turn began, in epoch ms: the pass where the phase left
     /// `Resting` for `Working`; for a turn the core did not see begin, the
-    /// session's own request. `None` while resting.
+    /// session's own request; kept while the turn waits on work it
+    /// started, so a stop that leaves it waiting counts on. `None` while
+    /// resting.
     pub started_at_unix_ms: Option<u64>,
     /// How the last turn ended, while `Resting`.
     pub ended: Option<TurnEnd>,

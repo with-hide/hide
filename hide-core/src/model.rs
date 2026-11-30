@@ -3460,10 +3460,16 @@ pub struct AgentTurnSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_on: Option<TurnWait>,
     /// When the core saw this turn begin, in epoch ms: the pass where the
-    /// phase left `resting` for `working`. None at rest and for a turn the
-    /// core did not see begin, whose time is the session's request.
+    /// phase left `resting` for `working`, kept while the turn waits. None
+    /// at rest and for a turn the core did not see begin, whose time is the
+    /// session's request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at_unix_ms: Option<u64>,
+    /// The start of the turn the agent rested from, which it counts from
+    /// again if the row settles waiting on work it started
+    /// (`agent_turn::settle`); the core's own, never on the wire.
+    #[serde(skip)]
+    pub rested_start_unix_ms: Option<u64>,
     /// How the last turn ended, while the phase is `resting`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<TurnEnd>,

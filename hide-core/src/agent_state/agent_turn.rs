@@ -255,6 +255,7 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
             asks,
             waits_on: None,
             started_at_unix_ms: started(agent, kept, phase),
+            rested_start_unix_ms: None,
             ended,
             left: WorkLeft::default(),
         },
@@ -380,6 +381,13 @@ pub(crate) fn settle(row: &mut SidebarAgentSnapshot) {
         } else {
             TurnPhase::Resting
         };
+        // A turn that waits on work it started is the turn the agent rested
+        // from, and counts from its start on every screen; at rest it has none.
+        row.turn.started_at_unix_ms = waits_on.and(
+            row.turn
+                .started_at_unix_ms
+                .or(row.turn.rested_start_unix_ms),
+        );
         row.turn.waits_on = waits_on;
     }
 }
@@ -641,6 +649,10 @@ impl Turns {
                 }
             }
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
+            turn.shown.rested_start_unix_ms = match kept.kept {
+                Kept::Resting { before, .. } => before.flatten(),
+                _ => None,
+            };
             // The first pass that does not read the agent at rest after the
             // typing is the turn the words began.
             if turn.shown.phase != TurnPhase::Resting {
@@ -1027,9 +1039,18 @@ mod tests {
         );
     }
 
+    /// Mission-115 stop-restore: a turn stopped while a shell it started
+    /// runs keeps its start while it waits, so no screen counts it from 0 s
+    /// again. Before, the start was dropped when the agent rested, and the
+    /// phone counted the wait from the engine's newer change.
     #[test]
     fn a_resting_turn_with_a_background_task_left_waits_and_is_not_working() {
         let mut starts = Turns::default();
+        assert_eq!(laid(&mut starts, payload("idle", 1, None), 100), None);
+        assert_eq!(
+            laid(&mut starts, payload("working", 2, None), 500),
+            Some(500)
+        );
         let mut payload = payload("idle", 3, None);
         starts.lay(&mut payload, str::to_owned, |_| true, |_| false, 1_000);
         let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
@@ -1042,13 +1063,22 @@ mod tests {
         assert_eq!(row.turn.phase, TurnPhase::Waiting);
         assert_eq!(row.turn.waits_on, Some(TurnWait::Background));
         assert_eq!(row.turn.left.background, 2);
-        // Once nothing is left it rests.
+        assert_eq!(row.turn.started_at_unix_ms, Some(500), "the turn's start");
+        // Once nothing is left it rests, and a rest has no start.
         row.wait = None;
         settle(&mut row);
         assert_eq!(
-            (row.turn.phase, row.turn.waits_on),
-            (TurnPhase::Resting, None)
+            (
+                row.turn.phase,
+                row.turn.waits_on,
+                row.turn.started_at_unix_ms
+            ),
+            (TurnPhase::Resting, None, None)
         );
+        // Settled again on the same row, the wait counts from the same start.
+        row.wait = Some(AgentWait::Background);
+        settle(&mut row);
+        assert_eq!(row.turn.started_at_unix_ms, Some(500));
     }
 
     #[test]
