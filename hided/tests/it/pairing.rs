@@ -35,6 +35,8 @@ mod guest_work;
 mod moved_core;
 #[cfg(unix)]
 mod released_ssh_host;
+#[cfg(unix)]
+mod update_on_connect;
 mod remote_view;
 
 /// The machine id the guest daemon runs under, so one host is two machines.
