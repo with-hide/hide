@@ -13,7 +13,6 @@ import type { Clipboard } from "./clipboard";
 import type { BrowserBridge } from "./host";
 import { readDisplayPreferences, sameDisplayPreferences, type DisplayPreferences } from "./displayPreferences";
 import { readStoredSet } from "./shortcuts";
-import { useShellStore } from "./store";
 
 /** What the socket of the bridge tells the page. */
 export type BridgeSocketEvent =
@@ -236,14 +235,14 @@ export function remoteCommands(): { onCommand(listener: (id: string) => void): (
  * cover (macOS's traffic lights), which this screen's top row starts past,
  * and its own stored shortcut set, which this screen's keys run
  * (`screenShortcuts`); `display`, `buttons` and `bindings` are null from an
- * older desktop app, which sends none of them.
+ * older desktop app, which sends none of them, and `refused` says why a set
+ * it sent was not read (two builds with different caps), for a diagnostic.
  */
-export type Viewer = { language: string; name: string | null; display: DisplayPreferences | null; buttons: number | null; bindings: Readonly<Record<string, string>> | null };
+export type Viewer = { language: string; name: string | null; display: DisplayPreferences | null; buttons: number | null; bindings: Readonly<Record<string, string>> | null; refused: string | null };
 
 let viewer: Viewer | null = null;
 const viewerListeners = new Set<() => void>();
 let viewerHeard = false;
-let refusedSet: unknown;
 
 /** Starts hearing the showing window once, in a remote view only. */
 function hearViewer(): void {
@@ -254,15 +253,11 @@ function hearViewer(): void {
     // A set this build cannot read is no set: the screen keeps its own, as from an older desktop app.
     const set = told.bindings === undefined || told.bindings === null ? null : readStoredSet(told.bindings);
     const bindings = set === null || "refused" in set ? null : set.stored;
-    // The window checked the set with the same reader, so a refusal here is two builds with different caps: say so once per change.
-    if (set !== null && "refused" in set && JSON.stringify(told.bindings) !== JSON.stringify(refusedSet)) {
-      refusedSet = told.bindings;
-      useShellStore.getState().noteDiagnostic(`the showing window's shortcut set was refused, this screen keeps its own: ${set.refused}`);
-    }
+    const refused = set !== null && "refused" in set ? set.refused : null;
     // An unchanged set stays the same object, so the registry resolved from it is reused (`resolvedRegistry`).
     const sameSet = viewer !== null && JSON.stringify(bindings) === JSON.stringify(viewer.bindings);
-    const next: Viewer = { language: told.language, name: told.name, display: readDisplayPreferences(told.display), buttons, bindings: sameSet ? viewer!.bindings : bindings };
-    if (viewer && sameSet && next.language === viewer.language && next.name === viewer.name && sameDisplayPreferences(next.display, viewer.display) && next.buttons === viewer.buttons) return;
+    const next: Viewer = { language: told.language, name: told.name, display: readDisplayPreferences(told.display), buttons, bindings: sameSet ? viewer!.bindings : bindings, refused };
+    if (viewer && sameSet && next.language === viewer.language && next.name === viewer.name && sameDisplayPreferences(next.display, viewer.display) && next.buttons === viewer.buttons && next.refused === viewer.refused) return;
     viewer = next;
     for (const listener of viewerListeners) listener();
   });

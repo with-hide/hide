@@ -75,6 +75,9 @@ it("runs the window's set once the window sends it: the chord the window bound w
   bridge.tell!({ language: "en", name: "Mac mini", bindings: ["command+shift+y"] });
   press({ code: "KeyD", altKey: true, shiftKey: true });
   expect(ran).toEqual(["split:right", "split:right"]);
+  // ... and one diagnostic says why, once for the same refusal.
+  bridge.tell!({ language: "en", name: "Mac mini", bindings: ["command+shift+y"] });
+  expect(useShellStore.getState().diagnostics.filter((line) => line.includes("shortcut set was refused"))).toHaveLength(1);
 });
 
 it("matches the window's set by the keys of the window's system, Alt+Shift for ⇧⌘ on Windows and Linux", () => {

@@ -22,7 +22,7 @@ import type { Actions } from "./actions";
 import { focusBrowserDisplay } from "./browserViews";
 import { advanceHint, clearHint, holdModifiers, idleHint, modifiersOf, NO_MODIFIERS, revealedFamily, type HintState } from "./hints";
 import { browserBridge, CHECK_UPDATES_COMMAND, hostBridge, keySystem, SETUP_COMMAND } from "./host";
-import { remoteCommands, subscribeViewer } from "./remoteView";
+import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
 import { numberedTabs, sidebarNumbers } from "./numbering";
 import { computerTiles, numberedComputers } from "./computers";
@@ -531,7 +531,14 @@ export function installKeyboard(actions: Actions): () => void {
   // On another computer's screen the keys are the showing window's set
   // (`screenShortcuts`), heard from the start; a new set redraws the keycaps
   // a hold reveals, since they name its chords.
-  const unsubscribeViewer = subscribeViewer(publish);
+  // A set the window sent that this page cannot read leaves the screen on its own chords; say why once per change.
+  let refusedSet: string | null = null;
+  const unsubscribeViewer = subscribeViewer(() => {
+    const refused = readViewer()?.refused ?? null;
+    if (refused !== null && refused !== refusedSet) useShellStore.getState().noteDiagnostic(`the showing window's shortcut set was refused, this screen keeps its own: ${refused}`);
+    refusedSet = refused;
+    publish();
+  });
   const unsubscribeLayers = useUiStore.subscribe((state, previous) => {
     if (layerOpen(state) && !layerOpen(previous)) endHold();
     // Release, Escape and blur settle a native hold themselves. One that
