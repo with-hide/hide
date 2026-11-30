@@ -3334,9 +3334,9 @@ fn a_pane_closed_right_after_a_key_tells_nothing() {
     let first = harness.controlling("w1:p1");
     harness.key("w1:p1", b"ls\r");
     assert_eq!(input_bytes(&first, 3), b"ls\r");
-    harness
-        .service
-        .control(TerminalControl::Forget { pane: "w1:p1".into() });
+    harness.service.control(TerminalControl::Forget {
+        pane: "w1:p1".into(),
+    });
     let until = Instant::now() + session::RELEASE_BOUND + Duration::from_millis(300);
     while let Ok(report) = harness
         .reports

@@ -140,7 +140,10 @@ fn key_pane(line: &[u8]) -> Option<String> {
     if !contains(line, br#""kind":"key""#) {
         return None;
     }
-    match serde_json::from_slice::<TerminalLine<TerminalDown>>(line).ok()?.terminal {
+    match serde_json::from_slice::<TerminalLine<TerminalDown>>(line)
+        .ok()?
+        .terminal
+    {
         TerminalDown::Key {
             target: KeyTarget::Pane(pane),
             ..
@@ -266,7 +269,10 @@ mod tests {
             key_refusal(&refusal("terminal.input_discarded")),
             Some(("w1:p1".to_owned(), "terminal.input_discarded"))
         );
-        assert_eq!(key_refusal(&refusal("terminal.input_request_invalid")), None);
+        assert_eq!(
+            key_refusal(&refusal("terminal.input_request_invalid")),
+            None
+        );
         assert_eq!(key_refusal(&refusal("terminal.write_failed")), None);
     }
 }

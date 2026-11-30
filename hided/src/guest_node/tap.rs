@@ -374,8 +374,11 @@ impl TapHub {
             match frame {
                 ToNode::Hello { .. } => {}
                 ToNode::Input { pane, bytes } => {
-                    self.typists
-                        .typed(&pane, super::typists::Side::Host, std::time::Instant::now());
+                    self.typists.typed(
+                        &pane,
+                        super::typists::Side::Host,
+                        std::time::Instant::now(),
+                    );
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Keys(bytes),
@@ -383,8 +386,11 @@ impl TapHub {
                     );
                 }
                 ToNode::Paste { pane, text } => {
-                    self.typists
-                        .typed(&pane, super::typists::Side::Host, std::time::Instant::now());
+                    self.typists.typed(
+                        &pane,
+                        super::typists::Side::Host,
+                        std::time::Instant::now(),
+                    );
                     node.type_into(
                         KeyTarget::Pane(pane),
                         ScreenInput::Paste(text),

@@ -1235,10 +1235,17 @@ fn a_devices_key_refusal_reaches_the_screen_once_a_window() {
     assert_eq!(errors_of(&heard, "terminal.input_overflow"), ["w1:p1"]);
     assert_eq!(errors_of(&heard, "terminal.input_unconfirmed"), ["w1:p1"]);
     assert!(errors_of(&heard, "terminal.write_failed").is_empty());
-    assert!(heard.reports.lock().unwrap().iter().any(|(_, report)| matches!(
-        report,
-        TerminalReport::Note { kind, .. } if kind == "terminal.write_failed"
-    )));
+    assert!(
+        heard
+            .reports
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, report)| matches!(
+                report,
+                TerminalReport::Note { kind, .. } if kind == "terminal.write_failed"
+            ))
+    );
     let counted = lock(&proxy.shared.state).refusals.close();
     assert_eq!(counted.len(), 1);
     assert_eq!(

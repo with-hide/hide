@@ -479,11 +479,7 @@ impl WriterLife {
     pub(super) fn take_doubt_once_decided(&self) -> bool {
         let mut state = self.0.end.lock().unwrap_or_else(|e| e.into_inner());
         while !state.let_go {
-            state = self
-                .0
-                .moved
-                .wait(state)
-                .unwrap_or_else(|e| e.into_inner());
+            state = self.0.moved.wait(state).unwrap_or_else(|e| e.into_inner());
         }
         std::mem::take(&mut state.doubt)
     }

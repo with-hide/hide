@@ -529,7 +529,10 @@ impl GuestTap {
             .iter()
             .find(|known| **known == kind)
         else {
-            self.record("guest_tap.refusal_unknown", json!({"pane": pane, "refusal": kind}));
+            self.record(
+                "guest_tap.refusal_unknown",
+                json!({"pane": pane, "refusal": kind}),
+            );
             return;
         };
         let tell = {

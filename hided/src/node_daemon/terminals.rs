@@ -177,7 +177,10 @@ impl UnsentScreen {
             } else {
                 format!("{keys} keys for the core's panes were not sent")
             };
-            notices.push(("terminal.input_discarded", format!("{what}: {}", why.join("; "))));
+            notices.push((
+                "terminal.input_discarded",
+                format!("{what}: {}", why.join("; ")),
+            ));
         }
         if unconfirmed > 0 {
             notices.push((
@@ -679,7 +682,9 @@ mod tests {
     fn not_sent_line(screen: &UnsentScreen) -> Option<String> {
         let mut notices = screen.take();
         assert!(
-            notices.iter().all(|(kind, _)| *kind == "terminal.input_discarded"),
+            notices
+                .iter()
+                .all(|(kind, _)| *kind == "terminal.input_discarded"),
             "{notices:?}"
         );
         notices.pop().map(|(_, line)| line)

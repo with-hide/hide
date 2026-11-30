@@ -999,7 +999,11 @@ mod tests {
         let tap = RelayTap::new("node-b");
         let keys = Arc::new(Keys::default());
         let line = |terminal: TerminalDown| {
-            Message::Text(serde_json::to_string(&TerminalLine { terminal }).unwrap().into())
+            Message::Text(
+                serde_json::to_string(&TerminalLine { terminal })
+                    .unwrap()
+                    .into(),
+            )
         };
         let mut waiting = std::collections::VecDeque::from([
             line(TerminalDown::Redraw {
