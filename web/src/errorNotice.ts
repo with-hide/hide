@@ -11,6 +11,9 @@ type Shell = { rest: SnapshotRest | null };
 /** The failures of an open the keyboard may be waiting on, each an open that showed nothing: a file whose read failed, a refused page, and focus mode refused for a View's chip (its pane in no Agent tab, or its Workspace gone). */
 const OPEN_FAILURES: ReadonlySet<string> = new Set(["file.open_failed", "browser.open_refused", "pair_view.no_agent_tab", "pair_view.other_workspace", "agent_group.workspace_unavailable"]);
 
+/** Typed keys a pane did not take: held keys that could not be delivered, keys never sent, and keys sent just before a connection dropped that may not have arrived. */
+const KEYS_LOST: ReadonlySet<string> = new Set(["terminal.input_hold_failed", "terminal.input_discarded", "terminal.input_unconfirmed"]);
+
 /** The core's `last_error` when it is new in `state` (a different occurrence than `previous` carried), else null. */
 export function freshError(state: Shell, previous: Shell) {
   const error = state.rest?.status?.last_error;
@@ -33,7 +36,7 @@ export function errorNotice(error: { kind: string; message: string } | null | un
   // Each line is worded by its kind; the core's sentence stays in the log (docs/LOCALIZATION.md, Translation boundary).
   // A notice that offers a status check, or reports typed keys or an agent lost, stays until dismissed; the rest leave on their own.
   const said = (text: string, refreshable = false, important = refreshable): Notice => ({ level: important ? "important" : "info", text, refreshable });
-  if (error.kind === "terminal.input_hold_failed") return said(coreErrorText(error, translate), false, true);
+  if (KEYS_LOST.has(error.kind)) return said(coreErrorText(error, translate), false, true);
   if (error.kind.startsWith("remote.control.")) return said(coreErrorText(error, translate, "coreError.notice.remoteFailed"), error.kind === "remote.control.close_status_unknown");
   if (isViewRefusal(error)) return said(coreErrorText(error, translate, "coreError.view.failed"));
   if (error.kind.startsWith("pane_reopen.")) return said(coreErrorText(error, translate, "coreError.notice.reopenNotRestarted"), false, true);

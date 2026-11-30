@@ -121,6 +121,7 @@ export const coreErrorsEnglish = {
   "coreError.group.reopenFailed": "The tab could not be restored. Close a tab and try again.",
 
   "coreError.notice.inputLost": "Queued input could not be delivered. Type it again once the terminal is ready.",
+  "coreError.notice.inputUnconfirmed": "The connection dropped just after you typed, so the last keys may not have arrived. Check the terminal before typing them again.",
   "coreError.notice.closeStatusUnknown": "This terminal's state is unknown, so it was not closed. Refresh the state, then close it.",
   "coreError.notice.closeNeedsConfirm": "An agent here is working or needs you, so nothing was closed. Confirm the close to go ahead.",
   "coreError.notice.remoteFailed": "The device could not do this. Try again.",
@@ -271,6 +272,7 @@ const ko = {
   "coreError.group.reopenFailed": "탭을 되살리지 못했어요. 탭 하나를 닫고 다시 시도하세요.",
 
   "coreError.notice.inputLost": "대기 중이던 입력을 전달하지 못했어요. 터미널이 준비되면 다시 입력하세요.",
+  "coreError.notice.inputUnconfirmed": "입력한 직후 연결이 끊겨 마지막 키가 닿지 않았을 수 있어요. 터미널을 확인한 뒤 다시 입력하세요.",
   "coreError.notice.closeStatusUnknown": "이 터미널의 상태를 알 수 없어서 닫지 않았어요. 상태를 새로 고친 뒤 닫으세요.",
   "coreError.notice.closeNeedsConfirm": "작업 중이거나 확인이 필요한 에이전트가 있어서 닫지 않았어요. 닫기를 확인하면 닫혀요.",
   "coreError.notice.remoteFailed": "기기에서 요청을 처리하지 못했어요. 다시 시도하세요.",
@@ -421,6 +423,7 @@ const ja = {
   "coreError.group.reopenFailed": "タブを復元できませんでした。タブを1つ閉じてからもう一度お試しください。",
 
   "coreError.notice.inputLost": "待機中の入力を届けられませんでした。ペインの準備ができたらもう一度入力してください。",
+  "coreError.notice.inputUnconfirmed": "入力した直後に接続が切れたため、最後のキーが届いていない可能性があります。ターミナルを確認してからもう一度入力してください。",
   "coreError.notice.closeStatusUnknown": "このペインの状態が分からないため、閉じませんでした。状態を更新してから閉じてください。",
   "coreError.notice.closeNeedsConfirm": "作業中か確認が必要なエージェントがいるため、閉じませんでした。閉じることを確認すると閉じます。",
   "coreError.notice.remoteFailed": "デバイスで処理できませんでした。もう一度お試しください。",
@@ -571,6 +574,7 @@ const zhCN = {
   "coreError.group.reopenFailed": "无法恢复标签页。请关闭一个标签页后重试。",
 
   "coreError.notice.inputLost": "排队的输入未能送达。窗格就绪后请重新输入。",
+  "coreError.notice.inputUnconfirmed": "输入后连接随即断开，最后的按键可能没有送达。请先查看终端再重新输入。",
   "coreError.notice.closeStatusUnknown": "此窗格的状态未知，因此未关闭。请刷新状态后再关闭。",
   "coreError.notice.closeNeedsConfirm": "有智能体正在工作或需要你处理，因此未关闭。确认关闭后才会关闭。",
   "coreError.notice.remoteFailed": "设备未能处理此请求。请重试。",

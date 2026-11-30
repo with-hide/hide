@@ -27,6 +27,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { afterComposition } from "./afterComposition";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
 import { useUiStore } from "./ui";
@@ -1125,25 +1126,6 @@ export function pasteText(paneId: string, text: string) {
   if (!instance || !text) return;
   const bytes = new TextEncoder().encode(text.replace(/\r?\n/g, "\r"));
   afterComposition(instance, () => instance.dispatch({ schema_version: 2, kind: "key", payload: { ...keyPayload(instance.paneId, bytesBase64(bytes)), paste: true } }));
-}
-
-/**
- * Runs `send` behind a composition xterm is about to send. xterm sends a
- * pending composition early for a key that reaches its own handler, and a
- * key or paste taken by the shell never does. macOS Chromium delivers the
- * Return that ends a Hangul syllable as a second keydown after
- * `compositionend`, so ⇧↩ right after "안녕" would reach the program as
- * "안", the newline, then "녕". The input waits one task instead, queued
- * behind xterm's send, so the syllable goes first; input sent while one
- * waits queues behind it rather than overtaking it.
- */
-function afterComposition(instance: Instance, send: () => void) {
-  if (!instance.commitPending && instance.keysWaiting === 0) return send();
-  instance.keysWaiting += 1;
-  setTimeout(() => {
-    instance.keysWaiting -= 1;
-    if (instances.get(instance.paneId) === instance) send();
-  }, 0);
 }
 
 /** Types `text` into the pane as keys, as if each were pressed: a carriage return is Enter. */

@@ -17,6 +17,9 @@ import { browserCommentKey, closeBrowserNote, noteBrowserComment, openBrowserNot
 import { BridgeSocket, HIDDEN_CLOSE, remoteBridge } from "./remoteView";
 import { refuseCallsOf } from "./windowCall";
 import { loseThreadInputConnection, receiveThreadInputResult } from "./sessionDraftSends";
+import { offlineKeys } from "./offlineKeys";
+import { useUiStore } from "./ui";
+import { translate } from "./i18n/client";
 
 export type DispatchFn = (event: {
   schema_version: number;
@@ -95,12 +98,13 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
   // device-connect-iroh D-67).
   const bridge = remoteBridge();
   let hidden = false;
+  const unsentKeys = offlineKeys(() => useUiStore.getState().showNotice({ level: "important", text: translate("coreError.notice.inputLost"), refreshable: false }));
 
   const dispatch: DispatchFn = (event) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      // A key typed while reconnecting is lost, not queued; the badge shows
-      // the state and the log keeps the fact.
+      // A key typed while reconnecting is refused, not queued (`offlineKeys.ts`).
       useShellStore.getState().noteDiagnostic(`dispatch dropped: ${event.kind} while socket not open`);
+      unsentKeys.dropped(event.kind);
       return false;
     }
     // Each operator focus and card open carries this page's next number, so the snapshot
@@ -168,6 +172,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     // sends only where its link stands.
     let drawn = false;
     ws.addEventListener("open", () => {
+      unsentKeys.opened();
       useShellStore.getState().releaseOperatorFocus();
       ws.send(
         JSON.stringify({

@@ -127,6 +127,8 @@ const KEYS = new Map<string, MessageKey>([
   ["agent_group.reopen_failed", "coreError.group.reopenFailed"],
 
   ["terminal.input_hold_failed", "coreError.notice.inputLost"],
+  ["terminal.input_discarded", "coreError.notice.inputLost"],
+  ["terminal.input_unconfirmed", "coreError.notice.inputUnconfirmed"],
   ["remote.control.close_status_unknown", "coreError.notice.closeStatusUnknown"],
   ["remote.control.close_confirmation_required", "coreError.notice.closeNeedsConfirm"],
   ["remote.control.not_connected", "coreError.deviceNotConnected"],
