@@ -87,7 +87,7 @@ afterEach(async () => {
 });
 
 async function mount(card: DeskJob | null = job, foot: ReactNode = null, { asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
-  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn() };
+  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -370,6 +370,58 @@ it("asks for the page before once per state the core shows, a failed read includ
   await reachTop();
   expect(actions.readOlderThread).toHaveBeenCalledTimes(2);
   expect(actions.readOlderThread).toHaveBeenLastCalledWith(4);
+});
+
+it("keeps the message a find over the record shows drawn, lit and brought into view, the operator's words too, wherever it stands", async () => {
+  layOut({ viewport: 400, row: 100 });
+  const scrolled: string[] = [];
+  vi.stubGlobal("CSS", { escape: (value: string) => value });
+  Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+  const { container } = await mount();
+  // Each its own message, so each is its own line.
+  const message = (text: string, index: number) => ({ ...said(text), messageId: `m${index}` });
+  const page = { record: "r1", start: 0, updates: [message("포트는 8080이에요", 0), ...Array.from({ length: 30 }, (_, index) => message(`줄 ${index}`, index + 1)), { sessionUpdate: "user_message_chunk", content: { type: "text", text: "포트 바꿔 줘" } }], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: null }), sessionThreadHistory: { generation: 4, pages: [page] }, sessionThreadFind: null }));
+  await laidOut();
+  // The conversation stands at its end, far from the first message.
+  expect(drawnWords(container).some((words) => words.includes("포트는"))).toBe(false);
+  await act(async () => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 2, total: 2, truncated: false, searching: false, current: { record: "r1", start: 0, update: 0 } } }));
+  await laidOut();
+  expect(container.querySelector('[data-desk-thread-message="ur1@0:0"]')?.getAttribute("data-desk-thread-lit")).toBe("true");
+  expect(scrolled.some((words) => words.includes("포트"))).toBe(true);
+  await act(async () => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 1, total: 2, truncated: false, searching: false, current: { record: "r1", start: 0, update: 31 } } }));
+  const user = container.querySelector<HTMLElement>('[data-desk-thread-message="ur1@0:31"]')!;
+  expect(user.dataset.deskThreadFound).toBe("true");
+  expect(user.querySelector("[data-markdown-lit]")?.textContent).toBe("포트");
+  expect(scrolled.at(-1)).toBe("포트");
+  expect(container.querySelector('[data-desk-thread-message="ur1@0:0"]')?.getAttribute("data-desk-thread-lit") ?? null).toBeNull();
+});
+
+it("reads the pages after a detached conversation at its end, once per state, and offers its newest page", async () => {
+  const { actions, container } = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section(), sessionThreadHistory: { generation: 4, pages: [] } }));
+  expect(container.querySelector("[data-thread-latest]")).toBeNull();
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).not.toHaveBeenCalled();
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }) }));
+  await scrollConversation(container, "end");
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(1);
+  expect(actions.readNewerThread).toHaveBeenLastCalledWith(4);
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "failed" }) }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(2);
+  // A page read in below, after the oldest kept one: the next end asks for the one after it.
+  const kept = { record: "r1", start: 0, updates: [said("앞")], parts: {}, sessions: {} };
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [kept] } }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(3);
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "loading" }) }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ detached: true, newer: "idle" }), sessionThreadHistory: { generation: 4, pages: [kept, { ...kept, start: 500 }] } }));
+  await scrollConversation(container, "end");
+  expect(actions.readNewerThread).toHaveBeenCalledTimes(4);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-thread-latest]")!.click());
+  expect(actions.readLatestThread).toHaveBeenCalledWith(4);
 });
 
 /** A file whose bytes the tray reads in, as a browser's File gives them (jsdom's has no `stream`). */

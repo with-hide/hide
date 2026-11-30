@@ -270,6 +270,52 @@ describe("Find while an agent answers its own search request", () => {
   });
 });
 
+describe("Find over a pane that shows its conversation", () => {
+  it("searches the conversation's whole record on Enter, going older, and ends the find on close", async () => {
+    const { act, createElement } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const thread = { generation: 4, state: "ready", pane_id: "pane-1", machine: "mac", failure: null, pane: "same", connected: true, has_older: true, older: "idle", tail: null, input: null, queue: null, choice: {} };
+    // The agent has its own find, which the conversation's find stands in for while the conversation is shown.
+    useShellStore.setState({ rest: { navigator: { agents: [{ pane_id: "pane-1", own_find: true }] } } as never, focusedPaneId: "pane-1", find: null, sessionThread: thread as never, sessionThreadFind: null });
+    useUiStore.setState({ overlay: "none", agentFindRequest: null, paneConversation: { paneId: "pane-1", session: "s" } });
+    document.body.innerHTML = "<div data-find-host></div>";
+    const root = createRoot(document.querySelector("[data-find-host]")!);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    const finds = () => sent.filter((event) => event.kind === "session_thread_find").map((event) => event.payload);
+    try {
+      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions }))));
+      act(() => actions.openFind());
+      expect(sent.filter((event) => event.kind === "pane_find_open")).toEqual([]);
+      const input = document.querySelector<HTMLInputElement>("[data-find-bar] input")!;
+      expect(input.dataset.findConversation).toBe("true");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "포트");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })); });
+      expect(finds()).toEqual([{ generation: 4, term: "포트", step: 1 }, { generation: 4, term: "포트", step: -1 }]);
+      expect(sent.filter((event) => event.kind === "pane_find")).toEqual([]);
+      const count = () => document.querySelector<HTMLElement>("[data-find-count]")!.textContent;
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 0, total: 0, truncated: false, searching: true } }));
+      expect(count()).toBe("Searching…");
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 2, total: 64, truncated: true, searching: false, current: { record: "r", start: 0, update: 1 } } }));
+      expect(count()).toBe("2/64+");
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="Close find"]')!.click());
+      expect(finds().at(-1)).toEqual({ generation: 4, term: "", step: 0 });
+      expect(document.querySelector("[data-find-bar]")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      document.body.innerHTML = "";
+      useUiStore.setState({ overlay: "none", agentFindRequest: null, paneConversation: null });
+      useShellStore.setState({ rest: null, focusedPaneId: null, find: null, sessionThread: null, sessionThreadFind: null });
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 // The MacBook's window after the core moved to the Mac mini: its own checkout
 // is in the node's session, and the path a pane prints is the MacBook's.
 describe("a terminal link to a file of this window's own checkout", () => {

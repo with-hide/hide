@@ -141,6 +141,15 @@ pub struct SessionThreadSnapshot {
     /// Whether the session holds records before the oldest page read.
     pub has_older: bool,
     pub older: ThreadOlder,
+    /// The kept pages end before the record does: a find moved them to an
+    /// older hit (`session_thread_find`), so no live page is read and `tail`
+    /// is empty until reading newer (`session_thread_newer`) reaches the
+    /// record's end, or the screen reopens at the newest page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub detached: bool,
+    /// The read of the page after the newest kept one, while detached;
+    /// never `capacity`, since reading newer lets the oldest page go.
+    pub newer: ThreadOlder,
     /// The page the session is still writing, read again as it writes.
     pub tail: Option<Arc<ThreadPageSnapshot>>,
     pub input: Option<ThreadInputSnapshot>,
@@ -214,4 +223,35 @@ pub struct SessionThreadHistorySnapshot {
     pub generation: u64,
     /// The whole pages before the tail, oldest first.
     pub pages: Vec<Arc<ThreadPageSnapshot>>,
+}
+
+/// A find over the open thread's whole record (`session_thread_find`):
+/// what it found, counted from the newest hit, and which one the screen
+/// shows. An empty `term` is no find.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct SessionThreadFindSnapshot {
+    pub generation: u64,
+    pub term: String,
+    /// The hit shown, 1 for the newest; 0 while none is.
+    pub index: usize,
+    pub total: usize,
+    /// The record holds more than was searched: the count is of its newer
+    /// part (at most 1000 hits from at most 64 pages).
+    pub truncated: bool,
+    pub searching: bool,
+    /// Why the search stopped short (`unavailable`, `record_changed`),
+    /// with the hits it found before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<ThreadFindHit>,
+}
+
+/// Where a hit stands: the page it is on, named as the screen names a page
+/// (`ThreadPageSnapshot::record` and `start`), and its update's place there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ThreadFindHit {
+    pub record: String,
+    pub start: u64,
+    pub update: usize,
 }
