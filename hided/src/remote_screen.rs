@@ -1384,8 +1384,8 @@ mod tests {
             ),
             (
                 "host_unavailable",
-                StatusCode::CONFLICT,
-                "route_unavailable",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "host_unavailable",
             ),
         ] {
             let (answer, body) = answered(Err(outcome)).await;
