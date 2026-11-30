@@ -8,8 +8,8 @@ everything the request sends after the model's own last turn: the prompt's
 token, or the token of a letter a hook handed over with it. A token inside
 Hide's Project Memory blocks or its list of the project's other sessions never
 counts there, so a turn that carries none
-is answered with the token of the Project Memory index the session started
-with, and a request with neither is answered `OK`; any token from the whole
+is answered with the token of the Project Memory index the session was
+given, and a request with neither is answered `OK`; any token from the whole
 conversation would let an earlier turn's token pass a later turn's cell.
 A request that asks for JSON of a schema, as a CLI's title request does, is
 answered with an object of that schema whose strings name the token.
