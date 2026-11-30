@@ -14,7 +14,7 @@ import type { Actions } from "./actions";
 import { DeviceTitle } from "./components/sidebar-header";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
-import { drawnComputer, shownComputer } from "./computers";
+import { drawnComputer } from "./computers";
 import { railShown } from "./devices";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
@@ -29,11 +29,12 @@ export function TitleRow({ actions }: { actions: Actions }) {
   const buttons = useButtonsCover();
   const sidebar = useShellStore((s) => s.rest?.ui_state?.left_sidebar_visible ?? true);
   const rail = useShellStore((s) => railShown(s.rest));
-  const { title, deviceMenu } = useDeviceTitle(actions);
+  const { title, deviceMenu, shown } = useDeviceTitle(actions);
   const remoteScreen = useUiStore((s) => s.remoteScreen);
   const loaded = useUiStore((s) => s.remoteScreenState);
-  const peer = useShellStore((s) => shownComputer(s.rest, remoteScreen));
-  const drawn = drawnComputer(peer, loaded);
+  // Bounds change during resize; only the placed computer matters to this row.
+  const placed = useUiStore((s) => s.remoteScreenView?.device ?? null);
+  const drawn = drawnComputer(shown, loaded, placed);
   // The device's part spans the rail and the sidebar under it, one edge for both.
   const columns = useSidebarColumns();
   // The switch's glyph stands where the device name used to start: a step after the window's buttons, or at the row's own inset without them.
@@ -52,7 +53,7 @@ export function TitleRow({ actions }: { actions: Actions }) {
             {sidebar ? <DeviceTitle rail={rail} title={title} deviceMenu={deviceMenu} /> : null}
           </div>
           <div className="flex min-w-0 flex-1 items-stretch" data-title-center="true">
-            {/* Another computer's screen in front is no Workspace of this window's: its own top row is drawn over this one. */}
+            {/* A chosen computer's screen has no Workspace toolbar in this window. */}
             {remoteScreen === null ? <WorkspaceTitle actions={actions} /> : null}
           </div>
         </>

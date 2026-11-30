@@ -3,7 +3,7 @@
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
 import type { ShownGuestPane } from "./remoteView";
-import type { RemoteScreenState } from "./host";
+import type { RemoteScreensBridge, RemoteScreenState } from "./host";
 import { create } from "zustand";
 import type { ToastLevel } from "./components/ui/toast";
 import type { ProjectSettingsTarget } from "./projectSettings";
@@ -326,9 +326,12 @@ type UiStore = {
    */
   remoteScreen: string | null;
   setRemoteScreen: (device: string | null) => void;
-  /** The stage's one native-screen load report, cleared when its view stands aside or the stage leaves. */
+  /** The stage's one native-screen load report, kept while covered and cleared when the chosen computer or stage leaves. */
   remoteScreenState: RemoteScreenState | null;
   setRemoteScreenState: (state: RemoteScreenState | null) => void;
+  /** The stage's last native-view placement; null while it stands aside. */
+  remoteScreenView: Parameters<RemoteScreensBridge["show"]>[0];
+  setRemoteScreenView: (view: Parameters<RemoteScreensBridge["show"]>[0]) => void;
   /**
    * Per paired machine's screen, by the device it is shown under, the pane
    * of another machine's work its page shows now, as that page last told
@@ -613,6 +616,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setRemoteScreen: (remoteScreen) => set({ remoteScreen }),
   remoteScreenState: null,
   setRemoteScreenState: (remoteScreenState) => set({ remoteScreenState }),
+  remoteScreenView: null,
+  setRemoteScreenView: (remoteScreenView) => set({ remoteScreenView }),
   remoteShowing: {},
   setRemoteShowing: (device, shown) => set((state) => ({ remoteShowing: { ...state.remoteShowing, [device]: shown } })),
   sharing: false,

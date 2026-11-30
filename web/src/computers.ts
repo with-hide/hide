@@ -51,8 +51,8 @@ export function shownComputer(rest: SnapshotRest | null | undefined, device: str
 }
 
 /** Whether the chosen computer's native view draws now, never a previous computer's loaded page. */
-export function drawnComputer(peer: Peer | null, loaded: RemoteScreenState | null): boolean {
-  return peer !== null && screenState(peer) === "ready" && loaded?.device === peer.device_id && loaded.state === "shown";
+export function drawnComputer(peer: Peer | null, loaded: RemoteScreenState | null, placed: string | null): boolean {
+  return peer !== null && screenState(peer) === "ready" && placed === peer.device_id && loaded?.device === peer.device_id && loaded.state === "shown";
 }
 
 /**

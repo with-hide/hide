@@ -255,7 +255,7 @@ export function useSidebarColumns(): CSSProperties {
 }
 
 /** The device in front as the top row names it, and the menu its name opens while the rail is hidden. */
-export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu } {
+export function useDeviceTitle(actions: Actions): { title: { name: string; note: string | null }; deviceMenu: DeviceMenu; shown: ReturnType<typeof shownComputer> } {
   const { t } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => s.rest?.navigator?.focused_device_id);
@@ -294,7 +294,7 @@ export function useDeviceTitle(actions: Actions): { title: { name: string; note:
       onShowRail: isRemoteView() ? null : actions.showDeviceRail,
     };
   }, [devices, frontId, remoteStatus, tools, tool, actions, t, viewer]);
-  return { title, deviceMenu };
+  return { title, deviceMenu, shown };
 }
 
 function tokenPx(name: string): number {

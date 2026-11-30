@@ -58,6 +58,14 @@ it.each([false, true])("leaves only the drag strip while a computer's screen dra
     await tell("shown");
     controls(false);
 
+    // Renaming an already drawn computer updates its page, without opening
+    // a new one or flashing the stage's loading words underneath it.
+    await act(async () => useShellStore.setState({ rest: { navigator: { devices: [own], peers: [peer({ name: "Studio" })], focused_device_id: "local" } } } as never));
+    expect(document.querySelector("[data-remote-stage]")?.textContent).toBe("");
+    expect(row().querySelector("[data-sidebar-switch]")).toBeNull();
+    await act(async () => useShellStore.setState({ rest: { navigator: { devices: [own], peers: [peer()], focused_device_id: "local" } } } as never));
+    await tell("shown");
+
     // A stage can leave without a final host event; the surviving row returns.
     await act(async () => root.render(<TooltipProvider><TitleRow actions={actions} /></TooltipProvider>));
     controls(true);
@@ -77,10 +85,20 @@ it.each([false, true])("leaves only the drag strip while a computer's screen dra
     await act(async () => { document.body.appendChild(cover); });
     await place();
     controls(true); // Covered: the native page stands aside without a host state event.
+    expect(document.querySelector("[data-remote-stage]")?.textContent).toBe("");
+    expect(document.querySelector("[data-remote-stage] [role=status]")).toBeNull();
     await tell("shown");
     controls(true); // A late loaded report cannot draw a covered view.
     await act(async () => { cover.remove(); });
     await place();
+    await tell("shown");
+    controls(false);
+
+    await tell("failed"); // A native view can end while the last peer snapshot stays connected.
+    controls(true);
+    expect(document.querySelector("[data-remote-stage]")?.getAttribute("data-remote-state")).toBe("not_connected");
+    await tell("opening");
+    controls(true);
     await tell("shown");
     controls(false);
 
@@ -92,6 +110,13 @@ it.each([false, true])("leaves only the drag strip while a computer's screen dra
     root = createRoot(document.body.appendChild(document.createElement("div")));
     await draw();
     controls(true); // A remounted stage has not drawn a native page yet.
+    await tell("shown");
+    controls(false);
+    await act(async () => useShellStore.setState({ rest: { navigator: { devices: [own], peers: [], focused_device_id: "local" } } } as never));
+    expect(document.querySelector("[data-sidebar-title-name]")?.textContent).toBe("This Mac");
+    expect(row().querySelector("[data-sidebar-switch]")).not.toBeNull();
+    expect(useUiStore.getState().remoteScreenState).toBeNull();
+    expect(useUiStore.getState().remoteScreenView).toBeNull();
   } finally {
     // Each component's subscription and observers end before globals return.
     await act(async () => root.unmount());
@@ -110,7 +135,7 @@ it("never takes a stale shown page for This Mac or a different chosen computer",
   try {
     await act(async () => {
       useShellStore.setState({ rest: { navigator: { devices: [own], peers: [peer(), peer({ device_id: "studio", key: "cd".repeat(32), name: "Studio" })], focused_device_id: "local" } } } as never);
-      useUiStore.setState({ remoteScreen: null, remoteScreenState: { device: "mini", state: "shown" } });
+      useUiStore.setState({ remoteScreen: null, remoteScreenState: { device: "mini", state: "shown" }, remoteScreenView: { device: "mini", key: peer().key, rect: { x: 0, y: 0, width: 800, height: 600 } } });
     });
     await act(async () => root.render(<TooltipProvider><TitleRow actions={createActions(() => true)} /></TooltipProvider>));
     const name = () => document.querySelector("[data-sidebar-title-name]")?.textContent;
@@ -119,6 +144,8 @@ it("never takes a stale shown page for This Mac or a different chosen computer",
     await act(async () => useUiStore.setState({ remoteScreen: "studio" }));
     expect(name()).toBe("Studio");
     await act(async () => useUiStore.setState({ remoteScreenState: { device: "studio", state: "shown" } }));
+    expect(name()).toBe("Studio"); // A report alone cannot place a different page.
+    await act(async () => useUiStore.setState({ remoteScreenView: { device: "studio", key: "cd".repeat(32), rect: { x: 0, y: 0, width: 800, height: 600 } } }));
     expect(document.querySelector("[data-sidebar-switch]")).toBeNull();
     await act(async () => useUiStore.setState({ remoteScreen: "mini" }));
     expect(name()).toBe("Mac-mini");
