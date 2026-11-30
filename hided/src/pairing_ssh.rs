@@ -414,6 +414,24 @@ pub(crate) fn start_core(login: &dyn Login, reach: &Reach) -> Result<(), &'stati
     }
 }
 
+/// Stops the target account's Hide with its `hide stop`, a person's
+/// command that prints a sentence, not an answer: it is read by its exit,
+/// which is 0 once no core runs there, the one it stopped or none.
+fn stop_core(login: &dyn Login, reach: &Reach) -> Result<(), &'static str> {
+    let argv = hide_argv(
+        reach,
+        &login
+            .system()
+            .map_err(|error| not_reached(login, "system", &error))?,
+        &["stop"],
+    );
+    match login.run(&argv, ANSWER_CAP, ANSWER_WITHIN) {
+        Ok(ran) if ran.status == 0 => Ok(()),
+        Ok(_) => Err("ssh_core_not_started"),
+        Err(error) => Err(not_reached(login, "stop", &error)),
+    }
+}
+
 /// The code of a refusal the Hide there gave, passed on as it is, logged
 /// with the step it ended, and the reason a switch or a pairing gives.
 fn refused_there(login: &dyn Login, step: &str, code: &str) -> &'static str {
@@ -1153,11 +1171,7 @@ fn update_on(login: &dyn Login, switch: &Switch<'_>) -> Result<(), &'static str>
     match crate::started_cores::raise_on(login, switch.packages) {
         Ok(crate::started_cores::Raised::NotKept) => {
             log("restarted");
-            match run_hide(login, switch.reach, &["stop"]) {
-                Ok(Said::Answer(answer)) if answer["ok"] == true => {}
-                Ok(_) => return Err("ssh_core_not_started"),
-                Err(error) => return Err(not_reached(login, "stop", &error)),
-            }
+            stop_core(login, switch.reach)?;
             start_core(login, switch.reach)?;
         }
         Ok(raised) => log(&format!("{raised:?}").to_lowercase()),
@@ -1170,10 +1184,18 @@ fn update_on(login: &dyn Login, switch: &Switch<'_>) -> Result<(), &'static str>
             return Err("ssh_not_updated");
         }
     }
-    match look_on(login, switch.reach) {
-        Looked::Ready => Ok(()),
-        Looked::NotReached => Err(unreached),
-        _ => Err("ssh_not_updated"),
+    // Read again: a Hide that still runs an older build than this one was
+    // not updated, whatever the update answered.
+    match run(login, switch.reach, &["look-ssh"]) {
+        Ok(said) => {
+            let older = look_in(&said).and_then(older_there);
+            match look_of(said) {
+                Looked::Ready if older.is_none() => Ok(()),
+                Looked::NotReached => Err(unreached),
+                _ => Err("ssh_not_updated"),
+            }
+        }
+        Err(error) => Err(not_reached(login, "look", &error)),
     }
 }
 
@@ -2029,8 +2051,21 @@ mod tests {
     /// it. `app` is that answer; `updated` is set once `core-update` ran.
     struct Server {
         app: bool,
+        /// What its `core-update` does.
+        update: Update,
+        /// Whether its Hide now runs this build.
         updated: std::sync::atomic::AtomicBool,
         asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Update {
+        /// Puts this build in and restarts the core on it.
+        Replaces,
+        /// Puts it in but nothing there would start the core again.
+        NotKept,
+        /// Answers updated and leaves the old core running.
+        Nothing,
     }
 
     impl Login for Server {
@@ -2067,9 +2102,26 @@ mod tests {
                 .push(words.iter().take(2).copied().collect::<Vec<_>>().join(" "));
             let updated = self.updated.load(Ordering::SeqCst);
             let answer = match words.as_slice() {
-                [_, "core-update", ..] => {
+                [_, "core-update", ..] => match self.update {
+                    Update::NotKept => json!({"kind":"refused","reason":"core_not_kept"}),
+                    update => {
+                        if matches!(update, Update::Replaces) {
+                            self.updated.store(true, Ordering::SeqCst);
+                        }
+                        json!({"kind":"updated","pid":2,"program":"/home/me/.hide/core/b/hided"})
+                    }
+                },
+                // A person's command: a sentence and its exit.
+                ["stop"] => {
+                    return Ok(Ran {
+                        status: 0,
+                        stdout: b"Stopped Hide (pid 2).\n".to_vec(),
+                        stderr: Vec::new(),
+                    });
+                }
+                ["connect"] => {
                     self.updated.store(true, Ordering::SeqCst);
-                    json!({"kind":"updated","pid":2,"program":"/home/me/.hide/core/b/hided"})
+                    json!({"ok":true,"value":{"state":"running"}})
                 }
                 ["device", "look-ssh"] if updated => json!({"ok":true,"value":{"look":
                     {"system":"linux","core":true,"running":true,"app":self.app}}}),
@@ -2133,13 +2185,14 @@ mod tests {
                 },
             )
         };
-        let server = |app: bool| Server {
+        let server = |app: bool, update: Update| Server {
             app,
+            update,
             updated: std::sync::atomic::AtomicBool::new(false),
             asked: std::sync::Mutex::default(),
         };
 
-        let ours = server(false);
+        let ours = server(false, Update::Replaces);
         let done = switch(&ours);
         assert!(
             matches!(&done, Ok(Switched::HeldBy(by)) if by == "Studio"),
@@ -2157,9 +2210,42 @@ mod tests {
             ]
         );
 
-        let apps = server(true);
+        let apps = server(true, Update::Replaces);
         assert_eq!(switch(&apps).err(), Some("ssh_update_there"));
         assert_eq!(*apps.asked.lock().unwrap(), ["device look-ssh"]);
+
+        // A core nothing there starts again is stopped, read by its exit,
+        // and this build started in its place.
+        let unkept = server(false, Update::NotKept);
+        let done = switch(&unkept);
+        assert!(
+            matches!(&done, Ok(Switched::HeldBy(_))),
+            "{:?}",
+            done.as_ref().err()
+        );
+        assert_eq!(
+            *unkept.asked.lock().unwrap(),
+            [
+                "device look-ssh",
+                "install",
+                "/home/me/.hide/host-helper/b/hided core-update",
+                "stop",
+                "connect",
+                "device look-ssh",
+                "device accept-ssh",
+            ]
+        );
+
+        // An update that left the old core running is no update.
+        let unchanged = server(false, Update::Nothing);
+        assert_eq!(switch(&unchanged).err(), Some("ssh_not_updated"));
+        assert!(
+            !unchanged
+                .asked
+                .lock()
+                .unwrap()
+                .contains(&"device accept-ssh".to_owned())
+        );
     }
 
     /// A helper device's read and switch run the `hide` beside its node,
