@@ -322,8 +322,9 @@ impl Launchd {
 }
 
 /// `agent`'s property list: started at load and at each start of the GUI
-/// session, scheduled as a program the account started, and started again
-/// after any exit while `marker` exists, at most every ten seconds.
+/// session, scheduled as a program the account started, started again
+/// after any exit while `marker` exists, at most every ten seconds, and
+/// listed under its app when it names one.
 fn plist(agent: &LoginAgent<'_>, marker: &Path) -> String {
     property_list(
         agent,
@@ -350,6 +351,15 @@ fn property_list(agent: &LoginAgent<'_>, restarts: &str) -> String {
         .map(|(key, value)| format!("<key>{}</key>{}", escape(key), string(value)))
         .collect();
     let log = string(&agent.log.to_string_lossy());
+    let app = agent
+        .app
+        .map(|identifier| {
+            format!(
+                "<key>AssociatedBundleIdentifiers</key>{}",
+                string(identifier)
+            )
+        })
+        .unwrap_or_default();
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
@@ -362,6 +372,7 @@ fn property_list(agent: &LoginAgent<'_>, restarts: &str) -> String {
             "<key>ProcessType</key><string>Interactive</string>",
             "<key>RunAtLoad</key><true/>",
             "{restarts}",
+            "{app}",
             "<key>StandardOutPath</key>{log}",
             "<key>StandardErrorPath</key>{log}",
             "</dict></plist>\n"
@@ -370,6 +381,7 @@ fn property_list(agent: &LoginAgent<'_>, restarts: &str) -> String {
         arguments = arguments,
         environment = environment,
         restarts = restarts,
+        app = app,
         log = log,
     )
 }

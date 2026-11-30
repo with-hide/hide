@@ -404,7 +404,7 @@ fn unit(agent: &LoginAgent<'_>, marker: &Path) -> String {
     );
     format!(
         "[Unit]\n\
-         Description={label}\n\
+         Description={description}\n\
          StartLimitIntervalSec=0\n\
          \n\
          [Service]\n\
@@ -420,7 +420,7 @@ fn unit(agent: &LoginAgent<'_>, marker: &Path) -> String {
          \n\
          [Install]\n\
          WantedBy=default.target\n",
-        label = escape_specifiers(agent.label),
+        description = escape_specifiers(agent.description),
     )
 }
 
@@ -479,13 +479,15 @@ mod tests {
     }
 
     #[test]
-    fn a_unit_keeps_every_word_as_written() {
+    fn a_unit_keeps_every_word_as_written_and_its_description() {
         let agent = LoginAgent {
             label: "dev.withhide.core",
             program: Path::new("/home/example/a b/.hide/core/0123/hided"),
             arguments: &["core-login", "--state-dir", "/home/example/a%b/$x\"y"],
             environment: &[("HIDE_KEEP_ALIVE", "1")],
             log: Path::new("/home/example/a b/state/Logs/core.log"),
+            description: "hide: keeps 100% of it running",
+            app: None,
         };
         let unit = unit(&agent, Path::new("/home/example/a b/state/keep-alive"));
         assert!(
@@ -502,6 +504,12 @@ mod tests {
             unit.contains(
                 "ExecCondition=/bin/sh -c \"test -e \\\"$$1\\\"\" sh \"/home/example/a b/state/keep-alive\"\n"
             ),
+            "{unit}"
+        );
+        // The list's line is the one handed in, specifiers kept as written,
+        // not the label.
+        assert!(
+            unit.contains("Description=hide: keeps 100%% of it running\n"),
             "{unit}"
         );
         assert!(unit.contains("Restart=always\n"), "{unit}");
