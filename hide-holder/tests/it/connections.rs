@@ -84,16 +84,23 @@ fn input_sent_just_before_a_release_runs_before_the_next_connections() {
     let home = Home::new();
     let holder = shell_holder(&home);
     let mut first = holder.open();
-    first.send(ClientMessage::Input(print_ok().to_vec())).unwrap();
+    first
+        .send(ClientMessage::Input(print_ok().to_vec()))
+        .unwrap();
     first.wait_for_text("hide-ok");
-    first.send(ClientMessage::Input(kept_line().to_vec())).unwrap();
+    first
+        .send(ClientMessage::Input(kept_line().to_vec()))
+        .unwrap();
     first.send(ClientMessage::Release).unwrap();
     assert_eq!(first.wait_closed().reason, CloseReason::Released);
 
     let mut next = holder.open();
-    next.send(ClientMessage::Input(print_ok().to_vec())).unwrap();
+    next.send(ClientMessage::Input(print_ok().to_vec()))
+        .unwrap();
     let seen = wait_for_count(&mut next, "hide-ok", 2);
-    let kept = seen.find("kept-input").expect("the line sent before the release ran");
+    let kept = seen
+        .find("kept-input")
+        .expect("the line sent before the release ran");
     assert!(kept < seen.rfind("hide-ok").unwrap(), "{seen}");
 }
 
