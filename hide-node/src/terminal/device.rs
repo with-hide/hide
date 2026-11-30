@@ -1056,26 +1056,47 @@ struct ProxyState {
 }
 
 /// The panes whose keys a link wrote after the last line it brought back
-/// from the device: if the link ends, those keys may not have arrived (D-19
-/// sends nothing again, so they are told). The writer adds a pane and a
-/// heard line empties the set under the proxy's one lock, so a key the
-/// writer added is never lost between the two; a line the device sent
-/// before it read a key still empties it, which D-19 accepts. A report-once
-/// set ([`first_told`]): past [`REMEMBERED_PANES`] the rest share one entry.
+/// from the device, with when it last wrote one: if the link ends, those
+/// keys may not have arrived (D-19 sends nothing again, so they are told),
+/// as a session's in its holder connection are ([`super::session`]). Any
+/// terminal line heard counts (output, a report, a diagnostic); a device
+/// sends none on a timer, so a key that echoes nothing stays in doubt only
+/// until it is older than the bound below. The
+/// writer adds a pane and a heard line empties the set under the proxy's
+/// one lock, so a key the writer added is never lost between the two; a
+/// line already on its way when a key was written still empties it, which
+/// D-19 accepts. A key older than the oldest a pane is given
+/// ([`super::input::HELD_INPUT_MAX_AGE`]) is no longer one the operator
+/// waits on, so a link that ends long after the last key tells nothing.
+/// Past [`REMEMBERED_PANES`] panes the rest share one entry.
 #[derive(Default)]
-struct Unheard(HashSet<String>);
+struct Unheard(HashMap<String, Instant>);
 
 impl Unheard {
-    fn wrote(&mut self, pane: &str) {
-        first_told(&mut self.0, pane);
+    fn wrote(&mut self, pane: &str, now: Instant) {
+        if let Some(at) = self.0.get_mut(pane) {
+            *at = now;
+            return;
+        }
+        let pane = if self.0.len() >= REMEMBERED_PANES {
+            OTHER_PANES
+        } else {
+            pane
+        };
+        self.0.insert(pane.to_owned(), now);
     }
 
     fn heard(&mut self) {
         self.0.clear();
     }
 
-    fn take(&mut self) -> HashSet<String> {
+    /// The panes whose keys are still in doubt now.
+    fn take(&mut self, now: Instant) -> HashSet<String> {
         std::mem::take(&mut self.0)
+            .into_iter()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < super::input::HELD_INPUT_MAX_AGE)
+            .map(|(pane, _)| pane)
+            .collect()
     }
 }
 
@@ -1903,7 +1924,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
                 if state.stopping {
                     state.permits.clear();
                     let unsent = unwritten_keys(state.lines.drain(..));
-                    let unheard = state.unheard.take();
+                    let unheard = state.unheard.take(Instant::now());
                     let refused = state.refusals.close();
                     drop(state);
                     shared.link_left(unsent, unheard, refused, "stopped", true);
@@ -1914,7 +1935,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
                     let reason = state.failed.clone().unwrap_or_else(|| STALLED.to_owned());
                     // What waited was dropped and logged by the stall; keys
                     // written before it are told, as a failed link's are.
-                    let unheard = state.unheard.take();
+                    let unheard = state.unheard.take(Instant::now());
                     drop(state);
                     link.end(&reason);
                     shared.link_left(HashMap::new(), unheard, Vec::new(), &reason, false);
@@ -1964,7 +1985,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
             Ok(()) => {
                 state.sent(&next);
                 if let Waiting::Keys { pane, .. } = &next {
-                    state.unheard.wrote(pane);
+                    state.unheard.wrote(pane, Instant::now());
                     shared
                         .keys_unheard
                         .store(true, std::sync::atomic::Ordering::Release);
@@ -2002,7 +2023,7 @@ fn write_lines(shared: &ProxyShared, link: &dyn LineLink) {
         state.end_link = false;
         state.failed = Some(reason.clone());
         state.permits.clear();
-        let unheard = state.unheard.take();
+        let unheard = state.unheard.take(Instant::now());
         drop(state);
         // The pane's state reads the link's end, so keys it never wrote go
         // to the log; keys it wrote are told, since nothing says whether

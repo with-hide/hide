@@ -204,10 +204,12 @@ struct HeldLines {
     lines: VecDeque<HeldLine>,
     bytes: usize,
     /// The screens whose key lines went up the relay after the last line
-    /// the core sent down it: if the relay ends now, those keys may not
-    /// have arrived. Bounded by the screen connections, and emptied by
-    /// each line heard.
-    unheard: HashSet<u64>,
+    /// the core sent down it, with when the last one went: if the relay
+    /// ends, those keys may not have arrived, unless they are older than
+    /// the oldest key a pane is given (`HELD_INPUT_MAX_AGE_MS`), which the
+    /// operator no longer waits on. Bounded by the screen connections, and
+    /// emptied by each line heard.
+    unheard: HashMap<u64, Instant>,
 }
 
 struct HeldLine {
@@ -340,7 +342,12 @@ impl ScreenTerminals {
                 .store(false, std::sync::atomic::Ordering::Release);
             std::mem::take(&mut held.unheard)
         };
-        for connection in unheard {
+        let doubt = Duration::from_millis(hide_node_link::terminal::HELD_INPUT_MAX_AGE_MS);
+        let now = Instant::now();
+        for (connection, _) in unheard
+            .into_iter()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < doubt)
+        {
             hide_core::diagnostic!(json!({
                 "component": "node_daemon",
                 "kind": "terminals.keys_unconfirmed",
@@ -605,7 +612,9 @@ where
             return;
         }
         if let Some(connection) = in_flight.connection.take() {
-            lock(&terminals.held).unheard.insert(connection);
+            lock(&terminals.held)
+                .unheard
+                .insert(connection, Instant::now());
             terminals
                 .keys_unheard
                 .store(true, std::sync::atomic::Ordering::Release);
@@ -806,7 +815,7 @@ mod tests {
             let terminals = Arc::clone(&terminals);
             async move {
                 tokio::time::timeout(Duration::from_secs(5), async {
-                    while !lock(&terminals.held).unheard.contains(&connection) {
+                    while !lock(&terminals.held).unheard.contains_key(&connection) {
                         tokio::task::yield_now().await;
                     }
                 })
