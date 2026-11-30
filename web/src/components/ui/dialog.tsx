@@ -29,6 +29,8 @@ function DialogOverlay({ className, ...props }: ComponentProps<typeof DialogPrim
  * the dialog opened, a terminal included, or to `returnFocusTo` when its owner
  * names the place. `initialFocus="container"` focuses
  * the surface itself, so an irreversible choice has no default (design 6).
+ * `scrim="blur"` also blurs the window behind the scrim, for a picture opened
+ * large over the place it came from; every other modal only dims it.
  */
 function DialogContent({
   className,
@@ -38,15 +40,16 @@ function DialogContent({
   onOpenAutoFocus,
   onCloseAutoFocus,
   returnFocusTo,
+  scrim = "dim",
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean; initialFocus?: "first" | "container"; returnFocusTo?: () => HTMLElement | null }) {
+}: ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean; initialFocus?: "first" | "container"; returnFocusTo?: () => HTMLElement | null; scrim?: "dim" | "blur" }) {
   const { t } = useInterfaceTranslation();
   const surface = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(true, returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
   return (
     <ModalSurface>
       <DialogPrimitive.Portal>
-        <DialogOverlay />
+        <DialogOverlay className={scrim === "blur" ? "backdrop-blur-(--blur-scrim)" : undefined} data-scrim={scrim} />
         <DialogPrimitive.Content
           ref={surface}
           data-slot="dialog-content"

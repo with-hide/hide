@@ -461,6 +461,63 @@ it("draws the files a sent message typed before its words over its bubble, by th
   expect(container.querySelector('[data-desk-thread-line="user"] p')?.textContent).toBe("이것 좀 봐 줘");
 });
 
+it("opens a message's pictures large in the order it draws them, goes round them, and closes on Esc or a press beside the picture", async () => {
+  // A test window makes no object addresses; the sent picture's thumbnail stands in as one.
+  const made = URL.createObjectURL;
+  URL.createObjectURL = () => "blob:화면-1";
+  const stage = "5d0c1b2a-3e4f-4a5b-8c6d-7e8f9a0b1c2d";
+  try {
+    keepSent(`${stage}-0`, "화면 1.png", new Blob([new Uint8Array([1])], { type: "image/png" }));
+  } finally {
+    URL.createObjectURL = made;
+  }
+  const { container } = await mount();
+  const said = { sessionUpdate: "user_message_chunk", content: { type: "text", text: `"/Users/me/.hide/state/attachments/${stage}-0-화면 1.png" 이거 봐 줘` } };
+  const pasted = { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" } };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [said, pasted], parts: {}, sessions: {} } }) }));
+  const preview = () => document.body.querySelector<HTMLElement>("[data-image-preview]");
+  const shown = () => ({
+    at: preview()?.dataset.imagePreview,
+    name: preview()?.querySelector("h2")?.textContent,
+    src: preview()?.querySelector("img")?.getAttribute("src"),
+    count: preview()?.querySelector("[data-image-preview-count]")?.textContent,
+  });
+  const key = (name: string) => act(async () => { preview()!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })); });
+
+  expect(preview()).toBeNull();
+  const tile = container.querySelector<HTMLButtonElement>('[data-desk-attachment-open="화면 1.png"]')!;
+  expect(tile.getAttribute("aria-label")).toBe("View 화면 1.png larger");
+  await act(async () => tile.click());
+  expect(shown()).toEqual({ at: "0", name: "화면 1.png", src: "blob:화면-1", count: "1 / 2" });
+
+  // The image the record holds comes after the file the composer sent, and the arrows go round the two.
+  await key("ArrowRight");
+  expect(shown()).toEqual({ at: "1", name: "Image", src: "data:image/png;base64,iVBORw0KGgo=", count: "2 / 2" });
+  await key("ArrowRight");
+  expect(shown().at).toBe("0");
+  await key("ArrowLeft");
+  expect(shown().at).toBe("1");
+
+  await key("Escape");
+  expect(preview()).toBeNull();
+
+  // Pressing the image itself opens it at its own place; a press beside the picture closes it.
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-desk-thread-image-open]")!.click());
+  expect(shown().at).toBe("1");
+  await act(async () => preview()!.querySelector<HTMLElement>("img")!.click());
+  expect(preview()).not.toBeNull();
+  await act(async () => preview()!.click());
+  expect(preview()).toBeNull();
+});
+
+it("keeps a sent file this window has no picture of as its name, which opens nothing", async () => {
+  const { container } = await mount();
+  const stage = "6e1d2c3b-4f5a-4b6c-9d7e-8f9a0b1c2d3e";
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail: { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: `"/Users/me/.hide/state/attachments/${stage}-0-shot.png" 이거 봐 줘` } }], parts: {}, sessions: {} } }) }));
+  expect(container.querySelector('[data-desk-attachment] [role="img"]')?.getAttribute("aria-label")).toBe("shot.png");
+  expect(container.querySelector("[data-desk-attachment-open]")).toBeNull();
+});
+
 it("draws an image the session showed as its tile's picture, made from the file's bytes as every tile makes one (feedback 2 frame M 나)", async () => {
   const reads: Record<string, unknown>[] = [];
   configureFileBytes((event) => { reads.push(event.payload as Record<string, unknown>); });

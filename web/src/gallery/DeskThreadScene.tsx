@@ -8,6 +8,8 @@ import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { ThreadPanel } from "../components/desk/thread-panel";
 import { SessionHead } from "../components/desk/desk-session";
+import { ImagePreview, messagePictures, type PreviewImage } from "../components/conversation/image-preview";
+import { keepSent, sentWords } from "../deskComposer";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskJob } from "../desk";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -29,7 +31,50 @@ export const DESK_THREAD_SCENES = [
   { state: "sleeping", label: "Thread from the store: asleep, dimmed with the sleep card in its middle and no box (operator decision 2026-11-28, A-1)" },
   { state: "waking", label: "Thread from the store: waking, how old the resumed conversation is" },
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
+  { state: "pictures", label: "Thread from the store: a message with a picture it sent and one its record holds, each a press (operator decision 2026-11-30)" },
+  { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
 ] as const;
+
+/** The stage the pictures scene's sent file was staged under, and the name the operator's file had. */
+const PICTURE_STAGE = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c-0";
+const PICTURE_NAME = "결제 화면.png";
+
+/** A screenshot drawn as an SVG, so the gallery shows a picture with no file of its own. */
+function screenshot(tone: string, words: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760"><rect width="1200" height="760" fill="${tone}"/><rect x="40" y="40" width="260" height="680" rx="16" fill="#ffffff" fill-opacity="0.12"/><rect x="340" y="40" width="820" height="96" rx="16" fill="#ffffff" fill-opacity="0.18"/><rect x="340" y="176" width="820" height="544" rx="16" fill="#ffffff" fill-opacity="0.1"/><text x="750" y="460" fill="#ffffff" fill-opacity="0.75" font-family="sans-serif" font-size="44" text-anchor="middle">${words}</text></svg>`;
+}
+
+/** The picture the composer sent, kept as this window keeps a sent thumbnail. */
+const sentPicture = (() => {
+  let kept = false;
+  return () => {
+    if (kept) return;
+    kept = true;
+    keepSent(PICTURE_STAGE, PICTURE_NAME, new Blob([screenshot("#3b5b8f", "결제 화면")], { type: "image/svg+xml" }));
+  };
+})();
+
+/** The pictures scenes' message as the composer typed it: the sent file's quoted path before the words. */
+const PICTURE_WORDS = `"/Users/me/.hide/state/attachments/${PICTURE_STAGE}-${PICTURE_NAME}" 이 화면 왜 깨져? 헤더가 잘려 보여`;
+/** The image the record holds after the words, as an agent records a pasted picture. */
+const PASTED = () => btoa(screenshot("#5e7a33", "Mobile header"));
+
+/** The message of the pictures scenes: a file the composer sent, the words, and an image the record holds. */
+function picturesPage(): ThreadPage {
+  return {
+    record: "r1", start: 0, updates: [
+      asked(PICTURE_WORDS),
+      { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/svg+xml", data: PASTED() } },
+      said("헤더 폭 계산이 좁은 화면에서 제목 칩까지 빼 버려서 그래요. 고칠게요."),
+    ],
+    parts: {}, sessions: {},
+  };
+}
+
+/** The pictures the open scene shows large, in the order the message draws them. */
+function openPictures(): PreviewImage[] {
+  return messagePictures(sentWords(PICTURE_WORDS).files, [{ src: `data:image/svg+xml;base64,${PASTED()}`, name: "이미지" }]);
+}
 
 /** What the agent row says of its sleep in each sleeping scene. */
 const SLEEPS: Partial<Record<SceneState, AgentSleep>> = {
@@ -148,6 +193,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   const theme = params.get("theme") === "light" ? "light" : "dark";
   const state = (params.get("state") ?? "live") as SceneState;
   if (!DESK_THREAD_SCENES.some((scene) => scene.state === state)) throw new Error(`Unknown Desk thread scene ${state}`);
+  if (state === "pictures" || state === "picture-open") sentPicture();
   const now = useMemo(() => Date.now(), []);
   const jobs = useMemo(() => storyJobs(now), [now]);
   const actions = useMemo(() => createActions(() => true), []);
@@ -181,6 +227,8 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       sleeping: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       waking: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
+      pictures: thread(job.pane_id!, picturesPage()),
+      "picture-open": thread(job.pane_id!, picturesPage()),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -195,6 +243,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     <TooltipProvider>
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
+          {state === "picture-open" ? <ImagePreview images={openPictures()} at={0} onAt={noop} /> : null}
           <ThreadPanel job={job} paneId={job.pane_id} actions={actions} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>

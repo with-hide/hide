@@ -21,7 +21,12 @@ export type ViewerZoom = {
   scrollerRef: (element: HTMLDivElement | null) => void;
 };
 
-export function useViewerZoom(displayId: string, layoutAt: LayoutAt): ViewerZoom {
+/**
+ * `displayId` names the View display whose text-size commands zoom this
+ * viewer; a viewer outside every display, such as a conversation's picture
+ * opened large, passes null and zooms by pinch and Ctrl wheel alone.
+ */
+export function useViewerZoom(displayId: string | null, layoutAt: LayoutAt): ViewerZoom {
   const [scroller, scrollerRef] = useState<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<Size | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -85,7 +90,7 @@ export function useViewerZoom(displayId: string, layoutAt: LayoutAt): ViewerZoom
   }, [scroller, ready, zoomTo]);
 
   useEffect(() => {
-    if (!ready) return undefined;
+    if (!ready || displayId === null) return undefined;
     return registerViewerZoom(displayId, (step) => zoomTo(stepZoom(latest.current.zoom, step), null));
   }, [displayId, ready, zoomTo]);
 

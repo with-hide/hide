@@ -3,7 +3,7 @@
 // kind for. Every viewer reads the same way - hided file bytes behind the
 // checkout boundary - and every failure is one line in the document's place.
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFPageProxy } from "pdfjs-dist";
 import { loadPdfjs } from "./pdfjs";
 import type { Actions } from "../actions";
@@ -14,9 +14,10 @@ import type { EditorDocumentSnapshot } from "../snapshot";
 import { useShellStore } from "../store";
 import { PdfPages } from "./pdfPages";
 import { useFileBytes, type FileBytesState } from "./useFileBytes";
+import { usePan } from "./usePan";
 import { useViewerZoom, type LayoutAt } from "./useViewerZoom";
 import { isVideoPath, videoMime } from "./video";
-import { columnLayout, imageFit, pdfFit, type Layout, type Size } from "./viewerZoom";
+import { columnLayout, imageLayout, pdfFit, type Layout, type Size } from "./viewerZoom";
 import { bytesRevision, cropToPng, RegionHint, RegionLayer, type RegionPage, type RegionSource } from "../ViewComments";
 import { commentsOn, noteReadable } from "../viewFeedback";
 import type { ViewRect } from "../snapshot";
@@ -78,7 +79,7 @@ export function ImageBody({ path, state, displayId, comments }: { path: string; 
   const [natural, setNatural] = useState<Size | null>(null);
   const [decodeFailed, setDecodeFailed] = useState(false);
   const layoutAt = useMemo<LayoutAt>(
-    () => (natural ? (zoom, viewport) => columnLayout([scaled(natural, imageFit(natural, viewport) * zoom)], viewport, "center") : null),
+    () => (natural ? (zoom, viewport) => imageLayout(natural, zoom, viewport) : null),
     [natural],
   );
   const { zoom, layout, viewport, scroller, scrollerRef } = useViewerZoom(displayId, layoutAt);
@@ -134,37 +135,6 @@ export function ImageBody({ path, state, displayId, comments }: { path: string; 
 
 function scaled(size: Size, scale: number): Size {
   return { width: size.width * scale, height: size.height * scale };
-}
-
-/** Dragging a zoomed image moves it under the pointer, as a hand tool does. */
-function usePan(scroller: HTMLElement | null, pannable: boolean) {
-  const [dragging, setDragging] = useState(false);
-  const from = useRef<{ pointer: number; x: number; y: number; left: number; top: number } | null>(null);
-  const end = (event: PointerEvent<HTMLElement>) => {
-    if (from.current?.pointer !== event.pointerId) return;
-    from.current = null;
-    setDragging(false);
-  };
-  return {
-    dragging,
-    handlers: {
-      onPointerDown: (event: PointerEvent<HTMLElement>) => {
-        // A press on the scroller itself is on its scroll bar.
-        if (!pannable || !scroller || event.button !== 0 || event.target === event.currentTarget) return;
-        from.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop };
-        event.currentTarget.setPointerCapture(event.pointerId);
-        setDragging(true);
-      },
-      onPointerMove: (event: PointerEvent<HTMLElement>) => {
-        const start = from.current;
-        if (!start || start.pointer !== event.pointerId || !scroller) return;
-        scroller.scrollLeft = start.left - (event.clientX - start.x);
-        scroller.scrollTop = start.top - (event.clientY - start.y);
-      },
-      onPointerUp: end,
-      onPointerCancel: end,
-    },
-  };
 }
 
 function VideoView({ path }: { path: string }) {
