@@ -518,21 +518,26 @@ impl Criterion {
     /// The checkers whose answers decide the line now: the bound ones, on
     /// the head of the newest answer.
     fn deciding_checkers(&self) -> Vec<&Checker> {
-        let bound = || {
-            self.checkers
-                .iter()
-                .filter(|checker| checker.agent_id.is_some())
-        };
-        let newest = bound()
-            .filter(|checker| checker.state != CriterionState::Open)
-            .max_by_key(|checker| checker.at_unix_ms)
-            .and_then(|checker| checker.commit.as_deref());
-        bound()
+        let newest = self.newest_head();
+        self.checkers
+            .iter()
+            .filter(|checker| checker.agent_id.is_some())
             .filter(|checker| match (newest, checker.commit.as_deref()) {
                 (Some(newest), Some(commit)) => same_commit(newest, commit),
                 _ => true,
             })
             .collect()
+    }
+
+    /// The head of the line's newest answer, the round its verdict is read
+    /// on (`deciding_checkers`) and the one an answer joins past the round
+    /// limit (`record_checker`); none when that answer named no head.
+    fn newest_head(&self) -> Option<&str> {
+        self.checkers
+            .iter()
+            .filter(|checker| checker.agent_id.is_some() && checker.state != CriterionState::Open)
+            .max_by_key(|checker| checker.at_unix_ms)
+            .and_then(|checker| checker.commit.as_deref())
     }
 
     /// How many of the deciding checkers passed, and how many there are.
@@ -720,13 +725,22 @@ impl Criterion {
     }
 
     /// A bound checker's answer for its own slot of a review or
-    /// verification (B6).
+    /// verification (B6), under the mission's round `limit`: while the line
+    /// holds its node at the limit (`budget_spent`), an answer that opens a
+    /// new round of the line is the re-look the Conductor asked for, allowed
+    /// once in the worker's rounds, so a line already past its limit refuses
+    /// it (`mission_relook_spent`, with-hide/hide#3295). An answer on the head
+    /// of the line's newest answer (`newest_head`) joins that round, as any
+    /// other checker of the line answers it; where neither names a head (a
+    /// node with no pull request), one whose checker is behind the line's
+    /// rounds joins it.
     pub(crate) fn record_checker(
         &mut self,
         slot: usize,
         pass: bool,
         answer: Answer,
         now: u64,
+        limit: u32,
     ) -> Result<bool, String> {
         let checker = self
             .checkers
@@ -754,6 +768,16 @@ impl Criterion {
                 (Some(last), Some(head)) => !same_commit(last, head),
                 _ => true,
             };
+        let behind = checker.rounds < self.rounds;
+        let joins = match (self.newest_head(), commit.as_deref()) {
+            (Some(newest), Some(head)) => same_commit(newest, head),
+            (None, None) => behind,
+            _ => false,
+        };
+        if opens && !joins && self.budget_spent(limit) && self.budget_rounds() > limit {
+            return Err("mission_relook_spent".into());
+        }
+        let checker = &mut self.checkers[slot];
         if opens {
             checker.rounds = checker.rounds.saturating_add(1);
             self.rounds = self.rounds.max(checker.rounds);
@@ -782,7 +806,8 @@ impl Criterion {
     /// stands failed (`WarningKind::ReviewFails`), and a skip of the line
     /// names a follow-up node (`Runtime::skip_criterion`). It ends only
     /// when the line passes (a re-look the Conductor asked the checker
-    /// for), is skipped, or the node's fresh worker starts a fresh budget
+    /// for, once: `record_checker` refuses a second), is skipped, or the
+    /// node's fresh worker starts a fresh budget
     /// (`fresh_budget`): a fresh checker bound in an ended one's place
     /// carries that slot's rounds (`bind`), so it keeps the stop.
     pub fn budget_spent(&self, limit: u32) -> bool {
@@ -1266,15 +1291,15 @@ mod tests {
             Err("mission_criterion_not_yours".into())
         );
         review
-            .record_checker(0, true, Answer::default(), 2)
+            .record_checker(0, true, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Open);
         review
-            .record_checker(1, false, Answer::default(), 2)
+            .record_checker(1, false, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Open);
         review
-            .record_checker(2, true, Answer::default(), 2)
+            .record_checker(2, true, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
         let mut all = review.clone();
@@ -1302,7 +1327,7 @@ mod tests {
         review.checkers[0].agent_id = Some("agent-10".into());
         review.checkers[1].agent_id = Some("agent-11".into());
         review
-            .record_checker(0, true, Answer::default(), 1)
+            .record_checker(0, true, Answer::default(), 1, u32::MAX)
             .unwrap();
         assert_eq!(
             review.state,
@@ -1310,7 +1335,7 @@ mod tests {
             "agent-11 has not answered"
         );
         review
-            .record_checker(1, true, Answer::default(), 2)
+            .record_checker(1, true, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
     }
@@ -1332,11 +1357,11 @@ mod tests {
             ..Answer::default()
         };
         review
-            .record_checker(0, false, on("a1b2c3d4e5f6"), 1)
+            .record_checker(0, false, on("a1b2c3d4e5f6"), 1, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         review
-            .record_checker(1, true, on("b2c3d4e5f6a1"), 2)
+            .record_checker(1, true, on("b2c3d4e5f6a1"), 2, u32::MAX)
             .unwrap();
         assert_eq!(
             review.state,
@@ -1347,7 +1372,7 @@ mod tests {
         // answer sent again is no new answer.
         assert!(
             !review
-                .record_checker(1, true, on("b2c3d4e5f6a1"), 3)
+                .record_checker(1, true, on("b2c3d4e5f6a1"), 3, u32::MAX)
                 .unwrap()
         );
         let again = Answer {
@@ -1355,15 +1380,15 @@ mod tests {
             commit: Some("a1b2c3d4e5f6".into()),
             ..Answer::default()
         };
-        review.record_checker(0, false, again, 4).unwrap();
+        review.record_checker(0, false, again, 4, u32::MAX).unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         // With no head named by anyone, every answer counts.
         let mut unnamed = bound(lines[1].clone());
         unnamed
-            .record_checker(0, false, Answer::default(), 1)
+            .record_checker(0, false, Answer::default(), 1, u32::MAX)
             .unwrap();
         unnamed
-            .record_checker(1, true, Answer::default(), 2)
+            .record_checker(1, true, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(unnamed.state, CriterionState::Fail);
     }
@@ -1381,7 +1406,7 @@ mod tests {
         let mut review = lines[1].clone();
         review.bind("agent-10", "codex", |_| false).unwrap();
         review
-            .record_checker(0, true, Answer::default(), 1)
+            .record_checker(0, true, Answer::default(), 1, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
         review.bind("agent-11", "claude", |_| false).unwrap();
@@ -1402,7 +1427,7 @@ mod tests {
             Err("mission_checker_unknown\u{1f}the line names no grok checker".into())
         );
         review
-            .record_checker(1, true, Answer::default(), 2)
+            .record_checker(1, true, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
     }
@@ -1427,7 +1452,7 @@ mod tests {
             ..Answer::default()
         };
         review
-            .record_checker(0, true, on("a1b2c3d4e5f6"), 1)
+            .record_checker(0, true, on("a1b2c3d4e5f6"), 1, u32::MAX)
             .unwrap();
         assert_eq!(
             review.tally,
@@ -1437,7 +1462,7 @@ mod tests {
             })
         );
         review
-            .record_checker(1, false, on("b2c3d4e5f6a1"), 2)
+            .record_checker(1, false, on("b2c3d4e5f6a1"), 2, u32::MAX)
             .unwrap();
         assert_eq!(
             review.tally,
@@ -1490,6 +1515,7 @@ mod tests {
                         ..Answer::default()
                     },
                     at,
+                    u32::MAX,
                 )
                 .unwrap()
             };
@@ -1536,6 +1562,7 @@ mod tests {
                     ..Answer::default()
                 },
                 at,
+                u32::MAX,
             )
             .unwrap()
         };
@@ -1551,6 +1578,66 @@ mod tests {
         line.bind("agent-20", "codex", |_| true).unwrap();
         answer(&mut line, true, "fixed", 5);
         assert_eq!((line.state, line.rounds), (CriterionState::Pass, 4));
+    }
+
+    /// with-hide/hide#3295: the re-look is one round of the line, the head of
+    /// its newest answer, so the refusal past the limit is the line's. At
+    /// limit 1 the line stops at round 1; the re-look fails on head two, and
+    /// the other checker's answer on that head is the same round; a third
+    /// head is refused to both, and to a checker bound in a free place while
+    /// the line stands stopped, which may only answer the round the line is
+    /// on; a checker correcting its answer on the same head opens nothing.
+    #[test]
+    fn past_the_limit_only_an_answer_on_a_new_head_of_the_line_is_refused() {
+        let input = CheckInput {
+            kind: CheckKind::Review,
+            rule: Rule::All,
+            by: vec![worker("codex"), worker("claude"), worker("codex")],
+        };
+        let lines = plan_lines(&[], &["works".into()], &[input], false, true);
+        let mut line = bound(lines[1].clone());
+        line.checkers[2].agent_id = None;
+        line.settle();
+        let on = |head: &str, pass: bool| Answer {
+            evidence: Some(format!("{pass} on {head}")),
+            commit: Some(head.into()),
+            ..Answer::default()
+        };
+        let limit = 1;
+        let (one, two, three) = ("a1b2c3d4e5f6", "b2c3d4e5f6a1", "c3d4e5f6a1b2");
+        line.record_checker(0, false, on(one, false), 1, limit)
+            .unwrap();
+        line.record_checker(1, false, on(one, false), 2, limit)
+            .unwrap();
+        assert!(line.budget_spent(limit));
+        // The re-look fails on its first answer; the other checker's answer
+        // on the same head is that round's.
+        line.record_checker(0, false, on(two, false), 3, limit)
+            .unwrap();
+        line.record_checker(1, true, on(two, true), 4, limit)
+            .unwrap();
+        assert_eq!((line.state, line.rounds), (CriterionState::Fail, 2));
+        let stopped = line.clone();
+        for slot in [0, 1] {
+            assert_eq!(
+                line.record_checker(slot, true, on(three, true), 5, limit),
+                Err("mission_relook_spent".into())
+            );
+        }
+        line.bind("agent-30", "codex", |_| false).unwrap();
+        assert_eq!(line.checkers[2].rounds, 0);
+        assert_eq!(
+            line.record_checker(2, true, on(three, true), 6, limit),
+            Err("mission_relook_spent".into()),
+            "a checker in a free place does not end the stop on a new head"
+        );
+        line.record_checker(2, false, on(two, false), 7, limit)
+            .unwrap();
+        assert_eq!((line.state, line.rounds), (CriterionState::Fail, 2));
+        // A correction on the same head is no round.
+        line.record_checker(1, false, on(two, false), 8, limit)
+            .unwrap();
+        assert_eq!(line.rounds, stopped.rounds);
     }
 
     /// A checker whose registration ended never answers again: a fresh one
@@ -1570,7 +1657,7 @@ mod tests {
         review.bind("agent-10", "codex", |_| false).unwrap();
         review.bind("agent-11", "claude", |_| false).unwrap();
         review
-            .record_checker(1, true, Answer::default(), 1)
+            .record_checker(1, true, Answer::default(), 1, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Open, "agent-10 never answers");
         // Every slot taken and both checkers alive: nothing is free.
@@ -1586,12 +1673,12 @@ mod tests {
         assert_eq!(review.checkers[0].agent_id.as_deref(), Some("agent-12"));
         assert_eq!(review.checkers[1].agent_id.as_deref(), Some("agent-11"));
         review
-            .record_checker(0, true, Answer::default(), 2)
+            .record_checker(0, true, Answer::default(), 2, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Pass);
         // A failed answer leaves with its checker: the line waits again.
         review
-            .record_checker(1, false, Answer::default(), 3)
+            .record_checker(1, false, Answer::default(), 3, u32::MAX)
             .unwrap();
         assert_eq!(review.state, CriterionState::Fail);
         review
@@ -1640,6 +1727,7 @@ mod tests {
                         ..Answer::default()
                     },
                     1,
+                    u32::MAX,
                 )
                 .unwrap();
         }
@@ -1677,6 +1765,7 @@ mod tests {
                         ..Answer::default()
                     },
                     1,
+                    u32::MAX,
                 )
                 .unwrap();
         }
@@ -1692,6 +1781,7 @@ mod tests {
                     ..Answer::default()
                 },
                 2,
+                u32::MAX,
             )
             .unwrap();
         assert_eq!((again[1].state, again[1].rounds), (CriterionState::Fail, 3));

@@ -68,7 +68,10 @@ impl<'a> Caller<'a> {
         }
     }
 
-    /// Whether registration `id` is the caller's.
+    /// Whether registration `id` is the caller's. The book an open mission
+    /// keeps names each role's live registration, which
+    /// `Runtime::follow_successors` moves to its successor on the ledger
+    /// that hands it over and on a reopen.
     pub(super) fn owns(&self, id: Option<&str>) -> bool {
         id.is_some_and(|id| self.registrations.contains(&id))
     }
@@ -661,9 +664,8 @@ impl Runtime {
         };
         let kind = line.kind;
         let signal_before = row.check_signal();
-        let held = row
-            .round_hold(crate::mission_health::review_limit(mission))
-            .is_some();
+        let limit = crate::mission_health::review_limit(mission);
+        let held = row.round_hold(limit).is_some();
         let mut next = row.clone();
         // The checker whose record this is: its record is its report.
         let mut reported = None;
@@ -694,6 +696,7 @@ impl Runtime {
                         commit,
                     },
                     now,
+                    limit,
                 )?;
                 if changed {
                     target.by = Some(by(Role::Checker, agent_id));

@@ -33,14 +33,20 @@ pub(super) struct BriefReadPayload {
 }
 
 impl Runtime {
-    /// The brief the spawn that made registration `agent` was started on,
+    /// The brief the spawn that made registration `agent`, or the one `agent`
+    /// took the place of (`coordination::live_successor`), was started on,
     /// when it submitted one: the words the worker began with.
     pub(super) fn worker_brief(&self, agent: &str) -> Option<String> {
         let ledger = self.delivery_state().ok()?;
+        let made = |child: &str| {
+            child == agent
+                || crate::coordination::live_successor(&ledger, child)
+                    .is_some_and(|now| now.is_ok_and(|now| now.id == agent))
+        };
         ledger
             .spawns
             .iter()
-            .find(|spawn| spawn.brief_phase().went_in() && spawn.child.as_deref() == Some(agent))
+            .find(|spawn| spawn.brief_phase().went_in() && spawn.child.as_deref().is_some_and(made))
             .and_then(|spawn| spawn.brief.clone())
     }
 
