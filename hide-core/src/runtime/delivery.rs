@@ -2095,7 +2095,7 @@ impl Runtime {
             *pick = picked.map(|request| crate::coordination::Picked(Box::new(request)));
         }
         // Only the pane's own session proves its composer was submitted, so a
-        // stray `hide inbox --hook` from a tool in the pane clears no draft.
+        // stray letter pull from a tool in the pane clears no draft.
         // The id is not a secret (D-18 external input stays outside this). The id is checked before it is
         // hashed because this runs under the runtime lock.
         if let Command::Pull {

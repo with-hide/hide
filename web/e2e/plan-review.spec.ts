@@ -17,7 +17,7 @@ import { enterWorkspace, placedBoxes, screenshot, showTasks } from "./wire";
 
 test.describe.configure({ timeout: 120_000 });
 
-type Answer = { ok: boolean; reason?: string; result?: Record<string, unknown> };
+type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code: string; message?: string } };
 
 /** One `hide task` command run as the agent; every one here is expected to succeed. */
 async function plan(hide: (args: string[]) => Promise<HideAnswer>, args: string[]): Promise<Answer> {
@@ -90,7 +90,7 @@ test("a plan put up for review asks on the pane, the agent's approval clears it,
     await expect(page.locator("[data-pane-own-progress]")).toHaveText("Core events · 이벤트 쓰는 중");
     // A step whose step above is not done cannot be done (B2).
     const refused = JSON.parse((await agent(["plan", "node", "web", "--status", "done"])).out.trim().split("\n").at(-1)!) as Answer;
-    expect([refused.ok, refused.reason]).toEqual([false, "plan_order_refused"]);
+    expect([refused.ok, refused.error?.code]).toEqual([false, "plan_order_refused"]);
     await plan(agent, ["node", "core", "--status", "done"]);
     await expect(chip).toHaveText("Task steps2/4");
 

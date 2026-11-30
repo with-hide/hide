@@ -74,11 +74,6 @@ pub const TABLE: Table = Table {
             old: &["workspace", "info"],
             now: &["checkout", "show"],
         },
-        // A hook's own command keeps its spelling.
-        Command {
-            old: &["workspace", "info", "--hook"],
-            now: &["workspace", "info", "--hook"],
-        },
         Command {
             old: &["workspace", "purpose"],
             now: &["checkout", "purpose"],
@@ -443,8 +438,10 @@ mod tests {
     }
 
     /// The second batch of names: each old spelling of the table reads as
-    /// the command it is now, and an option's value, the words after `--`
-    /// and the hook's `workspace info --hook` stay as they are.
+    /// the command it is now, and an option's value and the words after
+    /// `--` stay as they are. `workspace info --hook`, a hook's command that
+    /// was deleted (`hided/AGENTS.md`, Renaming), reads as `checkout show
+    /// --hook`, which its parser refuses with its usage.
     #[test]
     fn the_table_reads_the_second_batch_of_names() {
         for (old, now) in [
@@ -454,7 +451,7 @@ mod tests {
                 "workspace remove ../w --force",
                 "checkout remove ../w --force",
             ),
-            ("workspace info --hook", "workspace info --hook"),
+            ("workspace info --hook", "checkout show --hook"),
             ("workspace status --hook", "workspace status --hook"),
             ("inbox --ack b-1", "inbox ack b-1"),
             ("inbox --hook --tool", "inbox --hook --tool"),

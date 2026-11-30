@@ -265,7 +265,7 @@ class FinishedAgent(unittest.TestCase):
         journey = Journey(runtime, None, None, {}, {"id": "opencode", "agent_cli": "opencode", "model_flag": []},
                           Path("/repo"), {}, None, branch="b", created=[], sessions=Path("/h"), route={},
                           composer_judge=None, failure_logs=None)
-        refused = {"ok": False, "reason": "native_identity_unavailable", "message": "not reported yet"}
+        refused = {"ok": False, "error": {"code": "native_identity_unavailable", "message": "not reported yet"}}
         settled = []
         with mock.patch.object(journey, "spawn", return_value=(["agent", "spawn"], refused, [refused])), \
                 mock.patch.object(journey, "pane_of", return_value="w4:p9"), \

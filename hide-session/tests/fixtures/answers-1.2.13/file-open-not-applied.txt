@@ -1,0 +1,1 @@
+{"ok":false,"request_id":"1795963291331-9347ab61a25ee6afcf875eb56ff1c2d2","reason":"checkout_not_registered","applied":"not_applied","next_action":"Run the command from a shell inside a registered project checkout, or reconnect Hide, and retry"}

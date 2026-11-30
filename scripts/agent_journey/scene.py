@@ -311,7 +311,7 @@ def watch_once(journey, scene, case, directory, repetition):
         start = time.monotonic()
         middle = None
         while time.monotonic() - start < WATCH_SECONDS:
-            shown = (journey.controller.hide(["letter", "show", letter]).get("result") or {})
+            shown = (journey.controller.hide(["letter", "show", letter]).get("value") or {})
             record["samples"].append({
                 "t": round(time.monotonic() - start, 1), "state": shown.get("state"),
                 "bell_attempts": shown.get("bell_attempts"),

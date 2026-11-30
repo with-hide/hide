@@ -8,7 +8,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::ledger::Letter;
-use super::mailbox::Intake;
 use super::watch::Watch;
 
 /// One registered agent, as `hide agent show`, `register`, `end` and `spawn`
@@ -411,7 +410,7 @@ pub struct Acknowledged {
     pub acknowledged: usize,
 }
 
-/// `hide inbox --confirm`.
+/// A hook's letter confirmation, the answer its socket request gets.
 #[derive(Serialize, JsonSchema)]
 pub struct Confirmed {
     pub confirmed: Vec<String>,
@@ -441,8 +440,6 @@ pub fn answer_schemas() -> Value {
         "letter": schemars::schema_for!(Letter),
         "inbox": schemars::schema_for!(Inbox),
         "acknowledged": schemars::schema_for!(Acknowledged),
-        "intake": schemars::schema_for!(Intake),
-        "confirmed": schemars::schema_for!(Confirmed),
         "watch": schemars::schema_for!(Watch),
         "watch_list": schemars::schema_for!(Vec<Watch>),
         "stopped": schemars::schema_for!(Stopped),

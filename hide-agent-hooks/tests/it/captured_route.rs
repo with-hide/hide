@@ -23,9 +23,9 @@ if [ "$HIDE_STATE_DIR" != "$EXPECTED_STATE_DIR" ]; then
   exit 2
 fi
 case "$1 $2" in
-  "inbox --hook") echo '{"ok":true,"result":{"context":"CAPTURED-ROUTE-LETTER","ids":["letter-route"],"remaining":0}}' ;;
-  "inbox --confirm") echo '{"ok":true,"result":{"confirmed":["letter-route"]}}' ;;
-  "workspace memory") echo '{"ok":true,"result":{"context":null,"outcome":"disabled"}}' ;;
+  "hook letter_pull") echo '{"ok":true,"result":{"context":"CAPTURED-ROUTE-LETTER","ids":["letter-route"],"remaining":0}}' ;;
+  "hook letter_confirm") echo '{"ok":true,"result":{"confirmed":["letter-route"]}}' ;;
+  "hook memory") echo '{"ok":true,"result":{"context":null,"outcome":"disabled"}}' ;;
   *) echo '{"ok":true,"result":{}}' ;;
 esac
 "#;

@@ -1834,23 +1834,6 @@
             ],
             "type": "object"
         },
-        "confirmed": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "description": "`hide inbox --confirm`.",
-            "properties": {
-                "confirmed": {
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": "array"
-                }
-            },
-            "required": [
-                "confirmed"
-            ],
-            "title": "Confirmed",
-            "type": "object"
-        },
         "device_accepted": {
             "properties": {
                 "accepted": {
@@ -2577,32 +2560,6 @@
                 "folded"
             ],
             "title": "Inbox",
-            "type": "object"
-        },
-        "intake": {
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "properties": {
-                "context": {
-                    "type": "string"
-                },
-                "ids": {
-                    "items": {
-                        "type": "string"
-                    },
-                    "type": "array"
-                },
-                "remaining": {
-                    "format": "uint",
-                    "minimum": 0.0,
-                    "type": "integer"
-                }
-            },
-            "required": [
-                "context",
-                "ids",
-                "remaining"
-            ],
-            "title": "Intake",
             "type": "object"
         },
         "letter": {
@@ -6185,7 +6142,19 @@
             "command": "agent list",
             "options": [
                 {
+                    "conflicts": [
+                        "--all"
+                    ],
                     "name": "--live",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--live"
+                    ],
+                    "name": "--all",
                     "required": false,
                     "requires": [],
                     "value": null
@@ -8597,72 +8566,6 @@
         },
         {
             "answers": [
-                "intake"
-            ],
-            "arguments": [],
-            "command": "inbox --hook",
-            "options": [
-                {
-                    "name": "--prompt-digest",
-                    "required": false,
-                    "requires": [],
-                    "value": {
-                        "type": "sha256"
-                    }
-                },
-                {
-                    "name": "--session",
-                    "required": false,
-                    "requires": [],
-                    "value": {
-                        "type": "session"
-                    }
-                },
-                {
-                    "conflicts": [
-                        "--turn-end"
-                    ],
-                    "name": "--tool",
-                    "required": false,
-                    "requires": [
-                        "--session"
-                    ],
-                    "value": null
-                },
-                {
-                    "conflicts": [
-                        "--tool"
-                    ],
-                    "name": "--turn-end",
-                    "required": false,
-                    "requires": [
-                        "--session"
-                    ],
-                    "value": null
-                }
-            ],
-            "repeats_at_most": null,
-            "rest": null
-        },
-        {
-            "answers": [
-                "confirmed"
-            ],
-            "arguments": [
-                {
-                    "name": "id",
-                    "value": {
-                        "type": "key"
-                    }
-                }
-            ],
-            "command": "inbox --confirm",
-            "options": [],
-            "repeats_at_most": 1024,
-            "rest": null
-        },
-        {
-            "answers": [
                 "acknowledged"
             ],
             "arguments": [
@@ -8914,7 +8817,6 @@
                 },
                 {
                     "conflicts": [
-                        "--json",
                         "--inline"
                     ],
                     "name": "--file",
@@ -8934,6 +8836,12 @@
                     "value": {
                         "type": "json"
                     }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "conflicts": [
@@ -10568,7 +10476,6 @@
             "options": [
                 {
                     "conflicts": [
-                        "--json",
                         "--inline"
                     ],
                     "name": "--file",
@@ -10602,6 +10509,12 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "conflicts": [
@@ -10643,7 +10556,6 @@
             "options": [
                 {
                     "conflicts": [
-                        "--json",
                         "--inline"
                     ],
                     "name": "--file",
@@ -10677,6 +10589,12 @@
                     "value": {
                         "type": "text"
                     }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 },
                 {
                     "conflicts": [
@@ -11055,6 +10973,12 @@
                             "300"
                         ]
                     }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 }
             ],
             "repeats_at_most": null,
@@ -11672,6 +11596,12 @@
                             "300"
                         ]
                     }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 }
             ],
             "repeats_at_most": null,
@@ -11699,6 +11629,12 @@
                             "300"
                         ]
                     }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
                 }
             ],
             "repeats_at_most": null,
@@ -12181,7 +12117,14 @@
                 }
             ],
             "command": "memory show",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         },
@@ -12226,7 +12169,14 @@
                 }
             ],
             "command": "memory forget",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         },
@@ -12241,7 +12191,14 @@
                 }
             ],
             "command": "memory undo",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         },
@@ -12262,7 +12219,14 @@
                 }
             ],
             "command": "memory placed",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         },
@@ -12289,7 +12253,14 @@
                 }
             ],
             "command": "memory building",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         },
@@ -12388,7 +12359,14 @@
                 }
             ],
             "command": "memory release",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         },
@@ -12403,12 +12381,19 @@
                 }
             ],
             "command": "memory recheck",
-            "options": [],
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
             "repeats_at_most": null,
             "rest": null
         }
     ],
-    "digest": "sha256:4f2f32f099fca3b897fe311c4c3b605733bdba42e639d9eabd8e07f75aa82531",
+    "digest": "sha256:a46e499322141d29c8554c860459c11266a246815ede620413323f7a72908d31",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -12430,6 +12415,11 @@
             "code": "error.code",
             "ok": "ok"
         },
+        "browser": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
         "checkout": {
             "answer": "value",
             "code": "error.code",
@@ -12440,14 +12430,29 @@
             "code": "error.code",
             "ok": "ok"
         },
+        "diff": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "file": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
         "inbox": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "letter": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "links": {
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "mcp": {
@@ -12455,9 +12460,14 @@
             "code": "error.code",
             "ok": "ok"
         },
+        "memory": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
         "mission": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "pane": {
@@ -12466,8 +12476,8 @@
             "ok": "ok"
         },
         "plan": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "ps": {
@@ -12476,8 +12486,13 @@
             "ok": "ok"
         },
         "request": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "session": {
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "skill": {
@@ -12486,13 +12501,18 @@
             "ok": "ok"
         },
         "task": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "view": {
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "watch": {
-            "answer": "result",
-            "code": "reason",
+            "answer": "value",
+            "code": "error.code",
             "ok": "ok"
         },
         "workspace": {
@@ -12569,18 +12589,6 @@
             "old": [
                 "workspace",
                 "info"
-            ]
-        },
-        {
-            "now": [
-                "workspace",
-                "info",
-                "--hook"
-            ],
-            "old": [
-                "workspace",
-                "info",
-                "--hook"
             ]
         },
         {

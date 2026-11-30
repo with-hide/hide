@@ -1,0 +1,440 @@
+[
+ {
+  "row": "V-",
+  "source": "capture 005-outside-agent-list",
+  "command": [
+   "agent",
+   "list"
+  ],
+  "printed": {
+   "error": {
+    "code": "agent_pane_required",
+    "message": "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
+   },
+   "ok": false
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "agent_pane_required",
+    "message": "Run the command inside a pane where the agent is running; an agent on Codex's shared daemon needs a session started with --no-daemon"
+   }
+  }
+ },
+ {
+  "row": "R+",
+  "source": "capture 177-file-open",
+  "command": [
+   "file",
+   "open"
+  ],
+  "printed": {
+   "ok": true,
+   "request_id": "<id-1>",
+   "result": {
+    "area_id": "a3",
+    "changed": false,
+    "context": {
+     "checkout_id": "workspace:<id-3>:checkout:<id-3>",
+     "checkout_path": "<root>/account/project",
+     "device_id": "<id-2>",
+     "workspace_id": "workspace:<id-3>"
+    },
+    "request_id": "<id-1>",
+    "view_id": "d4"
+   },
+   "type": "workspace_result"
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "area_id": "a3",
+    "changed": false,
+    "context": {
+     "checkout_id": "workspace:<id-3>:checkout:<id-3>",
+     "checkout_path": "<root>/account/project",
+     "device_id": "<id-2>",
+     "workspace_id": "workspace:<id-3>"
+    },
+    "request_id": "<id-1>",
+    "view_id": "d4"
+   }
+  }
+ },
+ {
+  "row": "R-",
+  "source": "capture 178-file-open-missing",
+  "command": [
+   "file",
+   "open"
+  ],
+  "printed": {
+   "next_action": "Check the path and retry",
+   "ok": false,
+   "reason": "file_missing",
+   "request_id": "<id-1>",
+   "type": "workspace_result"
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "file_missing",
+    "message": "Check the path and retry"
+   }
+  }
+ },
+ {
+  "row": "R- (applied)",
+  "source": "hide 1.2.13 (b9e47bb8) run on an account with no project: file open from that folder",
+  "command": [
+   "file",
+   "open"
+  ],
+  "printed": {
+   "ok": false,
+   "request_id": "1795963291331-9347ab61a25ee6afcf875eb56ff1c2d2",
+   "reason": "checkout_not_registered",
+   "applied": "not_applied",
+   "next_action": "Run the command from a shell inside a registered project checkout, or reconnect Hide, and retry"
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "checkout_not_registered",
+    "message": "Run the command from a shell inside a registered project checkout, or reconnect Hide, and retry",
+    "applied": "not_applied",
+    "request_id": "1795963291331-9347ab61a25ee6afcf875eb56ff1c2d2"
+   }
+  }
+ },
+ {
+  "row": "R+ (letters)",
+  "source": "capture 114-watch-stop",
+  "command": [
+   "watch",
+   "stop"
+  ],
+  "printed": {
+   "ok": true,
+   "request_id": "<id-1>",
+   "result": {
+    "stopped": "<W>"
+   },
+   "type": "workspace_result"
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "stopped": "<W>"
+   }
+  }
+ },
+ {
+  "row": "R2+",
+  "source": "capture 157-wait-cancel",
+  "command": [
+   "wait",
+   "cancel"
+  ],
+  "printed": {
+   "ok": true,
+   "result": {
+    "cancelled": "<WT>"
+   }
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "cancelled": "<WT>"
+   }
+  }
+ },
+ {
+  "row": "R2+",
+  "source": "capture 126-mission-list-empty",
+  "command": [
+   "mission",
+   "list"
+  ],
+  "printed": {
+   "ok": true,
+   "result": {
+    "items": []
+   }
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "items": []
+   }
+  }
+ },
+ {
+  "row": "R2-",
+  "source": "capture 158-wait-cancel-unknown",
+  "command": [
+   "wait",
+   "cancel"
+  ],
+  "printed": {
+   "next_action": "Run hide wait list to see your open waits",
+   "ok": false,
+   "reason": "wait_unknown"
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "wait_unknown",
+    "message": "Run hide wait list to see your open waits"
+   }
+  }
+ },
+ {
+  "row": "R2- (browser)",
+  "source": "capture 181-browser-snapshot-unknown",
+  "command": [
+   "browser",
+   "snapshot"
+  ],
+  "printed": {
+   "display": "nosuch",
+   "next_action": "Open the Hide desktop app and retry",
+   "ok": false,
+   "reason": "browser_unsupported"
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "browser_unsupported",
+    "message": "Open the Hide desktop app and retry",
+    "display": "nosuch"
+   }
+  }
+ },
+ {
+  "row": "B+",
+  "source": "capture 173-workspace-bootstrap",
+  "command": [
+   "workspace",
+   "bootstrap"
+  ],
+  "printed": {
+   "ok": true,
+   "reference": "<root>/hs/pane-capabilities/<id-1>.json"
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "reference": "<root>/hs/pane-capabilities/<id-1>.json"
+   }
+  }
+ },
+ {
+  "row": "U-",
+  "source": "capture 176-workspace-memory",
+  "command": [
+   "workspace",
+   "memory"
+  ],
+  "printed": {
+   "next_action": "usage: hide workspace memory --event <SessionStart|UserPromptSubmit> --runtime <runtime> --session <id> < prompt",
+   "ok": false,
+   "reason": "invalid_arguments"
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "invalid_arguments",
+    "message": "usage: hide workspace memory --event <SessionStart|UserPromptSubmit> --runtime <runtime> --session <id> < prompt"
+   }
+  }
+ },
+ {
+  "row": "C+",
+  "source": "1.2.13 source, b9e47bb8 hided/src/cli.rs:1953 (the capture reached only the refusal)",
+  "command": [
+   "view",
+   "show"
+  ],
+  "printed": {
+   "ok": true,
+   "context": {
+    "checkout_id": "workspace:<id-3>:checkout:<id-3>",
+    "checkout_path": "<root>/account/project",
+    "device_id": "<id-2>",
+    "workspace_id": "workspace:<id-3>"
+   },
+   "view": {
+    "view_id": "d4",
+    "kind": "file",
+    "label": "notes.md"
+   }
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "context": {
+     "checkout_id": "workspace:<id-3>:checkout:<id-3>",
+     "checkout_path": "<root>/account/project",
+     "device_id": "<id-2>",
+     "workspace_id": "workspace:<id-3>"
+    },
+    "view": {
+     "view_id": "d4",
+     "kind": "file",
+     "label": "notes.md"
+    }
+   }
+  }
+ },
+ {
+  "row": "P+",
+  "source": "1.2.13 source, b9e47bb8 hided/src/cli.rs:2061 (needs a desktop window)",
+  "command": [
+   "browser",
+   "open"
+  ],
+  "printed": {
+   "ok": true,
+   "request_id": "<id-1>",
+   "result": {
+    "changed": true,
+    "context": {
+     "checkout_id": "workspace:<id-3>:checkout:<id-3>",
+     "checkout_path": "<root>/account/project",
+     "device_id": "<id-2>",
+     "workspace_id": "workspace:<id-3>"
+    },
+    "request_id": "<id-1>",
+    "view_id": "d5"
+   },
+   "page": {
+    "load": 2,
+    "state": "loaded"
+   }
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "changed": true,
+    "context": {
+     "checkout_id": "workspace:<id-3>:checkout:<id-3>",
+     "checkout_path": "<root>/account/project",
+     "device_id": "<id-2>",
+     "workspace_id": "workspace:<id-3>"
+    },
+    "request_id": "<id-1>",
+    "view_id": "d5",
+    "page": {
+     "load": 2,
+     "state": "loaded"
+    }
+   }
+  }
+ },
+ {
+  "row": "P-",
+  "source": "1.2.13 source, b9e47bb8 hided/src/cli.rs:2068 (needs a desktop window)",
+  "command": [
+   "browser",
+   "open"
+  ],
+  "printed": {
+   "ok": false,
+   "request_id": "<id-1>",
+   "applied": "applied",
+   "reason": "page_failed",
+   "view_id": "d5",
+   "page": {
+    "load": 2,
+    "state": "failed"
+   },
+   "next_action": "Inspect the page failure and retry with a new request ID"
+  },
+  "format_2": {
+   "ok": false,
+   "error": {
+    "code": "page_failed",
+    "message": "Inspect the page failure and retry with a new request ID",
+    "applied": "applied",
+    "view_id": "d5",
+    "page": {
+     "load": 2,
+     "state": "failed"
+    },
+    "request_id": "<id-1>"
+   }
+  }
+ },
+ {
+  "row": "A+",
+  "source": "1.2.13 source, b9e47bb8 hided/src/browser_page/actions.rs:115 (needs a desktop window)",
+  "command": [
+   "browser",
+   "click"
+  ],
+  "printed": {
+   "ok": true,
+   "clicked": "Save",
+   "dialog": null
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "clicked": "Save",
+    "dialog": null
+   }
+  }
+ },
+ {
+  "row": "A+ (eval, a JSON value)",
+  "source": "1.2.13 source, b9e47bb8 hided/src/browser_page/actions.rs eval of a value with a JSON form, the record {\"value\":V} (needs a desktop window)",
+  "command": [
+   "browser",
+   "eval"
+  ],
+  "printed": {
+   "ok": true,
+   "value": 3
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "value": 3
+   }
+  }
+ },
+ {
+  "row": "A+ (eval, no JSON form)",
+  "source": "1.2.13 source, b9e47bb8 hided/src/browser_page/actions.rs eval (needs a desktop window)",
+  "command": [
+   "browser",
+   "eval"
+  ],
+  "printed": {
+   "ok": true,
+   "value": null,
+   "type": "undefined"
+  },
+  "format_2": {
+   "ok": true,
+   "value": {
+    "value": null,
+    "type": "undefined"
+   }
+  }
+ },
+ {
+  "row": "T",
+  "source": "new in format 2: the text a page command prints, asked for with --json",
+  "command": [
+   "browser",
+   "snapshot"
+  ],
+  "printed": "- button \"Save\" @1\n",
+  "format_2": {
+   "ok": true,
+   "value": "- button \"Save\" @1\n"
+  }
+ }
+]

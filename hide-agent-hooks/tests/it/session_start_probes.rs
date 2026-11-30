@@ -25,15 +25,14 @@ const FAKE_HIDE: &str = r#"#!/bin/sh
 dir="${HOME%/*}"
 echo "$@" >> "$dir/hide-calls"
 case "$1 $2" in
-  "workspace memory")
+  "hook memory")
     i=0
     while [ ! -e "$dir/workspace-asked" ]; do
       i=$((i+1)); [ "$i" -gt 500 ] && exit 1
       sleep 0.01
     done
     printf '%s\n' '{"type":"workspace_result","ok":true,"result":{"context":"MEMORY-FOR-THIS-SESSION\n","outcome":"provided","count":1,"global":"GLOBAL-FOR-EVERY-SESSION\n"}}' ;;
-  "workspace info")
-    [ "$3" = "--hook" ] || exit 1
+  "hook workspace_info")
     : > "$dir/workspace-asked"
     printf '{"ok":true,"reference":"%s/reference.json","result":{"context":{"device_id":"local","workspace_id":"w1","checkout_path":"/srv/fixture-checkout"},"capabilities":["workspace.info"]}}\n' "$dir" ;;
   *) exit 1 ;;
@@ -154,10 +153,10 @@ fn session_start_asks_memory_and_the_workspace_probe_at_once() {
     assert_eq!(
         calls,
         [
-            "workspace info --hook",
-            "workspace memory --event SessionStart --runtime claude --session fixture-session",
+            "hook memory --event SessionStart --runtime claude --session fixture-session",
             // A pane's session also reports that it started.
-            "workspace status --hook",
+            "hook status",
+            "hook workspace_info",
         ]
     );
 }
@@ -174,5 +173,5 @@ fn a_session_outside_a_hide_pane_is_not_probed_and_gets_no_guidance() {
     assert!(!context.contains("Hide Workspace:"), "{answer}");
     assert!(!context.contains("/srv/fixture-checkout"), "{answer}");
     let calls = std::fs::read_to_string(&machine.calls).unwrap();
-    assert!(!calls.contains("workspace info"), "{calls}");
+    assert!(!calls.contains("hook workspace_info"), "{calls}");
 }
