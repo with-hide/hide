@@ -3,9 +3,7 @@
 //! atomic composer guard: memory facts and the native owner must agree, and
 //! an agent with a composer declaration must also read empty before typing.
 //! A held draft is released only by a confirmed version's positive empty
-//! read (`composer.rs`). Nothing clears or restores the person's input; the
-//! one input cleared is the words Hide typed that a stop gives back to their
-//! box (`composer::give_back`).
+//! read (`composer.rs`). Nothing clears or restores the person's input.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -730,10 +728,6 @@ impl Doorbell {
         stop: &AtomicBool,
         now: u64,
     ) {
-        // Words a stop left owed go back to their box first, so a letter's
-        // bell never lands on top of them in the agent's input
-        // (`composer::give_back`).
-        super::composer::give_back(owner, now, WORK_PER_PASS);
         let Some(ledger) = owner
             .lock()
             .ok()

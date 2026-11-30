@@ -157,7 +157,6 @@ mod view_callers;
 mod view_feedback;
 mod view_sessions;
 mod waits;
-pub(crate) mod words_back;
 mod workspace_control;
 mod workspace_view;
 mod worktree_command;

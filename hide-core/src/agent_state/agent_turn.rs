@@ -21,8 +21,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::axes::AgentActivity;
 use crate::model::{
-    AgentTurnSnapshot, AgentWait, GivenBack, SidebarAgentSnapshot, TurnAsk, TurnEnd, TurnPhase,
-    TurnWait, WorkLeft,
+    AgentTurnSnapshot, AgentWait, SidebarAgentSnapshot, TurnAsk, TurnEnd, TurnPhase, TurnWait,
+    WorkLeft,
 };
 use crate::sidebar::{SessionAgentPayload, SessionSnapshotPayload};
 use hide_node_link::panes::HookTurn;
@@ -230,7 +230,7 @@ pub(crate) fn turn_end_read_owed(agent: &SessionAgentPayload) -> bool {
 /// One agent's turn as this module makes it: what the screens draw, and the
 /// projection the core's delivery reads under the engine state it was made
 /// for.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct AgentTurn {
     pub shown: AgentTurnSnapshot,
     pub projection: TurnProjection,
@@ -256,7 +256,6 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
             waits_on: None,
             started_at_unix_ms: started(agent, kept, phase),
             ended,
-            given_back: None,
             left: WorkLeft::default(),
         },
         projection,
@@ -410,38 +409,9 @@ struct Pane {
     began: Option<u64>,
     /// The screen's refusal and the engine state it was read under.
     screen: Option<(Option<u64>, ScreenSaw)>,
-    /// The words Hide last typed into the pane for the operator.
-    words: Option<Words>,
-    /// The last pass read the turn of those words at rest, ended never ran.
-    never_ran: bool,
-}
-
-/// Words Hide typed into a pane for the operator (a conversation box's
-/// send), kept until a later turn begins, so that the turn they began, if
-/// Hide's stop ended it before the agent did anything, gives them back to
-/// the box (`docs/adr/0064-one-turn-per-agent.md`, Words given back).
-#[derive(Debug)]
-struct Words {
-    text: String,
-    /// The start of the turn the words began (`Pane::began`), from the first
-    /// pass after the typing that does not read the agent at rest.
-    turn: Option<Option<u64>>,
-    /// Hide's stop reached that turn (`Turns::stopped`).
-    stopped: bool,
-    back: Back,
-}
-
-/// Where words owed back stand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Back {
-    /// Not given back: their turn has not ended never ran after a stop, or
-    /// has, and waits for the doorbell's look ([`Turns::owed`]).
-    No,
-    /// The agent's own input did not show exactly these words where its
-    /// definition says it puts cancelled words back, so they stay there.
-    Declined,
-    /// Given back at this time, in epoch milliseconds.
-    Given(u64),
+    /// Hide typed the operator's words into the pane and no turn has taken
+    /// them yet (`Turns::typing`): the next turn is theirs.
+    typed: bool,
 }
 
 /// The agent and the session a turn belongs to: another one in the same pane
@@ -650,17 +620,13 @@ impl Turns {
                         .then_some(agent.state_change_seq)
                         .flatten(),
                     screen: None,
-                    words: None,
-                    never_ran: false,
+                    typed: false,
                 }
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
                 let asked = Asked {
-                    typed: kept
-                        .words
-                        .as_ref()
-                        .is_some_and(|words| words.turn.is_none()),
+                    typed: kept.typed,
                     operator_at: operator_request_at(agent),
                 };
                 let (next, began) = kept.kept.step(
@@ -675,7 +641,11 @@ impl Turns {
                 }
             }
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
-            follow_words(kept, &mut turn);
+            // The first pass that does not read the agent at rest after the
+            // typing is the turn the words began.
+            if turn.shown.phase != TurnPhase::Resting {
+                kept.typed = false;
+            }
             agent.turn = Some(turn);
             listed.insert(pane);
         }
@@ -702,116 +672,21 @@ impl Turns {
         }
     }
 
-    /// Hide is about to type `text` into `pane` for the operator: the next
+    /// Hide is about to type the operator's words into `pane`: the next
     /// turn the pane begins is theirs. Called before the write, so the turn
-    /// can never begin before the words are kept.
-    pub(crate) fn typing(&mut self, pane: &str, text: &str) {
+    /// can never begin before the core knows.
+    pub(crate) fn typing(&mut self, pane: &str) {
         if let Some(kept) = self.panes.get_mut(pane) {
-            kept.words = Some(Words {
-                text: text.to_owned(),
-                turn: None,
-                stopped: false,
-                back: Back::No,
-            });
+            kept.typed = true;
         }
     }
 
-    /// The last write into `pane` for the operator typed nothing: no turn
-    /// is its words'.
+    /// The last write of the operator's words into `pane` typed nothing: the
+    /// next turn is not theirs for it.
     pub(crate) fn untyped(&mut self, pane: &str) {
-        if let Some(kept) = self.panes.get_mut(pane)
-            && kept
-                .words
-                .as_ref()
-                .is_some_and(|words| words.turn.is_none())
-        {
-            kept.words = None;
+        if let Some(kept) = self.panes.get_mut(pane) {
+            kept.typed = false;
         }
-    }
-
-    /// Hide's stop may have reached `pane`'s turn.
-    pub(crate) fn stopped(&mut self, pane: &str) {
-        if let Some(words) = self
-            .panes
-            .get_mut(pane)
-            .and_then(|kept| kept.words.as_mut())
-        {
-            words.stopped = true;
-        }
-    }
-
-    /// The words owed back, by pane: their turn rests, ended never ran after
-    /// Hide's stop, and they were neither given back nor declined. A stop
-    /// record that lands first makes the turn interrupted, and nothing is
-    /// owed.
-    pub(crate) fn owed(&self) -> Vec<(String, String)> {
-        self.panes
-            .iter()
-            .filter(|(_, kept)| owes(kept))
-            .filter_map(|(pane, kept)| Some((pane.clone(), kept.words.as_ref()?.text.clone())))
-            .collect()
-    }
-
-    /// Whether `text` is still owed back in `pane`: the doorbell's last look
-    /// before it clears the agent's input.
-    pub(crate) fn still_owed(&self, pane: &str, text: &str) -> bool {
-        self.panes.get(pane).is_some_and(|kept| {
-            owes(kept) && kept.words.as_ref().is_some_and(|words| words.text == text)
-        })
-    }
-
-    /// The doorbell's answer for `text` owed in `pane`: given back at
-    /// `now_unix_ms`, or left in the agent's own input.
-    pub(crate) fn answer_owed(&mut self, pane: &str, text: &str, given: bool, now_unix_ms: u64) {
-        if let Some(words) = self
-            .panes
-            .get_mut(pane)
-            .and_then(|kept| kept.words.as_mut())
-            .filter(|words| words.text == text && words.back == Back::No)
-        {
-            words.back = if given {
-                Back::Given(now_unix_ms)
-            } else {
-                Back::Declined
-            };
-        }
-    }
-}
-
-/// Whether the pane's words are owed back now; see [`Turns::owed`].
-fn owes(kept: &Pane) -> bool {
-    kept.words.as_ref().is_some_and(|words| {
-        words.stopped && words.back == Back::No && words.turn == Some(kept.began)
-    }) && kept.never_ran
-}
-
-/// Follows the pane's words with this pass's turn: the first pass that does
-/// not read the agent at rest after the typing gives them their turn, and a
-/// later turn's start lets them go. While their turn rests, the turn says
-/// whether it ended never ran, which [`Turns::owed`] reads, and carries the
-/// words once given back.
-fn follow_words(kept: &mut Pane, turn: &mut AgentTurn) {
-    kept.never_ran = false;
-    let Some(words) = kept.words.as_mut() else {
-        return;
-    };
-    match words.turn {
-        None if turn.shown.phase != TurnPhase::Resting => words.turn = Some(kept.began),
-        Some(began) if began != kept.began => {
-            kept.words = None;
-            return;
-        }
-        _ => {}
-    }
-    if words.turn != Some(kept.began) || turn.shown.phase != TurnPhase::Resting {
-        return;
-    }
-    kept.never_ran = turn.shown.ended == Some(TurnEnd::NeverRan);
-    if let Back::Given(at_unix_ms) = words.back {
-        turn.shown.given_back = Some(GivenBack {
-            words: words.text.clone(),
-            at_unix_ms,
-        });
     }
 }
 
@@ -974,121 +849,6 @@ mod tests {
         assert_eq!(finished.ended, Some(TurnEnd::Done));
     }
 
-    /// A pass of the pane at `seq` whose record read under `record_seq` says
-    /// the turn ended `ended`.
-    fn read_as(
-        status: &str,
-        seq: u64,
-        ended: hide_session::turns::TurnEnded,
-        record_seq: u64,
-    ) -> SessionSnapshotPayload {
-        let mut payload = payload(status, seq, None);
-        payload.agents[0].facts = Some(crate::request_view::RowFacts {
-            turn_ended: Some(ended),
-            record_seq: Some(record_seq),
-            ..Default::default()
-        });
-        payload
-    }
-
-    /// Mission-115 stop-restore: the words a box sent began a turn that
-    /// Hide's stop ended before the agent did anything. They are owed back
-    /// once, the turn carries them once given, and the next turn lets them
-    /// go.
-    #[test]
-    fn words_a_stop_ended_before_the_agent_did_anything_are_given_back_once() {
-        use hide_session::turns::TurnEnded::Unanswered;
-        let mut starts = Turns::default();
-        laid(&mut starts, payload("idle", 3, None), 1_000);
-        starts.typing(PANE, "이름을 바꿔 줘");
-        laid(&mut starts, payload("working", 4, None), 2_000);
-        starts.stopped(PANE);
-        let ended = turn(&mut starts, read_as("idle", 5, Unanswered, 5), 3_000);
-        assert_eq!(ended.ended, Some(TurnEnd::NeverRan));
-        assert_eq!(ended.given_back, None);
-        assert_eq!(
-            starts.owed(),
-            [(PANE.to_owned(), "이름을 바꿔 줘".to_owned())]
-        );
-        assert!(starts.still_owed(PANE, "이름을 바꿔 줘"));
-
-        starts.answer_owed(PANE, "이름을 바꿔 줘", true, 3_500);
-        assert!(starts.owed().is_empty());
-        let given = turn(&mut starts, read_as("idle", 6, Unanswered, 5), 4_000);
-        assert_eq!(
-            given.given_back,
-            Some(GivenBack {
-                words: "이름을 바꿔 줘".to_owned(),
-                at_unix_ms: 3_500,
-            })
-        );
-
-        // The next turn is the operator's own: nothing is owed or carried.
-        let next = turn(&mut starts, payload("working", 7, None), 5_000);
-        assert_eq!(next.given_back, None);
-        starts.stopped(PANE);
-        let rested = turn(&mut starts, read_as("idle", 8, Unanswered, 8), 6_000);
-        assert_eq!(rested.given_back, None);
-        assert!(starts.owed().is_empty());
-    }
-
-    /// Mission-115 stop-restore, the race: a turn that wrote only text is
-    /// stopped, and the read under the stop lands before Claude Code writes
-    /// the text and its interruption (about 90 ms later on 2.1.332), so the
-    /// turn reads never ran for that moment. The words are owed only while
-    /// it does: the record landing first takes them away before the
-    /// doorbell's last look, and an agent input the look finds without them
-    /// leaves them there.
-    #[test]
-    fn a_stop_record_that_lands_first_wins_over_words_owed_back() {
-        use hide_session::turns::TurnEnded::{Interrupted, Unanswered};
-        let mut starts = Turns::default();
-        laid(&mut starts, payload("idle", 3, None), 1_000);
-        starts.typing(PANE, "강에 대해 써 줘");
-        laid(&mut starts, payload("working", 4, None), 2_000);
-        starts.stopped(PANE);
-        laid(&mut starts, read_as("idle", 5, Unanswered, 5), 3_000);
-        assert_eq!(starts.owed().len(), 1);
-        let recorded = turn(&mut starts, read_as("idle", 5, Interrupted, 5), 3_100);
-        assert_eq!(recorded.ended, Some(TurnEnd::Interrupted));
-        assert!(starts.owed().is_empty());
-        assert!(!starts.still_owed(PANE, "강에 대해 써 줘"));
-
-        // The look came first and found the agent's input empty: the words
-        // are left there, never owed again for that turn.
-        let mut looked = Turns::default();
-        laid(&mut looked, payload("idle", 3, None), 1_000);
-        looked.typing(PANE, "강에 대해 써 줘");
-        laid(&mut looked, payload("working", 4, None), 2_000);
-        looked.stopped(PANE);
-        laid(&mut looked, read_as("idle", 5, Unanswered, 5), 3_000);
-        looked.answer_owed(PANE, "강에 대해 써 줘", false, 3_050);
-        let after = turn(&mut looked, read_as("idle", 5, Interrupted, 5), 3_100);
-        assert_eq!(after.given_back, None);
-        assert!(looked.owed().is_empty());
-    }
-
-    /// Words no stop of Hide's reached (Esc in the terminal) are the
-    /// terminal's to keep, and words whose write typed nothing began no
-    /// turn.
-    #[test]
-    fn words_are_owed_back_only_after_hide_s_stop_and_only_once_typed() {
-        use hide_session::turns::TurnEnded::Unanswered;
-        let mut starts = Turns::default();
-        laid(&mut starts, payload("idle", 3, None), 1_000);
-        starts.typing(PANE, "하나");
-        laid(&mut starts, payload("working", 4, None), 2_000);
-        laid(&mut starts, read_as("idle", 5, Unanswered, 5), 3_000);
-        assert!(starts.owed().is_empty(), "a stop in the terminal");
-
-        starts.typing(PANE, "둘");
-        starts.untyped(PANE);
-        laid(&mut starts, payload("working", 6, None), 4_000);
-        starts.stopped(PANE);
-        laid(&mut starts, read_as("idle", 7, Unanswered, 7), 5_000);
-        assert!(starts.owed().is_empty(), "a write that typed nothing");
-    }
-
     /// The record's word on how a turn ended holds while the engine's state
     /// moves (a key, a resize), and a read made before a turn began never
     /// says how that turn ended.
@@ -1188,7 +948,7 @@ mod tests {
         // Hide types the operator's words into the waiting agent.
         let mut typed = Turns::default();
         waiting(&mut typed);
-        typed.typing(PANE, "이제 테스트를 돌려 줘");
+        typed.typing(PANE);
         let sent = turn_after(&mut typed, asked_at("working", 5, 500), true, 60_000);
         assert_eq!(sent.started_at_unix_ms, Some(60_000));
 
@@ -1486,10 +1246,10 @@ mod tests {
 
     /// Mission-115 stop-restore: a fresh Codex names its session only once
     /// its first turn is under way. That turn is the one the pane began: it
-    /// keeps its start, and the words that began it are still owed back when
-    /// a stop ends it before Codex did anything.
+    /// keeps its start, and a stop before Codex did anything ends it never
+    /// ran.
     #[test]
-    fn a_session_named_during_its_first_turn_keeps_that_turn_and_its_words() {
+    fn a_session_named_during_its_first_turn_keeps_that_turn() {
         use hide_session::turns::TurnEnded::Unanswered;
         let unnamed = |status: &str, seq: u64| {
             let mut payload = payload_of("codex", "-", status, seq, None);
@@ -1498,11 +1258,10 @@ mod tests {
         };
         let mut starts = Turns::default();
         laid(&mut starts, unnamed("idle", 3), 1_000);
-        starts.typing(PANE, "이 폴더의 파일 목록을 보여 줘");
+        starts.typing(PANE);
         assert_eq!(laid(&mut starts, unnamed("working", 4), 2_000), Some(2_000));
         let named = payload_of("codex", "native-n", "working", 5, None);
         assert_eq!(laid(&mut starts, named, 2_400), Some(2_000));
-        starts.stopped(PANE);
         let mut ended = payload_of("codex", "native-n", "idle", 6, None);
         ended.agents[0].facts = Some(crate::request_view::RowFacts {
             turn_ended: Some(Unanswered),
@@ -1513,14 +1272,9 @@ mod tests {
             turn(&mut starts, ended, 2_600).ended,
             Some(TurnEnd::NeverRan)
         );
-        assert_eq!(
-            starts.owed(),
-            [(PANE.to_owned(), "이 폴더의 파일 목록을 보여 줘".to_owned())]
-        );
         // A session named after another one is still another session.
         let cleared = payload_of("codex", "native-o", "working", 7, None);
         assert_eq!(laid(&mut starts, cleared, 3_000), None);
-        assert!(starts.owed().is_empty());
     }
 
     #[test]

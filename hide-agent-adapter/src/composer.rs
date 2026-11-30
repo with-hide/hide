@@ -303,9 +303,7 @@ impl Composer {
     /// wraps and indents pasted lines; a composer declared as one line
     /// (`Region::Line`) shows only the text's first line, which has to be
     /// that line whole. A paste the agent keeps as one mark shows as that
-    /// mark alone, with `text`'s line count ([`Composer::pasted`]). Text
-    /// drawn dim is the agent's own suggestion, never typed input, so it is
-    /// not read as the composer's.
+    /// mark alone, with `text`'s line count ([`Composer::pasted`]).
     pub fn holds(&self, screen: &str, text: &str) -> bool {
         let Ok((region, _)) = self.content(screen) else {
             return false;
@@ -320,7 +318,7 @@ impl Composer {
         }
         let shown: String = region
             .iter()
-            .flat_map(|line| line.iter().filter(|(_, pen)| !pen.dim).map(|(c, _)| *c))
+            .flat_map(|line| line.iter().map(|(c, _)| *c))
             .filter(|c| !c.is_whitespace())
             .collect();
         let squeeze =

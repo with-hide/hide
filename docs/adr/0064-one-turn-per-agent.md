@@ -46,13 +46,8 @@ pub struct AgentTurnSnapshot {
     pub started_at_unix_ms: Option<u64>,
     /// How the last turn ended, while `Resting`.
     pub ended: Option<TurnEnd>,
-    /// The words a box sent that began the last turn, given back because
-    /// Hide's stop ended it before the agent did anything.
-    pub given_back: Option<GivenBack>,
     pub left: WorkLeft,
 }
-
-pub struct GivenBack { pub words: String, pub at_unix_ms: u64 }
 
 pub enum TurnPhase {
     Working,
@@ -116,14 +111,6 @@ The screen's status stays where keys are typed: before ■, Esc or a letter type
 That look decides nothing about the turn; its refusal is a fact the turn takes at the next pass (`Turns::screen_refused`: the screen read rest, or a prompt), so a turn the screen refused ends or asks instead of staying stuck as working.
 The engine looked at its own state then, the one the core held or a later one, and its answer names none, so the refusal holds over the state the core held and every later state that still reads what the screen saw; the first that reads otherwise (working again, a prompt come or gone) drops it.
 Every ■ path, the phone's included, hands the core the write as it came back (`InterruptStep::Answered { written }`), so the core alone decides both whether the keys may have landed and whether the screen refused.
-
-### Words given back
-
-Words a conversation box sent (beside Desk, in a pane's conversation, or a phone's reply) are kept by the turn they begin (`Turns::typing`, called before the write; `untyped` when it typed nothing).
-When Hide's stop (■, or Esc in the box) ends that turn and the turn ends `NeverRan`, the words are owed back once (`Turns::owed`), and a stop record that lands first makes the turn `Interrupted`, which owes nothing.
-An agent whose definition file does not say it puts cancelled words back in its own input (`[interrupt] returns_words`, Codex) has them given back at once.
-One that does (Claude Code) holds them in its input too: the doorbell's thread reads its composer as it reads a letter's draft (`delivery::composer::give_back`), and only an input that shows exactly those words, not dim, is cleared with the definition's key (Ctrl+U, once per line and once per line break), looking last that they are still owed; anything else in the input is left there with the words, so nothing is held twice.
-The turn then carries them (`given_back`), and each box of the pane fills with them once, only when it is empty; a stop in the terminal leaves Claude Code's words in its terminal input, where the operator stopped it.
 
 ### Readers moved in this change
 

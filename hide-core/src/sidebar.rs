@@ -836,7 +836,6 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let thread_identity = crate::runtime::ThreadReference::identity(&agent);
     let turn = agent
         .turn
-        .clone()
         .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(&agent))
         .shown;
     // The turn's answer for the row's time (`agent_turn::row_time`).

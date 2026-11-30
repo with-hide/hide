@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::node_access::{LinkError, NodeLink};
 use hide_node_link::protocol::Call;
 use hide_node_link::sessions::SessionWatchReport;
-use crate::node_access::{LinkError, NodeLink};
 
 /// A session watch runs until it is stopped; this only bounds a node that
 /// never answers at all.

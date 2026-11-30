@@ -528,7 +528,6 @@ impl Runtime {
         // file's next write (`labels::worker`, `await_answer`).
         if landed {
             self.queue_session_reread(pane.to_owned());
-            self.turns.stopped(pane);
         }
         if landed && self.input_queue.queues.pause(pane) {
             crate::diagnostic!(serde_json::json!({
@@ -790,13 +789,11 @@ impl Runtime {
             Arc::clone(&self.terminals);
         let gate = Arc::clone(&self.input_gate);
         // Before the write, as a bell's: the doorbell does not read the
-        // composer as the operator's while the line lands. The words are
-        // kept for the turn they begin as a sent input's are
+        // composer as the operator's while the line lands. The turn the
+        // words begin is the operator's, as a sent input's is
         // (`type_into_thread`).
         self.note_hide_typing(pane);
-        if line.paths.is_empty() {
-            self.turns.typing(pane, &line.text);
-        }
+        self.turns.typing(pane);
         if !self.input_queue.not_now.contains_key(pane) {
             crate::diagnostic!(serde_json::json!({
                 "component": "input_queue", "kind": "input_queue.typing",

@@ -144,8 +144,6 @@ export type RowTurn = {
   /** When the core saw this turn begin (epoch ms); absent at rest and for a turn whose start it did not see. */
   started_at_unix_ms?: number;
   ended?: "done" | "interrupted" | "never_ran";
-  /** The words a box sent that began this turn, given back because Hide's stop ended it before the agent did anything: each box of the pane fills with them once, if it is empty (`sessionDrafts.ts`, `takeGivenBack`). */
-  given_back?: { words: string; at_unix_ms: number };
   left: { background: number; children: number; subagents: number };
 };
 

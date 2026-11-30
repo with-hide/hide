@@ -170,7 +170,8 @@ it("draws the state strip from the row and a thinking line while the agent works
     expect(strip.getAttribute("data-phone-status-strip")).toBe("Working");
     // The list's line leads with its word (`Working · Reading holder.log`); the strip says that word once, as its own.
     expect(strip.querySelector("[data-phone-status-line]")!.textContent).toBe("Reading holder.log");
-    expect(strip.textContent).toContain("1m");
+    // The strip counts from the turn's one start while it works (`agentSince`), not the row's older change.
+    expect(strip.textContent).toContain("30s");
     // The working line, the desktop's, names what the turn does after the agent's last word and counts from the turn's
     // start the row carries, as the desktop's does, not from that word or the row's older change.
     expect(container.querySelector('[data-working-line="answering"]')!.textContent).toBe("Answering·30s");

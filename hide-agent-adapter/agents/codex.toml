@@ -264,9 +264,6 @@ effort = "/model --reasoning={effort}"
 efforts = ["minimal", "low", "medium", "high", "xhigh"]
 model_resets_effort = true
 
-# Esc interrupts a turn, as its working line says (`esc to interrupt`). A
-# turn stopped before its first output leaves the input empty and is recorded
-# aborted with nothing of the agent's before it, checked in a terminal of
-# Codex 0.172.0 on 2026-11-30.
+# Esc interrupts a turn, as its working line says (`esc to interrupt`).
 [interrupt]
 keys = ["esc"]

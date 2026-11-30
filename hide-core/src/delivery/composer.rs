@@ -347,58 +347,6 @@ pub(crate) fn shows(
     }
 }
 
-/// Gives back the words owed back whose agent keeps them in its own input
-/// (`runtime::words_back`): each is read as a letter's draft is, and only an
-/// input that shows exactly those words, drawn as typed text, is cleared
-/// with the agent's definition's key before the words are given back. Any
-/// other screen leaves the input and the words where they are. Returns how
-/// many engine calls were made, at most `budget` panes' worth.
-pub(crate) fn give_back(owner: &Mutex<Runtime>, now: u64, budget: usize) -> usize {
-    let due = owner
-        .lock()
-        .map(|mut guard| guard.words_back_due(now))
-        .unwrap_or_default();
-    let mut calls = 0;
-    for owed in due.into_iter().take(budget) {
-        calls += 1;
-        let given = shows(owed.engine.as_ref(), &owed.raw_pane, &owed.kind, &owed.text)
-            == Ok(Shows::Typed)
-            && clear_given(owner, &owed).is_ok();
-        if let Ok(mut guard) = owner.lock() {
-            guard.answer_words_back(&owed.pane, &owed.text, given, now);
-        }
-    }
-    calls
-}
-
-/// Types the keys that clear the given-back words from the agent's input,
-/// once more looking last that the words are still owed.
-fn clear_given(
-    owner: &Mutex<Runtime>,
-    owed: &crate::runtime::words_back::GiveBack,
-) -> Result<(), crate::operator_input::Unwritten> {
-    if let Ok(mut guard) = owner.lock() {
-        guard.note_words_back_typing(&owed.pane);
-    }
-    let presses: Vec<&str> = owed.presses.iter().map(String::as_str).collect();
-    let engine = crate::engine::EngineHandle::new(owed.engine.clone());
-    crate::operator_input::write(
-        owed.terminals.as_ref(),
-        &owed.gate,
-        &owed.pane,
-        &owed.raw_pane,
-        crate::operator_input::Typed::Keys(&presses),
-        &|| {
-            let guard = owner.lock().map_err(|_| "unavailable")?;
-            if guard.words_back_still_owed(&owed.pane, &owed.text) {
-                Ok(engine.clone())
-            } else {
-                Err("moved")
-            }
-        },
-    )
-}
-
 fn judge(engine: &dyn Engine, read: &Read) -> Reading {
     let screen = engine
         .read_screen(Wait::Small(READ_TIMEOUT), &read.observed.raw_pane_id)

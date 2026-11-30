@@ -2629,13 +2629,6 @@ async fn input(
             };
             let reply = matches!(typed, Typed::Words(_));
             let stopping = matches!(typed, Typed::Interrupt(_));
-            // A reply's words, kept by the core for the turn they begin, so
-            // a stop before the agent did anything gives them back; a reply
-            // with files is not given back, its files staged for it alone.
-            let given_words = match typed {
-                Typed::Words(_) if stages.is_empty() => text.as_deref(),
-                _ => None,
-            };
             // The one operator write the desktop conversation takes too: the
             // node's permit, then the gate's admission, asked here, at the
             // write, and held until it returns, so a reply queued while the
@@ -2671,7 +2664,7 @@ async fn input(
                 // Before the write, so the doorbell cannot judge the pane
                 // clean while the input is landing; a refused write only
                 // holds the pane.
-                writer.note_input(&core_pane_id, given_words);
+                writer.note_input(&core_pane_id, reply);
                 Ok(engine)
             };
             let sent = operator_input::write(
@@ -2685,7 +2678,7 @@ async fn input(
             if reply && sent.is_ok() {
                 writer.note_submit(&core_pane_id);
             }
-            if given_words.is_some() && sent.is_err_and(|unwritten| unwritten.certain()) {
+            if reply && sent.is_err_and(|unwritten| unwritten.certain()) {
                 writer.note_unsent(&core_pane_id);
             }
             // ■'s answer, as the write came back: the core pauses the pane's

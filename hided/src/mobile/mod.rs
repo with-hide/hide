@@ -2746,11 +2746,8 @@ impl Mobile {
         hide_host::profiles::session_accounts(Some(&self.config.state_dir), &self.config.home)
     }
 
-    /// Tells the core the operator submitted a reply to `pane_id` from the
-    /// phone, so the message it writes reads as theirs (PRD
-    /// overview-request-view D-19). A refusal only loses that attribution.
     /// Tells the core the reply's write announced by [`Self::note_input`]
-    /// typed nothing, so no turn is its words'.
+    /// typed nothing, so the next turn is not the operator's.
     pub fn note_unsent(&self, pane_id: &str) {
         let event = json!({
             "schema_version": 2,
@@ -2764,6 +2761,9 @@ impl Mobile {
         }
     }
 
+    /// Tells the core the operator submitted a reply to `pane_id` from the
+    /// phone, so the message it writes reads as theirs (PRD
+    /// overview-request-view D-19). A refusal only loses that attribution.
     pub fn note_submit(&self, pane_id: &str) {
         let event = json!({
             "schema_version": 2,
@@ -2781,13 +2781,13 @@ impl Mobile {
     /// doorbell treats the pane as typed into. Sent before the write: one
     /// the engine then refuses still holds the pane until a prompt hook or a turn
     /// clears it, which is safer than a window where the write lands unseen.
-    /// `words` are a reply's, which the core keeps for the turn they begin
-    /// (`Turns::typing`); keys and choices have none.
-    pub fn note_input(&self, pane_id: &str, words: Option<&str>) {
+    /// `reply` when the write types the operator's words, whose turn the
+    /// core counts as theirs (`Turns::typing`); keys and choices are not.
+    pub fn note_input(&self, pane_id: &str, reply: bool) {
         let event = json!({
             "schema_version": 2,
             "kind": "pane_input_sent",
-            "payload": {"pane_id": pane_id, "words": words},
+            "payload": {"pane_id": pane_id, "reply": reply},
         });
         if let Err(message) = self.config.core.dispatch(event.to_string().into_bytes()) {
             hide_core::diagnostic!(json!({

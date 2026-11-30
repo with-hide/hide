@@ -439,12 +439,13 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
-/// A phone's write about to be made into a pane, with a reply's words.
+/// A phone's write about to be made into a pane; `reply` when it types the
+/// operator's words rather than keys.
 #[derive(Debug, Deserialize)]
 pub(super) struct PaneInputSentPayload {
     pub(super) pane_id: String,
     #[serde(default)]
-    pub(super) words: Option<String>,
+    pub(super) reply: bool,
 }
 
 /// The operator's Done on a person's turn (PRD ask-human B18), by the
@@ -2711,8 +2712,8 @@ impl Runtime {
             Event::StrayHandOff(payload) => self.hand_off_stray(payload),
             Event::PaneInputSent(payload) => {
                 self.note_delivery_key(&payload.pane_id, "phone");
-                if let Some(words) = &payload.words {
-                    self.turns.typing(&payload.pane_id, words);
+                if payload.reply {
+                    self.turns.typing(&payload.pane_id);
                 }
                 false
             }

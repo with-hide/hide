@@ -983,11 +983,10 @@ impl Runtime {
         if choice.is_none() {
             self.note_delivery_key_at(&payload.pane_id, unix_milliseconds());
         }
-        // Before the write too, so the turn the words begin is never laid
-        // before they are kept (`agent_turn`, words given back). A send with
-        // files is not given back: its files were staged for it alone.
-        if choice.is_none() && payload.paths.is_empty() {
-            self.turns.typing(&payload.pane_id, &payload.text);
+        // Before the write too, so the turn the words begin is never read
+        // before the core knows it is the operator's (`Turns::typing`).
+        if choice.is_none() {
+            self.turns.typing(&payload.pane_id);
         }
         let command = choice.is_some();
         let request_id = payload.request_id.clone();
