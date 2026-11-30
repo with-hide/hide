@@ -129,9 +129,12 @@ pub(crate) struct ProjectedTurn {
     pub generation: u64,
     /// When the latest turn began (`agent_turn::row_time`): the running
     /// turn's start, the start of the turn a wait goes on with, or at rest
-    /// the start of the turn the agent rested from, which took the input
-    /// typed before it.
+    /// the start of the turn the agent rested from.
     pub started_at_unix_ms: Option<u64>,
+    /// The last time the agent took input and set to work
+    /// (`AgentTurn::took_input_at_unix_ms`): input typed before it was
+    /// taken, such as a prompt or the answer to a menu.
+    pub took_input_at_unix_ms: Option<u64>,
     /// When the turn last rested, while it rests (`AgentTurn::rested_at_unix_ms`).
     pub rested_at_unix_ms: Option<u64>,
 }
@@ -252,23 +255,25 @@ impl Observation {
         (self.actor.name != self.raw_pane_id).then_some(self.actor.name.as_str())
     }
 
-    /// Input hide routed after the last submission, the last start of work
-    /// and the input the operator last released: an unsent draft, a prompt
-    /// Esc brought back, a recalled input.
+    /// Input hide routed after the last submission, the last time the
+    /// agent took input and set to work, and the input the operator last
+    /// released: an unsent draft, a prompt Esc brought back, a recalled
+    /// input.
     pub(crate) fn unsent_draft(&self) -> bool {
         self.last_input_at_unix_ms
             > self
                 .last_submit_at_unix_ms
-                .max(self.turn_started_at())
+                .max(self.took_input_at())
                 .max(self.released_input_at_unix_ms)
     }
 
-    /// When the pane's turn began, as last laid (`ProjectedTurn`); 0 when no
-    /// turn ran. Input hide sent before it was consumed by that turn, such
-    /// as the answer to a menu.
-    pub(crate) fn turn_started_at(&self) -> u64 {
+    /// The last time the agent took input and set to work, as its turn was
+    /// last laid (`ProjectedTurn::took_input_at_unix_ms`); 0 when it never
+    /// did. Input hide sent before it was consumed, such as the answer to a
+    /// menu.
+    pub(crate) fn took_input_at(&self) -> u64 {
         self.projected
-            .and_then(|projected| projected.started_at_unix_ms)
+            .and_then(|projected| projected.took_input_at_unix_ms)
             .unwrap_or(0)
     }
 
@@ -318,6 +323,10 @@ impl Runtime {
         let mut excess = false;
         let mut unreadable_moved = false;
         let engine = self.read_mark(device);
+        // What the device's node reads of a session; unknown while the link
+        // is down.
+        let link = self.linked_node(device).ok().map(|(_, link)| link);
+        let readers = link.as_ref().and_then(|link| link.reader_features());
         for agent in &payload.agents {
             let (Some(pane), Some(name), Some(kind)) = (
                 agent.pane_id.as_deref(),
@@ -330,7 +339,7 @@ impl Runtime {
             if ![pane, name, kind]
                 .into_iter()
                 .all(crate::delivery::valid_key)
-                || !crate::agent_state::agent_turn::screen_named_as(
+                || !crate::agent_state::agent_turn::screen_valid_as(
                     status,
                     crate::delivery::valid_key,
                 )
@@ -405,13 +414,18 @@ impl Runtime {
                         .map(|watch| watch.status_changed_at_unix_ms)
                 })
                 .unwrap_or(now);
-            // Turn reporting is a session-format fact, independent of letters
-            // and bell eligibility. An unread turn-capable session stays held.
+            // Turn reporting is the session record's, independent of
+            // letters and bell eligibility. An unread turn-capable session
+            // stays held.
             let session_kind = hide_session::Agent::from_kind(kind);
             let turn = match session_kind {
-                Some(kind) if kind.reports_turns() => labels
-                    .and_then(|labels| labels.waiting(agent))
-                    .map_or(Turn::Unread, |_| Turn::Read),
+                Some(kind)
+                    if crate::agent_state::agent_turn::record_reports_turns(kind, readers) =>
+                {
+                    labels
+                        .and_then(|labels| labels.waiting(agent))
+                        .map_or(Turn::Unread, |_| Turn::Read)
+                }
                 _ => Turn::NotReported,
             };
             let unreadable = (turn == Turn::Unread)
@@ -623,6 +637,7 @@ impl Runtime {
                 phase: turn.shown.phase,
                 generation: pass.0,
                 started_at_unix_ms: crate::agent_state::agent_turn::row_time(&turn.shown),
+                took_input_at_unix_ms: turn.took_input_at_unix_ms,
                 rested_at_unix_ms: turn.rested_at_unix_ms,
             });
         }
@@ -1380,7 +1395,7 @@ impl Runtime {
         let Some(observation) = self.delivery_observations.get_mut(pane_id) else {
             return;
         };
-        let started = observation.turn_started_at();
+        let started = observation.took_input_at();
         if !observation
             .projected
             .is_some_and(|projected| projected.working())
@@ -1626,11 +1641,11 @@ impl Runtime {
             let known_empty = hook > 0
                 && observation.last_input_at_unix_ms <= hook
                 && observation.hide_typed_at_unix_ms <= hook
-                && observation.turn_started_at() >= hook
+                && observation.took_input_at() >= hook
                 && observation
                     .projected
                     .and_then(|projected| projected.rested_at_unix_ms)
-                    .is_some_and(|rested| rested >= observation.turn_started_at())
+                    .is_some_and(|rested| rested >= observation.took_input_at())
                 && !observation.unsent_draft()
                 && Self::composer_at_rest(observation, now);
             if !known_empty || attempted.get(&observation.actor.pane_id) == Some(&hook) {
@@ -2279,7 +2294,7 @@ impl Runtime {
         };
         let target = match &command {
             Command::Send { .. } if repeated => retry.map(|recipient| Observation {
-                status: "repeated".into(),
+                status: crate::agent_state::agent_turn::Screen::repeated(),
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
             Command::Send { .. } if core_target.is_some() => core_target,
@@ -3799,6 +3814,7 @@ pub(crate) mod tests {
                 phase: turn.shown.phase,
                 generation: self.observed_generation,
                 started_at_unix_ms: kept.and_then(|kept| kept.started_at_unix_ms),
+                took_input_at_unix_ms: kept.and_then(|kept| kept.took_input_at_unix_ms),
                 rested_at_unix_ms: kept.and_then(|kept| kept.rested_at_unix_ms),
             });
             self
@@ -3811,6 +3827,7 @@ pub(crate) mod tests {
             }
             if let Some(projected) = self.projected.as_mut() {
                 projected.started_at_unix_ms = Some(at);
+                projected.took_input_at_unix_ms = Some(at);
             }
         }
 
@@ -3823,6 +3840,7 @@ pub(crate) mod tests {
             if let Some(projected) = self.projected.as_mut() {
                 if projected.working() {
                     projected.started_at_unix_ms = Some(at);
+                    projected.took_input_at_unix_ms = Some(at);
                 } else {
                     projected.rested_at_unix_ms = Some(at);
                 }
@@ -3849,13 +3867,14 @@ pub(crate) mod tests {
         let read = (
             observation.last_input_at_unix_ms,
             observation.last_submit_at_unix_ms,
-            observation.turn_started_at(),
+            observation.took_input_at(),
         );
         if reset {
             observation.last_input_at_unix_ms = 0;
             observation.last_submit_at_unix_ms = 0;
             if let Some(projected) = observation.projected.as_mut() {
                 projected.started_at_unix_ms = None;
+                projected.took_input_at_unix_ms = None;
             }
         }
         read

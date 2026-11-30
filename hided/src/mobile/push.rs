@@ -926,6 +926,22 @@ mod tests {
         let next = transitions.observe(&done("2000")).0;
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].state, NoticeState::Done);
+        // A restart starts over from the next look, which seeds: the turn
+        // already announced is not announced again, and the next one is.
+        transitions.reset();
+        assert!(transitions.observe(&done("2000")).0.is_empty(), "a restart");
+        assert!(transitions.observe(&working).0.is_empty());
+        assert_eq!(transitions.observe(&done("3000")).0.len(), 1);
+        // A device's link ends and its row comes back Done: that turn is
+        // no news, and the next finish is, its number past every earlier one.
+        let gone = project(&rest(json!([])), "local");
+        assert!(transitions.observe(&gone).0.is_empty());
+        assert!(
+            transitions.observe(&done("3000")).0.is_empty(),
+            "a device's return"
+        );
+        assert!(transitions.observe(&working).0.is_empty());
+        assert_eq!(transitions.observe(&done("4000")).0.len(), 1);
     }
 
     #[test]

@@ -44,7 +44,7 @@ use super::input::{OperatorInput, Submit};
 use super::overlay::LabelOverlay;
 use super::record::{MetadataWrite, RecordBinding, RecordConnection};
 use super::store::{LabelStore, PaneRecord};
-use crate::agent_state::agent_turn::{self, Screen};
+use crate::agent_state::agent_turn::{self, Screen, ScreenRead};
 use crate::links::ledger::{
     FlowChange, LedgerAnswer, LedgerCall, LedgerContext, LedgerUpdate, RecordedRequest,
     RequestSummary, SUMMARY_BATCH, SessionIdentity, SessionMetadata, WorkAuthor,
@@ -421,7 +421,10 @@ fn refusal_clears_by_itself(reason: &str) -> bool {
 
 struct PaneState {
     agent: Agent,
-    status: String,
+    status: ScreenRead,
+    /// The engine's own word for the screen, which the link ledger keeps
+    /// as the session's native state.
+    native_state: Option<String>,
     reference: Option<(String, String)>,
     reference_token: Option<String>,
     reported_reference: Option<String>,
@@ -676,10 +679,9 @@ impl LabelWorker {
             // difference says nothing about what ran (`forget_engine_state`).
             let recount = std::mem::take(&mut record.seq_of_earlier_engine);
             let seq_moved = !recount && record.state_change_seq != observed.state_change_seq;
-            let was_stopped = matches!(record.agent_status.as_deref(), Some("idle" | "done"));
-            let was_working = record.agent_status.as_deref() == Some("working");
-            let status = agent_turn::screen_for_record_reader(RecordReader(()), &observed.status)
-                .unwrap_or_else(|| "unknown".to_owned());
+            let was_stopped = record.agent_status == Some(ScreenRead::AtRest);
+            let was_working = record.agent_status == Some(ScreenRead::Working);
+            let status = agent_turn::screen_for_record_reader(RecordReader(()), &observed.status);
             let restoring = record.status_before_engine.is_some();
             if record.state_change_seq != observed.state_change_seq {
                 record.state_change_seq = observed.state_change_seq;
@@ -694,16 +696,16 @@ impl LabelWorker {
             // nothing the agent did, so only a settled state other than the
             // one before it moves the time a question's wait is dated by
             // (operator report 2026-11-14: every restart dated every wait anew).
-            if restoring && observed.state_change_seq != 0 && status != "unknown" {
-                if record.status_before_engine.as_deref() != Some(status.as_str()) {
+            if restoring && observed.state_change_seq != 0 && status != ScreenRead::Unknown {
+                if record.status_before_engine != Some(status) {
                     record.changed_unix_ms = now_unix_ms;
                     self.dirty = true;
                 }
                 record.status_before_engine = None;
             }
-            let status_moved = record.agent_status.as_deref() != Some(status.as_str());
+            let status_moved = record.agent_status != Some(status);
             if status_moved {
-                record.agent_status = Some(status.clone());
+                record.agent_status = Some(status);
                 self.dirty = true;
             }
             // A running agent is not waiting on anyone: the last turn's end
@@ -712,10 +714,10 @@ impl LabelWorker {
             // permission prompt) ran in between, even when its working state
             // came and went inside one burst of the engine events and was never
             // seen here.
-            let ran = status == "working"
+            let ran = status == ScreenRead::Working
                 || (seq_moved
                     && was_stopped
-                    && matches!(status.as_str(), "idle" | "done" | "blocked"));
+                    && matches!(status, ScreenRead::AtRest | ScreenRead::Asking));
             if ran
                 && record
                     .end
@@ -739,7 +741,7 @@ impl LabelWorker {
             // until it lands, fails or the agent runs again. A state first
             // seen here, or one a read already settled, owes nothing.
             record.turn_end_owed = if !agent.reports_wake_devices()
-                || !matches!(status.as_str(), "idle" | "done")
+                || status != ScreenRead::AtRest
                 || reference_token.is_none()
                 || !self.generator.held()
                 || record.turns_seq == Some(observed.state_change_seq)
@@ -765,7 +767,7 @@ impl LabelWorker {
             record.notice_owed = if !asks
                 || !self.generator.held()
                 || reference_token.is_none()
-                || !matches!(status.as_str(), "idle" | "done")
+                || status != ScreenRead::AtRest
             {
                 None
             } else if seq_moved {
@@ -802,6 +804,10 @@ impl LabelWorker {
                         PaneState {
                             agent,
                             status,
+                            native_state: agent_turn::screen_word_for_ledger(
+                                RecordReader(()),
+                                &observed.status,
+                            ),
                             reference: observed.reference.clone(),
                             reference_token: reference_token.clone(),
                             reported_reference: reference_token.clone(),
@@ -891,22 +897,24 @@ impl LabelWorker {
                     if seq_moved || status_moved {
                         pane.read_retries = 0;
                         pane.needs_read = true;
-                        pane.follow_up_armed = status == "working";
+                        pane.follow_up_armed = status == ScreenRead::Working;
                     }
                     // The turn works again: its end, when it comes, waits
                     // for its context afresh.
-                    if status == "working" {
+                    if status == ScreenRead::Working {
                         pane.context_wait = None;
                     }
                     // A stop waiting for its answer ends when the agent works
                     // again or another stop comes, and its read with it.
                     if pane.answer_unwritten.as_ref().is_some_and(|wait| {
-                        status == "working" || wait.stop != observed.state_change_seq
+                        status == ScreenRead::Working || wait.stop != observed.state_change_seq
                     }) {
                         pane.answer_unwritten = None;
                     }
                     pane.agent = agent;
                     pane.status = status;
+                    pane.native_state =
+                        agent_turn::screen_word_for_ledger(RecordReader(()), &observed.status);
                     pane.reported_reference = reference_token;
                     pane.cwd = observed.cwd.clone();
                     pane.account = observed.account.clone();
@@ -1997,7 +2005,7 @@ impl LabelWorker {
         let mut failed_tools = transcript.failed_tools.clone();
         // A stopped agent's turn is over once its records are read through.
         if !transcript.has_more
-            && matches!(pane.status.as_str(), "idle" | "done")
+            && pane.status == ScreenRead::AtRest
             && let Some(tools) = pane.tools.as_mut()
         {
             failed_tools.extend(tools.end_turn());
@@ -2017,7 +2025,7 @@ impl LabelWorker {
                 .and_then(hide_session::turns::TurnTracker::waiting)
                 == Some(hide_session::turns::Waiting::Question))
             .then_some("question"),
-            (pane.status == "blocked").then_some("blocked"),
+            (pane.status == ScreenRead::Asking).then_some("blocked"),
         ];
         if let Some(session) = session {
             if pane
@@ -2194,7 +2202,10 @@ impl LabelWorker {
                         session,
                         native_title: record.facts.title.clone(),
                         manual_title: record.facts.custom_title.clone(),
-                        state: pane.status.clone(),
+                        state: pane
+                            .native_state
+                            .clone()
+                            .unwrap_or_else(|| "unknown".to_owned()),
                     },
                 ] {
                     if let Err(code) = client.ledger(update) {
@@ -2258,7 +2269,7 @@ impl LabelWorker {
         // read shortly after, rather than naming the task at its end.
         if armed
             && let Some(pane) = self.panes.get_mut(pane_id)
-            && pane.status == "working"
+            && pane.status == ScreenRead::Working
             && self.analysis_in_flight == submitted_before
             && !self.waiting.iter().any(|id| id == pane_id)
         {
@@ -2306,7 +2317,7 @@ impl LabelWorker {
         let owner = record.owner.as_ref().filter(|_| {
             !pane.agent.requires_native_file_proof()
                 && stop_unwritten(
-                    &pane.status,
+                    pane.status,
                     pane.events.make_contiguous(),
                     record.turns.as_ref(),
                 )
@@ -2605,10 +2616,13 @@ impl LabelWorker {
             return false;
         }
         let events = pane.events.make_contiguous();
-        let working = pane.status == "working";
+        let working = pane.status == ScreenRead::Working;
         // An interruption is the user's own act, not a new task: the turn is
         // settled and no request is spent on it. How the turn ended is the
-        // session record's one answer, the one the turn reads (ADR 0064).
+        // session record's one answer, the one the turn reads (ADR 0064). A
+        // turn the record reads unanswered is not settled here: Claude Code
+        // writes its answer after the stop, and the read that finds it
+        // judges the end.
         let stopped = record
             .turn_ended()
             .is_some_and(|(_, ended)| ended == hide_session::turns::TurnEnded::Interrupted);
@@ -3053,7 +3067,7 @@ impl LabelWorker {
                 && self
                     .panes
                     .get(pane_id)
-                    .is_some_and(|pane| pane.status == "working"));
+                    .is_some_and(|pane| pane.status == ScreenRead::Working));
         match result {
             Ok((provider, mut analysis)) => {
                 // How the stopped turn ends, settled once against the turn's
@@ -3649,17 +3663,17 @@ fn owed_requests(
 /// without a result, owes the call the dialog asks about, wherever it falls
 /// in the turn ([`hide_session::turns::TurnTracker::holds_open_call`]).
 fn stop_unwritten(
-    status: &str,
+    status: ScreenRead,
     events: &[LabelEvent],
     turns: Option<&hide_session::turns::TurnTracker>,
 ) -> bool {
     match status {
-        "idle" | "done" => {
+        ScreenRead::AtRest => {
             newest_user_is_last(events)
                 || turns.is_some_and(hide_session::turns::TurnTracker::end_unrecorded)
         }
-        "blocked" => turns.is_some_and(|turns| !turns.holds_open_call()),
-        _ => false,
+        ScreenRead::Asking => turns.is_some_and(|turns| !turns.holds_open_call()),
+        ScreenRead::Working | ScreenRead::Unknown => false,
     }
 }
 

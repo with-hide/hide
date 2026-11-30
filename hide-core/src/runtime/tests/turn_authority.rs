@@ -35,6 +35,11 @@ enum Read {
     AsyncQuestion,
     /// A turn that ran and was interrupted.
     Interrupted,
+    /// A turn that began and has written nothing of the agent's yet.
+    Begun,
+    /// A turn stopped before anything of the agent's was written: Codex
+    /// records it aborted with no reply, a turn that never ran.
+    StoppedUnanswered,
 }
 
 fn marks(reads: &[Read]) -> Vec<TurnMark> {
@@ -63,6 +68,17 @@ fn marks(reads: &[Read]) -> Vec<TurnMark> {
                     mode: TurnMode::Other,
                 },
                 TurnMark::Reply,
+                TurnMark::Aborted { turn: turn.clone() },
+            ],
+            Read::Begun => vec![TurnMark::Started {
+                turn: turn.clone(),
+                mode: TurnMode::Other,
+            }],
+            Read::StoppedUnanswered => vec![
+                TurnMark::Started {
+                    turn: turn.clone(),
+                    mode: TurnMode::Other,
+                },
                 TurnMark::Aborted { turn: turn.clone() },
             ],
             Read::AsyncQuestion => vec![
@@ -94,27 +110,22 @@ struct Seen {
 /// One sync pass over `witnesses`, then an hour with no key and no change
 /// of the engine's state; the runtime and the pane's agent as the ledger names it.
 fn synced(witnesses: &Witnesses) -> (Runtime, crate::delivery::Actor) {
+    synced_on(witnesses, None)
+}
+
+/// [`synced`] on a node whose session reader advertises `readers`, as a
+/// node of another build does; `None` keeps this build's.
+fn synced_on(
+    witnesses: &Witnesses,
+    readers: Option<hide_node_link::sessions::ReaderFeatures>,
+) -> (Runtime, crate::delivery::Actor) {
     let mut runtime = runtime();
+    if let Some(readers) = readers {
+        let node = runtime.own_node();
+        runtime.use_own_node(Arc::new(Readers { node, readers }));
+    }
     if let Some(turn) = witnesses.hook {
-        let report = hide_node_link::panes::HookStatusReport {
-            runtime: hide_agent_adapter::adapter(witnesses.kind)
-                .expect("a known agent")
-                .id
-                .to_owned(),
-            version: hide_agent_hooks::HOOK_VERSION,
-            session: Some(NATIVE.to_owned()),
-            turn: Some(turn),
-            counts: None,
-            subagents: None,
-            session_start: false,
-            waiting: None,
-            account: None,
-            refused: None,
-            asked: None,
-        };
-        runtime
-            .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
-            .expect("the report is recorded");
+        hook_reports(&mut runtime, witnesses.kind, turn);
     }
     let (payload, overlay) = sync_inputs(witnesses);
     // A sync pass's ingest observes the engine's list for delivery and lays the
@@ -139,6 +150,53 @@ fn synced(witnesses: &Witnesses) -> (Runtime, crate::delivery::Actor) {
     (runtime, actor)
 }
 
+/// This machine's node, advertising the session readers of another build.
+struct Readers {
+    node: Arc<dyn crate::node_access::NodeLink>,
+    readers: hide_node_link::sessions::ReaderFeatures,
+}
+
+impl crate::node_access::NodeLink for Readers {
+    fn call(
+        &self,
+        call: hide_node_link::protocol::Call,
+        timeout: std::time::Duration,
+    ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+        self.node.call(call, timeout)
+    }
+
+    fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+        Some(&self.readers)
+    }
+
+    fn in_process(&self) -> bool {
+        self.node.in_process()
+    }
+}
+
+/// The pane's hook reports `turn` for `kind`'s session.
+fn hook_reports(runtime: &mut Runtime, kind: &str, turn: HookTurn) {
+    let report = hide_node_link::panes::HookStatusReport {
+        runtime: hide_agent_adapter::adapter(kind)
+            .expect("a known agent")
+            .id
+            .to_owned(),
+        version: hide_agent_hooks::HOOK_VERSION,
+        session: Some(NATIVE.to_owned()),
+        turn: Some(turn),
+        counts: None,
+        subagents: None,
+        session_start: false,
+        waiting: None,
+        account: None,
+        refused: None,
+        asked: None,
+    };
+    runtime
+        .ingest_hook_status(crate::node::TEST_NODE, PANE, &report)
+        .expect("the report is recorded");
+}
+
 /// The engine's list and the session read's overlay one sync pass reads for
 /// `witnesses`, at the engine's state sequence 4.
 fn sync_inputs(
@@ -154,16 +212,28 @@ fn sync_inputs_at(
     seq: u64,
     unrecorded: bool,
 ) -> (SessionSnapshotPayload, crate::labels::overlay::LabelOverlay) {
+    sync_inputs_read_at(witnesses, seq, seq, unrecorded)
+}
+
+/// The same, with the session read made under the engine's earlier state
+/// `read_seq`: the read of `seq` is still to land.
+fn sync_inputs_read_at(
+    witnesses: &Witnesses,
+    seq: u64,
+    read_seq: u64,
+    unrecorded: bool,
+) -> (SessionSnapshotPayload, crate::labels::overlay::LabelOverlay) {
     let mut turns = hide_session::turns::TurnTracker::default();
     for (offset, mark) in marks(witnesses.session).iter().enumerate() {
         turns.fold(offset as u64 * 10, mark);
     }
     let owner = hide_session::label_reference_token(witnesses.kind, "id", NATIVE);
     let record = crate::labels::store::PaneRecord {
-        unrecorded: unrecorded.then(|| (owner.clone().expect("a reference"), seq)),
+        unrecorded: unrecorded.then(|| (owner.clone().expect("a reference"), read_seq)),
         owner,
         turns: Some(turns),
-        turns_seq: Some(seq),
+        turns_seq: Some(read_seq),
+        turns_at_rest: read_seq == seq && matches!(witnesses.engine_status, "idle" | "done"),
         ..Default::default()
     };
     let overlay = crate::labels::overlay::LabelOverlay::of_records(
@@ -439,6 +509,148 @@ fn a_newer_state_is_observed_and_laid_in_one_step() {
         verdict(&runtime, &actor, now, now),
         Err(Hold::SessionUnread)
     );
+}
+
+/// An agent whose screen the engine has not read yet (`unknown`: a pane just
+/// started, or restored until its holder reads the screen again) is still
+/// observed, so its own commands (`hide inbox`) answer from its pane.
+#[test]
+fn an_agent_whose_screen_reads_unknown_is_observed() {
+    let (_, actor) = synced(&Witnesses {
+        kind: "omp",
+        engine_status: "unknown",
+        hook: None,
+        session: &[],
+    });
+    assert_eq!(actor.pane_id, PANE);
+}
+
+/// Codex reports its own interrupt (`Interrupt`, the hook's idle) before
+/// the session read of the stop lands, and that read finds the turn aborted
+/// with nothing of the agent's in it, a turn that never ran. In the live check
+/// of #3298 the row's end said interrupted, then never ran, from one stop. The
+/// end waits for the read made after the stop: none, then never ran.
+#[test]
+fn a_stop_the_agent_s_hook_reports_ends_once_when_its_read_lands() {
+    use crate::model::{TurnEnd, TurnPhase};
+    let working = Witnesses {
+        kind: "codex",
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+    };
+    let (mut runtime, _) = synced(&working);
+    assert_eq!(shown_turn(&runtime).phase, TurnPhase::Working);
+    hook_reports(&mut runtime, "codex", HookTurn::Idle);
+    let stopped = Witnesses {
+        engine_status: "idle",
+        ..working
+    };
+    let (payload, overlay) = sync_inputs_read_at(&stopped, 5, 4, false);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let before_read = shown_turn(&runtime);
+    assert_eq!(
+        (before_read.phase, before_read.ended),
+        (TurnPhase::Working, None),
+        "the stop's read is still to land"
+    );
+    ingest_at(
+        &mut runtime,
+        &Witnesses {
+            session: &[Read::StoppedUnanswered],
+            ..stopped
+        },
+        5,
+        false,
+    );
+    assert_eq!(shown_turn(&runtime).ended, Some(TurnEnd::NeverRan));
+}
+
+/// Review of #3298, verify F1: Claude Code's `Stop` reaches the core before
+/// the session read that says the turn goes on to wait on its background
+/// shell or its children. Said finished in that gap, the turn's one notice
+/// went out before the wait, and a parent counting the child read it at
+/// rest. Until a read made after the stop lands the turn still works: no
+/// end, no Done group and no notice key; the read then settles it.
+#[test]
+fn a_stop_the_agent_s_hook_reports_is_no_finish_until_its_read_lands() {
+    use crate::model::{TurnEnd, TurnPhase};
+    let working = Witnesses {
+        kind: "claude",
+        engine_status: "working",
+        hook: Some(HookTurn::Working),
+        session: &[Read::Begun],
+    };
+    let (mut runtime, _) = synced(&working);
+    hook_reports(&mut runtime, "claude", HookTurn::Done);
+    let stopped = Witnesses {
+        engine_status: "idle",
+        ..working
+    };
+    let (payload, overlay) = sync_inputs_read_at(&stopped, 5, 4, false);
+    let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+    let row = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|row| row.pane_id == PANE)
+            .expect("the agent is a row")
+            .clone()
+    };
+    let gap = row(&runtime);
+    assert_eq!((gap.turn.phase, gap.turn.ended), (TurnPhase::Working, None));
+    assert!(gap.group != "done" && gap.state.ask_keys.is_empty());
+    ingest_at(
+        &mut runtime,
+        &Witnesses {
+            session: &[Read::Finished],
+            ..stopped
+        },
+        5,
+        false,
+    );
+    let read = row(&runtime);
+    assert_eq!(
+        (read.turn.phase, read.turn.ended),
+        (TurnPhase::Resting, Some(TurnEnd::Done))
+    );
+    assert_eq!(read.group, "done");
+}
+
+/// A node of an older build reads no turn for an agent whose session reader
+/// came later (Pi's, protocol 24): the operator's line to that pane is never
+/// held for a read its node cannot make, while this build's node reads the
+/// turn and holds it until the read lands. (A letter's bell does not ring
+/// for Pi at all, so the line the input queue sends is where it shows.)
+#[test]
+fn a_line_is_held_for_a_turn_read_only_where_the_pane_s_node_reads_turns() {
+    let witnesses = Witnesses {
+        kind: "pi",
+        engine_status: "idle",
+        hook: None,
+        session: &[],
+    };
+    // The engine's state moves on, and the read of the new state is still
+    // to land.
+    let unread = |runtime: &mut Runtime| {
+        let (payload, overlay) = sync_inputs_read_at(&witnesses, 5, 4, false);
+        let _ = runtime.ingest_observed_session(payload, None, None, Some(overlay));
+        crate::delivery::doorbell::judge_operator(
+            runtime
+                .delivery_observations
+                .get(PANE)
+                .expect("the pane is observed"),
+        )
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    assert_eq!(unread(&mut runtime), Err(Hold::SessionUnread));
+    let (mut runtime, _) = synced_on(
+        &witnesses,
+        Some(hide_node_link::sessions::ReaderFeatures::protocol24()),
+    );
+    assert_eq!(unread(&mut runtime), Ok(()));
 }
 
 /// Review of #1954, P1: a question read in a sync pass while the engine's state
@@ -794,10 +1006,10 @@ fn a_prompt_the_last_turn_took_is_no_draft_once_the_turn_rests() {
 /// mission-115 turn-readers, row 3: the finished notice reads how the turn
 /// ended. A turn the agent's session says was interrupted is no finished
 /// turn, whatever the screen says, so the row stands in no Done group and
-/// says no finished notice; a turn that finished does, keyed by its start,
+/// says no finished notice; a turn that finished does, keyed by its number,
 /// so the notice is said once for that turn (`push::Transitions`).
 #[test]
-fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_start() {
+fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_number() {
     for kind in ["claude", "codex"] {
         let at = |status: &'static str, session: &'static [Read]| Witnesses {
             kind,
@@ -822,8 +1034,9 @@ fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_start() {
             let mut runtime = runtime();
             ingest_at(&mut runtime, &at("idle", &[]), 4, false);
             ingest_at(&mut runtime, &at("working", &[]), 5, false);
-            let started = shown_turn(&runtime).started_at_unix_ms;
-            assert!(started.is_some(), "{kind}");
+            let started = shown_turn(&runtime);
+            assert!(started.started_at_unix_ms.is_some(), "{kind}");
+            let number = started.number;
             ingest_at(
                 &mut runtime,
                 &Witnesses {
@@ -836,10 +1049,10 @@ fn only_a_turn_that_ended_done_is_finished_and_it_is_keyed_by_its_start() {
             let row = row(&runtime);
             assert_eq!(row.completed, completed, "{kind}");
             assert_eq!(row.group == "done", completed, "{kind}");
-            let key = started.map(|start| format!("done:{start}"));
+            let key = format!("done:{number}");
             assert_eq!(
                 row.state.ask_keys,
-                key.filter(|_| completed).into_iter().collect::<Vec<_>>(),
+                completed.then_some(key).into_iter().collect::<Vec<_>>(),
                 "{kind}"
             );
         }

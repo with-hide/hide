@@ -304,7 +304,7 @@ fn a_plan_put_up_for_review_waits_on_the_operator_until_the_agent_approves_it() 
     );
     // A working agent asks nothing yet.
     let mut working = vec![resting_row()];
-    working[0].activity = "working".into();
+    working[0].set_activity("working");
     runtime.lay_plan_reviews(crate::node::TEST_NODE, &mut working);
     assert!(working[0].user_turn.is_none());
 

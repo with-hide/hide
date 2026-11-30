@@ -41,7 +41,8 @@ pub(crate) struct ProjectedPane {
     pub terminal_id: String,
     pub restore_error: Option<String>,
     pub(crate) foreground_process: Option<String>,
-    pub(crate) agent_status: String,
+    /// The engine's screen, which only the turn module reads.
+    pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
     pub(crate) pane_id: String,
     pub(crate) workspace_id: String,
     pub(crate) tab_id: String,

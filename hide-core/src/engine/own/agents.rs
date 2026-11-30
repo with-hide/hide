@@ -594,6 +594,12 @@ pub(super) enum Status {
 }
 
 impl Status {
+    /// The screen as the core's turn module takes it, where the engine's
+    /// answer leaves it.
+    pub(super) fn screen(self) -> crate::agent_state::agent_turn::Screen {
+        crate::agent_state::agent_turn::Screen::reported(Some(self.as_str().to_owned()))
+    }
+
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Unknown => "unknown",

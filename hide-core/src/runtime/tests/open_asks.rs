@@ -172,7 +172,7 @@ fn a_question_still_waiting_holds_a_resting_root_row_in_needs_you_and_counts_the
 fn a_working_row_keeps_its_progress_and_carries_the_questions_for_its_mark() {
     let mut runtime = asking(vec![ask("m1", "스테이징 먼저 배포할까요?", ASKED)]);
     let mut working = row("working");
-    working.activity = "working".into();
+    working.set_activity("working");
     let row = laid(&mut runtime, working);
     assert_eq!(
         (row.user_turn.clone(), row.ask_subject.clone()),

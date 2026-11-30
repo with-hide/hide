@@ -1077,7 +1077,8 @@ async fn an_operator_notice_reaches_an_app_phone_through_the_relay() {
         &mut ledger,
         &[hide_core::delivery::watch::Reading {
             id: watch.id,
-            status: "idle".into(),
+            // The engine's word as the saved ledger carries it.
+            status: serde_json::from_value(json!("idle")).unwrap(),
             status_available: true,
             state_change_seq: Some(activity),
             engine: None,

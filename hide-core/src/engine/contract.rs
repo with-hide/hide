@@ -2045,7 +2045,7 @@ fn an_own_engine_claude_slept_with_its_hooked_conversation_wakes_resuming_it() {
         starts() == "\n"
             && engine
                 .agent_state(WAIT, &pane)
-                .is_ok_and(|state| state.status == "idle")
+                .is_ok_and(|state| state.status.to_string() == "idle")
     });
 
     // Its hook says which conversation it runs; the session projects it.

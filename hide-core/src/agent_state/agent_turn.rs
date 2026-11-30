@@ -72,8 +72,9 @@ impl schemars::JsonSchema for Screen {
 }
 
 impl Screen {
-    /// The state the engine reported, as it reported it.
-    pub fn reported(status: Option<String>) -> Self {
+    /// The state the engine reported, as it reported it: made only where
+    /// the engine's answer enters the core.
+    pub(crate) fn reported(status: Option<String>) -> Self {
         Self(status.filter(|status| status != "unknown"))
     }
 
@@ -103,17 +104,33 @@ impl Screen {
 impl Screen {
     /// The registration's pane closed, and no reopen brings it back.
     pub(crate) fn closed() -> Self {
-        Self::from("closed")
+        Self::named_as("closed")
     }
 
     /// A reopen is bringing the registration's pane back.
     pub(crate) fn reopening() -> Self {
-        Self::from("reopening")
+        Self::named_as("reopening")
     }
 
     /// The agent sleeps: its pane is gone until it is woken.
     pub(crate) fn asleep() -> Self {
-        Self::from("asleep")
+        Self::named_as("asleep")
+    }
+
+    /// A letter repeated to a registration that has no observation now: no
+    /// state the engine reads.
+    pub(crate) fn repeated() -> Self {
+        Self::named_as("repeated")
+    }
+
+    /// A sleeping agent's pane as its saved row draws it: at rest, done
+    /// when its last turn finished.
+    pub(crate) fn slept(completed: bool) -> Self {
+        Self::named_as(if completed { "done" } else { "idle" })
+    }
+
+    fn named_as(word: &str) -> Self {
+        Self::reported(Some(word.to_owned()))
     }
 
     /// Whether this is [`Screen::closed`].
@@ -122,9 +139,20 @@ impl Screen {
     }
 }
 
+/// Test builds only: no feature makes a screen from a word but the engine's
+/// report at its boundary ([`Screen::reported`]).
+#[cfg(test)]
 impl From<&str> for Screen {
     fn from(status: &str) -> Self {
         Self::reported(Some(status.to_owned()))
+    }
+}
+
+/// The screen's word for a message a person reads (an agent busy for a
+/// sleep, a log line); no decision reads it.
+impl std::fmt::Display for Screen {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.named().unwrap_or("unknown"))
     }
 }
 
@@ -188,11 +216,49 @@ pub(crate) fn composer_at_rest(screen: &Screen) -> bool {
     screen.resting()
 }
 
+/// Whether a fresh look at the screen finds the agent at rest, idle or done:
+/// the last look before its process is ended (agent sleep) or before keys go
+/// to a fork's new pane. Whether the agent's turn works is the turn's.
+pub(crate) fn screen_at_rest(screen: &Screen) -> bool {
+    screen.resting()
+}
+
+/// Whether a fresh look at the screen finds the agent at work, for a start
+/// that waits for the agent to take its first words.
+pub(crate) fn screen_shows_work(screen: &Screen) -> bool {
+    screen.working()
+}
+
+/// Whether a fresh look at the screen finds a prompt holding the pane, for a
+/// start's answer that says what its screen asks.
+pub(crate) fn screen_holds_prompt(screen: &Screen) -> bool {
+    screen.blocked()
+}
+
 /// Whether the screen says where the agent is. A restored pane reports
 /// `unknown` until its holder has read the screen again (status-model.md,
 /// Across an engine restart), which is no state.
 pub(crate) fn screen_known(screen: &Screen) -> bool {
     screen.named().is_some()
+}
+
+/// Whether the session record of `agent`, read by a node that advertises
+/// `readers`, reports its turns: the format reports them and the node reads
+/// them. A node of an older build reads no turn for an agent whose reader
+/// came later (Pi's), so a pane there is read on the
+/// screen's word and never waits for a read its node cannot make. With the
+/// node's readers unknown (its link down), the format's word stands.
+pub(crate) fn record_reports_turns(
+    agent: hide_session::Agent,
+    readers: Option<&hide_node_link::sessions::ReaderFeatures>,
+) -> bool {
+    agent.reports_turns()
+        && readers.is_none_or(|readers| {
+            readers.supports(
+                agent.as_str(),
+                hide_node_link::sessions::ReaderFeature::Turns,
+            )
+        })
 }
 
 /// Whether the screen's state, where the engine named one, is in
@@ -201,28 +267,71 @@ pub(crate) fn screen_valid_as(screen: &Screen, valid: impl Fn(&str) -> bool) -> 
     screen.named().is_none_or(valid)
 }
 
-/// The screen's state as the engine named it, for the session record's own
-/// reader alone, which only it can prove to be ([`RecordReader`]): it
-/// reads the session when the screen moves and dates what it read by the
-/// state it was read under, so it produces the record the turn reads and
-/// never a turn's phase or end. No other place takes the screen's state;
-/// they ask the turn.
-pub(crate) fn screen_for_record_reader(_: RecordReader, screen: &Screen) -> Option<String> {
-    screen.0.clone()
+/// What the session record's own reader takes of the screen, which only it
+/// can prove to be ([`RecordReader`]): it reads the session when the screen
+/// stops, since the turn's end waits for that very read (#902), and dates
+/// what it read by the state it was read under, so it makes the record the
+/// turn reads and never a turn's phase or end. No other place takes the
+/// screen's state; they ask the turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScreenRead {
+    Working,
+    /// A prompt holds the pane.
+    Asking,
+    /// Idle or done.
+    AtRest,
+    /// The engine names no state.
+    Unknown,
 }
 
-/// The phase the screen alone says, for a state no turn was laid for (a pane
-/// whose pass laid none yet): the engine's word, the last rank.
-pub(crate) fn screen_phase(screen: &Screen) -> TurnPhase {
-    if screen.blocked() {
-        TurnPhase::Asking
-    } else if screen.working() {
-        TurnPhase::Working
-    } else if screen.resting() {
-        TurnPhase::Resting
-    } else {
-        TurnPhase::Unknown
+impl ScreenRead {
+    /// The word kept in the label store, which reads both rests alike.
+    fn word(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Asking => "blocked",
+            Self::AtRest => "idle",
+            Self::Unknown => "unknown",
+        }
     }
+}
+
+impl serde::Serialize for ScreenRead {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.word())
+    }
+}
+
+/// Read back from the store as the engine's word was kept, `done` among them.
+impl<'de> serde::Deserialize<'de> for ScreenRead {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let screen = Screen::reported(Some(String::deserialize(deserializer)?));
+        Ok(read_screen(&screen))
+    }
+}
+
+fn read_screen(screen: &Screen) -> ScreenRead {
+    if screen.working() {
+        ScreenRead::Working
+    } else if screen.blocked() {
+        ScreenRead::Asking
+    } else if screen.resting() {
+        ScreenRead::AtRest
+    } else {
+        ScreenRead::Unknown
+    }
+}
+
+/// The screen as the record's reader takes it ([`ScreenRead`]).
+pub(crate) fn screen_for_record_reader(_: RecordReader, screen: &Screen) -> ScreenRead {
+    read_screen(screen)
+}
+
+/// The engine's own word for the screen, which the link ledger keeps as a
+/// session's native state (`hide session show`'s `native_state`, a CLI
+/// contract), for the record's reader that writes it.
+pub(crate) fn screen_word_for_ledger(_: RecordReader, screen: &Screen) -> Option<String> {
+    screen.0.clone()
 }
 
 /// Whether a pane beside the ones a close takes may still be closed with
@@ -230,12 +339,6 @@ pub(crate) fn screen_phase(screen: &Screen) -> TurnPhase {
 /// when the operator approved closing it so.
 pub(crate) fn close_allows(screen: &Screen, approved: bool) -> bool {
     screen.resting() || (approved && (screen.working() || screen.blocked()))
-}
-
-/// Whether the screen's state is named in characters `valid` allows, as a
-/// ledger key must be.
-pub(crate) fn screen_named_as(screen: &Screen, valid: impl Fn(&str) -> bool) -> bool {
-    screen.named().is_some_and(valid)
 }
 
 /// The turn the pane's own session's hook last reported, and whether every
@@ -248,16 +351,35 @@ pub(crate) fn screen_named_as(screen: &Screen, valid: impl Fn(&str) -> bool) -> 
 pub struct Hook {
     turn: Option<HookTurn>,
     question: bool,
+    /// The hook reported its turn stopped (Claude Code's `Stop`, Codex's
+    /// `Interrupt`) under an engine state the session's last read came
+    /// before: the read that says how the turn ended, and what it still
+    /// waits on, is still to land.
+    stop_unread: bool,
 }
 
 impl Hook {
     /// What the hook reported: its turn, and whether its wait is the
     /// agent's own question.
     pub(crate) fn reported(turn: Option<HookTurn>, question: bool) -> Self {
-        Self { turn, question }
+        Self {
+            turn,
+            question,
+            stop_unread: false,
+        }
+    }
+
+    /// The same report, with the read of its stop still to land.
+    pub(crate) fn stop_unread(self, unread: bool) -> Self {
+        Self {
+            stop_unread: unread,
+            ..self
+        }
     }
 }
 
+/// Test builds only: the hook facts lay a pane's hook ([`Hook::reported`]).
+#[cfg(test)]
 impl From<Option<HookTurn>> for Hook {
     fn from(turn: Option<HookTurn>) -> Self {
         Self::reported(turn, false)
@@ -385,6 +507,12 @@ fn screen(agent: &SessionAgentPayload) -> &Screen {
 /// What the session's last complete read says of the turn, if it was read.
 fn record(agent: &SessionAgentPayload) -> Option<&Record> {
     agent.facts.as_ref().map(|facts| &facts.record)
+}
+
+/// The engine state the session's last read was made under, for the hook
+/// facts to tell whether a stop their hook reported was read since.
+pub(crate) fn read_seq(agent: &SessionAgentPayload) -> Option<u64> {
+    record(agent).and_then(|record| record.seq)
 }
 
 /// How a session read ended a hook's turn that the hook itself has not
@@ -672,9 +800,10 @@ fn turn_interrupted(agent: &SessionAgentPayload) -> bool {
 /// The activity axis: the hook's turn first, then the engine's `agent_status`. A
 /// state the engine does not name is reported as unknown rather than folded into
 /// idle (engineering rule 4). A turn that just ended whose session read has
-/// not landed is not a stop yet: whether a background task will wake the
-/// agent is not known, and a row announced as finished there is taken back
-/// when the read lands (#902). It goes on as it was. A pane whose terminal
+/// not landed is not a stop yet, whether the hook or the engine said it
+/// ended: whether a background task will wake the agent is not known, and a
+/// row announced as finished there is taken back when the read lands (#902).
+/// It goes on as it was. A pane whose terminal
 /// failed to restore runs no process, so its agent is stopped with nothing to
 /// interrupt, never unknown: the engine reports it `unknown` for good, and reading
 /// that as an unread activity would ask for a status check nothing can give.
@@ -687,6 +816,9 @@ pub(crate) fn agent_activity(agent: &SessionAgentPayload) -> AgentActivity {
     }
     match hook_turn(agent) {
         Some(HookTurn::Working) => return AgentActivity::Working,
+        Some(HookTurn::Done | HookTurn::Idle) if agent.hook.stop_unread => {
+            return AgentActivity::Working;
+        }
         // An agent that asks goes on only once it is answered.
         Some(HookTurn::Done | HookTurn::Idle | HookTurn::Waiting) => {
             return AgentActivity::Stopped;
@@ -723,6 +855,11 @@ pub(crate) struct AgentTurn {
     /// When the turn last rested, in epoch ms, while it rests: the pass that
     /// saw it end, or the first pass that saw the pane at rest.
     pub rested_at_unix_ms: Option<u64>,
+    /// The last time the agent took input and set to work, in epoch ms: a
+    /// turn's start, or the turn going on after the operator answered its
+    /// ask or after its wait. Input typed before it was taken; only the
+    /// letter doorbell's draft clock reads it, and no screen shows it.
+    pub took_input_at_unix_ms: Option<u64>,
 }
 
 impl AgentTurn {
@@ -746,12 +883,14 @@ fn make(agent: &SessionAgentPayload, kept: Kept) -> AgentTurn {
             asks,
             waits_on: None,
             started_at_unix_ms: started(agent, kept, phase),
-            rested_start_unix_ms: rested_start(agent, kept, phase),
+            rested_start_unix_ms: rested_start(agent, kept, phase, None),
             ended,
             left: WorkLeft::default(),
+            number: 0,
         },
         projection,
         rested_at_unix_ms: None,
+        took_input_at_unix_ms: None,
     }
 }
 
@@ -764,17 +903,31 @@ fn started(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<
     }
 }
 
-/// The start of the last turn, for an agent at rest: the turn it rested
-/// from, else the session's own latest request, for a turn the core did not
-/// see begin or for no turn since this core started. Every agent and every
-/// screen counts a resting row from it alike.
-fn rested_start(agent: &SessionAgentPayload, kept: Kept, phase: TurnPhase) -> Option<u64> {
-    let start = match kept {
-        Kept::Resting { .. } => turn_start(agent, kept),
-        Kept::Unseen if phase == TurnPhase::Resting => None,
+/// The start of the last turn, for an agent at rest, the one time a resting
+/// row counts from on every screen and for every agent: the session's request
+/// that began it, else, while no read made after the turn began has landed,
+/// the pass the core saw it begin. `began` is the engine state the core saw
+/// the turn begin in: only a read made under a later one has its request, so
+/// a row that rests before that read lands never shows the turn before's.
+fn rested_start(
+    agent: &SessionAgentPayload,
+    kept: Kept,
+    phase: TurnPhase,
+    began: Option<u64>,
+) -> Option<u64> {
+    let seen = match kept {
+        Kept::Resting {
+            before: Some(Some(at)),
+            ..
+        } => Some(at),
+        // A turn the core did not see begin: the session's request is the
+        // best word of its start there is.
+        Kept::Resting { .. } => return session_request_at(agent),
+        Kept::Unseen if phase == TurnPhase::Resting => return session_request_at(agent),
         _ => return None,
     };
-    start.or_else(|| session_request_at(agent))
+    let read_since = began.is_none_or(|began| read_seq(agent).is_some_and(|read| read > began));
+    session_request_at(agent).filter(|_| read_since).or(seen)
 }
 
 /// The start of the turn `kept` follows, the one running or the one the
@@ -808,18 +961,6 @@ fn session_request_at(agent: &SessionAgentPayload) -> Option<u64> {
             .filter(|at| *at > 0)
             .max()
     })
-}
-
-/// The session's latest request of the operator's, as its read recorded
-/// it: never a wake the agent's runtime made, which the read does not count
-/// as a request (`hide_session::INJECTED_PREFIXES`), nor a letter's bell.
-fn operator_request_at(agent: &SessionAgentPayload) -> Option<u64> {
-    agent
-        .facts
-        .as_ref()
-        .and_then(|facts| facts.operator_request.as_ref())
-        .map(|request| request.at_unix_ms)
-        .filter(|at| *at > 0)
 }
 
 /// Whether the row's work has not finished: its turn works, or rests
@@ -959,6 +1100,21 @@ struct Pane {
     /// Hide typed the operator's words into the pane and no turn has taken
     /// them yet (`Turns::typing`): the next turn is theirs.
     typed: bool,
+    /// The turn's number (`AgentTurnSnapshot::number`).
+    number: u64,
+    /// When the agent last took input and set to work
+    /// (`AgentTurn::took_input_at_unix_ms`).
+    took_input_at: Option<u64>,
+    /// The last phase a pass read other than unknown: a turn that goes from
+    /// working to unknown and back took no input in between.
+    known: TurnPhase,
+}
+
+/// A turn number after `last` for a turn that began at `now_unix_ms`: the
+/// core's clock, moved past `last` when the clock did not advance, so no two
+/// turns of a pane, in this core's life or another's, share one.
+fn next_number(last: u64, now_unix_ms: u64) -> u64 {
+    now_unix_ms.max(last.saturating_add(1))
 }
 
 /// The agent and the session a turn belongs to: another one in the same pane
@@ -1009,14 +1165,15 @@ enum Kept {
     Unseen,
 }
 
-/// What says the operator began a turn: Hide typed their words and no turn
-/// has taken them yet (`Turns::typing`), or the session's latest request of
-/// theirs, as its read recorded it. A wake the agent's runtime makes (a
-/// background task's notice, a subagent's or a child's result) is neither.
+/// What says a new turn began: Hide typed the operator's words and no turn
+/// has taken them yet (`Turns::typing`), or the session's latest request, the
+/// operator's or a letter's, as its read recorded it. A wake the agent's
+/// runtime makes (a background task's notice, a subagent's result) is
+/// neither: the turn that waited on it goes on.
 #[derive(Clone, Copy)]
 struct Asked {
     typed: bool,
-    operator_at: Option<u64>,
+    request_at: Option<u64>,
 }
 
 /// What a pass says of the pane's turn.
@@ -1074,11 +1231,24 @@ impl Kept {
         let began = matches!(self, Self::Resting { .. })
             && !matches!(next, Self::Resting { .. })
             && !resumed;
+        // A turn that ran wholly between two passes: the session recorded a
+        // request after the agent rested, and it rests again.
+        if let (Self::Resting { since, .. }, Self::Resting { .. }) = (self, next)
+            && let Some(at) = asked.request_at.filter(|at| *at > since)
+        {
+            return (
+                Self::Resting {
+                    before: Some(Some(at)),
+                    since: now_unix_ms,
+                },
+                true,
+            );
+        }
         match next {
             Self::Seen {
                 rested: Some(rested),
                 ..
-            } => match asked.operator_at.filter(|at| *at > rested) {
+            } => match asked.request_at.filter(|at| *at > rested) {
                 Some(at) => (Self::Seen { at, rested: None }, true),
                 None => (next, began),
             },
@@ -1168,13 +1338,16 @@ impl Turns {
                         .flatten(),
                     screen: None,
                     typed: false,
+                    number: now_unix_ms,
+                    took_input_at: None,
+                    known: turn.shown.phase,
                 }
             });
             if !first {
                 take_screen(kept, agent, &mut turn);
                 let asked = Asked {
                     typed: kept.typed,
-                    operator_at: operator_request_at(agent),
+                    request_at: session_request_at(agent),
                 };
                 let (next, began) = kept.kept.step(
                     Moment::of(turn.shown.phase),
@@ -1185,13 +1358,26 @@ impl Turns {
                 kept.kept = next;
                 if began {
                     kept.began = agent.state_change_seq;
+                    kept.number = next_number(kept.number, now_unix_ms);
+                    kept.took_input_at = Some(now_unix_ms);
                 }
+                // The agent set to work after an answer, a wait or a rest:
+                // what was typed before it was taken.
+                if turn.shown.phase == TurnPhase::Working && kept.known != TurnPhase::Working {
+                    kept.took_input_at = Some(now_unix_ms);
+                }
+            }
+            if turn.shown.phase != TurnPhase::Unknown {
+                kept.known = turn.shown.phase;
             }
             turn.shown.ended = (turn.shown.phase == TurnPhase::Resting)
                 .then(|| ended(agent, &turn.projection))
                 .flatten();
             turn.shown.started_at_unix_ms = started(agent, kept.kept, turn.shown.phase);
-            turn.shown.rested_start_unix_ms = rested_start(agent, kept.kept, turn.shown.phase);
+            turn.shown.rested_start_unix_ms =
+                rested_start(agent, kept.kept, turn.shown.phase, kept.began);
+            turn.shown.number = kept.number;
+            turn.took_input_at_unix_ms = kept.took_input_at;
             turn.rested_at_unix_ms = match kept.kept {
                 Kept::Resting { since, .. } => Some(since),
                 _ => None,
@@ -1335,6 +1521,91 @@ mod tests {
     /// The start laid on the pane's agent by a pass at `now`.
     fn laid(starts: &mut Turns, payload: SessionSnapshotPayload, now: u64) -> Option<u64> {
         turn(starts, payload, now).started_at_unix_ms
+    }
+
+    /// The pane's whole turn after a pass at `now` over `status`, with the
+    /// rest it was last shown in a wait when `waited`.
+    fn pass(starts: &mut Turns, status: &str, seq: u64, now: u64, waited: bool) -> AgentTurn {
+        let mut payload = payload(status, seq, None);
+        starts.lay(&mut payload, str::to_owned, |_| true, |_| waited, now);
+        payload.agents[0].turn.take().expect("a laid turn")
+    }
+
+    /// Review of #3298, S2a: a resting row counts from the session's request
+    /// that began its last turn, for every agent alike; while no read made
+    /// after the core saw the turn begin has landed, from that pass, never
+    /// from the request of the turn before.
+    #[test]
+    fn a_resting_row_counts_from_the_request_that_began_its_last_turn() {
+        let read = |status: &str, seq: u64, asked: u64, read: u64| {
+            let mut pass = asked_at(status, seq, asked);
+            if let Some(facts) = pass.agents[0].facts.as_mut() {
+                facts.record = Record::read(Some(read), None, Vec::new());
+            }
+            pass
+        };
+        let mut starts = Turns::default();
+        turn(&mut starts, read("idle", 1, 500, 1), 1_000);
+        turn(&mut starts, read("working", 2, 500, 1), 2_000);
+        let unread = turn(&mut starts, read("idle", 3, 500, 2), 9_000);
+        assert_eq!(
+            row_time(&unread),
+            Some(2_000),
+            "the turn before's request is not this one's"
+        );
+        let landed = turn(&mut starts, read("idle", 3, 1_900, 3), 9_500);
+        assert_eq!(row_time(&landed), Some(1_900), "the request that began it");
+    }
+
+    /// Review of #3298, S3: the agent takes input when it sets to work, at a
+    /// turn's start and when it goes on after the operator answered its ask
+    /// (a menu answered by key is no draft), never while it works on, asks or
+    /// rests, nor across a pass whose screen nothing could read.
+    #[test]
+    fn the_agent_takes_input_only_when_it_sets_to_work() {
+        let mut starts = Turns::default();
+        let mut took = |status: &str, seq: u64, now: u64| {
+            pass(&mut starts, status, seq, now, false).took_input_at_unix_ms
+        };
+        assert_eq!(took("idle", 1, 1_000), None);
+        assert_eq!(took("working", 2, 2_000), Some(2_000), "a turn's start");
+        assert_eq!(took("working", 3, 3_000), Some(2_000));
+        assert_eq!(took("blocked", 4, 4_000), Some(2_000));
+        assert_eq!(took("working", 5, 5_000), Some(5_000), "the ask answered");
+        assert_eq!(took("unknown", 6, 6_000), Some(5_000));
+        assert_eq!(
+            took("working", 7, 7_000),
+            Some(5_000),
+            "a pass nothing could read is no leaving work"
+        );
+        assert_eq!(took("idle", 8, 8_000), Some(5_000));
+    }
+
+    /// Review of #3298, O1: a turn's number moves only when a new turn
+    /// begins, not when the agent goes on after its ask or its wait, and
+    /// always past the pane's earlier numbers, so a finished turn's key
+    /// never repeats an earlier turn's.
+    #[test]
+    fn a_turn_s_number_moves_only_with_a_new_turn() {
+        let mut starts = Turns::default();
+        let mut number = |status: &str, seq: u64, now: u64, waited: bool| {
+            pass(&mut starts, status, seq, now, waited).shown.number
+        };
+        let first = number("idle", 1, 1_000, false);
+        let turn = number("working", 2, 2_000, false);
+        assert!(turn > first, "a new turn");
+        assert_eq!(number("blocked", 3, 3_000, false), turn);
+        assert_eq!(number("working", 4, 4_000, false), turn, "the ask answered");
+        assert_eq!(number("idle", 5, 5_000, false), turn);
+        assert_eq!(number("working", 6, 6_000, true), turn, "the wait went on");
+        assert_eq!(number("idle", 7, 7_000, false), turn);
+        let next = number("working", 8, 8_000, false);
+        assert!(next > turn, "a turn after a rest is new");
+        assert_eq!(number("idle", 9, 8_000, false), next);
+        assert!(
+            number("working", 10, 8_000, false) > next,
+            "a new turn in the same millisecond still has a number of its own"
+        );
     }
 
     #[test]
@@ -1576,6 +1847,37 @@ mod tests {
         waiting(&mut woken);
         let again = turn_after(&mut woken, asked_at("working", 5, 2_500), true, 60_000);
         assert_eq!(again.started_at_unix_ms, Some(2_000));
+    }
+
+    /// Review of #3298, verify F3: a letter typed into a turn that waits on
+    /// its background shell begins a new turn, as the operator's words do;
+    /// once it rests, the row counts from the letter, not from the turn that
+    /// waited.
+    #[test]
+    fn a_letter_into_a_waiting_turn_begins_the_turn_the_rested_row_counts_from() {
+        let letter_at = |status: &str, seq: u64, asked: u64| {
+            let mut payload = payload(status, seq, None);
+            payload.agents[0].facts = Some(crate::request_view::RowFacts {
+                other_request: Some(
+                    serde_json::from_value(json!({"text": "[Hide 편지] 다음", "at_unix_ms": asked,
+                        "requester": {"kind": "named", "name": "lead"}}))
+                    .expect("a request"),
+                ),
+                ..Default::default()
+            });
+            payload
+        };
+        let mut starts = Turns::default();
+        turn_after(&mut starts, letter_at("idle", 1, 500), false, 1_000);
+        turn_after(&mut starts, letter_at("working", 2, 500), false, 2_000);
+        turn_after(&mut starts, letter_at("idle", 3, 500), false, 3_000);
+        turn_after(&mut starts, letter_at("idle", 4, 500), true, 4_000);
+        // The letter is typed; the agent works, then the read records it.
+        turn_after(&mut starts, letter_at("working", 5, 500), true, 60_000);
+        let read = turn_after(&mut starts, letter_at("working", 5, 59_900), true, 60_100);
+        assert_eq!(read.started_at_unix_ms, Some(59_900));
+        let rested = turn_after(&mut starts, letter_at("idle", 6, 59_900), false, 90_000);
+        assert_eq!(rested.rested_start_unix_ms, Some(59_900));
     }
 
     #[test]

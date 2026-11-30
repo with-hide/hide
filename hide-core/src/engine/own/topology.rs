@@ -1173,8 +1173,7 @@ impl Topology {
                             .map(|program| program.name.clone()),
                         agent_status: listed
                             .map_or(Status::Unknown, |agent| agent.live.status)
-                            .as_str()
-                            .to_owned(),
+                            .screen(),
                         workspace_id: workspace.id.clone(),
                         tab_id: tab.id.clone(),
                         cwd: Some(pane.cwd.clone()),
@@ -1720,7 +1719,7 @@ fn projected_agent(
             agents::definition(catalog, &agent.kind)
                 .map_or_else(|| agent.kind.clone(), agents::kind_name),
         ),
-        agent_status: agent.live.status.as_str().into(),
+        agent_status: agent.live.status.screen(),
         agent_session: agent
             .session
             .as_ref()

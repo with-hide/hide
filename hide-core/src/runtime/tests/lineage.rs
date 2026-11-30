@@ -1182,13 +1182,13 @@ fn a_delegated_childs_demand_and_completion_stay_off_the_operators_groups() {
             // Asking a question, unread.
             "child" => {
                 row.demand = "question".to_owned();
-                row.activity = "stopped".to_owned();
+                row.set_activity("stopped");
                 row.unread = true;
             }
             // Finished, unread: the operator's own row here would be Done.
             "grandchild" => {
                 row.demand = "none".to_owned();
-                row.activity = "stopped".to_owned();
+                row.set_activity("stopped");
                 row.unread = true;
             }
             _ => {}
@@ -2702,7 +2702,7 @@ fn a_checkout_stays_in_use_while_an_agent_it_delegated_to_works_in_another_check
             .iter_mut()
             .filter(|row| panes.contains(&row.pane_id.as_str()))
         {
-            row.activity = "stopped".to_owned();
+            row.set_activity("stopped");
         }
     };
 
@@ -2779,7 +2779,7 @@ fn a_checkout_stays_in_use_while_its_delegated_child_works_on_a_device_even_afte
         .agents
         .iter_mut()
         .filter(|agent| agent.pane_id.ends_with("remote-child"))
-        .for_each(|agent| agent.activity = "stopped".to_owned());
+        .for_each(|agent| agent.set_activity("stopped"));
     runtime.refresh_agent_lineage();
     assert_eq!(busy(&runtime), 0, "a finished child does not");
 }
@@ -2898,7 +2898,7 @@ fn a_quiet_row_waits_on_children_then_a_proven_device_then_a_reply() {
 
     // The peer stopped after taking the letter in: nothing makes the answer.
     rows[child].row_facts = None;
-    rows[peer].activity = "stopped".into();
+    rows[peer].set_activity("stopped");
     crate::agent_state::apply_lineage(&mut rows, &[], &[]);
     assert_eq!(wait_of(&rows, "child"), None);
     assert_eq!(wait_of(&rows, "parent"), None);
@@ -3258,7 +3258,7 @@ fn a_hide_started_row_follows_its_attempts_pull_request_into_and_out_of_needs_yo
     let activity = |runtime: &mut Runtime, value: &str| {
         for agent in &mut runtime.snapshot.navigator.agents {
             if agent.pane_id == "local-child" {
-                agent.activity = value.into();
+                agent.set_activity(value);
             }
         }
         runtime.refresh_agent_lineage();

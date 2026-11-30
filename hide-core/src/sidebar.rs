@@ -3299,6 +3299,12 @@ mod tests {
                 true,
             )
             .apply(&mut payload);
+            // The root's turn as the sync pass numbers it: each engine
+            // state the root ends in here is a turn of its own.
+            let root = &mut payload.agents[0];
+            let mut turn = crate::agent_state::agent_turn::AgentTurn::unkept(root);
+            turn.shown.number = root_seq;
+            root.turn = Some(turn);
             payload
         };
         let root_of = |rows: Vec<SidebarAgentSnapshot>| {

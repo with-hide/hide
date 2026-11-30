@@ -28,12 +28,12 @@ fn rows() -> Vec<SidebarAgentSnapshot> {
             "none"
         }
         .into();
-        row.activity = if row.pane_id == "unknown" {
+        let activity = if row.pane_id == "unknown" {
             "unknown"
         } else {
             "stopped"
-        }
-        .into();
+        };
+        row.set_activity(activity);
         row.unread = row.pane_id == "done";
         row.emphasized = row.unread;
         row.state = row_state(row);

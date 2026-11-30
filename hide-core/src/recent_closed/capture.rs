@@ -406,7 +406,7 @@ fn check_failed_terminals(
                         let allowed = |screen: &crate::agent_state::agent_turn::Screen| {
                             crate::agent_state::agent_turn::close_allows(screen, approved)
                         };
-                        allowed(&pane.agent_status.as_str().into())
+                        allowed(&pane.agent_status)
                             && snapshot
                                 .agents
                                 .iter()

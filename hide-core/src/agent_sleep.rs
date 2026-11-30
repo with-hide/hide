@@ -484,7 +484,7 @@ impl SleepRecord {
             workspace_label: workspace_label.or_else(|| Some(self.workspace_label.clone())),
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
-            agent_status: if self.completed { "done" } else { "idle" }.into(),
+            agent_status: crate::agent_state::agent_turn::Screen::slept(self.completed),
             agent_session: self
                 .session_id
                 .clone()
@@ -1197,9 +1197,9 @@ mod tests {
         agents[0].last_conversation_at_unix_ms = Some(HOUR);
         let mut store = stamped(&agents);
         // A relaunch reports a state for a moment.
-        agents[0].activity = "unknown".to_owned();
+        agents[0].set_activity("unknown");
         assert!(store.stamp(&agents, SleepScope::Core, None, 20 * HOUR));
-        agents[0].activity = "stopped".to_owned();
+        agents[0].set_activity("stopped");
         assert!(store.stamp(&agents, SleepScope::Core, None, 20 * HOUR));
         assert!(due_at(&store, &agents, 25 * HOUR - 1).is_empty());
         assert_eq!(due_at(&store, &agents, 25 * HOUR), ["w1:p1"]);
@@ -1222,9 +1222,9 @@ mod tests {
 
         // A restarted engine lists an agent only once its program shows again.
         assert!(!store.stamp(&[], SleepScope::Core, Some(&live), 11 * HOUR));
-        agents[0].activity = "unknown".to_owned();
+        agents[0].set_activity("unknown");
         assert!(store.stamp(&agents, SleepScope::Core, Some(&live), 12 * HOUR));
-        agents[0].activity = "stopped".to_owned();
+        agents[0].set_activity("stopped");
         assert!(store.stamp(&agents, SleepScope::Core, Some(&live), 13 * HOUR));
         assert!(due_at(&store, &agents, 34 * HOUR - 1).is_empty());
         assert_eq!(due_at(&store, &agents, 34 * HOUR), ["w1:p1"]);
@@ -1250,7 +1250,7 @@ mod tests {
     fn only_a_quiet_seen_local_resumable_agent_with_a_conversation_off_screen_sleeps() {
         let quiet = agent("w1:p1");
         let mut working = agent("w1:p2");
-        working.activity = "working".into();
+        working.set_activity("working");
         working.group = "working".into();
         let mut asking = agent("w1:p3");
         asking.demand = "question".into();
@@ -1260,7 +1260,7 @@ mod tests {
         unread_done.unread = true;
         unread_done.group = "done".into();
         let mut unknown = agent("w1:p5");
-        unknown.activity = "unknown".into();
+        unknown.set_activity("unknown");
         let mut no_session = agent("w1:p6");
         no_session.session_id = None;
         let mut pi = agent("w1:p7");
@@ -1734,7 +1734,7 @@ mod tests {
     #[test]
     fn the_pane_menu_says_why_an_agent_cannot_sleep() {
         let mut working = agent("w1:p1");
-        working.activity = "working".into();
+        working.set_activity("working");
         working.turn.phase = crate::model::TurnPhase::Working;
         assert_eq!(
             sleep_action(&working, SleepMachine::Core),

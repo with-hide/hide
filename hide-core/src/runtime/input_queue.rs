@@ -251,15 +251,15 @@ impl Runtime {
         };
         // The turn's phase, the one the conversation draws and the screen's
         // last look before ■'s keys comes back to (`agent_state::agent_turn`).
-        // Only a state no turn was laid for (an agent list not confirmed)
-        // falls back to the engine's word.
-        let agent = match observation
+        // A state no turn was laid for yet (an agent list not confirmed)
+        // reads the turn last laid; a pane no turn was ever laid for, at rest.
+        let agent = observation
             .projected_turn()
-            .map(|projected| projected.phase)
-        {
-            Some(phase) => phase,
-            None => crate::agent_state::agent_turn::screen_phase(&observation.status),
-        };
+            .copied()
+            .or(observation.projected)
+            .map_or(crate::model::TurnPhase::Resting, |projected| {
+                projected.phase
+            });
         let agent = match agent {
             crate::model::TurnPhase::Asking => Agent::Asking,
             crate::model::TurnPhase::Working => Agent::Working,

@@ -476,7 +476,7 @@ fn automatic_resolution_waits_for_every_assigned_pr_and_newer_settlement_after_i
     agent[0].blocked = true;
     assert!(!auto_resolvable(&agent[0], None));
     agent[0].blocked = false;
-    agent[0].activity = "working".into();
+    agent[0].set_activity("working");
     assert!(!auto_resolvable(&agent[0], None));
 }
 

@@ -61,7 +61,7 @@ impl Runtime {
             .navigator
             .agents
             .iter()
-            .filter(|agent| agent.activity == "working")
+            .filter(|agent| crate::agent_state::is_running(agent))
             .map(|agent| agent.pane_id.clone())
             .collect();
         let stopped: HashSet<&str> = self

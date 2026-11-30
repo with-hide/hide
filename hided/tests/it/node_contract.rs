@@ -374,7 +374,7 @@ fn authenticated_node_advertises_only_its_compiled_readers() {
             .supports("pi", ReaderFeature::Conversation)
     );
     assert!(
-        !device
+        device
             .link
             .reader_features()
             .unwrap()
