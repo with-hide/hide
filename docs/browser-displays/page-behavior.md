@@ -5,8 +5,8 @@
 
 ## The page and its limits
 
-Web pages in every Workspace share one persistent session for logins, cookies, origin storage and zoom.
-Remote loopback pages use a persistent session per device, and HTML file previews keep a separate session per Workspace; a paired machine's screen keeps one per machine and key for its web pages and an in-memory one for its file pages ([A page in another computer's screen](other-computer.md#a-page-in-another-computers-screen)); none uses the shell's session.
+This computer's web pages share one persistent session across Workspaces for logins, cookies, origin storage and zoom.
+A connected device's web pages, including loopback and LAN pages, use its existing persistent session per device, and HTML file previews keep a separate session per Workspace; a paired machine's screen keeps one per machine and key for its own web pages and separate in-memory sessions for its files and each device's web pages ([A page in another computer's screen](other-computer.md#a-page-in-another-computers-screen)); none uses the shell's session.
 This keeps localhost cookies of this Mac, each device, and remote HTML previews apart even when their host names are equal.
 Pages run in a sandboxed renderer with context isolation, no Node and no preload, so nothing in a page reaches the `hideHost` bridge or the daemon's token.
 Existing Workspace-specific web sessions are not copied into the shared session, so an upgrade may require one new login per site.

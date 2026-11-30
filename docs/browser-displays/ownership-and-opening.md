@@ -80,7 +80,7 @@ The existing reverse-core numeric loopback route remains separate: a node's wind
   A sized popup, `window.open` with window features the way a sign-in button opens one, is not a display; see Popups below.
 - A local file page, a checkout's HTML file or an outside one, opens every `http` or `https` address it moves to as such a display beside it, whether it arrives as a link the page follows in place, a new tab or a sized popup, because the file partition holds no web page; its own `file:` links still move it in place under the file rules below.
   A loopback address is no exception: the page's own requests to this machine stay refused ([The file boundary](file-boundary.md#the-file-boundary)), while the display beside it is an ordinary web page.
-  A remote page's routed loopback address is translated back to its source device address before that request reaches the core.
+  An address rewritten by the reverse-core loopback or file route is translated back to its source address before that request reaches the core; a device's web proxy preserves its source address.
 - The address field in the display's toolbar loads what was typed into that display.
 
 An empty address is a new-tab page rendered by the shell, with a focused address field and Open choices for File (⌘P) and Diff when the checkout has changes.
