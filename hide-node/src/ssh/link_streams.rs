@@ -12,7 +12,8 @@
 //! speed, and what the link holds for it is one window. A link carries at
 //! most [`LinkEnd::cap`] streams to each end at once, counted at both of
 //! its ends (`crate::streams::Places`): here, where they open, the next
-//! open is refused, and the node ends one it is sent past the cap. The link
+//! open is refused, and the node ends one it is sent past twice the cap.
+//! The link
 //! ending ends every stream on it, and a stream ends with whoever holds it.
 
 use hide_node_link::protocol::LinkEnd;
@@ -33,7 +34,7 @@ impl Streams {
     pub(super) fn on(pipe: Pipe) -> Self {
         Self {
             pipe,
-            places: Places::new(),
+            places: Places::opening(),
         }
     }
 
@@ -697,6 +698,107 @@ mod tests {
         (link, node)
     }
 
+    /// A node's answer that the link's reader has before the `Hello`'s
+    /// write returned still decides the link: the reader waits for the
+    /// write to hand over the link's writer, and the link speaks streams.
+    /// Read first without that wait, the answer was taken for a line, and
+    /// the greeting then kept the writer for good.
+    #[test]
+    fn an_answer_read_before_its_hellos_write_returned_still_greets() {
+        use std::sync::mpsc::{Receiver, Sender, channel};
+
+        /// Hands the carrier the link's first line at once, and returns
+        /// from that write only when released.
+        struct HeldWrite(hide_platform::ipc::LocalStream, Option<Receiver<()>>);
+        impl Write for HeldWrite {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.write_all(bytes)?;
+                if bytes != hide_node_link::liveness::PING_LINE
+                    && let Some(released) = self.1.take()
+                {
+                    let _ = released.recv();
+                }
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.flush()
+            }
+        }
+        /// Says when the link's reader thread has handed the node's first
+        /// bytes on: it asks for more only after that.
+        struct ToldRead(hide_platform::ipc::LocalStream, bool, Option<Sender<()>>);
+        impl Read for ToldRead {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                if self.1
+                    && let Some(told) = self.2.take()
+                {
+                    let _ = told.send(());
+                }
+                let read = self.0.read(buffer)?;
+                self.1 |= read > 0;
+                Ok(read)
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let (core_end, node_end) = hide_platform::ipc::LocalStream::pair().expect("a pair");
+        let handle = runtime.handle().clone();
+        let node = std::thread::spawn(move || {
+            let end = node_end.shutdown_handle();
+            serve_node(
+                node_end.duplicate(),
+                node_end,
+                move || end.shutdown(),
+                &handle,
+                echo(),
+            );
+        });
+        let (release, released) = channel();
+        let (told, answered) = channel();
+        let close = core_end.shutdown_handle();
+        let link = super::super::over_stream(
+            "test:held",
+            Box::new(ToldRead(core_end.duplicate(), false, Some(told))),
+            Box::new(HeldWrite(core_end, Some(released))),
+            Box::new(move || close.shutdown()),
+            None,
+            Box::new(|_| {}),
+        )
+        .expect("a link");
+        let greeting = link.clone();
+        let hello = std::thread::spawn(move || call_as::<Hello>(&greeting, Call::Hello, WITHIN));
+        answered
+            .recv_timeout(WITHIN)
+            .expect("the node's answer reached the link's reader");
+        // One turn of the link's own worker behind that hand-over: its
+        // reader has the answer by then, and the write is still held.
+        let turn = link.inner.runtime.handle().spawn(async {});
+        runtime.block_on(turn).expect("the link's runtime");
+        release.send(()).expect("the held write");
+        let hello = hello.join().unwrap().expect("the node answers its Hello");
+        assert_eq!(hello.protocol, PROTOCOL_VERSION);
+        runtime.block_on(async {
+            let mut page = tokio::time::timeout(WITHIN, link.page_proxy_stream())
+                .await
+                .expect("the open hung")
+                .expect("the link speaks streams");
+            page.write_all(b"page").await.unwrap();
+            let mut back = [0_u8; 4];
+            tokio::time::timeout(WITHIN, page.read_exact(&mut back))
+                .await
+                .expect("the page hung")
+                .unwrap();
+            assert_eq!(&back, b"page");
+        });
+        link.close("the test ended");
+        node.join().unwrap();
+    }
+
     /// A node of another protocol keeps its link in lines, where the
     /// caller's refusal reads its answer and ends it with the words it
     /// always had; the audited protocol-24 helper goes on answering calls
@@ -785,8 +887,41 @@ mod tests {
         link.close("the test ended");
     }
 
-    /// The node counts its ends too, with the opener's numbers: a core that
-    /// opens past an end's cap, as another machine's core could, has that
+    /// A core at an end's cap that lets its streams go and opens as many
+    /// again at once has them all taken, though the node's end has let none
+    /// of the first go: a place is given back at each end when that end
+    /// lets the stream go, and the node holds twice the opener's number for
+    /// the ones in between.
+    #[test]
+    fn streams_opened_as_others_are_let_go_are_all_taken() {
+        // An end that answers and then keeps its stream for good.
+        let keeping: Arc<Ends> = Arc::new(|_, stream| {
+            tokio::spawn(async move {
+                let (mut read, mut write) = tokio::io::split(stream);
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+                std::future::pending::<()>().await;
+            });
+        });
+        let linked = linked(Form::Local, keeping);
+        linked.on(async {
+            for _ in 0..2 {
+                let mut relays = Vec::new();
+                for _ in 0..MAX_BROWSER_STREAMS {
+                    let mut relay = linked.link().browser_relay_stream().await.expect("a relay");
+                    relay.write_all(b"cdp").await.unwrap();
+                    let mut answer = [0_u8; 3];
+                    relay
+                        .read_exact(&mut answer)
+                        .await
+                        .expect("the node ended a stream within the opener's cap");
+                    relays.push(relay);
+                }
+            }
+        });
+    }
+
+    /// The node counts its ends too, twice the opener's numbers: a core
+    /// that opens past that, as another machine's core could, has the
     /// stream ended at once and unread, the streams the end holds go on,
     /// and a place one of them frees is taken.
     #[test]
@@ -822,7 +957,7 @@ mod tests {
         linked.on(async {
             for end in [LinkEnd::BrowserRelay, LinkEnd::PageProxy] {
                 let mut held = Vec::new();
-                for _ in 0..end.cap() {
+                for _ in 0..2 * end.cap() {
                     let mut stream = uncounted(&streams.pipe, end).await;
                     assert!(taken(&mut stream).await, "{end:?} within its cap");
                     held.push(stream);
@@ -832,7 +967,7 @@ mod tests {
                 assert_eq!(
                     recv.read_to_end(&mut unread).await.unwrap(),
                     0,
-                    "the node took a stream past the cap of {end:?}"
+                    "the node took a stream past twice the cap of {end:?}"
                 );
                 for stream in &mut held {
                     assert!(taken(stream).await, "a held stream of {end:?} went on");

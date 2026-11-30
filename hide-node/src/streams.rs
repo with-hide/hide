@@ -68,22 +68,50 @@ pub(crate) fn bytes_priority() -> i32 {
 }
 
 /// The places one end of a link has for the streams to each end on the
-/// node's machine: [`LinkEnd::cap`] of each, the one statement of both
-/// numbers. Both ends of a link count with it. The core counts as it opens
-/// a stream, so its caller is refused before a byte is sent; the node counts
-/// as it takes one, because a node that serves another machine's core
-/// cannot leave its bound to its opener.
+/// node's machine, the one statement of both ends' numbers. The core counts
+/// as it opens a stream, [`LinkEnd::cap`] of each, so its caller is refused
+/// before a byte is sent. The node counts as it takes one, because a node
+/// that serves another machine's core cannot leave its bound to its opener,
+/// and holds twice the opener's number: a stream its opener let go keeps
+/// its place here until this end has let it go too, and an opener at its
+/// cap may open the next one before that. The multiplexer counts the other
+/// end's streams the same way (`MAX_THEIRS`, twice `MAX_STREAMS`).
+///
+/// Twice is not exact: an opener that lets go and opens again faster than
+/// the node lets go of two caps is sent past it. The node then drops that
+/// stream unread and writes `link_stream.cap_reached` with the end and the
+/// number it held; the opener's writes fail and its reads end, so a page's
+/// connection closes with no answer, which its window shows as an empty
+/// response to that one request, and a browser relay connection closes.
 pub(crate) struct Places {
     pages: Arc<Semaphore>,
     relays: Arc<Semaphore>,
+    /// How many of an opener's caps this end holds.
+    caps: usize,
 }
 
 impl Places {
-    pub(crate) fn new() -> Self {
+    /// The end that opens the streams.
+    pub(crate) fn opening() -> Self {
+        Self::of(1)
+    }
+
+    /// The end that is handed them.
+    pub(crate) fn accepting() -> Self {
+        Self::of(2)
+    }
+
+    fn of(caps: usize) -> Self {
         Self {
-            pages: Arc::new(Semaphore::new(LinkEnd::PageProxy.cap())),
-            relays: Arc::new(Semaphore::new(LinkEnd::BrowserRelay.cap())),
+            pages: Arc::new(Semaphore::new(caps * LinkEnd::PageProxy.cap())),
+            relays: Arc::new(Semaphore::new(caps * LinkEnd::BrowserRelay.cap())),
+            caps,
         }
+    }
+
+    /// How many streams to `end` this end of the link holds at once.
+    pub(crate) fn cap(&self, end: LinkEnd) -> usize {
+        self.caps * end.cap()
     }
 
     /// A place among the streams to `end`, given back when it is dropped;
@@ -532,7 +560,7 @@ impl NodeOutput {
 /// past its end's cap ([`Places`]) is ended at once, unread, and the ones
 /// the end holds go on.
 async fn hand_streams(mut opened: mpsc::Receiver<(PipeSend, PipeRecv)>, ends: Arc<Ends>) {
-    let places = Arc::new(Places::new());
+    let places = Arc::new(Places::accepting());
     while let Some((send, mut recv)) = opened.recv().await {
         let ends = Arc::clone(&ends);
         let places = Arc::clone(&places);
@@ -549,7 +577,7 @@ async fn hand_streams(mut opened: mpsc::Receiver<(PipeSend, PipeRecv)>, ends: Ar
                         "component": "node_streams",
                         "kind": "link_stream.cap_reached",
                         "end": end,
-                        "cap": end.cap(),
+                        "cap": places.cap(end),
                     })),
                 },
                 // Dropped unread: the core's writes fail and its reads end.
