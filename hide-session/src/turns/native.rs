@@ -446,6 +446,18 @@ pub(crate) fn codex(item: &Value) -> Mark {
                             content: UserTurnContent::new(body, []),
                         })
                     })
+                    .or(Some(TurnMark::Reply))
+            }
+            // Every other item of the conversation but a person's, the
+            // harness's or the system's is the agent's own: its reasoning,
+            // a call it made or that call's result (Codex 0.172.0).
+            Some(_)
+                if !matches!(
+                    payload.get("role").and_then(Value::as_str),
+                    Some("user" | "developer" | "system")
+                ) =>
+            {
+                Some(TurnMark::Reply)
             }
             _ => None,
         },

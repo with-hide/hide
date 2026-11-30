@@ -5941,7 +5941,8 @@ fn a_stop_s_read_ends_when_the_stop_does() {
                 append_line(
                     &path,
                     &json!({"type":"system","subtype":"turn_duration","isMeta":false,
-                        "sessionId":"native-late","durationMs":1200,"messageCount":2}),
+                        "isSidechain":false,"sessionId":"native-late",
+                        "durationMs":1200,"messageCount":2}),
                 );
                 harness
                     .backend

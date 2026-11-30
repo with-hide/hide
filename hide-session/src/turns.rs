@@ -26,11 +26,12 @@ pub enum TurnEnded {
     /// The operator interrupted it (Claude Code's `[Request interrupted`
     /// record, Codex's aborted turn).
     Interrupted,
-    /// The person's message has no agent record after it, in a format that
-    /// records the agent's every reply (Claude Code): read under an agent at
-    /// rest, the turn never ran. Claude Code 2.1.314 puts a prompt
-    /// interrupted before its first output back in the composer and records
-    /// nothing of the interruption.
+    /// The turn has no agent record after its start, in a format that
+    /// records the agent's every reply (Claude Code, Codex): it never ran.
+    /// Claude Code 2.1.332 records nothing of a prompt interrupted before its
+    /// first output, so its turn reads so only under an agent at rest;
+    /// Codex 0.172.0 records the turn aborted with nothing of the agent's
+    /// before it.
     Unanswered,
 }
 
@@ -531,6 +532,7 @@ impl TurnTracker {
         let turn = self.last.as_ref().filter(|turn| !turn.answered)?;
         match turn.end {
             Some(End::Completed) => Some(TurnEnded::Completed),
+            Some(End::Aborted) if turn.unreplied => Some(TurnEnded::Unanswered),
             Some(End::Aborted) => Some(TurnEnded::Interrupted),
             None => turn.unreplied.then_some(TurnEnded::Unanswered),
         }
@@ -750,14 +752,21 @@ impl TurnTracker {
                     plan_content: None,
                     end: None,
                     answered: false,
-                    unreplied: false,
+                    // A format with a start record (Codex) marks each of
+                    // the agent's records after it (`TurnMark::Reply`).
+                    unreplied: true,
                     records_each: false,
                 });
                 self.end_turn_calls();
             }
-            TurnMark::Plan { turn } => self.current(turn).plan = true,
+            TurnMark::Plan { turn } => {
+                let current = self.current(turn);
+                current.plan = true;
+                current.unreplied = false;
+            }
             TurnMark::PlanContent { turn, content } => {
                 let current = self.current(turn);
+                current.unreplied = false;
                 current.plan = true;
                 current.plan_content = Some(content.clone());
             }
@@ -1088,10 +1097,10 @@ mod tests {
         let (next_end, _) = named("t2");
         let cases = [
             (
-                vec![started("t1")],
+                vec![started("t1"), TurnMark::Reply],
                 named_end,
                 named_abort,
-                vec![started("t2")],
+                vec![started("t2"), TurnMark::Reply],
                 next_end,
             ),
             (

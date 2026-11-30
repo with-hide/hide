@@ -3988,6 +3988,59 @@ fn a_persons_message_after_the_plan_ends_the_wait() {
     assert_eq!(waiting(&answered), Some(Waiting::Nothing));
 }
 
+/// Mission-115 stop-restore: Codex 0.172.0 records a turn stopped before the
+/// agent did anything as the person's message and the abort, with nothing of
+/// the agent's between; that turn never ran. One the agent began (its
+/// reasoning, a reply, a call) was interrupted.
+#[test]
+fn a_codex_turn_aborted_before_any_record_of_the_agent_never_ran() {
+    for began in [None, Some("reasoning"), Some("message"), Some("function_call")] {
+        let (home, rollout) = plan_home();
+        let first = read(&hide_session::Accounts::new(home.path()), &plan_request()).unwrap();
+        let mut records = vec![
+            event(
+                "task_started",
+                "turn-3",
+                serde_json::json!({"collaboration_mode_kind":"default"}),
+            ),
+            person("이름을 바꿔 줘"),
+            serde_json::json!({"timestamp":"2026-10-07T01:02:00.500Z","type":"event_msg",
+                "payload":{"type":"user_message","message":"이름을 바꿔 줘"}}),
+        ];
+        if let Some(kind) = began {
+            let payload = match kind {
+                "message" => serde_json::json!({"type":"message","role":"assistant",
+                    "content":[{"type":"output_text","text":"바꿀게요"}]}),
+                "function_call" => serde_json::json!({"type":"function_call",
+                    "name":"shell","arguments":"{}","call_id":"call-1"}),
+                _ => serde_json::json!({"type":"reasoning","summary":[]}),
+            };
+            records.push(serde_json::json!({"timestamp":"2026-10-07T01:02:01.000Z",
+                "type":"response_item","payload":payload}));
+        }
+        records.push(event(
+            "turn_aborted",
+            "turn-3",
+            serde_json::json!({"reason":"interrupted"}),
+        ));
+        append(&rollout, &records);
+        let after = read(
+            &hide_session::Accounts::new(home.path()),
+            &continued(&first),
+        )
+        .unwrap();
+        assert_eq!(
+            after.turns.as_ref().and_then(|turns| turns.ended()),
+            Some(if began.is_none() {
+                hide_session::turns::TurnEnded::Unanswered
+            } else {
+                hide_session::turns::TurnEnded::Interrupted
+            }),
+            "{began:?}"
+        );
+    }
+}
+
 #[test]
 fn a_plan_mode_turn_that_ends_in_a_question_or_is_interrupted_does_not_wait() {
     for ending in ["question", "interrupted"] {
