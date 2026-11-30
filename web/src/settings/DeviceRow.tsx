@@ -6,7 +6,7 @@ import { Note, Row, Status } from "../components/settings-rows";
 import { useInterfaceTranslation } from "../i18n/client";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
-import { canRetryDevice, deviceLine, deviceProblemLine, deviceReason, kitProblems, retrySignsIn } from "../settings";
+import { canRetryDevice, deviceLine, deviceProblemLine, deviceReason, helperRetries, kitProblems, retrySignsIn } from "../settings";
 import type { Device, RemoteStatus } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
@@ -224,7 +224,7 @@ function DeviceAttention({ device, place, actions, onAct, onAllow }: { device: D
   const signIn = remote ? (device.sign_in ?? null) : null;
   const host = device.host;
   const needsAllow = remote && host !== undefined && host.consent !== "this_machine" && (host.consent !== "granted" || host.state === "identity_changed");
-  const helperRetry = remote && host?.state === "unavailable" && host.consent === "granted" && device.problem == null && signIn === null;
+  const helperRetry = helperRetries(device);
   const keyCommand = remote && device.state !== "ready" && device.problem === "host_key_changed" && device.ssh_alias ? `ssh ${device.ssh_alias}` : null;
   const kit = device.kit;
   const kitShown = kit !== undefined && (Boolean(kit.unavailable) || Boolean(kit.refused) || kit.busy || kitProblems(kit).length > 0);

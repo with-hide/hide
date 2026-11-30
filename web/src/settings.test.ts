@@ -216,6 +216,8 @@ describe("settings rules", () => {
     const ended = device({ host: host("unsupported") });
     expect(deviceState(ended, waiting).state).toBe("unavailable");
     expect(canRetryDevice(ended, waiting)).toBe(true);
+    // A helper that failed has its own Retry helper, the row's one retry.
+    expect(canRetryDevice(device({ host: host("unavailable") }), waiting)).toBe(false);
   });
 
   it("words the terminal engine's connection from the core's state", () => {
