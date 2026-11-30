@@ -17,7 +17,8 @@
 //! pane never wait behind a file. What an end keeps for a connection is
 //! therefore bounded by counts: the streams it opened, the other end's up
 //! to [`MAX_THEIRS`], and for each [`WINDOW`] frames of at most
-//! [`super::MAX_FRAME`] bytes for its reader.
+//! [`MAX_CHUNK`] bytes for its reader: a data frame longer than a writer
+//! sends ends the connection, as one past its credit does.
 //!
 //! The first frame each end writes says the version of these frames it
 //! speaks; two ends that differ end the connection. A connection closed on
@@ -76,11 +77,24 @@ pub const MAX_STREAMS: usize = crate::limits::MAX_STREAMS;
 pub const MAX_THEIRS: usize = 2 * MAX_STREAMS;
 
 /// Frames a stream's reader holds unread, which is the credit its writer
-/// starts with.
-pub const WINDOW: usize = 16;
+/// starts with: 2 MiB of a writer's frames ([`MAX_CHUNK`]). That is the
+/// channel window of the ssh that carries a pipe, so on that carrier the
+/// multiplexer is never the tighter of the two; a smaller window bounds a
+/// stream by its round trips (16 frames carried a 40 MiB answer in 11 s
+/// over 50 ms where a bare pipe took 4 s).
+pub const WINDOW: usize = 128;
 
-/// The most bytes a writer puts in one frame, so a window is at most 256 KiB
-/// and a frame of a larger priority waits behind at most this many bytes.
+/// Frames a reader takes before it gives their credit back in one answer:
+/// what half a window of 16 frames was, so a stream costs no more credit
+/// frames a byte than it did, and its writer hears of room after 128 KiB
+/// read rather than after half a window, which over 150 ms left it idle a
+/// third of the time.
+pub(super) const CREDIT_EVERY: usize = 8;
+
+/// The most bytes a writer puts in one frame, and the most a reader takes
+/// in one (a longer data frame ends the connection), so a window is at
+/// most 2 MiB whoever writes it and a frame of a larger priority waits
+/// behind at most this many bytes.
 pub const MAX_CHUNK: usize = 16 * 1024;
 
 /// Frames of one priority that wait for the connection's one writer; a
@@ -284,6 +298,15 @@ pub(super) fn frame_in(
             let _ = incoming.try_send((send, recv));
         }
         PEER_DATA => {
+            // A writer puts at most `MAX_CHUNK` in a frame, which is what
+            // makes a window of frames a bound in bytes: a longer one is
+            // not this contract's, whatever the carrier's frames may hold.
+            if payload.len() > MAX_CHUNK {
+                return Err(format!(
+                    "a data frame of {} bytes on stream {stream}, past {MAX_CHUNK}",
+                    payload.len()
+                ));
+            }
             let queue = lock(&state.streams)
                 .get(&stream)
                 .and_then(|entry| entry.inbound.clone());
@@ -596,11 +619,11 @@ pub struct PipeRecv {
 }
 
 impl PipeRecv {
-    /// Gives the writer back the credit of the frames taken, half a window
+    /// Gives the writer back the credit of the frames taken, [`CREDIT_EVERY`]
     /// at a time, so a stream of small frames costs one answer per eight.
     fn took_one(&mut self) {
         self.owed += 1;
-        if self.owed as usize >= WINDOW / 2 {
+        if self.owed as usize >= CREDIT_EVERY {
             self.shared
                 .tell_with(PEER_CREDIT, self.id, &self.owed.to_be_bytes());
             self.owed = 0;
@@ -915,6 +938,37 @@ mod tests {
         within("its byte", their_recv.read_exact(&mut taken))
             .await
             .unwrap();
+    }
+
+    /// A data frame is at most [`MAX_CHUNK`], which is what makes a window
+    /// of frames a bound in bytes: one of exactly that length is taken, and
+    /// one a byte longer ends the connection, as a frame past its credit
+    /// does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_data_frame_longer_than_a_writers_ends_the_connection() {
+        use std::io::Write;
+        let (near, mut far) = LocalStream::pair().unwrap();
+        let (acceptor, mut accepts) = Pipe::start(near.into(), false).unwrap();
+        far.write_all(&frame(HELLO, 0, &[VERSION])).unwrap();
+        far.write_all(&frame(PEER_OPEN, 1, &[0; 4])).unwrap();
+        let (_send, mut recv) = within("the stream", accepts.recv()).await.unwrap();
+        far.write_all(&frame(PEER_DATA, 1, &vec![7_u8; MAX_CHUNK]))
+            .unwrap();
+        let mut whole = vec![0_u8; MAX_CHUNK];
+        within("a writer's longest frame", recv.read_exact(&mut whole))
+            .await
+            .unwrap();
+        assert!(acceptor.ended().is_none());
+        far.write_all(&frame(PEER_DATA, 1, &vec![7_u8; MAX_CHUNK + 1]))
+            .unwrap();
+        until("the connection to end", || acceptor.ended().is_some()).await;
+        let mut more = [0_u8; 1];
+        assert!(
+            within("the stream's end", recv.read_exact(&mut more))
+                .await
+                .is_err(),
+            "a byte of the longer frame was taken"
+        );
     }
 
     /// An end that opens past what this end holds a place for is refused
