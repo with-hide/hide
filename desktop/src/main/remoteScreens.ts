@@ -23,6 +23,7 @@ import type { BrowserRect } from "../../../web/src/host";
 import { isLocalNetworkHost } from "../../../web/src/loopbackHost";
 import type { BrowserViews, RemoteRoute, RemoteSource } from "./browser";
 import type { HostLog } from "./log";
+import { buttonsCover, windowChrome } from "./windowChrome";
 import { pairName, type RemoteEgress, type RemoteStorage } from "./remoteEgress";
 import { fetchPath, HIDDEN_CLOSE, MAX_SEND_BYTES, ofPage, pageAddress, pagePath, parseShowing, parseWorkResult, queueAllows, REMOTE_SCHEME, requestAllowed, socketAddress, type GoRequest, type ShowRequest } from "./remotePage";
 
@@ -60,6 +61,8 @@ type Screen = {
   name: string | null;
   /** This window's View menu choices, as the shell last said, which the page draws with. */
   display: DisplayPreferences | null;
+  /** How much of its left end this window's buttons cover, in its page's pixels, as last told (`buttonsCover`). */
+  buttons: number;
   /** Its tile in the window, in window points, as last shown. */
   bounds: BrowserRect;
   /** The browser displays its page places, drawn by this window (`BrowserViews`). */
@@ -81,6 +84,8 @@ export type RemoteScreensDeps = {
   log: HostLog;
   /** The clock an ask's wait is read on; `Date.now` unless a test sets it. */
   now?: () => number;
+  /** The system whose window frame a screen sits in; `process.platform` unless a test sets it. */
+  platform?: NodeJS.Platform;
   /** The pages of browser displays, which draw the displays a screen's page places. */
   browsers?: () => BrowserViews | null;
   /** Where a screen's pages send their requests, and their login storage. */
@@ -201,13 +206,16 @@ export class RemoteScreens {
     }
     const screen = kept ?? this.create(window, request.device, request.key);
     if (!screen) return;
-    if (screen.name !== request.name || !sameDisplayPreferences(screen.display, request.display)) {
-      screen.name = request.name;
-      screen.display = request.display;
-      this.tellViewer(screen);
-    }
     screen.bounds = toBounds(request.rect, window.webContents.getZoomFactor());
     screen.view.setBounds(screen.bounds);
+    // A resize that leaves the view's left edge where it was says nothing new to the page.
+    const buttons = this.buttonsOver(screen, window);
+    if (screen.name !== request.name || !sameDisplayPreferences(screen.display, request.display) || screen.buttons !== buttons) {
+      screen.name = request.name;
+      screen.display = request.display;
+      screen.buttons = buttons;
+      this.tellViewer(screen);
+    }
     screen.shownAt = ++this.clock;
     const shown = screen.visible;
     screen.visible = true;
@@ -307,12 +315,24 @@ export class RemoteScreens {
     if (window && !window.isDestroyed()) window.webContents.send(REMOTE_WORK_RESULT_CHANNEL, { device, ...result });
   }
 
-  /** This window's language changed: every loaded page hears it. */
-  languageChanged(): void {
-    for (const screen of this.screens.values()) this.tellViewer(screen);
+  /** This window's language changed, or it entered or left fullscreen: every loaded page hears it. */
+  viewerChanged(): void {
+    const window = this.deps.window();
+    if (!window || window.isDestroyed()) return;
+    for (const screen of this.screens.values()) {
+      screen.buttons = this.buttonsOver(screen, window);
+      this.tellViewer(screen);
+    }
   }
 
-  /** Tells a loaded page what this window calls its machine, the language it is in and its display choices. */
+  /** How much of `screen`'s left end this window's buttons cover, in its page's pixels, where the shell placed it. */
+  private buttonsOver(screen: Screen, window: BrowserWindow): number {
+    const zoom = window.webContents.getZoomFactor();
+    const chrome = windowChrome(this.deps.platform ?? process.platform, window.isFullScreen());
+    return Math.round((buttonsCover(chrome, screen.bounds.x / zoom) * zoom) / screen.view.webContents.getZoomFactor());
+  }
+
+  /** Tells a loaded page what this window calls its machine, the language it is in, its display choices and what its buttons cover. */
   private tellViewer(screen: Screen): void {
     if (screen.state === "shown") this.sendViewer(screen);
   }
@@ -325,7 +345,7 @@ export class RemoteScreens {
    */
   private sendViewer(screen: Screen): void {
     if (screen.view.webContents.isDestroyed()) return;
-    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display });
+    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons });
   }
 
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */
@@ -375,7 +395,7 @@ export class RemoteScreens {
     // The window's own color until the page paints, so a screen never flashes white.
     view.setBackgroundColor(this.deps.background);
     view.setVisible(false);
-    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
+    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, buttons: 0, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
     screen.source = this.sourceFor(screen);
     this.guard(screen);
     this.watchShell(window);

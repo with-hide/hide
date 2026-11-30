@@ -118,9 +118,10 @@ afterEach(async () => {
 });
 
 /** A host with the fakes above, its daemon at `server`'s port. */
-function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko"): RemoteScreens {
+function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?: () => number, language: () => "ko" | "ja" = () => "ko", frame: { platform: NodeJS.Platform; fullscreen: boolean } = { platform: "linux", fullscreen: false }): RemoteScreens {
   const window = {
     isDestroyed: () => false,
+    isFullScreen: () => frame.fullscreen,
     isFocused: () => false,
     webContents: {
       getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }),
@@ -136,6 +137,7 @@ function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?:
     language,
     log: log as unknown as HostLog,
     now,
+    platform: frame.platform,
   });
   screens.listen();
   return screens;
@@ -269,19 +271,57 @@ describe("an ask of a remote screen", () => {
     const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
     expect(said()).toEqual([]);
     await loaded(1);
-    expect(said()).toEqual([{ language: "ko", name: "build-box", display: hidden }]);
+    expect(said()).toEqual([{ language: "ko", name: "build-box", display: hidden, buttons: 0 }]);
     language = "ja";
-    screens.languageChanged();
+    screens.viewerChanged();
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: { ...hidden } });
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "Build box", display: hidden });
     // The operator chose logos in this window's View menu while the screen shows.
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "Build box", display: shown });
     expect(said()).toEqual([
-      { language: "ko", name: "build-box", display: hidden },
-      { language: "ja", name: "build-box", display: hidden },
-      { language: "ja", name: "Build box", display: hidden },
-      { language: "ja", name: "Build box", display: shown },
+      { language: "ko", name: "build-box", display: hidden, buttons: 0 },
+      { language: "ja", name: "build-box", display: hidden, buttons: 0 },
+      { language: "ja", name: "Build box", display: hidden, buttons: 0 },
+      { language: "ja", name: "Build box", display: shown, buttons: 0 },
     ]);
+  });
+
+  // The page draws its own top row inside a view placed after this window's
+  // rail, under this window's buttons on macOS; only the window knows how
+  // much of the view's left end they cover, so it says so with the rest of
+  // what the page reads of it, and again when the view's left edge or full
+  // screen changes it. Windows and Linux have no such buttons.
+  it("tells the page how much of its left end this window's buttons cover, and again when the view moves or the window enters or leaves full screen", async () => {
+    const frame = { platform: "darwin" as NodeJS.Platform, fullscreen: false };
+    const screens = screensOn(9, { event: vi.fn() }, undefined, () => "ko", frame);
+    const atRail = { ...RECT, x: 48 };
+    screens.show({ device: DEVICE, key: KEY, rect: atRail, name: "build-box", display: null });
+    const view = views.at(-1)!;
+    const covered = () => (view.webContents as unknown as { sent: { channel: string; value: { buttons: number } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value.buttons);
+    await loaded(1);
+    expect(covered()).toEqual([21]);
+    // The rail hidden: the view starts at the window's edge, all of the buttons over it.
+    screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+    // The same place again says nothing new.
+    screens.show({ device: DEVICE, key: KEY, rect: { ...RECT, width: 700 }, name: "build-box", display: null });
+    expect(covered()).toEqual([21, 69]);
+    frame.fullscreen = true;
+    screens.viewerChanged();
+    frame.fullscreen = false;
+    screens.viewerChanged();
+    expect(covered()).toEqual([21, 69, 0, 69]);
+  });
+
+  it("tells the page no buttons cover it on Windows and Linux", async () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const screens = screensOn(9, { event: vi.fn() }, undefined, () => "ko", { platform, fullscreen: false });
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
+      const view = views.at(-1)!;
+      view.webContents.handlers.get("dom-ready")!();
+      const told = (view.webContents as unknown as { sent: { channel: string; value: { buttons: number } }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL);
+      expect(told.map((sent) => sent.value.buttons)).toEqual([0]);
+      screens.closeAll();
+    }
   });
 
   // A new document of the page hears nothing its earlier one was told: the
@@ -293,7 +333,7 @@ describe("an ask of a remote screen", () => {
     screens.show({ device: DEVICE, key: KEY, rect: RECT, name: "build-box", display: null });
     const view = views.at(-1)!;
     const said = () => (view.webContents as unknown as { sent: { channel: string; value: unknown }[] }).sent.filter((sent) => sent.channel === REMOTE_VIEWER_CHANNEL).map((sent) => sent.value);
-    const told = { language: "ko", name: "build-box", display: null };
+    const told = { language: "ko", name: "build-box", display: null, buttons: 0 };
     view.webContents.handlers.get("dom-ready")!();
     expect(said()).toEqual([told]);
     await loaded(1);
@@ -490,6 +530,7 @@ describe("an ask of a remote screen", () => {
 function screensWith(now: () => number) {
   const window = {
     isDestroyed: () => false,
+    isFullScreen: () => false,
     isFocused: () => true,
     webContents: { getZoomFactor: () => 1, focus: () => undefined, send: (channel: string, value: unknown) => shellSent.push({ channel, value }), on: (event: string, handler: (...args: unknown[]) => void) => shellHandlers.set(event, handler) },
     contentView: { addChildView: () => undefined, removeChildView: () => undefined },
