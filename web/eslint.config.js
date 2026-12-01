@@ -37,7 +37,7 @@ const TEXT_IN_CODE = [
 // `composingKey` in src/keys.ts (an Enter that confirms a Korean syllable is
 // the input method's, and Safari reports it with only keyCode 229); a bare
 // `isComposing` read misses that Enter.
-const BARE_COMPOSING = { selector: "Identifier[name='isComposing']", message: "Ask composingKey (src/keys.ts) whether a key is an input method's, not isComposing alone." };
+const BARE_COMPOSING = { selector: "MemberExpression[property.name='isComposing']", message: "Ask composingKey (src/keys.ts) whether a key is an input method's, not isComposing alone." };
 
 export default tseslint.config(
   js.configs.recommended,
