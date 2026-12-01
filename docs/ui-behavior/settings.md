@@ -1,6 +1,6 @@
 # Settings: general, notifications, skills, missions and Hide AI
 
-- Code: `web/src/settings.ts`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`
+- Code: `web/src/settings.ts`, `web/src/settingsCopy.ts`, `web/src/settings/SettingsCopy.tsx`, `web/src/settings/SignInCommand.tsx`, `web/src/settings/MachineKit.tsx`, `web/src/settings/GeneralTab.tsx`, `web/src/settings/NotificationsTab.tsx`, `web/src/settings/AboutTab.tsx`, `web/src/settings/SkillsTab.tsx`, `web/src/settings/HideAiTab.tsx`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Settings: each machine's install kit
@@ -18,6 +18,25 @@ While another machine than the window's is selected, a small device chip beside 
 Esc and the close button close Settings and leave the screen under it as it was (B14).
 Labs holds the features still being tried, each off by default and switched on on its own page section; Desk is the first, and its page (the `Desk 사용` switch and its settings) lives there, not in a page of its own, so every `openSettings` and test that named the Desk page names Labs (operator decision 2026-11-09).
 Settings opens on General unless the way in names a page: Explorer's and a device row's Add device open Devices with its Add dialog in front, Memory's and Factory's Hide AI links open Hide AI, and the first-run wizard's phone link opens Devices with its phone group in view (B11; operator review 2026-11-23).
+
+### Copying settings from the window's computer
+
+On the Settings of another computer this window shows that runs its own Hide (a server), the header carries one button at the right, beside Close, on every page: `<this window's computer>에서 설정 복사` (`Copy settings from <computer>`), named as the server calls that computer (mission-121, mockup v3).
+It copies once, from the window's computer onto the server shown; nothing follows afterwards, and each computer's settings change on their own again.
+A computer's own window has no button and no sentence about it, and neither does a server screen while either side runs a Hide without the copy (`navigator.peers[].settings_copy` false or absent) or while the window's computer is not connected.
+The screen finds its row by the window's computer's key, which the server's daemon sends once as the view opens (the `viewer` frame), and reads the copy from `status.settings_copy[<that key>]`; the core asks, compares, writes and reads what is left, and the screen sends only `settings_copy_ask` and `settings_copy_apply {items}`.
+
+The button asks the window's computer for its settings and opens a dialog titled `<window's computer> 설정을 <server>에 복사` with `체크한 것만 복사해요. <server>의 지금 값은 덮어써요.` under it.
+While the settings are on their way it says `<window's computer> 설정을 읽는 중…` alone; if they could not be read, `<window's computer> 설정을 읽지 못했어요.` with Retry, which asks again (why is in the diagnostic log).
+The preview lists, in three groups:
+1. `그대로 복사돼요`: Appearance (palette, mode, text and terminal sizes, terminal font), Mission, Models by purpose, Hide AI, Sleep after, the issue link and Labs, each with a checkbox, its name and what lands on the server in a few words (`동시 4개 · 머지까지 · 꼼꼼하게 · 머지되면 워크트리 정리`).
+2. `복사하고 <server>에서 마저 해요`: Agents (which are on) and Profiles (their names), each with its follow-up line in the warning color: an agent on there that the server has not installed (`<server>에 설치 안 됨: Grok · 설치한 뒤 켜요`), and profiles with keys (`키 값은 빼고 복사 · <server>에서 다시 넣어요`), since a key's value never leaves its computer.
+3. `복사하지 않아요`: one line, `에이전트 로그인, GitHub 로그인, 봇, 휴대폰 · 기기 연결, 알림`, and one line why (sign-ins and pairing are each computer's, notifications ring where the operator is). Language and shortcuts already follow the window, so they are not items.
+
+An item the server already has the same is dimmed, says `· 이미 같아요`, cannot be chosen and is left out; the footer says so (`잠들기: 이미 같아서 빠졌어요`, or a count past two), every other item starts chosen, and the primary button counts the chosen ones (`8개 복사`) and is disabled at none.
+Copying shows the dialog's result in place of the preview: while the first write runs its title says `<server>에 복사하는 중…` alone, then `<server>에 복사했어요` with one success line (`✓ 7개 복사됨` and the items' names under it) and each failed item on its own line with Retry, which copies that item alone and keeps the result in front with one pending line while it runs.
+`<server>에서 할 일` follows when the server reads something left to do, each from a fact it already knows and gone once it is done: an agent the copy turned on that reads as signed out, with its definition's sign-in command to run there and Copy; a code host signed out, with its sign-in command and Copy, as the GitHub page shows it; and a profile whose keys have no value there, with the keys' names and `프로필 열기`, which closes the dialog and opens that profile's edit dialog on the Agents page.
+A failure the operator cannot act on stays in the diagnostic log; the screen sends no usage event, since the server's core counts the copy.
 
 ### General
 
@@ -224,5 +243,6 @@ Every value is the core's `status.background_ai`; the tab sends `ai_settings` ev
 - While another item answers, one line under Runs on reads "Using Codex · Claude Code is out of usage until 3:10 PM" (or "is past your 90% limit until Mon 9:00"), naming both items by their names, "Using Claude Code · opengateway · Claude Code · work is signed out", or the gone item itself, "· Claude Code · 없는 프로필" (PRD agent-profiles-phase2 B18), and disappears when Runs on answers again.
   With the list empty and Runs on unable to answer, the Agent row says why and that Hide AI is paused; with every listed agent past the limit it reads "Hide AI is paused · every agent is past your 90% limit this week", agent labels already made stay as they are while no new one is made (a turn that ends meanwhile shows its session's own text) and Memory analysis waits, and both resume on their own when the limit is raised or the week turns; nothing else on screen changes, and a failure the operator cannot act on stays in the diagnostic log.
 - With no agent signed in, one line says "Sign in to <first agent that is on> to use Hide AI" (or to turn an agent on in Agents when none is); it appears only after every agent has been probed, and Hide's other features keep working without AI.
+  Under it, the agent's own sign-in command from its definition (`[sign_in]`) stands with Copy, after `Run in a terminal` (or `Run on <core's machine>` from a window on another machine), as the GitHub page shows `gh auth login`; an agent whose definition declares none keeps the line alone.
 - Hide AI runs the core machine's agents unless the operator chose a device's, so in a window on another machine every sign-in state and line above names the core's machine ("Not signed in on Mac mini", "Claude Code is signed out on Mac mini", "Sign in to Codex on Mac mini to use Hide AI"); the agents have no one sign-in command, so the fix is the machine in words, as the move's Hide AI check says it; on the core's own machine nothing names a machine, and a device's agent is already named with its device (PRD core-host-node-move B15, B1).
 - **Features** holds Agent summaries (the `agent_summary` switch of `ai_settings`: off, no agent label is asked for, the one being made is dropped, and every surface names each agent by its session's own title or its provider with no AI line or written question; on again, the kept labels return at once and each pane's current turn is asked for) and Worktree names (the same `issue_settings` value the Issues tab held).
