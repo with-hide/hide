@@ -50,12 +50,18 @@ pub struct Agent {
 
 /// What a [`CoreMessage::Call`] asks for: an agent command (list, show, a
 /// start with no parent) or a pane command (a read), as the asking core's
-/// CLI contract spells it.
+/// CLI contract spells it, or the answering machine's settings a person may
+/// copy onto the asking one (mission-121), which no agent asks and which
+/// takes no command.
+///
+/// `settings` is sent only to a machine whose hello named
+/// [`crate::hello::SETTINGS_COPY`]: a build before it cannot read the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
     Delivery,
     Pane,
+    Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,11 +92,15 @@ pub enum CoreMessage {
     /// The receiving core keeps nothing of letter `id`, and why: the
     /// letter ends with no recipient for its sender.
     LetterRefused { id: String, reason: String },
-    /// A read, a typed send or a start `from` asks the receiving core for.
-    /// `call` names the answer.
+    /// A read, a typed send or a start `from` asks the receiving core for,
+    /// or its settings. `call` names the answer.
     Call {
         call: u64,
-        from: Party,
+        /// Who asks a delivery or a pane command; absent for `settings`,
+        /// which a person asks from the asking machine's screen. A delivery
+        /// or a pane command without it is refused `invalid_request`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Party>,
         ask: Ask,
         command: Value,
     },
@@ -616,6 +626,75 @@ mod tests {
         ] {
             assert!(!valid_work(&[work("w1:p1", Some(agent))]), "{agent:?}");
         }
+    }
+
+    /// mission-121: a settings ask names no one and takes no command, and an
+    /// agent's call still names its asker, so a build before the settings
+    /// ask, whose call always had one, reads every call this build sends it.
+    #[test]
+    fn a_settings_ask_names_no_one_and_an_agents_call_still_reads_across_builds() {
+        let settings = CoreMessage::Call {
+            call: 7,
+            from: None,
+            ask: Ask::Settings,
+            command: serde_json::json!({}),
+        };
+        let body = serde_json::to_vec(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            serde_json::json!({"t": "call", "call": 7, "ask": "settings", "command": {}})
+        );
+        assert_eq!(CoreMessage::parse(&body).unwrap(), Some(settings));
+
+        let party = Party {
+            item: Item::Agent,
+            id: "agent-2".into(),
+            name: "worker".into(),
+        };
+        let delivery = CoreMessage::Call {
+            call: 8,
+            from: Some(party.clone()),
+            ask: Ask::Delivery,
+            command: serde_json::json!({"agents": {"list": {}}}),
+        };
+        let body = serde_json::to_vec(&delivery).unwrap();
+        assert_eq!(CoreMessage::parse(&body).unwrap(), Some(delivery));
+        // An earlier reader's call had its asker as a field it required.
+        #[derive(Debug, Deserialize, PartialEq)]
+        #[serde(tag = "t", rename_all = "snake_case")]
+        enum Earlier {
+            Call {
+                call: u64,
+                from: Party,
+                ask: EarlierAsk,
+            },
+        }
+        #[derive(Debug, Deserialize, PartialEq)]
+        #[serde(rename_all = "snake_case")]
+        enum EarlierAsk {
+            Delivery,
+            Pane,
+        }
+        assert_eq!(
+            serde_json::from_slice::<Earlier>(&body).unwrap(),
+            Earlier::Call {
+                call: 8,
+                from: party,
+                ask: EarlierAsk::Delivery,
+            }
+        );
+        // An earlier reader cannot read the settings ask at all, which ends
+        // its stream: the ask goes only to a machine whose hello named
+        // `settings_copy` (`hello::SETTINGS_COPY`).
+        let settings = serde_json::to_vec(&CoreMessage::Call {
+            call: 9,
+            from: None,
+            ask: Ask::Settings,
+            command: serde_json::json!({}),
+        })
+        .unwrap();
+        assert!(serde_json::from_slice::<Earlier>(&settings).is_err());
+        assert!(crate::hello::CAPABILITIES.contains(&crate::hello::SETTINGS_COPY));
     }
 
     #[test]

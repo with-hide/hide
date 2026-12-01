@@ -273,3 +273,8 @@ keys = ["esc"]
 # A legacy rollout writes no such end, so it draws nothing.
 [session]
 background_ends = true
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "codex login"

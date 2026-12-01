@@ -886,6 +886,7 @@ fn a_session_line_resumes_with_the_profile_of_the_account_that_holds_it() {
         account: Some(account.to_owned()),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,

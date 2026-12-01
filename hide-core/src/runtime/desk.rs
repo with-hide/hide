@@ -1311,6 +1311,26 @@ impl Runtime {
         true
     }
 
+    /// Whether Desk is on (Settings › Labs); `None` where this machine runs
+    /// no Desk.
+    pub(super) fn desk_enabled(&self) -> Option<bool> {
+        self.desk
+            .worker
+            .is_some()
+            .then_some(self.desk.stored.settings.enabled)
+    }
+
+    /// Turns Desk on or off, as Settings › Labs does.
+    pub(super) fn set_desk_enabled(&mut self, enabled: bool) -> bool {
+        self.desk_event(DeskEvent::SettingsSet(SettingsPayload {
+            enabled: Some(enabled),
+            default_agent: None,
+            location: None,
+            cap: None,
+            permission: None,
+        }))
+    }
+
     fn desk_settings(&mut self, payload: SettingsPayload) -> bool {
         let settings = &mut self.desk.stored.settings;
         let before = *settings;

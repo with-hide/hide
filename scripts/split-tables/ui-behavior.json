@@ -373,6 +373,9 @@
       "title": "Settings: general, notifications, skills, missions and Hide AI",
       "code": [
         "web/src/settings.ts",
+        "web/src/settingsCopy.ts",
+        "web/src/settings/SettingsCopy.tsx",
+        "web/src/settings/SignInCommand.tsx",
         "web/src/settings/MachineKit.tsx",
         "web/src/settings/GeneralTab.tsx",
         "web/src/settings/NotificationsTab.tsx",
@@ -395,6 +398,8 @@
         "web/src/settings/GeneralTab.tsx",
         "web/src/settings/DevicesTab.tsx",
         "web/src/settings/AgentsTab.tsx",
+        "web/src/settings/AgentProfiles.tsx",
+        "web/src/components/agent-profiles.tsx",
         "web/src/pairing.ts",
         "hided/src/pairing_ssh.rs"
       ],

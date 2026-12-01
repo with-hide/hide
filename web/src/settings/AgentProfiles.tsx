@@ -25,6 +25,10 @@ import {
 } from "../agentProfiles";
 import { InlineProfiles, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, type ProfileDraft, type ProfileUse, type ProfileView } from "../components/agent-profiles";
 import { Note } from "../components/settings-rows";
+import { agentSignIn } from "../agentAdapters";
+import { signedOutOnCore } from "../hideAi";
+import { coreMachineAway, isCoreMachine } from "../screenMachine";
+import { SignInCommand } from "./SignInCommand";
 import { hostBridge } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { AgentProfileAnswer, Device, KitAgent } from "../snapshot";
@@ -69,6 +73,11 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   const native = useShellStore((s) => hostWays(device.id, s.rest?.navigator?.devices, hostBridge() !== null).native);
   // Limits are read on this machine alone, for its own profiles (B23).
   const ownUsage = useShellStore((s) => (s.usage?.nodes[0]?.node === device.id ? s.usage : null));
+  // The sign-in command runs on the core's machine, named when the operator sits at another computer.
+  const signInMachine = useShellStore((s) => coreMachineAway(s.rest?.navigator?.devices, t));
+  // An agent's own account is read as signed out only by Hide AI's probe, on the core's machine.
+  const ai = useShellStore((s) => (isCoreMachine(s.rest?.navigator?.devices, device.id) ? s.rest?.status?.background_ai : undefined));
+  const signedOut = (agent: string) => signedOutOnCore(ai, agent);
   const [open, setOpen] = useState<Open | null>(null);
   const [sent, setSent] = useState<Sent | null>(null);
   const answer = useShellStore((s) => profileAnswer(s.rest, sent?.id ?? null));
@@ -147,6 +156,14 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
     setOpen({ kind: "edit", agent, id: profile.id, draft: profileDraft(profile), saved: null, closing: false });
     send({ op: "values", id: profile.id });
   };
+  // A settings copy's follow-up asked for this profile (its keys are empty here): its edit opens once this machine lists it.
+  const requested = useUiStore((s) => s.profileRequested);
+  const requestedProfile = requested && machine === "live" ? (view(requested.agent)?.profiles.find((row) => !row.builtIn && row.name === requested.name) ?? null) : null;
+  useEffect(() => {
+    if (!requested || !requestedProfile) return;
+    useUiStore.getState().requestProfile(null);
+    openEdit(requested.agent, requestedProfile);
+  }, [requested, requestedProfile?.id]);
   const commit = (id: string, saved: ProfileDraft | null, draft: ProfileDraft) => {
     // Nothing is saved before the variables' values are read (an edit
     // replaces them all), and one on its way sends the latest draft when
@@ -180,6 +197,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <InlineProfiles
         view={shown}
         machine={machine}
+        signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         onAdd={() => {
           if (!waiting) setSent(null);
           setOpen({ kind: "add", agent: agent.id, draft: profileDraft(null) });

@@ -101,6 +101,7 @@ pub mod schema;
 mod session_archive;
 mod session_excerpt;
 mod session_sync;
+mod settings_copy;
 mod sidebar;
 mod split_tree;
 mod start_claim;

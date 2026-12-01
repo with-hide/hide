@@ -141,12 +141,14 @@ export function coreMachineOwnName(devices: readonly Device[] | undefined, t: TF
 }
 
 /**
- * The core's machine as this window names it, when the window runs on
+ * The core's machine as this window names it, when the operator sits at
  * another machine: what the core does with its own logins (gh, Hide AI's
- * agents) is fixed there (B15). Null on the core's own machine (B1).
+ * agents) is fixed there (B15). That is a window on another machine, and
+ * also this machine's screen shown in another computer's window, whose
+ * operator sits at that computer. Null in the core's own window (B1).
  */
 export function coreMachineAway(devices: readonly Device[] | undefined, t: TFunction<"translation">): string | null {
-  return windowDeviceId(devices) === coreRowId(devices) ? null : coreMachineName(devices, t);
+  return windowDeviceId(devices) === coreRowId(devices) && !isRemoteView() ? null : coreMachineName(devices, t);
 }
 
 /** Whether `deviceId` is the machine the core runs on. */

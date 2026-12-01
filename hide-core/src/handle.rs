@@ -911,6 +911,15 @@ impl Core {
         Ok(call)
     }
 
+    /// This machine's settings for machine `key` to copy (mission-121),
+    /// answered only to a machine this one holds an active grant to open.
+    pub fn core_settings(&self, key: &str) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "core_calls.settings") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_settings(key)
+    }
+
     /// One call hided makes for an external tool (PRD
     /// hide-external-control): its request, status, leave, its key's proof
     /// or a command's check, under one short lock; the list is saved by its

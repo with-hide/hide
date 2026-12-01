@@ -2629,6 +2629,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "conductor_settings_set", payload: patch });
     },
 
+    /** Settings of the computer this window shows: ask this window's computer for its settings to copy there (mission-121). The core knows whose view sent it. */
+    askSettingsCopy() {
+      dispatch({ schema_version: 2, kind: "settings_copy_ask", payload: {} });
+    },
+
+    /** Copy the chosen items of that offer onto the computer shown; a failed item's Retry sends it alone. */
+    applySettingsCopy(items: readonly import("./settingsCopy").SettingsCopyItem[]) {
+      dispatch({ schema_version: 2, kind: "settings_copy_apply", payload: { items: [...items] } });
+    },
+
     /**
      * The sidebar's PR list (PRD lane-two-columns B25, B41): ⇧⌘R, a bound
      * chord of the PRs tool before it, or a list not tied to one pull

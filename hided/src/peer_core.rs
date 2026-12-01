@@ -148,6 +148,10 @@ pub trait Cores: Send + Sync + 'static {
     fn answered(&self, key: &str, id: &str, outcome: Outcome) -> Result<(), String>;
     /// Runs a read or a start machine `key` asked for.
     fn call(&self, key: &str, from: Party, asked: Asked) -> Result<Value, String>;
+    /// This machine's settings, for machine `key` to copy (mission-121):
+    /// the core hands them only to a machine it holds an active grant to
+    /// open.
+    fn settings(&self, key: &str) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -176,6 +180,10 @@ impl Cores for CoreHandle {
             Asked::Delivery(_) => START_WITHIN,
         };
         self.prepare_core_call(key, from, asked)?.run(within)
+    }
+
+    fn settings(&self, key: &str) -> Result<Value, String> {
+        self.core_settings(key)
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -912,7 +920,6 @@ impl PeerCore {
                 };
                 let core = Arc::clone(&self.core);
                 let out = out.clone();
-                let from = party_in(from);
                 let mut working = lock(&self.working);
                 // Those that ended are let go; the rest are at most the
                 // places their peers hold.
@@ -922,15 +929,20 @@ impl PeerCore {
                     // handed over, or found no stream to go on.
                     let _place = place;
                     let result = tokio::task::spawn_blocking(move || {
-                        // A command this build cannot read is one of a
-                        // later build's.
-                        let asked = match ask {
-                            Ask::Delivery => serde_json::from_value(command)
-                                .map(|command| Asked::Delivery(Box::new(command))),
-                            Ask::Pane => serde_json::from_value(command).map(Asked::Pane),
+                        let (from, asked) = match (ask, from) {
+                            // No agent asks it, and it takes no command.
+                            (Ask::Settings, _) => return core.settings(&hex),
+                            // An agent's command names who asks it.
+                            (_, None) => return Err("invalid_request".to_owned()),
+                            // A command this build cannot read is one of a
+                            // later build's.
+                            (Ask::Delivery, Some(from)) => serde_json::from_value(command)
+                                .map(|command| (from, Asked::Delivery(Box::new(command)))),
+                            (Ask::Pane, Some(from)) => serde_json::from_value(command)
+                                .map(|command| (from, Asked::Pane(command))),
                         }
                         .map_err(|_| "update_needed".to_owned())?;
-                        core.call(&hex, from, asked)
+                        core.call(&hex, party_in(from), asked)
                     })
                     .await
                     .map_err(|error| error.to_string())
@@ -1198,7 +1210,6 @@ impl CoreLink for PeerCore {
         within: Duration,
     ) -> Result<Value, String> {
         let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
-        let out = self.out(&key).ok_or("machine_unavailable")?;
         let (ask, command, within) = match asked {
             Asked::Delivery(command) => (
                 Ask::Delivery,
@@ -1219,6 +1230,31 @@ impl CoreLink for PeerCore {
             ),
         };
         let command = command.map_err(|_| "invalid_request".to_owned())?;
+        self.ask(key, Some(party_out(from)), ask, command, within)
+    }
+
+    fn settings(&self, key: &str, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Settings, json!({}), within)
+    }
+
+    fn outbox_moved(&self) {
+        self.moved.notify_one();
+    }
+}
+
+impl PeerCore {
+    /// Sends one call to machine `key` and waits for its answer at most
+    /// `within`.
+    fn ask(
+        &self,
+        key: PeerKey,
+        from: Option<hide_peer::protocol::core::Party>,
+        ask: Ask,
+        command: Value,
+        within: Duration,
+    ) -> Result<Value, String> {
+        let out = self.out(&key).ok_or("machine_unavailable")?;
         let call = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = std::sync::mpsc::sync_channel(1);
         {
@@ -1230,7 +1266,7 @@ impl CoreLink for PeerCore {
         }
         let message = CoreMessage::Call {
             call,
-            from: party_out(from),
+            from,
             ask,
             command,
         };
@@ -1249,10 +1285,6 @@ impl CoreLink for PeerCore {
                 Err("machine_unavailable".into())
             }
         }
-    }
-
-    fn outbox_moved(&self) {
-        self.moved.notify_one();
     }
 }
 
@@ -1277,6 +1309,8 @@ mod tests {
         takes: Mutex<VecDeque<Result<Outcome, String>>>,
         answers: Mutex<Vec<(String, Outcome)>>,
         asked: Mutex<Vec<(Party, Value)>>,
+        /// The machines that asked for this core's settings, by key.
+        settings_asked: Mutex<Vec<String>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
         calls: Mutex<VecDeque<Result<Value, String>>>,
@@ -1347,6 +1381,12 @@ mod tests {
                 let _ = held.as_ref().expect("a held call").recv();
                 Err("held".into())
             })
+        }
+
+        fn settings(&self, key: &str) -> Result<Value, String> {
+            lock(&self.settings_asked).push(key.to_owned());
+            self.moved();
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
 
         fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -2111,7 +2151,7 @@ mod tests {
         *lock(&pair.pc_core.held) = Some(held);
         let call = |call: u64| CoreMessage::Call {
             call,
-            from: party_out(&party("agent-1", "worker")),
+            from: Some(party_out(&party("agent-1", "worker"))),
             ask: Ask::Delivery,
             command: json!({"op": "agents", "command": {"action": "list", "live": true}}),
         };
@@ -2243,5 +2283,69 @@ mod tests {
         );
         drop(release);
         drop(pair.mac);
+    }
+
+    #[tokio::test]
+    async fn a_settings_ask_reaches_the_other_core_by_the_asking_machine_and_brings_its_answer() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        lock(&pair.pc_core.calls).extend([
+            Ok(json!({"mission": {"concurrency": 3}})),
+            Err("machine_not_permitted".to_owned()),
+        ]);
+        let ask = || {
+            let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
+            tokio::task::spawn_blocking(move || service.settings(&to, Duration::from_secs(30)))
+        };
+        assert_eq!(
+            ask().await.unwrap(),
+            Ok(json!({"mission": {"concurrency": 3}}))
+        );
+        // The answering core judges the machine by its own key for it, and
+        // no agent of either core is named.
+        assert_eq!(
+            *lock(&pair.pc_core.settings_asked),
+            std::slice::from_ref(&pair.mac_key)
+        );
+        assert!(lock(&pair.pc_core.asked).is_empty());
+        assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
+    }
+
+    #[tokio::test]
+    async fn an_agents_call_that_names_no_one_is_refused_and_reaches_no_core() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        let mac = PeerKey::from_hex(&pair.mac_key).unwrap();
+        let (stream, mut answers) = mpsc::channel(OUTBOUND);
+        for (call, ask, command) in [
+            (
+                1,
+                Ask::Delivery,
+                json!({"op": "agents", "command": {"action": "list", "live": true}}),
+            ),
+            (2, Ask::Pane, json!({"op": "read", "pane": "p1"})),
+        ] {
+            let unnamed = CoreMessage::Call {
+                call,
+                from: None,
+                ask,
+                command,
+            };
+            assert_eq!(pair.pc_service.take(mac, unnamed, &stream).await, None);
+            assert_eq!(
+                within("the refusal", answers.recv()).await,
+                Some(CoreMessage::CallAnswer {
+                    call,
+                    answer: None,
+                    refused: Some("invalid_request".to_owned()),
+                })
+            );
+        }
+        assert!(lock(&pair.pc_core.asked).is_empty());
     }
 }

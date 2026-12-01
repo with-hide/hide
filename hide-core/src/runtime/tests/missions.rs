@@ -3731,6 +3731,7 @@ fn conductor_runs_team(runtime: &mut Runtime) {
             account: Some("/accounts/team".into()),
             program: None,
             env_keys: Vec::new(),
+            empty_env_keys: Vec::new(),
             version: 1,
             install: None,
             folder: None,

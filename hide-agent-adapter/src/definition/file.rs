@@ -76,6 +76,36 @@ struct File {
     /// files' alone.
     #[serde(default)]
     pub session: Option<Session>,
+    /// How the operator signs the agent in ([`SignIn`]); the built-in files'
+    /// alone.
+    #[serde(default)]
+    pub sign_in: Option<SignIn>,
+}
+
+/// How the operator signs the agent in (`[sign_in]`): the line run in a
+/// terminal, the agent's own sign-in as it ships, which Desk shows when an
+/// agent needs one and a settings copy lists for an agent signed out.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    pub run: String,
+}
+
+/// The longest `[sign_in] run` line.
+pub const MAX_SIGN_IN_CHARS: usize = 128;
+
+fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
+    let run = &sign_in.run;
+    if run.trim().is_empty()
+        || run.trim() != run
+        || run.chars().count() > MAX_SIGN_IN_CHARS
+        || run.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{name}: sign_in.run is 1 to {MAX_SIGN_IN_CHARS} printable characters with no space around them"
+        ));
+    }
+    Ok(())
 }
 
 /// What the agent's session file proves beyond its turns (`[session]`).
@@ -668,6 +698,7 @@ pub struct Fields {
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
+    pub sign_in: Option<String>,
 }
 
 /// Parse one file and check every field it carries: the one reading of a
@@ -723,6 +754,12 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if origin == Origin::User && file.session.is_some() {
         return Err(format!("{name}: session is for the built-in agents' files"));
+    }
+    if origin == Origin::User && file.sign_in.is_some() {
+        return Err(format!("{name}: sign_in is for the built-in agents' files"));
+    }
+    if let Some(sign_in) = &file.sign_in {
+        check_sign_in(name, sign_in)?;
     }
     if file
         .session
@@ -799,6 +836,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         switch: file.switch,
         interrupt: file.interrupt,
         session: file.session,
+        sign_in: file.sign_in.map(|sign_in| sign_in.run),
     })
 }
 

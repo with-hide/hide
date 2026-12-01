@@ -185,6 +185,7 @@ mod session_archive;
 mod session_navigation;
 #[path = "tests/session_state.rs"]
 mod session_state;
+mod settings_copy;
 #[path = "tests/shortcut_import.rs"]
 mod shortcut_import;
 #[path = "tests/snapshot_delta.rs"]

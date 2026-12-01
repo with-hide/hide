@@ -249,7 +249,7 @@ pub fn serve<T>(
     };
     let output = NodeOutput {
         shared,
-        to: Writing::Lines(Some(Box::new(write))),
+        to: Writing::Lines(Box::new(write)),
         line: Vec::new(),
         end: Arc::new(end),
         runtime: runtime.clone(),
@@ -424,20 +424,16 @@ pub struct NodeOutput {
     started: Arc<Mutex<Option<Pipe>>>,
 }
 
-/// A write after the link's lines stopped being written to the carrier (the
-/// answer to the core's `Hello` could not start the link's streams): the
-/// writer says so, as a write on any ended link does, and never unwinds the
-/// thread that logs to it.
-fn carrier_gone() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::BrokenPipe,
-        "the link's lines are no longer written to the carrier",
-    )
+enum Writing {
+    Lines(Box<dyn Write + Send>),
+    Streams(BlockingWriter<PipeSend>),
+    /// The carrier's writing side went to streams that did not start: the
+    /// output writes no more, as a pipe that closed.
+    Ended,
 }
 
-enum Writing {
-    Lines(Option<Box<dyn Write + Send>>),
-    Streams(BlockingWriter<PipeSend>),
+fn ended() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "the link's output ended")
 }
 
 impl Write for NodeOutput {
@@ -451,11 +447,9 @@ impl Write for NodeOutput {
 
     fn flush(&mut self) -> io::Result<()> {
         let flushed = match &mut self.to {
-            Writing::Lines(lines) => match lines.as_mut() {
-                Some(lines) => lines.flush(),
-                None => Err(carrier_gone()),
-            },
+            Writing::Lines(lines) => lines.flush(),
             Writing::Streams(lines) => lines.flush(),
+            Writing::Ended => Err(ended()),
         };
         if flushed.is_err() {
             self.lost();
@@ -489,10 +483,8 @@ impl NodeOutput {
     fn write_on(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let lines = match &mut self.to {
             Writing::Streams(lines) => return lines.write_all(bytes).map(|()| bytes.len()),
-            Writing::Lines(lines) => match lines.as_mut() {
-                Some(lines) => lines,
-                None => return Err(carrier_gone()),
-            },
+            Writing::Lines(lines) => lines,
+            Writing::Ended => return Err(ended()),
         };
         // Whole lines are looked at only while the core's `Hello` waits for
         // its answer: before it nothing decides, and after it nothing can.
@@ -556,14 +548,15 @@ impl NodeOutput {
     /// streams from here, and the first one the core opens is the link's
     /// lines.
     fn start_streams(&mut self) -> io::Result<()> {
+        // The carrier's writing side is the streams' from here: the output
+        // is ended until they start, and stays so when they do not.
+        let Writing::Lines(write) = std::mem::replace(&mut self.to, Writing::Ended) else {
+            return Err(ended());
+        };
         let asked = std::mem::replace(&mut *lock(&self.shared.greeting), Greeting::Taken);
         let Greeting::Asked { read, rest, .. } = asked else {
             return Err(io::Error::other("the link's greeting was taken twice"));
         };
-        let Writing::Lines(write) = &mut self.to else {
-            return Err(io::Error::other("the link already speaks streams"));
-        };
-        let write = write.take().expect("lines are written to the carrier");
         let end = Arc::clone(&self.end);
         let carrier = Carrier::new(Read::chain(io::Cursor::new(rest), read), write, move || {
             end()
@@ -743,5 +736,57 @@ mod tests {
             .expect("the link never ended: its input still waits for the answer");
         assert!(served.is_err(), "{served:?}");
         serving.join().unwrap();
+    }
+
+    /// A core that goes away as the node's answer to its `Hello` is written
+    /// ends the node's link: the carrier's writing side went to the streams,
+    /// which never started, so the answer's write fails, and so does every
+    /// write and flush after it, as on a pipe that closed. The request loop
+    /// writes on after a failed answer (its pinger, another answer), and a
+    /// node that panicked there never said that its guest left.
+    #[test]
+    fn a_link_that_ends_as_it_becomes_streams_fails_every_write_after() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let mut answer = serde_json::to_vec(&Response {
+            id: 1,
+            outcome: Outcome::Ok(json!({})),
+        })
+        .unwrap();
+        answer.push(b'\n');
+        let served = serve(
+            // The core's `Hello`, then the carrier's end: no stream is ever
+            // opened on it.
+            io::Cursor::new(b"{\"id\":1,\"op\":\"hello\"}\n".to_vec()),
+            // The carrier takes the answer, so the link goes on to streams.
+            io::sink(),
+            || {},
+            runtime.handle(),
+            Arc::new(|_: LinkEnd, _: LinkStream| {}),
+            |mut input, mut output| {
+                let mut line = vec![0_u8; 64];
+                let hello = input.read(&mut line)?;
+                assert!(line[..hello].ends_with(b"\n"), "the Hello, by itself");
+                let answered = output.write_all(&answer).map_err(|error| error.kind());
+                assert_eq!(
+                    answered,
+                    Err(io::ErrorKind::ConnectionReset),
+                    "the streams never started"
+                );
+                let written = output
+                    .write_all(hide_node_link::liveness::PING_LINE)
+                    .map_err(|error| error.kind());
+                assert_eq!(written, Err(io::ErrorKind::BrokenPipe), "a write after");
+                let flushed = output.flush().map_err(|error| error.kind());
+                assert_eq!(flushed, Err(io::ErrorKind::BrokenPipe), "a flush after");
+                // The input, which waits for what the answer made the link,
+                // is told that it failed.
+                input.read(&mut line)
+            },
+        );
+        assert!(served.is_err(), "{served:?}");
     }
 }

@@ -998,6 +998,15 @@ pub(crate) async fn remote_client_loop(
     screen_loop(socket, state, connection, handshake, None, Some(seat)).await;
 }
 
+/// The one `viewer` frame a view another machine shows of this one gets as
+/// it opens: the key of the machine whose view it is, by which its Settings
+/// find that machine's copy of its settings (`status.settings_copy`) and
+/// whether it may copy (`navigator.peers`). This machine's own windows are
+/// no machine's view and get none.
+fn viewer_frame(seat_key: Option<String>) -> Option<Value> {
+    seat_key.map(|key| json!({"type": "viewer", "payload": {"key": key}}))
+}
+
 /// The `mobile` frame, whole, for every screen: any window of this machine,
 /// a linked node's relayed screen and a paired machine's view may pair a
 /// phone, so each sees the live code (D-70, D-76). The frame is never
@@ -1131,6 +1140,15 @@ async fn screen_loop(
             client_gone(&state, connection, renderer, desktop);
             return;
         }
+    }
+    if let Some(frame) = viewer_frame(seat.as_ref().map(|seat| seat.viewer.key.to_hex()))
+        && socket
+            .send(Message::Text(frame.to_string().into()))
+            .await
+            .is_err()
+    {
+        client_gone(&state, connection, renderer, desktop);
+        return;
     }
     // Settings > Devices reads the pairings under way from one `pairing`
     // frame. It carries a link that lets a machine in and the words two
@@ -6687,6 +6705,25 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_view_of_another_machine_learns_its_machines_key_and_the_contract_names_the_frame() {
+        use serde_json::{Value, json};
+        let key = "ab".repeat(32);
+        let frame = super::viewer_frame(Some(key.clone())).unwrap();
+        assert_eq!(frame, json!({"type": "viewer", "payload": {"key": key}}));
+        // This machine's own windows are no machine's view.
+        assert_eq!(super::viewer_frame(None), None);
+        let schema: Value =
+            serde_json::from_str(include_str!("../../contracts/hided-ws.schema.json")).unwrap();
+        let frames = &schema["$defs"]["serverFrame"]["properties"]["type"]["enum"];
+        assert!(frames.as_array().unwrap().contains(&json!("viewer")));
+        let payload = &schema["$defs"]["viewerFrame"];
+        assert_eq!(payload["required"], json!(["key"]));
+        let keys: Vec<&String> = payload["properties"].as_object().unwrap().keys().collect();
+        let sent: Vec<&String> = frame["payload"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, sent);
+    }
+
     /// A pane's query result with one page loaded and one pending.
     fn page_query() -> hide_core::workspace_control::QueryResult {
         use hide_core::workspace_control::{BrowserPage, Context, QueryResult, View};
