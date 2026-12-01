@@ -65,8 +65,8 @@ export type SettingsCopy = {
   follow_ups: SettingsCopyFollowUp[];
 };
 
-/** The items copied and then finished on the server: an agent signs in there, a profile's key values are typed again there. */
-const FINISHED_THERE: readonly SettingsCopyItem[] = ["agents", "profiles"];
+/** The items copied and then finished on the server: an MCP server's and a profile's key values are typed again there, an agent signs in there. */
+const FINISHED_THERE: readonly SettingsCopyItem[] = ["skills", "agents", "profiles"];
 
 /**
  * The computer whose window shows this screen, when it may copy its settings
@@ -245,6 +245,9 @@ export function rowWords(item: SettingsCopyItem, from: CopiedSettings, t: Transl
 export function rowFollowUp(row: SettingsCopyRow, from: CopiedSettings, server: string, t: Translate): string | null {
   if (row.item === "agents" && row.not_installed && row.not_installed.length > 0) {
     return t("settingsCopy.agents.notInstalled", { agents: nameList(row.not_installed.map((agent) => agentProductName(agent)), t), machine: server });
+  }
+  if (row.item === "skills" && (from.skills ?? []).some((item) => item.kind === "mcp")) {
+    return t("settingsCopy.skills.mcpKeys", { machine: server });
   }
   if (row.item === "profiles" && (from.profiles ?? []).some((profile) => profile.variables.length > 0)) {
     return t("settingsCopy.profiles.keys", { machine: server });

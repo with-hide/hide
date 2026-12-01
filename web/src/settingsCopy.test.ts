@@ -30,10 +30,10 @@ describe("the button", () => {
 });
 
 describe("the preview", () => {
-  it("lists agents and profiles as finished on the server and the rest as copied as they are, in the core's order", () => {
-    const { asIs, finish } = copyGroups(rows);
+  it("lists the store, agents and profiles as finished on the server and the rest as copied as they are, in the core's order", () => {
+    const { asIs, finish } = copyGroups([...rows.slice(0, 3), { item: "skills", same: false, outcome: null }, ...rows.slice(3)]);
     expect(asIs.map((row) => row.item)).toEqual(["appearance", "sleep_after", "labs"]);
-    expect(finish.map((row) => row.item)).toEqual(["agents", "profiles"]);
+    expect(finish.map((row) => row.item)).toEqual(["skills", "agents", "profiles"]);
   });
 
   it("starts with every item chosen that the server does not have the same already, and never sends one that is the same", () => {

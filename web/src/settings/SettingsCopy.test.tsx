@@ -216,7 +216,9 @@ it("copies the store as one row, names each item that did not arrive, and opens 
   const view = await mount(state(withStore));
   await view.press("[data-settings-copy-open]");
   const row = view.q("[data-settings-copy-row='skills']")!;
-  expect(row.closest("[data-settings-copy-group]")?.getAttribute("data-settings-copy-group")).toBe("as_is");
+  // Finished on the server like a profile: its MCP servers' key values are typed again there.
+  expect(row.closest("[data-settings-copy-group]")?.getAttribute("data-settings-copy-group")).toBe("finish");
+  expect(view.q("[data-settings-copy-follow-up='skills']")?.textContent).toBe("MCP 키 값은 빼고 복사 · Mac mini에서 다시 넣어요");
   expect(row.textContent).toContain("스킬·MCP");
   expect(row.textContent).toContain("스킬 2개 · MCP 1개");
   await view.press("[data-settings-copy-apply]");
