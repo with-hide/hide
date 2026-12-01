@@ -29,7 +29,7 @@ import { ThreadView } from "../desk/thread-view";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { ScenePointer, usePointerAt } from "./pointer";
-import { SCENE_CSS, type SceneProps } from "./scene";
+import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 import loginError from "./login-error.svg?raw";
 import loginFixed from "./login-fixed.svg?raw";
 
@@ -161,7 +161,7 @@ export function ConversationScene({ at }: SceneProps) {
   const picture = at >= OPENED && at < CLOSED ? 1 : at >= CLOSE && at < CLOSED ? 1 - between(at, CLOSE, CLOSED) : 0;
   const shownPicture = at >= OPENED && at < CLOSED ? (at < CLOSE ? between(at, OPENED, OPENED + 250) : picture) : 0;
   return (
-    <div ref={scene} className="relative flex aspect-[2/1] min-w-0 flex-col overflow-hidden bg-background text-foreground" data-whats-new-scene="conversation" data-scene-beat={beatOf(at)} aria-hidden>
+    <div ref={scene} className={cn("relative flex min-w-0 flex-col overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="conversation" data-scene-beat={beatOf(at)} aria-hidden>
       <style>{SCENE_CSS}</style>
       <header className="flex h-(--size-pane-header) shrink-0 items-center gap-sm border-b border-border bg-card px-sm text-caption">
         <StatusMark mark="turn" />
