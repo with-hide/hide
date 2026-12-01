@@ -228,7 +228,8 @@ export async function confirmPhone(stage, fetcher = fetch) {
     if (sha256(bytes) !== entry.sha256 || bytes.length !== entry.size) throw new Error(`Production phone file differs: ${path}`);
     if (Object.hasOwn(ASSOCIATIONS, path)) {
       association(path, bytes.toString());
-      if (headers.get('content-type') !== 'application/json') throw new Error(`Production ${path} is not served as application/json`);
+      // The host may add parameters such as `charset=utf-8` (Vercel does for a `.json` name); the phone reads only the media type.
+      if (headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') throw new Error(`Production ${path} is not served as application/json`);
     } else if (FRAME.test(path)) {
       if (headers.get('content-security-policy') !== `${framePolicy(bytes.toString())}; frame-ancestors 'self'`) throw new Error('Production look frame CSP header is missing or changed');
     } else if (path.endsWith('.html')) {
