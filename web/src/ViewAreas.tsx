@@ -30,7 +30,7 @@ import { areasOf, displayIdentity, displayMenu, displayName, focusRequestArrived
 import { findArea, locateDisplay } from "./areaLayout";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
-import { drawnPair } from "./pairView";
+import { drawnPair, pairFolds } from "./pairView";
 import { workspaceViewOf } from "./workspace";
 
 /**
@@ -178,8 +178,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
   const suffix = useMemo(() => (desk ? projectSuffixes(layout.root, projects, t) : null), [desk, layout.root, projects, t]);
   const front = findArea(layout.root, layout.active_area)?.active ?? null;
   // The core names the folded tabs (D-60); the strip leaves them out and nothing else.
-  const folded = pair?.folded ?? [];
-  const inStrip = folded.length > 0 ? (display: ViewDisplaySnapshot) => !folded.includes(display.id) : undefined;
+  const inStrip = pair?.folded?.length ? (display: ViewDisplaySnapshot) => !pairFolds(pair, display.id) : undefined;
   const adapter: AreaAdapter<ViewDisplaySnapshot> = {
     words: VIEW_WORDS,
     inStrip,

@@ -28,6 +28,8 @@ import { numberedTabs, sidebarNumbers } from "./numbering";
 import { computerTiles, numberedComputers } from "./computers";
 import { areaFrame } from "./areaFrames";
 import { adjacentDisplay } from "./areaLayout";
+import { drawnPair, stripDisplays } from "./pairView";
+import { workspaceViewOf } from "./workspace";
 import { adjacentPane } from "./paneNavigation";
 import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
 import { remoteContext } from "./remote";
@@ -350,7 +352,8 @@ export function installKeyboard(actions: Actions): () => void {
         const scope = focusedCycleScope(useShellStore.getState().rest, keyboardCommandOwner());
         const view = scope?.kind === "view" ? areaFrame("view") : null;
         if (view && scope) {
-          const display = adjacentDisplay(view.layout.root, scope.areaId, step);
+          const pair = drawnPair(workspaceViewOf(useShellStore.getState().rest));
+          const display = adjacentDisplay(view.layout.root, scope.areaId, step, (area) => stripDisplays(pair, area));
           if (display) actions.focusView(display.id, true);
           return;
         }

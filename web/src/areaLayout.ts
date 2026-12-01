@@ -124,12 +124,13 @@ export function adjacentInOrder<I extends AreaItem>(root: AreaNode<I>, areaId: s
   return areas[(index + step + areas.length) % areas.length] ?? null;
 }
 
-/** The tab after or before the one `areaId` shows, in its strip's order, wrapping; null when there is no other. */
-export function adjacentDisplay<I extends AreaItem>(root: AreaNode<I>, areaId: string, step: 1 | -1): I | null {
+/** The tab after or before the one `areaId` shows, among the tabs its strip draws (`drawn`, every one by default), wrapping; null when there is no other. */
+export function adjacentDisplay<I extends AreaItem>(root: AreaNode<I>, areaId: string, step: 1 | -1, drawn: (area: Area<I>) => I[] = (area) => area.displays): I | null {
   const area = findArea(root, areaId);
-  const index = area ? area.displays.findIndex((display) => display.id === area.active) : -1;
-  if (!area || index === -1 || area.displays.length < 2) return null;
-  return area.displays[(index + step + area.displays.length) % area.displays.length] ?? null;
+  const displays = area ? drawn(area) : [];
+  const index = area ? displays.findIndex((display) => display.id === area.active) : -1;
+  if (!area || index === -1 || displays.length < 2) return null;
+  return displays[(index + step + displays.length) % displays.length] ?? null;
 }
 
 // --- geometry ----------------------------------------------------------------
