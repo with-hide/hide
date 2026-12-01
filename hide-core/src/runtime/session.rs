@@ -185,11 +185,6 @@ fn nested_worktrees(
         .collect()
 }
 
-enum SessionFocusCheck {
-    Unchecked,
-    Readback(Option<(PendingPaneFocusControl, bool)>),
-}
-
 fn suppress_unconfirmed_created_purposes(
     pending: &HashMap<String, String>,
     workspaces: &mut [crate::model::WorkspaceSnapshot],
@@ -2448,40 +2443,10 @@ impl Runtime {
         fetched: Result<SessionSnapshotPayload, SessionFetchError>,
         precomputed: Option<session_sync::PrecomputedCatalog>,
     ) -> bool {
-        self.ingest_session_with_focus_check(
-            fetched,
-            precomputed,
-            SessionFocusCheck::Unchecked,
-            None,
-        )
+        self.ingest_session_passed(fetched, precomputed, None)
     }
 
-    /// Ingests a session update whose focus is the engine's own stream's, and
-    /// says whether a read of the engine's focus has to follow.
-    ///
-    /// The stream has no ordering cursor, so a focus that differs from the
-    /// selected pane is not authority until a fresh read agrees. That read
-    /// waits on the engine, so it never gates this update: the layout, the panes
-    /// and every other part of the update are taken now, and the differing
-    /// focus (and the zoom of the pane it names) stays Hide's until
-    /// [`Self::finish_pane_focus_readback`] hears the answer. At most one
-    /// read is outstanding.
-    #[cfg(test)]
-    pub(crate) fn ingest_session_awaiting_focus_readback(
-        &mut self,
-        fetched: Result<SessionSnapshotPayload, SessionFetchError>,
-        precomputed: Option<session_sync::PrecomputedCatalog>,
-    ) -> (bool, Option<PendingPaneFocusControl>) {
-        let changed = self.ingest_session_with_focus_check(
-            fetched,
-            precomputed,
-            SessionFocusCheck::Readback(None),
-            None,
-        );
-        (changed, self.begin_pane_focus_readback())
-    }
-
-    /// [`Self::ingest_session_awaiting_focus_readback`] for this machine's
+    /// [`Self::ingest_session_with_catalog`] for this machine's
     /// sync pass, which observes `payload` for delivery (`observe_delivery`,
     /// with `host_scope`, the socket it was read from) and installs
     /// `overlay`, the label overlay that pass read. The observation and the
@@ -2494,7 +2459,7 @@ impl Runtime {
         precomputed: Option<session_sync::PrecomputedCatalog>,
         host_scope: Option<&str>,
         overlay: Option<crate::labels::overlay::LabelOverlay>,
-    ) -> (bool, Option<PendingPaneFocusControl>) {
+    ) -> bool {
         // Native state as the engine listed it, before the ingest lays the pane
         // moves and the overlay on it: no label adds UI timestamps to what
         // delivery sees, and the overlay is only consulted for what each
@@ -2504,117 +2469,7 @@ impl Runtime {
         if let Some(overlay) = overlay {
             self.label_overlay = overlay;
         }
-        let changed = self.ingest_session_with_focus_check(
-            Ok(payload),
-            precomputed,
-            SessionFocusCheck::Readback(None),
-            Some(pass),
-        );
-        (changed, self.begin_pane_focus_readback())
-    }
-
-    /// An external move within the selected pane's tab, as the stored layout
-    /// shows it. Missing panes and tab arrivals keep their existing topology
-    /// handling.
-    fn pane_focus_readback_target(&self) -> Option<PendingPaneFocusControl> {
-        if self.pending_pane_focus.is_some() || self.pane_focus_in_flight.is_some() {
-            return None;
-        }
-        let selected = self.snapshot.focused.pane_id.as_deref()?;
-        let layout = self
-            .snapshot
-            .pane_layouts
-            .iter()
-            .find(|layout| layout.pane_ids().contains(&selected))?;
-        (layout.focused_pane_id != selected).then(|| PendingPaneFocusControl {
-            serial: self.next_pane_focus_serial,
-            target_id: layout.focused_pane_id.clone(),
-            live_generation: self.live_generation,
-        })
-    }
-
-    /// Takes the one readback slot for the move the stored layouts show. A
-    /// move that finds the slot taken is remembered for the answer to settle.
-    fn begin_pane_focus_readback(&mut self) -> Option<PendingPaneFocusControl> {
-        let identity = self.pane_focus_readback_target()?;
-        if self.pane_focus_readback.is_some() {
-            self.pane_focus_readback_again = true;
-            return None;
-        }
-        self.pane_focus_readback_again = false;
-        self.pane_focus_readback = Some(identity.clone());
-        Some(identity)
-    }
-
-    /// Frees the readback slot for a worker that ended without an answer.
-    pub(crate) fn abandon_pane_focus_readback(&mut self) {
-        self.pane_focus_readback = None;
-        self.pane_focus_readback_again = false;
-    }
-
-    /// Settles the readback for `identity` and returns whether the snapshot
-    /// changed, with the next readback when the stored layouts still show a
-    /// move this answer did not cover.
-    ///
-    /// A confirmed answer applies the layout the session already stored,
-    /// now with its focus and zoom. The identity is checked again there:
-    /// a newer selection, a pending focus request or another connection
-    /// leaves the answer without authority. An unconfirmed answer changes
-    /// nothing and is not asked again until the next session update; an
-    /// update that arrived while the read was out is that next update.
-    ///
-    /// The engine's focus on another pane is the readback doing its work: the
-    /// stream showed a move older than the engine's focus, most often older than
-    /// Hide's own last focus. Only a readback the engine could not answer while
-    /// it was still the latest is a failure, logged with the engine's reason; one
-    /// a newer focus, selection or connection overtook ends quietly.
-    pub(crate) fn finish_pane_focus_readback(
-        &mut self,
-        identity: PendingPaneFocusControl,
-        answer: crate::live::FocusReadback,
-    ) -> (bool, Option<PendingPaneFocusControl>) {
-        self.pane_focus_readback = None;
-        let again = std::mem::take(&mut self.pane_focus_readback_again);
-        // The move must still be the one the selected pane's layout shows:
-        // the apply below rechecks the identity only inside that layout, so
-        // an answer for another tab than the selected one has no authority.
-        let latest = self.pane_focus_readback_target().as_ref() == Some(&identity);
-        if latest && let crate::live::FocusReadback::Unread(message) = &answer {
-            crate::diagnostic!(serde_json::json!({
-                "component": "pane_focus",
-                "kind": "pane.focus.stream_readback_failed",
-                "pane_id": identity.target_id,
-                "serial": identity.serial,
-                "connection_generation": identity.live_generation,
-                "message": message,
-            }));
-        }
-        let confirmed = answer == crate::live::FocusReadback::Confirmed;
-        let stored = self
-            .snapshot
-            .pane_layouts
-            .iter()
-            .find(|layout| layout.focused_pane_id == identity.target_id)
-            .cloned();
-        let mut changed = false;
-        if confirmed
-            && latest
-            && let Some(layout) = stored.clone()
-        {
-            changed |= self.apply_pane_layout_with_focus_check(
-                layout,
-                false,
-                SessionFocusCheck::Readback(Some((identity.clone(), true))),
-            );
-            changed |= self.settle_selection_projection();
-            changed |= self.refresh_browser_inventory_scope();
-        }
-        let next = if confirmed || stored.is_none() || again {
-            self.begin_pane_focus_readback()
-        } else {
-            None
-        };
-        (changed, next)
+        self.ingest_session_passed(Ok(payload), precomputed, Some(pass))
     }
 
     /// What follows a change of the selected pane: the worktree rows, the
@@ -2625,15 +2480,14 @@ impl Runtime {
         changed | self.track_visible_tab_attachments()
     }
 
-    fn ingest_session_with_focus_check(
+    fn ingest_session_passed(
         &mut self,
         fetched: Result<SessionSnapshotPayload, SessionFetchError>,
         precomputed: Option<session_sync::PrecomputedCatalog>,
-        focus_check: SessionFocusCheck,
         pass: Option<super::delivery::ObservedPass>,
     ) -> bool {
         self.ingesting_session = true;
-        let changed = self.apply_session_update(fetched, precomputed, focus_check, pass);
+        let changed = self.apply_session_update(fetched, precomputed, pass);
         self.ingesting_session = false;
         // The projects are known now: an old Home waiting on them is asked.
         self.request_home_retirements();
@@ -2652,7 +2506,6 @@ impl Runtime {
         &mut self,
         fetched: Result<SessionSnapshotPayload, SessionFetchError>,
         precomputed: Option<session_sync::PrecomputedCatalog>,
-        focus_check: SessionFocusCheck,
         pass: Option<super::delivery::ObservedPass>,
     ) -> bool {
         // Sleeping agents the engine no longer lists are drawn from their records
@@ -3337,11 +3190,7 @@ impl Runtime {
                 self.snapshot.terminal.pane_id = Some(pane_id.clone());
                 self.snapshot.focused.pane_id = Some(pane_id);
             }
-            changed |= self.apply_pane_layout_with_focus_check(
-                layout,
-                session_confirms_pending_pane,
-                focus_check,
-            );
+            changed |= self.apply_pane_layout(layout, session_confirms_pending_pane);
         }
         changed |= self.settle_selection_projection();
         changed |= self.follow_start(None);
@@ -3640,37 +3489,7 @@ impl Runtime {
                 pending.request_id = request_id;
             }
         } else if notify {
-            if let Some(pending) = self.pending_pane_focus.take() {
-                self.finish_pane_focus_request(
-                    pending.request_id.as_deref(),
-                    &pending.target_id,
-                    "failed",
-                    Some("A newer pane focus replaced this request.".to_owned()),
-                    true,
-                );
-            }
-            self.push_diagnostic("pane.focus.requested", format!("Focusing pane {pane_id}"));
-            let Some(serial) = self.next_pane_focus_serial.checked_add(1) else {
-                let message = "Pane focus request serial exhausted.".to_owned();
-                self.finish_pane_focus_request(
-                    request_id.as_deref(),
-                    &pane_id,
-                    "failed",
-                    Some(message.clone()),
-                    true,
-                );
-                self.set_error("pane.focus_unavailable", message, false);
-                return;
-            };
-            self.next_pane_focus_serial = serial;
-            let mut pending = match request_id {
-                Some(request_id) => PendingViewFocus::pane_request(pane_id.clone(), request_id),
-                None => PendingViewFocus::new(pane_id.clone()),
-            };
-            pending.pane_control_serial = Some(serial);
-            self.pending_pane_focus = Some(pending);
-            if let Err(message) = self.submit_pane_focus_turn() {
-                self.fail_unsent_pane_focus(&pane_id, message);
+            if !self.send_pane_focus(&pane_id, request_id) {
                 return;
             }
         } else {
@@ -3688,6 +3507,46 @@ impl Runtime {
         // The read follows as the selection that chose the pane completes
         // (`look.rs`).
         self.set_operator_focus(Some(pane_id));
+    }
+
+    /// Tells the engine that `pane_id` has the keyboard, replacing a focus
+    /// still waiting to be told; whether it was handed to the control lane.
+    /// A failure is answered and reported here.
+    fn send_pane_focus(&mut self, pane_id: &str, request_id: Option<String>) -> bool {
+        if let Some(pending) = self.pending_pane_focus.take() {
+            self.finish_pane_focus_request(
+                pending.request_id.as_deref(),
+                &pending.target_id,
+                "failed",
+                Some("A newer pane focus replaced this request.".to_owned()),
+                true,
+            );
+        }
+        self.push_diagnostic("pane.focus.requested", format!("Focusing pane {pane_id}"));
+        let Some(serial) = self.next_pane_focus_serial.checked_add(1) else {
+            let message = "Pane focus request serial exhausted.".to_owned();
+            self.finish_pane_focus_request(
+                request_id.as_deref(),
+                pane_id,
+                "failed",
+                Some(message.clone()),
+                true,
+            );
+            self.set_error("pane.focus_unavailable", message, false);
+            return false;
+        };
+        self.next_pane_focus_serial = serial;
+        let mut pending = match request_id {
+            Some(request_id) => PendingViewFocus::pane_request(pane_id.to_owned(), request_id),
+            None => PendingViewFocus::new(pane_id.to_owned()),
+        };
+        pending.pane_control_serial = Some(serial);
+        self.pending_pane_focus = Some(pending);
+        if let Err(message) = self.submit_pane_focus_turn() {
+            self.fail_unsent_pane_focus(pane_id, message);
+            return false;
+        }
+        true
     }
 
     /// Reserves only the latest intent. The running worker calls this after
@@ -3829,19 +3688,6 @@ impl Runtime {
         layout: PaneLayoutSnapshot,
         session_confirms_pending_pane: bool,
     ) -> bool {
-        self.apply_pane_layout_with_focus_check(
-            layout,
-            session_confirms_pending_pane,
-            SessionFocusCheck::Unchecked,
-        )
-    }
-
-    fn apply_pane_layout_with_focus_check(
-        &mut self,
-        layout: PaneLayoutSnapshot,
-        session_confirms_pending_pane: bool,
-        focus_check: SessionFocusCheck,
-    ) -> bool {
         let layout = self.draw_closes(layout);
         let pane_ids = layout
             .pane_ids()
@@ -3906,16 +3752,27 @@ impl Runtime {
             self.ensure_terminal_pane(pane_id);
         }
 
-        // Hide owns the focused pane. An arriving layout confirms the focus
-        // Hide notified the engine about, or - with nothing in flight - it is a
-        // focus made outside Hide and Hide follows it and says so. While a
+        // Hide owns the keyboard pane, and the engine's focus is a mirror Hide
+        // writes (`docs/adr/0004-drawn-ahead-of-the-engine/drawn-ahead.md`, One
+        // keyboard owner). An arriving layout's focus is taken as the answer to
+        // a focus Hide asked for, or when Hide's keyboard pane is not in this
+        // tab: a tab Hide has just come to, or its pane gone. A different focus
+        // on a tab that still holds Hide's pane is the engine's own, a split's,
+        // a close's or a zoom's side effect, a pane whose program ended, or a
+        // frame from before Hide's last move: Hide keeps its pane and, once
+        // nothing it asked for is open in the tab, tells the engine again, so
+        // the tab's remembered pane and its zoom are Hide's. While a
         // notification is unconfirmed the layout's geometry is taken and its
         // focus is not, so the operator's click is not undone by the frame
         // that was already on its way.
         let previous_focus = self.snapshot.focused.pane_id.clone();
-        let pending_pane = self.pending_pane_focus.clone();
-        let arriving_confirms_pending_tab = self.tab_asks().asked(&arriving_tab_id);
-        let mut adopt_focus = match pending_pane.as_ref() {
+        let kept = previous_focus
+            .as_deref()
+            .filter(|previous| {
+                *previous != layout.focused_pane_id && pane_ids.iter().any(|pane| pane == previous)
+            })
+            .map(str::to_owned);
+        let adopt_focus = match self.pending_pane_focus.clone() {
             _ if self.pane_focus_in_flight.is_some() => false,
             Some(pending)
                 if pending.target_id == layout.focused_pane_id && session_confirms_pending_pane =>
@@ -3931,47 +3788,9 @@ impl Runtime {
                 true
             }
             Some(_) => false,
-            None => true,
+            None => kept.is_none(),
         };
-        // A direct confirmation may finish while an older stream frame is
-        // queued. The stream has no cursor: even with no pending intent, its
-        // differing focus is not external authority until a fresh read agrees.
-        if adopt_focus
-            && previous_focus
-                .as_deref()
-                .is_some_and(|previous| pane_ids.iter().any(|pane| pane == previous))
-            && previous_focus.as_deref() != Some(layout.focused_pane_id.as_str())
-            && let SessionFocusCheck::Readback(readback) = focus_check
-        {
-            adopt_focus = readback.as_ref().is_some_and(|(identity, confirmed)| {
-                *confirmed
-                    && identity.target_id == layout.focused_pane_id
-                    && identity.serial == self.next_pane_focus_serial
-                    && identity.live_generation == self.live_generation
-                    && self.pending_pane_focus.is_none()
-                    && self.pane_focus_in_flight.is_none()
-            });
-            // `None` is an update held for its readback, which is not a refusal.
-            if !adopt_focus && readback.is_some() {
-                crate::diagnostic!(serde_json::json!({
-                    "component": "pane_focus",
-                    "kind": "pane.focus.stream_unconfirmed",
-                    "previous_pane_id": previous_focus,
-                    "pane_id": layout.focused_pane_id,
-                    "serial": self.next_pane_focus_serial,
-                    "connection_generation": self.live_generation,
-                    "readback_serial": readback.as_ref().map(|(identity, _)| identity.serial),
-                    "readback_generation": readback.as_ref().map(|(identity, _)| identity.live_generation),
-                }));
-            }
-        }
         if adopt_focus {
-            if previous_focus.as_deref() != Some(layout.focused_pane_id.as_str())
-                && pending_pane.is_none()
-                && !arriving_confirms_pending_tab
-            {
-                self.report_followed_pane_focus(previous_focus.as_deref(), &layout.focused_pane_id);
-            }
             self.snapshot.terminal.pane_id = Some(layout.focused_pane_id.clone());
             self.snapshot.focused.pane_id = Some(layout.focused_pane_id.clone());
             self.release_operator_focus_if_moved(&previous_focus, &layout.focused_pane_id);
@@ -3979,6 +3798,19 @@ impl Runtime {
             // Hide keeps a focus the engine has not confirmed, taking the zoom
             // would hide the pane the operator just clicked behind another.
             self.snapshot.zoomed = layout.zoomed.then(|| layout.focused_pane_id.clone());
+        } else if let Some(kept) = kept
+            && self.pending_pane_focus.is_none()
+            && self.pane_focus_in_flight.is_none()
+            && !self.geometry_tab_busy(&arriving_tab_id)
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component": "pane_focus",
+                "kind": "pane.focus.corrected",
+                "tab_id": arriving_tab_id,
+                "pane_id": kept,
+                "engine_pane_id": layout.focused_pane_id,
+            }));
+            self.send_pane_focus(&kept, None);
         }
         if previous_focus != self.snapshot.focused.pane_id {
             sync_pane_status(
@@ -4108,27 +3940,6 @@ impl Runtime {
                 .is_none_or(|pending| pending.target_id == target_id),
         }
     }
-    /// Reports that Hide moved its keyboard focus to follow a pane focus made
-    /// outside it.
-    ///
-    /// Rule 9: the record names the panes and where the change came from, and
-    /// carries nothing about what is in them.
-    pub(super) fn report_followed_pane_focus(&mut self, previous: Option<&str>, arriving: &str) {
-        self.supersede_start_navigation();
-        let from = previous.unwrap_or("<none>").to_owned();
-        crate::diagnostic!(serde_json::json!({
-            "component": "view_state",
-            "kind": "pane.focus.followed",
-            "from_pane_id": from,
-            "to_pane_id": arriving,
-            "origin": self.engine_name(),
-        }));
-        self.push_diagnostic(
-            "pane.focus.followed",
-            format!("The engine focused pane {arriving}; Hide was on {from}"),
-        );
-    }
-
     /// The name of the engine this machine's session comes from, for a
     /// diagnostic that says which engine moved something; `None` before an
     /// engine is connected.

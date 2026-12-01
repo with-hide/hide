@@ -2073,11 +2073,6 @@ fn the_engine_s_layout_of_a_fork_is_not_read_as_the_engine_moving_the_keyboard()
             );
         }
         assert_eq!(
-            diagnostic_count(&runtime, "pane.focus.followed"),
-            0,
-            "tab: {tab}"
-        );
-        assert_eq!(
             diagnostic_count(&runtime, "tab.focus.followed"),
             0,
             "tab: {tab}"
@@ -2239,7 +2234,6 @@ fn the_engine_reporting_a_fork_tab_before_its_answer_is_not_followed() {
         )
     );
     assert!(keys_held_for(&runtime, "w-order:t4:p"));
-    assert_eq!(diagnostic_count(&runtime, "pane.focus.followed"), 0);
     assert_eq!(diagnostic_count(&runtime, "tab.focus.followed"), 0);
 }
 

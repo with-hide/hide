@@ -46,7 +46,7 @@ The Agents `My Work` view filters only the core-final Delegated answer and leave
 
 `agent_start_in_checkout` starts through the task-operation slot that `create_worktree` already uses, creating a tab in the checkout's owner workspace or adding a pane to an explicitly named live tab (see Checkout owner workspace below).
 Global start navigation is superseded by an accepted visit, using the existing control serial and explicit visit invalidation; restoring a previously empty checkout's catalog is not a visit.
-A fresh external tab or pane focus in the engine that Hide follows is also a visit and invalidates the pending start.
+A fresh external tab focus in the engine that Hide follows is also a visit and invalidates the pending start; an engine pane focus is never followed (One keyboard owner in `drawn-ahead.md`).
 A local pane focus converges without notification only when its tab is the engine's globally focused tab or its latest successful control is awaiting that tab's move, not merely active in a background workspace.
 That control confirmation is held in the existing bounded tab-request record, never changes the baseline the tab moves are counted from and is invalidated by a new connection; an unknown answer cannot confirm a retry.
 The shell's existing `opening` state presents a correlated start only when the core selects its listed pane, without issuing another focus mutation; its answer bound is the same 90 seconds as the start panel's.
