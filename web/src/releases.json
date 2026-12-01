@@ -265,6 +265,15 @@
           }
         },
         {
+          "kind": "change",
+          "text": {
+            "en": "OpenCode is no longer a supported agent. An open opencode pane stays a plain terminal, and the update removes only Hide's own OpenCode plugin files; your opencode.json, plugins and sessions stay as they are.",
+            "ko": "OpenCode는 이제 Hide가 지원하는 에이전트가 아니에요. 열려 있던 opencode 패널은 일반 터미널로 남고, 업데이트는 Hide가 깐 OpenCode 플러그인 파일만 지워요. opencode.json, 내 플러그인, 세션은 그대로예요.",
+            "zh-CN": "OpenCode 不再是 Hide 支持的智能体。已打开的 opencode 窗格会作为普通终端保留，更新只会删除 Hide 自己安装的 OpenCode 插件文件；你的 opencode.json、插件和会话保持不变。",
+            "ja": "OpenCode は Hide が対応するエージェントではなくなりました。開いている opencode のペインは普通のターミナルとして残り、更新で消すのは Hide が入れた OpenCode のプラグインファイルだけです。opencode.json、自分のプラグイン、セッションはそのままです。"
+          }
+        },
+        {
           "kind": "fix",
           "text": {
             "en": "Keys typed right after composing Korean arrive in typed order, and the Enter that finishes a syllable in Settings' terminal font and skill fields no longer saves half-typed text.",
