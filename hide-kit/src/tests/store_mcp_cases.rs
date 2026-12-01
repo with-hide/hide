@@ -1,5 +1,5 @@
 //! The store's MCP servers against a private HOME (PRD skill-mcp-manager
-//! B8-B22, B25-B28, B30, D-11, D-39): a server goes into the seven agents'
+//! B8-B22, B25-B28, B30, D-11, D-39): a server goes into the six agents'
 //! own files and a profile's, in each agent's shape, with its keys kept per
 //! item in an owner-only file, and the switches, the key edit, the undo
 //! list, adoption, a same-name entry of the operator's, a copy to another
@@ -11,11 +11,10 @@ use hide_agent_hooks::mcp::{self as files, Keys, McpFile, Reach, Remote, Server}
 
 const KEY: &str = "ghp_s3cr3t-key-value";
 
-/// The seven agents' MCP files in a default account, by column.
-const FILES: [(&str, &str); 7] = [
+/// The six agents' MCP files in a default account, by column.
+const FILES: [(&str, &str); 6] = [
     ("claude-code", ".claude.json"),
     ("codex", ".codex/config.toml"),
-    ("opencode", ".config/opencode/opencode.json"),
     ("pi", ".pi/agent/mcp.json"),
     ("omp", ".omp/agent/mcp.json"),
     ("grok", ".grok/config.toml"),
@@ -29,7 +28,6 @@ fn mcp_agents() -> Fixture {
     for folder in [
         ".claude",
         ".codex",
-        ".config/opencode",
         ".pi/agent",
         ".omp/agent",
         ".grok",
@@ -567,6 +565,44 @@ fn a_failed_delete_keeps_the_row_reports_failure_and_can_be_retried() {
     }
 }
 
+/// 1.3.0 stops supporting OpenCode: the copy of a server an earlier build
+/// wrote into OpenCode's file stays there as the operator's, byte for byte,
+/// and the store's record lets go of it in the first pass, so no later pass
+/// tries to read a file whose shape Hide no longer knows; the other agents
+/// keep the server.
+#[test]
+fn a_server_an_earlier_build_wrote_for_opencode_stays_there_and_the_store_lets_go_of_it() {
+    let fixture = mcp_agents();
+    add(&fixture, github(), &[("GITHUB_TOKEN", KEY)]);
+    let opencode = fixture.home().join(".config/opencode/opencode.json");
+    let copy = r#"{"mcp":{"github":{"type":"local","command":["npx","-y","github"]}}}"#;
+    write(&opencode, copy);
+    let path = crate::layout::store_dir(fixture.home()).join("store.json");
+    let mut record: crate::store::StoreRecord =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let pi = format!("mcp:pi:{}", path_of(&fixture, "pi").display());
+    let mut written = record.written[&pi].clone();
+    written.path = opencode.clone();
+    record
+        .written
+        .insert(format!("mcp:opencode:{}", opencode.display()), written);
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    store(&fixture, Vec::new());
+
+    assert_eq!(std::fs::read_to_string(&opencode).unwrap(), copy);
+    let record: crate::store::StoreRecord =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(
+        record.written.keys().all(|key| !key.contains("opencode")),
+        "{:?}",
+        record.written.keys()
+    );
+    for (agent, _) in FILES {
+        assert!(held(&fixture, agent, "github").is_some(), "{agent}");
+    }
+}
+
 #[test]
 fn a_full_store_refuses_new_items_without_evicting_live_items() {
     let fixture = mcp_agents();
@@ -1038,7 +1074,7 @@ fn a_take_over_sets_each_other_copy_aside_whole_and_a_machine_leaving_puts_it_ba
         std::fs::read_to_string(path_of(&fixture, "claude-code")).unwrap(),
         chosen
     );
-    for agent in ["opencode", "pi", "omp", "antigravity"] {
+    for agent in ["pi", "omp", "antigravity"] {
         assert!(held(&fixture, agent, "github").is_none(), "{agent}");
     }
     assert!(!crate::layout::store_dir(fixture.home()).exists());
@@ -1269,8 +1305,8 @@ fn removing_the_machine_takes_hides_servers_and_their_keys_out() {
     let fixture = mcp_agents();
     add(&fixture, github(), &[("GITHUB_TOKEN", KEY)]);
     write(
-        &path_of(&fixture, "opencode"),
-        "{\"mcp\": {\"theirs\": {\"type\": \"local\", \"command\": [\"theirs\"]}}}",
+        &path_of(&fixture, "pi"),
+        "{\"mcpServers\": {\"theirs\": {\"command\": \"theirs\"}}}",
     );
     store(&fixture, Vec::new());
 
@@ -1279,7 +1315,7 @@ fn removing_the_machine_takes_hides_servers_and_their_keys_out() {
     for (agent, _) in FILES {
         assert!(held(&fixture, agent, "github").is_none(), "{agent}");
     }
-    assert!(held(&fixture, "opencode", "theirs").is_some());
+    assert!(held(&fixture, "pi", "theirs").is_some());
     assert!(!crate::layout::store_dir(fixture.home()).exists());
 }
 

@@ -1004,6 +1004,12 @@ pub(crate) trait Applier {
     fn columns(&self) -> Vec<Column>;
     /// Every place of the kind on the machine.
     fn places(&self, ctx: &Ctx<'_>) -> Vec<Place>;
+    /// Whether `place` is the file of an agent Hide stopped supporting,
+    /// whose shape it no longer reads: the copies it wrote there stay, as
+    /// the operator's.
+    fn retired(&self, _place: &Place) -> bool {
+        false
+    }
     /// Whether the column `column` takes `item`, or why not (B14).
     fn supports(&self, item: &StoreItem, column: &Column) -> Result<(), String>;
     /// What `place` holds under `name`.
@@ -2620,7 +2626,8 @@ fn take_out_if_ours(
 
 /// Takes Hide's copies out of a place no pass lists any more (a profile
 /// that went), and out of every place for an item no longer in the store
-/// (a delete).
+/// (a delete); forgets the copies in a retired agent's file
+/// ([`Applier::retired`]).
 fn release_orphans(
     ctx: &Ctx<'_>,
     store: &mut StoreRecord,
@@ -2633,8 +2640,13 @@ fn release_orphans(
         .collect();
     let items: BTreeSet<&str> = store.items.iter().map(|item| item.id.as_str()).collect();
     let mut gone = Vec::new();
+    let mut retired = Vec::new();
     for (key, place) in &store.written {
         let Some(kind) = place.kind else { continue };
+        if applier(kind).retired(&recorded_place(key, place)) {
+            retired.push(key.clone());
+            continue;
+        }
         let place_listed = listed.contains(key.as_str());
         // A profile's place is unlisted while the profiles cannot be read,
         // which is no reason to take anything out.
@@ -2652,6 +2664,16 @@ fn release_orphans(
                 ));
             }
         }
+    }
+    // A retired agent's file keeps Hide's copies, which are the operator's
+    // from now on: the record lets go of them once.
+    for key in retired {
+        log(
+            "store.place_retired",
+            None,
+            &format!("{key}: the copies stay as the operator's"),
+        );
+        store.written.remove(&key);
     }
     for (key, kind, name, written, kept) in gone {
         let at = places
