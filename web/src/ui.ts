@@ -215,8 +215,12 @@ export type Notice = {
   dontSave?: { workspace: ViewWorkspace; displayId: string };
   /** The id of a skill or MCP ask this notice stands for; its press opens that ask's confirm (`openStoreAsk`). */
   storeAsk?: string;
-  /** A relationship focus that failed and can be asked again; its Retry asks it as a new request (`relationAnswer.ts`). */
-  retryFocus?: { sourcePaneId: string; targetPaneId: string; label: string };
+  /**
+   * A relationship focus that failed (`requestId`) and can be asked again; its
+   * Retry asks it as a new request, and the core landing that failed one after
+   * all takes the notice away (`relationAnswer.ts`).
+   */
+  retryFocus?: { requestId: string; sourcePaneId: string; targetPaneId: string; label: string };
   key?: string;
 };
 

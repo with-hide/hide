@@ -24,14 +24,16 @@ export function failRelation(relation: Relation, message: string, retryable: boo
     key: RELATION_NOTICE,
     text: message,
     refreshable: false,
-    ...(retryable ? { retryFocus: { sourcePaneId: relation.sourcePaneId, targetPaneId: relation.targetPaneId, label: relation.label } } : {}),
+    ...(retryable ? { retryFocus: { requestId: relation.requestId, sourcePaneId: relation.sourcePaneId, targetPaneId: relation.targetPaneId, label: relation.label } } : {}),
   });
 }
 
 useShellStore.subscribe((state, previous) => {
   const outcome = state.rest?.status?.pane_focus_request;
   if (outcome === previous.rest?.status?.pane_focus_request) return;
-  const { relation, setRelation } = useUiStore.getState();
+  const { relation, setRelation, dismissNotices } = useUiStore.getState();
+  // A focus said as not answered in time that the core then lands needs no notice.
+  if (outcome?.phase === "succeeded") dismissNotices((notice) => notice.retryFocus?.requestId === outcome.request_id);
   if (!relation || outcome?.request_id !== relation.requestId || outcome.phase === "pending") return;
   if (outcome.phase === "failed") failRelation(relation, outcome.message ?? translate("agents.relation.openFailed", { name: relation.label }), outcome.retryable);
   else setRelation(null);
