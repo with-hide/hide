@@ -21,8 +21,8 @@ import { agentOrigin, areaCycle, focusedCycleScope, focusedSurface, placeCycle, 
 import type { Actions } from "./actions";
 import { focusBrowserDisplay } from "./browserViews";
 import { advanceHint, clearHint, holdModifiers, idleHint, modifiersOf, NO_MODIFIERS, revealedFamily, type HintState } from "./hints";
-import { browserBridge, CHECK_UPDATES_COMMAND, hostBridge, hostKind, keySystem, SETUP_COMMAND } from "./host";
-import { remoteCommands } from "./remoteView";
+import { browserBridge, CHECK_UPDATES_COMMAND, hostBridge, keySystem, SETUP_COMMAND } from "./host";
+import { readViewer, remoteCommands, subscribeViewer } from "./remoteView";
 import { useSetupWalk } from "./FirstRunWizard";
 import { numberedTabs, sidebarNumbers } from "./numbering";
 import { computerTiles, numberedComputers } from "./computers";
@@ -31,9 +31,10 @@ import { adjacentDisplay } from "./areaLayout";
 import { adjacentPane } from "./paneNavigation";
 import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
 import { remoteContext } from "./remote";
-import { hostChord, hostRegistry, isNumberedCommand, isPaneFocusCommand, pageKeepsKeyboard, releaseModifier, matchHost, numberedCommand, REGISTRY, storedBindings, type CommandId, type Digit, type NumberedFamily } from "./shortcuts";
+import { hostChord, isNumberedCommand, isPaneFocusCommand, pageKeepsKeyboard, releaseModifier, matchHost, numberedCommand, REGISTRY, storedBindings, type CommandId, type Digit, type NumberedFamily } from "./shortcuts";
 import { editorFor, listedWorkspaces, type AgentRow, type SnapshotRest, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
+import { screenShortcuts } from "./shortcutLabels";
 import { coveringLayer, useUiStore, type Cycle } from "./ui";
 import { guestPaneRefuses } from "./guestWork";
 import { installWindowFocus } from "./windowFocus";
@@ -256,7 +257,6 @@ function advance(cycle: Cycle, backward: boolean): Cycle {
 
 export function installKeyboard(actions: Actions): () => void {
   const ui = () => useUiStore.getState();
-  const host = hostKind();
   const system = keySystem();
   const removeKeyboardOwner = installKeyboardOwner();
   const removeWindowFocus = installWindowFocus((screen) => actions.noteWindowFocus(screen));
@@ -333,7 +333,8 @@ export function installKeyboard(actions: Actions): () => void {
         if (!cycle) return;
         const next = advance(cycle, backward);
         if (!event) { endNativeCycle(); ui().setCycle(null); commitCycle(next, actions); return; }
-        const command = hostRegistry(rest?.ui_state, host, system).registry.find((row) => row.id === id);
+        const { host, registry } = screenShortcuts(rest?.ui_state, system);
+        const command = registry.find((row) => row.id === id);
         const chord = command && hostChord(command, host);
         const release = chord && releaseModifier(chord);
         if (!release) return;
@@ -493,7 +494,7 @@ export function installKeyboard(actions: Actions): () => void {
   let hint: HintState = idleHint();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const publish = () => {
-    const { registry } = hostRegistry(useShellStore.getState().rest?.ui_state, host, system);
+    const { host, registry } = screenShortcuts(useShellStore.getState().rest?.ui_state, system);
     ui().setHint(revealedFamily(hint, registry, host));
   };
   const setHint = (next: HintState) => {
@@ -527,6 +528,20 @@ export function installKeyboard(actions: Actions): () => void {
   // is what the keyboard now belongs to.
   const layerOpen = (state: ReturnType<typeof ui>) =>
     state.overlay !== "none" || state.escapeLayers.length > 0 || state.workspaceDialog !== null || state.pendingClose !== null || state.pendingTrash !== null || state.cycle !== null;
+  // On another computer's screen the keys are the showing window's set
+  // (`screenShortcuts`), heard from the start; a new set redraws the keycaps
+  // a hold reveals, since they name its chords.
+  // A set the window sent that this page cannot read leaves the screen on its own chords; say why once per change.
+  let refusedSet: string | null = null;
+  const unsubscribeViewer = subscribeViewer(heardViewer);
+  // The preload replays what the window said before this listener existed, so the first value is read here.
+  heardViewer();
+  function heardViewer(): void {
+    const refused = readViewer()?.refused ?? null;
+    if (refused !== null && refused !== refusedSet) useShellStore.getState().noteDiagnostic(`the showing window's shortcut set was refused, this screen keeps its own: ${refused}`);
+    refusedSet = refused;
+    publish();
+  }
   const unsubscribeLayers = useUiStore.subscribe((state, previous) => {
     if (layerOpen(state) && !layerOpen(previous)) endHold();
     // Release, Escape and blur settle a native hold themselves. One that
@@ -616,7 +631,7 @@ export function installKeyboard(actions: Actions): () => void {
       }
       return;
     }
-    const { registry } = hostRegistry(useShellStore.getState().rest?.ui_state, host, system);
+    const { host, registry } = screenShortcuts(useShellStore.getState().rest?.ui_state, system);
     const command = matchHost(event, registry, host);
     if (!command) return;
     // Text fields keep their own selection keys, including Ctrl+Shift+arrows.
@@ -762,6 +777,7 @@ export function installKeyboard(actions: Actions): () => void {
     unsubscribeMenu?.();
     unsubscribeBindings?.();
     unsubscribeLayers();
+    unsubscribeViewer();
     if (timer) clearTimeout(timer);
     ui().setHint(null);
     window.removeEventListener("keydown", onKeyDown, true);

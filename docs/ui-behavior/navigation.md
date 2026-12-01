@@ -217,6 +217,8 @@ The restore-default and clear controls of a row show while the pointer is on the
 The eight area commands have no chord until the operator sets one, so they fold into one line that says how many are still unset and opens to a row each.
 The numbered chords are fixed and read as one row per family under Fixed, whose subtitle names the modifier to hold to see the numbers ("Hold ⌘ to see the numbers", the system's own modifier names elsewhere); a browser tab has no numbered chords, so those rows say so and carry no subtitle.
 The sheet carries no row or explanation for a command the removed native app alone ran (`toggle_conversation` stays in a stored set and is never run here).
+On another computer's screen in the desktop app, the page lists the chords of the window that shows it, which that screen runs ([devices.md](devices.md#device-rail)): one line names that computer as the window does and says its keys follow this window and are changed in this window's own Settings › Shortcuts, and each row is the command and its chord with no chip, restore, clear or Restore all defaults.
+From a desktop app that sends no set, that page is its own editor as before.
 
 | Command | Desktop app, macOS | Desktop app, Windows and Linux | Browser tab, macOS | Browser tab, Windows and Linux |
 | --- | --- | --- | --- | --- |
