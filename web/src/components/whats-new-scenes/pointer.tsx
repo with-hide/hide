@@ -24,13 +24,19 @@ export type PointerPlace = { left: number; top: number };
 export function usePointerAt(scene: RefObject<HTMLElement | null>, target: string | null, fallback: PointerPlace, at: number): PointerPlace {
   const [place, setPlace] = useState(fallback);
   useLayoutEffect(() => {
-    if (target === null || !scene.current) return;
-    const root = scene.current.getBoundingClientRect();
-    const part = scene.current.querySelector(target)?.getBoundingClientRect();
-    if (!part || root.width === 0 || root.height === 0) return;
-    const left = ((part.left + part.width * 0.6 - root.left) / root.width) * 100;
-    const top = ((part.top + part.height * 0.4 - root.top) / root.height) * 100;
-    setPlace((was) => (Math.abs(was.left - left) < 0.5 && Math.abs(was.top - top) < 0.5 ? was : { left, top }));
+    const measure = () => {
+      if (target === null || !scene.current) return;
+      const root = scene.current.getBoundingClientRect();
+      const part = scene.current.querySelector(target)?.getBoundingClientRect();
+      if (!part || root.width === 0 || root.height === 0) return;
+      const left = ((part.left + part.width * 0.6 - root.left) / root.width) * 100;
+      const top = ((part.top + part.height * 0.4 - root.top) / root.height) * 100;
+      setPlace((was) => (Math.abs(was.left - left) < 0.5 && Math.abs(was.top - top) < 0.5 ? was : { left, top }));
+    };
+    measure();
+    // A part a list draws after its rows are measured (a conversation's row) stands in its place a frame later.
+    const frame = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(frame);
   }, [scene, target, at]);
   return place;
 }

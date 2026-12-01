@@ -20,10 +20,10 @@ export const DRAFT_ENTRY = {
       chapter: "conversation",
       settings: null,
       text: {
-        en: { title: "Read and answer in a conversation instead of the terminal", line: "Press the speech bubble in a pane's header (⌘J) to see only the agent's words and questions, as a conversation. Tool runs fold away, and a picture opens large when you press it." },
-        ko: { title: "터미널 대신 대화로 읽고 답하세요", line: "패널 머리의 말풍선(⌘J)을 누르면 에이전트의 말과 질문만 대화처럼 보여요. 도구 실행은 접히고, 사진은 눌러서 크게 봐요." },
-        "zh-CN": { title: "用对话代替终端来阅读和回答", line: "点窗格标题栏的气泡（⌘J），只会像对话一样显示智能体的话和提问。工具运行会折叠起来，图片点一下就能放大看。" },
-        ja: { title: "ターミナルの代わりに会話で読んで答えましょう", line: "ペインの見出しの吹き出し（⌘J）を押すと、エージェントの言葉と質問だけが会話のように表示されます。ツールの実行は折りたたまれ、写真は押すと大きく見られます。" },
+        en: { title: "Read and answer in a conversation instead of the terminal", line: "Press the speech bubble in a pane's header (⌘J) to read the agent's words clearly, as a conversation. Tool runs fold away, and you answer right there with pictures and files attached." },
+        ko: { title: "터미널 대신 대화로 읽고 답하세요", line: "패널 머리의 말풍선(⌘J)을 누르면 에이전트의 말이 대화처럼 또렷하게 보여요. 도구 실행은 접히고, 사진과 파일을 붙여 바로 답해요." },
+        "zh-CN": { title: "用对话代替终端来阅读和回答", line: "点窗格标题栏的气泡（⌘J），智能体的话会像对话一样清楚地显示。工具运行会折叠起来，还能附上图片和文件直接回复。" },
+        ja: { title: "ターミナルの代わりに会話で読んで答えましょう", line: "ペインの見出しの吹き出し（⌘J）を押すと、エージェントの言葉が会話のようにすっきり読めます。ツールの実行は折りたたまれ、写真やファイルを添えてそのまま返信できます。" },
       },
     },
     {

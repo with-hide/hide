@@ -30,6 +30,8 @@ import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { ScenePointer, usePointerAt } from "./pointer";
 import { SCENE_CSS, type SceneProps } from "./scene";
+import loginError from "./login-error.svg?raw";
+import loginFixed from "./login-fixed.svg?raw";
 
 /** One loop, in ms: the beats below fall inside it. */
 export const CONVERSATION_LOOP_MS = 13_500;
@@ -69,31 +71,9 @@ const LOG_BYTES = 18_400;
 const STAGE = "0b7c3e52-8f1a-4c4e-9d6b-5a2f7e1c9d30";
 const SENT_DIR = "/Users/me/.hide/sent";
 
-/**
- * A screenshot of the sign-in page, drawn as shapes so it reads the same in
- * every language: the agent's after its fix, and the operator's with the
- * error banner still up.
- */
-function screenshotSvg(error: boolean): string {
-  const banner = error
-    ? `<rect x="330" y="256" width="300" height="52" rx="10" fill="#fee2e2" stroke="#f87171"/><circle cx="356" cy="282" r="10" fill="#dc2626"/><rect x="376" y="274" width="220" height="16" rx="8" fill="#dc2626"/>`
-    : `<rect x="330" y="256" width="300" height="52" rx="10" fill="#f4f4f5"/><rect x="350" y="274" width="180" height="16" rx="8" fill="#a1a1aa"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
-<rect width="960" height="640" fill="#f4f4f5"/>
-<rect width="960" height="44" fill="#e4e4e7"/>
-<circle cx="24" cy="22" r="6" fill="#f87171"/><circle cx="44" cy="22" r="6" fill="#fbbf24"/><circle cx="64" cy="22" r="6" fill="#4ade80"/>
-<rect x="160" y="12" width="640" height="20" rx="10" fill="#fafafa"/>
-<rect x="300" y="110" width="360" height="430" rx="16" fill="#ffffff" stroke="#d4d4d8"/>
-<circle cx="480" cy="170" r="26" fill="#18181b"/>
-<rect x="400" y="214" width="160" height="16" rx="8" fill="#3f3f46"/>
-${banner}
-<rect x="330" y="328" width="300" height="40" rx="8" fill="#ffffff" stroke="#d4d4d8"/>
-<rect x="330" y="380" width="300" height="40" rx="8" fill="#ffffff" stroke="#d4d4d8"/>
-<rect x="330" y="446" width="300" height="44" rx="10" fill="#18181b"/>
-<rect x="430" y="462" width="100" height="12" rx="6" fill="#fafafa"/>
-</svg>`;
-}
-const SCREENSHOT_SVG = screenshotSvg(true);
+// The screenshots: a sign-in page drawn as shapes, so it reads the same in every language; the operator's with the
+// error banner still up, the agent's after its fix. Picture content, not the screen's own colors, so they are files.
+const SCREENSHOT_SVG = loginError;
 const SCREENSHOT = `data:image/svg+xml;base64,${btoa(SCREENSHOT_SVG)}`;
 /** The agent's screenshot, opened as a View (`hide file open`); its tile draws the picture its output carries. */
 const AGENT_SHOT = "shots/login-fixed.png";
@@ -101,7 +81,7 @@ const AGENT_PART: ThreadHidePart = {
   kind: "view",
   view_id: "scene-shot",
   target: "view:scene-shot",
-  output: { id: AGENT_SHOT, kind: "image", label: "login-fixed.png", thumb: `data:image/svg+xml;base64,${btoa(screenshotSvg(false))}`, seen: true, pr_state: null, device_id: null, checkout: null, path: AGENT_SHOT, url: null },
+  output: { id: AGENT_SHOT, kind: "image", label: "login-fixed.png", thumb: `data:image/svg+xml;base64,${btoa(loginFixed)}`, seen: true, pr_state: null, device_id: null, checkout: null, path: AGENT_SHOT, url: null },
 };
 
 /** The screenshot kept as the composer keeps a sent picture, once per page, so the sent bubble draws its thumbnail. */
