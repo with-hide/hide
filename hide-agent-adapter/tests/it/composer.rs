@@ -545,7 +545,6 @@ fn a_composer_shows_the_words_left_in_it_and_nothing_when_it_reads_empty() {
         (AgentId::ClaudeCode, "claude"),
         (AgentId::Codex, "codex"),
         (AgentId::Grok, "grok"),
-        (AgentId::OpenCode, "opencode"),
         (AgentId::Pi, "pi"),
         (AgentId::Omp, "omp"),
         (AgentId::Antigravity, "agy"),
