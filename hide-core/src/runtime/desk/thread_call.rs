@@ -4,7 +4,7 @@
 //! needs and memory does not hold was read off the lock first
 //! (`Core::desk_thread_call`), so nothing here reads a file.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde_json::{Value, json};
 
@@ -372,13 +372,22 @@ impl Runtime {
                     .collect()
             })
             .unwrap_or_default();
-        let gone_threads = page_items
+        // Every chip the page draws: the first post's, its items' and its
+        // waiting replies', each gone thread once.
+        let gone_threads: BTreeSet<u64> = body
+            .head
+            .mentions
             .iter()
-            .filter_map(|item| match item {
-                DeskItem::User { mentions, .. } => Some(mentions),
-                _ => None,
-            })
-            .flatten()
+            .chain(
+                page_items
+                    .iter()
+                    .filter_map(|item| match item {
+                        DeskItem::User { mentions, .. } => Some(mentions),
+                        _ => None,
+                    })
+                    .flatten(),
+            )
+            .chain(body.queued.iter().flat_map(|message| &message.mentions))
             .filter(|mention| mention.kind == DeskMentionKind::Thread)
             .filter_map(|mention| mention.id.parse::<u64>().ok())
             .filter(|number| self.desk.threads.line(*number).is_none())
@@ -415,7 +424,7 @@ impl Runtime {
             spawned,
             cards: named,
             records,
-            gone_threads,
+            gone_threads: gone_threads.into_iter().collect(),
         })
     }
 
@@ -922,5 +931,36 @@ mod tests {
         assert_eq!(lost["row"]["state"], "done");
         let reply = json!({"send": {"thread": 2, "text": "다시"}});
         assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 2})));
+    }
+
+    /// Screen review round 1, B20: a thread chip that names a thread gone
+    /// since is reported wherever the page draws it, the first post and a
+    /// waiting reply included, each gone thread once.
+    #[test]
+    fn a_gone_thread_named_in_a_first_post_or_a_waiting_reply_is_reported_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        sent(&received);
+        call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
+        let chip = json!([{"kind": "thread", "id": "2", "name": "B"}]);
+        let post = json!({"send": {"text": "@B 이어서", "mentions": chip}});
+        assert_eq!(call(&mut runtime, post), Ok(json!({"thread": 3})));
+        for text in ["@B 하나", "@B 둘"] {
+            let reply = json!({"send": {"thread": 1, "text": text, "mentions": chip}});
+            call(&mut runtime, reply).unwrap();
+        }
+        call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();
+
+        assert_eq!(
+            page(&mut runtime, 3)["gone_threads"],
+            json!([2]),
+            "the first post"
+        );
+        assert_eq!(
+            page(&mut runtime, 1)["gone_threads"],
+            json!([2]),
+            "waiting replies"
+        );
     }
 }
