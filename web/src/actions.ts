@@ -3063,7 +3063,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         // The cards name the thread of a recent session; past them the core answers which thread started it (`read {pane}`).
         const thread = useShellStore.getState().deskJobs?.jobs.find((job) => job.pane_id === paneId)?.thread ?? undefined;
         if (thread !== undefined) return this.openDeskSession(paneId, { thread });
-        void callDeskThreads({ read: { pane: paneId } }).then((answer) => this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined }));
+        // A press made while the core answered wins: the answer opens nothing once the room moved.
+        const pressed = useUiStore.getState().deskRoom;
+        void callDeskThreads({ read: { pane: paneId } }).then((answer) => {
+          if (useUiStore.getState().deskRoom !== pressed) return;
+          this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined });
+        });
         return;
       }
       this.openListedAgent(paneId);

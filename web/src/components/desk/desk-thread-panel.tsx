@@ -52,28 +52,26 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
-  // The page as drawn now, read by a re-read: once earlier replies were loaded, every item older than the new page
-  // stays, the ones that slid off the newest page between two reads too.
-  const drawn = useRef<{ page: DeskThreadPage | null; earlier: boolean }>({ page: null, earlier: false });
+  // Once earlier replies were loaded, a re-read keeps every item older than the new page, the ones that slid off the
+  // newest page between two reads too.
+  const earlierLoaded = useRef(false);
   const asked = useRef(0);
   const current = useRef(thread);
   useEffect(() => {
     current.current = thread;
-    drawn.current = { page: null, earlier: false };
+    earlierLoaded.current = false;
     setHeld({ page: null, state: "reading" });
   }, [thread]);
-  useEffect(() => {
-    drawn.current = { ...drawn.current, page: held.page };
-  }, [held.page]);
   useEffect(() => {
     const call = ++asked.current;
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
-      const now = drawn.current;
       const first = answer.value.items[0]?.id ?? Infinity;
-      const kept = now.earlier && now.page ? now.page.items.filter((item) => item.id < first) : [];
-      setHeld({ page: kept.length ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page?.more ?? answer.value.more } : answer.value, state: "ready" });
+      setHeld((now) => {
+        const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
+        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more } : answer.value, state: "ready" };
+      });
     });
   }, [thread, rev, sweep]);
   const earlier = useCallback(() => {
@@ -85,7 +83,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
         // Another thread, or the same earlier replies already in front: this answer is for a page no longer drawn.
         if (!now.page || now.page.items[0]?.id !== before) return now;
         const page = now.page;
-        drawn.current = { ...drawn.current, earlier: true };
+        earlierLoaded.current = true;
         return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more } };
       });
     });

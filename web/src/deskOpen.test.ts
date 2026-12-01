@@ -160,6 +160,20 @@ describe("what Desk opens on its own desk", () => {
     expect(reads).toEqual([{ read: { pane: "p-session" } }]);
     expect(useUiStore.getState().deskRoom).toMatchObject({ session: "p-session", thread: 7 });
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    // A thread opened while the core answered stays: the late answer opens nothing.
+    actions.deskCloseSession();
+    let answer: () => void = () => undefined;
+    configureDeskThreadCalls((event) => {
+      const { request_id } = (event as unknown as { payload: { request_id: string } }).payload;
+      answer = () => receiveDeskThreadResult({ request_id, ok: true, value: { row: { number: 7 } } });
+      return true;
+    });
+    actions.openSidebarRow("p-session");
+    actions.openDeskThread(3);
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    configureDeskThreadCalls(null);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: null, thread: 3 });
     // ⌥ number, a notification or another computer open the agent's tab, never beside Desk.
     actions.deskCloseSession();
     actions.openListedAgent("p-session");
