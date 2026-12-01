@@ -36,6 +36,20 @@ export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | 
  * `thread_not_found` (B45). A read that answers after the thread changed is
  * dropped.
  */
+/** The page of the thread shown at the right, which one window draws at a time: ⌘P reads the project it named last. */
+let shown: { thread: number; items: readonly DeskItem[] } | null = null;
+
+/** `thread`'s page items as the thread at the right shows them now; null when it leaves. */
+export function noteShownThread(thread: number, items: readonly DeskItem[] | null): void {
+  if (items) shown = { thread, items };
+  else if (shown?.thread === thread) shown = null;
+}
+
+/** The items of `thread`'s page while it is the one shown, else none. */
+export function shownThreadItems(thread: number | null): readonly DeskItem[] {
+  return shown !== null && shown.thread === thread ? shown.items : [];
+}
+
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
   const older = useRef<DeskItem[]>([]);
@@ -69,6 +83,12 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       });
     });
   }, [held.page, thread]);
+  useEffect(() => {
+    // The first post is the page's head, not an item; it names projects as a reply does.
+    const head = held.page ? ({ kind: "user", id: 0, text: held.page.head.text, at_ms: held.page.head.at_unix_ms, mentions: held.page.head.mentions } as DeskItem) : null;
+    noteShownThread(thread, held.page && head ? [head, ...held.page.items] : null);
+    return () => noteShownThread(thread, null);
+  }, [thread, held.page]);
   return { ...held, earlier };
 }
 
