@@ -4,6 +4,11 @@
 //! carries the screen. The log is what the program received, the answer to
 //! loss, duplication and order on the input side.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "an example's job is printing to a terminal"
+)]
+
 #[cfg(unix)]
 pub fn run(log: &std::path::Path) -> i32 {
     use std::io::{Read, Write};

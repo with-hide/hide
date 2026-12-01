@@ -194,7 +194,7 @@ fn a_build_is_put_in_a_distribution_s_install_root() {
         .unwrap();
     let hided = PathBuf::from(&installed);
     // The distribution names its home as its own shell resolves it.
-    let home = std::fs::canonicalize(fixture.home()).unwrap();
+    let home = hide_platform::fs::identity::canonical(fixture.home()).unwrap();
     assert!(hided.starts_with(home.join(".hide/helper")), "{installed}");
     assert_eq!(std::fs::read_to_string(&hided).unwrap(), "helper build 1");
     assert_eq!(
