@@ -79,7 +79,7 @@ describe("markdown live links", () => {
     vi.spyOn(view, "posAtCoords").mockReturnValue(doc.indexOf("mail.naver") + 2);
     return { view, opened };
   };
-  const press = (view: EditorView, type: "mousedown" | "click", init: MouseEventInit = {}) => {
+  const press = (view: EditorView, type: "pointerdown" | "mousedown" | "click", init: MouseEventInit = {}) => {
     const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1, ...init });
     view.contentDOM.querySelector(".cm-line")!.dispatchEvent(event);
     return event;
@@ -104,12 +104,21 @@ describe("markdown live links", () => {
 
   it("opens nothing on a click that ends a drag-select, on a double-click's second click, or on a shift-click", () => {
     const { view, opened } = text(forms.bare, true);
+    press(view, "pointerdown", { clientX: 10, clientY: 10 });
     document.getSelection()!.selectAllChildren(view.contentDOM);
-    press(view, "click");
+    press(view, "click", { clientX: 60, clientY: 10 });
     document.getSelection()!.removeAllRanges();
     press(view, "click", { detail: 2 });
     press(view, "click", { shiftKey: true });
     expect(opened).toEqual([]);
+  });
+
+  it("opens a link on a click that stayed put inside words still selected, which the browser lets go only after the click", () => {
+    const { view, opened } = text(forms.bare, true);
+    document.getSelection()!.selectAllChildren(view.contentDOM);
+    press(view, "pointerdown", { clientX: 10, clientY: 10 });
+    press(view, "click", { clientX: 12, clientY: 11 });
+    expect(opened).toEqual([address]);
   });
 
   it("opens a link once on a modifier-click: on the press, not again on the click", () => {

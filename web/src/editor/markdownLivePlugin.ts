@@ -53,7 +53,10 @@ const IMAGE_TIMEOUT_MS = 8_000;
  * What a widget draws with: the view's image cache, the files it may name, the parts its words carry, the clipboard a
  * code block's `복사` writes to, and whether a plain click opens a link (a read-only text, `clickOpens`).
  */
-type Drawing = { images: LiveImages; files: LiveFiles; parts: readonly InlinePart[]; copy: CopyText | undefined; plainClick: boolean };
+type Drawing = { images: LiveImages; files: LiveFiles; parts: readonly InlinePart[]; copy: CopyText | undefined; plainClick: boolean; press: Press };
+
+/** Where the last press in the text went down (`clickOpens`). */
+type Press = { x: number; y: number } | null;
 
 class BulletWidget extends WidgetType {
   toDOM(): HTMLElement {
@@ -220,7 +223,7 @@ class HtmlWidget extends WidgetType {
         const anchor = anchorOf(event);
         if (!anchor) return;
         event.preventDefault();
-        if (this.drawing.plainClick && clickOpens(event as MouseEvent, view)) openLink(anchor.getAttribute("href") ?? "", this.drawing.files);
+        if (this.drawing.plainClick && clickOpens(event as MouseEvent, this.drawing.press)) openLink(anchor.getAttribute("href") ?? "", this.drawing.files);
       });
     }
     return root;
@@ -346,7 +349,7 @@ class TableWidget extends WidgetType {
     readonly source: string,
     private readonly files: LiveFiles,
     private readonly parts: readonly InlinePart[],
-    private readonly plainClick: boolean,
+    private readonly live: Drawing,
   ) {
     super();
   }
@@ -378,7 +381,7 @@ class TableWidget extends WidgetType {
         const anchor = anchorOf(event);
         if (!anchor) return;
         event.preventDefault();
-        if (this.plainClick && clickOpens(event as MouseEvent, view)) openLink(anchor.getAttribute("href") ?? "", this.files);
+        if (this.live.plainClick && clickOpens(event as MouseEvent, this.live.press)) openLink(anchor.getAttribute("href") ?? "", this.files);
       });
     }
     return root;
@@ -470,17 +473,24 @@ const engaged = StateField.define<boolean>({
 const LINK = Decoration.mark({ class: "cm-md-link" });
 const OPENING_LINK = Decoration.mark({ class: "cm-md-link cm-md-link-opens" });
 
+/** How far a press may move before its release, in CSS pixels, and still be a click rather than a drag. */
+const CLICK_SLOP_PX = 4;
+
 /**
  * Whether a click opens the link under it in a read-only text: the primary
  * button's single click with no modifier (a modifier-press opened it already)
- * and nothing selected, so a drag that selects words, the second click of a
- * double-click and a click that extends a selection open nothing. A click
- * the keyboard makes (detail 0) opens too.
+ * that did not drag words into a selection, so a drag that selects words, the
+ * second click of a double-click and a click that extends a selection open
+ * nothing. A press that stayed put is a click even inside words still
+ * selected, which the browser lets go only after the click; one that moved is
+ * a click only when it selected nothing. A click the keyboard makes (detail
+ * 0) opens too.
  */
-function clickOpens(event: MouseEvent, view: EditorView): boolean {
+function clickOpens(event: MouseEvent, press: Press): boolean {
   if (event.button !== 0 || event.detail > 1 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-  const page = view.dom.ownerDocument.getSelection();
-  return view.state.selection.main.empty && (!page || page.isCollapsed);
+  const still = press !== null && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
+  const page = (event.target instanceof Node ? event.target.ownerDocument : null)?.getSelection();
+  return still || !page || page.isCollapsed;
 }
 
 /** The address of the link at `pos`, from the parse: a link's target, an autolink's or a bare address; null where no link stands. */
@@ -569,7 +579,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         ranges.push(Decoration.replace({ widget: new MermaidWidget(range.source ?? ""), block: true }).range(range.from, range.to));
         break;
       case "table":
-        ranges.push(Decoration.replace({ widget: new TableWidget(range.source ?? "", drawing.files, drawing.parts, drawing.plainClick), block: true }).range(range.from, range.to));
+        ranges.push(Decoration.replace({ widget: new TableWidget(range.source ?? "", drawing.files, drawing.parts, drawing), block: true }).range(range.from, range.to));
         break;
       case "image":
         ranges.push(
@@ -598,7 +608,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
  * an edit outside an HTML block neither redraws it nor reads its images again.
  */
 export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS, copy }: { reveal?: boolean; files?: LiveFiles; parts?: readonly InlinePart[]; copy?: CopyText } = {}): Extension {
-  const drawing: Drawing = { images: new LiveImages(readImageFile, (message) => useShellStore.getState().noteDiagnostic(message)), files, parts, copy, plainClick: !reveal };
+  const drawing: Drawing = { images: new LiveImages(readImageFile, (message) => useShellStore.getState().noteDiagnostic(message)), files, parts, copy, plainClick: !reveal, press: null };
   const field = StateField.define<DecorationSet>({
     create: (state) => build(state, reveal, drawing),
     update(value, tr) {
@@ -646,6 +656,12 @@ export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS,
     return true;
   };
   const links = EditorView.domEventHandlers({
+    // A conversation leaves a press on its words to the browser and stops its
+    // mousedown (`useBrowserSelection`); its pointerdown still arrives here.
+    pointerdown(event) {
+      drawing.press = { x: event.clientX, y: event.clientY };
+      return false;
+    },
     // A link opens on a modifier-press, before the editor places a caret or a
     // second selection range for it; a plain press places the caret.
     mousedown(event, view) {
@@ -655,7 +671,7 @@ export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS,
     // A read-only text opens it on a plain click too, once the press has ended
     // without selecting anything (`clickOpens`).
     click(event, view) {
-      return drawing.plainClick && clickOpens(event, view) && open(event, view);
+      return drawing.plainClick && clickOpens(event, drawing.press) && open(event, view);
     },
   });
   return [engaged, field, owner, links];
