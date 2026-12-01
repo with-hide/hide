@@ -3340,7 +3340,7 @@ mod tests {
             (crate::model::DeskThreadState::Asking, vec![], vec![])
         );
 
-        assert!(event(&mut runtime, "desk_send", json!({"text": "A로"})));
+        assert!(send(&mut runtime, Some(thread), json!({"text": "A로"})));
         sent(&received);
         assert_eq!(
             read(&mut runtime),
