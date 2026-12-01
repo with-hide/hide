@@ -66,10 +66,6 @@ pub const READ_ONLY_HOOKS: &str = r#"{"hide-ai":{"PreToolUse":[{"matcher":".*","
 
 /// The most of agy's settings file read to find the trusted folders.
 const SETTINGS_LIMIT: u64 = 1024 * 1024;
-/// What agy 1.5.18 and 1.5.20 print when `agy models` finds no sign-in:
-/// "Error: Please sign in to view available models. Launch the CLI without
-/// arguments to sign in." The shared words do not cover it.
-const SIGNED_OUT_ANSWER: &str = "please sign in";
 /// `agy models` and `/usage` read the account and run no model turn.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The folder that keeps the log of the last agy child of each kind Hide
@@ -419,11 +415,11 @@ fn parse_models(run: &runner::Run) -> ModelsOutcome {
     if run.succeeded() && !models.is_empty() {
         return ModelsOutcome::Models(models);
     }
-    let said = format!("{}\n{}", run.stdout, run.stderr);
-    if said.to_lowercase().contains(SIGNED_OUT_ANSWER) {
-        return ModelsOutcome::NotAuthenticated;
-    }
-    match classify_failure("antigravity", run.code, &said) {
+    match classify_failure(
+        "antigravity",
+        run.code,
+        &format!("{}\n{}", run.stdout, run.stderr),
+    ) {
         AiError::NotAuthenticated => ModelsOutcome::NotAuthenticated,
         _ => ModelsOutcome::Unreadable,
     }
