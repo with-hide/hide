@@ -63,7 +63,7 @@ mod tests {
         assert_eq!(
             named_by(env(&[
                 (HIDE_PANE_ID, "w1:p2"),
-                (CLAUDE_JOB_DIR, "/Users/someone/.claude/jobs/793ac980"),
+                (CLAUDE_JOB_DIR, "~/.claude/jobs/793ac980"),
             ])),
             None
         );
