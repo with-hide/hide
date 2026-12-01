@@ -24,7 +24,8 @@ function appendTurn(fixture: FixtureRoot, sessionId: string, ask: string, answer
   fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }
 
-test("a conversation's links open in the browser on a plain click, and a drag-select opens none", async () => {
+// @platform: how a press meets the page's selection, and how the host lets a link out, are each system's own.
+test("a conversation's links open in the browser on a plain click, and a drag-select opens none", { tag: "@platform" }, async () => {
   const stack = await startStack("conversation-links");
   let app: ElectronApplication | undefined;
   const failures: unknown[] = [];
