@@ -1,6 +1,6 @@
 //! `hide-agent-hooks <agent> <operation>`: what Hide's script file in an
-//! agent's own folder asks (`hide_agent_hooks::plugin`): OpenCode's plugin
-//! (`opencode`), and Pi's and omp's extension (`pi`, `omp`). Each operation
+//! agent's own folder asks (`hide_agent_hooks::plugin`): Pi's and omp's
+//! extension (`pi`, `omp`). Each operation
 //! reads one JSON object on stdin, prints one on stdout and exits 0; a failure
 //! answers `{}`, the script then changes nothing, and the cause goes to the
 //! same private diagnostic the other hooks use.
@@ -48,8 +48,7 @@ struct Input {
     cwd: Option<PathBuf>,
     first: bool,
     /// Whether Memory's session-start capsule is still to be given; Pi's and
-    /// omp's extension tracks it apart from the guidance, and OpenCode's
-    /// plugin, which sends none, gives both on its first prompt.
+    /// omp's extension tracks it apart from the guidance.
     memory_first: Option<bool>,
     letters: Vec<String>,
     tool: Option<String>,
@@ -103,38 +102,28 @@ impl Agent {
     /// The hook dialect its tool calls are read in.
     fn hook_dialect(&self) -> HookDialect {
         match self.dialect {
-            PluginDialect::OpenCode => HookDialect::OpenCode,
             PluginDialect::Pi => HookDialect::Pi,
             PluginDialect::Omp => HookDialect::Omp,
         }
     }
 
-    /// Whether `version` is the script this build writes. OpenCode's plugin
-    /// sends none and is judged by the kit alone.
+    /// Whether `version` is the script this build writes.
     fn current(&self, version: Option<u32>) -> bool {
-        match self.dialect {
-            PluginDialect::OpenCode => true,
-            PluginDialect::Pi | PluginDialect::Omp => {
-                version == Some(hide_agent_hooks::pi_extension::VERSION)
-            }
-        }
+        version == Some(hide_agent_hooks::pi_extension::VERSION)
     }
 
-    /// The session Memory knows: OpenCode's session id is already its own,
-    /// while Pi's and omp's file path is not what their session reader keys a
-    /// receipt by.
-    fn memory_session(&self, input: &Input, session: &str) -> Option<String> {
-        match self.dialect {
-            PluginDialect::OpenCode => Some(session.to_owned()),
-            PluginDialect::Pi | PluginDialect::Omp => input
-                .native_session
-                .clone()
-                .filter(|id| delivery::valid_session(id)),
-        }
+    /// The session Memory knows: Pi's and omp's file path is not what their
+    /// session reader keys a receipt by, so it is the agent's own id the
+    /// extension sends beside it.
+    fn memory_session(&self, input: &Input) -> Option<String> {
+        input
+            .native_session
+            .clone()
+            .filter(|id| delivery::valid_session(id))
     }
 }
 
-/// Answers one operation of the script of `agent` (`opencode`, `pi`, `omp`).
+/// Answers one operation of the script of `agent` (`pi`, `omp`).
 pub fn run(agent: &str, operation: Option<&str>, started: Instant) {
     let Some(home) = hide_platform::host::home_dir().ok() else {
         answer(&json!({}));
@@ -220,7 +209,7 @@ fn prompt(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value 
             std::thread::Builder::new()
                 .name("hide-plugin-memory".to_owned())
                 .spawn_scoped(scope, || {
-                    prompt_memory(home, agent, &input, &session, memory_deadline)
+                    prompt_memory(home, agent, &input, memory_deadline)
                 })
                 .map_err(|_| ())
         });
@@ -265,10 +254,9 @@ fn prompt_memory(
     home: &Path,
     agent: &Agent,
     input: &Input,
-    session: &str,
     deadline: Instant,
 ) -> (Option<String>, bool) {
-    let Some(memory_session) = agent.memory_session(input, session) else {
+    let Some(memory_session) = agent.memory_session(input) else {
         // A script of this build always sends the host's id; Memory without
         // it would be signed for a session no reader knows.
         delivery::diagnose(home, "plugin");
@@ -348,7 +336,7 @@ fn confirm(home: &Path, input: Input, deadline: Instant) -> Value {
 }
 
 /// The project's guardrails for a shell or file tool, the opener guard for
-/// the shell (`bash`, OpenCode 2's `shell`): `deny`
+/// the shell (`bash`): `deny`
 /// carries the reason the script refuses with, and every other outcome lets
 /// the call run, as the Claude Code and Codex guards do.
 fn tool(home: &Path, agent: &Agent, input: Input, deadline: Instant) -> Value {
@@ -571,8 +559,7 @@ fn session_start(home: &Path, agent: &Agent, input: Input, started: Instant) -> 
     json!({ "reported": outcome.is_ok() })
 }
 
-/// The script's session as the pane record and the core key it: the agent's
-/// own id, which is what the pane's record names for OpenCode.
+/// The script's session as the pane record and the core key it.
 fn reporter<'a>(agent: &Agent, input: &'a Input) -> counters::Reporter<'a> {
     counters::Reporter {
         agent: Some(agent.runtime()),

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::opencode_helper;
+use super::plugin_helper;
 use super::pre_tool::{Machine, PANE};
 use super::programs;
 
@@ -182,12 +182,13 @@ fn a_refused_pane_record_is_kept_under_the_installations_own_mark() {
 
 #[test]
 fn a_plugins_refused_record_still_reports_its_session_start() {
-    let machine = opencode_helper::Machine::new();
+    let machine = plugin_helper::Machine::new();
     refuse_pane_records(&machine.records());
     let answer = machine.run_as(
-        "opencode",
+        "omp",
         "session",
-        &json!({"session_id": "ses_root", "cwd": machine.home}),
+        &json!({"session_id": "ses_root", "cwd": machine.home,
+            "version": hide_agent_hooks::pi_extension::VERSION}),
         true,
     );
     // The identity was reported; the record alone failed.

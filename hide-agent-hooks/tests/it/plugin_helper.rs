@@ -1,8 +1,6 @@
-//! `hide-agent-hooks opencode <operation>`, what Hide's OpenCode plugin asks
-//! (PRD opencode-plugin B3, B4, B7, B9, B11, B19), and the Memory Pi's and
-//! omp's extension asks for (PRD pi-omp-extension B10): the compiled helper
-//! beside a stand-in `hide` that records every call, run with the JSON the
-//! script sends.
+//! `hide-agent-hooks <pi|omp> <operation>`, what Hide's Pi and omp extension
+//! asks (PRD pi-omp-extension B3, B10): the compiled helper beside a stand-in
+//! `hide` that records every call, run with the JSON the script sends.
 
 #![cfg(unix)]
 
@@ -82,8 +80,12 @@ impl Machine {
         self.daemon.records()
     }
 
+    /// Runs omp's script's `operation`, which names this build's version as
+    /// the extension does.
     fn run(&self, operation: &str, input: &Value, in_pane: bool) -> Value {
-        self.run_as("opencode", operation, input, in_pane)
+        let mut input = input.clone();
+        input["version"] = json!(hide_agent_hooks::pi_extension::VERSION);
+        self.run_as("omp", operation, &input, in_pane)
     }
 
     pub(super) fn run_as(
@@ -97,7 +99,7 @@ impl Machine {
     }
 
     fn run_bytes(&self, operation: &str, input: &[u8], in_pane: bool) -> Value {
-        self.run_bytes_as("opencode", operation, input, in_pane)
+        self.run_bytes_as("omp", operation, input, in_pane)
     }
 
     fn run_bytes_as(&self, agent: &str, operation: &str, input: &[u8], in_pane: bool) -> Value {
@@ -158,7 +160,8 @@ fn a_prompt_takes_the_panes_letters_for_this_session_and_confirms_nothing() {
     let machine = Machine::new();
     let answer = machine.run(
         "prompt",
-        &json!({"session_id": "ses_root", "prompt": "Fix it", "cwd": machine.home, "first": true}),
+        &json!({"session_id": "ses_root", "native_session": "ses_root", "prompt": "Fix it",
+            "cwd": machine.home, "first": true}),
         true,
     );
     assert_eq!(answer["letters"], json!(["letter-1"]));
@@ -174,8 +177,8 @@ fn a_prompt_takes_the_panes_letters_for_this_session_and_confirms_nothing() {
         calls,
         [
             "hook letter_pull --session ses_root",
-            "hook memory --event SessionStart --runtime opencode --session ses_root",
-            "hook memory --event UserPromptSubmit --runtime opencode --session ses_root",
+            "hook memory --event SessionStart --runtime omp --session ses_root",
+            "hook memory --event UserPromptSubmit --runtime omp --session ses_root",
         ]
     );
 }
@@ -191,7 +194,8 @@ fn the_first_prompt_carries_the_global_instruction_once_with_memory_on_or_off() 
     let prompt = |first: bool| {
         machine.run(
             "prompt",
-            &json!({"session_id": "ses_root", "prompt": "Fix it", "cwd": machine.home, "first": first}),
+            &json!({"session_id": "ses_root", "native_session": "ses_root", "prompt": "Fix it",
+                "cwd": machine.home, "first": first}),
             true,
         )["context"]
             .clone()
@@ -204,8 +208,8 @@ fn the_first_prompt_carries_the_global_instruction_once_with_memory_on_or_off() 
     // next prompt still asking for that capsule carries it.
     let answer = machine.run(
         "prompt",
-        &json!({"session_id": "ses_root", "prompt": "Fix it", "cwd": machine.home,
-            "first": false, "memory_first": true}),
+        &json!({"session_id": "ses_root", "native_session": "ses_root", "prompt": "Fix it",
+            "cwd": machine.home, "first": false, "memory_first": true}),
         true,
     );
     assert!(
@@ -246,14 +250,8 @@ fn confirm_confirms_exactly_the_letters_the_plugin_saw_stored() {
 }
 
 #[test]
-fn a_result_handed_to_the_system_opener_is_refused_for_opencode_pi_and_omp() {
-    // OpenCode 1.x's shell tool and 2.x's, and Pi's and omp's.
-    for (agent, shell) in [
-        ("opencode", "bash"),
-        ("opencode", "shell"),
-        ("pi", "bash"),
-        ("omp", "bash"),
-    ] {
+fn a_result_handed_to_the_system_opener_is_refused_for_pi_and_omp() {
+    for (agent, shell) in [("pi", "bash"), ("omp", "bash")] {
         let machine = Machine::new();
         let answer = machine.run_as(
             agent,
@@ -291,7 +289,7 @@ fn a_result_handed_to_the_system_opener_is_refused_for_opencode_pi_and_omp() {
 }
 
 #[test]
-fn a_file_tool_on_a_protected_path_is_refused_for_opencode_pi_and_omp() {
+fn a_file_tool_on_a_protected_path_is_refused_for_pi_and_omp() {
     let machine = Machine::new();
     let project = machine.home.join("project");
     std::fs::create_dir_all(project.join(".git")).unwrap();
@@ -305,17 +303,9 @@ fn a_file_tool_on_a_protected_path_is_refused_for_opencode_pi_and_omp() {
     )
     .unwrap();
     let env = project.join(".env");
-    let patch = format!(
-        "*** Begin Patch\n*** Update File: {}\n*** End Patch",
-        env.display()
-    );
-    // OpenCode 1.x's file tools, 2.x's, Pi's and omp's.
     for (agent, tool, args) in [
-        ("opencode", "write", json!({"filePath": env})),
-        ("opencode", "apply_patch", json!({"patchText": patch})),
-        ("opencode", "edit", json!({"path": env})),
-        ("opencode", "patch", json!({"patchText": patch})),
         ("pi", "write", json!({"path": env})),
+        ("pi", "edit", json!({"path": env})),
         ("omp", "write", json!({"path": env})),
     ] {
         let answer = machine.run_as(
@@ -336,7 +326,7 @@ fn a_file_tool_on_a_protected_path_is_refused_for_opencode_pi_and_omp() {
     let answer = machine.run(
         "tool",
         &json!({"session_id": "ses_root", "tool": "write",
-                "args": {"filePath": project.join("README.md")}, "cwd": project}),
+                "args": {"path": project.join("README.md")}, "cwd": project}),
         true,
     );
     assert_eq!(answer, json!({}));
@@ -363,10 +353,10 @@ fn outside_a_pane_or_with_unreadable_input_the_helper_answers_nothing_and_asks_n
     assert!(machine.calls().is_empty());
 }
 
-/// The plugin's counts and its root session's turn reach the core through
-/// the status report request, kept in the pane's record under the
-/// session the plugin names; a report the core does not take is recorded
-/// (PRD engine-bundle-1 D-7, D-10).
+/// The extension's counts and its session's turn reach the core through the
+/// status report request, kept in the pane's record under the session the
+/// extension names; a report the core does not take is recorded (PRD
+/// engine-bundle-1 D-7, D-10).
 #[test]
 fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
     let machine = Machine::new();
@@ -387,14 +377,14 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
         true,
     );
     assert_eq!(answer, json!({"reported": true}));
-    // The subagent the plugin names is kept as an entry, the other as a count.
+    // The subagent the extension names is kept as an entry, the other as a count.
     let stored: Value =
         serde_json::from_slice(&std::fs::read(machine.records().join("panes/w1_p1.json")).unwrap())
             .unwrap();
     assert_eq!(
         stored,
         json!({"sessions": [{"working": 1, "done": 1, "version": hide_agent_hooks::HOOK_VERSION,
-            "agent": "opencode", "session": "ses_root", "running": [explore.clone()]}]})
+            "agent": "omp", "session": "ses_root", "running": [explore.clone()]}]})
     );
     let answer = machine.run(
         "turn",
@@ -405,10 +395,10 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
     assert_eq!(
         reports(),
         [
-            json!({"runtime": "opencode", "version": hide_agent_hooks::HOOK_VERSION,
+            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
                 "session": "ses_root", "counts": {"working": 2, "done": 1},
                 "subagents": [explore.clone()], "session_start": false}),
-            json!({"runtime": "opencode", "version": hide_agent_hooks::HOOK_VERSION,
+            json!({"runtime": "omp", "version": hide_agent_hooks::HOOK_VERSION,
                 "session": "ses_root", "turn": "waiting", "counts": {"working": 2, "done": 1},
                 "subagents": [explore.clone()], "session_start": false}),
         ]
@@ -430,7 +420,7 @@ fn counts_and_turns_are_stored_under_the_session_and_reported_to_the_core() {
             failure.agent.as_str(),
             failure.event.as_str()
         ),
-        (PANE, "opencode", "subagent count")
+        (PANE, "omp", "subagent count")
     );
 }
 

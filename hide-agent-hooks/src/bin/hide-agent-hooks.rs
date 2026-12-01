@@ -113,7 +113,7 @@ fn main() -> ExitCode {
             // them Claude Code's hook stays out and their own hook is the one
             // that speaks, once (`docs/agent-hooks.md`, Other agents); under
             // OpenCode, which runs it through an operator's bridge plugin,
-            // Hide's OpenCode plugin is.
+            // none does, since Hide no longer reads OpenCode.
             if argument_value("--runtime", &arguments).and_then(|value| AgentRuntime::parse(&value))
                 == Some(AgentRuntime::ClaudeCode)
                 && hide_agent_hooks::runtime::silences_claude_hook(|name| std::env::var_os(name))
@@ -143,9 +143,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         // What Hide's script in an agent's own folder asks
-        // (`hide_agent_hooks::plugin`): OpenCode's plugin, Pi's and omp's
-        // extension.
-        Some(agent @ ("opencode" | "pi" | "omp")) => {
+        // (`hide_agent_hooks::plugin`): Pi's and omp's extension.
+        Some(agent @ ("pi" | "omp")) => {
             let _ = std::panic::catch_unwind(|| {
                 plugin_helper::run(agent, arguments.get(1).map(String::as_str), started)
             });
@@ -179,7 +178,7 @@ fn main() -> ExitCode {
 fn agent_call(arguments: &[String]) -> bool {
     matches!(
         arguments.first().map(String::as_str),
-        Some("hook" | "opencode" | "pi" | "omp")
+        Some("hook" | "pi" | "omp")
     )
 }
 
@@ -219,7 +218,7 @@ fn usage() -> String {
      [--source <install marker>]\n       \
      hide-agent-hooks hook --runtime antigravity \
      --event <SessionStart|UserPromptSubmit|PreToolUse|Stop> [--source <install marker>]\n       \
-     hide-agent-hooks <opencode|pi|omp> <start|prompt|confirm|tool|letters|subagents>\n       \
+     hide-agent-hooks <pi|omp> <start|prompt|confirm|tool|letters|subagents>\n       \
      hide-agent-hooks doctor [--json]"
         .to_owned()
 }
@@ -905,7 +904,7 @@ fn run_guards(arguments: &[String], started: Instant) -> Option<(Vec<u8>, bool)>
         argument_value("--runtime", arguments).and_then(|value| AgentRuntime::parse(&value))?;
     runtime.dialect().adapter().guard?;
     // Another agent that runs Claude Code's hooks (Grok, OpenCode, Cursor)
-    // speaks through its own hook, or Hide has not verified its contract.
+    // speaks through its own hook, or is not one Hide reads.
     if hide_agent_hooks::runtime::ForeignOrigin::detect(|name| std::env::var_os(name)).is_some() {
         return None;
     }

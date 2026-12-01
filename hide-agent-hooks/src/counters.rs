@@ -1200,8 +1200,8 @@ impl Record {
     }
 }
 
-/// Replaces `who`'s counts with ones its agent keeps itself: OpenCode's
-/// plugin follows its child sessions and sends the totals, not events, with
+/// Replaces `who`'s counts with ones its agent keeps itself: omp's
+/// extension follows its subagents and sends the totals, not events, with
 /// the running subagents it names, which are part of `working`. It holds the
 /// same lock as [`change`], so a total and an event never interleave. The
 /// subagents kept, each made one short line, are returned for the report.
@@ -2246,8 +2246,8 @@ mod tests {
     fn stored_totals_keep_the_named_subagents_and_count_the_rest() {
         let root = home("store-named");
         let pane = "w7B:pM";
-        let opencode = Reporter {
-            agent: Some("opencode"),
+        let omp = Reporter {
+            agent: Some("omp"),
             session: Some("ses_a"),
         };
         let given = [
@@ -2267,7 +2267,7 @@ mod tests {
                 done: 1,
             },
             &given,
-            opencode,
+            omp,
         )
         .unwrap();
         assert_eq!(
