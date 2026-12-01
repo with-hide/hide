@@ -39,7 +39,7 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 | A range | `Slider` | |
 | A menu from a button | `DropdownMenu` | Hide's action menus are `EntryDropdown`, `EntryContextMenu` and `EntryPointMenu` in `components/entry-menu.tsx`. A choice among a few uses `DropdownMenuRadioItem`, whose dot marks the chosen row. |
 | A menu on right-click | `ContextMenu` | |
-| A floating panel with controls | `Popover` | |
+| A floating panel with controls | `Popover` | It stops at the window's edge and scrolls what does not fit, as `DropdownMenu`, `ContextMenu` and `Select` do, so a caller sets no height of its own; a popover that holds a `Command` adds `flex flex-col`, which keeps the field or head in place and scrolls the list. |
 | A modal task | `Dialog` | `DialogHeader`, `DialogBody`, `DialogFooter`. `DialogContent variant="viewer"` is a picture opened large over the window rather than a card. |
 | Confirming an irreversible effect | `AlertDialog` | Prefer an undo (design principle 6); confirm only what cannot be undone. |
 | Guarding a destructive choice that can be undone, in a row of choices | The same `Button`, pressed twice | The first press turns it into its confirm word (`제외 확인`) in the `destructive` variant in place, a press elsewhere puts it back, and only the second press sends; no layer opens (`AttentionChoices`, `components/mission-attention.tsx`). |
