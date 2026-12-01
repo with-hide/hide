@@ -12,7 +12,7 @@ import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentIn
 import { markedMention, type DeskMention } from "./desk";
 import { attachedOf } from "./mobile/sentReplies";
 import type { DeskCommand, DeskMentions } from "./snapshot";
-import type { DeskDraft } from "./ui";
+import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
@@ -262,7 +262,7 @@ type KeptTray = { files: TrayFile[]; bytes: Map<string, { bytes: Uint8Array; typ
  * at another tab or thread and comes back. At most `TRAYS_KEPT`, the one left
  * longest ago let go first with its files' thumbnails.
  */
-const TRAYS_KEPT = 16;
+const TRAYS_KEPT = DESK_BOXES_KEPT;
 const keptTrays = new Map<string, KeptTray>();
 
 function keepTray(key: string, tray: KeptTray) {
@@ -295,7 +295,11 @@ export function useComposerTray(keep: string | null = null): ComposerTray {
     const source = keep === null ? live.current : (keptTrays.get(keep)?.files ?? live.current);
     const next = change(source);
     live.current = next;
-    if (keep !== null) keepTray(keep, { files: next, bytes: bytes.current });
+    // An emptied tray is let go, so it never pushes out one that still holds files.
+    if (keep !== null) {
+      if (next.length > 0) keepTray(keep, { files: next, bytes: bytes.current });
+      else keptTrays.delete(keep);
+    }
     if (mounted.current) setState(next);
   };
   const release = (file: TrayFile) => {

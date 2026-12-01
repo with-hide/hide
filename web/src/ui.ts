@@ -17,7 +17,7 @@ import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
 import { DESK_ROOM_CLOSED, leaveRoom, type DeskRoomWindow } from "./deskRoom";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
-import type { RemoteStatus } from "./snapshot";
+import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
 import type { DeskMention } from "./desk";
 import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type CallsSeen, type DrawnPages, type LaneMode, type LaneSide, type LaneView } from "./workspace";
@@ -146,6 +146,16 @@ export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, fo
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
+
+/** At most this many Hide Bot threads keep a box's words or files while the operator is elsewhere, as their trays (`deskComposer.ts`). */
+export const DESK_BOXES_KEPT = 16;
+
+/** Past `DESK_BOXES_KEPT` threads the oldest thread's box lets go first; the center box (`0`) always stays. */
+function capDeskBoxes<T>(boxes: Record<number, T>): Record<number, T> {
+  const threads = Object.keys(boxes).map(Number).filter((box) => box !== 0).sort((a, b) => a - b);
+  for (const box of threads.slice(0, Math.max(0, threads.length - DESK_BOXES_KEPT))) delete boxes[box];
+  return boxes;
+}
 
 /**
  * The Overview's five tabs share the selected device and project, except
@@ -357,6 +367,9 @@ type UiStore = {
   /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
   deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
   setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
+  /** Files a Hide Bot box got back, by box (`0` the center box, else its thread): a cancelled post's or a send refused after hided took them, which the box sends again as `kept` paths (B24). */
+  deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
+  setDeskKept: (box: number, files: readonly DeskAttachment[]) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
@@ -644,7 +657,14 @@ export const useUiStore = create<UiStore>((set, get) => ({
     const next = { ...state.deskThreadDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
     else next[thread] = draft;
-    return { deskThreadDrafts: next };
+    return { deskThreadDrafts: capDeskBoxes(next) };
+  }),
+  deskKept: {},
+  setDeskKept: (box, files) => set((state) => {
+    const next = { ...state.deskKept };
+    if (files.length === 0) delete next[box];
+    else next[box] = files;
+    return { deskKept: capDeskBoxes(next) };
   }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {

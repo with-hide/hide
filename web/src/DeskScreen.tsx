@@ -18,7 +18,7 @@ import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./convers
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
 import { freshRows, leftLive, listRows, nextThread, threadRow } from "./deskThreads";
-import { callDeskThreads } from "./deskThreadCall";
+import { callDeskThreads, keptOnRefusal } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
@@ -208,19 +208,22 @@ function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof us
  * B6, B22, B23): a new post with no `thread`, a reply with one. The words and the files leave the box only once the
  * core took them; a refusal keeps both and says why under the box.
  */
-function useThreadSend({ thread, draft, setDraft, tray, kept, setKept, agent, onSent }: {
+function useThreadSend({ thread, draft, setDraft, tray, agent, onSent }: {
   thread: number | null;
   draft: DeskDraft;
   setDraft: (draft: DeskDraft) => void;
   tray: ComposerTray;
-  kept: readonly DeskAttachment[];
-  setKept: (kept: DeskAttachment[]) => void;
   agent: string | null;
   onSent: (thread: number) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // The files Hide holds for this box until it sends them (B24): a cancelled post's, or a refused send's it already took.
+  const box = thread ?? 0;
+  const kept = useUiStore((s) => s.deskKept[box] ?? NO_KEPT);
+  const keptNow = () => useUiStore.getState().deskKept[box] ?? NO_KEPT;
+  const setKept = (files: readonly DeskAttachment[]) => useUiStore.getState().setDeskKept(box, files);
   const send = (words: DeskDraft = draft) => {
     if (sending) return;
     const out = outgoing(words);
@@ -234,14 +237,23 @@ function useThreadSend({ thread, draft, setDraft, tray, kept, setKept, agent, on
     if (staged) files.forEach((file, index) => keepSent(staged.stages[index]!, file.name, file.image));
     setNotice(null);
     setSending(true);
-    const call = { text: out.text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(kept.length ? { kept: kept.map((file) => file.path) } : {}) };
+    const sentKept = kept.map((file) => file.path);
+    const call = { text: out.text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(sentKept.length ? { kept: sentKept } : {}) };
     void callDeskThreads({ send: thread === null ? call : { ...call, thread } }).then((answer) => {
       setSending(false);
-      if (!answer.ok) return setNotice(sendRefusal(answer.code, agent, t));
+      if (!answer.ok) {
+        // Files hided took before the refusal stay with the box as kept ones, no longer as uploads to send again.
+        const back = keptOnRefusal(answer);
+        if (back.length > 0) {
+          files.forEach((file) => tray.remove(file.id));
+          setKept([...keptNow().filter((one) => !back.some((file) => file.path === one.path)), ...back]);
+        }
+        return setNotice(sendRefusal(answer.code, agent, t));
+      }
       // Words typed while the post was on its way stay in the box.
       if (outgoing(currentDraft(thread)).text === out.text) setDraft({ text: "", mentions: [] });
       files.forEach((file) => tray.remove(file.id));
-      setKept([]);
+      setKept(keptNow().filter((one) => !sentKept.includes(one.path)));
       onSent(answer.value.thread);
     });
   };
@@ -256,7 +268,9 @@ function useThreadSend({ thread, draft, setDraft, tray, kept, setKept, agent, on
       if (!answer.ok) setNotice(sendRefusal(answer.code, agent, t));
     });
   };
-  return { send, again, notice, sending, clearNotice: () => setNotice(null) };
+  /** The kept files as the box's tiles draw them, each with its ✕. */
+  const keptTiles = kept.map((file) => ({ name: file.name, path: file.path, size: file.bytes, onRemove: () => setKept(keptNow().filter((one) => one.path !== file.path)) }));
+  return { send, again, notice, sending, kept: keptTiles, clearNotice: () => setNotice(null) };
 }
 
 export function DeskScreen({ actions }: { actions: Actions }) {
@@ -278,8 +292,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const [caret, setCaret] = useState(draft.text.length);
   const box = useRef<MentionInputHandle>(null);
   const tray = useComposerTray();
-  // The files a cancelled post gave back, which Hide holds for this box until it sends them (B24).
-  const [kept, setKept] = useState<DeskAttachment[]>([]);
   const byId = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
   // Older threads this window loaded with `이전 스레드 더 보기` (B46); another window's list is its own.
   const [older, setOlder] = useState<{ rows: DeskThreadRow[]; more: boolean } | null>(null);
@@ -311,8 +323,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     draft,
     setDraft,
     tray,
-    kept,
-    setKept,
     agent: agent?.label ?? null,
     // The new post's thread opens where only 한눈에 stood; a thread or a session open there stays (B11).
     onSent: (thread) => {
@@ -348,7 +358,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       // The post comes back into the box as it was written, after anything the box holds now.
       const now = useUiStore.getState().deskDraft;
       setDraft(now.text.trim() === "" ? { text: answer.value.text, mentions: answer.value.mentions } : { text: `${now.text}\n${answer.value.text}`, mentions: [...now.mentions, ...answer.value.mentions] });
-      setKept((now) => [...now, ...answer.value.kept]);
+      const box = useUiStore.getState();
+      box.setDeskKept(0, [...(box.deskKept[0] ?? NO_KEPT), ...answer.value.kept]);
     });
   };
   const loadOlder = () => {
@@ -405,7 +416,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       label={t("desk.composer.label")}
       placeholder={t("desk.composer.placeholder")}
       tray={tray}
-      kept={kept.map((file) => ({ name: file.name, size: file.bytes, onRemove: () => setKept(kept.filter((one) => one.path !== file.path)) }))}
+      kept={post.kept}
       notice={heldLine ?? post.notice}
       held={!canSend || post.sending}
       focused={menus.menuOpen}
@@ -734,7 +745,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
   const [caret, setCaret] = useState(draft.text.length);
   const box = useRef<MentionInputHandle>(null);
   const tray = useComposerTray(`thread:${thread}`);
-  const reply = useThreadSend({ thread, draft, setDraft, tray, kept: NO_KEPT, setKept: () => undefined, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
+  const reply = useThreadSend({ thread, draft, setDraft, tray, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
   const blocked = row.blocked;
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
@@ -832,6 +843,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
           label={t("desk.panel.replyLabel", { number: thread })}
           placeholder={t("desk.panel.reply")}
           tray={tray}
+          kept={reply.kept}
           notice={lineNotice}
           answering={answering}
           held={blocked !== null || reply.sending}

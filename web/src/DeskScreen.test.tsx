@@ -318,6 +318,25 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskDraft).toEqual({ text: "", mentions: [] });
   });
 
+  // threads' wire (letter-54584): a send refused after hided took its files
+  // hands them back; the box holds them as kept ones and sends their paths
+  // with the next send, whichever box it is.
+  it("holds the files a refused reply already handed over and sends them as kept with the next reply", async () => {
+    const file = { name: "shot.png", bytes: 2, path: "/state/desk-attachments/s1-shot.png" };
+    setReplyDraft("이거 봐 줘");
+    await render(desk(), undefined, thread());
+    sendAnswer = () => ({ ok: false, code: "desk_posts_full", kept: [file] });
+    await press(`${OPEN} [data-desk-composer-send]`);
+    expect(document.body.querySelector(`${OPEN} [data-desk-attachments]`)?.textContent).toContain("shot.png");
+    expect(useUiStore.getState().deskKept[1]).toEqual([file]);
+
+    sendAnswer = () => ({ ok: true, value: { thread: 1 } });
+    await press(`${OPEN} [data-desk-composer-send]`);
+    expect(posts().at(-1)).toMatchObject({ thread: 1, text: "이거 봐 줘", kept: [file.path] });
+    expect(useUiStore.getState().deskKept[1]).toBeUndefined();
+    expect(document.body.querySelector(`${OPEN} [data-desk-attachments]`)).toBeNull();
+  });
+
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {
     setReplyDraft("ask @session(w1:p2 fixer)", [fixer]);
     await render(desk("ready", false), undefined, thread());

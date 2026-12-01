@@ -123,7 +123,7 @@ export function SentAttachments({ files, onOpen }: { files: readonly SentAttachm
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
  * it is a plain text box.
  */
-const NO_KEPT: readonly { name: string; size: number | null; onRemove: () => void }[] = [];
+const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 
 export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
@@ -137,7 +137,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** The files attached so far; without it the box takes none. */
   tray?: ComposerTray;
   /** Files a cancelled post gave back, which Hide holds for the box (PRD hide-bot-threads B24): drawn before the tray's, each with its `✕`. */
-  kept?: readonly { name: string; size: number | null; onRemove: () => void }[];
+  kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
@@ -215,7 +215,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             {files.length + kept.length > 0 ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
               <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length + kept.length}>
-                {kept.map((file) => <AttachmentTile key={`kept:${file.name}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
+                {kept.map((file) => <AttachmentTile key={`kept:${file.path}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
