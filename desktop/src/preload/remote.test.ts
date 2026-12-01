@@ -27,15 +27,16 @@ describe("the remote screen's preload", () => {
 
     const heard: unknown[] = [];
     world.api?.onViewer((viewer) => heard.push(viewer));
-    expect(heard).toEqual([{ language: "ko", name: "Windows PC", display: null, buttons: null }]);
+    expect(heard).toEqual([{ language: "ko", name: "Windows PC", display: null, buttons: null, bindings: null }]);
 
     // What the window's buttons cover of the page is handed on as told; the page reads it.
     const display = { agent_logo_mode: "shown", pane_turn_row_mode: "two_lines" };
-    tell({ language: "en", name: "Office PC", display, buttons: 21 });
+    const bindings = { split_right: "command+shift+y" };
+    tell({ language: "en", name: "Office PC", display, buttons: 21, bindings });
     tell({ language: "en", name: 7 });
     expect(heard).toEqual([
-      { language: "ko", name: "Windows PC", display: null, buttons: null },
-      { language: "en", name: "Office PC", display, buttons: 21 },
+      { language: "ko", name: "Windows PC", display: null, buttons: null, bindings: null },
+      { language: "en", name: "Office PC", display, buttons: 21, bindings },
     ]);
   });
 

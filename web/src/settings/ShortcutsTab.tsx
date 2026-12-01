@@ -6,7 +6,7 @@ import { Kbd } from "../components/ui/kbd";
 import { Hint } from "../components/ui/tooltip";
 import { Disclosure, Group, Note, Row, Status } from "../components/settings-rows";
 import { commandTitle } from "../commandTitle";
-import { hostKind, keySystem, type HostKind } from "../host";
+import { keySystem, type HostKind } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import {
   AREA_COMMANDS,
@@ -20,18 +20,16 @@ import {
   hostChord,
   modifierLabel,
   numberedCommand,
-  resolvedRegistry,
   serializeStoredChord,
   sheetRows,
-  storedBindings,
   storedKey,
   type BindingProblem,
   type Chord,
   type CommandId,
   type KeySystem,
 } from "../shortcuts";
-import { bindingProblemText, sheetRowTitle } from "../shortcutLabels";
-import { useShellStore } from "../store";
+import { bindingProblemText, sheetRowTitle, useScreenShortcuts, type ScreenShortcuts } from "../shortcutLabels";
+import { ownMachineName } from "../screenMachine";
 import { useUiStore } from "../ui";
 import { coreErrorText } from "../coreError";
 import { useRefusalSince } from "../errorSince";
@@ -40,11 +38,11 @@ import { composingKey } from "../keys";
 export function ShortcutsTab({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   // Each host edits its own set: the desktop app the macOS set, the browser
-  // its own (user decision 2026-09-26).
-  const host = hostKind();
+  // its own (user decision 2026-09-26). Another computer's screen runs the
+  // set of the window showing it, which is edited in that window, so it lists
+  // that set and edits nothing here (`screenShortcuts`).
   const system = keySystem();
-  const stored = useShellStore((s) => storedBindings(s.rest?.ui_state, host));
-  const { registry, diagnostic } = resolvedRegistry(stored, host, system);
+  const { host, registry, diagnostic, stored, follows } = useScreenShortcuts();
   const [sentAt, setSentAt] = useState<number | null>(null);
   const [sent, setSent] = useState<Record<string, string> | null>(null);
   const saveError = useRefusalSince(sentAt, ["ui_state."]);
@@ -56,7 +54,7 @@ export function ShortcutsTab({ actions }: { actions: Actions }) {
   };
   const current = (): Record<string, string> => Object.fromEntries(Object.entries(diagnostic && !diagnostic.includes("retired and was ignored") ? {} : stored ?? {}).filter(([key]) => !["project_home", "toggle_sidebar_view"].includes(key)));
   const rowsFor = (ids: readonly CommandId[]) =>
-    ids.map((id) => (
+    ids.map((id) => follows ? <FollowedRow key={id} id={id} host={host} system={system} registry={registry} /> : (
       <ShortcutRow
         key={id}
         id={id}
@@ -92,6 +90,11 @@ export function ShortcutsTab({ actions }: { actions: Actions }) {
   }).length;
   return (
     <>
+      {follows ? (
+        <div className="mb-lg">
+          <Note data-shortcut-follows="true">{t("settings.shortcuts.followsWindow", { machine: ownMachineName(null, t) })}</Note>
+        </div>
+      ) : null}
       <Group title={t("settings.shortcuts.paneAndNavigation")}>
         {rowsFor(EDITABLE_PANE_COMMANDS.filter((id) => !(AREA_COMMANDS as readonly CommandId[]).includes(id)))}
         <Disclosure
@@ -128,12 +131,27 @@ export function ShortcutsTab({ actions }: { actions: Actions }) {
       {diagnostic ? <Note tone="warn" data-shortcut-diagnostic="true">{diagnostic}</Note> : null}
       {saving ? <Note tone="pending">{t("workspace.saving")}</Note> : null}
       {saveError ? <Note tone="error" data-shortcut-save-error="true" data-core-error={saveError.kind}>{coreErrorText(saveError, t, "coreError.settings.notSaved")}</Note> : null}
-      <div className="mt-sm flex justify-end">
-        <Button variant="secondary" disabled={!stored || Object.keys(stored).length === 0} onClick={() => apply({})} data-shortcut-reset-all="true">
-          {t("settings.shortcuts.restoreDefaults")}
-        </Button>
-      </div>
+      {follows ? null : (
+        <div className="mt-sm flex justify-end">
+          <Button variant="secondary" disabled={!stored || Object.keys(stored).length === 0} onClick={() => apply({})} data-shortcut-reset-all="true">
+            {t("settings.shortcuts.restoreDefaults")}
+          </Button>
+        </div>
+      )}
     </>
+  );
+}
+
+/** One editable command as the showing window binds it, on another computer's screen: its chord, with no control. */
+function FollowedRow({ id, host, system, registry }: { id: CommandId; host: HostKind; system: KeySystem; registry: ScreenShortcuts["registry"] }) {
+  const { t } = useInterfaceTranslation();
+  const command = registry.find((row) => row.id === id);
+  if (!command) return null;
+  const effective = hostChord(command, host);
+  return (
+    <Row label={commandTitle(id, t)}>
+      <Kbd data-shortcut-effective={id}>{effective ? displayChord(effective, system) : "-"}</Kbd>
+    </Row>
   );
 }
 
@@ -159,7 +177,7 @@ function ShortcutRow({
   id: CommandId;
   host: HostKind;
   system: KeySystem;
-  registry: ReturnType<typeof resolvedRegistry>["registry"];
+  registry: ScreenShortcuts["registry"];
   overridden: boolean;
   onApply: (chord: Chord) => void;
   onReset: () => void;

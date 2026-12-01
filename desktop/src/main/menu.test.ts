@@ -1,8 +1,8 @@
 import type { MenuItemConstructorOptions } from "electron";
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
-import { EDITABLE_PANE_COMMANDS, REGISTRY } from "../../../web/src/shortcuts";
-import { accelerator, BINDINGS_CAP, KEYBOARD_ONLY, MENU_LAYOUT, menuBindings, menuTemplate } from "./menu";
+import { BINDINGS_CAP, EDITABLE_PANE_COMMANDS, REGISTRY } from "../../../web/src/shortcuts";
+import { accelerator, KEYBOARD_ONLY, MENU_LAYOUT, menuBindings, menuTemplate } from "./menu";
 
 const english = initializeInterfaceI18n("en").getFixedT(null, "translation");
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");

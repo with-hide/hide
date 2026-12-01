@@ -156,6 +156,7 @@ mod tests {
         let answered = MemoryContext {
             context: Some(memory),
             outcome: HookMemoryOutcome::Provided { count: cards },
+            answered: true,
             global: Some(global),
             asks: None,
             sessions: Some(sessions.clone()),

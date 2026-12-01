@@ -28,7 +28,8 @@ from agent_live_check.runtime import clean_env
 from agent_live_check.sandbox import WriteSandbox
 from agent_live_check.system import STOP_SIGNALS, WINDOWS, exe, git as git_program, launcher, tool_path
 
-from . import ci, clis, cells, fake_lane, fake_model, fake_private, cli_cache, hook_records, memory, opencode_service, profiles
+from . import (ci, clis, cells, fake_lane, fake_model, fake_private, cli_cache, hook_records, memory, opencode_service,
+               profiles, update_policy)
 from .controller import Controller
 from .contract import load_contract
 from .failure import FailureLogs, drop_on_pass
@@ -37,7 +38,7 @@ from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
 from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
-                    disable_hide_ai, opencode_model, operator_trust, route, wrapper)
+                    disable_hide_ai, opencode_model, operator_trust, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
 
@@ -342,6 +343,12 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             # makes its XDG data folder 0755), and the login copy below
             # refuses a folder that is not private.
             private_directory(private)
+        if not fake:
+            # A fake's account carries the switch already (fake_lane.configure). After the agent's own
+            # files above, which a key in one of them goes into, and before the agent first runs.
+            extra, left_on = update_check(kind, runtime.home, rows[key]["fake_home"]["auto_update"])
+            if left_on:
+                agent["update_check"] = left_on
         launch = wrapper(runtime.bin, executables[key], operator, runtime.state, kind, runtime.home, sandbox,
                          os.environ.get("PATH", ""), extra, keys, rows[key]["account_vars"])
         environment = {**clean_env(), "HOME": str(operator), "TMPDIR": str(run / "agent-tmp")}
@@ -441,9 +448,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
         if not extra.get(declaration["key_env"]):
             refuse("fake_api_key_environment_missing: " + kind)
         # Installation runs under its own private HOME and write sandbox too.
-        update = declaration["auto_update"]
-        update_env = {update["name"]: update["value"]} if update["kind"] == "environment" else {}
-        program = cache.install(runtime, kind, pin, update_env)
+        program = cache.install(runtime, kind, pin, update_policy.environment(declaration["auto_update"]))
         launch = ci.wrapper(runtime, program, kind, tool_path(None), fake_env=extra, sandbox=sandbox,
                             account_vars=row["account_vars"])
         environment = {**clean_env(private=True), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}

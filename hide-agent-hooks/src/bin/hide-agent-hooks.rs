@@ -574,8 +574,20 @@ fn antigravity_event(event: HookEvent, started: Instant) {
                 (index, workspace)
             });
             let context = index.session_start(workspace.as_deref());
-            if let Some(answer) = antigravity::inject(&context) {
-                print_line(&answer);
+            // An answer with nothing in it has nothing to lose on its way.
+            let printed = antigravity::inject(&context).is_none_or(|answer| print_line(&answer));
+            if let Some(pane) = hide_agent_hooks::pane::from_env() {
+                let owed = if printed {
+                    index.start_owed()
+                } else {
+                    Some(hide_agent_hooks::memory::StartOwed::Whole)
+                };
+                hide_agent_hooks::memory::keep_start_owed(
+                    &home,
+                    &pane,
+                    reporter(&conversation),
+                    owed,
+                );
             }
             report(
                 Change::SessionStarted,
@@ -642,18 +654,26 @@ fn antigravity_prompt(
     let memory_deadline = started + hide_agent_hooks::memory::MEMORY_BUDGET;
     let delivery_deadline = started + INTAKE_BUDGET;
     let prompt = prompt.or_else(|| antigravity::last_prompt(home, conversation));
+    // What the conversation's start did not give it, asked again here.
+    let who = Reporter {
+        agent: Some(GuidanceAgent::Antigravity.id()),
+        session: Some(conversation),
+    };
+    let pane = hide_agent_hooks::pane::from_env();
+    let owed = pane
+        .as_deref()
+        .and_then(|pane| counters::session_state(home, pane, who)?.start_owed);
     let (cards, intake) = std::thread::scope(|scope| {
         let asking = std::thread::Builder::new()
             .name("hide-hook-memory".to_owned())
             .spawn_scoped(scope, || {
-                antigravity_memory(
+                let (memory, still_owed) = hide_agent_hooks::memory::prompt_memory_until(
+                    antigravity_request(HookEvent::UserPromptSubmit, conversation, prompt.clone()),
+                    owed,
                     home,
-                    HookEvent::UserPromptSubmit,
-                    conversation,
-                    prompt.clone(),
                     memory_deadline,
-                )
-                .joined()
+                );
+                (memory.joined(), still_owed)
             });
         let intake = hide_agent_hooks::delivery::pull(
             delivery_deadline,
@@ -671,17 +691,26 @@ fn antigravity_prompt(
         let cards = match asking {
             Ok(asked) => asked.join().unwrap_or_else(|_| {
                 hide_agent_hooks::memory::record_panic(home);
-                None
+                (None, owed)
             }),
-            Err(_) => None,
+            Err(_) => (None, owed),
         };
         (cards, intake)
     });
+    let (cards, still_owed) = cards;
     let mut context = cards.unwrap_or_default();
     if let Some(intake) = &intake {
         context.push_str(&intake.context);
     }
+    // What the start still owes once this answer reached the agent; an
+    // answer with nothing in it has nothing to lose on its way.
+    let settle = || {
+        if let Some(pane) = pane.as_deref().filter(|_| owed.is_some()) {
+            hide_agent_hooks::memory::keep_start_owed(home, pane, who, still_owed);
+        }
+    };
     let Some(answer) = antigravity::inject(&context) else {
+        settle();
         return;
     };
     let answer = if cfg!(windows) {
@@ -694,6 +723,9 @@ fn antigravity_prompt(
         .and_then(|_| stdout.flush())
         .is_ok();
     drop(stdout);
+    if flushed {
+        settle();
+    }
     if let Some(intake) = intake.filter(|intake| !intake.ids.is_empty()) {
         if flushed {
             let _ = hide_agent_hooks::delivery::confirm_or_owe(
@@ -765,15 +797,23 @@ fn antigravity_memory(
     deadline: Instant,
 ) -> hide_agent_hooks::memory::MemoryContext {
     hide_agent_hooks::memory::memory_context_until(
-        hide_agent_hooks::memory::MemoryRequest {
-            runtime_id: GuidanceAgent::Antigravity.id(),
-            event,
-            prompt,
-            session_id: Some(conversation.to_owned()),
-        },
+        antigravity_request(event, conversation, prompt),
         home,
         deadline,
     )
+}
+
+fn antigravity_request(
+    event: HookEvent,
+    conversation: &str,
+    prompt: Option<String>,
+) -> hide_agent_hooks::memory::MemoryRequest<'static> {
+    hide_agent_hooks::memory::MemoryRequest {
+        runtime_id: GuidanceAgent::Antigravity.id(),
+        event,
+        prompt,
+        session_id: Some(conversation.to_owned()),
+    }
 }
 
 /// What a Grok or Cursor event reports: its turn, and the count it makes.
@@ -1159,8 +1199,23 @@ fn run_hook(arguments: &[String], started: Instant) {
         || hide_agent_hooks::runtime::takes_letters(|name| std::env::var_os(name));
     let pulls = event == HookEvent::UserPromptSubmit && prompt_hook && takes_letters;
     let memory_runtime = runtime.filter(|_| memory_injection);
-    let memory =
-        |runtime| memory_before_deadline(runtime, event, &home, memory_deadline, payload.as_ref());
+    // What the session's start did not give it, which this prompt asks for
+    // again (`hide_agent_hooks::memory`): one read of the pane's record.
+    let pane = hide_agent_hooks::pane::from_env();
+    let owed = (event == HookEvent::UserPromptSubmit && memory_runtime.is_some())
+        .then_some(pane.as_deref())
+        .flatten()
+        .and_then(|pane| counters::session_state(&home, pane, who)?.start_owed);
+    let memory = |runtime| {
+        memory_before_deadline(
+            runtime,
+            event,
+            owed,
+            &home,
+            memory_deadline,
+            payload.as_ref(),
+        )
+    };
     let (memory, intake, workspace) = std::thread::scope(|scope| {
         let asking = memory_runtime.map(|runtime| {
             std::thread::Builder::new()
@@ -1210,6 +1265,7 @@ fn run_hook(arguments: &[String], started: Instant) {
         };
         (memory, intake, workspace)
     });
+    let (memory, still_owed) = memory.unzip();
     // One output with everything a session start says, so its one limit
     // counts the Workspace note too (`runtime::session_start_context`).
     let mut output = runtime.and_then(|runtime| {
@@ -1230,6 +1286,8 @@ fn run_hook(arguments: &[String], started: Instant) {
         };
     }
     let mut flushed = false;
+    // An answer with nothing in it has nothing to lose on its way.
+    let silent = output.is_none();
     if let Some(output) = output {
         // PowerShell runs the hook on Windows and re-encodes what it prints.
         let output = if cfg!(windows) {
@@ -1241,6 +1299,25 @@ fn run_hook(arguments: &[String], started: Instant) {
         flushed = writeln!(stdout, "{output}")
             .and_then(|_| stdout.flush())
             .is_ok();
+    }
+    // What the session's start owes it from here: a start says it by its own
+    // answer, and a prompt that asked again by what it then gave. An answer
+    // that did not reach the agent, or an ask that ended with none, gave
+    // nothing.
+    if let Some(pane) = pane.as_deref().filter(|_| memory_runtime.is_some()) {
+        use hide_agent_hooks::memory::StartOwed;
+        let given = flushed || silent;
+        let now = match (event, still_owed) {
+            (HookEvent::SessionStart, Some(still_owed)) if given => Some(still_owed),
+            (HookEvent::SessionStart, _) => Some(Some(StartOwed::Whole)),
+            (HookEvent::UserPromptSubmit, Some(still_owed)) if given && owed.is_some() => {
+                Some(still_owed)
+            }
+            _ => None,
+        };
+        if let Some(now) = now {
+            hide_agent_hooks::memory::keep_start_owed(&home, pane, who, now);
+        }
     }
     if event == HookEvent::UserPromptSubmit {
         // A count-only answer has no letter to confirm.
@@ -1676,16 +1753,22 @@ fn notification_type(payload: &[u8], truncated: bool) -> Option<String> {
         .notification_type
 }
 
+/// Memory's context for the event, with what the session's start owes it
+/// after this ask; `owed` is what it owed before, asked again at a prompt.
 fn memory_before_deadline(
     runtime: AgentRuntime,
     event: HookEvent,
+    owed: Option<hide_agent_hooks::memory::StartOwed>,
     home: &std::path::Path,
     deadline: Instant,
     payload: Option<&(Vec<u8>, bool)>,
-) -> Option<hide_agent_hooks::memory::MemoryContext> {
+) -> Option<(
+    hide_agent_hooks::memory::MemoryContext,
+    Option<hide_agent_hooks::memory::StartOwed>,
+)> {
     let (payload, exceeded) = payload?;
     Some(hide_agent_hooks::memory::project_memory_until(
-        runtime, event, payload, *exceeded, home, deadline,
+        runtime, event, owed, payload, *exceeded, home, deadline,
     ))
 }
 

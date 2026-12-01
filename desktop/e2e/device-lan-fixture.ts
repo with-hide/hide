@@ -12,17 +12,22 @@ import { startSshPaneFixture } from "./ssh-pane-fixture";
 import { finishNative } from "./native-teardown";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+/** Makes `run` a machine named `machine` that pairs by link on loopback only: a direct peer address and a relay no one answers. */
+export function onLoopback(run: Isolated, machine: string): Isolated {
+  run.env.HIDE_MACHINE_ID = machine;
+  run.env.HIDE_PEER_DIRECT = "127.0.0.1:0";
+  run.env.HIDE_RELAY_URL = "ws://127.0.0.1:9/ws";
+  return run;
+}
 export async function deviceLanFixture() {
   const local = await startSshPaneFixture();
   const remote = await startSshPaneFixture();
-  const run = isolate(local, "device-lan");
+  const run = onLoopback(isolate(local, "device-lan"), "lan-host");
   const apps: ElectronApplication[] = [];
   const guests: Isolated[] = [];
   const home = deviceHome();
   const machine = "device-lan-fixture";
-  run.env.HIDE_MACHINE_ID = "lan-host";
-  run.env.HIDE_PEER_DIRECT = "127.0.0.1:0";
-  run.env.HIDE_RELAY_URL = "ws://127.0.0.1:9/ws";
   run.env.HIDE_HOST_HELPER_ROOT = path.join(home, "helper");
   run.env.HIDE_HOST_CLI_DIR = path.join(home, "cli");
   const stop = async () => {
@@ -59,11 +64,8 @@ export async function deviceLanFixture() {
       return own;
     };
     const pairedWindow = async () => {
-      const guest = isolate({}, "device-lan-guest");
+      const guest = onLoopback(isolate({}, "device-lan-guest"), "lan-guest");
       guests.push(guest);
-      guest.env.HIDE_MACHINE_ID = "lan-guest";
-      guest.env.HIDE_PEER_DIRECT = "127.0.0.1:0";
-      guest.env.HIDE_RELAY_URL = "ws://127.0.0.1:9/ws";
       await connectHome(guest);
       await pairCandidates(daemon, guest);
       const result = await launch(guest.env);
@@ -84,7 +86,7 @@ export async function deviceLanFixture() {
 }
 
 /** The same share/answer events and terminal confirmation as pairing's wire contract. */
-async function pairCandidates(host: { origin: string; token: string }, guest: Isolated): Promise<void> {
+export async function pairCandidates(host: { origin: string; token: string }, guest: Isolated): Promise<void> {
   const ws = new WebSocket(host.origin.replace(/^http/, "ws") + "/ws", { headers: { origin: host.origin } });
   type Frame = { type?: string; payload?: { link?: string; asks?: { id: string }[] } };
   const frames: Frame[] = [];

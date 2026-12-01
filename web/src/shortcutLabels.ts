@@ -1,20 +1,26 @@
-// The chords the screens print: a command's chord in the running host and
-// on the system the operator types on, with that host's stored set applied,
-// so a label never names a key the window listener does not answer.
+// The chords a screen runs and prints: a command's chord in the running host
+// and on the system the operator types on, with that host's stored set
+// applied, so a label never names a key the window listener does not answer.
+// Another computer's screen in a desktop window runs that window's own set,
+// as the window's own screen does (`screenShortcuts`).
 
+import { useSyncExternalStore } from "react";
 import { hostKind, keySystem, type HostKind } from "./host";
+import { readViewer, subscribeViewer } from "./remoteView";
 import {
   displayChord,
   displayCommand,
   familyModifiers,
   fieldChord,
-  hostRegistry,
   modifierLabel,
   numberedCommand,
+  resolvedRegistry,
+  storedBindings,
   type BindingProblem,
   type Chord,
   type Command,
   type CommandId,
+  type EffectiveRegistry,
   type KeySystem,
   type Passthrough,
   type SheetRow,
@@ -23,6 +29,37 @@ import {
 import { commandTitle, FAMILY_TITLE } from "./commandTitle";
 import { useShellStore } from "./store";
 import type { TFunction } from "i18next";
+
+/**
+ * The shortcuts a screen runs: `host`'s column with `stored` applied, and
+ * whether they are the showing window's (`follows`) rather than its own
+ * core's set, which its Settings then lists without an editor.
+ */
+export type ScreenShortcuts = EffectiveRegistry & { host: HostKind; stored: Readonly<Record<string, string>> | undefined; follows: boolean };
+
+/**
+ * The one rule: on another computer's screen, the set the desktop window
+ * showing it sends (`Viewer.bindings`), in the desktop column, since that
+ * screen is in the desktop app and its keys are that window's; on every
+ * other screen, and from an older desktop app that sends none, its own host
+ * and its own core's set. Nothing is written to that computer's core. Either
+ * way the chords are the keys of `system`, the machine the operator types on
+ * (`keySystem`), which for another computer's screen is the window's, since
+ * the page runs inside that window's app.
+ */
+export function screenShortcuts(uiState: StoredShortcutSets, system: KeySystem = keySystem()): ScreenShortcuts {
+  const window = readViewer()?.bindings ?? null;
+  const host: HostKind = window ? "electron" : hostKind();
+  const stored = window ?? storedBindings(uiState, host);
+  return { ...resolvedRegistry(stored, host, system), host, stored, follows: window !== null };
+}
+
+/** `screenShortcuts` for a component: it renders again when the core's sets or the showing window's set move. */
+export function useScreenShortcuts(): ScreenShortcuts {
+  useSyncExternalStore(subscribeViewer, readViewer, () => null);
+  const uiState = useShellStore((s) => s.rest?.ui_state);
+  return screenShortcuts(uiState);
+}
 
 /** A sheet row's title: a folded numbered family reads with its range ("1-9"). */
 export function sheetRowTitle(row: SheetRow, t: TFunction<"translation">): string {
@@ -65,9 +102,9 @@ function modifierText(modifier: Extract<BindingProblem, { code: "modifier" }>["m
 
 /** `id`'s chord as the operator reads it, or "" when this host has none. */
 export function commandLabel(id: CommandId, uiState: StoredShortcutSets = useShellStore.getState().rest?.ui_state): string {
-  const host = hostKind();
   const system = keySystem();
-  return displayCommand(id, host, hostRegistry(uiState, host, system).registry, system);
+  const { host, registry } = screenShortcuts(uiState, system);
+  return displayCommand(id, host, registry, system);
 }
 
 /** A chord written as this system presses it, in that system's glyphs. */
@@ -85,11 +122,9 @@ export function fieldLabel(code: string): string {
  * peeks at the agent logos; null where the host has no such family, a browser
  * (PRD agent-logo-view-mode D-11, B16).
  */
-export function agentPeekKeyOn(uiState: StoredShortcutSets, host: HostKind, system: KeySystem): string | null {
-  const modifiers = familyModifiers("agents", hostRegistry(uiState, host, system).registry, host);
-  return modifiers ? modifierLabel(modifiers, system) : null;
-}
-
 export function agentPeekKey(uiState: StoredShortcutSets = useShellStore.getState().rest?.ui_state): string | null {
-  return agentPeekKeyOn(uiState, hostKind(), keySystem());
+  const system = keySystem();
+  const { host, registry } = screenShortcuts(uiState, system);
+  const modifiers = familyModifiers("agents", registry, host);
+  return modifiers ? modifierLabel(modifiers, system) : null;
 }

@@ -22,9 +22,8 @@ import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../components/ui/dialog";
 import { Kbd, KbdGroup } from "../components/ui/kbd";
 import { RowButton } from "../components/ui/row-button";
-import { hostKind, keySystem } from "../host";
-import { commandLabel } from "../shortcutLabels";
-import { hostChord, hostRegistry, type CommandId } from "../shortcuts";
+import { commandLabel, screenShortcuts } from "../shortcutLabels";
+import { hostChord, type CommandId } from "../shortcuts";
 import { PracticePlayer, type OperatorChoices } from "./PracticePlayer";
 import { composingKey } from "../keys";
 
@@ -162,8 +161,8 @@ type HubProps = { progress: PracticeProgress; operator: OperatorChoices; unsaved
 
 /** `id`'s chord on this host with the operator's bindings as keycap parts, or null where the host has none. */
 function chordParts(id: CommandId, operator: OperatorChoices): string[] | null {
-  const host = hostKind();
-  const command = hostRegistry(operator, host, keySystem()).registry.find((row) => row.id === id);
+  const { host, registry } = screenShortcuts(operator);
+  const command = registry.find((row) => row.id === id);
   return command && hostChord(command, host) ? keyParts(commandLabel(id, operator)) : null;
 }
 

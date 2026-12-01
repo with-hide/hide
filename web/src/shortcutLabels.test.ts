@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createInterfaceI18n } from "./i18n/instance";
 import { commandTitle } from "./commandTitle";
-import { agentPeekKeyOn, bindingProblemText, passthroughText, sheetRowTitle } from "./shortcutLabels";
+import { agentPeekKey, bindingProblemText, passthroughText, sheetRowTitle } from "./shortcutLabels";
 import { REGISTRY, sheetRows } from "./shortcuts";
 
 describe("command labels", () => {
@@ -39,10 +39,7 @@ describe("binding problems", () => {
 });
 
 describe("the key that peeks at the agent logos", () => {
-  it("is the Agents hold's own modifier on this system, and absent where the host has none", () => {
-    expect(agentPeekKeyOn(undefined, "electron", "mac")).toBe("⌥");
-    expect(agentPeekKeyOn(undefined, "electron", "pc")).toBe("Alt");
-    expect(agentPeekKeyOn(undefined, "browser", "mac")).toBeNull();
-    expect(agentPeekKeyOn(undefined, "browser", "pc")).toBeNull();
+  it("is absent on a plain browser page, which has no such family", () => {
+    expect(agentPeekKey(undefined)).toBeNull();
   });
 });

@@ -686,6 +686,29 @@ export type StoredShortcutSets = {
   browser_shortcut_bindings?: Record<string, string>;
 } | null | undefined;
 
+// A stored set that crosses a process boundary (the shell to its desktop
+// host, the host to another computer's screen) is checked before it is
+// resolved: a plain map of short strings. The core refuses a stored set past
+// the same caps (`BINDINGS_CAP` and `BINDING_TEXT_CAP` in
+// hide-core/src/runtime/events.rs); change them together. The cap holds
+// every editable command with room to spare: `menu.test.ts` fails when a new
+// one would no longer fit.
+export const BINDINGS_CAP = 48;
+const BINDING_TEXT_CAP = 64;
+
+/** A stored set another process sent, or why it is not one. */
+export function readStoredSet(value: unknown): { stored: Record<string, string> } | { refused: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return { refused: "not a map" };
+  const entries = Object.entries(value);
+  if (entries.length > BINDINGS_CAP) return { refused: "too many entries" };
+  const stored: Record<string, string> = {};
+  for (const [key, text] of entries) {
+    if (typeof text !== "string" || key.length > BINDING_TEXT_CAP || text.length > BINDING_TEXT_CAP) return { refused: "not short strings" };
+    stored[key] = text;
+  }
+  return { stored };
+}
+
 /** `host`'s own stored set. */
 export function storedBindings(uiState: StoredShortcutSets, host: HostKind): Record<string, string> | undefined {
   return host === "electron" ? uiState?.shortcut_bindings : uiState?.browser_shortcut_bindings;

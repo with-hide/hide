@@ -10,10 +10,10 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL } from "../channel";
 
 type SocketEvent = { op: "open" } | { op: "message"; data: string | ArrayBuffer } | { op: "close"; code: number; reason: string };
-type Viewer = { language: string; name: string | null; display: unknown; buttons: unknown };
+type Viewer = { language: string; name: string | null; display: unknown; buttons: unknown; bindings: unknown };
 
 // What the showing window calls this machine, its language, its display
-// choices and how much of the page's left end its window buttons cover (the
+// choices, its shortcuts and how much of the page's left end its window buttons cover (the
 // page reads those, as it reads a value of a build it may not know), heard from
 // the start: the main process says it once the page loaded and again only
 // when it changes, which may be before the page first listens, so the last
@@ -22,9 +22,9 @@ let viewer: Viewer | null = null;
 let viewerListener: ((viewer: Viewer) => void) | null = null;
 ipcRenderer.on(REMOTE_VIEWER_CHANNEL, (_event: IpcRendererEvent, told: unknown) => {
   if (typeof told !== "object" || told === null) return;
-  const { language, name, display, buttons } = told as Record<string, unknown>;
+  const { language, name, display, buttons, bindings } = told as Record<string, unknown>;
   if (typeof language !== "string" || (name !== null && typeof name !== "string")) return;
-  viewer = { language, name, display: display ?? null, buttons: buttons ?? null };
+  viewer = { language, name, display: display ?? null, buttons: buttons ?? null, bindings: bindings ?? null };
   viewerListener?.(viewer);
 });
 
