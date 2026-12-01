@@ -115,7 +115,7 @@ export function mentionTree(section: DeskMentions, query: string, folds: Readonl
 
 /** A title as a chip carries it in `@thread(<n> <title>)`: no brackets and no line breaks, so the token stays whole (D-14, B20). */
 export function chipTitle(title: string): string {
-  return title.replace(/[()\[\]{}]/gu, "").replace(/\s+/gu, " ").trim();
+  return title.replace(/[()[\]{}]/gu, "").replace(/\s+/gu, " ").trim();
 }
 
 /** A mention picked into the box, where its token stands in the text. */
@@ -309,7 +309,6 @@ export function useComposerTray(keep: string | null = null): ComposerTray {
       if (keep === null) live.current.forEach(release);
     };
     // The key is fixed for a box's life: a box of another thread is another mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const update = (id: string, change: Partial<TrayFile>) => setFiles((current) => current.map((file) => (file.id === id ? { ...file, ...change } : file)));
   const read = async (id: string, file: File) => {
