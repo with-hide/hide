@@ -138,7 +138,7 @@ mod tests {
     use hide_node_link::call_as;
     use hide_node_link::panes::{MAX_BROWSER_STREAMS, MAX_PAGE_STREAMS};
     use hide_node_link::protocol::{Call, Hello, PROTOCOL_VERSION, Request};
-    use hide_peer::mux::{Carrier, FIRST, MAX_CHUNK};
+    use hide_peer::mux::{Carrier, FIRST, MAX_CHUNK, WINDOW};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use crate::streams::Ends;
