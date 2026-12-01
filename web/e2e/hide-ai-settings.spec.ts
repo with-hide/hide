@@ -30,9 +30,17 @@ function standIns(engine: AgentFixture): string {
   return dir;
 }
 
-async function start(label: string, agents: boolean) {
+/** A `grok` that is installed but answers nothing, so Hide AI lists it and cannot use it. */
+function unusableStandIn(engine: AgentFixture): string {
+  const dir = path.join(engine.root, "unusable-stand-in");
+  fixtureProgram(dir, "grok", "process.exit(1);\n");
+  return dir;
+}
+
+async function start(label: string, agents: boolean | "unusable") {
   const engine = await startFixture();
-  const extra = agents ? { PATH: `${standIns(engine)}${path.delimiter}${engine.fixturePath}` } : {};
+  const dir = agents === "unusable" ? unusableStandIn(engine) : agents ? standIns(engine) : undefined;
+  const extra = dir ? { PATH: `${dir}${path.delimiter}${engine.fixturePath}` } : {};
   const daemon = await startHided(engine, label, undefined, extra);
   return { engine, daemon };
 }
@@ -47,7 +55,7 @@ async function openHideAi(page: Page, daemon: Daemon) {
 }
 
 test("Use Hide AI dims the rest and keeps its values, and Runs on shows the signed-in agent with its models", async ({ page }) => {
-  const { engine, daemon } = await start("hide-ai-use", false);
+  const { engine, daemon } = await start("hide-ai-use", "unusable");
   try {
     const tab = await openHideAi(page, daemon);
     const runsOn = tab.locator('[data-settings-group="hide-ai-runs-on"]');
@@ -59,11 +67,12 @@ test("Use Hide AI dims the rest and keeps its values, and Runs on shows the sign
     await runsOn.locator("[data-ai-model]").click();
     await expect(page.getByRole("option", { name: "sonnet" })).toBeVisible();
     await page.keyboard.press("Escape");
-    // B35 and B38: no other agent can answer here, so Add agent offers none to choose. A daemon that
-    // does not run from an installed app has no kit answer, so the agents Hide AI cannot use yet are
-    // still listed dimmed and the button opens; what it must never hold is a choosable agent.
+    // B35 and B38: no other agent can answer here, so Add agent offers none to choose. An installed
+    // agent Hide AI cannot use yet (a `grok` that answers nothing) is listed dimmed and the button
+    // opens; what it must never hold is a choosable agent.
     await tab.locator("[data-ai-add-agent]").click();
     await expect(page.locator("[data-ai-add-menu]")).toBeVisible();
+    await expect(page.locator("[data-ai-unusable-item='grok']")).toBeVisible();
     await expect(page.locator("[data-ai-add-item]")).toHaveCount(0);
     await page.keyboard.press("Escape");
 
@@ -97,7 +106,7 @@ test("Use Hide AI dims the rest and keeps its values, and Runs on shows the sign
   }
 });
 
-test("Add agent offers the agents Hide AI can use, dims the one it cannot, and the list keeps the order they were added in", async ({ page }) => {
+test("Add agent offers the agents Hide AI can use, never a retired one, and the list keeps the order they were added in", async ({ page }) => {
   const { engine, daemon } = await start("hide-ai-fallback", true);
   try {
     const tab = await openHideAi(page, daemon);
