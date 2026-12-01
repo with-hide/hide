@@ -527,11 +527,43 @@ export function localPageRequest(raw: string, resourceType: string, insideChecko
       // from its checkout only, so nothing the agent writes into it moves it to
       // another file; the operator's own page follows a file link anywhere.
       if (resourceType === "mainFrame" && !held) return { cancel: false };
-      if (resourceType === "xhr" || resourceType === "webSocket" || resourceType === "ping" || resourceType === "cspReport" || resourceType === "other") return { cancel: true, boundary: "file" };
+      if (READS.has(resourceType)) return { cancel: true, boundary: "file" };
       let file: string;
       try { file = fileURLToPath(url); } catch { return { cancel: true, boundary: "file" }; }
       return insideCheckout(file) ? { cancel: false } : { cancel: true, boundary: "file" };
     }
+    default:
+      return beyondFiles(url);
+  }
+}
+
+/**
+ * What a routed file page may load: a device's file in this window, or a
+ * file of another computer's screen, which loads from a route of its
+ * machine's loopback that serves its folder's files the page's HTML and CSS
+ * name. It loads what a local page may (`localPageRequest`), its route
+ * standing for its folder: its files from its route, no file of this
+ * computer, and a public address but no address of a machine or its private
+ * network. A script reads none of its files either (`READS`). A navigation
+ * off its route goes where `fileLink` sends it, never into its storage. A
+ * public name is `resolve`d by the caller that dials it; a screen's page is
+ * dialed by that computer, which the caller says.
+ */
+export function routedPageRequest(route: PageRoute, raw: string, resourceType: string): LocalPageVerdict {
+  let url: URL;
+  let own: URL;
+  try { url = new URL(raw); own = new URL(route.url); } catch { return { cancel: true, boundary: "network" }; }
+  if (url.origin === own.origin && url.protocol === own.protocol) return READS.has(resourceType) ? { cancel: true, boundary: "file" } : { cancel: false };
+  if (resourceType === "mainFrame" || url.protocol === "file:") return { cancel: true, boundary: url.protocol === "file:" ? "file" : "network" };
+  return beyondFiles(url);
+}
+
+/** The kinds of request that hand a script what they read, which no file page makes of a file. */
+const READS = new Set(["xhr", "webSocket", "ping", "cspReport", "other"]);
+
+/** A page's request of anything but a file: a public web address, or the page's own `data:`, `blob:` and `about:` contents. */
+function beyondFiles(url: URL): LocalPageVerdict {
+  switch (url.protocol) {
     case "http:": case "https:": case "ws:": case "wss:":
       if (isLocalNetworkHost(url.hostname)) return { cancel: true, boundary: "network" };
       return /^[\d.]+$|^\[/.test(url.hostname) ? { cancel: false } : { resolve: url.hostname };

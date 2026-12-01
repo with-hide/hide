@@ -1,6 +1,6 @@
 # File pages and the file address boundary
 
-- Code: `desktop/src/main/browser.ts`, `desktop/src/main/browserSync.ts`, `desktop/src/main/externalFiles.ts`, `desktop/scripts/fuses.mjs`, `hided/src/page_forward.rs`, `hided/src/node_pages.rs`, `hided/src/node_browser.rs`
+- Code: `desktop/src/main/browser.ts`, `desktop/src/main/browserSync.ts`, `desktop/src/main/externalFiles.ts`, `desktop/scripts/fuses.mjs`, `hided/src/browser_routes.rs`, `hided/src/page_forward.rs`, `hided/src/node_pages.rs`, `hided/src/node_browser.rs`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## The file boundary
@@ -19,9 +19,12 @@ A script reads no file: a `fetch`, XHR, WebSocket or beacon of a `file:` address
 It reaches no address of this machine or a private network: loopback, link-local, private and shared ranges, the names a resolver answers from the local network (`localhost`, `.local`, a name with no dot), and a public name that resolves to one of those, so Hide's daemon and the operator's dev servers stay out of reach.
 Public internet addresses stay open for the page's resources, since a page of generated HTML often loads a font or a script from a CDN; what makes that safe is that no file of this machine can be read to send there.
 A name is resolved once per page generation and the answer kept, so a name that changes its answer afterwards is not seen; the page's own address, a navigation or a popup it opens keep their rules above.
-`localPageRequest` and `isLocalNetworkHost` in `desktop/src/main/browserSync.ts` decide, and `BrowserViews.localPageRequest` applies the decision to a request of every local file page, whoever opened it.
+`localPageRequest` and `isLocalNetworkHost` in `desktop/src/main/browserSync.ts` decide, and `BrowserViews.filePageRequest` applies the decision to a request of every local file page, whoever opened it.
 Each kind of refusal (a file, the network) is logged once per page generation as `browser.request_refused` with `reason: local_page_boundary` and the kind, and shows nothing on screen.
-A page of a connected device's checkout is served through its own route, which refuses every request that is not that route's, and every navigation or new tab that leaves the route, logged as `browser.navigation_refused` or `browser.window_open_refused` with `reason: remote_file_boundary`.
+A page of a connected device's checkout, and a file page of another computer's screen ([A page in another computer's screen](other-computer.md#a-page-in-another-computers-screen)), is served through its own route and held to the same rules, its route standing for its checkout (`routedPageRequest`): it runs its own scripts, inline ones and `eval` included, and loads its route's files and public resources; it reaches no address of a machine or a private network; and no script reads its route, since the route's policy (`FILE_PAGE_POLICY` in `hided/src/browser_routes.rs`) lets a script's own request reach only an `https` or `wss` address and the window refuses a script's request of the route.
+In this window a public name is resolved here as for a local page; in a screen, that computer resolves and dials it, so only the address as spelled is checked here.
+The route serves only the files its page's HTML and CSS name, so a file a script names only in its code is not served, where a local page would load it.
+The route refuses every navigation or new tab that leaves it, logged as `browser.navigation_refused` or `browser.window_open_refused` with `reason: remote_file_boundary`.
 Whether a page came through such a route is one test, `routed` in `desktop/src/main/browserSync.ts`: hided answers a route address only for a page of another machine and the page's own address for every page this Mac loads as it is, and every check in the host asks `routed` rather than reading the two addresses itself; `fileLink` beside it says where a file page's link goes.
 
 ### Outside pages

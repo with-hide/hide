@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, routedPageRequest, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
 
 const rect = { x: 0, y: 40, width: 800, height: 600 };
 const display = { id: "d1", area_id: "a1", url: "https://a.test/", load: 3, rect, visible: true };
@@ -301,6 +301,35 @@ describe("what a local HTML page may load", () => {
     expect(decide("blob:null/1")).toEqual({ cancel: false });
     expect(decide("ftp://example.com/a")).toEqual({ cancel: true, boundary: "network" });
     expect(decide("not a url")).toEqual({ cancel: true, boundary: "network" });
+  });
+});
+
+// docs/BROWSER_DISPLAYS.md, Its checkout files: a device's file in this
+// window, or a file of another computer's screen, loads what a local page
+// does, its route standing for its folder.
+describe("what a routed file page may load", () => {
+  const route = { url: "http://127.0.0.1:5000/s3cret/report%2Ehtml", source_url: "file:///Users/me/repo/report.html" };
+  const decide = (url: string, type = "image") => routedPageRequest(route, url, type);
+
+  it("loads its route's files, scripts and styles, and the web's", () => {
+    expect(decide(route.url, "mainFrame")).toEqual({ cancel: false });
+    for (const type of ["image", "stylesheet", "script", "font", "media", "subFrame"]) expect(decide("http://127.0.0.1:5000/s3cret/style.css", type), type).toEqual({ cancel: false });
+    expect(decide("https://cdn.jsdelivr.net/gh/orioncactus/pretendard/pretendard.min.css", "stylesheet")).toEqual({ resolve: "cdn.jsdelivr.net" });
+    expect(decide("https://8.8.8.8/a.js", "script")).toEqual({ cancel: false });
+    expect(decide("https://api.example/data", "xhr")).toEqual({ resolve: "api.example" });
+    expect(decide("data:image/png;base64,AA==")).toEqual({ cancel: false });
+  });
+
+  it("refuses a script's read of its route, any file, and every machine or private network", () => {
+    for (const type of ["xhr", "webSocket", "ping", "other"]) expect(decide("http://127.0.0.1:5000/s3cret/data.json", type), type).toEqual({ cancel: true, boundary: "file" });
+    expect(decide("file:///Users/me/repo/.env", "script")).toEqual({ cancel: true, boundary: "file" });
+    for (const url of ["http://127.0.0.1:5173/api", "http://localhost:5000/s3cret/style.css", "https://127.0.0.1:5000/s3cret/style.css", "http://192.168.0.4/", "http://nas/"]) {
+      expect(decide(url, "image"), url).toEqual({ cancel: true, boundary: "network" });
+    }
+  });
+
+  it("leaves a navigation off its route to the link rules", () => {
+    expect(decide("https://example.com/", "mainFrame")).toEqual({ cancel: true, boundary: "network" });
   });
 });
 
