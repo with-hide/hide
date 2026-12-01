@@ -3799,6 +3799,7 @@ impl Runtime {
             // would hide the pane the operator just clicked behind another.
             self.snapshot.zoomed = layout.zoomed.then(|| layout.focused_pane_id.clone());
         } else if let Some(kept) = kept
+            && self.live.is_some()
             && self.pending_pane_focus.is_none()
             && self.pane_focus_in_flight.is_none()
             && !self.geometry_tab_busy(&arriving_tab_id)
