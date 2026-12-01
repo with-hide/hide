@@ -36,6 +36,24 @@ def assistant_after(events, after=0):
     """Whether the agent said anything from `after` on."""
     return any(event.get("role") == "assistant" for event in events[after:])
 
+
+def asked_at(events, token, after=0):
+    """Where the agent was asked for `token`: the newest message from
+    `after` on that carries it and is not the agent's own (the prompt, as a
+    fork's, which follows the conversation it copied), or `after` when none
+    does (a letter its bell line or a hook handed over)."""
+    return next((index for index in range(len(events) - 1, after - 1, -1)
+                 if events[index].get("role") != "assistant" and token in (events[index].get("text") or "")), after)
+
+
+def unanswered(events, token, after=0, owed=()):
+    """Whether the agent said nothing since it was asked for `token`, but
+    the answers it owed before it (`owed`, tokens): the failure a provider's
+    refusal of that turn explains, unlike an answer with other words."""
+    return not any(event.get("role") == "assistant" and not any(value in (event.get("text") or "") for value in owed)
+                   for event in events[asked_at(events, token, after):])
+
+
 # Every scene of the contract in the order of `Scene::ALL` (hide-agent-adapter
 # `scene.rs`, which owns the list; the contract test pins this copy to it).
 ALL_SCENES = ("rest", "rest_draft", "working", "interrupted", "session_picker", "model_picker", "popup",
@@ -315,10 +333,12 @@ def busy_letter_verdict(shown, read, session, held, token, *, declared, input_ru
             return FAIL, "the bell did not take exactly one input rung"
     elif rungs or shown.get("bell_line") or shown.get("bell_turn"):
         return FAIL, "turn-end delivery also carried bell input evidence"
-    verdict = reply_verdict(read, session, token)
+    events = read.get("events", [])
+    # The letter is answered after the held prompt, in the held answer's
+    # message or a later one, which the agent owes after the held answer.
+    verdict = reply_verdict(read, session, token, asked_at(events, held), owed=(held,))
     if verdict[0] != PASS:
         return verdict
-    events = read.get("events", [])
     positions = []
     for value in (held, token):
         matches = [(index, (event.get("text") or "").find(value))
@@ -418,7 +438,7 @@ def turn_verdict(observed, events, token, after=0):
     answer = answer_of(events, token, after)
     if answer is None:
         return Verdict(FAIL, "Hide's reader found no answer to the prompt",
-                       None if assistant_after(events, after) else NO_ANSWER)
+                       NO_ANSWER if unanswered(events, token, after) else None)
     prompt_at, answer_at = answer
     if not answer_at:
         return FAIL, "the answer has no session time"
@@ -458,12 +478,13 @@ def start_verdict(*verdicts):
     return PASS, "; ".join(reason for _, reason in verdicts)
 
 
-def reply_verdict(read, session, token, after=0):
+def reply_verdict(read, session, token, after=0, owed=()):
     """The exact token in an assistant message Hide's reader returned for `session`.
 
     `read` is the reader's answer: {"session", "events"} or {"error"}. A reply
     found only by another parser, in another session or only in a human
-    message is not a pass.
+    message is not a pass. `owed`: the tokens of answers the agent owes
+    before this one (`unanswered`).
     """
     if "error" in read:
         return FAIL, "Hide's reader could not read the session: " + read["error"]
@@ -474,7 +495,8 @@ def reply_verdict(read, session, token, after=0):
         return Verdict(FAIL, "Hide's reader found no assistant message", NO_ANSWER)
     if any(event.get("role") == "assistant" and token in (event.get("text") or "") for event in events):
         return PASS, "assistant message carries " + token
-    return FAIL, "no assistant message carries " + token
+    return Verdict(FAIL, "no assistant message carries " + token,
+                   NO_ANSWER if unanswered(events, token, owed=owed) else None)
 
 
 def canonical_prompt(text):

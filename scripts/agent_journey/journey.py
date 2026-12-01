@@ -318,14 +318,17 @@ class Journey:
     def settle(self, name, verdict, evidence=None, pane=None):
         """`pane` the pane the cell measured when it is not the agent's own,
         as a fork's is. A cell whose turn the agent never answered, while its
-        provider still refused that conversation's request, is not measured,
-        and so is every cell of the agent still open: the provider answers
-        its next turns the same way, and a retry spends the requests again.
-        Any other failure stays one."""
+        provider refused that conversation's request, is not measured, and
+        so is every cell of the agent still open: the provider answers its
+        next turns the same way, and a retry spends the requests again. The
+        pane's screen is kept with it, as a failure's is. Any other failure
+        stays one."""
         status, reason = verdict
-        refused = self.provider_refusal() if cells.kind(verdict) == cells.NO_ANSWER else None
+        refused = self.provider_refusal(pane) if cells.kind(verdict) == cells.NO_ANSWER else None
         if refused:
             self.record["provider_limit"] = {"cell": name, "reason": refused, "failure": reason}
+            screen = self.kept(name, "pane.txt", lambda: self.capture(name, pane))
+            evidence = ", ".join(value for value in (evidence, screen) if value) or None
             cells.settle(self.table, self.id, name, cells.NOT_MEASURED, refused, evidence)
             cells.settle_agent(self.table, self.id, refused)
             return False
@@ -337,16 +340,26 @@ class Journey:
         cells.settle(self.table, self.id, name, status, reason, evidence)
         return status == cells.PASS
 
-    def provider_refusal(self):
+    def provider_refusal(self, pane=None):
         """Why the agent's provider refused its conversation's request in
-        the running step, read where the agent itself records it
-        (provider_limit.py), or None."""
-        if self.kind != "codex" or self.provider_mark is None or not self.session:
+        the running step, read where the agent itself records it (Codex's
+        log) or shows it (the screen of `pane`, the pane the cell measured,
+        else the agent's own), or None (provider_limit.py)."""
+        if self.kind == "codex" and self.provider_mark is not None and self.session:
+            try:
+                refused = provider_limit.codex_refusal(self.codex_home(), self.provider_mark, self.session)
+            except provider_limit.Unreadable as error:
+                self.record.setdefault("provider_limit_unread", []).append(str(error))
+            else:
+                if refused:
+                    return refused
+        pane = pane or self.pane
+        if not pane:
             return None
         try:
-            return provider_limit.codex_refusal(self.codex_home(), self.provider_mark, self.session)
-        except provider_limit.Unreadable as error:
-            self.record.setdefault("provider_limit_unread", []).append(str(error))
+            return provider_limit.screen_limit(self.controller.read_pane(pane, visible=True))
+        except ProcessError as error:
+            self.record.setdefault("provider_limit_unread", []).append(f"{pane}: {error}")
             return None
 
     def codex_home(self):

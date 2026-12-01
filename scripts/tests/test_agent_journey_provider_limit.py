@@ -1,8 +1,10 @@
-"""A Codex turn its provider refused as rate limited settles not measured
-(with-hide/hide-private#38): the journey reads the refusal from Codex's own
-log database, where codex-cli 0.164.0 recorded it on 2026-10-26, for the
-agent's own conversation since the step began, and only for a turn the
-agent never answered."""
+"""A turn its provider refused settles not measured, only for a turn the
+agent never answered: for Codex, read from its own log database, where
+codex-cli 0.164.0 recorded a 429 on 2026-10-26, for the agent's own
+conversation since the step began (with-hide/hide-private#38); for every
+agent, read from the screen the cell's pane shows, where Grok 1.0.52 showed
+"You hit your free usage limit." over its composer on 2026-12-02
+(with-hide/hide#3134)."""
 
 from pathlib import Path
 import sqlite3
@@ -17,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_journey import cells, provider_limit  # noqa: E402
 from agent_journey.failure import FailureLogs  # noqa: E402
 from agent_journey.journey import Journey  # noqa: E402
+from agent_live_check.processes import ProcessError  # noqa: E402
 
 # The columns Codex 0.165.0 creates its `logs` table with.
 SCHEMA = """CREATE TABLE logs (
@@ -98,27 +101,61 @@ class CodexRefusal(unittest.TestCase):
             self.refusal((None, 0))
 
 
+class ScreenLimit(unittest.TestCase):
+    def test_each_agents_own_words_for_its_limit_read_as_a_usage_limit(self):
+        for screen in ("  ┃  You hit your free usage limit.\n  Tab:next answer  │  Shift+x:dismiss",
+                       "Your team's rate limit is — Requests per Minute (actual/limit): 21/21.",
+                       "  ⎿  You've hit your limit · resets 4am",
+                       "■ You've hit your usage limit. Upgrade to Pro or try again in 2 days.",
+                       "Claude AI usage limit reached|1764000000",
+                       "✕ [API Error: RESOURCE_EXHAUSTED]",
+                       "Error: 429 Too Many Requests",
+                       # A styled screen as `pane read --source visible --format ansi` gives it.
+                       "\x1b[1m\x1b[31mYou hit your\x1b[0m free usage \x1b]8;;https://x.ai\x07limit\x1b]8;;\x07."):
+            self.assertIsNotNone(provider_limit.screen_limit(screen), screen)
+
+    def test_a_screen_without_a_limit_is_no_refusal(self):
+        for screen in ("❯ Reply with exactly JOURNEY-6EE46246\n[Click here to Upgrade] 34K / 256K",
+                       "Working (12s · esc to interrupt)", ""):
+            self.assertIsNone(provider_limit.screen_limit(screen), screen)
+
+    def test_the_daily_run_reads_an_agents_words_outside_hide_with_the_same_words(self):
+        from agent_journey import daily
+        self.assertEqual(daily.agent_state("You hit your free usage limit."), "usage limit")
+        self.assertIs(dict(daily.AGENT_STATES)["usage limit"], provider_limit.USAGE_LIMIT)
+
+
 class RefusedCell(unittest.TestCase):
     """What the journey settles a Codex cell as when its conversation logged
     a 429 since the step began."""
 
-    def settled(self, verdict):
+    def settled(self, verdict, kind="codex", screen="screen\n", pane=None):
+        """What `verdict` settles as for an agent of `kind` whose cell's pane
+        (`pane`, else the agent's own) shows `screen`, an exception to raise
+        or a text, while Codex's log holds a 429 since the step began."""
         with tempfile.TemporaryDirectory() as folder:
-            def read_pane(pane, *, lines):
-                return "screen\n"
+            read = []
+
+            def read_pane(pane, *, visible=False, lines=120):
+                read.append((pane, visible))
+                if visible and isinstance(screen, Exception):
+                    raise screen
+                return screen if visible else "scrollback\n"
             controller = SimpleNamespace(read_pane=read_pane)
             runtime = SimpleNamespace(run=Path(folder), home=Path(folder), state=Path(folder) / "state",
                                       owner=SimpleNamespace(cancelled=threading.Event()))
-            table = {"codex": {name: {"status": cells.PENDING} for name in ("resume", "title")}}
+            table = {kind: {name: {"status": cells.PENDING} for name in ("resume", "title")}}
             record = {}
-            journey = Journey(runtime, None, controller, table, {"id": "codex", "agent_cli": "codex", "model_flag": []},
+            journey = Journey(runtime, None, controller, table, {"id": kind, "agent_cli": kind, "model_flag": []},
                               Path("/repo"), record, None, branch="b", created=[], sessions=Path(folder),
                               route={}, composer_judge=None, failure_logs=FailureLogs(None))
             journey.pane, journey.session = "w1:p1", THREAD
             journey.provider_mark = journey.mark_provider()
             log(Path(folder) / ".codex", [retry(REFUSED)])
-            journey.settle("resume", verdict)
-            return table["codex"], record
+            journey.settle("resume", verdict, pane=pane)
+            record["read"] = read
+            record["kept"] = sorted(path.name for path in Path(folder).glob("*-pane.txt"))
+            return table[kind], record
 
     def test_a_turn_the_agent_never_answered_is_not_measured_with_the_rest_of_the_agent(self):
         unanswered = cells.reply_verdict({"session": THREAD, "events": [{"role": "user", "text": "go"}]},
@@ -151,6 +188,43 @@ class RefusedCell(unittest.TestCase):
             (cells.FAIL, "the pane's terminal never took this screen's keys"),
         ):
             table, record = self.settled(verdict)
+            self.assertEqual(table["resume"]["status"], cells.FAIL, verdict)
+            self.assertEqual(table["title"]["status"], cells.PENDING, verdict)
+            self.assertNotIn("provider_limit", record)
+
+
+    def test_any_agents_unanswered_turn_under_a_limit_its_screen_shows_is_not_measured_with_the_rest(self):
+        unanswered = cells.reply_verdict({"session": THREAD, "events": [{"role": "user", "text": "go"}]},
+                                         THREAD, "JOURNEY-1")
+        table, record = self.settled(unanswered, kind="grok", screen="┃  You hit your free usage limit.", pane="w2:p1")
+        self.assertEqual(table["resume"]["status"], cells.NOT_MEASURED)
+        self.assertIn("usage limit", table["resume"]["reason"])
+        self.assertEqual(table["title"]["status"], cells.NOT_MEASURED)
+        self.assertEqual(record["provider_limit"]["cell"], "resume")
+        # The screen read is the cell's pane, a fork's, not the agent's own,
+        # and it is kept as the cell's evidence.
+        self.assertIn(("w2:p1", True), record["read"])
+        self.assertEqual(record["kept"], ["grok-resume-pane.txt"])
+        self.assertIn("grok-resume-pane.txt", table["resume"]["evidence"])
+
+    def test_a_screen_without_a_limit_or_unreadable_leaves_the_failure_standing(self):
+        unanswered = cells.reply_verdict({"session": THREAD, "events": [{"role": "user", "text": "go"}]},
+                                         THREAD, "JOURNEY-1")
+        table, record = self.settled(unanswered, kind="grok", screen="❯ Reply with exactly JOURNEY-1")
+        self.assertEqual((table["resume"]["status"], table["title"]["status"]), (cells.FAIL, cells.PENDING))
+        table, record = self.settled(unanswered, kind="grok", screen=ProcessError("journey_visible_screen_truncated"))
+        self.assertEqual((table["resume"]["status"], table["title"]["status"]), (cells.FAIL, cells.PENDING))
+        self.assertEqual(record["provider_limit_unread"], ["w1:p1: journey_visible_screen_truncated"])
+
+    def test_a_limit_on_the_screen_never_explains_a_failure_of_hides_own(self):
+        answered = {"session": THREAD, "events": [{"role": "user", "text": "Reply with exactly JOURNEY-1"},
+                                                  {"role": "assistant", "text": "something else"}]}
+        for verdict in (cells.reply_verdict(answered, THREAD, "JOURNEY-1"),
+                        cells.start_verdict((cells.PASS, "spawned"),
+                                            cells.turn_verdict([], [{"role": "user", "text": "go"}], "JOURNEY-1"),
+                                            cells.emitter_verdict(None)),
+                        (cells.FAIL, "row never read asleep after Sleep ()")):
+            table, record = self.settled(verdict, kind="grok", screen="You hit your free usage limit.")
             self.assertEqual(table["resume"]["status"], cells.FAIL, verdict)
             self.assertEqual(table["title"]["status"], cells.PENDING, verdict)
             self.assertNotIn("provider_limit", record)
