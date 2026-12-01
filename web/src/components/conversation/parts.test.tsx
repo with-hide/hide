@@ -135,6 +135,11 @@ it("says a subagent's end with its tool calls and opens to what it handed back; 
   expect(stopped.querySelector("[data-conversation-background-line]")?.getAttribute("data-conversation-background-line")).toBe("still");
 });
 
+it("says under a second for a subagent that ran less than one, and leaves out tool calls when it made none", async () => {
+  const host = await render(<BackgroundEndLine line={background({ kind: "subagent", result: "ended", description: "Check arithmetic", tool_uses: 0 }, { durationMs: 412, output: "51" })} open={false} onToggle={vi.fn()} />);
+  expect(host.querySelector("[data-conversation-background-line]")?.textContent).toBe("Subagent ended· Check arithmetic· under 1s");
+});
+
 it("is the phone's failure line by its kind and result alone, with no chevron", async () => {
   const host = await render(<BackgroundEndLine line={background({ kind: "command", result: "failed" })} open={false} />);
   const line = host.querySelector("[data-conversation-background-line]")!;
