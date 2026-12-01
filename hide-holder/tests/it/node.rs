@@ -1190,7 +1190,7 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
         );
         assert!(record.holder.unwrap().runs());
     }
-    eprintln!(
+    println!(
         "{} panes: started and attached in {:?}, found again and 64 drawn in {:?}",
         panes.len(),
         start_took,
@@ -1592,7 +1592,7 @@ static LISTENERS: AtomicUsize = AtomicUsize::new(0);
 /// error stream, as with no sink, so the other tests of the binary log as
 /// before; it is kept only while a test listens.
 fn keep_diagnostic(record: serde_json::Value) {
-    eprintln!("{record}");
+    println!("{record}");
     if LISTENERS.load(Ordering::SeqCst) > 0 {
         DIAGNOSTICS
             .lock()
@@ -1622,7 +1622,7 @@ fn diagnostics() -> Listening {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         assert!(
-            hide_node::diagnostics::install(keep_diagnostic),
+            hide_platform::diagnostic::install(keep_diagnostic),
             "another sink took the node's diagnostic log"
         );
     });

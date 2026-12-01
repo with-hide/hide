@@ -40,6 +40,9 @@ pub async fn run(env: Env) -> Result<(), String> {
             json!({"kind": "diagnostics.open_failed", "message": error.to_string()})
         );
     }
+    // The platform layer, the kit, the node host and the peer link write to
+    // the same log, from the process's start.
+    hide_platform::diagnostic::install(hide_core::diagnostics::emit);
     if let Some(record) = hide_node::diagnostics::raise_open_files() {
         hide_core::diagnostic!(record);
     }

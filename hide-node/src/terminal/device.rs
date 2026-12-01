@@ -499,7 +499,7 @@ pub fn forward_diagnostic(record: serde_json::Value) {
         .and_then(|current| lock(current).upgrade());
     match uplink {
         Some(uplink) => uplink.push_diagnostic(record),
-        None => eprintln!("{record}"),
+        None => hide_platform::diagnostic::to_stderr(&record),
     }
 }
 

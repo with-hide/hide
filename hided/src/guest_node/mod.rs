@@ -304,7 +304,7 @@ pub fn run(dir: &str) -> ! {
             std::env::set_var("HIDE_STATE_DIR", &dir);
         }
     }
-    hide_node::diagnostics::install(diagnostic);
+    hide_platform::diagnostic::install(diagnostic);
     let bind = |name: &str| -> LocalListener {
         let path = dir.join(name);
         LocalListener::bind(&path).unwrap_or_else(|error| {

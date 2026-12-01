@@ -238,6 +238,10 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the write below ignores its result, so a stderr that cannot be written loses the line and never unwinds the caller"
+)]
 fn write_stderr_line(message: &str) {
     write_line(&mut io::stderr().lock(), message);
 }

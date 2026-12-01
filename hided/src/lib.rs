@@ -954,6 +954,8 @@ pub async fn start_node_role(env: Env, seat: seat::SeatParts) -> Result<RunningN
             serde_json::json!({"kind": "diagnostics.open_failed", "message": error.to_string()})
         );
     }
+    // The node host and the peer link write to the same log.
+    hide_platform::diagnostic::install(hide_core::diagnostics::emit);
     let build = match env.build.clone() {
         Some(build) => build,
         None => build_id::of_current_exe()?,
@@ -1365,9 +1367,7 @@ mod tests {
     #[test]
     fn retained_typed_roots_preserve_local_device_and_confirmed_removal_boundaries() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir
-            .path()
-            .canonicalize()
+        let path = hide_platform::fs::identity::canonical(dir.path())
             .unwrap()
             .to_string_lossy()
             .into_owned();
