@@ -186,6 +186,54 @@ fn a_mission_nodes_worker_is_refused_without_its_brief() {
     prepare_spawn_of(&mut runtime, &conductor, None, "plain", None).unwrap();
 }
 
+/// A Conductor's spawn while its mission is open is the mission's worker or
+/// checker, the Conductor's own child: one with no parent stood in the
+/// operator's list as work they had started (a verifier spawned without
+/// `--parent` showed as a loose Working row), so it is refused with what to
+/// do, and the same spawn with its parent is taken.
+#[test]
+fn a_conductors_spawn_without_a_parent_is_refused_while_its_mission_is_open() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let conductor = fixture.conductor.clone();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug", "cap": 3}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    for intent in ["mission-1:cause", "mission-1:cause:verify"] {
+        let mut parentless = spawn(None, intent, Some("Check it."));
+        if let crate::delivery::Command::Agents {
+            command: crate::coordination::Command::Spawn { parent, .. },
+        } = &mut parentless
+        {
+            *parent = None;
+        }
+        let refused = runtime
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                &conductor.pane_id,
+                &authority(&conductor).context,
+                None,
+                parentless,
+            )
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(refused, "mission_spawn_parent_required", "{intent}");
+    }
+    prepare_spawn_of(
+        &mut runtime,
+        &conductor,
+        None,
+        "mission-1:cause:verify",
+        Some("Check it."),
+    )
+    .unwrap();
+}
+
 /// A mission's view counts a start whose run holds the start line as its
 /// admission counts it, from the moment the run names it to the moment it
 /// lets the line go, and then by the wait it handed over to.
