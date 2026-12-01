@@ -238,7 +238,8 @@ function useThreadSend({ thread, draft, setDraft, tray, kept, setKept, agent, on
     void callDeskThreads({ send: thread === null ? call : { ...call, thread } }).then((answer) => {
       setSending(false);
       if (!answer.ok) return setNotice(sendRefusal(answer.code, agent, t));
-      if (outgoing(words).text === out.text) setDraft({ text: "", mentions: [] });
+      // Words typed while the post was on its way stay in the box.
+      if (outgoing(currentDraft(thread)).text === out.text) setDraft({ text: "", mentions: [] });
       files.forEach((file) => tray.remove(file.id));
       setKept([]);
       onSent(answer.value.thread);
@@ -880,6 +881,12 @@ const NO_ITEMS: readonly DeskItem[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_KEPT: readonly DeskAttachment[] = [];
 const EMPTY_DRAFT: DeskDraft = { text: "", mentions: [] };
+
+/** The box's words as the store holds them now: the center box's, or a thread's reply box's. */
+function currentDraft(thread: number | null): DeskDraft {
+  const ui = useUiStore.getState();
+  return thread === null ? ui.deskDraft : (ui.deskThreadDrafts[thread] ?? EMPTY_DRAFT);
+}
 
 /**
  * 한눈에 at Desk's right while no session is open beside it: a session row

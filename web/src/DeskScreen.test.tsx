@@ -284,6 +284,23 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().deskRoom.thread).toBe(1);
   });
 
+  // Review round 1: the box compared the words it sent with themselves, so
+  // words typed while the post was on its way were wiped with it.
+  it("keeps words typed while a post is on its way, and empties the box when they did not change", async () => {
+    useUiStore.setState({ deskDraft: { text: "first", mentions: [] } });
+    await render(desk());
+    let answer = holdSend();
+    await press("[data-desk-composer-send]");
+    await act(async () => useUiStore.getState().setDeskDraft({ text: "first and more", mentions: [] }));
+    await answer({ ok: true, value: { thread: 1 } });
+    expect(useUiStore.getState().deskDraft.text).toBe("first and more");
+
+    answer = holdSend();
+    await press("[data-desk-composer-send]");
+    await answer({ ok: true, value: { thread: 2 } });
+    expect(useUiStore.getState().deskDraft).toEqual({ text: "", mentions: [] });
+  });
+
   it("lets a reply the agent could not take go from the box, since the core keeps it first in the held line (B6)", async () => {
     setReplyDraft("ask @session(w1:p2 fixer)", [fixer]);
     await render(desk("ready", false), undefined, thread());
