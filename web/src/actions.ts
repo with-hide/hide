@@ -102,6 +102,7 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
+import { callDeskThreads } from "./deskThreadCall";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
@@ -3059,8 +3060,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openSidebarRow(paneId: string, how?: { tab: boolean }) {
       if (this.rowOpensBesideDesk(how)) {
+        // The cards name the thread of a recent session; past them the core answers which thread started it (`read {pane}`).
         const thread = useShellStore.getState().deskJobs?.jobs.find((job) => job.pane_id === paneId)?.thread ?? undefined;
-        return this.openDeskSession(paneId, { thread });
+        if (thread !== undefined) return this.openDeskSession(paneId, { thread });
+        void callDeskThreads({ read: { pane: paneId } }).then((answer) => this.openDeskSession(paneId, { thread: answer.ok ? answer.value.row.number : undefined }));
+        return;
       }
       this.openListedAgent(paneId);
     },
