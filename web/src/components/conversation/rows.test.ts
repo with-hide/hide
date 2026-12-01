@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { threadLines, type AcpSessionUpdate, type DeskSessionRef, type ThreadHidePart } from "../../desk";
+import { threadLines, type AcpSessionUpdate, type DeskSessionRef, type ThreadHidePart, type ThreadLine } from "../../desk";
 import { conversationPhase, conversationRows, conversationTurns, runCounts, type ConversationRow } from "./rows";
 
 const say = (kind: "user_message_chunk" | "agent_message_chunk", words: string, id = words): AcpSessionUpdate => ({ sessionUpdate: kind, messageId: id, content: { type: "text", text: words } });
@@ -216,6 +216,33 @@ describe("where background work ended (the background end mockup, option A)", ()
     expect(line([started, ended({ call: "c1", duration_ms: 5_000 })])).toMatchObject({ durationMs: 5_000 });
     // A start the thread does not hold (an older page, or none at all) leaves both unsaid, never guessed.
     expect(line([ended({ call: "c1" })])).toMatchObject({ command: null, durationMs: null });
+  });
+
+  it("takes what an end leaves out from where its work started, however far back that start was read, and only once", () => {
+    // The start is an update of the end's own `bg:` id, which a reader sends at the record that says it started; the
+    // pages a thread holds are one list here, so the start may come from a page read in long before the end's.
+    const start = (hide: Record<string, unknown>, at = 1_000): AcpSessionUpdate => ({ sessionUpdate: "tool_call_update", toolCallId: "bg:t1", _meta: { hide: { at_ms: at, background_start: hide as never } } });
+    const bare = (hide: Record<string, unknown>, at = 185_000): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: "bg:t1", title: "", kind: "other", status: "completed", _meta: { hide: { at_ms: at, background_end: hide as never } } });
+    const lines = (updates: AcpSessionUpdate[]) => threadLines(updates).filter((one): one is Extract<ThreadLine, { kind: "background" }> => one.kind === "background");
+    const page = [started, say("agent_message_chunk", "뒤에서 돌려요."), start({ kind: "command", description: "Build the candidate", call: "c1" })];
+    expect(lines([...page, say("agent_message_chunk", "다음 턴"), bare({ result: "failed", exit_code: 3 })])).toMatchObject([
+      { end: { kind: "command", result: "failed", exit_code: 3, description: "Build the candidate", call: "c1" }, command: "pnpm build", durationMs: 184_000 },
+    ]);
+    // With no call held, the length runs from the start's own record.
+    expect(lines([start({ kind: "subagent", description: "Reply ready" }, 4_000), bare({ result: "ended" }, 9_500)])).toMatchObject([{ end: { kind: "subagent", description: "Reply ready" }, command: null, durationMs: 5_500 }]);
+    // A task that ends again (a subagent continued) takes no spent start: the second end says only its own record.
+    const twice = lines([...page, bare({ kind: "command", result: "ended" }), bare({ kind: "command", result: "ended" }, 300_000)]);
+    expect(twice.map((line) => [line.end.description ?? null, line.durationMs])).toEqual([["Build the candidate", 184_000], [null, null]]);
+    // An end that does not say its kind waits for the page that holds its start; with it, it takes the start's.
+    expect(lines([bare({ result: "stopped" })])).toEqual([]);
+    expect(lines([start({ kind: "command", description: "sleep 90" }), bare({ result: "stopped" })])).toMatchObject([{ end: { kind: "command", result: "stopped", description: "sleep 90" } }]);
+    // A start is never drawn, nor any other update of a `bg:` id that holds no end.
+    expect(threadLines([start({ kind: "command" }), { sessionUpdate: "tool_call_update", toolCallId: "bg:t9", status: "completed" }])).toEqual([]);
+  });
+
+  it("says a subagent's handed-back text was cut where the thread's text cap cut it", () => {
+    const update: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "bg:a1", title: "", kind: "think", status: "completed", content: [{ type: "content", content: { type: "text", text: "긴 답", _meta: { hide: { truncated: true } } } }], _meta: { hide: { background_end: { kind: "subagent", result: "ended" } } } };
+    expect(threadLines([update]).find((one) => one.kind === "background")).toMatchObject({ output: "긴 답", cut: true });
   });
 
   it("opens in place by its own key, which the next page's records do not move", () => {

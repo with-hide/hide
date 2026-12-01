@@ -14,8 +14,8 @@ use serde_json::Value;
 
 use super::Lines;
 use super::build::{
-    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
-    Part, Step, Thread,
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
+    Origin, Outcome, Part, Step, Thread,
 };
 
 pub(super) const LINES: Lines = Lines {
@@ -170,6 +170,7 @@ fn record(record: &Value, thread: &mut Thread) {
                     images,
                     diffs: diffs(content),
                     answers,
+                    background: None,
                 },
             );
         }
@@ -195,14 +196,12 @@ fn background(update: &Value, thread: &mut Thread) {
     match update["sessionUpdate"].as_str() {
         Some("task_backgrounded") => {
             if let Some(task) = update["task_id"].as_str() {
-                let description = update["description"]
-                    .as_str()
-                    .or(update["command"].as_str());
-                thread.background_started(
-                    task,
-                    description.unwrap_or_default(),
-                    update["tool_call_id"].as_str(),
-                );
+                let mut start = BackgroundStart::new(task);
+                start.kind = Some(BackgroundKind::Command);
+                start.description =
+                    text(&update["description"]).or_else(|| text(&update["command"]));
+                start.call = text(&update["tool_call_id"]);
+                thread.background_started(start);
             }
         }
         Some("task_completed") => {
@@ -232,11 +231,10 @@ fn background(update: &Value, thread: &mut Thread) {
         }
         Some("subagent_spawned") => {
             if let Some(id) = update["subagent_id"].as_str() {
-                thread.background_started(
-                    id,
-                    update["description"].as_str().unwrap_or_default(),
-                    None,
-                );
+                let mut start = BackgroundStart::new(id);
+                start.kind = Some(BackgroundKind::Subagent);
+                start.description = text(&update["description"]);
+                thread.background_started(start);
             }
         }
         Some("subagent_finished") if update["will_wake"] == true => {
@@ -245,8 +243,12 @@ fn background(update: &Value, thread: &mut Thread) {
             };
             let result = match update["status"].as_str() {
                 Some("completed") => BackgroundResult::Ended,
+                Some("failed" | "error") => BackgroundResult::Failed,
                 Some("cancelled" | "canceled" | "killed" | "stopped") => BackgroundResult::Stopped,
-                _ => BackgroundResult::Failed,
+                _ => {
+                    thread.skip("grok_background_end_unknown");
+                    return;
+                }
             };
             let mut end = BackgroundEnd::new(id, BackgroundKind::Subagent, result);
             end.duration_ms = update["duration_ms"].as_u64();

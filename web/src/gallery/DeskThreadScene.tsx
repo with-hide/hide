@@ -183,12 +183,13 @@ function rowsPage(): ThreadPage {
 
 /**
  * A session whose background work ended while it worked and rested: a build it moved to the background that failed, a
- * review subagent it did not wait on, a monitor whose stream ended and a command it stopped, each drawn where the record
+ * review subagent it did not wait on, one that answered in under a second with no tool call, a monitor whose stream ended
+ * and a command it stopped, each drawn where the record
  * says it ended, right above the agent's next words.
  */
 function backgroundPage(now: number): ThreadPage {
   const ended = (id: string, at: number, end: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
-    sessionUpdate: "tool_call", toolCallId: `bg:${id}`, kind: end.kind === "subagent" ? "think" : "execute", title: end.description ?? "", status: end.result === "failed" ? "failed" : "completed", ...extra, _meta: { hide: { at_ms: at, background_end: end } },
+    sessionUpdate: "tool_call", toolCallId: `bg:${id}`, kind: end.kind === "subagent" ? "think" : "execute", title: "", status: end.result === "failed" ? "failed" : "completed", ...extra, _meta: { hide: { at_ms: at, background_end: end } },
   });
   return {
     record: "r1", start: 0, updates: [
@@ -204,6 +205,9 @@ function backgroundPage(now: number): ThreadPage {
         content: [{ type: "content", content: { type: "text", text: "리뷰 끝났어요. 막을 것은 없고, 휴대폰 줄에 종료 코드가 빠진 것은 결정대로예요. 작은 것 두 개:\n1. 멈춤 줄의 색이 실패와 같아 보이지 않는지 다크에서 한 번 더 봐 주세요.\n2. 시간이 없는 줄은 끝에 점이 남지 않아야 해요." } }],
       }),
       said("리뷰 지적 두 개를 반영할게요."),
+      ended("a2", now - 9 * 60_000, { kind: "subagent", result: "ended", description: "Check arithmetic", duration_ms: 412, tool_uses: 0 }, {
+        content: [{ type: "content", content: { type: "text", text: "17 times 3 is 51." } }],
+      }),
       ended("m1", now - 6 * 60_000, { kind: "monitor", result: "ended", description: "CI checks on the pull request" }),
       said("CI 감시가 끝났어요. 모두 통과했어요."),
       ended("b2", now - 2 * 60_000, { kind: "command", result: "stopped", description: "Watch the dev server" }),

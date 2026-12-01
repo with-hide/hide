@@ -68,8 +68,13 @@ fn record(record: &Value, thread: &mut Thread) {
 /// record that hands it to the agent: the user record that wakes a resting
 /// agent, or the queued command a working one takes between two calls, each
 /// right above the words that follow. The queue's own `enqueue` record, which
-/// may stand between two calls of a run, draws nothing.
+/// may stand between two calls of a run, draws nothing. Only a text that is
+/// a notification counts, one that opens with it, as every one Claude Code
+/// writes does: words that quote one draw no end.
 fn background_ends(text: &str, thread: &mut Thread) {
+    if !text.trim_start().starts_with("<task-notification>") {
+        return;
+    }
     for end in task_ends(text) {
         match background_end(&end) {
             Some(end) => thread.background_end(end),
@@ -84,7 +89,9 @@ fn background_ends(text: &str, thread: &mut Thread) {
 /// with exit code 1`, `Agent "<description>" finished`, `Monitor
 /// "<description>" stream ended`, `…script failed (exit 1)`. A summary that
 /// names none of these kinds is not one this reader knows, so it draws
-/// nothing rather than a guess.
+/// nothing rather than a guess, and neither does `Agent "<description>" is
+/// waiting on its own background work`, which Claude Code writes with a
+/// completed status while the subagent has not ended.
 fn background_end(end: &TaskEnd<'_>) -> Option<BackgroundEnd> {
     let summary = end.summary?;
     let opening = summary.split('"').next().unwrap_or(summary).trim_start();
@@ -117,6 +124,9 @@ fn background_end(end: &TaskEnd<'_>) -> Option<BackgroundEnd> {
         }
         _ => (None, summary),
     };
+    if kind == BackgroundKind::Subagent && after.trim_start().starts_with("is waiting") {
+        return None;
+    }
     let mut line = BackgroundEnd::new(end.id, kind, result);
     line.description = description.map(unescape);
     line.exit_code = exit_code(after);

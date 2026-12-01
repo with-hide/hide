@@ -1592,6 +1592,32 @@ mod tests {
         assert_eq!(answer.marker.as_deref(), Some("❯"));
     }
 
+    /// An agent whose records prove the devices its wait is on proves their
+    /// ends too, so a built-in file that says `wake_devices` without
+    /// `background_ends` is refused at the build.
+    #[test]
+    fn a_session_that_proves_devices_without_their_ends_is_refused_by_the_read_the_build_runs() {
+        let file = |session: &str| {
+            format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[session]\n{session}"
+            )
+        };
+        assert_eq!(
+            read("x.toml", &file("wake_devices = true\n"), Origin::Builtin).unwrap_err(),
+            "x.toml: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        );
+        for fine in [
+            "wake_devices = true\nbackground_ends = true\n",
+            "background_ends = true\n",
+            "",
+        ] {
+            assert!(
+                read("x.toml", &file(fine), Origin::Builtin).is_ok(),
+                "{fine}"
+            );
+        }
+    }
+
     /// `[desk] left_out` names commands as typed after `/`, at most a name
     /// and one argument, and only a built-in file may set it.
     #[test]

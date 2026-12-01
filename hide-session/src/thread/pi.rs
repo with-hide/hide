@@ -14,8 +14,8 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::build::{
-    BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome, Part, Step,
-    Thread,
+    BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff, Origin,
+    Outcome, Part, Step, Thread,
 };
 use super::{Lines, Session};
 
@@ -76,8 +76,9 @@ const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
 /// omp's delivery of background jobs that ended: `details.jobs` names each
 /// one (`jobId`, `type` `bash` or `task`, `label`, `durationMs`) and the
 /// content holds each one's result under its mark. A command says how it
-/// failed (`Command exited with code N`, `Command timed out`, `Command
-/// aborted`) and says nothing when it succeeded; a subagent's
+/// failed on its section's last line, after its output (`Command exited with
+/// code N`, `Command timed out`, `Command aborted`), and says nothing when it
+/// succeeded; a subagent's
 /// `<task-result status="…">` holds its `<output>`.
 fn async_results(record: &Value, thread: &mut Thread) {
     let content = record["content"].as_str().unwrap_or_default();
@@ -116,14 +117,17 @@ fn job_section<'a>(content: &'a str, id: &str) -> Option<&'a str> {
 }
 
 fn command_end(id: &str, section: &str) -> BackgroundEnd {
-    let exit_code = section
+    let last = section
         .lines()
-        .find_map(|line| line.strip_prefix("Command exited with code "))
-        .and_then(|code| code.trim().trim_end_matches('.').parse::<i64>().ok());
-    let lines = || section.lines().map(str::trim);
-    let result = if lines().any(|line| line.starts_with("Command aborted")) {
+        .map(str::trim)
+        .rfind(|line| !line.is_empty() && *line != "</system-notice>")
+        .unwrap_or_default();
+    let exit_code = last
+        .strip_prefix("Command exited with code ")
+        .and_then(|code| code.trim_end_matches('.').parse::<i64>().ok());
+    let result = if last.starts_with("Command aborted") {
         BackgroundResult::Stopped
-    } else if exit_code.is_some() || lines().any(|line| line.starts_with("Command timed out")) {
+    } else if exit_code.is_some() || last.starts_with("Command timed out") {
         BackgroundResult::Failed
     } else {
         BackgroundResult::Ended
@@ -138,8 +142,9 @@ fn subagent_end(id: &str, section: &str) -> Option<BackgroundEnd> {
     let status = tag.split_once("status=\"")?.1.split_once('"')?.0;
     let result = match status {
         "completed" => BackgroundResult::Ended,
+        "failed" | "error" => BackgroundResult::Failed,
         "aborted" | "cancelled" | "canceled" => BackgroundResult::Stopped,
-        _ => BackgroundResult::Failed,
+        _ => return None,
     };
     let mut end = BackgroundEnd::new(id, BackgroundKind::Subagent, result);
     end.output = tag
@@ -262,11 +267,19 @@ fn result(message: &Value, blocks: &[Value], session: &Session<'_>, thread: &mut
         thread.plan(todos(details));
         return;
     }
-    // omp's call that started a background job (a command, a subagent) names it.
+    // omp's call that started a background job names it and its type
+    // (`bash`, `task`).
     if details["async"]["state"] == "running"
         && let Some(job) = details["async"]["jobId"].as_str()
     {
-        thread.background_started(job, "", Some(id));
+        let mut start = BackgroundStart::new(job);
+        start.kind = match details["async"]["type"].as_str() {
+            Some("bash") => Some(BackgroundKind::Command),
+            Some("task") => Some(BackgroundKind::Subagent),
+            _ => None,
+        };
+        start.call = Some(id.to_owned());
+        thread.background_started(start);
     }
     let failed = message["isError"] == true;
     let mut outcome = Outcome {

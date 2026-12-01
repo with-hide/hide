@@ -10,8 +10,8 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::build::{
-    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
-    Part, Thread,
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
+    Origin, Outcome, Part, Thread,
 };
 use super::{Lines, Session};
 
@@ -64,10 +64,17 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             }
         }
         Some("GENERIC") => {
+            // The step is the result of the call agy moved there, which names
+            // the call and its kind once its turn pairs them: `run_command`,
+            // `invoke_subagent` and `schedule` all go there.
+            let mut outcome = outcome(record, content);
             if let Some((task, description)) = background_start(content) {
-                thread.background_started(task, description, None);
+                let mut start = BackgroundStart::new(task);
+                start.description = Some(description.to_owned());
+                start.at_ms = thread.at_ms();
+                outcome.background = Some(start);
             }
-            thread.result_in_order(outcome(record, content));
+            thread.result_in_order(outcome);
         }
         _ => {}
     }
@@ -75,7 +82,7 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
 
 /// A call agy moved to the background: its result step names the task and
 /// what it runs (`Tool is running as a background task with task id: <id>`,
-/// `Task Description: <command>`). Only `run_command` goes there.
+/// `Task Description: <what>`).
 fn background_start(content: &str) -> Option<(&str, &str)> {
     let field = |name: &str| {
         content
@@ -118,16 +125,12 @@ fn background_ends(content: &str, thread: &mut Thread) -> bool {
             .split("</SYSTEM_MESSAGE>")
             .next()
             .unwrap_or_default();
+        // The text opens with how the command exited, before its output.
         let exit_code = text
             .lines()
-            .find_map(|line| line.strip_prefix("Command exited with code "))
+            .next()
+            .and_then(|line| line.strip_prefix("Command exited with code "))
             .and_then(|code| code.trim_end_matches('.').parse::<i64>().ok());
-        // A task is a command when it says how it exited or this page saw
-        // `run_command` start it; anything else is not drawn as one.
-        if exit_code.is_none() && !thread.has_background_started(task) {
-            thread.skip("agy_background_end_unknown");
-            continue;
-        }
         let result = if stopped {
             BackgroundResult::Stopped
         } else if exit_code.is_some_and(|code| code != 0) {
@@ -135,7 +138,12 @@ fn background_ends(content: &str, thread: &mut Thread) -> bool {
         } else {
             BackgroundResult::Ended
         };
+        // Only a command says how it exited; a canceled task does not say
+        // what it was, so the screen takes its kind from its start.
         let mut end = BackgroundEnd::new(task, BackgroundKind::Command, result);
+        if exit_code.is_none() {
+            end.kind = None;
+        }
         end.exit_code = exit_code;
         thread.background_end(end);
     }
@@ -240,6 +248,7 @@ fn outcome(record: &Value, content: &str) -> Outcome<'static> {
         output: Some(output),
         images,
         diffs: Vec::new(),
+        background: None,
     }
 }
 

@@ -1185,8 +1185,13 @@ fn redact_block(block: &Value) -> Option<Value> {
 /// has no use for. Where background work ended reaches a bundle that draws it
 /// (`ends`) only when it failed, as its kind and result: the phone shows the
 /// agent's words and what the operator answers, never what a tool did, and a
-/// failure is the one end the operator may act on (operator decision 12-01).
+/// failure is the one end the operator may act on (operator decision 12-01);
+/// an end that does not say its kind, and where background work started,
+/// reach no phone.
 fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Option<Value> {
+    if !update["_meta"]["hide"]["background_start"].is_null() {
+        return None;
+    }
     let end = &update["_meta"]["hide"]["background_end"];
     if !end.is_null() {
         if !ends || end["result"] != "failed" || update["sessionUpdate"] != "tool_call" {
@@ -2776,6 +2781,23 @@ mod tests {
         assert_eq!(redact(&end("ended"), &parts, true), None);
         assert_eq!(redact(&end("stopped"), &parts, true), None);
         assert_eq!(redact(&end("failed"), &parts, false), None);
+        let mut kindless = end("failed");
+        kindless["_meta"]["hide"]["background_end"]
+            .as_object_mut()
+            .unwrap()
+            .remove("kind");
+        assert_eq!(redact(&kindless, &parts, true), None);
+    }
+
+    /// Where background work started stays on the Mac: no phone, whatever it
+    /// draws, is sent the mark a screen joins to the end.
+    #[test]
+    fn where_background_work_started_reaches_no_phone() {
+        let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:task-3",
+            "_meta": {"hide": {"at_ms": 7, "background_start": {"kind": "command", "description": "sleep 90", "call": "c1"}}}});
+        let parts = BTreeMap::new();
+        assert_eq!(redact(&start, &parts, true), None);
+        assert_eq!(redact(&start, &parts, false), None);
     }
 
     /// A Claude Code session's background end, read from its own record,

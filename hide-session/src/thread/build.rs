@@ -199,6 +199,11 @@ pub(crate) struct Outcome<'a> {
     /// What the operator answered, when the call asked (`_meta.hide.answers`);
     /// a result of any other call carries none that is kept.
     pub answers: Vec<(AnswerKey, String)>,
+    /// Background work the result says its call moved there, for a format
+    /// whose result names no call: its start is sent once the result is
+    /// paired with its call, naming that call, and takes the call's kind
+    /// when the call runs a command and the record says no kind.
+    pub background: Option<BackgroundStart>,
 }
 
 /// One plan step.
@@ -229,12 +234,13 @@ pub(crate) enum BackgroundResult {
 }
 
 /// Where an agent's background work ended, as its record states it: each
-/// value only when the record carries it (`Thread::background_end`).
+/// value only when the record carries it (`Thread::background_end`), the kind
+/// included, which a screen otherwise takes from where it started.
 #[derive(Debug)]
 pub(crate) struct BackgroundEnd {
     /// The agent's own id of the task, unique in its session.
     pub task: String,
-    pub kind: BackgroundKind,
+    pub kind: Option<BackgroundKind>,
     pub result: BackgroundResult,
     pub exit_code: Option<i64>,
     pub duration_ms: Option<u64>,
@@ -252,7 +258,7 @@ impl BackgroundEnd {
     pub fn new(task: impl Into<String>, kind: BackgroundKind, result: BackgroundResult) -> Self {
         Self {
             task: task.into(),
-            kind,
+            kind: Some(kind),
             result,
             exit_code: None,
             duration_ms: None,
@@ -264,12 +270,32 @@ impl BackgroundEnd {
     }
 }
 
-/// Background work a page saw start (`Thread::background_started`).
+/// Where an agent's background work started, as its record states it: each
+/// value only when the record carries it (`Thread::background_started`).
 #[derive(Debug)]
-struct Started {
-    description: String,
-    call: Option<String>,
-    at_ms: Option<u64>,
+pub(crate) struct BackgroundStart {
+    /// The agent's own id of the task, the one its end names.
+    pub task: String,
+    pub kind: Option<BackgroundKind>,
+    /// What the agent called the work.
+    pub description: Option<String>,
+    /// The call that started it.
+    pub call: Option<String>,
+    /// When the record that says it started was written, for a start sent
+    /// at a later record; else the record being read.
+    pub at_ms: Option<u64>,
+}
+
+impl BackgroundStart {
+    pub fn new(task: impl Into<String>) -> Self {
+        Self {
+            task: task.into(),
+            kind: None,
+            description: None,
+            call: None,
+            at_ms: None,
+        }
+    }
 }
 
 /// The updates of one page, in record order, and what the page passed over.
@@ -299,10 +325,6 @@ pub(crate) struct Thread {
     /// a command is written when the command ends: one that ends after its
     /// turn did ran on in the background (Codex's).
     ended_turns: BTreeSet<String>,
-    /// The background work this page saw start, by task id, for a format
-    /// whose end names only the task: what it was, the call that started it
-    /// and when.
-    started: BTreeMap<String, Started>,
     /// Whether a record that should hold conversation could not be read.
     unreadable: bool,
     /// When the record being read was written, in Unix milliseconds: a
@@ -344,21 +366,45 @@ impl Thread {
         self.ended_turns.contains(turn)
     }
 
-    /// Background work `task` started, as `description`, by `call`, at the
-    /// record being read: an end of it on this page that does not say these
-    /// takes them, its length the time between the two records.
-    pub fn background_started(&mut self, task: &str, description: &str, call: Option<&str>) {
-        let start = Started {
-            description: description.to_owned(),
-            call: call.map(str::to_owned),
-            at_ms: self.at_ms,
-        };
-        self.started.insert(task.to_owned(), start);
-    }
-
-    /// Whether this page saw background work `task` start.
-    pub fn has_background_started(&self, task: &str) -> bool {
-        self.started.contains_key(task)
+    /// Where background work started, for a format whose end names only its
+    /// task: a `tool_call_update` of `bg:<task>`, the id its end takes, whose
+    /// `_meta.hide.background_start` says its `kind`, `description` and
+    /// `call` only when the record carries them, at the record being read.
+    /// No screen draws it; a screen joins it to the end over every page it
+    /// holds, so what an end takes from its start never depends on where a
+    /// page begins. An agent whose definition file does not declare
+    /// `background_ends` sends none.
+    pub fn background_started(&mut self, start: BackgroundStart) {
+        if !self.background_ends {
+            return;
+        }
+        let description = start
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(described);
+        let mut mark = serde_json::Map::new();
+        let facts = [
+            ("kind", start.kind.map(|kind| json!(kind_word(kind)))),
+            ("description", description.map(|text| json!(text))),
+            ("call", start.call.map(|call| json!(call))),
+        ];
+        for (key, value) in facts {
+            if let Some(value) = value {
+                mark.insert(key.to_owned(), value);
+            }
+        }
+        let marks = start
+            .at_ms
+            .or(self.at_ms)
+            .map(|at| ("at_ms", json!(at)))
+            .into_iter()
+            .chain([("background_start", Value::Object(mark))]);
+        self.updates.push(SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(format!("bg:{}", start.task), ToolCallUpdateFields::new())
+                .meta(hide_meta(marks)),
+        ));
     }
 
     /// How many questions call `id` asked, when this page saw it ask.
@@ -594,7 +640,8 @@ impl Thread {
         }
     }
 
-    pub fn result(&mut self, id: &str, outcome: Outcome<'_>) {
+    pub fn result(&mut self, id: &str, mut outcome: Outcome<'_>) {
+        let background = outcome.background.take();
         let mut content = outcome
             .diffs
             .into_iter()
@@ -650,6 +697,17 @@ impl Thread {
         self.updates.push(SessionUpdate::ToolCallUpdate(
             ToolCallUpdate::new(id.to_owned(), fields).meta(meta),
         ));
+        if let Some(mut start) = background {
+            let command = self.updates.iter().rev().any(|update| {
+                matches!(update, SessionUpdate::ToolCall(call)
+                    if call.tool_call_id.0.as_ref() == id && call.kind == ToolKind::Execute)
+            });
+            if start.kind.is_none() && command {
+                start.kind = Some(BackgroundKind::Command);
+            }
+            start.call = Some(id.to_owned());
+            self.background_started(start);
+        }
     }
 
     /// What the operator answered a question call that came back before its
@@ -705,29 +763,18 @@ impl Thread {
 
     /// Where the agent's background work ended: one tool call of its own,
     /// `bg:<task>`, at the record that says it ended, its facts in
-    /// `_meta.hide.background_end` (`kind`, `result`, and `exit_code`,
+    /// `_meta.hide.background_end` (`result`, and `kind`, `exit_code`,
     /// `duration_ms`, `description`, `call`, `tool_uses` only when the record
-    /// carries them) and a subagent's answer as its content. Every screen
-    /// draws it as its own line, never a call of the run beside it. An agent
-    /// whose definition file does not declare `background_ends` draws none.
-    pub fn background_end(&mut self, mut end: BackgroundEnd) {
+    /// carries them) and a subagent's answer as its content; what it leaves
+    /// out a screen takes from where it started (`background_started`). Every
+    /// screen draws it as its own line, never a call of the run beside it,
+    /// and its title is empty, so nothing reads its words as a command. An
+    /// agent whose definition file does not declare `background_ends` draws
+    /// none.
+    pub fn background_end(&mut self, end: BackgroundEnd) {
         if !self.background_ends {
             return;
         }
-        if let Some(start) = self.started.remove(&end.task) {
-            end.description = end.description.or(Some(start.description));
-            end.call = end.call.or(start.call);
-            end.duration_ms = end.duration_ms.or_else(|| {
-                self.at_ms
-                    .zip(start.at_ms)
-                    .and_then(|(ended, started)| ended.checked_sub(started))
-            });
-        }
-        let kind = match end.kind {
-            BackgroundKind::Command => "command",
-            BackgroundKind::Subagent => "subagent",
-            BackgroundKind::Monitor => "monitor",
-        };
         let result = match end.result {
             BackgroundResult::Ended => "ended",
             BackgroundResult::Failed => "failed",
@@ -738,14 +785,14 @@ impl Thread {
             .as_deref()
             .map(str::trim)
             .filter(|text| !text.is_empty())
-            .map(|text| capped(text).0);
+            .map(described);
         let mut mark = serde_json::Map::new();
-        mark.insert("kind".to_owned(), json!(kind));
         mark.insert("result".to_owned(), json!(result));
         let facts = [
+            ("kind", end.kind.map(|kind| json!(kind_word(kind)))),
             ("exit_code", end.exit_code.map(|code| json!(code))),
             ("duration_ms", end.duration_ms.map(|ms| json!(ms))),
-            ("description", description.as_ref().map(|text| json!(text))),
+            ("description", description.map(|text| json!(text))),
             ("call", end.call.map(|call| json!(call))),
             ("tool_uses", end.tool_uses.map(|count| json!(count))),
         ];
@@ -766,10 +813,11 @@ impl Thread {
             .into_iter()
             .collect::<Vec<_>>();
         self.updates.push(SessionUpdate::ToolCall(
-            ToolCall::new(format!("bg:{}", end.task), description.unwrap_or_default())
+            ToolCall::new(format!("bg:{}", end.task), "")
                 .kind(match end.kind {
-                    BackgroundKind::Subagent => ToolKind::Think,
-                    BackgroundKind::Command | BackgroundKind::Monitor => ToolKind::Execute,
+                    Some(BackgroundKind::Subagent) => ToolKind::Think,
+                    Some(BackgroundKind::Command | BackgroundKind::Monitor) => ToolKind::Execute,
+                    None => ToolKind::Other,
                 })
                 .status(if end.result == BackgroundResult::Failed {
                     ToolCallStatus::Failed
@@ -970,6 +1018,27 @@ fn capped(text: &str) -> (String, bool) {
         Some((end, _)) => (text[..end].to_owned(), true),
         None => (text.to_owned(), false),
     }
+}
+
+/// A background task's kind as `_meta.hide.background_start` and
+/// `background_end` say it.
+fn kind_word(kind: BackgroundKind) -> &'static str {
+    match kind {
+        BackgroundKind::Command => "command",
+        BackgroundKind::Subagent => "subagent",
+        BackgroundKind::Monitor => "monitor",
+    }
+}
+
+/// A background task's description within the thread's text cap, ending in
+/// `…` when the cap cut it, since it is drawn on one line with no mark of
+/// its own.
+fn described(text: &str) -> String {
+    let (mut text, truncated) = capped(text);
+    if truncated {
+        text.push('…');
+    }
+    text
 }
 
 fn hide_meta(marks: impl IntoIterator<Item = (&'static str, Value)>) -> Meta {

@@ -174,7 +174,8 @@ export function LiveToolLine({ line }: { line: ToolLine }) {
  * place the record says, right above the words the agent went on with, never counted in a run. A clock for a command
  * or a monitor and a robot for a subagent, then what ended and how (`백그라운드 명령 끝남`, `서브에이전트 끝남`; `실패`
  * alone in red, `멈춤` quiet), its description, how long it ran (`1초 미만` under a second) and a subagent's tool calls when it made any, each only when known.
- * Pressed, it opens in place to the command and its exit code, or to what the subagent handed back. Without `onToggle`
+ * Pressed, it opens in place to the command and its exit code, or to what the subagent handed back, ending in `…` where
+ * the thread's text cap cut it. Without `onToggle`
  * (the phone, which is sent a failure's kind and result alone) it is the mark and those words, with no chevron.
  */
 export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLine; open: boolean; onToggle?: () => void }) {
@@ -185,7 +186,7 @@ export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLi
     line.durationMs === null ? null : line.durationMs < 1000 ? t("conversation.background.underSecond") : formatLength(requireInterfaceLanguage(i18n.language), line.durationMs),
     end.tool_uses ? t("conversation.background.toolUses", { count: end.tool_uses }) : null,
   ].filter((part): part is string => part !== null);
-  const body = end.kind === "subagent" ? (line.output ? [line.output] : []) : [line.command, end.exit_code === undefined ? null : t("conversation.background.exitCode", { code: end.exit_code })].filter((part): part is string => part !== null);
+  const body = end.kind === "subagent" ? (line.output ? [line.cut ? `${line.output}…` : line.output] : []) : [line.command, end.exit_code === undefined ? null : t("conversation.background.exitCode", { code: end.exit_code })].filter((part): part is string => part !== null);
   const opens = onToggle !== undefined && body.length > 0;
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   const words = (

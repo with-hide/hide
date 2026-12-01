@@ -106,7 +106,7 @@ it("draws each question with its answer under it, or that it waits while asked a
   expect(await answer("completed", null)).toBe("Not answered");
 });
 
-const background = (end: BackgroundLine["end"], extra: Partial<BackgroundLine> = {}): BackgroundLine => ({ kind: "background", id: "bg:t1", at: "u3", end, command: null, durationMs: null, output: null, ...extra });
+const background = (end: BackgroundLine["end"], extra: Partial<BackgroundLine> = {}): BackgroundLine => ({ kind: "background", id: "bg:t1", at: "u3", end, command: null, durationMs: null, output: null, cut: false, ...extra });
 
 it("says where a background command ended in one gray line, a failure's word alone in red, and opens to its command and exit code", async () => {
   const toggle = vi.fn();

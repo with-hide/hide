@@ -3,11 +3,14 @@
 //! from real session records of that agent, its paths and words redacted
 //! (`tests/fixtures/thread/background-end/README.md`); the expected values
 //! are what those records say, read by eye, never the reader's output.
+//! Where the work started is its own mark (`_meta.hide.background_start`),
+//! which a screen joins to the end over every page it holds, so each test
+//! also reads the end on a page that begins after its start.
 
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::ADAPTERS;
-use hide_session::thread::read_thread;
+use hide_session::thread::{ThreadCursor, read_thread, read_thread_from};
 use hide_session::{Accounts, Agent, SessionReadScope};
 use serde_json::{Value, json};
 
@@ -108,6 +111,49 @@ impl Placed {
             .map(|update| serde_json::to_value(update).unwrap())
             .collect()
     }
+
+    /// The updates of the page that begins at the session file's line
+    /// `line` (counted from 0), as a page that starts there reads it.
+    fn updates_from(&self, agent: Agent, line: usize) -> Vec<Value> {
+        let accounts = Accounts::new(&self.home);
+        let newest = read_thread(&accounts, agent, Some(&self.path), &self.scope, None).unwrap();
+        let text = std::fs::read_to_string(&self.path).unwrap();
+        let position = text
+            .split_inclusive('\n')
+            .take(line)
+            .map(str::len)
+            .sum::<usize>();
+        let mut cursor = serde_json::to_value(&newest.start).unwrap();
+        cursor["position"] = json!(position);
+        let cursor: ThreadCursor = serde_json::from_value(cursor).unwrap();
+        read_thread_from(&accounts, agent, Some(&self.path), &self.scope, &cursor)
+            .unwrap()
+            .updates
+            .iter()
+            .map(|update| serde_json::to_value(update).unwrap())
+            .collect()
+    }
+}
+
+/// Each start mark as `[id, background_start, at_ms]`; no screen draws one.
+fn starts(updates: &[Value]) -> Vec<Value> {
+    updates
+        .iter()
+        .filter(|update| update["_meta"]["hide"].get("background_start").is_some())
+        .map(|update| {
+            assert_eq!(update["sessionUpdate"], "tool_call_update", "{update}");
+            json!([
+                update["toolCallId"],
+                update["_meta"]["hide"]["background_start"],
+                update["_meta"]["hide"]["at_ms"],
+            ])
+        })
+        .collect()
+}
+
+/// The end lines alone, as `ends` states each.
+fn lines(updates: &[Value]) -> Vec<Value> {
+    ends(updates).into_iter().map(|(line, _)| line).collect()
 }
 
 /// Each end line as `[id, status, background_end, at_ms, content]`, and
@@ -193,6 +239,64 @@ fn claude_code_draws_each_end_where_it_hands_it_to_the_agent() {
     );
 }
 
+/// Only a record that is a notification draws an end: the operator's words
+/// that quote one draw none, and neither does `Agent "…" is waiting on its
+/// own background work`, which Claude Code writes with a completed status
+/// while the subagent has not ended (its wording as Claude Code writes it,
+/// in the shape of the sample's records).
+#[test]
+fn claude_code_draws_no_end_for_quoted_words_or_a_subagent_still_waiting() {
+    let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+    let notice = |status: &str, summary: &str| {
+        format!(
+            "<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>"
+        )
+    };
+    let placed = Placed::new(
+        &format!("claude-2.1.332/projects/-work-app/{id}.jsonl"),
+        &format!(".claude/projects/-work-app/{id}.jsonl"),
+        id,
+    );
+    let cwd = placed.scope.cwd.clone();
+    let record = |uuid: &str, at: &str, text: String, origin: Value| {
+        json!({"type": "user", "uuid": uuid, "timestamp": at, "isSidechain": false, "sessionId": id,
+            "cwd": cwd, "version": "2.1.332", "origin": origin,
+            "message": {"role": "user", "content": text}})
+        .to_string()
+    };
+    let quoted = record(
+        "u1",
+        "2026-11-30T03:39:12.136Z",
+        format!(
+            "이 알림이 왜 왔어?\n{}",
+            notice(
+                "failed",
+                "Background command \"Build\" failed with exit code 1"
+            )
+        ),
+        Value::Null,
+    );
+    let waiting = record(
+        "u2",
+        "2026-11-30T03:40:12.136Z",
+        notice(
+            "completed",
+            "Agent \"Review\" is waiting on its own background work",
+        ),
+        json!({"kind": "task-notification"}),
+    );
+    std::fs::write(&placed.path, format!("{quoted}\n{waiting}\n")).unwrap();
+    let updates = placed.updates(Agent::Claude);
+    assert!(lines(&updates).is_empty(), "{updates:#?}");
+    // The quoting words stay the operator's.
+    assert!(
+        updates
+            .iter()
+            .any(|update| update["sessionUpdate"] == "user_message_chunk"),
+        "{updates:#?}"
+    );
+}
+
 /// Codex CLI 0.172.0, a paginated rollout: a command started in one turn
 /// that ended, failed, after the agent rested and the next turn ran, and one
 /// from another turn that ended well. Each stands where its `item_completed`
@@ -232,45 +336,87 @@ fn codex_draws_a_command_that_ended_after_its_turn() {
     );
 }
 
+/// Codex's record has no background mark: a command is background work only
+/// because its `item_completed` lands after its own turn's `task_complete`,
+/// an order a page that begins between the two cannot see. Read from there,
+/// the failed command is an ordinary call: the limit
+/// `docs/ui-behavior/session-thread.md` and `docs/install/systems.md` state,
+/// which a mark of the turn's end that a screen joins across pages would
+/// close.
+#[test]
+fn codex_draws_a_command_whose_turn_ended_on_an_earlier_page_as_a_call() {
+    let id = "01a22c7a-efbb-7cd1-81af-b797c635b21d";
+    let at = format!("sessions/2026/11/30/rollout-2026-11-30T21-43-04-{id}.jsonl");
+    let placed = Placed::new(&format!("codex-0.172.0/{at}"), &format!(".codex/{at}"), id);
+    // Line 2 is the command's turn's `task_complete`, line 8 its `item_completed`.
+    let updates = placed.updates_from(Agent::Codex, 3);
+    let failed = "exec-f5a2aa17-1b21-4bcf-b107-8b9effef557d";
+    assert!(
+        lines(&updates)
+            .iter()
+            .all(|line| line[0] != format!("bg:{failed}")),
+        "{updates:#?}"
+    );
+    assert!(
+        updates
+            .iter()
+            .any(|update| update["sessionUpdate"] == "tool_call" && update["toolCallId"] == failed),
+        "{updates:#?}"
+    );
+}
+
 /// Antigravity CLI: a command agy moved to the background that finished,
-/// and one the agent then killed. agy's end names only the task, so the
-/// line takes its command and length from the step that started it, and a
-/// killed one says it stopped.
+/// and one the agent then killed. agy's end names only the task: a finished
+/// command says how it exited, a canceled task not even what it was, so the
+/// end leaves out its kind and the screen takes it from the start, which the
+/// step that moved the call there marks, once its turn pairs it with the
+/// call. Read from a page that begins after the start, the end is the same.
 #[test]
 fn antigravity_draws_a_background_task_that_finished_or_was_killed() {
     let agy = |fixture: &str, id: &str| {
         let transcript = format!(
             ".gemini/antigravity-cli/brain/{id}/.system_generated/logs/transcript_full.jsonl"
         );
-        Placed::new(&format!("antigravity-cli/{fixture}"), &transcript, id)
-            .agy_index(id)
-            .updates(Agent::Antigravity)
+        Placed::new(&format!("antigravity-cli/{fixture}"), &transcript, id).agy_index(id)
     };
     let finished = agy("finished.jsonl", "d9485536-8293-4391-917a-d69b566d2990");
     let canceled = agy("canceled.jsonl", "91f53cf8-50a8-4e2d-a27b-09770aa7fe7d");
-    for (updates, line) in [
+    let finished_end = json!(["bg:d9485536-8293-4391-917a-d69b566d2990/task-3", "completed",
+        {"kind": "command", "result": "ended", "exit_code": 0},
+        1795876106000_u64 /* 2026-11-28T14:28:26Z */, null]);
+    let canceled_end = json!(["bg:91f53cf8-50a8-4e2d-a27b-09770aa7fe7d/task-42", "completed",
+        {"result": "stopped"}, 1792139779000_u64 /* 2026-10-16T08:36:19Z */, null]);
+    for (placed, end, start, after) in [
         (
             &finished,
-            json!(["bg:d9485536-8293-4391-917a-d69b566d2990/task-3", "completed",
-            {"kind": "command", "result": "ended", "exit_code": 0, "duration_ms": 91_000,
-             "description": "sleep 90"}, 1795876106000_u64 /* 2026-11-28T14:28:26Z */, null]),
+            &finished_end,
+            json!(["bg:d9485536-8293-4391-917a-d69b566d2990/task-3",
+                {"kind": "command", "description": "sleep 90", "call": "step-2-0"},
+                1795876015000_u64 /* 2026-11-28T14:26:55Z, step 3 */]),
+            // Line 4 is step 4, after the step that started the command.
+            4,
         ),
         (
             &canceled,
-            json!(["bg:91f53cf8-50a8-4e2d-a27b-09770aa7fe7d/task-42", "completed",
-            {"kind": "command", "result": "stopped", "duration_ms": 9_000,
-             "description": "find /work -name \"notes.txt\""}, 1792139779000_u64 /* 2026-10-16T08:36:19Z */, null]),
+            &canceled_end,
+            json!(["bg:91f53cf8-50a8-4e2d-a27b-09770aa7fe7d/task-42",
+                {"kind": "command", "description": "find /work -name \"notes.txt\"", "call": "step-41-0"},
+                1792139770000_u64 /* 2026-10-16T08:36:10Z, step 42 */]),
+            // Line 2 is step 43, the agent's kill, after the start.
+            2,
         ),
     ] {
-        let ends = ends(updates);
-        assert_eq!(
-            ends.iter().map(|(line, _)| line).collect::<Vec<_>>(),
-            [&line]
-        );
+        let updates = placed.updates(Agent::Antigravity);
+        let ends = ends(&updates);
+        assert_eq!(ends.iter().map(|(line, _)| line).collect::<Vec<_>>(), [end]);
         assert_eq!(
             ends[0].1.map(|next| &next["sessionUpdate"]),
             Some(&json!("agent_message_chunk"))
         );
+        assert_eq!(starts(&updates), [start]);
+        let later = placed.updates_from(Agent::Antigravity, after);
+        assert_eq!(lines(&later), std::slice::from_ref(end));
+        assert!(starts(&later).is_empty());
     }
 }
 
@@ -298,37 +444,55 @@ fn grok_draws_its_background_commands_and_the_subagent_it_did_not_wait_on() {
             id,
             url_group,
         )
-        .updates(Agent::Grok)
     };
-    let lines = |updates: &[Value]| {
-        ends(updates)
-            .into_iter()
-            .map(|(line, _)| line)
-            .collect::<Vec<_>>()
-    };
+    let first = grok("01a22eef-dcb4-7d90-8a86-0e5bdf69bd15");
+    let first_ends = [
+        json!(["bg:10131743-b7b6-4f8f-88fb-90c2c6978b64", "failed", {"kind": "command",
+            "result": "failed", "exit_code": 3, "duration_ms": 4_015,
+            "description": "Background sleep then exit 3"}, 1796083813000_u64, null]),
+        json!(["bg:873e617b-25c6-4fb4-bbf8-50ce8bc5bce3", "completed", {"kind": "command",
+            "result": "ended", "exit_code": 0, "duration_ms": 2_029,
+            "description": "Background sleep then echo ok"}, 1796083813000_u64, null]),
+        json!(["bg:01a22ef0-09cf-78b1-a13b-67ff895ee0e1", "completed", {"kind": "subagent",
+            "result": "ended", "duration_ms": 4_110, "tool_uses": 0}, 1796083817000_u64, "ready"]),
+    ];
+    let updates = first.updates(Agent::Grok);
+    assert_eq!(lines(&updates), first_ends);
     assert_eq!(
-        lines(&grok("01a22eef-dcb4-7d90-8a86-0e5bdf69bd15")),
+        starts(&updates),
         [
-            json!(["bg:10131743-b7b6-4f8f-88fb-90c2c6978b64", "failed", {"kind": "command",
-                "result": "failed", "exit_code": 3, "duration_ms": 4_015,
+            json!(["bg:10131743-b7b6-4f8f-88fb-90c2c6978b64", {"kind": "command",
                 "description": "Background sleep then exit 3",
-                "call": "call-b8d4aa37-79c1-46e5-bf67-db438ba03234-1"}, 1796083813000_u64, null]),
-            json!(["bg:873e617b-25c6-4fb4-bbf8-50ce8bc5bce3", "completed", {"kind": "command",
-                "result": "ended", "exit_code": 0, "duration_ms": 2_029,
+                "call": "call-b8d4aa37-79c1-46e5-bf67-db438ba03234-1"}, 1796083809000_u64]),
+            json!(["bg:873e617b-25c6-4fb4-bbf8-50ce8bc5bce3", {"kind": "command",
                 "description": "Background sleep then echo ok",
-                "call": "call-deceb339-12e4-4b98-bd3e-823fbe19d2d7-2"}, 1796083813000_u64, null]),
-            json!(["bg:01a22ef0-09cf-78b1-a13b-67ff895ee0e1", "completed", {"kind": "subagent",
-                "result": "ended", "duration_ms": 4_110, "tool_uses": 0,
-                "description": "Reply with ready"}, 1796083817000_u64, "ready"]),
+                "call": "call-deceb339-12e4-4b98-bd3e-823fbe19d2d7-2"}, 1796083811000_u64]),
+            json!(["bg:01a22ef0-09cf-78b1-a13b-67ff895ee0e1", {"kind": "subagent",
+                "description": "Reply with ready"}, 1796083812000_u64]),
         ]
     );
+    // Line 22 is the first `task_completed`, after every start.
+    let later = first.updates_from(Agent::Grok, 22);
+    assert_eq!(lines(&later), first_ends);
+    assert!(starts(&later).is_empty());
+    let second = grok("01a22ef0-f0a1-72f0-af8e-445d86f45c9a").updates(Agent::Grok);
     assert_eq!(
-        lines(&grok("01a22ef0-f0a1-72f0-af8e-445d86f45c9a")),
+        lines(&second),
         [
             json!(["bg:93ad573a-f9d8-471f-aa8d-e78b03f52295", "completed", {"kind": "command",
             "result": "stopped", "duration_ms": 6_297,
-            "description": "Start sleep 120 in the background",
-            "call": "call-eeb17c37-6ce3-40ea-813a-d72664d9e06a-1"}, 1796083890000_u64, null])
+            "description": "Start sleep 120 in the background"}, 1796083890000_u64, null])
+        ]
+    );
+    // The subagent it waited on marks a start that no end follows.
+    assert_eq!(
+        starts(&second),
+        [
+            json!(["bg:93ad573a-f9d8-471f-aa8d-e78b03f52295", {"kind": "command",
+                "description": "Start sleep 120 in the background",
+                "call": "call-eeb17c37-6ce3-40ea-813a-d72664d9e06a-1"}, 1796083883000_u64]),
+            json!(["bg:01a22ef1-2496-70b2-8f79-489648a604da", {"kind": "subagent",
+                "description": "Reply with the word done"}, 1796083885000_u64]),
         ]
     );
 }
@@ -388,38 +552,45 @@ fn opencode_draws_each_background_job_where_it_handed_the_end_over() {
 /// jobs, one failing, and a subagent job. omp hands the ends over together
 /// in one `async-result` message whose details name each job, its label and
 /// its length; a command says only how it failed, so the one that succeeded
-/// carries no exit code, and each line takes the call that started it from
-/// the job id that call's result names.
+/// carries no exit code. The result of each call that started a job names
+/// the job and its type, which marks the start with that call; read from a
+/// page that begins after them, the ends are the same.
 #[test]
 fn omp_draws_each_job_of_its_async_result() {
     let id = "01a22ef3-18da-72a9-b70f-9e1980351a44";
     let at = format!(".omp/agent/sessions/{{group}}/2026-12-01T00-13-33-274Z_{id}.jsonl");
-    let updates = Placed::files(&[("omp-18.7.0/session.jsonl", &at)], id, |cwd| {
+    let placed = Placed::files(&[("omp-18.7.0/session.jsonl", &at)], id, |cwd| {
         let temp = std::env::temp_dir().canonicalize().unwrap();
         let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
         format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"))
-    })
-    .updates(Agent::Omp);
-    let lines = ends(&updates)
-        .into_iter()
-        .map(|(line, _)| line)
-        .collect::<Vec<_>>();
+    });
     let at = 1796084049142_u64; // 2026-12-01T00:14:09.142Z
+    let ends = [
+        json!(["bg:ReadyCheck", "completed", {"kind": "subagent", "result": "ended",
+            "duration_ms": 1_527, "description": "ReadyCheck"}, at,
+            "{\n  \"reply\": \"ready\"\n}"]),
+        json!(["bg:bg_2", "completed", {"kind": "command", "result": "ended",
+            "duration_ms": 2_027, "description": "sleep 2; echo ok"}, at, null]),
+        json!(["bg:bg_1", "failed", {"kind": "command", "result": "failed", "exit_code": 3,
+            "duration_ms": 4_027, "description": "sleep 4; echo built; exit 3"}, at, null]),
+    ];
+    let updates = placed.updates(Agent::Omp);
+    assert_eq!(lines(&updates), ends);
     assert_eq!(
-        lines,
+        starts(&updates),
         [
-            json!(["bg:ReadyCheck", "completed", {"kind": "subagent", "result": "ended",
-                "duration_ms": 1_527, "description": "ReadyCheck",
-                "call": "toolu_016PJS8CWVv3skfTZNKQJtEV"}, at,
-                "{\n  \"reply\": \"ready\"\n}"]),
-            json!(["bg:bg_2", "completed", {"kind": "command", "result": "ended",
-                "duration_ms": 2_027, "description": "sleep 2; echo ok",
-                "call": "toolu_01EtPRjbHgXngjjiM7VNULPh"}, at, null]),
-            json!(["bg:bg_1", "failed", {"kind": "command", "result": "failed", "exit_code": 3,
-                "duration_ms": 4_027, "description": "sleep 4; echo built; exit 3",
-                "call": "toolu_01RwfU5unCYs4eUx4PC8tsWP"}, at, null]),
+            json!(["bg:bg_1", {"kind": "command", "call": "toolu_01RwfU5unCYs4eUx4PC8tsWP"},
+                1796084022402_u64 /* 2026-12-01T00:13:42.402Z */]),
+            json!(["bg:bg_2", {"kind": "command", "call": "toolu_01EtPRjbHgXngjjiM7VNULPh"},
+                1796084022402_u64]),
+            json!(["bg:ReadyCheck", {"kind": "subagent", "call": "toolu_016PJS8CWVv3skfTZNKQJtEV"},
+                1796084022408_u64 /* 2026-12-01T00:13:42.408Z */]),
         ]
     );
+    // Line 12 follows the three calls' results.
+    let later = placed.updates_from(Agent::Omp, 12);
+    assert_eq!(lines(&later), ends);
+    assert!(starts(&later).is_empty());
 }
 
 /// The definition files say which agents draw the line, and every agent

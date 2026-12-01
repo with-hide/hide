@@ -568,6 +568,7 @@ fn tool(piece: &Value, thread: &mut Thread) {
                     ))
                 })
                 .collect(),
+            background: None,
         },
     );
     thread.at(message_at);
