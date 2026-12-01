@@ -38,7 +38,7 @@ const BODY_READ_CAP: u64 = 8 * 1024 * 1024;
 /// The threads kept (D-18): past it the oldest with no work left go.
 pub(crate) const MAX_THREADS: usize = 1000;
 /// The sessions a thread's line remembers (D-28): past it the oldest ended
-/// one goes, and one still holding a place never does.
+/// one goes, and one still waiting or holding a place never does.
 pub(crate) const MAX_SPAWNED: usize = 64;
 /// The first post's words a line keeps for the list (D-16).
 pub(crate) const LINE_TEXT_BYTES: usize = 400;
@@ -333,6 +333,11 @@ pub(crate) struct ThreadsMigrated {
     pub next_id: u64,
     pub items: u64,
     pub queued: Vec<u64>,
+    /// When its newest message or reply was written, so a conversation an
+    /// older Hide wrote after a downgrade, of the same size and ids, is not
+    /// taken for the one that moved (review round 2, O2).
+    #[serde(default)]
+    pub newest_item_ms: u64,
 }
 
 impl ThreadsMigrated {
@@ -342,6 +347,16 @@ impl ThreadsMigrated {
             next_id: stored.conversation.next_id,
             items: stored.conversation.items.len() as u64,
             queued: stored.queued.iter().map(|message| message.id).collect(),
+            newest_item_ms: stored
+                .conversation
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    DeskItem::User { at_ms, .. } | DeskItem::Reply { at_ms, .. } => Some(*at_ms),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0),
         }
     }
 }
