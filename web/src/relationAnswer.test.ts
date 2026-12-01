@@ -1,25 +1,26 @@
-import { afterEach, beforeAll, expect, it } from "vitest";
-import type { TFunction } from "i18next";
-import { createInterfaceI18n } from "./i18n/instance";
-import { relationState, type Relation } from "./lineage";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createActions } from "./actions";
+import { clientI18n } from "./i18n/translator";
+import type { Relation } from "./lineage";
 import "./relationAnswer";
 import type { PaneFocusRequest, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
-// The core keeps one focus receipt, and the next focus asked from any page
-// replaces it (docs/ui-behavior/agent-rows.md, Pane header lineage and
-// ownership): a relationship focus that was answered must not read as in
-// flight again once that happens.
-
-let t: TFunction<"translation">;
-beforeAll(async () => {
-  t = (await createInterfaceI18n("en")).t;
-});
+// How a relationship focus ends (docs/ui-behavior/agent-rows.md, Pane header
+// lineage and ownership; docs/ui-behavior/workspace.md, Notices): in flight
+// until the core's receipt names it, nothing once it landed, and a failure
+// said once in the window's corner, with Retry when the core says it can be
+// retried. The core keeps one receipt, which the next focus asked from any
+// page replaces.
 
 const savedShell = useShellStore.getState();
 const savedUi = useUiStore.getState();
-afterEach(() => {
+const savedLanguage = clientI18n.language;
+beforeEach(async () => { await clientI18n.changeLanguage("en"); });
+afterEach(async () => {
+  await clientI18n.changeLanguage(savedLanguage);
+  vi.useRealTimers();
   useShellStore.setState(savedShell, true);
   useUiStore.setState(savedUi, true);
 });
@@ -34,39 +35,53 @@ function publish(outcome: PaneFocusRequest | null): void {
   useShellStore.setState({ rest: { status: { pane_focus_request: outcome } } as SnapshotRest });
 }
 
-/** What the Agent area, the pane header and the tree popover draw for the focus now. */
-function shown() {
-  return relationState(useUiStore.getState().relation, useShellStore.getState().rest?.status?.pane_focus_request, t);
-}
-
 function ask(): void {
   publish(null);
-  useUiStore.setState({ relation });
+  useUiStore.setState({ relation, notices: [] });
 }
 
-it("shows no in-flight line once the focus landed, though a later open replaces the receipt", () => {
+const corner = () => useUiStore.getState().notices.map(({ level, text, retryFocus }) => ({ level, text, retryFocus }));
+
+it("stays in flight until the receipt names it, and leaves nothing once it landed", () => {
   ask();
+  publish(receipt("r0", "failed", "an older refusal", true));
   publish(receipt("r1", "pending"));
-  expect(shown()).toEqual({ phase: "pending" });
+  expect(useUiStore.getState().relation).toEqual(relation);
   publish(receipt("r1", "succeeded"));
   publish(receipt("r2", "pending"));
-  expect(shown()).toBeNull();
   publish(null);
-  expect(shown()).toBeNull();
+  expect(useUiStore.getState().relation).toBeNull();
+  expect(corner()).toEqual([]);
 });
 
-it("keeps a failure's reason and Retry after a later open replaces the receipt", () => {
+it("says a failure in the corner with Retry when the core says it can be retried", () => {
   ask();
   publish(receipt("r1", "failed", "Pane child is no longer available.", true));
+  expect(useUiStore.getState().relation).toBeNull();
+  expect(corner()).toEqual([{ level: "important", text: "Pane child is no longer available.", retryFocus: { sourcePaneId: "parent", targetPaneId: "child", label: "child task" } }]);
+  // The next focus replacing the receipt leaves the failure as it was said.
   publish(receipt("r2", "succeeded"));
-  expect(shown()).toEqual({ phase: "failed", message: "Pane child is no longer available.", retryable: true });
-  publish(null);
-  expect(shown()).toEqual({ phase: "failed", message: "Pane child is no longer available.", retryable: true });
+  expect(corner()).toHaveLength(1);
 });
 
-it("stays in flight while the receipt still answers an older request", () => {
+it("names the target in the selected language when the core gave no reason, without Retry when it cannot be retried", async () => {
+  await clientI18n.changeLanguage("ko");
   ask();
-  publish(receipt("r0", "succeeded"));
-  expect(shown()).toEqual({ phase: "pending" });
-  expect(useUiStore.getState().relation).toEqual(relation);
+  publish(receipt("r1", "failed", null, false));
+  expect(corner()).toEqual([{ level: "info", text: "child task 에이전트를 열지 못했어요", retryFocus: undefined }]);
+});
+
+it("says a move with no answer in time as a failure that can be retried, and a new ask takes its notice away", () => {
+  vi.useFakeTimers();
+  publish(null);
+  const sent: unknown[] = [];
+  const actions = createActions((event) => { sent.push(event); return true; });
+  actions.followRelation("parent", "child", "child task");
+  vi.advanceTimersByTime(15_000);
+  expect(useUiStore.getState().relation).toBeNull();
+  expect(corner()).toEqual([{ level: "important", text: "child task did not open: Hide did not answer in time.", retryFocus: { sourcePaneId: "parent", targetPaneId: "child", label: "child task" } }]);
+  actions.followRelation("parent", "child", "child task");
+  expect(sent).toHaveLength(2);
+  expect(corner()).toEqual([]);
+  expect(useUiStore.getState().relation).toMatchObject({ sourcePaneId: "parent", targetPaneId: "child" });
 });
