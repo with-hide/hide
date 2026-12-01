@@ -2588,7 +2588,6 @@ async fn input(
     let engine_key = engine_key.and_then(pane::engine_key);
     let choice = choice.map(str::to_owned);
     let asked_key = key.clone();
-    let agent_kind = agent.agent_kind.clone();
     let leftover = leftover.map(str::to_owned);
     // The blocking write owns settlement even if its async caller is cancelled.
     // A panic or a queued closure dropped at shutdown conservatively settles Uncertain.
@@ -2634,13 +2633,23 @@ async fn input(
                 .collect();
             let pressed;
             let words;
+            // The agent kind whose terminal input the write reads first, where
+            // the core trusts its read (`Core::composer_kind`); empty, none.
+            let composer: String;
             let interrupting: Vec<String>;
             let interrupt_keys: Vec<&str>;
             let typed = match (&text, engine_key, &chosen) {
-                (None, None, None) if leftover.is_some() => Typed::Left {
-                    words: leftover.as_deref().unwrap_or_default(),
-                    agent: &agent_kind,
-                },
+                (None, None, None) if leftover.is_some() => {
+                    composer = writer
+                        .config
+                        .core
+                        .composer_kind(&core_pane_id)
+                        .map_err(|_| "unavailable")?;
+                    Typed::Left {
+                        words: leftover.as_deref().unwrap_or_default(),
+                        agent: &composer,
+                    }
+                }
                 (None, None, None) if interrupt => {
                     interrupting = writer
                         .config
@@ -2667,9 +2676,14 @@ async fn input(
                 }
                 (Some(text), _, _) => {
                     words = reply_words(&writer, connection, &device_id, text, &stages)?;
+                    composer = writer
+                        .config
+                        .core
+                        .composer_kind(&core_pane_id)
+                        .map_err(|_| "unavailable")?;
                     Typed::Words {
                         text: &words,
-                        agent: &agent_kind,
+                        agent: &composer,
                     }
                 }
                 (None, Some(key), _) => {
@@ -3019,6 +3033,47 @@ mod tests {
         )
         .await;
         assert_ne!(reason(&own), Some("stale"));
+    }
+
+    /// words-back: `그대로 보내기` carries the strip's words and nothing else: beside words, a key, a choice, files or
+    /// ■, or with blank words, nothing is reserved or written.
+    #[tokio::test]
+    async fn send_as_is_is_refused_beside_anything_else_or_with_blank_words() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        let listed = asking_projection("question", 5);
+        for (request, fields) in [
+            (
+                "with-text",
+                json!({"leftover": "로그인 버그 고쳐줘", "text": "yes"}),
+            ),
+            (
+                "with-key",
+                json!({"leftover": "로그인 버그 고쳐줘", "key": "enter"}),
+            ),
+            (
+                "with-stop",
+                json!({"leftover": "로그인 버그 고쳐줘", "interrupt": true}),
+            ),
+            (
+                "with-choice",
+                json!({"leftover": "로그인 버그 고쳐줘", "choice": "allow", "turn": "5", "kind": "permission"}),
+            ),
+            ("blank", json!({"leftover": "  "})),
+        ] {
+            let answer = input(
+                &mobile,
+                0,
+                "phone-a",
+                &input_message(request, fields),
+                &listed,
+                None,
+            )
+            .await;
+            assert_eq!(reason(&answer), Some("invalid_request"), "{request}");
+            assert_eq!(mobile.claimed_input("phone-a", request), None, "{request}");
+        }
     }
 
     /// A choice is written only for the ask the phone's open detail showed, named by its turn and kind, and only one
