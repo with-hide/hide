@@ -246,7 +246,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
     const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
-    const rows = [row("w1:1a", "1a Desk 방", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
+    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       rows: thread(job.pane_id!, rowsPage()),

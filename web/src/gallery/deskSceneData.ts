@@ -106,7 +106,7 @@ export function storyJobs(now: number): Record<string, DeskJob> {
     job("release", "release 노트 초안", { activity: "done", summary: "초안을 notes.md에 썼어요", outputs: [OUTPUTS.notes], changed_at_unix_ms: now - 62 * MINUTE }),
     job("record", "record-now", { activity: "asking", ask: "approval", question: "rm -rf web/dist", agent_kind: "codex", changed_at_unix_ms: now - 2 * MINUTE }),
     job("conductor", "Desk 1차", { now: "Conductor · ui 다듬기 외 1", mission: MISSION, workers: ["w1:1a", "w1:1b"], changed_at_unix_ms: now - 22 * MINUTE }),
-    job("1a", "1a Desk 방", { activity: "done", read: true, location: { kind: "worktree", label: "feat/desk-host" }, summary: "리뷰 기다림", pull_requests: [{ number: 1905, state: "pending" }], agent_kind: "codex" }),
+    job("1a", "1a 방 화면", { activity: "done", read: true, location: { kind: "worktree", label: "feat/desk-host" }, summary: "리뷰 기다림", pull_requests: [{ number: 1905, state: "pending" }], agent_kind: "codex" }),
     job("1b", "1b 스레드 화면", { location: { kind: "worktree", label: "feat/desk-thread" }, now: "ThreadView 턴 묶기", changed_at_unix_ms: now - 6 * MINUTE }),
     job("reel", "reel 자막 수정", { project: { workspace_id: "creator", label: "creator" }, location: { kind: "checkout", label: "creator" }, machine: "mini", disconnected: true, now: "자막 타이밍 맞추는 중", agent_kind: "codex", changed_at_unix_ms: now - 31 * MINUTE }),
   ];
