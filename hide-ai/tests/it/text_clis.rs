@@ -18,6 +18,39 @@ use hide_ai::{
 };
 use serde_json::{Value, json};
 
+#[test]
+fn a_signed_out_agy_reads_as_signed_out_and_is_never_started_in_print_mode() {
+    // agy 1.5.20 signed out: `agy models` says so and exits, while print mode
+    // starts its interactive sign-in, opening a browser and waiting for a
+    // code; the stand-in's print mode records the start and waits as that
+    // sign-in would, past the test's patience.
+    let fake = agy_fake(json!([
+        { "when": ["models"], "exit": 1, "stderr": "Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.\n" },
+        { "when": ["-p"], "sleep": 120 },
+    ]));
+    let (home, _) = agy_home(true);
+    let backend =
+        hide_ai::AntigravityCliBackend::with_home(fake.config(""), Some(home.path().to_path_buf()));
+    assert_eq!(backend.availability(), Availability::NeedsLogin);
+    assert_eq!(
+        backend.models(),
+        ModelCatalog::Unknown {
+            reason: "antigravity_not_authenticated".to_owned()
+        }
+    );
+    assert_eq!(
+        backend.usage_text(&CancelToken::new()).unwrap_err(),
+        hide_ai::UsageError::NotAuthenticated
+    );
+    let starts = fake.starts();
+    assert_eq!(starts.len(), 3);
+    for start in &starts {
+        let args = argv(start);
+        assert!(args.iter().any(|arg| arg == "models"), "{args:?}");
+        assert!(!args.iter().any(|arg| arg == "-p"), "{args:?}");
+    }
+}
+
 /// The stand-in: records what it was started with, appends a line to the
 /// file each `append_args` flag names (as a CLI writes its log), then answers
 /// the first rule whose `when` words are all among its arguments.
@@ -541,7 +574,7 @@ fn agy_answers_in_its_trusted_folder_with_the_prompt_on_stdin_and_no_program_on_
     let content = message["message"]["content"].as_str().unwrap();
     assert!(content.contains("secret-transcript-marker"));
     assert_names_the_language(content);
-    // No browser opener and no hook shell can be found, and agy never updates itself here.
+    // No hook shell can be found, and agy never updates itself here.
     let path = start["env"]["PATH"].as_str().unwrap();
     assert!(!Path::new(path).exists(), "{path}");
     assert_eq!(start["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"], "1");
@@ -607,7 +640,9 @@ fn each_kind_of_agy_child_keeps_only_its_last_log_in_hides_folder() {
     let folder = home.path().join(".hide/ai/antigravity-logs");
     assert!(hide_platform::fs::private::is_private(&folder).unwrap());
     let starts = fake.starts();
-    assert_eq!(starts.len(), 6);
+    // Each round: the request, the model list, and the usage read's own
+    // model list before `/usage`.
+    assert_eq!(starts.len(), 8);
     for (kind, word) in [
         ("request.log", "stream-json"),
         ("models.log", "models"),
@@ -655,9 +690,10 @@ fn no_agy_child_starts_while_its_log_file_cannot_be_emptied() {
         matches!(&models, Availability::Unavailable { reason } if reason.starts_with("antigravity_models_log_unavailable:")),
         "{models:?}"
     );
+    // The usage read stops at its model list, which it asks first.
     let usage = backend.usage_text(&CancelToken::new());
     assert!(
-        matches!(&usage, Err(hide_ai::UsageError::Failed(code)) if code.starts_with("antigravity_usage_log_unavailable:")),
+        matches!(&usage, Err(hide_ai::UsageError::Failed(code)) if code.starts_with("antigravity_models_log_unavailable:")),
         "{usage:?}"
     );
     assert!(fake.starts().is_empty(), "no agy child was started");

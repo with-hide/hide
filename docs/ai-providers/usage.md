@@ -72,6 +72,7 @@ Only the summary a CLI with no subscription sign-in prints (its `Total duration 
 The snapshot carries cause codes, not screen wording: the web gives a sign-in action only for an authentication failure and keeps network diagnostics out of the screen.
 
 For Antigravity, the core's own node runs `agy --log-file <log> -p /usage --output-format json` through `AntigravityCliBackend::usage_text`, with the same environment as a request and no model turn (`hide-host/src/usage.rs`).
+It runs `agy models` first and `/usage` only when that listed a model: print mode starts a signed-out agy's browser sign-in ([Antigravity](providers.md#antigravity)), so a signed-out agy reads as `NotAuthenticated` from the model list alone, and a list it cannot read fails the read with `antigravity_models_unreadable`.
 Each read starts agy's whole runtime, its language server included, and takes about 5.5 s (measured 2026-10-18 on agy 1.4.0); its log goes to `usage.log` as described under [Antigravity](providers.md#antigravity).
 The parser (`hide-core/src/usage/limits/antigravity.rs`) reads `/command/data/groups`: each group of models shares weekly buckets that say what fraction is left and when it refills, the `gemini-weekly` bucket is the account's weekly window, and every other group's weekly bucket is a window scoped to that group's models; agy has no five-hour or monthly window.
 A sign-in answer is `NotAuthenticated`, and a frame with no groups is `FormatChanged`.

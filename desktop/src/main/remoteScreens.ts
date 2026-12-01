@@ -77,6 +77,8 @@ export type RemoteScreensDeps = {
   daemon: () => Daemon | null;
   /** The resolved shortcuts, to give ⌥⌘n back to the shell's rail. */
   registry: () => readonly Command[];
+  /** The stored set they were resolved from (`menuBindings`), which a screen's page runs as this window's own screen does. */
+  bindings: () => Readonly<Record<string, string>>;
   /** The window's own color, which a screen wears until its page paints. */
   background: string;
   /** The language this window is in, which a screen's page says its words in while its own machine chose none. */
@@ -317,7 +319,7 @@ export class RemoteScreens {
   }
 
   /**
-   * This window's language changed, or it entered or left fullscreen: every
+   * This window's language or shortcuts changed, or it entered or left fullscreen: every
    * loaded page hears it, even when its width did not move (always 0 on
    * Windows and Linux); a page drops a viewer that says nothing new.
    */
@@ -338,7 +340,7 @@ export class RemoteScreens {
     return Math.round((buttonsCover(chrome, screen.bounds.x / zoom) * zoom) / screen.view.webContents.getZoomFactor());
   }
 
-  /** Tells a loaded page what this window calls its machine, the language it is in, its display choices and what its buttons cover. */
+  /** Tells a loaded page what this window calls its machine, the language it is in, its display choices, what its buttons cover and its shortcuts. */
   private tellViewer(screen: Screen): void {
     if (screen.state === "shown") this.sendViewer(screen);
   }
@@ -351,7 +353,7 @@ export class RemoteScreens {
    */
   private sendViewer(screen: Screen): void {
     if (screen.view.webContents.isDestroyed()) return;
-    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons });
+    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons, bindings: this.deps.bindings() });
   }
 
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */
@@ -655,7 +657,8 @@ export class RemoteScreens {
       this.forget(device, "reloaded");
       this.deps.browsers?.()?.remoteReset(screen.source);
     });
-    // ⌥⌘n chooses a computer tile, which is this window's rail, not the screen's (B47).
+    // ⌥⌘n chooses a computer tile, which is this window's rail, not the screen's (B47);
+    // the page runs this window's set too, so it is stopped here, before the page hears it.
     contents.on("before-input-event", (event, input: Input) => {
       if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter" || input.key === " ")) screen.pressedAt = this.deps.now?.() ?? Date.now();
       // A hold that started in one of its pages ends here as it would in the page.

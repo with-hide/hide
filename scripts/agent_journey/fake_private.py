@@ -1,11 +1,10 @@
 """Admission and operator watch for a local keyless journey, never a login run."""
 
-import json
 import os
 from pathlib import Path
 import stat
 
-from agent_live_check.protection import MAX_CONFIG_FILES, ProtectionError, shared_configuration_bytes, write_private
+from agent_live_check.protection import MAX_CONFIG_FILES, ProtectionError, shared_configuration_bytes
 from . import claude_watch, database_watch
 from .watch_markers import MAX_SCAN_BYTES, Markers
 
@@ -122,28 +121,3 @@ def exception(row, pin):
     if not fields or any(not update.get(field) for field in fields):
         return "The adapter declares no auto-update disable policy."
     return None
-
-
-def configure_update(declaration, home, path=None):
-    """Apply the Rust declaration after the provider config, before any CLI
-    starts: in the default account under `home`, or in the file `path` names,
-    the same file of a profile's own account."""
-    update = declaration["auto_update"]
-    if update["kind"] == "environment":
-        return {update["name"]: update["value"]}
-    path = path or home / update["path"]
-    value = json.loads(update["value"])
-    replacement = path.with_suffix(path.suffix + ".next")
-    if path.suffix == ".toml":
-        # Root TOML values must precede the provider's tables.
-        write_private(replacement, (f'{update["key"]} = {update["value"]}\n' + path.read_text()).encode())
-    elif path.suffix == ".json":
-        data = json.loads(path.read_text())
-        data[update["key"]] = value
-        write_private(replacement, json.dumps(data).encode())
-    elif path.suffix in (".yml", ".yaml"):
-        write_private(replacement, (f'{update["key"]}: {update["value"]}\n' + path.read_text()).encode())
-    else:
-        raise ProtectionError("unsupported_update_config_format")
-    replacement.replace(path)
-    return {}

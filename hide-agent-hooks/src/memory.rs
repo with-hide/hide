@@ -4,13 +4,22 @@
 //! with its own hook request (`crate::hook_request`, what `hide workspace
 //! memory` sends), the same pane proof and node link its letters come by,
 //! and fails open: no answer before its deadline is a turn without Memory.
+//!
+//! A session start is the one moment Claude Code, Codex and Antigravity are
+//! given what a start gives (the Hide global instruction, Memory's index, the
+//! Project's other sessions), so a start that missed some of it leaves that
+//! owed ([`StartOwed`]) in the pane's record of the session, and the
+//! session's next prompts ask for it again until it is given
+//! ([`prompt_memory_until`]), as OpenCode's, Pi's and omp's script keeps
+//! asking with each prompt.
 
+use crate::counters::{self, Reporter};
 use crate::delivery::{self, Failure, Stages};
 use crate::hook_request::HookCommand;
 use crate::runtime::{AgentRuntime, HookEvent, hook_stdout_with_context};
 use hide_memory::HOOK_INPUT_LIMIT_BYTES;
 use hide_memory::hook::{HookContext, HookOutcome};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -30,6 +39,19 @@ pub enum HookMemoryOutcome {
     Deadline,
     InputTooLarge,
     ProjectUnresolved,
+}
+
+/// What a session's start did not give its agent, which a later prompt still
+/// owes it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartOwed {
+    /// The core answered the start without Memory's index, because its read
+    /// did not end in time or its store could not be read then: the global
+    /// instruction and the other sessions came with that answer.
+    Index,
+    /// The start's ask had no answer, so nothing of it came.
+    Whole,
 }
 
 #[derive(Debug, Deserialize)]
@@ -62,31 +84,48 @@ pub fn read_bounded(mut input: impl Read) -> io::Result<(Vec<u8>, bool)> {
 }
 
 /// The Memory the core gives the hook for `bytes`, the runtime's payload,
-/// before `deadline`; a failure is recorded under `home`.
+/// before `deadline`, and what the session's start owes it after this ask: a
+/// start's own answer says it, and a prompt asks again for what the start
+/// `owed` ([`prompt_memory_until`]). A failure is recorded under `home`.
 pub fn project_memory_until(
     runtime: AgentRuntime,
     event: HookEvent,
+    owed: Option<StartOwed>,
     bytes: &[u8],
     exceeded: bool,
     home: &Path,
     deadline: Instant,
-) -> MemoryContext {
-    if exceeded {
-        MemoryContext::without(HookMemoryOutcome::InputTooLarge)
-    } else {
-        match serde_json::from_slice::<HookInput>(bytes) {
-            Ok(input) => memory_context_until(
-                MemoryRequest {
-                    runtime_id: runtime.memory_id(),
-                    event,
-                    prompt: input.prompt,
-                    session_id: input.session_id,
-                },
-                home,
-                deadline,
-            ),
-            Err(_) => MemoryContext::without(HookMemoryOutcome::Unavailable),
+) -> (MemoryContext, Option<StartOwed>) {
+    let input = (!exceeded)
+        .then(|| serde_json::from_slice::<HookInput>(bytes).ok())
+        .flatten();
+    let Some(input) = input else {
+        let context = MemoryContext::without(if exceeded {
+            HookMemoryOutcome::InputTooLarge
+        } else {
+            HookMemoryOutcome::Unavailable
+        });
+        let owed = match event {
+            HookEvent::SessionStart => context.start_owed(),
+            _ => owed,
+        };
+        return (context, owed);
+    };
+    let request = MemoryRequest {
+        runtime_id: runtime.memory_id(),
+        event,
+        prompt: input.prompt,
+        session_id: input.session_id,
+    };
+    match event {
+        HookEvent::UserPromptSubmit => prompt_memory_until(request, owed, home, deadline),
+        HookEvent::SessionStart => {
+            let context = memory_context_until(request, home, deadline);
+            let owed = context.start_owed();
+            (context, owed)
         }
+        // No other event asks Memory, and none changes what the start owes.
+        _ => (memory_context_until(request, home, deadline), owed),
     }
 }
 
@@ -127,6 +166,9 @@ pub struct MemoryRequest<'a> {
 pub struct MemoryContext {
     pub context: Option<String>,
     pub outcome: HookMemoryOutcome,
+    /// Whether the core answered the ask: false for one the hook could not
+    /// send, or that had no answer by its deadline.
+    pub answered: bool,
     /// The Hide global instruction a session start carries, in its own slot
     /// and under its own cap, whether or not Memory answered (PRD
     /// memory-self-improve D-31).
@@ -146,10 +188,62 @@ impl MemoryContext {
         Self {
             context: None,
             outcome,
+            answered: false,
             global: None,
             asks: None,
             sessions: None,
         }
+    }
+
+    /// What a session start that got this answer still owes the session:
+    /// everything when the ask had no answer, the index when the core
+    /// answered without reading Memory, and nothing once Memory answered,
+    /// with its index, with none to give or as off for the Project.
+    pub fn start_owed(&self) -> Option<StartOwed> {
+        match self.outcome {
+            _ if !self.answered => Some(StartOwed::Whole),
+            HookMemoryOutcome::Provided { .. }
+            | HookMemoryOutcome::Empty
+            | HookMemoryOutcome::Disabled => None,
+            HookMemoryOutcome::Unavailable
+            | HookMemoryOutcome::Deadline
+            | HookMemoryOutcome::InputTooLarge
+            | HookMemoryOutcome::ProjectUnresolved => Some(StartOwed::Index),
+        }
+    }
+
+    /// This prompt's context with `start`, the answer to the session start
+    /// asked again for what the start `owed`, and what the start owes after
+    /// it. The index and the prompt's cards share Memory's one quota
+    /// ([`bounded_capsule`]), where an index that does not fit stays owed;
+    /// the global instruction and the other sessions come only to a session
+    /// whose start gave none of it.
+    fn with_owed_start(self, start: Self, owed: StartOwed) -> (Self, Option<StartOwed>) {
+        if !start.answered {
+            return (self, Some(owed));
+        }
+        let still = start.start_owed();
+        let whole = owed == StartOwed::Whole;
+        let (context, index_kept) = bounded_capsule(
+            start.context.as_deref().unwrap_or_default(),
+            self.context.as_deref().unwrap_or_default(),
+        );
+        let global = start.global.filter(|_| whole);
+        let sessions = crate::runtime::open_sessions_within_limit(
+            global.as_deref(),
+            start.context.as_deref(),
+            start.sessions.as_deref().filter(|_| whole),
+        )
+        .map(str::to_owned);
+        (
+            Self {
+                context,
+                global: global.or(self.global),
+                sessions: sessions.or(self.sessions),
+                ..self
+            },
+            still.or((!index_kept).then_some(StartOwed::Index)),
+        )
     }
 
     /// A session start's whole context: the global instruction, Memory's
@@ -265,9 +359,64 @@ pub fn memory_context_until(
     MemoryContext {
         context: answer.context,
         outcome: answer.outcome.into(),
+        answered: true,
         global: answer.global,
         asks: answer.asks,
         sessions: answer.sessions,
+    }
+}
+
+/// A prompt's Memory for `request`, and with it what the session's start
+/// still `owed` it, asked again as a session start; the second value is what
+/// the start owes after this prompt, for [`keep_start_owed`] once the context
+/// reached the agent. The prompt is asked first, since its cards come before
+/// the index in Memory's quota and both asks share `deadline`.
+pub fn prompt_memory_until(
+    request: MemoryRequest<'_>,
+    owed: Option<StartOwed>,
+    home: &Path,
+    deadline: Instant,
+) -> (MemoryContext, Option<StartOwed>) {
+    let Some(owed) = owed else {
+        return (memory_context_until(request, home, deadline), None);
+    };
+    let start = MemoryRequest {
+        runtime_id: request.runtime_id,
+        event: HookEvent::SessionStart,
+        prompt: None,
+        session_id: request.session_id.clone(),
+    };
+    let prompt = memory_context_until(request, home, deadline);
+    prompt.with_owed_start(memory_context_until(start, home, deadline), owed)
+}
+
+/// Keeps what the start of `who`'s session in `pane` still owes it, in the
+/// pane's record of the session ([`counters::owe_start`]). A record that
+/// could not be written is `memory_owed_record`: the session goes on without
+/// what its start missed.
+pub fn keep_start_owed(home: &Path, pane: &str, who: Reporter<'_>, owed: Option<StartOwed>) {
+    if counters::owe_start(home, pane, who, owed).is_err() {
+        delivery::diagnose(home, "memory_owed_record");
+    }
+}
+
+/// Keep complete envelopes so a signed receipt never names a cut card.
+/// Prompt bodies take priority; a deferred index is asked again next turn.
+/// Letters are appended by the caller after this Memory-only quota.
+pub fn bounded_capsule(index: &str, bodies: &str) -> (Option<String>, bool) {
+    use hide_memory::hook::{RENDERED_TOKEN_LIMIT, estimated_tokens};
+    if estimated_tokens(bodies) > RENDERED_TOKEN_LIMIT {
+        return (
+            (!index.is_empty() && estimated_tokens(index) <= RENDERED_TOKEN_LIMIT)
+                .then(|| index.to_owned()),
+            true,
+        );
+    }
+    let combined = format!("{index}{bodies}");
+    if estimated_tokens(&combined) <= RENDERED_TOKEN_LIMIT {
+        ((!combined.is_empty()).then_some(combined), true)
+    } else {
+        ((!bodies.is_empty()).then(|| bodies.to_owned()), false)
     }
 }
 
@@ -334,6 +483,7 @@ mod tests {
                      asks: Option<&str>| MemoryContext {
             context: context.map(Into::into),
             outcome: HookMemoryOutcome::Empty,
+            answered: true,
             global: global.map(Into::into),
             asks: asks.map(Into::into),
             sessions: sessions.map(Into::into),
@@ -406,6 +556,137 @@ mod tests {
                 "{session:?} recorded a cause for a session it never read"
             );
         }
+    }
+
+    #[test]
+    fn a_first_prompt_keeps_its_whole_signed_body_within_the_shared_quota() {
+        let index = format!(
+            "<hide-memory-index>{}</hide-memory-index>",
+            "index ".repeat(600)
+        );
+        let bodies = format!(
+            "<hide-memory-context>{}</hide-memory-context><hide-memory-receipt items=\"m1@2\" auth=\"synthetic\" />",
+            "body ".repeat(600)
+        );
+        let (capsule, index_kept) = bounded_capsule(&index, &bodies);
+        let capsule = capsule.unwrap();
+        assert!(!index_kept);
+        assert_eq!(capsule, bodies);
+        assert!(hide_memory::hook::estimated_tokens(&capsule) <= 1200);
+        let (capsule, index_kept) = bounded_capsule(
+            "<hide-memory-index>one</hide-memory-index>",
+            "<hide-memory-context>two</hide-memory-context>",
+        );
+        assert!(index_kept);
+        assert!(
+            capsule
+                .unwrap()
+                .contains("one</hide-memory-index><hide-memory-context>two")
+        );
+    }
+
+    /// A start owes its session what its answer did not give: nothing once
+    /// Memory answered, the index when the core answered without reading
+    /// it, and everything when the ask had no answer.
+    #[test]
+    fn a_start_owes_what_its_answer_did_not_give() {
+        let answered = |outcome| MemoryContext {
+            answered: true,
+            ..MemoryContext::without(outcome)
+        };
+        for given in [
+            HookMemoryOutcome::Provided { count: 1 },
+            HookMemoryOutcome::Empty,
+            HookMemoryOutcome::Disabled,
+        ] {
+            assert_eq!(answered(given.clone()).start_owed(), None, "{given:?}");
+        }
+        for unread in [HookMemoryOutcome::Unavailable, HookMemoryOutcome::Deadline] {
+            assert_eq!(
+                answered(unread.clone()).start_owed(),
+                Some(StartOwed::Index),
+                "{unread:?}"
+            );
+            assert_eq!(
+                MemoryContext::without(unread).start_owed(),
+                Some(StartOwed::Whole)
+            );
+        }
+    }
+
+    /// A prompt carries what its session's start owed once the start's ask
+    /// is answered: the index beside the prompt's own cards, and the global
+    /// instruction and the other sessions only for a start that gave none.
+    #[test]
+    fn a_prompt_carries_what_the_start_owed_once_it_is_answered() {
+        const INDEX: &str = "<hide-memory-index>index</hide-memory-index>\n";
+        const CARDS: &str = "<hide-memory-context>cards</hide-memory-context>\n";
+        let prompt = MemoryContext {
+            context: Some(CARDS.into()),
+            outcome: HookMemoryOutcome::Provided { count: 1 },
+            answered: true,
+            global: None,
+            asks: Some("<asks/>\n".into()),
+            sessions: None,
+        };
+        let start = MemoryContext {
+            context: Some(INDEX.into()),
+            outcome: HookMemoryOutcome::Provided { count: 1 },
+            answered: true,
+            global: Some("<global/>\n".into()),
+            asks: None,
+            sessions: Some("<sessions/>\n".into()),
+        };
+        let (given, still) = prompt
+            .clone()
+            .with_owed_start(start.clone(), StartOwed::Index);
+        assert_eq!(still, None);
+        assert_eq!(
+            given.joined(),
+            Some(format!("{INDEX}{CARDS}<asks/>\n")),
+            "the start already gave the instruction and the sessions"
+        );
+        let (given, still) = prompt
+            .clone()
+            .with_owed_start(start.clone(), StartOwed::Whole);
+        assert_eq!(still, None);
+        assert_eq!(
+            given.joined(),
+            Some(format!("<global/>\n{INDEX}{CARDS}<sessions/>\n<asks/>\n"))
+        );
+        // No answer again: the prompt is its own, and the start owes the same.
+        let unanswered = MemoryContext::without(HookMemoryOutcome::Deadline);
+        assert_eq!(
+            prompt.clone().with_owed_start(unanswered, StartOwed::Whole),
+            (prompt.clone(), Some(StartOwed::Whole))
+        );
+        // Answered without Memory: what came is given, and the index is owed.
+        let unread = MemoryContext {
+            context: None,
+            outcome: HookMemoryOutcome::Deadline,
+            ..start.clone()
+        };
+        let (given, still) = prompt.clone().with_owed_start(unread, StartOwed::Whole);
+        assert_eq!(still, Some(StartOwed::Index));
+        assert_eq!(
+            given.joined(),
+            Some(format!("<global/>\n{CARDS}<sessions/>\n<asks/>\n"))
+        );
+        // An index that does not fit beside the prompt's cards waits.
+        let large = |name: &str| format!("<{name}>{}</{name}>", "word ".repeat(600));
+        let (given, still) = MemoryContext {
+            context: Some(large("hide-memory-context")),
+            ..prompt.clone()
+        }
+        .with_owed_start(
+            MemoryContext {
+                context: Some(large("hide-memory-index")),
+                ..start
+            },
+            StartOwed::Index,
+        );
+        assert_eq!(still, Some(StartOwed::Index));
+        assert_eq!(given.context, Some(large("hide-memory-context")));
     }
 
     #[test]
@@ -527,14 +808,17 @@ mod tests {
         }))
         .unwrap();
 
-        let memory = project_memory_until(
+        let (memory, owed) = project_memory_until(
             AgentRuntime::Codex,
             HookEvent::SessionStart,
+            None,
             &payload,
             false,
             temp.path(),
             Instant::now(),
         );
+        // Nothing of the start came, so all of it is still owed.
+        assert_eq!(owed, Some(StartOwed::Whole));
 
         assert_eq!(memory.outcome, HookMemoryOutcome::Deadline);
         let output = hook_output(

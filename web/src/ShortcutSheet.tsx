@@ -2,11 +2,10 @@ import type { Actions } from "./actions";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Kbd } from "./components/ui/kbd";
 import { Hint } from "./components/ui/tooltip";
-import { hostKind, keySystem } from "./host";
-import { resolvedRegistry, sheetRows, storedBindings, type Command } from "./shortcuts";
-import { useShellStore } from "./store";
+import { keySystem } from "./host";
+import { sheetRows, type Command } from "./shortcuts";
 import { useInterfaceTranslation } from "./i18n/client";
-import { commandGroupTitle, passthroughText, sheetRowTitle } from "./shortcutLabels";
+import { commandGroupTitle, passthroughText, sheetRowTitle, useScreenShortcuts } from "./shortcutLabels";
 
 // The sheet is generated from the registry (PRD S2 B11): every mapping of the
 // running host by group, a "moved for Chrome" note on the chords Chrome
@@ -21,10 +20,8 @@ export function ShortcutSheet({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   // The sheet reads the same effective registry the window listener runs, so
   // a rebound pane chord is what it lists (PRD S5 B9).
-  const host = hostKind();
   const system = keySystem();
-  const stored = useShellStore((s) => storedBindings(s.rest?.ui_state, host));
-  const { registry, diagnostic } = resolvedRegistry(stored, host, system);
+  const { host, registry, diagnostic } = useScreenShortcuts();
   // The gate in App.tsx only mounts this component while the overlay is
   // "shortcuts", so the dialog is always open here; closing it (Escape, a
   // click outside, or the trigger elsewhere) toggles that overlay off.
