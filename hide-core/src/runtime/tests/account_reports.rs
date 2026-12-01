@@ -17,6 +17,7 @@ fn profile(id: &str, name: &str, folder: &str) -> ProfileSnapshot {
         account: Some(folder.to_owned()),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,
@@ -64,6 +65,7 @@ fn started(runtime: &mut Runtime, pane: &str, session: &str, folder: Option<&str
         ),
         refused: None,
         asked: None,
+        background: None,
     };
     runtime
         .ingest_hook_status(crate::node::TEST_NODE, pane, &report)
@@ -196,6 +198,7 @@ fn a_wrapper_that_runs_another_account_is_read_there_and_warns_on_its_profile() 
                     account: Some(hide_agent_adapter::AccountRef::Folder(folder.into())),
                     program: None,
                     env_keys: Vec::new(),
+                    empty_env_keys: Vec::new(),
                     env: None,
                     version: 1,
                     removing: false,
@@ -336,6 +339,7 @@ fn a_wrapper_warning_follows_the_profiles_last_start() {
             account: None,
             refused: None,
             asked: None,
+            background: None,
         };
         runtime
             .ingest_hook_status(crate::node::TEST_NODE, "p2", &status)

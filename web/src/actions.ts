@@ -35,7 +35,8 @@ import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agen
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
 import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
-import { RELATION_ANSWER_TIMEOUT_MS, relationState } from "./lineage";
+import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
+import { failRelation, RELATION_NOTICE } from "./relationAnswer";
 import { frontDeviceId, localDeviceId, railShown } from "./devices";
 import { machineName, windowDeviceId } from "./screenMachine";
 import { allAgents, boardProjects } from "./navigation";
@@ -100,7 +101,7 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -108,7 +109,7 @@ import { visitSessionTerminal } from "./sessionDrafts";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
 import { isRemoteView, remoteBridge, remoteClipboard, type RemoteWork, type ShownGuestPane } from "./remoteView";
-import { isLocalNetworkHost, isLoopbackHost } from "./loopbackHost";
+import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
 import { closeShortcutPolicy, drawnViews, keyboardCommandOwner, keyboardInputRevision, keyboardOwner, newTabPolicy } from "./viewFocus";
@@ -467,14 +468,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const followRelation = (sourcePaneId: string, targetPaneId: string, label: string) => {
     // This computer's work on a paired machine opens in that machine's tile, as every open of it does (D-55).
     if (showOwnWorkThere(targetPaneId)) return;
-    const current = ui().relation;
-    if (current?.targetPaneId === targetPaneId && relationState(current, rest()?.status?.pane_focus_request, translate)?.phase === "pending") return;
+    if (ui().relation?.targetPaneId === targetPaneId) return;
     const requestId = remoteRequestId();
+    // A new ask makes an earlier one's failure in the corner moot.
+    ui().dismissNotices((notice) => notice.key === RELATION_NOTICE);
     ui().setRelation({ requestId, sourcePaneId, targetPaneId, label });
     setTimeout(() => {
       const asked = ui().relation;
-      if (asked?.requestId !== requestId || relationState(asked, rest()?.status?.pane_focus_request, translate)?.phase !== "pending") return;
-      ui().setRelation({ ...asked, timedOut: true });
+      if (asked?.requestId === requestId) failRelation(asked, translate("agents.relation.timeout", { name: label }), true);
     }, RELATION_ANSWER_TIMEOUT_MS);
     ui().setScreen({ kind: "workspace" });
     dispatch(openPaneEvent(targetPaneId, { requestId, report: true }).event);
@@ -1938,11 +1939,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "kit_store", payload: { device_id: deviceId, request_id: requestId, changes } });
     },
 
-    /** [이 Mac에서 복사] for a device (B28): this Mac's store goes to that device's; the answer lands under `requestId`. */
-    copyStore(deviceId: string, requestId: string) {
-      dispatch({ schema_version: 2, kind: "kit_store_copy", payload: { device_id: deviceId, request_id: requestId } });
-    },
-
     /**
      * The operator's answer to an install or update an agent asked for (B32):
      * `confirm` false declines it; an MCP's key values typed on the confirm
@@ -2160,16 +2156,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     followRelation,
-
-    /** Asks for the failed relationship focus again, as a new request. */
-    retryRelation() {
-      const relation = ui().relation;
-      if (relation) followRelation(relation.sourcePaneId, relation.targetPaneId, relation.label);
-    },
-
-    dismissRelation() {
-      ui().setRelation(null);
-    },
 
     dismissOpening() {
       ui().setOpening(null);
@@ -2460,6 +2446,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "automation_run_result_open", payload: { id, run, key } });
     },
     /** The detail shows the run's terminal (`on`), or no longer does: while it does, the core keeps that terminal open (B15). */
+    /** A pane's terminal this window shows outside its tab, the session's beside Desk, or no longer (`terminalViewing.ts`). */
+    paneViewing(paneId: string, on: boolean) {
+      dispatch({ schema_version: 2, kind: "pane_viewing", payload: { pane_id: paneId, on } });
+    },
+
     automationRunViewing(id: string, run: number, on: boolean, restore: string | null = null) {
       dispatch({ schema_version: 2, kind: "automation_run_viewing", payload: { id, run, on, ...(restore ? { restore } : {}) } });
     },
@@ -2627,6 +2618,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** The fields of Settings › Mission one edit changes (D-31, B48); the core keeps the rest and checks the result before it is kept. */
     setConductorSettings(patch: Partial<import("./snapshot").ConductorSettings>) {
       dispatch({ schema_version: 2, kind: "conductor_settings_set", payload: patch });
+    },
+
+    /** Settings of the computer this window shows: ask this window's computer for its settings to copy there (mission-121). The core knows whose view sent it. */
+    askSettingsCopy() {
+      dispatch({ schema_version: 2, kind: "settings_copy_ask", payload: {} });
+    },
+
+    /** Copy the chosen items of that offer onto the computer shown; a failed item's Retry sends it alone. */
+    applySettingsCopy(items: readonly import("./settingsCopy").SettingsCopyItem[]) {
+      dispatch({ schema_version: 2, kind: "settings_copy_apply", payload: { items: [...items] } });
     },
 
     /**
@@ -2916,15 +2917,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       else this.focusPane(paneId);
     },
 
-    /** The shared chord opens Desk's adjacent terminal, or toggles the focused pane in place. */
+    /**
+     * The shared chord toggles a session's conversation and its terminal in place: the session panel beside Desk
+     * (its terminal drawn there, `deskRoom.terminal`), or the focused pane.
+     */
     deskTerminal() {
       const state = ui();
       if (state.screen?.kind === "desk") {
         const pane = state.deskRoom.session;
         if (!pane) return;
-        useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
-        state.setDeskReturn(pane);
-        return this.openAgent(pane);
+        if (!state.deskRoom.terminal) useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
+        state.setDeskRoom(toggleDeskTerminal);
+        return;
       }
       const owner = keyboardOwner();
       const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;
@@ -4147,6 +4151,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     readOlderThread(generation: number) {
       dispatch({ schema_version: 2, kind: "session_thread_older", payload: { generation } });
     },
+    /** The page after the newest one a detached thread holds (a find moved it to an older hit); the one that reaches the record's end makes it live again. */
+    readNewerThread(generation: number) {
+      dispatch({ schema_version: 2, kind: "session_thread_newer", payload: { generation } });
+    },
+    /** A detached thread read again from its newest page, as an open reads it. */
+    readLatestThread(generation: number) {
+      dispatch({ schema_version: 2, kind: "session_thread_latest", payload: { generation } });
+    },
+    /**
+     * A find over the open thread's whole record: a term other than the find's searches it (sent on Enter, not on each
+     * key), the same term steps (`1` older, `-1` newer), and an empty term ends it.
+     */
+    findInThread(generation: number, term: string, step: -1 | 0 | 1) {
+      dispatch({ schema_version: 2, kind: "session_thread_find", payload: { generation, term, step } });
+    },
     closeThread() {
       dispatch({ schema_version: 2, kind: "session_thread_close", payload: {} });
     },
@@ -4286,7 +4305,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * hands the question to the core, which opens the agent's search or
      * answers that this pane's find bar should open (`FindBar` acts on the
      * answer); any other pane's find bar opens now. The core searches a
-     * device pane through that device's engine.
+     * device pane through that device's engine. A pane that shows its
+     * conversation opens the bar on the conversation's whole record.
      */
     openFind(target?: string) {
       if (ui().overlay === "find") {
@@ -4296,6 +4316,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // A pointed-at pane is focused by the pointing; the find bar follows the
       // focused pane, so only the agent's own search needs the target named.
       const paneId = target ?? keyboardPane();
+      // A pane that shows its conversation finds in the conversation's record, not in its terminal or the agent's own find.
+      if (paneId && ui().paneConversation?.paneId === paneId) {
+        ui().openOverlay("find");
+        return;
+      }
       const agent = paneId ? contextAgents(rest(), rest()?.navigator?.agents ?? []).find((row) => row.pane_id === paneId) : undefined;
       if (paneId && agent?.own_find) {
         const requestId = remoteRequestId();
@@ -4505,21 +4530,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // The core keeps a Workspace in front while the page shows All projects
       // or an Overview; a display opened there would land out of sight.
       const inFront = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
-      // The default browser is the showing window's machine's, whose
-      // loopback is not another machine's: a link in another computer's
-      // screen to that computer's loopback, LAN or local names, and one in
-      // an SSH device's pane to that device's loopback, opens as a page
-      // here, which reaches it through that machine. A device's LAN or
-      // local name has no way through the device yet, so it keeps the
-      // default browser (docs/BROWSER_DISPLAYS.md, A page in another
-      // computer's screen; Open in default browser).
+      // A device's local-network link opens beside its pane, through the
+      // device, just as a host's local link opens inside its paired screen.
+      // A public modified click keeps the showing computer's browser.
       // Only a Workspace in front opens such a page as that machine's: a
       // page of Desk's desk opened from here would be this machine's (its
       // machine comes from a session's own View alone), so in Desk's room and
       // with no Workspace in front the link goes nowhere rather than to this
       // machine's browser or loopback.
       const onDevice = openerPane !== undefined && remoteTargetOfPane(rest(), openerPane) !== null;
-      const throughThatMachine = isRemoteView() ? localNetworkLink(url) : onDevice && loopbackLink(url);
+      const throughThatMachine = (isRemoteView() || onDevice) && localNetworkLink(url);
       if (throughThatMachine) {
         if (!inFront) return diagnostic("open link: another machine's local address with no Workspace in front");
         this.openBrowser(url, inFront, undefined, undefined, openerPane);
@@ -4802,16 +4822,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
   };
-}
-
-/** Whether `url` is a web address on its machine's loopback. */
-export function loopbackLink(url: string): boolean {
-  try {
-    const address = new URL(url);
-    return (address.protocol === "http:" || address.protocol === "https:") && isLoopbackHost(address.hostname);
-  } catch {
-    return false;
-  }
 }
 
 /** Whether `url` is a web address on its machine's loopback, its LAN or a local name. */

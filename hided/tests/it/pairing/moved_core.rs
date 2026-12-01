@@ -193,7 +193,9 @@ async fn a_core_moved_before_1_2_0_becomes_two_hides_and_its_work_goes_on() {
     // Named as the machine itself names it, links followed: an update puts
     // the next build beside this one, in the install both are builds of.
     std::fs::create_dir(at("i")).unwrap();
-    let old = at("i").canonicalize().unwrap().join(OLD_BUILD);
+    let old = hide_platform::fs::identity::canonical(at("i"))
+        .unwrap()
+        .join(OLD_BUILD);
     std::fs::create_dir(&old).unwrap();
     for name in PROGRAMS {
         let source = match name {
@@ -469,7 +471,7 @@ async fn a_core_moved_before_1_2_0_becomes_two_hides_and_its_work_goes_on() {
     // still its node: a terminal, an agent of the core, a letter it sent and
     // a mission of the core. Folders are named as each machine names them,
     // links followed, which is how a core lists a checkout.
-    let home_of = |home: &str| at(home).canonicalize().unwrap();
+    let home_of = |home: &str| hide_platform::fs::identity::canonical(at(home)).unwrap();
     let project = home_of("mh").join("project");
     checkout(&project);
     let screen = core.screen();

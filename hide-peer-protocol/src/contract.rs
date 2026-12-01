@@ -286,7 +286,7 @@ fn core_messages() -> Vec<CoreMessage> {
         },
         CoreMessage::Call {
             call: 0,
-            from: sample_party(),
+            from: Some(sample_party()),
             ask: Ask::Delivery,
             command: json!({}),
         },
@@ -567,7 +567,8 @@ pub fn shape() -> Value {
             "max_work_branch_bytes": crate::core::MAX_WORK_BRANCH_BYTES,
             "max_work_mark_bytes": crate::core::MAX_WORK_MARK_BYTES,
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store),
+            "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
         },
         "file": {
             "messages": messages(&FileMessage::TYPES, &file_messages()),

@@ -24,11 +24,11 @@ const MAC: &str = "macbook";
 const MINI: &str = "mac-mini";
 const WITHIN: Duration = Duration::from_secs(5);
 
-fn mac_key() -> String {
+pub(super) fn mac_key() -> String {
     "a1".repeat(32)
 }
 
-fn mini_key() -> String {
+pub(super) fn mini_key() -> String {
     "b2".repeat(32)
 }
 
@@ -39,6 +39,9 @@ struct Wire {
     /// How the other core knows this one.
     here: String,
     moved: AtomicUsize,
+    /// What the other core's kit worker reads of its store, in order.
+    exports: Mutex<std::collections::VecDeque<hide_kit::store::StoreExport>>,
+    stores_asked: AtomicUsize,
 }
 
 impl CoreLink for Wire {
@@ -57,20 +60,57 @@ impl CoreLink for Wire {
         call.run(within)
     }
 
+    fn settings(&self, _: &str, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        there.lock().unwrap().core_settings(&self.here)
+    }
+
+    /// The other core's store, read by its kit worker, which the test
+    /// stands in for with the export it set (`Wire::exports`).
+    fn store(&self, _: &str, within: Duration) -> Result<Vec<u8>, String> {
+        self.stores_asked.fetch_add(1, Ordering::SeqCst);
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        let answered = there.lock().unwrap().ask_store_export(&self.here)?;
+        {
+            let mut runtime = there.lock().unwrap();
+            let asked = runtime
+                .take_store_export()
+                .expect("an export was asked for");
+            let export = self.exports.lock().unwrap().pop_front().unwrap_or_default();
+            runtime.ingest_store_export(&asked, Ok(export));
+        }
+        let export = answered
+            .recv_timeout(within)
+            .map_err(|_| "store_timeout")??;
+        Ok(serde_json::to_vec(&export).unwrap())
+    }
+
     fn outbox_moved(&self) {
         self.moved.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-struct Pair {
-    mac: Fixture,
-    mini: Fixture,
+pub(super) struct Pair {
+    pub(super) mac: Fixture,
+    pub(super) mini: Fixture,
     mac_wire: Arc<Wire>,
+    mini_wire: Arc<Wire>,
 }
 
 impl Pair {
+    /// What the MacBook's kit worker reads of its store the next time the
+    /// Mac mini asks for it.
+    pub(super) fn mac_store_reads(&self, export: hide_kit::store::StoreExport) {
+        self.mini_wire.exports.lock().unwrap().push_back(export);
+    }
+
+    /// How many times the Mac mini asked the MacBook for its store.
+    pub(super) fn store_asks(&self) -> usize {
+        self.mini_wire.stores_asked.load(Ordering::SeqCst)
+    }
+
     /// The MacBook opens the Mac mini, and the two are connected.
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         Self::of(Fixture::start(), Fixture::start_on(MINI))
     }
 
@@ -81,16 +121,19 @@ impl Pair {
                 there: Arc::downgrade(&there.runtime),
                 here: key,
                 moved: AtomicUsize::new(0),
+                exports: Mutex::default(),
+                stores_asked: AtomicUsize::new(0),
             });
             here.runtime.lock().unwrap().set_core_link(wire.clone());
             wire
         };
         let mac_wire = wire(&mac, &mini, mac_key());
-        wire(&mini, &mac, mini_key());
+        let mini_wire = wire(&mini, &mac, mini_key());
         let pair = Self {
             mac,
             mini,
             mac_wire,
+            mini_wire,
         };
         pair.paired(true, false, true);
         pair
@@ -99,7 +142,7 @@ impl Pair {
     /// Tells both cores the pairing, as the daemon does: the MacBook opens
     /// the Mac mini when `mac_opens`, the Mac mini the MacBook when
     /// `mini_opens`.
-    fn paired(&self, mac_opens: bool, mini_opens: bool, connected: bool) {
+    pub(super) fn paired(&self, mac_opens: bool, mini_opens: bool, connected: bool) {
         let told = |fixture: &Fixture, key: String, device: &str, name: &str, opens, opened_by| {
             let event = serde_json::to_vec(&json!({
                 "schema_version": SCHEMA_VERSION,
@@ -109,6 +152,7 @@ impl Pair {
                     "opens": if opens { json!("active") } else { Value::Null },
                     "opened_by": if opened_by { json!("active") } else { Value::Null },
                     "connected": connected, "path": if connected { json!("direct") } else { Value::Null },
+                    "settings_copy": connected,
                     "reason": null, "update": null,
                 }]},
             }))

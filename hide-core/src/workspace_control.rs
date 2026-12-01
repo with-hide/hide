@@ -256,10 +256,19 @@ pub struct BrowserRouteSource {
     pub device_id: String,
     /// The checkout a `file:` page reads its own files from, the one whose
     /// root holds the page's file even when another checkout's Workspace
-    /// shows it; the View's own checkout for a web page.
+    /// shows it; the View's own checkout for a web page; for an outside
+    /// file's page, `OUTSIDE_PAGE_ROOT`, standing for its grant's folder.
     pub checkout_path: String,
     pub url: String,
     pub load: u64,
+    /// An outside HTML file's page: the grant of this machine's desktop
+    /// window that holds the file, through which its page and the files it
+    /// declares are read, since the core never holds its path; `url` is then
+    /// `ExternalFile::page_address`. Only another machine's screen is
+    /// answered one (`resolve_for_screen`); a node whose core runs elsewhere
+    /// is not, since its window cannot read this machine's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
 }
 
 /// The `hide browser` page commands, as `workspace info` names them. They

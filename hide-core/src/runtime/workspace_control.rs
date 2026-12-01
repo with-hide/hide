@@ -1,7 +1,7 @@
 //! Pane-scoped queries and actions against the live engine projection.
 
 use super::Runtime;
-use crate::view_layout::DisplayKind;
+use crate::view_layout::{DisplayKind, ExternalKind, OUTSIDE_PAGE_ROOT};
 use crate::workspace_control::{
     Action, ActionMaterial, ActionPreparation, ActionResult, ActionSource, BrowserRouteSource,
     Caller, Context, Query, QueryResult, Refusal, View,
@@ -174,8 +174,28 @@ impl Runtime {
             return None;
         }
         let display = self.view_displays(&key).find(|display| {
-            display.id == view_id && display.kind == DisplayKind::Browser && display.load == load
+            display.id == view_id
+                && matches!(display.kind, DisplayKind::Browser | DisplayKind::External)
+                && display.load == load
         })?;
+        if let Some(file) = &display.external {
+            // An outside HTML file an agent of this machine opened: its page
+            // is read through the window here that granted it, which needs
+            // no engine. Desk's tab panel shows no outside file.
+            if desk || file.kind != ExternalKind::Html || device_id != self.node.as_str() {
+                return None;
+            }
+            return Some(BrowserRouteSource {
+                device_id: device_id.to_owned(),
+                checkout_path: OUTSIDE_PAGE_ROOT.to_owned(),
+                url: file.page_address(),
+                load,
+                grant: Some(file.grant.clone()),
+            });
+        }
+        if display.kind != DisplayKind::Browser {
+            return None;
+        }
         let source = match (desk, &display.origin) {
             (true, Some(origin)) if registered(&origin.device_id, &origin.path) => origin.key(),
             (true, Some(_)) => return None,
@@ -206,6 +226,7 @@ impl Runtime {
             checkout_path: root,
             url,
             load,
+            grant: None,
         })
     }
     fn check_action_request(

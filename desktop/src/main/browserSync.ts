@@ -274,18 +274,19 @@ export function popupBounds(asked: { width?: number; height?: number }, parent: 
 
 /**
  * Web logins are shared across Workspaces; file previews and each remote
- * device's loopback stay separate. Only the core's own node (`node`, null
- * until the shell names it) loads this computer's loopback in the shared one.
+ * device's web pages stay separate, including its existing loopback logins.
+ * An authoritative proxy answer chooses device storage. Without one the
+ * reverse-core window retains its existing loopback/storage rule.
  */
-export function browserPartition(workspace: string, url: string, node: string | null): string {
+export function browserPartition(workspace: string, url: string, node: string | null, route?: Pick<PageRoute, "device" | "proxy_port">): string {
   const separator = workspace.indexOf("\u0000");
   if (separator < 1) throw new Error("Browser Workspace key is missing its device");
-  const device = workspace.slice(0, separator);
+  const device = route?.device ?? workspace.slice(0, separator);
   const address = new URL(url);
   if (address.protocol === "file:") {
     return `persist:hide-browser-file-${createHash("sha256").update(workspace).digest("hex").slice(0, 32)}`;
   }
-  if (device !== node && isLoopbackHost(address.hostname)) {
+  if (route?.proxy_port !== undefined || (device !== node && isLoopbackHost(address.hostname))) {
     return `persist:hide-browser-loopback-${createHash("sha256").update(device).digest("hex").slice(0, 32)}`;
   }
   return "persist:hide-browser-web";
@@ -321,7 +322,7 @@ export function remoteFilePartition(device: string, key: string, pairing: string
 }
 
 /**
- * The storage of the loopback pages of one of that computer's devices
+ * The storage of the web pages of one of that computer's devices
  * (`page`, the device whose page it is, as `/page-route` names it), which
  * load from the route that computer made for them as its own window loads
  * them: one in-memory partition per machine, key, pairing and device, apart
@@ -338,24 +339,19 @@ function pairHash(device: string, key: string, pairing: string): string {
 }
 
 /**
- * Whether a route another computer answers for a page of its screen loads
- * from where it may (TF1): a web page from its own address; a file page
- * only from that computer's own loopback over plain HTTP, and a loopback
- * page of one of its devices (with-hide/hide#3086) only from that
- * computer's own loopback in its own scheme, each a numeric address with a
- * port, which the screen's proxy carries to that computer; never a file, a
- * name, or anything that reaches this computer.
+ * A screen preserves a web page's address and validates the core's device
+ * proxy answer as a whole. File routes keep the existing numeric-loopback
+ * boundary; no address is selected by the screen.
  */
 export function remoteRouteAddress(route: PageRoute): boolean {
+  if (!validPageProxy(route)) return false;
   const file = protocolOf(route.source_url) === "file:";
   if (route.url === route.source_url) return !file;
   try {
-    const source = new URL(route.source_url);
-    if (!file && !isLoopbackHost(source.hostname)) return false;
+    if (!file) return false;
     const address = new URL(route.url);
     const loopback = /^127(?:\.\d{1,3}){3}$/.test(address.hostname) || address.hostname === "[::1]";
-    const scheme = file ? address.protocol === "http:" : address.protocol === source.protocol;
-    return scheme && loopback && address.port !== "" && address.username === "" && address.password === "";
+    return address.protocol === "http:" && loopback && address.port !== "" && address.username === "" && address.password === "";
   } catch {
     return false;
   }
@@ -401,12 +397,21 @@ export function localNetworkReach(raw: string, top: string | null, mainFrame: bo
 }
 
 /** A page's address (`source_url`, the one the core keeps) and the address this Mac loads it from (`url`). */
-export type PageRoute = { url: string; source_url: string };
+export type PageRoute = { url: string; source_url: string; device?: string; proxy_port?: number; proxy_secret?: string };
+
+/** The core's device-proxy answer is complete, or absent for other pages. */
+export function validPageProxy(route: PageRoute): boolean {
+  if (route.proxy_port === undefined && route.proxy_secret === undefined) return true;
+  return typeof route.device === "string" && route.device.length > 0 && route.device.length <= 256
+    && Number.isInteger(route.proxy_port) && route.proxy_port! > 0 && route.proxy_port! <= 65535
+    && typeof route.proxy_secret === "string" && /^[0-9a-f]{32,128}$/.test(route.proxy_secret)
+    && route.url === route.source_url && /^https?:/.test(route.url);
+}
 
 /**
  * Whether a page reaches this Mac through a route from another machine: hided
- * answers a loopback route of this Mac's for a connected device's file or
- * loopback page, or for the core machine's loopback page on a node's window,
+ * answers a loopback route of this Mac's for a connected device's file
+ * page, or for the core machine's loopback page on a node's window,
  * and the page's own address for a page this Mac loads as it is (a web page,
  * a local file page, an outside file). The one test of it; every caller asks
  * here rather than reading the two addresses itself.
@@ -465,17 +470,6 @@ export function sameFileAddress(a: string, b: string): boolean {
   }
 }
 
-/** Whether two web addresses share an origin (scheme, host and port): a page's move inside its own site. */
-export function sameWebOrigin(a: string | undefined, b: string): boolean {
-  try {
-    const one = new URL(a ?? "");
-    const other = new URL(b);
-    return (one.protocol === "http:" || one.protocol === "https:") && one.origin === other.origin;
-  } catch {
-    return false;
-  }
-}
-
 /** An address's scheme as `URL` spells it (`https:`), or `unparsable`. */
 export function protocolOf(url: string): string {
   try {
@@ -493,6 +487,9 @@ export function remoteRequest(route: PageRoute, raw: string): { redirectURL?: st
     const local = new URL(route.url);
     const source = new URL(route.source_url);
     if (source.protocol === "file:") return address.origin === local.origin && address.protocol === local.protocol ? {} : { cancel: true };
+    // A device proxy keeps the address and dials every request on that
+    // device. The rewrite below remains solely for a reverse-core window.
+    if (route.proxy_port !== undefined) return validPageProxy(route) && ["http:", "https:", "ws:", "wss:"].includes(address.protocol) ? {} : { cancel: true };
     const loopback = isLoopbackHost(address.hostname);
     if (!routed(route)) return loopback ? { cancel: true } : {};
     if (address.origin === local.origin || (address.protocol === "ws:" && local.protocol === "http:" && address.host === local.host) || (address.protocol === "wss:" && local.protocol === "https:" && address.host === local.host)) return {};
@@ -530,11 +527,43 @@ export function localPageRequest(raw: string, resourceType: string, insideChecko
       // from its checkout only, so nothing the agent writes into it moves it to
       // another file; the operator's own page follows a file link anywhere.
       if (resourceType === "mainFrame" && !held) return { cancel: false };
-      if (resourceType === "xhr" || resourceType === "webSocket" || resourceType === "ping" || resourceType === "cspReport" || resourceType === "other") return { cancel: true, boundary: "file" };
+      if (READS.has(resourceType)) return { cancel: true, boundary: "file" };
       let file: string;
       try { file = fileURLToPath(url); } catch { return { cancel: true, boundary: "file" }; }
       return insideCheckout(file) ? { cancel: false } : { cancel: true, boundary: "file" };
     }
+    default:
+      return beyondFiles(url);
+  }
+}
+
+/**
+ * What a routed file page may load: a device's file in this window, or a
+ * file of another computer's screen, which loads from a route of its
+ * machine's loopback that serves its folder's files the page's HTML and CSS
+ * name. It loads what a local page may (`localPageRequest`), its route
+ * standing for its folder: its files from its route, no file of this
+ * computer, and a public address but no address of a machine or its private
+ * network. A script reads none of its files either (`READS`). A navigation
+ * off its route goes where `fileLink` sends it, never into its storage. A
+ * public name is `resolve`d by the caller that dials it; a screen's page is
+ * dialed by that computer, which the caller says.
+ */
+export function routedPageRequest(route: PageRoute, raw: string, resourceType: string): LocalPageVerdict {
+  let url: URL;
+  let own: URL;
+  try { url = new URL(raw); own = new URL(route.url); } catch { return { cancel: true, boundary: "network" }; }
+  if (url.origin === own.origin && url.protocol === own.protocol) return READS.has(resourceType) ? { cancel: true, boundary: "file" } : { cancel: false };
+  if (resourceType === "mainFrame" || url.protocol === "file:") return { cancel: true, boundary: url.protocol === "file:" ? "file" : "network" };
+  return beyondFiles(url);
+}
+
+/** The kinds of request that hand a script what they read, which no file page makes of a file. */
+const READS = new Set(["xhr", "webSocket", "ping", "cspReport", "other"]);
+
+/** A page's request of anything but a file: a public web address, or the page's own `data:`, `blob:` and `about:` contents. */
+function beyondFiles(url: URL): LocalPageVerdict {
+  switch (url.protocol) {
     case "http:": case "https:": case "ws:": case "wss:":
       if (isLocalNetworkHost(url.hostname)) return { cancel: true, boundary: "network" };
       return /^[\d.]+$|^\[/.test(url.hostname) ? { cancel: false } : { resolve: url.hostname };

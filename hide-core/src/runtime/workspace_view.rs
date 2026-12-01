@@ -152,9 +152,6 @@ pub(super) struct WorkspaceViewStore {
     /// its tab's desk. Runtime only: after a restart the front tab's
     /// keyboard pane stands for it (`Runtime::pair_left_of`).
     pub(super) pair_left: Option<super::pair_view::PairLeft>,
-    /// The pane that held the keyboard when pair view was entered, which
-    /// gets it back on leaving (B26). Runtime only.
-    pub(super) pair_before: Option<(WorkspaceKey, String)>,
     /// The pane focus mode draws whose desk ⌘E or the rail's desk button
     /// folded, so the pane is drawn alone beside a desk that holds a tab the
     /// strip shows (PRD lane-desk-pair-view D-57, D-63). Runtime only: gone
@@ -409,7 +406,6 @@ impl WorkspaceViewStore {
                 card_read: None,
                 card_read_again: false,
                 pair_left: None,
-                pair_before: None,
                 pair_desk_folded: None,
                 pair_since: unix_milliseconds(),
                 pair_drawn: Vec::new(),

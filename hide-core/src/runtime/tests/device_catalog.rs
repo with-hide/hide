@@ -24,7 +24,7 @@ pub(super) struct Tree {
 /// A repository with a linked worktree, and a plain folder beside it.
 pub(super) fn tree() -> Tree {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let main = root.join("main");
     let linked = root.join("linked");
     let other = root.join("other");

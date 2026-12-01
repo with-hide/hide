@@ -22,13 +22,13 @@ Whether the pane takes input now is apart from the turn, and a row shown at rest
   A kind that takes letters at its tools is not rung while the engine reads it `working`, whatever the turn says, since the engine reads Grok's plan review as work.
 - Neither the engine's state nor the turn changed in the last 30 seconds.
 - Hide has routed no key to the pane for 30 seconds.
-- No input hide routed is newer than the later of the pane's last submission and the last time it entered `working`.
+- No input hide routed is newer than the later of the pane's last submission and the last time the agent took input and set to work (the turn's `took_input_at`, `agent_state::agent_turn`).
   Typed keys, a pasted attachment, a phone key and the keys of an agent's own find box all count as input, and none of them, Enter included, counts as a submission.
   A submission is a prompt hook that ran with the pane's own native session id, which the hook passes with its letter pull (`LetterPull`), or a phone reply.
-  A pane that entered `working` was submitted to as well, which is how an answered menu or a custom slash command that starts a turn clears the hold.
+  The agent takes input when its turn begins and when it goes on after the operator answered its ask or after its wait, which is how an answered menu or a custom slash command that starts a turn clears the hold; a pass the engine could not read (`unknown`) between two working ones takes nothing, so a refused screen never clears a real draft's hold.
   A key after both is an unsent draft, an Esc-restored prompt or a recalled input; a pane held by one stays held until the next real prompt, or until its composer is read empty ([Reading the composer](bell-and-composer.md#reading-the-composer)).
 - The pane still hosts the native session the letter was written for, and the agent kind is one the bell targets.
-- For Claude Code, Codex, Grok, omp, OpenCode and Antigravity, whose session readers report turns (`SessionFormat::reports_turns`), a read made for the engine's current state says no native question or plan approval waits for the operator (see [A menu the engine reads as a stop](bell-and-composer.md#a-menu-the-engine-reads-as-a-stop)).
+- For Claude Code, Codex, Grok, Pi, omp, OpenCode and Antigravity, whose session readers report turns (`SessionFormat::reports_turns`) on a node that advertises that reader (`agent_turn::record_reports_turns`), a read made for the engine's current state says no native question or plan approval waits for the operator (see [A menu the engine reads as a stop](bell-and-composer.md#a-menu-the-engine-reads-as-a-stop)).
 - The engine does not report the agent as starting or not ready.
   It reports readiness for every agent it lists: launching (`launch_pending`) while a start it typed settles or is blocked, not ready while the program takes no input (it has not shown, its holder could not say what holds the terminal, the terminal is editing lines, or the 3 s since it took the keys or had its question answered have not passed), and ready otherwise (`PaneAgent::readiness`, `PaneAgent::takes_input`).
   An agent the operator started by typing its program in a shell, the usual way a lead is started, has no start of its own, so only whether its program takes input decides it.

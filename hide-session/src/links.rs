@@ -643,7 +643,7 @@ pub(crate) fn grok_line(item: &Value, _offset: u64, links: &mut LinkAccumulator)
 /// agy keeps its owner and cwd in its conversation index, which the link
 /// reader proves beside the file; a step says only when it was written. Its
 /// tool results name no call, so an address its tools print is judged by
-/// time alone.
+/// time alone, the time its tool ended (`antigravity::parse_line`).
 pub(crate) fn antigravity_line(item: &Value, _offset: u64, links: &mut LinkAccumulator) {
     if let Ok(at) = crate::timestamp_ms(item.get("created_at")) {
         links.activity(at);
@@ -834,20 +834,33 @@ pub fn candidates(
     };
     let mut found = Vec::new();
     let mut visited = 0_usize;
-    for (agent, depth) in [(crate::Agent::Claude, 3), (crate::Agent::Codex, 4)] {
-        for root in crate::session_roots(accounts, agent) {
-            walk(&root, agent, depth, window, &mut found, &mut visited)?;
-        }
-    }
-    for (_, accounts) in accounts.each(crate::Agent::OpenCode) {
-        opencode_candidates(&accounts, window, &mut found)?;
-    }
-    for (agent, depth) in [
-        (crate::Agent::Pi, 1),
-        (crate::Agent::Omp, 1),
-        (crate::Agent::Grok, 2),
-    ] {
-        for root in crate::native_file::roots(accounts, agent) {
+    // Every format Hide reads is named here, so a format added to them is
+    // listed, or left out with its reason, by decision: agy's transcripts
+    // once had a link reader that no listing handed a file.
+    for agent in crate::Agent::supported() {
+        let depth = match agent {
+            crate::Agent::Claude => 3,
+            crate::Agent::Codex => 4,
+            crate::Agent::Pi | crate::Agent::Omp => 1,
+            crate::Agent::Grok => 2,
+            // The conversations folder's own entries, each taken as its
+            // transcript (`antigravity::listed`).
+            crate::Agent::Antigravity => 0,
+            crate::Agent::OpenCode => {
+                for (_, accounts) in accounts.each(agent) {
+                    opencode_candidates(&accounts, window, &mut found)?;
+                }
+                continue;
+            }
+            // Its history has no link reader (`ReaderFeature::Links`).
+            crate::Agent::Cursor => continue,
+        };
+        let roots = if agent.requires_native_file_proof() {
+            crate::native_file::roots(accounts, agent)
+        } else {
+            crate::session_roots(accounts, agent)
+        };
+        for root in roots {
             walk(&root, agent, depth, window, &mut found, &mut visited)?;
         }
     }
@@ -890,6 +903,15 @@ fn walk(
             return Err("links_listing_capacity".to_owned());
         }
         let Ok(entry) = entry else { continue };
+        if agent == crate::Agent::Antigravity {
+            if let Some(transcript) = crate::antigravity::listed(&entry.path())
+                && let Ok(metadata) = std::fs::symlink_metadata(&transcript)
+                && metadata.is_file()
+            {
+                take(agent, &transcript, &metadata, window, found);
+            }
+            continue;
+        }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
@@ -911,18 +933,29 @@ fn walk(
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
-        let modified = modified_ms(&metadata);
-        if modified < window.since || modified > window.until {
-            continue;
-        }
-        found.push(Candidate {
-            agent,
-            path: path.to_string_lossy().into_owned(),
-            stamp: format!("{}:{}", metadata.len(), modified_ns(&metadata)),
-            modified_unix_ms: modified,
-        });
+        take(agent, &path, &metadata, window, found);
     }
     Ok(())
+}
+
+/// `path` as a candidate, when it was modified inside the listing's window.
+fn take(
+    agent: crate::Agent,
+    path: &std::path::Path,
+    metadata: &std::fs::Metadata,
+    window: Window,
+    found: &mut Vec<Candidate>,
+) {
+    let modified = modified_ms(metadata);
+    if modified < window.since || modified > window.until {
+        return;
+    }
+    found.push(Candidate {
+        agent,
+        path: path.to_string_lossy().into_owned(),
+        stamp: format!("{}:{}", metadata.len(), modified_ns(metadata)),
+        modified_unix_ms: modified,
+    });
 }
 
 fn modified_ns(metadata: &std::fs::Metadata) -> u128 {

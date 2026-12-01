@@ -1,6 +1,6 @@
 # File pages and the file address boundary
 
-- Code: `desktop/src/main/browser.ts`, `desktop/src/main/browserSync.ts`, `desktop/src/main/externalFiles.ts`, `desktop/scripts/fuses.mjs`, `hided/src/page_forward.rs`, `hided/src/node_pages.rs`, `hided/src/node_browser.rs`
+- Code: `desktop/src/main/browser.ts`, `desktop/src/main/browserSync.ts`, `desktop/src/main/externalFiles.ts`, `desktop/scripts/fuses.mjs`, `hided/src/browser_routes.rs`, `hided/src/page_forward.rs`, `hided/src/node_pages.rs`, `hided/src/node_browser.rs`
 - Index: [BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md)
 
 ## The file boundary
@@ -19,9 +19,12 @@ A script reads no file: a `fetch`, XHR, WebSocket or beacon of a `file:` address
 It reaches no address of this machine or a private network: loopback, link-local, private and shared ranges, the names a resolver answers from the local network (`localhost`, `.local`, a name with no dot), and a public name that resolves to one of those, so Hide's daemon and the operator's dev servers stay out of reach.
 Public internet addresses stay open for the page's resources, since a page of generated HTML often loads a font or a script from a CDN; what makes that safe is that no file of this machine can be read to send there.
 A name is resolved once per page generation and the answer kept, so a name that changes its answer afterwards is not seen; the page's own address, a navigation or a popup it opens keep their rules above.
-`localPageRequest` and `isLocalNetworkHost` in `desktop/src/main/browserSync.ts` decide, and `BrowserViews.localPageRequest` applies the decision to a request of every local file page, whoever opened it.
+`localPageRequest` and `isLocalNetworkHost` in `desktop/src/main/browserSync.ts` decide, and `BrowserViews.filePageRequest` applies the decision to a request of every local file page, whoever opened it.
 Each kind of refusal (a file, the network) is logged once per page generation as `browser.request_refused` with `reason: local_page_boundary` and the kind, and shows nothing on screen.
-A page of a connected device's checkout is served through its own route, which refuses every request that is not that route's, and every navigation or new tab that leaves the route, logged as `browser.navigation_refused` or `browser.window_open_refused` with `reason: remote_file_boundary`.
+A page of a connected device's checkout, and a file page of another computer's screen ([A page in another computer's screen](other-computer.md#a-page-in-another-computers-screen)), is served through its own route and held to the same rules, its route standing for its checkout (`routedPageRequest`): it runs its own scripts, inline ones and `eval` included, and loads its route's files and public resources; it reaches no address of a machine or a private network; and no script reads its route, since the route's policy (`FILE_PAGE_POLICY` in `hided/src/browser_routes.rs`) lets a script's own request reach only an `https` or `wss` address and the window refuses a script's request of the route.
+In this window a public name is resolved here as for a local page; in a screen, that computer resolves and dials it, so only the address as spelled is checked here.
+The route serves only the files its page's HTML and CSS name, so a file a script names only in its code is not served, where a local page would load it.
+The route refuses every navigation or new tab that leaves it, logged as `browser.navigation_refused` or `browser.window_open_refused` with `reason: remote_file_boundary`.
 Whether a page came through such a route is one test, `routed` in `desktop/src/main/browserSync.ts`: hided answers a route address only for a page of another machine and the page's own address for every page this Mac loads as it is, and every check in the host asks `routed` rather than reading the two addresses itself; `fileLink` beside it says where a file page's link goes.
 
 ### Outside pages
@@ -34,6 +37,7 @@ Its page follows every rule of a local page above with the grant's folder, links
 A navigation to a `file:` address outside the folder, by a link or by `window.open`, is refused and logged as `browser.navigation_refused` (or `browser.window_open_refused`) with `reason: external_folder_boundary` and the grant, and a `window.open` of a file inside the folder loads in the same tab rather than opening another display.
 Each HTML grant holds one of 32 in-memory partitions, `hide-browser-external-<slot>`, so an outside page shares storage with no other live outside page and no checkout page; its storage is cleared when the grant ends, and the slot is handed out again only after that clear succeeds.
 The page reports its state to the shell marked `external`, and the shell sends no `browser_state` for it, so its `file:` address is never written anywhere hided reads.
+An agent's outside HTML page also loads in another computer's screen of this machine, from a route this machine's daemon reads through the window's grant and names by the file's name alone, so neither the grant nor the path leaves this machine ([Its outside files](other-computer.md#a-page-in-another-computers-screen)).
 It is a gateway target of no capability but the file capability of the agent that opened it, and Comment does not offer it.
 The core keeps the grant on its display and never prints it (`hide view list` leaves it out); hided passes it to the gateway with that agent's file purpose, so the page loads hidden for the agent even when no desk shows it.
 A page command's answer names the page's `file:` address to that agent, which gave the path itself; hided passes the answer through and neither keeps nor logs it.
@@ -53,21 +57,12 @@ The core confirms that the current View belongs to the connected device and chec
 The channel pins the checkout root, refuses traversal and links outside that root, and caps each response at 16 MiB.
 The route serves the opened HTML plus at most 128 declared relative stylesheets, images, scripts, and CSS image or font URLs.
 It refuses undeclared checkout files, including same-directory secrets, and sends a restrictive content security policy that prevents a remote HTML preview from contacting another origin.
-The native page receives a random loopback route for its own View and load stamp; the route URL does not replace the remote address stored in the core or shown in the toolbar.
-Remote `localhost`, `localhost.`, IPv4 `127/8`, IPv6 loopback, and IPv4-mapped IPv6 loopback HTTP, HTTPS, and WebSocket traffic instead uses a dedicated forward to that device's loopback port through the device's node link, whichever link the device has (an SSH device, a node that dialed in, a WSL device): each connection to the forward is one link stream that the node connects to its own loopback (`hided/src/page_forward.rs`, `LinkEnd::Loopback`), and the node refuses any address that is not loopback.
-The native route binds a local loopback IP and uses its actual local port.
-For `localhost`, the forward reserves both IPv4 and IPv6 loopback at that port before publishing the route, and a stream the node cannot connect to the first address tries the other, so either resolver choice reaches the device.
-HTTPS keeps the source hostname or numeric loopback IP in the browser URL for certificate checks.
-If this Mac cannot bind a numeric source IP for an HTTPS forward, the route fails explicitly.
-The wildcard spelling `0.0.0.0` uses `127.0.0.1` as its safe local destination and a certificate for the wildcard name may fail validation.
-The remote source address remains in the Browser toolbar.
-Absolute loopback subrequests from a forwarded page use that View's forward when their scheme and source port match; other loopback requests are refused instead of reaching this Mac.
-If the route fails, the page shows the failure; it never tries the same port on this Mac.
-Each native route is bounded, belongs to the desktop process that requested it, and closes when its View closes, its device's link ends, or that process exits.
-A forward carries at most 16 connections at once and a link at most 32 page streams; a connection past either is closed, and the first refusal a forward meets is logged (`page_forward` `stream.refused`).
-Closing a route aborts its connections, which closes each one's stream on the node, before releasing both local listeners.
-A route whose link ended is not reused: the next resolve builds it again on the device's current link, and the reaper releases it within two seconds.
-A device whose link is down answers `host_unavailable` without being woken.
+The native page receives a random loopback route for its own View and load stamp; it stays live through same-load fragment, query and sibling-path moves within its checkout, without granting undeclared files or requiring the core's address report to arrive before a request.
+The route URL does not replace the remote address stored in the core or shown in the toolbar.
+A connected device's web pages use its node proxy, including loopback, LAN and local names, as [A device's network](ownership-and-opening.md#a-devices-network) describes.
+Their source addresses remain in the Browser toolbar and session, so HTTPS checks the original host and WebSocket requests need no loopback rewrite.
+The file route above remains separate and never gains that web reach.
+A device whose link is down answers `host_unavailable` without being woken, and a failed route never falls back to the showing computer.
 Creating a route reserves its View and load briefly, then builds it outside the route registry lock.
 Other Views can close while that build is pending, and a canceled or superseded reservation cannot publish a late forward; at most four route builds may be in flight even when Views are repeatedly opened and closed.
 
@@ -76,7 +71,7 @@ Other Views can close while that build is pending, and a canceled or superseded 
 When this Mac's hided runs in the node role ([ARCHITECTURE.md](../ARCHITECTURE.md#a-core-on-another-machine)), the desktop host asks it for routes exactly as it asks a core's daemon, and the same route registry, caps, reservation and reaper answer (`hided/src/node_pages.rs`).
 The View's source comes from the core: the node asks `POST /relay/browser-source` on the link's relay port with its live relay grant, and the core answers the View's current address and load or none.
 A page of this Mac loads as it is, except a `file:` page, which loads only inside a checkout the core opened on this Mac over the live link, at the real path the boundary resolved, and is refused with `file_page_outside_checkout` anywhere else, as a core's own `file:` pages are judged.
-A loopback page of the core's machine, such as one an agent there opened with `hide browser open http://localhost:5173`, goes through the same page forward as a device's page, with the same address rules: each connection is one stream of the node's connection to its core, which the core's end connects to its own loopback (`hide-peer/src/mux.rs`); a connection already carried ends with its own ends or the link, not with the route.
+A loopback page of the core's machine, such as one an agent there opened with `hide browser open http://localhost:5173`, keeps the existing numeric-only page forward (`hided/src/page_forward.rs`), with its loopback address rules: each connection is one stream of the node's connection to its core, which the core's end connects to its own loopback (`hide-peer/src/mux.rs`); a connection already carried ends with its own ends or the link, not with the route.
 A `file:` page of the core's machine is refused with `file_page_unavailable`, and a page of any other device with `host_unavailable`: the node reaches neither, and it never loads the same address on this Mac instead.
 While the link is down every route request answers `core_unavailable`, and the reaper closes each route whose View the core no longer names.
 A Browser View opens on the core only while its screen can be seen: some window is attached to it, the node's windows counting through their relays, or a paired computer that opens the core's machine is connected ([A machine with no window of its own](other-computer.md#a-page-in-another-computers-screen)); with neither, `hide browser open` answers `renderer_unavailable`.

@@ -8,7 +8,7 @@ import { hidePart } from "../threadView";
 import { AgentText } from "../components/conversation/agent-text";
 import { LetterBand } from "../components/conversation/letter-band";
 import { QuestionLineView } from "../components/conversation/question-line";
-import { ToolRunLine } from "../components/conversation/tool-lines";
+import { BackgroundEndLine, ToolRunLine } from "../components/conversation/tool-lines";
 import { Button } from "../components/ui/button";
 import type { ConversationRow, RowGap, UserLine } from "../components/conversation/rows";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -136,7 +136,8 @@ const PhoneAgentText = memo(function PhoneAgentText({ text, at }: { text: string
 /**
  * One row of the phone's conversation, drawn with the desktop's parts: the operator's bubble with its files (`files`), a
  * letter's band that opens in place and whose name opens that session's detail, the agent's words, a run's gray line (it does
- * not open: what ran stays on the computer), the agent's own question line, or the foot (`foot`). A new session, a mission and
+ * not open: what ran stays on the computer), background work that failed, the agent's own question line, or the foot
+ * (`foot`). A new session, a mission and
  * an opened View are drawn on the head and on 볼 것, not here.
  */
 export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession, files, foot }: {
@@ -167,6 +168,9 @@ export function PhoneConversationRow({ row, timed, at, open, onToggle, onSession
         return <ToolRunLine run={row.run} open={false} />;
       case "question":
         return <QuestionLineView line={row.line} />;
+      // A background failure, by its kind and result alone: the Mac sends no other end, and nothing of what ran.
+      case "background":
+        return <BackgroundEndLine line={row.line} open={false} />;
       case "foot":
         return foot;
       default:

@@ -352,15 +352,12 @@ pub fn watch(
         let (report, dropped) = queue.next();
         if dropped > 0 {
             // The node's error stream is its diagnostic log.
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "pane_watch",
-                    "kind": "pane_watch.facts_dropped",
-                    "dropped": dropped,
-                    "cap": PANE_WATCH_CAP,
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "pane_watch",
+                "kind": "pane_watch.facts_dropped",
+                "dropped": dropped,
+                "cap": PANE_WATCH_CAP,
+            }));
         }
         let report = match serde_json::to_value(report) {
             Ok(report) => report,

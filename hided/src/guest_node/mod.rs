@@ -140,8 +140,7 @@ fn say_event(event: &str) {
 /// link while there is one, and otherwise the host's log.
 fn diagnostic(value: serde_json::Value) {
     hide_node::terminal::device::forward_diagnostic_or(value, |value| {
-        #[allow(clippy::disallowed_methods)] // the result is ignored: a failed write loses the line
-        let _ = writeln!(io::stderr().lock(), "{value}");
+        hide_platform::diagnostic::to_stderr(&value);
     });
 }
 
@@ -304,7 +303,7 @@ pub fn run(dir: &str) -> ! {
             std::env::set_var("HIDE_STATE_DIR", &dir);
         }
     }
-    hide_node::diagnostics::install(diagnostic);
+    hide_platform::diagnostic::install(diagnostic);
     let bind = |name: &str| -> LocalListener {
         let path = dir.join(name);
         LocalListener::bind(&path).unwrap_or_else(|error| {
@@ -458,21 +457,31 @@ pub fn run(dir: &str) -> ! {
         // The link's end closes its stream (`LinkEnd::Shut`), whichever end
         // ended the link.
         let ending = stream.shutdown_handle();
-        let served = hide_host::serve::serve_with(
+        let carrier_end = stream.shutdown_handle();
+        let serving = |input, output| {
+            hide_host::serve::serve_with(
+                input,
+                output,
+                Services {
+                    end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
+                    terminals: Some(terminals.as_ref()),
+                    // A call the host handed to this guest's `hide` is in no
+                    // pane: the node proves it by its folder, and the guest's
+                    // core binds it to its checkout or refuses, finally (D-55).
+                    checkout_callers: true,
+                    opened_roots: None,
+                    browser: None,
+                    worktree_facts: Some(worktree_facts.clone()),
+                    panes: Some(slot.clone()),
+                },
+            )
+        };
+        let served = crate::node_streams::serve(
             reader,
             stream,
-            Services {
-                end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
-                terminals: Some(terminals.as_ref()),
-                // A call the host handed to this guest's `hide` is in no
-                // pane: the node proves it by its folder, and the guest's
-                // core binds it to its checkout or refuses, finally (D-55).
-                checkout_callers: true,
-                opened_roots: None,
-                browser: None,
-                worktree_facts: Some(worktree_facts.clone()),
-                panes: Some(slot.clone()),
-            },
+            move || carrier_end.shutdown(),
+            None,
+            serving,
         );
         life.end();
         record(

@@ -26,7 +26,8 @@ const MAX_LOCKS: usize = 64;
 
 /// The lock of the engine whose folder is `socket`.
 pub fn lock_path(socket: &Path) -> PathBuf {
-    let socket = std::fs::canonicalize(socket).unwrap_or_else(|_| socket.to_path_buf());
+    let socket =
+        hide_platform::fs::identity::canonical(socket).unwrap_or_else(|_| socket.to_path_buf());
     let name = socket
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -169,14 +170,11 @@ fn closed() -> io::Error {
 /// descriptor closes.
 fn unlock(file: File) {
     if let Err(error) = file.unlock() {
-        eprintln!(
-            "{}",
-            json!({
-                "component": "labels",
-                "kind": "generator.release_failed",
-                "message": error.to_string(),
-            })
-        );
+        hide_platform::diagnostic!(json!({
+            "component": "labels",
+            "kind": "generator.release_failed",
+            "message": error.to_string(),
+        }));
     }
 }
 

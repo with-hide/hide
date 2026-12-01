@@ -118,76 +118,15 @@ pub(crate) async fn connect_through(
     link: hide_node::ssh::RemoteHost,
     relay_url: &str,
 ) -> Result<Gateway, Failure> {
-    let opened = tokio::task::spawn_blocking(move || link.browser_relay_stream())
+    let stream = link
+        .browser_relay_stream()
         .await
-        .map_err(|_| unavailable())?;
-    let stream = opened.map_err(|error| match error {
-        // This side's cap, or the node's while a stream this side let go is
-        // still closing there.
-        hide_node::ssh::OpenError::Cap(_) => refused(503),
-        hide_node::ssh::OpenError::Refused(hide_node_link::LinkError::Refused(refusal))
-            if refusal.code == hide_node_link::ErrorCode::Busy =>
-        {
-            refused(503)
-        }
-        _ => unavailable(),
-    })?;
-    connect_over(
-        relay_url,
-        Box::pin(bridge(stream).map_err(|_| unavailable())?),
-    )
-    .await
-}
-
-/// The link stream as an async stream: its reads and writes block on the
-/// link, so a thread each moves its bytes through an in-memory pipe, and
-/// either side ending ends the other.
-pub(crate) fn bridge(
-    stream: hide_node::ssh::LinkStream,
-) -> std::io::Result<tokio::io::DuplexStream> {
-    use std::io::{Read, Write};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let (ours, theirs) = tokio::io::duplex(hide_node_link::panes::MAX_CHUNK);
-    let (mut outgoing, mut incoming) = tokio::io::split(theirs);
-    let runtime = tokio::runtime::Handle::current();
-    let reading = runtime.clone();
-    let mut writer = stream.writer();
-    let closer = stream.closer();
-    let unstarted = stream.closer();
-    let mut reader = stream;
-    std::thread::Builder::new()
-        .name("browser-link-write".to_owned())
-        .spawn(move || {
-            let mut buffer = vec![0_u8; hide_node_link::panes::MAX_CHUNK];
-            while let Ok(read) = runtime.block_on(outgoing.read(&mut buffer)) {
-                if read == 0 || writer.write_all(&buffer[..read]).is_err() {
-                    break;
-                }
-            }
-            closer.close();
+        .map_err(|error| match error {
+            // The link's cap of relay streams, held here where they open.
+            hide_node::ssh::OpenError::Cap(_) => refused(503),
+            _ => unavailable(),
         })?;
-    // The writer runs; a reader that cannot start ends the stream, which
-    // ends the writer with it.
-    let started = std::thread::Builder::new()
-        .name("browser-link-read".to_owned())
-        .spawn(move || {
-            let mut buffer = vec![0_u8; hide_node_link::panes::MAX_CHUNK];
-            while let Ok(read) = reader.read(&mut buffer) {
-                if read == 0
-                    || reading
-                        .block_on(incoming.write_all(&buffer[..read]))
-                        .is_err()
-                {
-                    break;
-                }
-            }
-            let _ = reading.block_on(incoming.shutdown());
-        });
-    if let Err(error) = started {
-        unstarted.close();
-        return Err(error);
-    }
-    Ok(ours)
+    connect_over(relay_url, Box::pin(stream)).await
 }
 
 /// What a refused upgrade means to the caller: a gateway or a node relay
@@ -232,6 +171,7 @@ pub(crate) async fn pump(
     let mut ended = std::pin::pin!(ended);
     let (code, reason) = loop {
         tokio::select! {
+            biased;
             incoming = client.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     if text.len() > MAX_MESSAGE_BYTES {

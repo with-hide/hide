@@ -12,6 +12,7 @@ import { agentsEnglish } from "./resources/agents";
 import { devicesEnglish } from "./resources/devices";
 import { hideAiEnglish } from "./resources/hideAi";
 import { issueSettingsEnglish } from "./resources/issueSettings";
+import { settingsCopyEnglish } from "./resources/settingsCopy";
 import { historyEnglish } from "./resources/history";
 import { explorerEnglish } from "./resources/explorer";
 import { panesEnglish } from "./resources/panes";
@@ -75,6 +76,7 @@ describe("interface resources", () => {
       mobileSetupEnglish,
       workspaceEnglish,
       issueSettingsEnglish,
+      settingsCopyEnglish,
       hideAiEnglish,
       agentsEnglish,
       requestsEnglish,

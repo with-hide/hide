@@ -1050,6 +1050,17 @@ pub fn core_standing_there(machine: &crate::peer_machines::PeerMachine) -> Optio
     }
 }
 
+/// Whether this machine hands its settings to `machine` to copy
+/// (mission-121, `crate::settings_copy`): only while this machine holds an
+/// active grant to open it, so a copy goes only from the machine that opens
+/// to the one it opens, never the other way.
+pub fn settings_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    match machine.opens {
+        Some(crate::peer_machines::PeerOpens::Active) => Ok(()),
+        _ => Err(MACHINE_NOT_PERMITTED),
+    }
+}
+
 /// What a delivery command another core's agent asks is, to a machine that
 /// only answers ([`CoreStanding::Answers`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1541,6 +1552,7 @@ mod tests {
             opens,
             opened_by,
             connected: true,
+            settings_copy: false,
             path: None,
             reason: None,
             update: None,

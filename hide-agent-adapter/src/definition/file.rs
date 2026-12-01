@@ -72,6 +72,59 @@ struct File {
     /// built-in files' alone.
     #[serde(default)]
     pub interrupt: Option<Interrupt>,
+    /// What the agent's session file proves ([`Session`]); the built-in
+    /// files' alone.
+    #[serde(default)]
+    pub session: Option<Session>,
+    /// How the operator signs the agent in ([`SignIn`]); the built-in files'
+    /// alone.
+    #[serde(default)]
+    pub sign_in: Option<SignIn>,
+}
+
+/// How the operator signs the agent in (`[sign_in]`): the line run in a
+/// terminal, the agent's own sign-in as it ships, which Desk shows when an
+/// agent needs one and a settings copy lists for an agent signed out.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    pub run: String,
+}
+
+/// The longest `[sign_in] run` line.
+pub const MAX_SIGN_IN_CHARS: usize = 128;
+
+fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
+    let run = &sign_in.run;
+    if run.trim().is_empty()
+        || run.trim() != run
+        || run.chars().count() > MAX_SIGN_IN_CHARS
+        || run.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{name}: sign_in.run is 1 to {MAX_SIGN_IN_CHARS} printable characters with no space around them"
+        ));
+    }
+    Ok(())
+}
+
+/// What the agent's session file proves beyond its turns (`[session]`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    /// The session records prove which background tasks still run and when
+    /// a new process began, so a turn that rests with one running waits on
+    /// it (PRD agent-blocked-state B18, D-26). Claude Code's do; Codex writes
+    /// a command only when it ends, so its records never prove one runs.
+    #[serde(default)]
+    pub wake_devices: bool,
+    /// The session records say where background work the agent started
+    /// ended (a command, a subagent, a monitor), so its conversation draws
+    /// one line there (`hide_session::thread`, `_meta.hide.background_end`).
+    /// An agent whose records prove its devices proves their ends too, so
+    /// `wake_devices` needs this.
+    #[serde(default)]
+    pub background_ends: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
@@ -644,6 +697,8 @@ pub struct Fields {
     pub desk: Option<Desk>,
     pub switch: Option<Switch>,
     pub interrupt: Option<Interrupt>,
+    pub session: Option<Session>,
+    pub sign_in: Option<String>,
 }
 
 /// Parse one file and check every field it carries: the one reading of a
@@ -696,6 +751,23 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if let Some(interrupt) = &file.interrupt {
         check_interrupt(name, interrupt)?;
+    }
+    if origin == Origin::User && file.session.is_some() {
+        return Err(format!("{name}: session is for the built-in agents' files"));
+    }
+    if origin == Origin::User && file.sign_in.is_some() {
+        return Err(format!("{name}: sign_in is for the built-in agents' files"));
+    }
+    if let Some(sign_in) = &file.sign_in {
+        check_sign_in(name, sign_in)?;
+    }
+    if file
+        .session
+        .is_some_and(|session| session.wake_devices && !session.background_ends)
+    {
+        return Err(format!(
+            "{name}: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        ));
     }
     if let Some(display) = &file.name
         && (display.trim().is_empty()
@@ -763,6 +835,8 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         desk: file.desk,
         switch: file.switch,
         interrupt: file.interrupt,
+        session: file.session,
+        sign_in: file.sign_in.map(|sign_in| sign_in.run),
     })
 }
 
@@ -1554,6 +1628,32 @@ mod tests {
         .answer
         .unwrap();
         assert_eq!(answer.marker.as_deref(), Some("❯"));
+    }
+
+    /// An agent whose records prove the devices its wait is on proves their
+    /// ends too, so a built-in file that says `wake_devices` without
+    /// `background_ends` is refused at the build.
+    #[test]
+    fn a_session_that_proves_devices_without_their_ends_is_refused_by_the_read_the_build_runs() {
+        let file = |session: &str| {
+            format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[session]\n{session}"
+            )
+        };
+        assert_eq!(
+            read("x.toml", &file("wake_devices = true\n"), Origin::Builtin).unwrap_err(),
+            "x.toml: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        );
+        for fine in [
+            "wake_devices = true\nbackground_ends = true\n",
+            "background_ends = true\n",
+            "",
+        ] {
+            assert!(
+                read("x.toml", &file(fine), Origin::Builtin).is_ok(),
+                "{fine}"
+            );
+        }
     }
 
     /// `[desk] left_out` names commands as typed after `/`, at most a name

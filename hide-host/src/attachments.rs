@@ -7,8 +7,8 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 
 use hide_node_link::attachments::{
@@ -18,6 +18,9 @@ use hide_node_link::attachments::{
 use hide_node_link::feedback::File;
 use hide_platform::fs::identity::stamp_of;
 use hide_platform::fs::private;
+
+use crate::bytes::Range;
+use crate::error::{ErrorCode, HostError, HostResult};
 
 /// Removes a paste's clipboard image. Only a clipboard image's own path is
 /// accepted, so the call cannot name its way to another file.
@@ -143,6 +146,9 @@ pub struct Staging {
     legacy: Option<PathBuf>,
     legacy_swept: AtomicBool,
     open: Mutex<Open>,
+    /// Told whenever a dropped request's last write or its file removal
+    /// ends, for [`Staging::settle`].
+    settled: Condvar,
 }
 
 /// The requests this link staged in part, and whether it ended.
@@ -151,6 +157,9 @@ struct Open {
     /// The link ended: no file is begun any more.
     ended: bool,
     requests: HashMap<String, Partial>,
+    /// Dropped requests whose files are being removed now, which no longer
+    /// show in `requests`.
+    cleaning: usize,
 }
 
 /// A request staged in part.
@@ -198,6 +207,7 @@ impl Staging {
             legacy: home.map(hide_kit::layout::legacy_terminal_attachments),
             legacy_swept: AtomicBool::new(false),
             open: Mutex::new(Open::default()),
+            settled: Condvar::new(),
         }
     }
 
@@ -221,6 +231,24 @@ impl Staging {
         let writing = self.begin(request, count)?;
         let written = self.write(request, index, &file.name, &bytes);
         writing.finish(index, written)
+    }
+
+    /// One range of a picture this machine staged, by the name it gave it
+    /// (`attachment_name`), so a window draws a sent picture again. Only
+    /// such a name of a picture, in the staging folder, is read: the call
+    /// cannot name its way to another file. A file whose 24 hours are over
+    /// and that a later staging removed is not found.
+    pub fn read(&self, name: &str, offset: u64, length: u64) -> HostResult<Range> {
+        let readable = owned_name(name) && hide_node_link::attachments::picture_name(name);
+        let Some(folder) = self.folder.as_deref().filter(|_| readable) else {
+            return Err(HostError::new(
+                ErrorCode::InvalidPath,
+                "Only a file Hide staged on this machine can be read back",
+            ));
+        };
+        let dir = cap_std::fs::Dir::open_ambient_dir(folder, cap_std::ambient_authority())
+            .map_err(|error| HostError::io(&error, "The attachment folder could not be read"))?;
+        crate::bytes::read(&dir, Path::new(name), offset, length)
     }
 
     /// Enters a write of `request`, which its link ending or its cancel
@@ -306,8 +334,7 @@ impl Staging {
     ) -> Result<String, String> {
         let mut open = lock(&self.open);
         let Some(partial) = open.requests.get_mut(request) else {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.request_lost","request_id":request})
             );
             return Err("The attachment's request was lost while it was written.".to_owned());
@@ -319,6 +346,7 @@ impl Staging {
             let last = partial.writing == 0;
             if last {
                 open.requests.remove(request);
+                open.cleaning += 1;
             }
             drop(open);
             if last {
@@ -335,6 +363,7 @@ impl Staging {
             open.requests.remove(request);
         }
         drop(open);
+        self.settled.notify_all();
         hide_platform::path::to_wire(&written?).map_err(|error| error.to_string())
     }
 
@@ -396,6 +425,7 @@ impl Staging {
                 gone.push(request.clone());
                 false
             });
+            open.cleaning += gone.len();
             gone
         };
         for request in gone {
@@ -403,14 +433,32 @@ impl Staging {
         }
     }
 
-    /// Removes a dropped request's files, with no caller left to tell.
+    /// Removes a dropped request's files, with no caller left to tell. The
+    /// caller counted the request in `cleaning` as it left `requests`.
     fn cleanup(&self, request: &str) {
         if let Err(reason) = self.remove_files(request) {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.cleanup_failed","request_id":request,"reason":reason})
             );
         }
+        lock(&self.open).cleaning -= 1;
+        self.settled.notify_all();
+    }
+
+    /// After [`Staging::end`]: waits, up to `bound`, until every write that
+    /// was under way has left and each dropped request's files are removed,
+    /// and answers whether that happened. A node whose process is its link
+    /// exits as the link ends, and an exit before this leaves a file whose
+    /// write finished just after the end (with-hide/hide#3343).
+    pub fn settle(&self, bound: Duration) -> bool {
+        let open = self
+            .settled
+            .wait_timeout_while(lock(&self.open), bound, |open| {
+                !open.requests.is_empty() || open.cleaning > 0
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+        open.requests.is_empty() && open.cleaning == 0
     }
 
     /// Takes the files an earlier build left in its SSH staging folder once
@@ -432,8 +480,7 @@ impl Staging {
             _ => Ok(()),
         };
         if let Err(reason) = swept {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.legacy_kept","reason":reason})
             );
         }
@@ -459,16 +506,7 @@ fn attachment_name(request: &str, index: usize, original: &str) -> String {
 
 /// Whether `name` is one [`attachment_name`] makes.
 fn owned_name(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("hide-") else {
-        return false;
-    };
-    rest.len() > 37
-        && rest.is_char_boundary(36)
-        && valid_request_id(&rest[..36])
-        && rest.as_bytes()[36] == b'-'
-        && rest[37..]
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+    hide_node_link::attachments::staged_name(name)
 }
 
 /// The staged files of `folder` still within their 24 hours, by name and
@@ -595,6 +633,50 @@ mod tests {
         staging.remove(REQUEST).unwrap();
     }
 
+    /// A staged picture is read back by the name it was given and by nothing
+    /// else: another staged file, a name Hide did not make, or a path, is
+    /// refused unread, and a removed file is not found.
+    #[test]
+    fn a_staged_file_reads_back_by_its_own_name_only() {
+        let (folder, staging) = staging();
+        let path = staging
+            .stage(REQUEST, 0, 1, &File::new("shot.png", b"picture bytes"))
+            .unwrap();
+        let name = format!("hide-{REQUEST}-0.png");
+        assert!(path.ends_with(&name));
+        let range = staging.read(&name, 0, 1024).unwrap();
+        assert_eq!(
+            (range.total, range.bytes().unwrap()),
+            (13, b"picture bytes".to_vec())
+        );
+        let tail = staging.read(&name, 8, 1024).unwrap();
+        assert_eq!(tail.bytes().unwrap(), b"bytes");
+        fs::write(folder.path().join("state/secret.txt"), b"no").unwrap();
+        // A staged file that is not a picture is never read back.
+        let other = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        staging
+            .stage(other, 0, 1, &File::new("install.log", b"log"))
+            .unwrap();
+        for refused in [
+            format!("hide-{other}-0.log"),
+            "secret.txt".to_owned(),
+            "../secret.txt".to_owned(),
+            format!("../terminal-attachments/{name}"),
+            format!("hide-{REQUEST}-0/x"),
+        ] {
+            assert_eq!(
+                staging.read(&refused, 0, 1024).unwrap_err().code,
+                ErrorCode::InvalidPath,
+                "{refused}"
+            );
+        }
+        staging.remove(REQUEST).unwrap();
+        assert_eq!(
+            staging.read(&name, 0, 1024).unwrap_err().code,
+            ErrorCode::NotFound
+        );
+    }
+
     /// A link that ends before a request's last file arrived takes the
     /// files it staged; a whole request stays for its pane to read.
     #[test]
@@ -645,6 +727,36 @@ mod tests {
                 .unwrap_err()
                 .contains("ended")
         );
+    }
+
+    /// A node whose process is its link exits as the link ends. `settle`
+    /// holds that exit while a write the end found under way is still out,
+    /// and returns only once that write left and removed its file, so a
+    /// file that finished being written just after the end is not left on
+    /// disk (with-hide/hide#3343).
+    #[test]
+    fn the_end_settles_only_after_the_write_it_overtook_removed_its_file() {
+        let (_folder, staging) = staging();
+        let writing = staging.begin(REQUEST, 2).unwrap();
+        let written = staging.write(REQUEST, 0, "a.txt", b"a");
+        let path = written.clone().unwrap();
+        staging.end();
+        assert!(path.exists(), "the end removes a file whose write is out");
+        // The write has not left: nothing is settled, and the file stays.
+        assert!(!staging.settle(Duration::ZERO));
+        std::thread::scope(|scope| {
+            let settled = scope.spawn(|| (staging.settle(Duration::from_secs(60)), path.exists()));
+            assert!(
+                writing
+                    .finish(0, written)
+                    .unwrap_err()
+                    .contains("link ended")
+            );
+            let (done, left) = settled.join().unwrap();
+            assert!(done, "the settle ran out of time");
+            assert!(!left, "settled with {} still there", path.display());
+        });
+        assert!(staging.settle(Duration::ZERO));
     }
 
     /// The core cancels a request between a write's start and its file

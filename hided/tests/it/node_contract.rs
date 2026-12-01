@@ -185,7 +185,7 @@ impl Device {
             .unwrap();
         // The canonical path: the install refuses a link among a state
         // folder's parents, and `/tmp` is one on macOS.
-        let base = fs::canonicalize(root.path()).unwrap();
+        let base = hide_platform::fs::identity::canonical(root.path()).unwrap();
         let home = base.join("h");
         let project = home.join("project");
         fs::create_dir_all(&project).unwrap();
@@ -385,7 +385,7 @@ fn authenticated_node_advertises_only_its_compiled_readers() {
             .supports("pi", ReaderFeature::Conversation)
     );
     assert!(
-        !device
+        device
             .link
             .reader_features()
             .unwrap()
@@ -1128,56 +1128,49 @@ fn a_device_answers_hide_ai_for_its_own_agents() {
 #[test]
 #[ignore = "the system's sshd; the remote mailbox lane runs it"]
 fn a_device_page_rides_its_node_link_and_ends_with_it() {
-    use hided::page_forward::{PageForward, PageLink};
-    use std::io::Write;
+    use tokio::io::AsyncWriteExt;
     let device = Device::start();
     let server = PageServer::start();
-    let link = || {
-        device
-            .link
-            .as_any()
-            .and_then(|link| link.downcast_ref::<hide_node::ssh::RemoteHost>())
-            .expect("a device link carries streams")
-            .clone()
-    };
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let forward = runtime
-        .block_on(PageForward::start(
-            PageLink::Device(link()),
-            server.address,
-            None,
-            false,
-        ))
+    let link = device
+        .link
+        .as_any()
+        .and_then(|link| link.downcast_ref::<hide_node::ssh::RemoteHost>())
+        .unwrap()
+        .clone();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .unwrap();
-    let mut page = std::net::TcpStream::connect(forward.local_addr()).unwrap();
-    page.set_read_timeout(Some(TIMEOUT)).unwrap();
-    page.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    runtime.block_on(async {
+        let mut page = link.page_proxy_stream().await.unwrap();
+        page.write_all(
+            format!(
+                "GET http://{}/ HTTP/1.1\r\nHost: {}\r\n\r\n",
+                server.address, server.address
+            )
+            .as_bytes(),
+        )
+        .await
         .unwrap();
-    assert!(read_page(&mut page).ends_with("hello"));
-    drop(forward);
+        assert!(read_page(&mut page).await.ends_with("hello"));
+    });
     server
         .ended
         .recv_timeout(TIMEOUT)
-        .expect("the node kept the page's connection after its forward ended");
-
-    let forward = runtime
-        .block_on(PageForward::start(
-            PageLink::Device(link()),
-            server.address,
-            None,
-            false,
-        ))
-        .unwrap();
-    device.link.close("contract");
-    assert!(!forward.live());
-    let mut page = std::net::TcpStream::connect(forward.local_addr()).unwrap();
-    page.set_read_timeout(Some(TIMEOUT)).unwrap();
-    let _ = page.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    assert_eq!(
-        read_page(&mut page),
-        "",
-        "an ended link still reached the page"
-    );
+        .expect("the node kept a closed page stream's connection");
+    runtime.block_on(async {
+        let mut page = link.page_proxy_stream().await.unwrap();
+        device.link.close("contract");
+        let _ = page
+            .write_all(b"GET http://127.0.0.1/ HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await;
+        assert_eq!(
+            read_page(&mut page).await,
+            "",
+            "an ended link still reached the page"
+        );
+        assert!(link.page_proxy_stream().await.is_err());
+    });
 }
 
 /// A device's loopback server for one page: it answers each request
@@ -1224,12 +1217,12 @@ impl PageServer {
 }
 
 /// What a page's connection answered, up to its `hello` or its end.
-fn read_page(page: &mut std::net::TcpStream) -> String {
-    use std::io::Read;
+async fn read_page(page: &mut (impl tokio::io::AsyncRead + Unpin)) -> String {
+    use tokio::io::AsyncReadExt;
     let mut answer = Vec::new();
     let mut chunk = [0_u8; 1024];
     while !answer.ends_with(b"hello") {
-        match page.read(&mut chunk) {
+        match page.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
             Ok(read) => answer.extend_from_slice(&chunk[..read]),
         }

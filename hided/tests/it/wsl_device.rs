@@ -19,7 +19,6 @@
 #![cfg(windows)]
 
 use std::io::{BufRead, Read, Write};
-use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
@@ -884,27 +883,33 @@ fn controlling(sink: &Sink, pane: &str) -> Option<()> {
 /// The journey's page through a forward on `link`, as a browser display
 /// previews a device's localhost page; waits for its server to answer.
 fn page_over(runtime: &tokio::runtime::Runtime, link: &Arc<dyn NodeLink>) {
-    use hided::page_forward::{PageForward, PageLink};
     let link = link
         .as_any()
         .and_then(|link| link.downcast_ref::<hide_node::ssh::RemoteHost>())
         .expect("a WSL link carries streams")
         .clone();
-    let forward = runtime
-        .block_on(PageForward::start(
-            PageLink::Device(link),
-            SocketAddr::from(([127, 0, 0, 1], PAGE_PORT)),
-            None,
-            false,
-        ))
-        .unwrap();
     wait_for("the page through the link", || {
-        let mut page = TcpStream::connect(forward.local_addr()).ok()?;
-        page.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-        page.write_all(b"GET /index.html HTTP/1.0\r\nHost: localhost\r\n\r\n")
-            .ok()?;
-        let mut answer = Vec::new();
-        let _ = page.read_to_end(&mut answer);
+        let answer = runtime.block_on(async {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            // A page whose server never answers is let go with its stream.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let mut page = link.page_proxy_stream().await.ok()?;
+                page.write_all(
+                    format!(
+                        "GET http://127.0.0.1:{PAGE_PORT}/index.html HTTP/1.0\r\nHost: localhost\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .ok()?;
+                let mut answer = Vec::new();
+                page.read_to_end(&mut answer).await.ok()?;
+                Some(answer)
+            })
+            .await
+            .ok()
+            .flatten()
+        })?;
         String::from_utf8_lossy(&answer)
             .contains(PAGE)
             .then_some(())

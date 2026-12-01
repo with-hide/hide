@@ -27,7 +27,7 @@ The current contract is the approved v6 Sessions panel and v9 pane header, mappe
 | Direct-child badge `PaMPI` | `web/src/PaneRelations.tsx`, `web/src/components/agent-children-popover.tsx` | Status counts open the shared direct-child list; All opens Overview Agents. |
 | Browser chrome `KUcQU`, address toolbar `eMlZD`, document toolbar `hxdu7` | `web/src/BrowserDisplay.tsx` (browser), `web/src/Editor.tsx`, `web/src/viewers/FileViewer.tsx` (document) | Browser, file, and diff surfaces keep their own controls and never inherit agent-only actions. |
 | Agent identity `HXWFK` in the direct-child popover | `web/src/PaneRelations.tsx`, `hide-core/src/runtime.rs` | A child click or Enter navigates; unavailable targets retain their reason and All opens Overview Agents. |
-| Relationship action `p7Vim` | `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, `hide-core/src/runtime.rs` | One request ID carries Pending, Target unavailable, refusal and timeout outcomes across the popover, Return control, raised-child band and retained canvas. |
+| Relationship action `p7Vim` | `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, `hide-core/src/runtime.rs` | One request ID carries Pending on the popover, Return control and raised-child band, and its Target unavailable, refusal and timeout outcomes in the window's corner notice. |
 | Explorer Git row `mSu8p`, panel `Wo6qx` | `web/src/ExplorerTree.tsx`, `web/src/explorer.ts`, `hide-core/src/changes.rs` | A fixed status slot renders M, A, U, R, conflict, folder-changed, and clean states without changing file-tree interaction. |
 
 ## Session scope and lineage
@@ -63,9 +63,9 @@ Escape returns focus to the badge, and All opens Overview Agents.
 Open and parent Return remain pending until the core publishes the outcome for that exact request ID and target.
 The same pending intent blocks duplicate execution.
 An unavailable target is refused before dispatch, while a core refusal, timeout, retirement, or remote-control failure ends only the matching request.
-Both paths keep pane geometry and tab topology intact, display a scoped reason, and expose Retry only when the core outcome permits it.
+Both paths keep pane geometry and tab topology intact, display a scoped reason in the window's corner notice, and expose Retry there only when the core outcome permits it.
 Retry starts a new request after the failed one has settled.
-The result remains visible in the retained canvas when navigation removes the source popover or header.
+The corner notice stays reachable when navigation removes the source popover or header.
 The shell does not treat `lastError`, an inactive historical layout, or optimistic remote navigation as success or failure, and it emits no rollback focus event or UI-owned timeout.
 
 The child-navigation outcome states remain part of the public behavior contract and its production gallery.

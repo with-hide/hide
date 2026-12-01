@@ -121,6 +121,10 @@ fn an_ancestor_is_passed_over_only_when_the_account_neither_owns_nor_may_add_to_
         assert_eq!(synced.unwrap_err().kind(), ErrorKind::PermissionDenied);
         // `closed` is flushed to keep `anchor` in it, so `anchor`'s entry is
         // the one left uncertain.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the entry is named in the system's own spelling, `\\\\?\\C:\\...` on Windows, as the flush reports it"
+        )]
         let anchor = fs::canonicalize(&anchor).unwrap();
         assert!(
             matches!(
@@ -178,6 +182,10 @@ fn an_ancestor_is_flushed_only_to_keep_a_folder_the_account_made() {
     let user = std::env::var("USERNAME").unwrap();
     icacls(&system, &["/setowner", &user]);
     assert!(private::owned_by_current_user(&system).unwrap());
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the entry is named in the system's own spelling, `\\\\?\\C:\\...`, as the flush reports it"
+    )]
     let system = fs::canonicalize(&system).unwrap();
     let established = private::establish_dir_durability(&anchor);
     assert!(
@@ -590,7 +598,7 @@ fn inspection_lets_others_add_to_a_system_folder_but_not_delete_from_it() {
     #[cfg(unix)]
     {
         // `/private/tmp` on macOS, where `/tmp` is the system's alias.
-        let sticky = fs::canonicalize("/tmp").unwrap();
+        let sticky = hide_platform::fs::identity::canonical(Path::new("/tmp")).unwrap();
         assert_eq!(private::inspect_directory_entry(&sticky).unwrap(), Real);
     }
     #[cfg(windows)]
@@ -1967,8 +1975,8 @@ fn spellings_of_one_place_have_one_canonical_form_without_the_system_prefix() {
     fs::write(real.join("file"), "x").unwrap();
     let alias = outer.path().join("alias");
     link::create_link(Path::new("real"), &alias).unwrap();
-    let through_link = identity::canonical(&alias.join("file")).unwrap();
-    let direct = identity::canonical(&real.join("file")).unwrap();
+    let through_link = identity::canonical(alias.join("file")).unwrap();
+    let direct = identity::canonical(real.join("file")).unwrap();
     assert_eq!(through_link, direct);
     assert!(direct.is_absolute());
     assert!(
@@ -1976,7 +1984,7 @@ fn spellings_of_one_place_have_one_canonical_form_without_the_system_prefix() {
         "{}",
         direct.display()
     );
-    assert!(identity::canonical(&outer.path().join("absent")).is_err());
+    assert!(identity::canonical(outer.path().join("absent")).is_err());
     // Going up and down again names the same place.
     let roundabout = real.join("..").join("real").join("file");
     assert_eq!(identity::canonical(&roundabout).unwrap(), direct);

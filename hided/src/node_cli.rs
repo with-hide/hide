@@ -32,17 +32,24 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
         ["serve"] => {
             // The link that started this node is where its records are read:
             // a device's own stderr reaches no log.
-            hide_node::diagnostics::install(hide_node::terminal::device::forward_diagnostic);
+            hide_platform::diagnostic::install(hide_node::terminal::device::forward_diagnostic);
             ask_for_the_helpers_folder();
-            let input = io::stdin().lock();
             // The node's terminals ride the same link (PRD
             // core-host-node-terminal D-18).
             let program = std::env::current_exe().map_err(|error| {
                 format!("The helper could not tell where it runs from: {error}")
             })?;
             let terminals = helper_terminals(&program);
-            hide_host::serve::serve_with_terminals(input, io::stdout(), &terminals)
-                .map_err(|error| error.to_string())
+            // The process is the link (`LinkEnd::Process`): nothing ends
+            // its standard input and output under a thread but its exit.
+            crate::node_streams::serve(
+                io::stdin(),
+                io::stdout(),
+                || {},
+                None,
+                |input, output| hide_host::serve::serve_with_terminals(input, output, &terminals),
+            )
+            .map_err(|error| error.to_string())
         }
         // A guest's node, started and supervised by this machine's hided
         // (PRD device-connect-iroh D-77).

@@ -173,7 +173,7 @@ function ProjectPicker({ targets, project, target, disabled, onPick }: { targets
           <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--size-picker-popover) p-none" data-start-project-menu="true">
+      <PopoverContent align="start" className="flex w-(--size-picker-popover) flex-col p-none" data-start-project-menu="true">
         <Command>
           <CommandInput placeholder={t("startPanel.findProject")} />
           <CommandList>
@@ -225,7 +225,7 @@ function BranchPicker({ project, target, currentKey, disabled, onPick }: { proje
           <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-(--size-picker-popover) p-none" data-start-branch-menu="true">
+      <PopoverContent align="start" className="flex w-(--size-picker-popover) flex-col p-none" data-start-branch-menu="true">
         <Command>
           <CommandInput placeholder={t("startPanel.findBranch")} />
           <CommandList>

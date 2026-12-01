@@ -332,10 +332,11 @@ it("opens Add device from one button above the list, and shows the Add dialog on
   await unmount();
 });
 
-it("offers no Add device on a screen that is not this computer's own window (PRD device-connect-iroh B52)", async () => {
+it("adds no computer on a screen that is not this computer's own window: its Add device is a phone's (PRD device-connect-iroh B52, D-70)", async () => {
   const { q, unmount } = await mount({ ...state([remote("mini")]), pairing: null } as never);
   expect(q('[data-device-row="mini"]')).not.toBeNull();
-  expect(q("[data-device-add-open]")).toBeNull();
+  await act(async () => { q('[data-device-add-open="true"]')?.click(); });
+  expect(q("[data-add-device-dialog], [data-add-choose], [data-add-kind]")).toBeNull();
   await unmount();
 });
 

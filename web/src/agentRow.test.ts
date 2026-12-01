@@ -91,6 +91,10 @@ describe("the mark and the badge (status-marks D-01, D-02, B19)", () => {
     expect(markWords(t, { mark: "done", status_code: "done", subagents_left: 2 })).toBe("읽을 것 · 끝남 · 서브에이전트 2개 남음");
     expect(markWords(t, { mark: "waiting", status_code: "waiting", wait: "subagents", wait_count: 2 })).toBe("진행 중 · 서브에이전트 2개 기다림");
     expect(markWords(t, { mark: "waiting", status_code: "waiting", wait: "children", wait_count: 1, wait_subagents: 2 })).toBe("진행 중 · 자식 1개 · 서브에이전트 2개 기다림");
+    // A turn that waits on its subagents and a background shell together says both, as the pane header does (mission-115 turn-readers).
+    const both = { phase: "waiting" as const, left: { background: 1, children: 0, subagents: 1 } };
+    expect(markWords(t, { mark: "waiting", status_code: "waiting", wait: "subagents", wait_count: 1, turn: both })).toBe("진행 중 · 서브에이전트 1개 기다림 · 백그라운드 1개 기다림");
+    expect(markWords(t, { mark: "waiting", status_code: "waiting", wait: "background", wait_count: 1, turn: { ...both, left: { background: 1, children: 0, subagents: 0 } } })).toBe("진행 중 · 백그라운드 1개 기다림");
     expect(markWords(t, { mark: "asleep", status_code: "sleeping" })).toBe("재움 · 열면 깨어남");
     // Slept for memory, it says so; a waking row says only that it wakes.
     expect(markWords(t, { mark: "asleep", status_code: "sleeping", sleep: { cause: "memory_pressure" } })).toBe("재움 · 메모리 부족 · 열면 깨어남");

@@ -172,15 +172,10 @@ describe("a link of another computer's screen", () => {
   });
 });
 
-// A ⌘-click (Ctrl off macOS) on an SSH device's `localhost` in its pane opens
-// a page in the Workspace in front, whose loopback page reaches the device
-// through its link, never this machine's default browser, which would read
-// `localhost` as this machine's. The device's LAN and local names have no
-// way through the device yet (#3086), so they keep the default browser, as
-// a public link of the device's pane and a link of this machine's own pane
-// do.
+// A modified local-network link belongs beside the device pane.
+// Public modified links still use the showing computer's default browser.
 describe("a link of an SSH device's pane", () => {
-  it("opens the device's loopback as a page in front, and its LAN, a public or this machine's link in the default browser", () => {
+  it("opens device local-network links beside the pane and public modified links externally", () => {
     const saved = useShellStore.getState();
     const savedUi = useUiStore.getState();
     const opened = vi.fn();
@@ -191,18 +186,19 @@ describe("a link of an SSH device's pane", () => {
       useUiStore.setState({ screen: { kind: "workspace" } as never });
       const sent: Parameters<DispatchFn>[0][] = [];
       const actions = createActions((event) => { sent.push(event); return true; });
-      for (const url of ["http://localhost:5173/", "http://127.0.0.1:8080/x", "http://[::1]:3000/"]) actions.openLink(url, true, "w2:p1");
+      for (const url of ["http://localhost:5173/", "http://127.0.0.1:8080/x", "http://[::1]:3000/", "http://192.168.0.4:8080/", "http://printer.local/", "http://printer/", "http://100.64.0.1/", "http://169.254.169.254/", "http://0.0.0.0:8080/"]) actions.openLink(url, true, "w2:p1");
       const pages = sent.filter((event) => event.kind === "browser_open").map((event) => event.payload as { url: string; workspace: { device_id: string }; opener_pane?: string });
       expect(pages.map((page) => [page.url, page.workspace.device_id, page.opener_pane])).toEqual([
         ["http://localhost:5173/", "devbox", "w2:p1"],
         ["http://127.0.0.1:8080/x", "devbox", "w2:p1"],
         ["http://[::1]:3000/", "devbox", "w2:p1"],
+        ...["http://192.168.0.4:8080/", "http://printer.local/", "http://printer/", "http://100.64.0.1/", "http://169.254.169.254/", "http://0.0.0.0:8080/"].map((url) => [url, "devbox", "w2:p1"]),
       ]);
       expect(opened).not.toHaveBeenCalled();
-      for (const url of ["http://192.168.0.4:8080/", "http://printer.local/", "https://github.com/with-hide/hide"]) actions.openLink(url, true, "w2:p1");
+      for (const url of ["https://github.com/with-hide/hide"]) actions.openLink(url, true, "w2:p1");
       actions.openLink("http://localhost:5173/", true, "w1:p1");
-      expect(opened.mock.calls.map(([url]) => url)).toEqual(["http://192.168.0.4:8080/", "http://printer.local/", "https://github.com/with-hide/hide", "http://localhost:5173/"]);
-      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(3);
+      expect(opened.mock.calls.map(([url]) => url)).toEqual(["https://github.com/with-hide/hide", "http://localhost:5173/"]);
+      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(9);
 
       // In Desk's room a page of its desk opened from here would load this
       // machine's loopback, and on another screen there is no Workspace to
@@ -213,8 +209,8 @@ describe("a link of an SSH device's pane", () => {
         useUiStore.setState({ screen: { kind: screen } as never });
         for (const external of [true, false]) actions.openLink("http://localhost:5173/", external, "w2:p1");
       }
-      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(3);
-      expect(opened).toHaveBeenCalledTimes(4);
+      expect(sent.filter((event) => event.kind === "browser_open")).toHaveLength(9);
+      expect(opened).toHaveBeenCalledTimes(2);
     } finally {
       useShellStore.setState(saved, true);
       useUiStore.setState(savedUi, true);
@@ -265,6 +261,52 @@ describe("Find while an agent answers its own search request", () => {
       document.body.innerHTML = "";
       useUiStore.setState({ overlay: "none", agentFindRequest: null });
       useShellStore.setState({ rest: null, focusedPaneId: null, find: null });
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Find over a pane that shows its conversation", () => {
+  it("searches the conversation's whole record on Enter, going older, and ends the find on close", async () => {
+    const { act, createElement } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const thread = { generation: 4, state: "ready", pane_id: "pane-1", machine: "mac", failure: null, pane: "same", connected: true, has_older: true, older: "idle", tail: null, input: null, queue: null, choice: {} };
+    // The agent has its own find, which the conversation's find stands in for while the conversation is shown.
+    useShellStore.setState({ rest: { navigator: { agents: [{ pane_id: "pane-1", own_find: true }] } } as never, focusedPaneId: "pane-1", find: null, sessionThread: thread as never, sessionThreadFind: null });
+    useUiStore.setState({ overlay: "none", agentFindRequest: null, paneConversation: { paneId: "pane-1", session: "s" } });
+    document.body.innerHTML = "<div data-find-host></div>";
+    const root = createRoot(document.querySelector("[data-find-host]")!);
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    const finds = () => sent.filter((event) => event.kind === "session_thread_find").map((event) => event.payload);
+    try {
+      act(() => root.render(createElement(TooltipProvider, null, createElement(FindBar, { actions }))));
+      act(() => actions.openFind());
+      expect(sent.filter((event) => event.kind === "pane_find_open")).toEqual([]);
+      const input = document.querySelector<HTMLInputElement>("[data-find-bar] input")!;
+      expect(input.dataset.findConversation).toBe("true");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "포트");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })); });
+      expect(finds()).toEqual([{ generation: 4, term: "포트", step: 1 }, { generation: 4, term: "포트", step: -1 }]);
+      expect(sent.filter((event) => event.kind === "pane_find")).toEqual([]);
+      const count = () => document.querySelector<HTMLElement>("[data-find-count]")!.textContent;
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 0, total: 0, truncated: false, searching: true } }));
+      expect(count()).toBe("Searching…");
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 2, total: 64, truncated: true, searching: false, current: { record: "r", start: 0, update: 1 } } }));
+      expect(count()).toBe("2/64+");
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="Close find"]')!.click());
+      expect(finds().at(-1)).toEqual({ generation: 4, term: "", step: 0 });
+      expect(document.querySelector("[data-find-bar]")).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      document.body.innerHTML = "";
+      useUiStore.setState({ overlay: "none", agentFindRequest: null, paneConversation: null });
+      useShellStore.setState({ rest: null, focusedPaneId: null, find: null, sessionThread: null, sessionThreadFind: null });
       vi.unstubAllGlobals();
     }
   });

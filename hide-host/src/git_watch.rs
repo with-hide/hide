@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn a_ref_write_is_reported_as_its_repository_changing() {
         let repository = tempfile::tempdir().unwrap();
-        let common = repository.path().canonicalize().unwrap();
+        let common = hide_platform::fs::identity::canonical(repository.path()).unwrap();
         std::fs::create_dir_all(common.join("refs/heads")).unwrap();
         let stop = AtomicBool::new(false);
         let mut seen = Vec::new();

@@ -42,9 +42,9 @@ import { drawnViews } from "./viewFocus";
 import { besideUnavailable } from "./viewLayout";
 import { expandedUnderRoot, watchedFolders } from "./watch";
 import { workspaceViewOf } from "./workspace";
-import { hostKind, keySystem, revealHost } from "./host";
-import { chordFromEvent, hostRegistry } from "./shortcuts";
-import { commandLabel } from "./shortcutLabels";
+import { revealHost } from "./host";
+import { chordFromEvent } from "./shortcuts";
+import { commandLabel, screenShortcuts } from "./shortcutLabels";
 import { useInterfaceTranslation } from "./i18n/client";
 import { composingKey } from "./keys";
 
@@ -442,8 +442,8 @@ export function ExplorerTree({ actions, hint, footer, scope }: { actions: Action
     // Move to Trash (⌘⌫, Delete on Windows and Linux) and the two path copies
     // are the Explorer's own chords: the registry leaves them to the tree,
     // because in a terminal ⌘⌫ is ^U (S2 passthrough).
-    const registry = hostRegistry(useShellStore.getState().rest?.ui_state, hostKind(), keySystem()).registry;
-    const command = treeCommandFor(chordFromEvent(event.nativeEvent), registry, hostKind());
+    const { host, registry } = screenShortcuts(useShellStore.getState().rest?.ui_state);
+    const command = treeCommandFor(chordFromEvent(event.nativeEvent), registry, host);
     if (command) {
       event.preventDefault();
       if (command === "move_to_trash") {

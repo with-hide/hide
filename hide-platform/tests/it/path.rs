@@ -34,6 +34,10 @@ fn a_root_spelled_with_the_long_path_prefix_relates_to_its_short_spelling() {
     let (_dir, root) = checkout();
     // `std::fs::canonicalize` answers `\\?\C:\...` on Windows and the plain
     // path elsewhere; either spelling of the root holds the same file.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the system's own spelling, with the `\\\\?\\` prefix on Windows, is the subject"
+    )]
     let long = fs::canonicalize(&root).unwrap();
     let file = root.join("src").join("main.rs");
     assert_eq!(
@@ -51,7 +55,7 @@ fn a_root_spelled_with_the_long_path_prefix_relates_to_its_short_spelling() {
 #[test]
 fn a_native_remainder_keeps_parent_components_for_its_reader_to_refuse() {
     let (_dir, root) = checkout();
-    let resolved = fs::canonicalize(&root).unwrap();
+    let resolved = hide_platform::fs::identity::canonical(&root).unwrap();
     let remainder = Path::new("src").join("..").join("src").join("main.rs");
     let requested = root.join(&remainder);
     for anchor in [&root, &resolved] {

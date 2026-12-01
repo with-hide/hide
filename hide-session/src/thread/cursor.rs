@@ -24,6 +24,7 @@ pub(super) fn read(
     path: &Path,
     scope: &SessionReadScope,
     read: &ThreadRead,
+    ends: bool,
 ) -> Result<ThreadPage, String> {
     let home = accounts.home();
     let at = |ordinal| {
@@ -89,7 +90,7 @@ pub(super) fn read(
             )
         }
     };
-    let mut thread = Thread::default();
+    let mut thread = Thread::new(ends);
     draw(parsed, &mut thread);
     thread.end_turn();
     Ok(super::page_of(thread, start, end, more))

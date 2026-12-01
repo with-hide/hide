@@ -85,13 +85,12 @@ export function agentWorking(agent: Pick<PhoneAgent, "turn" | "working" | "statu
 }
 
 /**
- * The time an agent's row and strip count from: the turn's one start while it has one (working, asking, or waiting on
- * work it started), as every desktop screen counts (the core's `row_time`); at rest, when the core last saw it change.
- * A key that stops the turn moves the engine's state before the turn rests or waits, and counting from that would start
- * the time over at 0 s.
+ * The time an agent's row and strip count from, as every desktop screen counts (the core's `row_time`): the turn's one
+ * start while it has one (working, asking, or waiting on work it started), and at rest the last turn's start, for every
+ * agent alike. A Mac that predates the rest start counts a resting row from when it last saw it change.
  */
 export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms">): number | null {
-  return agent.turn?.started_at_unix_ms ?? agent.changed_at_unix_ms;
+  return agent.turn?.started_at_unix_ms ?? agent.turn?.rested_start_unix_ms ?? agent.changed_at_unix_ms;
 }
 
 /** What a parent's descendants are doing: asking the operator, working, finished. */
@@ -500,7 +499,11 @@ export type ServerFrame =
 /** The only messages a phone sends after its first frame. */
 export type PhoneMessage =
   /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean }
+  /**
+   * `thread`: the bundle draws the session's thread with the desktop's rows; `background_end`: it also draws where
+   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call).
+   */
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }

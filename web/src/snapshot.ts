@@ -143,6 +143,8 @@ export type RowTurn = {
   waits_on?: "background" | "children" | "subagents" | "reply";
   /** When the core saw this turn begin (epoch ms); absent at rest and for a turn whose start it did not see. */
   started_at_unix_ms?: number;
+  /** At rest, the start of the last turn (else the session's latest request), which a resting row counts from; absent while a turn runs and from a core that predates it. */
+  rested_start_unix_ms?: number;
   ended?: "done" | "interrupted" | "never_ran";
   left: { background: number; children: number; subagents: number };
 };
@@ -2611,6 +2613,10 @@ export type StoreItem = {
   /** A skill's own description, when its SKILL.md gives one. */
   description?: string | null;
   server?: McpServer | null;
+  /** The MCP server's keys that hold no value on this machine, as a copy from another machine leaves them until they are typed. */
+  empty_keys?: string[];
+  /** What another machine compares its own item with: a skill's files or an MCP server's spec, never a key value. */
+  digest?: string;
   /** The columns the operator switched off while the item is on. */
   off_for?: string[];
   cells: StoreCell[];
@@ -4065,6 +4071,10 @@ export type SessionThreadSection = {
   connected: boolean;
   has_older: boolean;
   older: SessionThreadOlder;
+  /** The kept pages end before the record does: a find moved them to an older hit, so no live page is read until reading newer reaches the end or the screen reopens at the newest. */
+  detached?: boolean;
+  /** The read of the page after the newest kept one, while detached; never `capacity`. Absent reads as `idle`. */
+  newer?: SessionThreadOlder;
   /** The page the session is still writing. */
   tail: ThreadPage | null;
   input: SessionThreadInput | null;
@@ -4075,6 +4085,13 @@ export type SessionThreadSection = {
 };
 /** The whole pages before the live one, oldest first. */
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };
+/** Where a find's hit stands: its page, named as a page is (`record`, `start`), and its update's place there. */
+export type ThreadFindHit = { record: string; start: number; update: number };
+/**
+ * A find over the open thread's whole record (`session_thread_find`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
+ * `truncated`: the record holds more than was searched, so the count is of its newer part. `unavailable_reason` (`unavailable`, `record_changed`) says why the search stopped short.
+ */
+export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit };
 export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
 export type SessionSearchCursor = { at_unix_ms: number; device_id: string; agent: string; session_id: string };
 export type SessionSearchOptions = { request_id?: string | null; device_id?: string | null; project_root?: string | null; agent?: string | null; since_unix_ms?: number | null; until_unix_ms?: number | null; status?: SessionSearchStatus | null; include_titles?: boolean; include_flows?: boolean; cursor?: SessionSearchCursor | null };
@@ -4369,6 +4386,8 @@ export type SnapshotRest = {
     machine_profiles?: MachineProfiles;
     /** What Settings › Agents' last profile request came to; absent until one was made. */
     agent_profile_answer?: AgentProfileAnswer;
+    /** Each computer copying its settings onto this one, by its key, while it is connected (mission-121): its preview, how each chosen item ended and what is left to do here. */
+    settings_copy?: Record<string, import("./settingsCopy").SettingsCopy>;
     /** What the latest store requests came to, oldest first and bounded; a request finds its own by id (PRD skill-mcp-manager). */
     store_answers?: StoreAnswer[];
     /** The installs and updates agents asked for that wait on the operator's confirm (B32). */

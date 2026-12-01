@@ -94,6 +94,11 @@ impl StoreJob {
     }
 }
 
+/// Where a copy of this machine's store goes once its kit worker read it: to
+/// the asking machine's call, which waits off the lock.
+pub(crate) type ExportAnswer =
+    std::sync::mpsc::SyncSender<Result<hide_kit::store::StoreExport, String>>;
+
 /// What a machine's store answered to one call: a report, nothing because
 /// no followed folder changed, or why the call did not run.
 pub(crate) type StoreAnswered = Result<Option<StoreReport>, String>;
@@ -124,11 +129,12 @@ pub(super) struct Stores {
     tags: BTreeMap<String, Vec<Option<String>>>,
     /// The same for the pass each machine runs now.
     running: BTreeMap<String, Vec<Option<String>>>,
-    /// The devices waiting for a copy of this Mac's store (B28), each with
-    /// its request, read on this Mac's kit worker one at a time.
-    exports: BTreeMap<String, String>,
-    /// The copy being read now, by device.
-    exporting: BTreeMap<String, String>,
+    /// The machines that asked for a copy of this machine's store
+    /// (mission-121), by key, each with where its answer goes, read on this
+    /// machine's kit worker one at a time.
+    exports: BTreeMap<String, ExportAnswer>,
+    /// The copy being read now, by the machine that asked.
+    exporting: BTreeMap<String, ExportAnswer>,
     due: BTreeMap<String, Due>,
     marks: BTreeMap<String, Vec<SessionMark>>,
 }
@@ -139,8 +145,6 @@ impl Stores {
         self.device_pending.remove(device_id);
         self.tags.remove(device_id);
         self.running.remove(device_id);
-        self.exports.remove(device_id);
-        self.exporting.remove(device_id);
         self.due.remove(device_id);
         self.marks.remove(device_id);
     }
@@ -213,8 +217,8 @@ impl Runtime {
         true
     }
 
-    /// A request reached its end: a `hide skill` / `hide mcp` command that
-    /// waits on it hears it.
+    /// A request reached its end: a `hide skill` / `hide mcp` command, or a
+    /// settings copy, that waits on it hears it.
     fn store_answer_ended(&mut self, request_id: &str) {
         let Some(answer) = self
             .snapshot
@@ -230,6 +234,34 @@ impl Runtime {
             return;
         }
         self.store_request_ended(&answer.request_id);
+        self.settings_copy_store_ended(&answer);
+    }
+
+    /// The items another machine's store carried (mission-121), taken in by
+    /// this machine's own kit worker as one pass under `request_id`; its
+    /// answer lands in `status.store_answers` like any request, with
+    /// nothing of a file's bytes in it. The code of why it cannot be queued
+    /// otherwise.
+    pub(super) fn receive_store(
+        &mut self,
+        request_id: &str,
+        items: Vec<hide_kit::store::CarriedItem>,
+    ) -> Result<(), String> {
+        let node = self.node.as_str().to_owned();
+        if let Some((code, _)) = self.store_request_refusal(&node, request_id, items.len()) {
+            return Err(code.to_owned());
+        }
+        if !self.push_store_answer(StoreAnswer::pending(request_id.to_owned(), &node)) {
+            return Err("store.busy".to_owned());
+        }
+        let changes = items
+            .into_iter()
+            .map(|item| StoreChange::Receive {
+                item: Box::new(item),
+            })
+            .collect();
+        self.queue_store(&node, StoreJob::Pass(changes), true, Some(request_id));
+        Ok(())
     }
 
     /// The store screen asked for changes on one machine (`kit_store`): a
@@ -307,49 +339,24 @@ impl Runtime {
         true
     }
 
-    /// The store screen's [이 Mac에서 복사] for a device (`kit_store_copy`,
-    /// B28, D-15): this Mac's store is read on its own kit worker, and each
-    /// item, with its files and an MCP server's key values, is handed to the
-    /// device as a `Receive` change over the device link. What is read stays
-    /// in the core's memory until the device's pass takes it; the answer
-    /// lands in `status.store_answers` like any request, with nothing of a
-    /// file's bytes or a key's value in it.
-    pub(super) fn request_store_copy(&mut self, device_id: &str, request_id: String) -> bool {
-        if self.store_answer_known(&request_id) {
-            return false;
+    /// Machine `key` asks for a copy of this machine's store (mission-121):
+    /// answered only to a machine this one holds an active grant to open,
+    /// read on this machine's own kit worker off the lock, and handed to
+    /// the receiver this answers. A machine that asks again while its copy
+    /// waits replaces its earlier ask, whose wait ends.
+    pub(crate) fn ask_store_export(
+        &mut self,
+        key: &str,
+    ) -> Result<std::sync::mpsc::Receiver<Result<hide_kit::store::StoreExport, String>>, String>
+    {
+        let machine = self.peer_keyed(key)?;
+        crate::access::settings_admit(machine).map_err(str::to_owned)?;
+        if self.kit_view(self.node.as_str()).unavailable.is_some() {
+            return Err("kit_unavailable".to_owned());
         }
-        let refusal = if device_id == self.node.as_str() {
-            Some((
-                "store.bad_request",
-                "a copy goes from this Mac to a device".to_owned(),
-            ))
-        } else if self.stores.exports.contains_key(device_id)
-            || self.stores.exporting.contains_key(device_id)
-        {
-            Some((
-                "store.busy",
-                format!("a copy to {device_id} is on its way already"),
-            ))
-        } else {
-            self.store_request_refusal(device_id, &request_id, 0)
-        };
-        let answer = StoreAnswer::pending(request_id.clone(), device_id);
-        if let Some(refusal) = refusal {
-            self.refuse_store_request(answer, refusal);
-            return true;
-        }
-        if !self.push_store_answer(answer.clone()) {
-            self.refuse_store_request(
-                answer,
-                (
-                    "store.busy",
-                    format!("{ANSWER_LIMIT} store requests are waiting already"),
-                ),
-            );
-            return true;
-        }
-        self.stores.exports.insert(device_id.to_owned(), request_id);
-        true
+        let (answer, answered) = std::sync::mpsc::sync_channel(1);
+        self.stores.exports.insert(key.to_owned(), answer);
+        Ok(answered)
     }
 
     /// Why a store request for `device_id` cannot be queued, if it cannot.
@@ -447,89 +454,25 @@ impl Runtime {
         );
     }
 
-    /// The next device waiting for a copy of this Mac's store, once this
-    /// Mac's kit worker has nothing else to run.
+    /// The next machine waiting for a copy of this machine's store, once
+    /// its kit worker has nothing else to run.
     pub(crate) fn take_store_export(&mut self) -> Option<String> {
-        let (device_id, request_id) = self.stores.exports.pop_first()?;
-        self.stores.exporting.insert(device_id.clone(), request_id);
-        Some(device_id)
+        let (key, answer) = self.stores.exports.pop_first()?;
+        self.stores.exporting.insert(key.clone(), answer);
+        Some(key)
     }
 
-    /// What this Mac's store answered for a copy to `device_id`: each item
-    /// goes to the device as a `Receive` change of the copy's request, and
-    /// the request waits for the device's pass; a store that could not be
-    /// read, or a copy past what the device may hold queued, ends the
-    /// request refused. True when the snapshot changed.
+    /// What this machine's store answered for a copy to machine `key`,
+    /// handed to its waiting call; nothing of it reaches the snapshot.
     pub(crate) fn ingest_store_export(
         &mut self,
-        device_id: &str,
+        key: &str,
         exported: Result<hide_kit::store::StoreExport, String>,
-    ) -> bool {
-        let Some(request_id) = self.stores.exporting.remove(device_id) else {
-            return false;
-        };
-        let waiting =
-            self.snapshot.status.store_answers.iter().any(|answer| {
-                answer.request_id == request_id && answer.state == AnswerState::Pending
-            });
-        let refusal = match exported {
-            Err(reason) => StoreRefusal {
-                cause: StoreRefusalCause::Failed,
-                reason,
-            },
-            Ok(export) => match export.refused {
-                Some(refusal) => refusal,
-                None if self.stores.queued_changes(device_id, false) + export.items.len()
-                    > QUEUED_CHANGES_LIMIT =>
-                {
-                    StoreRefusal {
-                        cause: StoreRefusalCause::TooMany,
-                        reason: format!(
-                            "{device_id} would have more than {QUEUED_CHANGES_LIMIT} store changes waiting"
-                        ),
-                    }
-                }
-                None if !self.device_registration_exists(device_id) => StoreRefusal {
-                    cause: StoreRefusalCause::NotFound,
-                    reason: format!("Device {device_id} is not registered"),
-                },
-                None if !waiting => return false,
-                None if export.items.is_empty() => {
-                    if let Some(answer) = self.store_answer_mut(&request_id) {
-                        answer.state = AnswerState::Done;
-                    }
-                    self.store_answer_ended(&request_id);
-                    return true;
-                }
-                None => {
-                    let changes = export
-                        .items
-                        .into_iter()
-                        .map(|item| StoreChange::Receive {
-                            item: Box::new(item),
-                        })
-                        .collect::<Vec<_>>();
-                    self.queue_store(device_id, StoreJob::Pass(changes), true, Some(&request_id));
-                    return true;
-                }
-            },
-        };
-        crate::diagnostic!(serde_json::json!({
-            "component": "store",
-            "kind": "copy.refused",
-            "device_id": device_id,
-            "request_id": request_id,
-            "reason": refusal.reason,
-        }));
-        if !waiting {
-            return false;
+    ) {
+        if let Some(answer) = self.stores.exporting.remove(key) {
+            // A call that stopped waiting dropped its receiver.
+            let _ = answer.try_send(exported);
         }
-        if let Some(answer) = self.store_answer_mut(&request_id) {
-            answer.state = AnswerState::Refused;
-            answer.refused = Some(refusal);
-        }
-        self.store_answer_ended(&request_id);
-        true
     }
 
     /// A new profile list needs a pass even when no followed folder moved

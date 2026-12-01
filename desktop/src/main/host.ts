@@ -19,7 +19,7 @@ import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src
 import type { MenuCommand } from "./menu";
 import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
-import { BrowserViews, type ResolvedPage } from "./browser";
+import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
 import { RemoteEgress, RemoteStorage } from "./remoteEgress";
 import { parseGo, parsePaired, parseShow } from "./remotePage";
@@ -173,6 +173,8 @@ export class DesktopHost {
   private remote: RemoteScreens | null = null;
   /** The resolved shortcuts, which the remote screens read for ⌥⌘n. */
   private registry: readonly import("../../../web/src/shortcuts").Command[] = systemRegistry(keySystemOf(process.platform));
+  /** The stored set they were resolved from, which another computer's screen in this window runs (`RemoteScreens`). */
+  private bindings: Readonly<Record<string, string>> = {};
   /** Outside files this window's operator clicked open in Hide (PRD outside-path-in-hide). */
   private readonly externals = new ExternalFiles((event, fields) => this.log.event(event, fields));
   private browserCdp: BrowserCdpGateway | null = null;
@@ -304,13 +306,18 @@ export class DesktopHost {
   }
 
   /**
-   * The stored macOS pane chords the shell reports, for the menu. Only this
-   * window's page on the daemon origin is heard; anything else is logged and
-   * dropped.
+   * The stored macOS pane chords the shell reports, for the menu, as the
+   * set and the registry resolved from it: the browser displays and the
+   * device-switch chords read the registry, and every loaded screen of
+   * another computer hears the set when it changes. Only this window's page
+   * on the daemon origin is heard; anything else is logged and dropped.
    */
-  setBrowserRegistry(registry: readonly import("../../../web/src/shortcuts").Command[]): void {
+  setBindings(stored: Readonly<Record<string, string>>, registry: readonly import("../../../web/src/shortcuts").Command[]): void {
     this.registry = registry;
     this.browsers?.setRegistry(registry);
+    if (JSON.stringify(stored) === JSON.stringify(this.bindings)) return;
+    this.bindings = stored;
+    this.remote?.viewerChanged();
   }
 
   listenBindings(apply: (reported: unknown) => void): void {
@@ -407,7 +414,7 @@ export class DesktopHost {
     });
     const storage = RemoteStorage.at(app.getPath("userData"), this.log, (partition) => this.browsers?.closeRemotePartition(partition), (device, key) => this.browsers?.remoteRetry(device, key));
     const remote = new RemoteScreens({
-      window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
+      window: () => this.window, daemon: () => this.remoteDaemon(), registry: () => this.registry, bindings: () => this.bindings, background: __HIDE_BACKGROUND__, language: () => this.language.language, log: this.log,
       browsers: () => this.browsers, egress, storage, openExternal: (url) => this.openExternal(url),
     });
     this.remote = remote;
@@ -417,7 +424,7 @@ export class DesktopHost {
     // Chromium's to ask.
     app.on("login", (event, _contents, _details, authInfo, callback) => {
       if (!authInfo.isProxy) return;
-      const credentials = egress.credentials(authInfo.host, authInfo.port);
+      const credentials = this.browsers?.proxyCredentials(authInfo.host, authInfo.port) ?? egress.credentials(authInfo.host, authInfo.port);
       if (!credentials) return;
       event.preventDefault();
       callback(credentials.username, credentials.password);
@@ -1744,13 +1751,13 @@ export class DesktopHost {
     const result: unknown = await answer.json();
     if (!answer.ok) {
       const reason = result && typeof result === "object" && "reason" in result ? String(result.reason) : `HTTP ${answer.status}`;
-      throw new Error(reason);
+      throw new PageRouteRefusal(reason);
     }
     if (!result || typeof result !== "object" || !("url" in result) || !("source_url" in result) || !("load" in result)
       || typeof result.url !== "string" || typeof result.source_url !== "string" || result.load !== load
       || ("root" in result && (typeof result.root !== "string" || result.root.length === 0 || result.root.length > 8192))) throw new Error("Invalid Browser route answer");
-    const { url, source_url, root } = result as ResolvedPage;
-    return { url, source_url, load, ...(root === undefined ? {} : { root }) };
+    const { url, source_url, root, device, proxy_port, proxy_secret } = result as ResolvedPage;
+    return { url, source_url, load, ...(root === undefined ? {} : { root }), ...(device === undefined ? {} : { device }), ...(proxy_port === undefined ? {} : { proxy_port, proxy_secret }) };
   }
 
   private releaseBrowserRoute(workspace: string, id: string, load: number): void {

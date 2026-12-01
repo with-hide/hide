@@ -18,6 +18,7 @@ fn profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         account: Some(format!("/home/me/accounts/{name}")),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,
@@ -790,6 +791,7 @@ fn a_finished_wrapper_start_frees_the_profile_it_did_not_run_in() {
                 )]),
                 refused: None,
                 asked: None,
+                background: None,
             },
         )
         .unwrap();
@@ -1170,6 +1172,7 @@ fn a_project_default_being_removed_is_passed_over_by_the_start_and_the_screen_al
             ))),
             program: None,
             env_keys: Vec::new(),
+            empty_env_keys: Vec::new(),
             env: None,
             version: 1,
             removing,

@@ -737,7 +737,7 @@ impl Drop for RecordedProcesses {
         }
         if !left.is_empty() {
             if std::thread::panicking() {
-                eprintln!("the test's cleanup also failed: {left:?}");
+                println!("the test's cleanup also failed: {left:?}");
             } else {
                 panic!("the test's cleanup failed: {left:?}");
             }
@@ -2054,7 +2054,7 @@ fn an_own_engine_claude_slept_with_its_hooked_conversation_wakes_resuming_it() {
         starts() == "\n"
             && engine
                 .agent_state(WAIT, &pane)
-                .is_ok_and(|state| state.status == "idle")
+                .is_ok_and(|state| state.status.to_string() == "idle")
     });
 
     // Its hook says which conversation it runs; the session projects it.

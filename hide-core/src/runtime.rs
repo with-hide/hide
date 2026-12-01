@@ -23,6 +23,7 @@ mod agent_permission;
 pub(crate) mod agent_show;
 mod agent_sleep;
 mod agents;
+mod appearance;
 mod attachments;
 mod backlog;
 mod base_push;
@@ -106,6 +107,7 @@ pub(crate) mod pane_move;
 mod pane_move_preview;
 mod pane_prediction;
 mod pane_reopen;
+mod pane_viewing;
 mod peer_devices;
 pub(crate) mod plans;
 pub(crate) mod project_memory;
@@ -125,6 +127,7 @@ pub(crate) mod session_archive;
 mod session_command;
 mod session_state;
 mod session_thread;
+mod settings_copy;
 mod snapshot_delta;
 mod ssh_hosts;
 pub(crate) mod start_hook;
@@ -1642,6 +1645,8 @@ pub struct Runtime {
     /// Whether the diagnostic log last said the order is paused by the limit.
     usage_pause_announced: bool,
     recent_visible_tabs: Vec<String>,
+    /// Panes a window shows outside their tab (`pane_viewing.rs`).
+    pane_viewing: pane_viewing::PaneViewing,
     pending_tab_rename: Option<rename::PendingRename>,
     /// Panes Hide has asked the engine to close. The pane's PTY closes first, so the
     /// attach ends before the engine's session drops the pane and the pane
@@ -1851,15 +1856,6 @@ pub struct Runtime {
     /// confirmed.
     pending_pane_focus: Option<PendingViewFocus>,
     pane_focus_in_flight: Option<PendingPaneFocusControl>,
-    /// The one read of the engine's own focus that decides whether an external
-    /// move in the session stream is followed. It runs off the lock while
-    /// the session itself is already ingested, so a slow engine delays only
-    /// the focus, never the topology that arrived with it.
-    pane_focus_readback: Option<PendingPaneFocusControl>,
-    /// A session update called for a readback while the one slot was taken.
-    /// The outstanding answer may have been read before that update, so an
-    /// unconfirmed answer is asked again rather than losing the move.
-    pane_focus_readback_again: bool,
     next_pane_focus_serial: u64,
     /// The one ordered lane the local tab and pane focus controls travel on.
     control_lane: ControlLane,
@@ -2666,6 +2662,7 @@ impl Runtime {
             device_connect_analytics: device_analytics::Attempts::default(),
             usage_pause_announced: false,
             recent_visible_tabs: Vec::new(),
+            pane_viewing: pane_viewing::PaneViewing::default(),
             pending_tab_rename: None,
             panes_closing: HashSet::new(),
             tree_closes: Vec::new(),
@@ -2760,8 +2757,6 @@ impl Runtime {
             engine_tab_focus_seen: None,
             pending_pane_focus: None,
             pane_focus_in_flight: None,
-            pane_focus_readback: None,
-            pane_focus_readback_again: false,
             control_lane: ControlLane::default(),
             last_view_intent_serial: 0,
             next_pane_focus_serial: 0,

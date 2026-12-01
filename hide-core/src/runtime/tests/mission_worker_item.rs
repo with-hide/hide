@@ -53,6 +53,7 @@ fn work_listed(runtime: &mut Runtime) {
             account: Some("/accounts/p-work".into()),
             program: None,
             env_keys: Vec::new(),
+            empty_env_keys: Vec::new(),
             version: 1,
             install: None,
             folder: None,

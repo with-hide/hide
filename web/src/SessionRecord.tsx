@@ -5,7 +5,7 @@ import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { agentProductName } from "./agentAdapters";
 import { deviceConnected, readsHere } from "./devices";
-import { branchChip, markTone } from "./agentRow";
+import { branchChip, markTone, turnWorks } from "./agentRow";
 import { Button } from "./components/ui/button";
 import { Elapsed } from "./components/elapsed";
 import { PrMark } from "./components/pr-mark";
@@ -249,7 +249,7 @@ function lastWords(agent: AgentRow | null): string | null {
  */
 function NowBox({ record, summaries, checkout, agent, line, question, actions }: { record: RecordValue; summaries: boolean; checkout: Checkout | null; agent: AgentRow | null; line: ReturnType<typeof cardLine> | null; question: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const live: "question" | "blocked" | "working" | "ended" = line?.kind === "needs_you" || agent?.status_code === "question" || agent?.status_code === "approval" ? "question" : line?.kind === "blocked" ? "blocked" : agent?.status_code === "working" ? "working" : "ended";
+  const live: "question" | "blocked" | "working" | "ended" = line?.kind === "needs_you" || agent?.status_code === "question" || agent?.status_code === "approval" ? "question" : line?.kind === "blocked" ? "blocked" : agent && turnWorks(agent) ? "working" : "ended";
   const status = summaries ? record.status : null;
   const recorded = status && (live === "ended" || (live === "blocked" && status.limited !== null)) ? status : null;
   const kind = recorded ? (recorded.end === "question" ? "question" : recorded.end === "blocked" || recorded.end === "limited" ? "blocked" : recorded.end === "working" ? "working" : "ended") : live;
@@ -284,7 +284,7 @@ function NowBox({ record, summaries, checkout, agent, line, question, actions }:
 
 /** Whether the pane's agent works or asks now: the turn the 지금 block shows (D-41). */
 function liveTurn(agent: AgentRow): "working" | "question" | null {
-  return agent.status_code === "working" ? "working" : agent.status_code === "question" || agent.status_code === "approval" ? "question" : null;
+  return turnWorks(agent) ? "working" : agent.status_code === "question" || agent.status_code === "approval" ? "question" : null;
 }
 
 /** A running plan, which the 지금 block draws in place of the 작업 단계 section. */

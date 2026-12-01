@@ -236,6 +236,11 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_optional_shared")]
     pub session_thread_history: Option<Arc<SessionThreadHistorySnapshot>>,
+    /// A find over the open thread's record, on its own revision so a
+    /// search never re-sends the live page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(serialize_with = "serialize_optional_shared")]
+    pub session_thread_find: Option<Arc<SessionThreadFindSnapshot>>,
 }
 
 /// A snapshot value that takes a new edit number whenever it may change, so
@@ -1432,6 +1437,11 @@ pub struct ProfileSnapshot {
     pub program: Option<String>,
     /// The names of the variables it adds; their values stay on the node.
     pub env_keys: Vec<String>,
+    /// The names of those that hold no value there, as its node listed
+    /// them: what a settings copy says is left to fill (mission-121). The
+    /// shell reads that from the copy, not here.
+    #[serde(skip)]
+    pub empty_env_keys: Vec<String>,
     pub version: u64,
     /// Where its pieces are; `None` until the kit judged this version.
     pub install: Option<ProfileInstall>,
@@ -1518,6 +1528,7 @@ impl ProfilesSnapshot {
                     }),
                     program: profile.program.clone(),
                     env_keys: profile.env_keys.clone(),
+                    empty_env_keys: profile.empty_env_keys.clone(),
                     version: profile.version,
                     install: profile.removing.then_some(ProfileInstall::Removing),
                     folder: None,
@@ -2813,6 +2824,10 @@ pub struct SidebarAgentSnapshot {
     /// block is built from (PRD overview-request-view D-14).
     #[serde(skip_serializing)]
     pub(crate) row_facts: Option<crate::request_view::RowFacts>,
+    /// What the agent's hook reported of its turn, carried to the turn alone
+    /// (`agent_state::agent_turn`): the tasks its end listed as running.
+    #[serde(skip_serializing)]
+    pub(crate) hook: crate::agent_state::agent_turn::Hook,
     /// Notification delivery waits for the final turn-end analysis; the
     /// visible row continues to follow its own activity and demand facts.
     pub notification_pending: bool,
@@ -3476,19 +3491,51 @@ pub struct AgentTurnSnapshot {
     /// session's request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at_unix_ms: Option<u64>,
-    /// The start of the turn the agent rested from, which it counts from
-    /// again if the row settles waiting on work it started
-    /// (`agent_turn::settle`); the core's own, never on the wire.
-    #[serde(skip)]
+    /// At rest, the start of the last turn: the one the agent rested from,
+    /// else the session's latest request. A resting row counts its time from
+    /// it on every screen (`agent_turn::row_time`), and a row that settles
+    /// waiting on work it started counts from it again (`agent_turn::settle`).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rested_start_unix_ms: Option<u64>,
     /// How the last turn ended, while the phase is `resting`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<TurnEnd>,
     pub left: WorkLeft,
+    /// The turn's number: the core's clock when it began, moved only by a
+    /// new turn (the operator's words, a letter, a request the session
+    /// recorded), never by an answer to its ask or the end of its wait, and
+    /// past every number the pane had before, in this core's life or an
+    /// earlier one's. A finished turn is announced by it, once
+    /// (`turn::row_state`), on this machine and on one that shows a
+    /// device's row; no screen draws it. Zero from a device of an older
+    /// build, which numbers no turn.
+    #[serde(default, skip_serializing_if = "turn_unnumbered")]
+    pub number: u64,
+}
+
+fn turn_unnumbered(number: &u64) -> bool {
+    *number == 0
+}
+
+#[cfg(test)]
+impl SidebarAgentSnapshot {
+    /// Sets a hand-made row's activity with the turn phase the core shows
+    /// beside it, since every reader asks the turn (ADR 0064).
+    pub(crate) fn set_activity(&mut self, activity: impl AsRef<str>) {
+        let activity = activity.as_ref();
+        self.turn.phase = match activity {
+            "working" => TurnPhase::Working,
+            "unknown" => TurnPhase::Unknown,
+            _ => TurnPhase::Resting,
+        };
+        self.activity = activity.into();
+    }
 }
 
 /// Where a turn stands.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnPhase {
     Working,
@@ -7056,6 +7103,22 @@ pub(crate) fn default_font_size() -> f32 {
     13.0
 }
 
+/// The bounds of Appearance's Interface text slider, in CSS pixels
+/// (`FONT_SIZE_MIN` and `FONT_SIZE_MAX` in `web/src/settings.ts`).
+pub const FONT_SIZE_MIN: f32 = 11.0;
+pub const FONT_SIZE_MAX: f32 = 17.0;
+
+pub(crate) fn font_size_fits(size: f32) -> bool {
+    (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&size)
+}
+
+/// Whether `hex` is an accent Appearance can choose: `#` and six hex digits.
+pub(crate) fn accent_hex_fits(hex: &str) -> bool {
+    hex.len() == 7
+        && hex.starts_with('#')
+        && hex[1..].chars().all(|digit| digit.is_ascii_hexdigit())
+}
+
 /// The bounds of Appearance's Terminal text slider, in CSS pixels; the
 /// default is the `--text-terminal-base` token every terminal drew before
 /// the setting existed.
@@ -8556,6 +8619,11 @@ pub struct StatusSnapshot {
     /// agent-profiles B2-B13); absent until one was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_profile_answer: Option<crate::agent_profiles::ProfileAnswer>,
+    /// Each machine that asked to copy its settings onto this one, by its
+    /// key, while it is connected (mission-121, `settings_copy`): its
+    /// preview, how each chosen item ended and what is left to do here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings_copy: BTreeMap<String, crate::settings_copy::SettingsCopy>,
     /// What the latest store requests came to, oldest first, at most
     /// `kit_store::ANSWER_LIMIT` (PRD skill-mcp-manager): a request finds its
     /// own by id.
@@ -9383,6 +9451,7 @@ impl Snapshot {
                 ssh_hosts: SshHostsSnapshot::default(),
                 machine_profiles: MachineProfilesSnapshot::default(),
                 agent_profile_answer: None,
+                settings_copy: BTreeMap::new(),
                 store_answers: Vec::new(),
                 store_asks: Vec::new(),
                 diagnostics: Vec::new(),
@@ -9422,6 +9491,7 @@ impl Snapshot {
             session_work_search: None,
             session_thread: None,
             session_thread_history: None,
+            session_thread_find: None,
         }
     }
 }
@@ -9485,6 +9555,7 @@ pub struct SnapshotDeltaPayload {
     pub session_work_search: Option<Arc<crate::links::ledger::SessionSearchSnapshot>>,
     pub session_thread: Option<Arc<SessionThreadSnapshot>>,
     pub session_thread_history: Option<Arc<SessionThreadHistorySnapshot>>,
+    pub session_thread_find: Option<Arc<SessionThreadFindSnapshot>>,
     pub find: PaneFindSnapshot,
 }
 
@@ -9558,6 +9629,8 @@ pub struct SnapshotDeltaWire<'a> {
     pub session_thread: Option<&'a SessionThreadSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_thread_history: Option<&'a SessionThreadHistorySnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_thread_find: Option<&'a SessionThreadFindSnapshot>,
     /// Find state rides top-level rather than in `rest`, because it changes on
     /// every keystroke while a search is open. In `rest` each keystroke would
     /// restamp that revision and resend the whole navigator and ui state
@@ -9616,6 +9689,7 @@ impl<'a> SnapshotDeltaWire<'a> {
             session_work_search: payload.session_work_search.as_deref(),
             session_thread: payload.session_thread.as_deref(),
             session_thread_history: payload.session_thread_history.as_deref(),
+            session_thread_find: payload.session_thread_find.as_deref(),
             find: &payload.find,
         }
     }
@@ -10583,6 +10657,95 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "profiles_state", &profiles_states);
         checked.insert("profiles_state");
+
+        {
+            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome, RowFailure};
+            for variant in Item::ALL {
+                match variant {
+                    Item::Appearance
+                    | Item::Mission
+                    | Item::Models
+                    | Item::HideAi
+                    | Item::SleepAfter
+                    | Item::IssueLink
+                    | Item::Labs
+                    | Item::Skills
+                    | Item::Agents
+                    | Item::Profiles => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_item", &Item::ALL);
+            checked.insert("settings_copy_item");
+            let states = [
+                CopyState::Asking,
+                CopyState::Offered,
+                CopyState::Failed,
+                CopyState::Applying,
+                CopyState::Applied,
+            ];
+            for variant in states {
+                match variant {
+                    CopyState::Asking
+                    | CopyState::Offered
+                    | CopyState::Failed
+                    | CopyState::Applying
+                    | CopyState::Applied => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_state", &states);
+            checked.insert("settings_copy_state");
+            let outcomes = [Outcome::Copied, Outcome::Failed];
+            for variant in outcomes {
+                match variant {
+                    Outcome::Copied | Outcome::Failed => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_outcome", &outcomes);
+            checked.insert("settings_copy_outcome");
+            let failures = [RowFailure::ConnectionEnded, RowFailure::Failed];
+            for variant in failures {
+                match variant {
+                    RowFailure::ConnectionEnded | RowFailure::Failed => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_row_failure", &failures);
+            checked.insert("settings_copy_row_failure");
+            let follow_ups = [
+                FollowUp::AgentSignIn {
+                    agent: String::new(),
+                },
+                FollowUp::ProfileVariable {
+                    agent: String::new(),
+                    profile: String::new(),
+                    variable: String::new(),
+                },
+                FollowUp::CodeHostSignIn {
+                    host: String::new(),
+                    command: String::new(),
+                },
+                FollowUp::McpKey {
+                    server: String::new(),
+                    key: String::new(),
+                },
+            ];
+            let kinds: Vec<serde_json::Value> = follow_ups
+                .iter()
+                .map(|variant| {
+                    match variant {
+                        FollowUp::AgentSignIn { .. }
+                        | FollowUp::ProfileVariable { .. }
+                        | FollowUp::CodeHostSignIn { .. }
+                        | FollowUp::McpKey { .. } => {}
+                    }
+                    serde_json::to_value(variant).unwrap()["kind"].clone()
+                })
+                .collect();
+            assert_eq!(
+                contract["settings_copy_follow_up"],
+                serde_json::Value::from(kinds)
+            );
+            checked.insert("settings_copy_follow_up");
+        }
 
         let sleep_causes = [crate::agent_sleep::SleepCause::MemoryPressure];
         for variant in sleep_causes {

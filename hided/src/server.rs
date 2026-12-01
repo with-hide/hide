@@ -618,8 +618,8 @@ fn confined_file(root: &std::path::Path, relative: &str) -> Option<std::path::Pa
     } else {
         root.join(relative)
     };
-    let root = root.canonicalize().ok()?;
-    let file = candidate.canonicalize().ok()?;
+    let root = hide_platform::fs::identity::canonical(root).ok()?;
+    let file = hide_platform::fs::identity::canonical(&candidate).ok()?;
     file.starts_with(&root).then_some(file)
 }
 
@@ -998,43 +998,21 @@ pub(crate) async fn remote_client_loop(
     screen_loop(socket, state, connection, handshake, None, Some(seat)).await;
 }
 
-/// The `mobile` frame for a screen. A screen another machine shows of this
-/// one gets no pairing code: a phone pairs only from this machine's own
-/// window or terminal, and only removing a phone is open to that screen (PRD
-/// device-connect-iroh D-53, D-70).
-fn mobile_frame(payload: &Value, own_screen: bool) -> Value {
-    let mut payload = payload.clone();
-    if !own_screen && let Some(fields) = payload.as_object_mut() {
-        fields.insert("qr".to_owned(), Value::Null);
-        fields.insert("code_expires_at_ms".to_owned(), Value::Null);
-    }
-    json!({"type": "mobile", "payload": payload})
+/// The one `viewer` frame a view another machine shows of this one gets as
+/// it opens: the key of the machine whose view it is, by which its Settings
+/// find that machine's copy of its settings (`status.settings_copy`) and
+/// whether it may copy (`navigator.peers`). This machine's own windows are
+/// no machine's view and get none.
+fn viewer_frame(seat_key: Option<String>) -> Option<Value> {
+    seat_key.map(|key| json!({"type": "viewer", "payload": {"key": key}}))
 }
 
-/// Whether a `mobile_*` event from a screen goes on to Mobile. A screen
-/// another machine shows of this one may send only the kinds the class table
-/// opens to any window (`event_class`, the one list: removing a phone,
-/// retrying the relay, setting when phones are notified, watching the tab);
-/// everything else is refused here, at the connection (PRD
-/// device-connect-iroh D-53, D-70): making or ending a code, and Mobile's
-/// switch and method, which decide whether a phone can pair and end the code
-/// a person at this machine is pairing with. Its watching of Settings >
-/// Mobile is not counted, since the last watcher leaving ends that code too
-/// (`Mobile::release`). A kind the table does not open is refused, so a new
-/// control is this machine's own until it is let in.
-fn mobile_event_reaches(kind: &str, own_screen: bool) -> Result<bool, String> {
-    if own_screen {
-        return Ok(true);
-    }
-    if kind == "mobile_observe" {
-        return Ok(false);
-    }
-    match event_class::class_of(kind) {
-        Some(event_class::Class::Window) => Ok(true),
-        _ => Err(format!(
-            "{kind} is for this machine's own screen: a screen of another machine removes phones but never pairs one"
-        )),
-    }
+/// The `mobile` frame, whole, for every screen: any window of this machine,
+/// a linked node's relayed screen and a paired machine's view may pair a
+/// phone, so each sees the live code (D-70, D-76). The frame is never
+/// logged: its QR lets a phone in.
+fn mobile_frame(payload: &Value) -> Value {
+    json!({"type": "mobile", "payload": payload})
 }
 
 /// One screen's session after its handshake: the snapshot stream, the
@@ -1153,7 +1131,7 @@ async fn screen_loop(
     // `remote_views`), and a tool's are no choice.
     let look_screen = client.look_screen(seat.as_ref().map(|seat| seat.viewer.key.to_hex()));
     if renderer {
-        let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
+        let frame = mobile_frame(&mobile_frames.borrow_and_update());
         if socket
             .send(Message::Text(frame.to_string().into()))
             .await
@@ -1162,6 +1140,15 @@ async fn screen_loop(
             client_gone(&state, connection, renderer, desktop);
             return;
         }
+    }
+    if let Some(frame) = viewer_frame(seat.as_ref().map(|seat| seat.viewer.key.to_hex()))
+        && socket
+            .send(Message::Text(frame.to_string().into()))
+            .await
+            .is_err()
+    {
+        client_gone(&state, connection, renderer, desktop);
+        return;
     }
     // Settings > Devices reads the pairings under way from one `pairing`
     // frame. It carries a link that lets a machine in and the words two
@@ -1374,7 +1361,7 @@ async fn screen_loop(
                 if changed.is_err() {
                     break;
                 }
-                let frame = mobile_frame(&mobile_frames.borrow_and_update(), own_screen);
+                let frame = mobile_frame(&mobile_frames.borrow_and_update());
                 if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
                     break;
                 }
@@ -1469,7 +1456,7 @@ async fn screen_loop(
                                     {
                                         break;
                                     }
-                                } else if send_file_bytes(&mut socket, &state.boundary, &state.roots, &event).await.is_err() {
+                                } else if send_own_file_bytes(&mut socket, &state, &event).await.is_err() {
                                     break;
                                 }
                             }
@@ -2987,7 +2974,7 @@ fn start_view_read(
 ) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
-        let _ = send_file_bytes(&mut bulk, &state.boundary, &state.roots, &event).await;
+        let _ = send_own_file_bytes(&mut bulk, &state, &event).await;
     })
 }
 
@@ -3364,9 +3351,7 @@ fn handle_client_text(
             return Ok(ClientAction::Pairing(event));
         }
         Some(kind) if kind.starts_with("mobile_") => {
-            if mobile_event_reaches(kind, own_screen)? {
-                state.mobile.handle_event(connection, &event)?;
-            }
+            state.mobile.handle_event(connection, &event)?;
             return Ok(ClientAction::Replies(Vec::new()));
         }
         // A window that shows the core's session thread holds it; the
@@ -5144,7 +5129,8 @@ pub(crate) fn device_refusal(error: &hide_core::node_access::LinkError) -> Optio
 
 /// A `file_bytes` read of a file on an SSH device. The root has to be a
 /// checkout the core's catalog carries for that device and the path is spelled
-/// under it; the device's helper confines the read and answers one bounded
+/// under it, or the read names a file sent to one of its panes by the name
+/// the device gave it (`sent_read`); the device's helper confines the read and answers one bounded
 /// range per call, so this keeps one range in memory as the local read does.
 /// A file that changed between ranges ends the read as `read_failed` rather
 /// than joining two files' bytes.
@@ -5170,12 +5156,22 @@ pub(crate) async fn stream_device_file_bytes(
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let length = event.pointer("/payload/length").and_then(Value::as_u64);
-    let relative = hide_platform::path::wire_relative(&root, &path)
-        .ok()
-        .filter(|relative| !relative.is_root())
-        .map(hide_platform::path::RelPath::into_string);
-    let Some(relative) = relative.filter(|_| device_root_known(&boundary, &roots, device, &root))
-    else {
+    // A sent file is named by the name the device gave it, which the device
+    // alone looks up in its own staging folder; any other read is a path
+    // under a checkout of that device.
+    let sent = sent_read(event);
+    let relative = if sent {
+        // Only the name a device gives a picture it staged is asked for.
+        use hide_node_link::attachments::{picture_name, staged_name};
+        (staged_name(&path) && picture_name(&path)).then(|| path.clone())
+    } else {
+        hide_platform::path::wire_relative(&root, &path)
+            .ok()
+            .filter(|relative| !relative.is_root())
+            .map(hide_platform::path::RelPath::into_string)
+            .filter(|_| device_root_known(&boundary, &roots, device, &root))
+    };
+    let Some(relative) = relative else {
         return frames
             .send(Message::Text(
                 refused("file_bytes", &path, Refusal::OutsideCheckout)
@@ -5206,14 +5202,23 @@ pub(crate) async fn stream_device_file_bytes(
             let channel = core
                 .node_link(&read_device)
                 .map_err(|message| (None, message))?;
-            hide_core::node_access::read_bytes(
-                channel.as_ref(),
-                &read_root,
-                &read_relative,
-                cursor,
-                wanted,
-            )
-            .map_err(|error| (device_refusal(&error), error.to_string()))
+            let read = if sent {
+                hide_core::node_access::read_attachment(
+                    channel.as_ref(),
+                    &read_relative,
+                    cursor,
+                    wanted,
+                )
+            } else {
+                hide_core::node_access::read_bytes(
+                    channel.as_ref(),
+                    &read_root,
+                    &read_relative,
+                    cursor,
+                    wanted,
+                )
+            };
+            read.map_err(|error| (device_refusal(&error), error.to_string()))
         })
         .await
         .map_err(|error| (None, error.to_string()))
@@ -5352,6 +5357,30 @@ impl FrameSink for tokio::sync::mpsc::Sender<Message> {
     }
 }
 
+/// Answers a `file_bytes` read of a file of this machine: a sent picture by
+/// the name Hide gave it, from hided's own folders of sent files, and any
+/// other path through the checkout boundary.
+async fn send_own_file_bytes(
+    socket: &mut impl FrameSink,
+    state: &AppState,
+    event: &Value,
+) -> Result<(), ()> {
+    if sent_read(event) {
+        let opened = state.attachments.open_sent(&payload_str(event, "path"));
+        return send_opened_file_bytes(socket, event, opened).await;
+    }
+    send_file_bytes(socket, &state.boundary, &state.roots, event).await
+}
+
+/// Whether a `file_bytes` read names a file the operator sent, by the name
+/// Hide gave it (`Attachments::open_sent` on this machine,
+/// `hide_host::attachments::Staging::read` on a device), rather than a path
+/// under a checkout: a conversation draws a sent picture again after a
+/// reload from it.
+fn sent_read(event: &Value) -> bool {
+    event.pointer("/payload/sent").and_then(Value::as_bool) == Some(true)
+}
+
 /// A `file_bytes` read keeps only one bounded chunk in memory. Sending each
 /// frame before reading the next gives the socket backpressure even when all
 /// eight authenticated clients ask for the maximum range together.
@@ -5411,7 +5440,13 @@ pub(crate) async fn send_opened_file_bytes(
             .await;
     }
     let end = start.saturating_add(wanted).min(total);
-    let displayed = hide_platform::path::to_wire_lossy(&real);
+    // A sent picture is named by the name it was asked by: where Hide keeps
+    // it is not the window's to learn.
+    let displayed = if sent_read(event) {
+        path.clone()
+    } else {
+        hide_platform::path::to_wire_lossy(&real)
+    };
     let mut cursor = start;
     loop {
         let take = (end - cursor).min(BYTES_CHUNK) as usize;
@@ -6670,6 +6705,25 @@ pub fn allowed_origins(port: u16, vite: Option<&str>) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_view_of_another_machine_learns_its_machines_key_and_the_contract_names_the_frame() {
+        use serde_json::{Value, json};
+        let key = "ab".repeat(32);
+        let frame = super::viewer_frame(Some(key.clone())).unwrap();
+        assert_eq!(frame, json!({"type": "viewer", "payload": {"key": key}}));
+        // This machine's own windows are no machine's view.
+        assert_eq!(super::viewer_frame(None), None);
+        let schema: Value =
+            serde_json::from_str(include_str!("../../contracts/hided-ws.schema.json")).unwrap();
+        let frames = &schema["$defs"]["serverFrame"]["properties"]["type"]["enum"];
+        assert!(frames.as_array().unwrap().contains(&json!("viewer")));
+        let payload = &schema["$defs"]["viewerFrame"];
+        assert_eq!(payload["required"], json!(["key"]));
+        let keys: Vec<&String> = payload["properties"].as_object().unwrap().keys().collect();
+        let sent: Vec<&String> = frame["payload"].as_object().unwrap().keys().collect();
+        assert_eq!(keys, sent);
+    }
+
     /// A pane's query result with one page loaded and one pending.
     fn page_query() -> hide_core::workspace_control::QueryResult {
         use hide_core::workspace_control::{BrowserPage, Context, QueryResult, View};
@@ -7814,7 +7868,7 @@ mod tests {
                 path: checkout.clone(),
             },
         ]);
-        let native = checkout.join("manual.html").canonicalize().unwrap();
+        let native = hide_platform::fs::identity::canonical(checkout.join("manual.html")).unwrap();
         let native_url = hide_platform::path::to_file_url(&native.display().to_string(), "#loaded");
         let checked_url = hide_platform::path::to_file_url(
             &checkout.join("manual.html").display().to_string(),
@@ -7880,7 +7934,7 @@ mod tests {
         let projects = home.path().join("projects");
         std::fs::create_dir_all(projects.join("taken")).unwrap();
         let boundary = Boundary::new(home.path()).unwrap();
-        let real = projects.canonicalize().unwrap();
+        let real = hide_platform::fs::identity::canonical(&projects).unwrap();
 
         let mut event = json!({"schema_version": 2, "kind": "clone_repository", "payload": {
             "url": "https://example.com/org/fresh.git", "parent": "~/projects/", "name": "fresh"
@@ -8065,10 +8119,7 @@ mod tests {
         assert_eq!(apply_boundary(&boundary, &mut event), None);
         assert_eq!(
             event["payload"]["path"],
-            outside
-                .path()
-                .join("app")
-                .canonicalize()
+            hide_platform::fs::identity::canonical(outside.path().join("app"))
                 .unwrap()
                 .display()
                 .to_string()
@@ -8096,45 +8147,6 @@ mod tests {
                 &hide_platform::fs::identity::canonical(&app).unwrap()
             )
         );
-    }
-
-    /// A screen another machine shows of this one lists the phones and can
-    /// remove one, and never receives a live pairing code (PRD
-    /// device-connect-iroh D-53, D-70).
-    #[test]
-    fn a_screen_of_another_machine_gets_no_pairing_code() {
-        let payload = json!({"qr": "https://app.withhide.dev/#pair=x", "code_expires_at_ms": 9, "phones": [{"id": "a"}]});
-        let own = mobile_frame(&payload, true);
-        assert_eq!(own["payload"], payload);
-        let other = mobile_frame(&payload, false);
-        assert_eq!(other["payload"]["qr"], Value::Null);
-        assert_eq!(other["payload"]["code_expires_at_ms"], Value::Null);
-        assert_eq!(other["payload"]["phones"], payload["phones"]);
-    }
-
-    /// The same screen cannot make or end a code by asking, nor by turning
-    /// Mobile off or changing its method, which end it too: the connection
-    /// refuses them, removing a phone still goes through, and its watching of
-    /// Settings › Devices never ends the code a person at this machine shows
-    /// (PRD device-connect-iroh D-53, D-70).
-    #[test]
-    fn a_screen_of_another_machine_cannot_make_or_end_a_pairing_code() {
-        for kind in [
-            "mobile_show_code",
-            "mobile_hide_code",
-            "mobile_enable",
-            "mobile_method",
-            "mobile_rename",
-            "mobile_unknown",
-        ] {
-            assert!(mobile_event_reaches(kind, false).is_err(), "{kind}");
-            assert_eq!(mobile_event_reaches(kind, true), Ok(true), "{kind}");
-        }
-        assert_eq!(mobile_event_reaches("mobile_observe", false), Ok(false));
-        assert_eq!(mobile_event_reaches("mobile_observe", true), Ok(true));
-        for kind in ["mobile_revoke", "mobile_retry", "mobile_push_mode"] {
-            assert_eq!(mobile_event_reaches(kind, false), Ok(true), "{kind}");
-        }
     }
 
     /// Add a project's folder list words a node's refusal by the code the

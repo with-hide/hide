@@ -1,4 +1,4 @@
-import { ArrowUpIcon, ChevronDownIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
@@ -304,7 +304,7 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
           </Button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align="end" side="top" sideOffset={DESK_MENU_GAP} className={cn(DESK_MENU_DROPDOWN, "max-h-(--radix-dropdown-menu-content-available-height)", wide ? "w-(--size-picker-popover) max-w-(--radix-dropdown-menu-content-available-width)" : "min-w-(--size-tab-preferred)")}>{children}</DropdownMenuContent>
+      <DropdownMenuContent align="end" side="top" sideOffset={DESK_MENU_GAP} className={cn(DESK_MENU_DROPDOWN, wide ? "w-(--size-picker-popover) max-w-(--radix-dropdown-menu-content-available-width)" : "min-w-(--size-tab-preferred)")}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
 }
@@ -394,10 +394,41 @@ function BarValue({ name, hint, children, ...data }: { name: string; hint: strin
 
 /**
  * One slot of a session's bar: the value the session runs with (null for the
- * CLI's own) and its name, the choices a change can make, and, for a slot the
- * agent changes only in a menu of its own, why it cannot change here.
+ * CLI's own) and its name, the choices a change can make, why a menu has no
+ * list while it has none (`missing`: still being read, the agent is signed
+ * out, or it could not be read), and, for a slot the agent changes only in a
+ * menu of its own, why it cannot change here.
  */
-export type SessionBarSlot = { value: string | null; label: string | null; choices: readonly DeskChoice[]; fixed: string | null };
+export type SessionBarSlot = { value: string | null; label: string | null; choices: readonly DeskChoice[]; missing: "loading" | "signed_out" | "unavailable" | null; fixed: string | null };
+
+/**
+ * What a slot's menu says in place of a list it does not have (the approved
+ * mockup's scenes 2 and 3): reading it, with a turning mark, or that it could
+ * not be read, with what still works: signing the agent in (`signIn`, its
+ * command), or the command that changes it in the terminal.
+ */
+function BarListState({ missing, agent, command, signIn }: { missing: NonNullable<SessionBarSlot["missing"]>; agent: string; command: string | null; signIn: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  if (missing === "loading") {
+    return (
+      <div role="status" className="flex items-center gap-sm px-sm py-sm text-body text-foreground" data-session-bar-list="loading">
+        <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon-sm) animate-spin text-muted-foreground" />
+        {t("desk.bar.listLoading")}
+      </div>
+    );
+  }
+  const after = missing === "signed_out" ? t("desk.bar.listSignIn", { agent }) : command ? t("desk.bar.listTerminal", { command }) : null;
+  return (
+    <div className="flex items-start gap-sm px-sm py-sm" data-session-bar-list={missing}>
+      <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-warning" />
+      <div className="flex min-w-0 flex-col gap-xxs">
+        <span className="text-body text-foreground">{t("desk.bar.listUnavailable")}</span>
+        {after ? <span className="whitespace-normal break-keep text-caption text-muted-foreground">{after}</span> : null}
+        {missing === "signed_out" && signIn ? <div className="mt-xs">{signIn}</div> : null}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Under a session's input (mission-106): the bar Desk's composer has, with
@@ -408,12 +439,14 @@ export type SessionBarSlot = { value: string | null; label: string | null; choic
  * line a change types. A slot the agent changes only in its own menu shows
  * its value and says so on hover. `held` waits while a send is on its way.
  */
-export function SessionAgentBar({ agent, model, effort, switchHint, held = false, open = null, onModel, onEffort }: {
+export function SessionAgentBar({ agent, model, effort, switchHint, signIn = null, held = false, open = null, onModel, onEffort }: {
   agent: { kind: string; label: string };
   model: SessionBarSlot;
   effort: SessionBarSlot;
   /** The command a change types, named in each menu's hint. */
   switchHint: { model: string | null; effort: string | null };
+  /** The agent's sign-in command, which a menu whose list a sign-out kept from being read shows. */
+  signIn?: ReactNode;
   held?: boolean;
   /** Opens one menu, for review. */
   open?: "model" | "effort" | null;
@@ -427,10 +460,12 @@ export function SessionAgentBar({ agent, model, effort, switchHint, held = false
     if (one.fixed !== null) return <BarValue name={name} hint={one.fixed} data-session-bar={which} data-session-bar-fixed="true">{shown(one)}</BarValue>;
     const command = switchHint[which];
     return (
-      <BarMenu name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} disabled={held} data-session-bar={which}>
-        <DropdownMenuRadioGroup value={one.value ?? undefined} onValueChange={(value) => value !== one.value && pick(value)}>
-          {one.choices.map((choice) => <DropdownMenuRadioItem key={choice.id} value={choice.id} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup>
+      <BarMenu name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} wide={one.missing !== null} disabled={held} data-session-bar={which}>
+        {one.missing ? <BarListState missing={one.missing} agent={agent.label} command={command} signIn={signIn} /> : (
+          <DropdownMenuRadioGroup value={one.value ?? undefined} onValueChange={(value) => value !== one.value && pick(value)}>
+            {one.choices.map((choice) => <DropdownMenuRadioItem key={choice.id} value={choice.id} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>)}
+          </DropdownMenuRadioGroup>
+        )}
       </BarMenu>
     );
   };

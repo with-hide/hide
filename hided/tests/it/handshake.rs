@@ -1526,6 +1526,100 @@ async fn file_bytes_streams_a_checkout_file_and_refuses_a_path_outside_it() {
     running.stop();
 }
 
+/// A conversation draws a picture the operator sent again after a reload: a
+/// `sent` read names the file by the name Hide gave it and is answered from
+/// Hide's own folders of sent files, and from nowhere else.
+#[tokio::test]
+async fn a_sent_file_reads_back_by_its_name_from_hides_own_folders_only() {
+    let (dir, env) = test_env(true);
+    let input = hide_kit::layout::input_attachments(&env.state_dir);
+    let desk = hide_kit::layout::desk_attachments(&env.state_dir);
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&desk).unwrap();
+    let sent = "0f8fad5b-d9cb-469f-a165-70867728950e-0-shot.png";
+    let to_desk = "6b2c8f4e-1a3d-4e5f-9a7b-8c9d0e1f2a3b-0-plan's.png";
+    std::fs::write(input.join(sent), b"sent picture").unwrap();
+    std::fs::write(desk.join(to_desk), b"desk picture").unwrap();
+    std::fs::write(input.join("notes.txt"), b"not a sent name").unwrap();
+    let log = "0f8fad5b-d9cb-469f-a165-70867728950e-1-install.log";
+    std::fs::write(input.join(log), b"not a picture").unwrap();
+    std::fs::write(dir.path().join("secret.bin"), b"x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        dir.path().join("secret.bin"),
+        input.join("0f8fad5b-d9cb-469f-a165-70867728950e-2-link.png"),
+    )
+    .unwrap();
+    let running = hided::start_daemon(env).await.expect("start daemon");
+    let mut socket = live_socket(&running).await;
+    for (request, name, bytes) in [
+        ("s1", sent, &b"sent picture"[..]),
+        ("s2", to_desk, b"desk picture"),
+    ] {
+        socket
+            .send(Message::Text(
+                json!({
+                    "schema_version": 2,
+                    "kind": "file_bytes",
+                    "payload": {"request_id": request, "path": name, "sent": true, "offset": 0, "length": Value::Null},
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        let (header, payload) = recv_binary(&mut socket).await;
+        assert_eq!(
+            (header["request_id"].as_str(), header["eof"].as_bool()),
+            (Some(request), Some(true))
+        );
+        // The answer names the picture by the name it was asked by, never where Hide keeps it.
+        assert_eq!(header["path"], name);
+        assert_eq!(payload, bytes);
+    }
+    // Only a picture's name of that shape, directly in those folders, is read; a link there is not a file.
+    let mut refusals = vec![
+        ("notes.txt", "outside_checkout"),
+        (log, "outside_checkout"),
+        ("../secret.bin", "outside_checkout"),
+        (
+            "0f8fad5b-d9cb-469f-a165-70867728950e-0/../../secret.bin",
+            "outside_checkout",
+        ),
+        (
+            "0f8fad5b-d9cb-469f-a165-70867728950e-9-gone.png",
+            "not_found",
+        ),
+    ];
+    if cfg!(unix) {
+        refusals.push((
+            "0f8fad5b-d9cb-469f-a165-70867728950e-2-link.png",
+            "not_a_file",
+        ));
+    }
+    for (name, reason) in refusals {
+        let refused = send_event_expecting(
+            &mut socket,
+            "file_bytes",
+            json!({"request_id": "s3", "path": name, "sent": true, "offset": 0, "length": Value::Null}),
+            never,
+        )
+        .await;
+        assert_eq!(refused["type"], "path_refused", "{name}");
+        assert_eq!(refused["payload"]["reason"], reason, "{name}");
+    }
+    // Without the mark, the same folder is outside every checkout, as before.
+    let refused = send_event_expecting(
+        &mut socket,
+        "file_bytes",
+        json!({"request_id": "s4", "path": wire(&input.join(sent)), "offset": 0, "length": Value::Null}),
+        never,
+    )
+    .await;
+    assert_eq!(refused["payload"]["reason"], "outside_checkout");
+    running.stop();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_fifo_byte_request_is_refused_and_another_socket_stays_responsive() {

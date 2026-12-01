@@ -530,9 +530,18 @@ impl Prepared {
                     .submit_text(wait, &raw, &command)
                     .map_err(|error| failed("run", &raw, &error, "shell_not_ready"))?;
                 if focus {
-                    engine
-                        .focus_pane(wait, &raw)
-                        .map_err(|error| failed("focus", &raw, &error, "pane_unavailable"))?;
+                    // The core names a device's pane by its device.
+                    let opened = crate::address::pane_device(&pane).map_or_else(
+                        || raw.clone(),
+                        |device| crate::address::scoped_pane_id(device, &raw),
+                    );
+                    let owner = runtime
+                        .upgrade()
+                        .ok_or_else(|| "pane_unavailable".to_owned())?;
+                    owner
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .focus_opened_pane(&opened);
                 }
                 serde_json::to_value(PaneOpened {
                     // The caller's machine numbers its own panes, so the

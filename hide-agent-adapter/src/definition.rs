@@ -29,7 +29,7 @@ pub use file::{
     ACCOUNT_PART, AccountPath, AccountRule, AccountVar, Answer, Base, By, CommandSlot, Desk, Hooks,
     Interrupt, KEY_NAMES, LINE_BYTES, LINE_WORDS, LoginRule, MAX_ANSWER_KEYS, MAX_ID_BYTES,
     MAX_INTERRUPT_KEYS, McpFormat, PathRule, PermissionKeys, PlanKeys, QuestionKeys, ROW_LABEL,
-    ROW_NUMBER, SCHEMA, Switch, Template, TrustFormat, id_is_valid, is_plain_command,
+    ROW_NUMBER, SCHEMA, Session, Switch, Template, TrustFormat, id_is_valid, is_plain_command,
     is_typable_word, reserved_variable, switch_effort_is_valid, valid_variable,
 };
 use file::{Fields, Origin, required};
@@ -111,6 +111,12 @@ pub struct Definition {
     /// The keys that interrupt a turn under way (`[interrupt]`); built-in
     /// agents alone, and their copies.
     pub interrupt: Option<Interrupt>,
+    /// What the agent's session file proves (`[session]`); built-in agents
+    /// alone, and their copies.
+    pub session: Session,
+    /// The line the operator runs in a terminal to sign the agent in
+    /// (`[sign_in]`); built-in agents alone, and their copies.
+    pub sign_in: Option<String>,
     pub source: Source,
     /// The built-in agent a user file copied.
     pub based_on: Option<String>,
@@ -419,6 +425,8 @@ fn new_definition(
         desk: file.desk.unwrap_or_default(),
         switch: file.switch.unwrap_or_default(),
         interrupt: file.interrupt,
+        session: file.session.unwrap_or_default(),
+        sign_in: file.sign_in,
         source,
         based_on: None,
     })
@@ -485,6 +493,8 @@ fn based_on(
         desk: builtin.desk.clone(),
         switch: builtin.switch.clone(),
         interrupt: builtin.interrupt.clone(),
+        session: builtin.session,
+        sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),
     })

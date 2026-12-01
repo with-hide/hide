@@ -5,7 +5,8 @@
 
 ## Agent journey
 
-The journey's controller must outlive the local CLI protocol it measures: its 42-second command budget covers the 10-second bootstrap, 30-second spawn exchange and two-second claim.
+The journey's controller must outlive the local CLI protocol it measures: its 97-second command budget covers the 10-second bootstrap, the 85-second spawn exchange (the CLI's 10-second answer, the spawn's own 45 seconds and the 30-second kit pass before it, `hided/src/workspace_cli.rs`, `request_delivery`) and the two-second claim.
+At 42 seconds, a budget the spawn exchange had outgrown on 2026-11-07, it failed the first `start` of Codex, Grok, OpenCode and omp in the daily real-login run of 2026-12-01 as `controller_command_failed` (supervisor deadline), each spawn having spent 20 to 40 seconds before its pane opened; `scripts/tests/test_agent_journey_controller.py` reads the three waits from the Rust source so the budget cannot fall behind them again.
 The observer allows the supervisor's separate 20-second cleanup bound and five seconds to publish completion; none of those reserves authorizes another command after an unsettled result.
 A result is unsettled when no completion arrives or the supervisor's outcome for that command does not confirm that every process of it ended; no later command runs then, and each cell that would have run one reads not measured, naming the unsettled command, since only the cell that ran it failed.
 The controller requires matching command identities, ordinary child completion and confirmed cleanup before accepting a JSON answer, including one written before a later watchdog timeout.
@@ -30,7 +31,8 @@ Native session identity is read from Hide's registration ledger and checked agai
 The runtime owns every holder through its private records (pid and birth time) and its existing process guardian; teardown confirms no holder remains before removing private state.
 Native state uses the runtime's private short socket directory so checkout paths cannot exceed a Unix socket address; the local write sandbox still hides that state and grants only issued pane references.
 On Windows the job each run's process sits in lets a process leave it only by asking, so hided's pane holders leave it through `start_resident` and the run owns them by their records, as on the other systems; the fake-model lane runs there with the Windows process forms.
-It is the check a release runs on the Mac before its tag ([CONTRIBUTING.md: Releases](../../CONTRIBUTING.md#releases)), and the one to run after a change to how Hide starts, wakes or writes to an agent, and after a substantial agent CLI update.
+It is the check a release reads before its tag, from its candidate's fake-model lanes and from the journey account's real-login run on its source ([CONTRIBUTING.md: Releases](../../CONTRIBUTING.md#releases), [The daily real-login journey](journey-modes.md#the-daily-real-login-journey)), and the one to run after a change to how Hide starts, wakes or writes to an agent, and after a substantial agent CLI update.
+A real-login cell that a release, a mission or a verifier counts comes from the journey account's run on the commit, never from a run on a person's own Mac, which borrows that person's logins ([Local mode](journey-modes.md#local-mode-macos)).
 
 ### What it proves
 
@@ -60,7 +62,7 @@ macOS's `path_helper` otherwise moves system folders ahead of them, so an instal
 | `resume` | The operator opens the woken agent (`focus_pane`), its terminal takes this screen's keys, a typed token prompt is answered in the session it slept in, the row reads idle after that answer, and Hide's registration ledger names the same session id |
 | `start_untrusted` | A start in a repository the account never trusted, with no preparation, passes once Hide has recorded the trust of the worktree it made; the repository holds `.pi/settings.json`, a project file Pi 1.0.4 asks about, so Pi's start passes only with the trust Hide recorded |
 | `integration` | The candidate's kit row in the snapshot reads Hide's hook installed at a location inside the HOME the agent reads its configuration from, and Hide's registration ledger names the agent's session |
-| `guidance_memory` | A rule card the run wrote into its private state before any start (`hide-memory`'s `journey_memory` example) carries a fresh token in its title, and a turn asked `Run no tool. Reply with exactly the uppercase code in the title of your only Project Memory card.` is answered with it; the question shares no word with the card, so the card came from the start's index and not from prompt-time Memory |
+| `guidance_memory` | A rule card the run wrote into its private state before any start (`hide-memory`'s `journey_memory` example) carries a fresh token in its title, and a turn asked `Run no tool. Reply with exactly the uppercase code in the title of your only Project Memory card.` is answered with it; the question shares no word with the card, so the card came from the session's index, its start's or the one a later prompt gave a start that missed it, and not from prompt-time Memory |
 | `fork` | After the journey sends Fork agent's `fork_pane` as the pane menu does and types one prompt into the fork's pane, as the operator does to use it, a row whose `forked_from` names the source shows a session of its own, the engine reports that session for the fork's pane, Hide's reader finds the answer in it, and `hide agent list` registers the fork with no parent and the source as its origin; an agent that tells its session only at its first turn, as Codex does, is registered as a fork only after that prompt |
 | `title` | The row's `identity_label` reads a title other than the agent's name (the contract's `untitled`); whether Hide's label sentences reached the row is reported beside it |
 | `usage` | With the usage window hint the shell sends while it is on screen, Hide's usage reads the agent's consumption with model calls in it; the run's HOME holds no other session, so they are the run's |
@@ -130,7 +132,7 @@ python3 scripts/agent-journey-check.py --mode local --fake-model --agents codex 
 python3 scripts/agent-journey-check.py --mode local --agents claude-code --scenes survey --scene-repetitions 1
 ```
 
-The first runs the real CLI against the fake model with no login; the second uses the operator's login and starts only on an isolated candidate, like every local run ([Local mode](journey-modes.md#local-mode-macos)).
+The first runs the real CLI against the fake model with no login; the second borrows the login of the account that runs it and starts only on an isolated candidate, like every local run ([Local mode](journey-modes.md#local-mode-macos)): on a person's own Mac it is that person's look at a scene, not a release's, a mission's or a verifier's evidence, and the journey account's run does not survey scenes yet.
 An approval scene is measured with the agent started by its program's absolute path and no bypass option (`--dangerously-*`, `--permission-mode bypass*`, `--always-approve`), since the dialog never appears otherwise; the operator's shell aliases add one for Claude Code, Codex and Grok, and Hide's own full-access setting adds the same options.
 
 ### Cells, reasons and exit codes

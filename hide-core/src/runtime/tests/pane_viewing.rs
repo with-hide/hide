@@ -1,0 +1,114 @@
+//! The terminal of the session open beside Desk is drawn outside its tab
+//! (`터미널 ⌘J`, `docs/ui-behavior/desk.md`): the window says so with
+//! `pane_viewing`, and while it does the pane is on screen for the attach
+//! window and the nodes, though no tab of it is in front.
+
+use super::*;
+use hide_node_link::terminal::TerminalControl;
+use serde_json::json;
+
+/// How long the window's word holds unless it says it again, as Desk's
+/// guide states it: 30 minutes.
+const HOLD_MS: u64 = 30 * 60 * 1000;
+
+fn viewing(runtime: &mut Runtime, pane: &str, on: bool) -> bool {
+    runtime.dispatch_json(
+        &serde_json::to_vec(&json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "pane_viewing",
+            "payload": {"pane_id": pane, "on": on},
+        }))
+        .unwrap(),
+    )
+}
+
+/// A runtime holding pane `a` in a tab no window shows, its terminal
+/// released as the attach window releases such a tab's.
+fn released_pane() -> (Runtime, Arc<RecordedTerminals>) {
+    let mut runtime = super::recent_places::runtime_with(&["a"]);
+    let terminals = record_terminals(&mut runtime);
+    runtime
+        .snapshot
+        .pane_layouts
+        .push(crate::model::PaneLayoutSnapshot {
+            workspace_id: "w-a".into(),
+            tab_id: "c-a:tab".into(),
+            focused_pane_id: "a".into(),
+            zoomed: false,
+            root: crate::model::PaneLayoutNodeSnapshot::Pane {
+                pane_id: "a".into(),
+            },
+        });
+    report_terminal(&mut runtime, "a", terminal_state("controlling", 1));
+    runtime.track_visible_tab_attachments();
+    assert_eq!(
+        terminals.releases(),
+        ["a"],
+        "a tab nobody shows is released"
+    );
+    (runtime, terminals)
+}
+
+/// Shown beside Desk, a released pane attaches again and its node is told it
+/// is shown; it stays attached while the window shows it and is released
+/// once the window looks away, as a tab that left the attach window is.
+#[test]
+fn a_pane_shown_beside_desk_stays_attached_until_the_window_looks_away() {
+    let (mut runtime, terminals) = released_pane();
+    viewing(&mut runtime, "a", true);
+    let controls = terminals.take();
+    assert!(
+        controls
+            .iter()
+            .any(|control| matches!(control, TerminalControl::Attach { pane, .. } if pane == "a")),
+        "{controls:?}"
+    );
+    assert!(
+        controls.iter().any(
+            |control| matches!(control, TerminalControl::Shown { panes } if panes.iter().any(|pane| pane == "a"))
+        ),
+        "{controls:?}"
+    );
+    report_terminal(&mut runtime, "a", terminal_state("controlling", 2));
+    runtime.track_visible_tab_attachments();
+    assert!(
+        terminals.releases().is_empty(),
+        "kept while the window shows it"
+    );
+
+    viewing(&mut runtime, "a", false);
+    assert_eq!(terminals.releases(), ["a"]);
+}
+
+/// A window that went away without saying it looks away holds the pane only
+/// until its word runs out; saying it again keeps it.
+#[test]
+fn a_pane_the_window_stops_saying_it_shows_is_released_after_the_hold() {
+    let (mut runtime, terminals) = released_pane();
+    viewing(&mut runtime, "a", true);
+    let said = crate::observed::now_unix_ms();
+    report_terminal(&mut runtime, "a", terminal_state("controlling", 2));
+    terminals.take();
+
+    runtime.tick_pane_viewing(said + HOLD_MS - 60_000);
+    assert!(terminals.releases().is_empty(), "held inside its word");
+
+    runtime.tick_pane_viewing(said + HOLD_MS + 1);
+    assert_eq!(terminals.releases(), ["a"]);
+}
+
+/// The window only says it shows a pane it draws: a pane the core does not
+/// list is refused, and nothing is attached or shown for it.
+#[test]
+fn a_pane_the_core_does_not_list_is_not_held() {
+    let (mut runtime, terminals) = released_pane();
+    assert!(!viewing(&mut runtime, "gone", true));
+    let controls = terminals.take();
+    assert!(
+        !controls.iter().any(|control| matches!(
+            control,
+            TerminalControl::Shown { panes } if panes.iter().any(|pane| pane == "gone")
+        )),
+        "{controls:?}"
+    );
+}

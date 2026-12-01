@@ -324,8 +324,40 @@ export type AcpMeta = {
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
     answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
+    background_end?: BackgroundEnd;
+    background_start?: BackgroundStart;
   };
 } | null;
+
+/**
+ * Where an agent's background work ended, as its reader read it from the agent's own record
+ * (`hide_session::thread::build::Thread::background_end`): how it ended, and each other value only when the record
+ * carries it, its kind included; what it leaves out is taken from where the work started (`BackgroundStart`). The phone
+ * is sent a failure's kind and result alone.
+ */
+export type BackgroundEnd = {
+  kind?: BackgroundKind;
+  result: "ended" | "failed" | "stopped";
+  exit_code?: number;
+  duration_ms?: number;
+  description?: string;
+  /** The call that started the work. */
+  call?: string;
+  tool_uses?: number;
+};
+
+export type BackgroundKind = "command" | "subagent" | "monitor";
+
+/**
+ * Where an agent's background work started, as its reader read it (`Thread::background_started`): an update of the
+ * `bg:<task>` id the end takes, never drawn, whose values each come only when the record carries them.
+ */
+export type BackgroundStart = {
+  kind?: BackgroundKind;
+  description?: string;
+  /** The call that started the work. */
+  call?: string;
+};
 
 /** A letter's kind, as `hide letter send --kind` types it and its envelope or doorbell line names it. */
 export const LETTER_KINDS = ["request", "reply", "report", "progress", "block", "watch"] as const;
@@ -422,7 +454,14 @@ export type ThreadLine =
    */
   | { kind: "question"; id: string; at: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }
   /** `command` is what the session typed, when the call carries it; `at` is the call's lasting place, as a tool line's. */
-  | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null };
+  | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null }
+  /**
+   * Where background work the session started ended (`BackgroundEnd`), at the place its record says, standing on its
+   * own between the runs. `command` is the starting call's command and `durationMs` how long it ran: the record's own
+   * time, else from the starting call's time to the end's, when the thread holds that call. `output` is what a
+   * subagent handed back.
+   */
+  | { kind: "background"; id: string; at: string; end: BackgroundEnd & { kind: BackgroundKind }; command: string | null; durationMs: number | null; output: string | null; cut: boolean };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -479,6 +518,11 @@ function textOf(block: AcpContentBlock): string {
 /** A session Hide cannot place: its name alone. */
 const nameOnly = (name: string): DeskSessionRef => ({ name, mark: null, agent_kind: null });
 
+/** The id of the line whose first update is named `update` (`threadLines`). */
+export function lineIdOf(update: string): string {
+  return `u${update}`;
+}
+
 /**
  * The lines a thread draws (B25): consecutive chunks of one kind and one
  * message id joined (chunks with no message id join each other), a call's
@@ -491,6 +535,9 @@ const nameOnly = (name: string): DeskSessionRef => ({ name, mark: null, agent_ki
 export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonly<Record<string, ThreadHidePart>> = {}, session: (name: string) => DeskSessionRef = nameOnly, ids: readonly string[] = []): ThreadLine[] {
   const lines: ThreadLine[] = [];
   const calls = new Map<string, Extract<ThreadLine, { kind: "tool" }>>();
+  // Where background work started, by its `bg:` id, until the first end after it takes it: the one join of an end to
+  // its start, over every page this thread holds, so what a line says never depends on where a page begins.
+  const starts = new Map<string, { start: BackgroundStart; atMs: number | null }>();
   const questions = new Map<string, Extract<ThreadLine, { kind: "question" }>>();
   // Each question call's questions' ids as its record gave them, to find the one an answer names by id.
   const askedIds = new Map<string, (string | null)[]>();
@@ -526,7 +573,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
   };
   updates.forEach((update, index) => {
     // A message line is named by its first update: its lasting name where the caller has one, else its place.
-    const id = `u${ids[index] ?? index}`;
+    const id = lineIdOf(ids[index] ?? String(index));
     const last = lines.at(-1);
     const message = "messageId" in update ? (update.messageId ?? null) : null;
     switch (update.sessionUpdate) {
@@ -556,6 +603,25 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         return;
       }
       case "tool_call": {
+        const recorded = update._meta?.hide?.background_end;
+        if (recorded) {
+          const started = starts.get(update.toolCallId);
+          starts.delete(update.toolCallId);
+          const kind = recorded.kind ?? started?.start.kind;
+          // An end that does not say its kind (a canceled Antigravity task) waits for the page that holds its start.
+          if (kind === undefined) return;
+          const callId = recorded.call ?? started?.start.call;
+          const end = { ...recorded, kind, call: callId, description: recorded.description ?? started?.start.description };
+          const call = callId === undefined ? undefined : calls.get(callId);
+          const endedAt = update._meta?.hide?.at_ms;
+          const startedAt = call?.startedAtMs ?? started?.atMs;
+          const durationMs = end.duration_ms ?? (endedAt != null && startedAt != null && endedAt >= startedAt ? endedAt - startedAt : null);
+          const blocks = (update.content ?? []).flatMap((item) => (item.type === "content" ? [item.content] : []));
+          const output = blocks.map(textOf).join("\n");
+          const cut = blocks.some((block) => block.type === "text" && block._meta?.hide?.truncated === true);
+          lines.push({ kind: "background", id: update.toolCallId, at: id, end, command: call?.input ?? null, durationMs, output: output || null, cut });
+          return;
+        }
         const part = parts[update.toolCallId];
         if (part) {
           // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).
@@ -578,6 +644,11 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         return;
       }
       case "tool_call_update": {
+        const start = update._meta?.hide?.background_start;
+        if (start) {
+          starts.set(update.toolCallId, { start, atMs: update._meta?.hide?.at_ms ?? null });
+          return;
+        }
         const asked = questions.get(update.toolCallId);
         if (asked) answer(asked, update);
         const line = calls.get(update.toolCallId);

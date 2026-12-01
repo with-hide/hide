@@ -1757,7 +1757,7 @@ fn switching_pi_off_forgets_hides_folder_trust_and_keeps_the_operators() {
     let trust = fixture.home().join(".pi/agent/trust.json");
     let operators = fixture.home().join("theirs");
     std::fs::create_dir_all(&operators).unwrap();
-    let operators = std::fs::canonicalize(&operators).unwrap();
+    let operators = hide_platform::fs::identity::canonical(&operators).unwrap();
     std::fs::write(
         &trust,
         serde_json::json!({ operators.to_str().unwrap(): false }).to_string(),
@@ -1765,7 +1765,7 @@ fn switching_pi_off_forgets_hides_folder_trust_and_keeps_the_operators() {
     .unwrap();
     let worktree = fixture.home().join("work/app-wt");
     std::fs::create_dir_all(&worktree).unwrap();
-    let worktree = std::fs::canonicalize(&worktree).unwrap();
+    let worktree = hide_platform::fs::identity::canonical(&worktree).unwrap();
     folder_trust::trust(Agent::Pi, fixture.home(), &worktree, Tools::none()).unwrap();
     let read =
         || -> Value { serde_json::from_str(&std::fs::read_to_string(&trust).unwrap()).unwrap() };

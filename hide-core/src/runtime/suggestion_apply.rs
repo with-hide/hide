@@ -1273,7 +1273,7 @@ impl Runtime {
     /// nothing, on this machine or a device.
     pub(super) fn suggestion_agent_stopped(&self, id: &str) -> bool {
         self.suggestion_agent_row(id).is_some_and(|agent| {
-            super::branch_decision::agent_stopped(&agent.activity, &agent.demand, agent.completed)
+            super::branch_decision::agent_stopped(agent.turn.phase, &agent.demand, agent.completed)
         })
     }
 
@@ -1294,7 +1294,7 @@ impl Runtime {
     /// row on this machine or a device.
     fn suggestion_agent_working(&self, id: &str) -> bool {
         self.suggestion_agent_row(id)
-            .is_some_and(|agent| agent.activity == "working")
+            .is_some_and(crate::agent_state::is_running)
     }
 
     /// The sidebar row of the live agent with coordination id `id`, on this

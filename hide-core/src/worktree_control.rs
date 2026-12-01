@@ -2744,8 +2744,7 @@ fn migrate_branch(
 }
 
 fn trace(_path: &str, pane_ids: &[String], stage: &str, error: Option<&str>) {
-    eprintln!(
-        "{}",
+    crate::diagnostic!(
         json!({"event":"worktree.control", "pane_ids":pane_ids, "stage":stage, "failed":error.is_some()})
     );
 }
@@ -4219,7 +4218,7 @@ mod tests {
             .unwrap();
         let root = folder.path().to_path_buf();
         let response_path = root.to_string_lossy().into_owned();
-        let listed_path = std::fs::canonicalize(&root)
+        let listed_path = hide_platform::fs::identity::canonical(&root)
             .unwrap()
             .to_string_lossy()
             .into_owned();

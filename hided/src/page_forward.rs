@@ -1,6 +1,5 @@
-//! A page on another machine's loopback, reached from this one: a device's
-//! through its node link, whichever link that is (PRD wsl-device B9), and
-//! the core machine's, from a node, through the node's connection to its
+//! Core-only compatibility: a page of a core running on another machine,
+//! from this node's own window, through the node's connection to its
 //! core (`hide_peer::mux`). A listener on this machine's loopback whose every
 //! connection is one stream to that machine's own loopback. The forward
 //! owns its listener; dropping it ends a device's connections with it,
@@ -11,8 +10,6 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-
-use hide_node::ssh::{OpenError, RemoteHost};
 
 use hide_peer::mux::Mux;
 use tokio::net::{TcpListener, TcpStream};
@@ -25,8 +22,6 @@ pub const MAX_CONNECTIONS: usize = 16;
 /// The machine whose loopback a page is on.
 #[derive(Clone)]
 pub enum PageLink {
-    /// A connected device, through its node link.
-    Device(RemoteHost),
     /// The core's machine, from a node, through its connection to the core.
     Core(Arc<Mux>),
 }
@@ -34,14 +29,12 @@ pub enum PageLink {
 impl PageLink {
     fn target(&self) -> &str {
         match self {
-            Self::Device(link) => link.target(),
             Self::Core(_) => "core",
         }
     }
 
     fn live(&self) -> bool {
         match self {
-            Self::Device(link) => link.closed_reason().is_none(),
             Self::Core(mux) => mux.live(),
         }
     }
@@ -194,51 +187,20 @@ async fn carry(
     reported: &AtomicBool,
 ) {
     let target = link.target().to_owned();
-    let link = match link {
-        PageLink::Device(link) => link,
-        PageLink::Core(mux) => {
-            // The core's end tries each address in turn. The carry never
-            // waits on the connection, and the page's permit is held until
-            // the stream's slot is free, so one page holds at most
-            // MAX_CONNECTIONS of the connection's streams.
-            let to: Vec<SocketAddr> = std::iter::once(remote).chain(alternate).collect();
-            let carried = local
-                .into_std()
-                .and_then(|local| local.set_nonblocking(false).map(|()| local))
-                .and_then(|local| mux.carry(local, &to));
-            match carried {
-                Ok(carried) => carried.ended().await,
-                Err(error) => {
-                    if !reported.swap(true, Ordering::Relaxed) {
-                        hide_core::diagnostic!(
-                            serde_json::json!({"component":"page_forward","kind":"stream.refused","node":target,"reason":error.to_string()})
-                        );
-                    }
-                }
-            }
-            return;
-        }
-    };
-    let mut local = local;
-    let opened = tokio::task::spawn_blocking(move || match (link.page_stream(remote), alternate) {
-        (Err(OpenError::Refused(_)), Some(alternate)) => link.page_stream(alternate),
-        (opened, _) => opened,
-    })
-    .await;
-    let stream = match opened {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(error)) => {
+    let PageLink::Core(mux) = link;
+    let to: Vec<SocketAddr> = std::iter::once(remote).chain(alternate).collect();
+    let carried = local
+        .into_std()
+        .and_then(|local| local.set_nonblocking(false).map(|()| local))
+        .and_then(|local| mux.carry(local, &to));
+    match carried {
+        Ok(carried) => carried.ended().await,
+        Err(error) => {
             if !reported.swap(true, Ordering::Relaxed) {
                 hide_core::diagnostic!(
                     serde_json::json!({"component":"page_forward","kind":"stream.refused","node":target,"reason":error.to_string()})
                 );
             }
-            return;
         }
-        Err(_) => return,
-    };
-    let Ok(mut far) = crate::browser_relay::bridge(stream) else {
-        return;
-    };
-    let _ = tokio::io::copy_bidirectional(&mut local, &mut far).await;
+    }
 }

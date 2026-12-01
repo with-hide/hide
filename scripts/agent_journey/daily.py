@@ -44,9 +44,10 @@ from agent_live_check.protection import private_directory, write_private
 
 from . import account
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
+from .local import agy_login_refusal
+from .runner_python import LABEL
 
 CHECKOUT = Path(__file__).resolve().parents[2]
-LABEL = "dev.withhide.agent-journey"
 # The one place the morning check and a release read (docs/VERIFICATION.md,
 # The daily real-login journey, for its fields).
 RECORD = "record.json"
@@ -104,6 +105,13 @@ ONE_SHOT = {
     "grok": ["-p", CHECK_PROMPT],
     "agy": ["-p", CHECK_PROMPT],
 }
+# The read of its sign-in an agent answers before its prompt, for an agent
+# whose prompt starts a sign-in when it is signed out, and whether that read
+# found one (None) or why not: agy 1.5.20 signed out answers `-p` by opening
+# the account's browser on its Google sign-in and waiting for a code nobody
+# pastes, while `agy models` says "Please sign in" and starts nothing
+# (measured 2026-12-01).
+SIGN_IN_READ = {"agy": (["models"], agy_login_refusal)}
 # What an agent that could not answer outside Hide said, by kind, read on
 # the machine only: the record keeps the kind, never the words. The first
 # that matches wins, so a usage limit that says "upgrade" reads as a limit.
@@ -398,6 +406,14 @@ def check_outside(owner, kind, stream, env):
     folder = journey_root() / "probe"
     folder.mkdir(exist_ok=True)
     try:
+        if kind in SIGN_IN_READ:
+            args, refusal = SIGN_IN_READ[kind]
+            code, output = step(owner, f"{kind} sign-in", [str(program), *args], stream, env, CHECK_SECONDS,
+                                cwd=folder)
+            if refusal(code, output.text()):
+                # Its words say a sign-in is needed or name another state;
+                # the prompt that would start a sign-in is never sent.
+                return agent_state(output.text())
         code, output = step(owner, f"{kind} outside Hide", [str(program), *ONE_SHOT[kind]], stream, env,
                             CHECK_SECONDS, cwd=folder)
     except Stage:

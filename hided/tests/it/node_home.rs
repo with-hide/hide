@@ -24,7 +24,7 @@ struct Account {
 impl Account {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         Self { _dir: dir, home }
     }
 

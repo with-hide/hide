@@ -16,7 +16,8 @@ const TABS: [&str; 3] = ["w-order:t1", "w-order:t2", "w-order:t3"];
 /// leaves for the engine and waits for its answer as it does in the daemon.
 fn live_checkout(name: &str) -> (Runtime, String, PathBuf) {
     let folder = scratch_dir(&format!("hide-bookmark-{name}-"));
-    let directory = folder.path().canonicalize().expect("a real checkout path");
+    let directory =
+        hide_platform::fs::identity::canonical(folder.path()).expect("a real checkout path");
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
@@ -2503,9 +2504,10 @@ fn front_pair(runtime: &Runtime) -> crate::model::PairViewSnapshot {
 
 /// The left pane of a pair view is its tab's keyboard pane: on entry, and
 /// when a desk tab of another agent brought in front moves it; leaving
-/// gives the keyboard back to the pane that held it before (B26).
+/// keeps the keyboard on the pane the mode showed last, not the one that
+/// held it before entering (operator decision 2026-12-01, replacing B26).
 #[test]
-fn the_left_pane_takes_the_keyboard_on_entry_and_leaving_gives_it_back() {
+fn the_left_pane_takes_the_keyboard_on_entry_and_keeps_it_on_leaving() {
     let (mut runtime, _checkout, directory) = setup("pair-keyboard");
     engine_splits_first_tab(&mut runtime, &directory);
     control_file(&mut runtime, "w-order:t1:p", &directory, "a.md", "a");
@@ -2542,8 +2544,8 @@ fn the_left_pane_takes_the_keyboard_on_entry_and_leaving_gives_it_back() {
     assert_eq!(drawn_pair(&runtime), None);
     assert_eq!(
         runtime.snapshot.focused.pane_id.as_deref(),
-        Some("w-order:t1:p"),
-        "B26: the pane that held the keyboard before entering"
+        Some("w-order:t1:q"),
+        "the pane the mode showed last keeps the keyboard"
     );
 }
 
@@ -2870,8 +2872,8 @@ fn a_closed_tab_in_focus_mode_is_followed_by_the_left_panes_own() {
 /// B19, D-53: the snapshot lists the panes whose agent has a View to show,
 /// which a plain shell is not among, yet the shell enters pair view and is
 /// drawn alone, the desk left as it was; choosing the agent draws it beside
-/// its desk, the shell again draws it alone, and leaving gives the keyboard
-/// back to the pane that held it before (B26).
+/// its desk, the shell again draws it alone, and leaving shows the screen
+/// from before.
 #[test]
 fn a_shell_enters_pair_view_alone_and_the_mode_draws_it_alone_again() {
     let (mut runtime, _checkout, directory) = setup("pair-shell");

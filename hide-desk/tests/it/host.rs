@@ -437,8 +437,8 @@ fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
     session::prompt(&connection, "s1", "which hide", 1).unwrap();
     let found = text(next(&received));
     assert_eq!(
-        std::fs::canonicalize(&found).unwrap(),
-        std::fs::canonicalize(&desk_hide).unwrap(),
+        hide_platform::fs::identity::canonical(&found).unwrap(),
+        hide_platform::fs::identity::canonical(&desk_hide).unwrap(),
         "{found}"
     );
     host.end().unwrap();

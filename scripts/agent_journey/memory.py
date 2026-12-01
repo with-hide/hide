@@ -1,14 +1,16 @@
 """The guidance_memory cell: the start guidance and a Project Memory card
-reach the agent at its start.
+reach the agent at its start, or with the prompt after a start that missed
+the card.
 
 The run writes one rule card into its private state for the measured
 repository before any agent starts (`hide-memory`'s `journey_memory`
 example, through the store's own writer). Hide gives a session the card
-index in its start guidance, one title per card; the card's title carries a
-fresh token, and a turn after the start asks for it. The question shares no
-word with the card, so Hide's prompt-time Memory, which picks cards by the
-prompt's words, never gives it: an answer carrying the token came from what
-the start gave, and is read, as every answer is, by Hide's reader.
+index in its start guidance, one title per card, and with a later prompt
+when the start's read of the store did not end in time; the card's title
+carries a fresh token, and a turn after the start asks for it. The question
+shares no word with the card, so Hide's prompt-time Memory, which picks
+cards by the prompt's words, never gives it: an answer carrying the token
+came from the index, and is read, as every answer is, by Hide's reader.
 """
 
 import json
@@ -60,5 +62,5 @@ def measure(journey, card):
     record["read"] = {**read, "events": read.get("events", [])[events:]} if "events" in read else read
     verdict = cells.with_turn(cells.reply_verdict(read, journey.session, card["token"], events), turn)
     if verdict[0] == cells.PASS:
-        verdict = cells.PASS, f"the start gave card {card['card']}: " + verdict[1]
+        verdict = cells.PASS, f"the index gave card {card['card']}: " + verdict[1]
     journey.settle(CELL, verdict, journey.evidence("guidance-memory", record))

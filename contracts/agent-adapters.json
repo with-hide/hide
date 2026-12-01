@@ -102,7 +102,8 @@
       ],
       "model_resets_effort": false
     },
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "claude /login"
   },
   {
     "usage": {
@@ -212,7 +213,8 @@
       ],
       "model_resets_effort": true
     },
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "codex login"
   },
   {
     "usage": {
@@ -324,7 +326,8 @@
       ],
       "model_resets_effort": false
     },
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "grok login"
   },
   {
     "usage": {
@@ -415,7 +418,8 @@
     "account_by": "folder",
     "bell_echo": null,
     "switch": null,
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "opencode auth login"
   },
   {
     "usage": {
@@ -514,7 +518,8 @@
       ],
       "model_resets_effort": false
     },
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "pi /login"
   },
   {
     "usage": {
@@ -618,7 +623,8 @@
       ],
       "model_resets_effort": false
     },
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "omp login"
   },
   {
     "usage": {
@@ -733,6 +739,7 @@
       ],
       "model_resets_effort": false
     },
-    "interrupt": true
+    "interrupt": true,
+    "sign_in": "agy"
   }
 ]

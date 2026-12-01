@@ -148,6 +148,7 @@ export type Frame = {
     session_work_search?: import("./snapshot").SessionWorkSearch | null;
     session_thread?: import("./snapshot").SessionThreadSection;
     session_thread_history?: import("./snapshot").SessionThreadHistorySection;
+    session_thread_find?: import("./snapshot").SessionThreadFindSection;
     find?: PaneFind;
     chunks?: TerminalChunk[];
   } & Partial<DirectoryList> &
@@ -187,6 +188,11 @@ type Store = {
   coreLink: CoreLink | null;
   /** Why this node was not split from its core on this connection (`core_link` frame, phase `live`); null when it was not tried, did not fail, or the window is no node's. */
   coreSplit: SplitFailure | null;
+  /**
+   * The key of the computer whose window shows this screen (`viewer` frame), by which Settings find
+   * that computer's copy of its settings; null on a computer's own window.
+   */
+  viewerKey: string | null;
   revision: number;
   /** The hub's cursor after the last `terminal` frame; null after a whole snapshot until the hub names the new one. */
   terminalSequence: number | null;
@@ -250,6 +256,8 @@ type Store = {
   sessionThread: import("./snapshot").SessionThreadSection | null;
   /** Its kept pages (`session_thread_history`). */
   sessionThreadHistory: import("./snapshot").SessionThreadHistorySection | null;
+  /** A find over the open thread's record (`session_thread_find`). */
+  sessionThreadFind: import("./snapshot").SessionThreadFindSection | null;
   /** Request-specific completion; unlike a snapshot, every frame is observed. */
   threadInputResult: import("./snapshot").SessionThreadSection["input"];
   /** hided refused a composer's send (a thread's input, a Desk message) before the core saw it: its request and why. */
@@ -431,6 +439,7 @@ export const useShellStore = create<Store>((set, get) => ({
   pairingResult: null,
   coreLink: null,
   coreSplit: null,
+  viewerKey: null,
   revision: 0,
   terminalSequence: null,
   terminalEpoch: null,
@@ -455,6 +464,7 @@ export const useShellStore = create<Store>((set, get) => ({
   sessionWorkSearch: null,
   sessionThread: null,
   sessionThreadHistory: null,
+  sessionThreadFind: null,
   threadInputResult: null,
   composerRefusal: null,
   agents: [],
@@ -573,6 +583,7 @@ export const useShellStore = create<Store>((set, get) => ({
         sessionWorkSearch: payload.session_work_search ?? null,
         sessionThread: payload.session_thread ?? null,
         sessionThreadHistory: payload.session_thread_history ?? null,
+        sessionThreadFind: payload.session_thread_find ?? null,
       });
     } else if (
       payload.editor !== undefined ||
@@ -584,7 +595,7 @@ export const useShellStore = create<Store>((set, get) => ({
       payload.desk_jobs !== undefined || payload.session_cards !== undefined || payload.desk_mentions !== undefined || payload.desk_commands !== undefined || payload.access !== undefined || payload.automations !== undefined ||
       payload.link_panel !== undefined || payload.link_summaries !== undefined ||
       payload.session_record !== undefined || payload.session_work_search !== undefined ||
-      payload.session_thread !== undefined || payload.session_thread_history !== undefined
+      payload.session_thread !== undefined || payload.session_thread_history !== undefined || payload.session_thread_find !== undefined
     ) {
       set({
         editor: payload.editor ?? get().editor,
@@ -606,6 +617,7 @@ export const useShellStore = create<Store>((set, get) => ({
         sessionWorkSearch: payload.session_work_search !== undefined ? payload.session_work_search && share(get().sessionWorkSearch, payload.session_work_search) : get().sessionWorkSearch,
         sessionThread: payload.session_thread ? share(get().sessionThread, payload.session_thread) : get().sessionThread,
         sessionThreadHistory: payload.session_thread_history ? share(get().sessionThreadHistory, payload.session_thread_history) : get().sessionThreadHistory,
+        sessionThreadFind: payload.session_thread_find ? share(get().sessionThreadFind, payload.session_thread_find) : get().sessionThreadFind,
       });
     }
     if (frame.type === "directory_list") {
@@ -745,6 +757,10 @@ export const useShellStore = create<Store>((set, get) => ({
     }
     if (frame.type === "pairing") {
       set({ pairing: frame.payload as unknown as PairingView });
+      return [];
+    }
+    if (frame.type === "viewer") {
+      set({ viewerKey: (payload as { key?: string }).key ?? null });
       return [];
     }
     if (frame.type === "pairing_result") {

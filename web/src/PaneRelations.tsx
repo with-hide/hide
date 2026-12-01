@@ -2,10 +2,9 @@ import { usePaneMove } from "./PaneMoveControls";
 import { planOfPane } from "./plans";
 import { useState } from "react";
 import type { Actions } from "./actions";
-import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { EntryPointMenu, type MenuEntry } from "./components/entry-menu";
-import { relationEntries, relationState } from "./lineage";
+import { relationEntries, relationPending } from "./lineage";
 import { agentReference, referenceText } from "./agentReference";
 import { type AgentActionRefusal, type PaneFloorRefusal, type PaneRow } from "./snapshot";
 import { agentActionReasonsEnglish } from "./i18n/resources/agentActionReasons";
@@ -27,9 +26,9 @@ import { commandLabel } from "./shortcutLabels";
 // child pane's header returns to its parent, a parent's badge lists every
 // direct child in a popover, and the pane menu lists parent and
 // siblings, each moved to only by its explicit Open. Every move
-// is one tracked focus; its pending and failed states show in the Agent area,
-// which stays on screen while the core moves the visible tab to the target,
-// and a failure never splits the parent or makes a pane.
+// is one tracked focus; the control that asked shows it in flight, a failure
+// is said in the window's corner with Retry (`relationAnswer.ts`), and a
+// failure never splits the parent or makes a pane.
 
 /**
  * A child pane's ancestors left of its title, root first (PRD
@@ -53,70 +52,23 @@ export function AncestorPath({ pane, actions, names = "wide" }: { pane: PaneRow;
 
 function AncestorStep({ pane, step, actions, names }: { pane: PaneRow; step: NonNullable<PaneRow["lineage_path"]>[number]; actions: Actions; names: "wide" | "always" }) {
   const { t } = useInterfaceTranslation();
-  const progress = useRelationProgress(pane.id, step.pane_id);
-  const pending = progress?.phase === "pending";
-  const failed = progress?.phase === "failed";
+  const pending = useRelationPending(pane.id, step.pane_id);
   const label = t("panes.relation.return", { name: step.label });
   return (
-    <Hint label={failed ? progress.message : label}>
+    <Hint label={label}>
       <button
         type="button"
-        className={`flex min-w-0 shrink items-center gap-xxs rounded-xs px-xxs outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 ${failed ? "text-destructive" : ""}`}
+        className="flex min-w-0 shrink items-center gap-xxs rounded-xs px-xxs outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
         aria-label={label}
         aria-busy={pending}
         data-pane-return={step.pane_id}
-        disabled={pending || (failed && !progress.retryable)}
+        disabled={pending}
         onClick={() => actions.followRelation(pane.id, step.pane_id, step.label)}
       >
-        <span className={`min-w-0 max-w-(--size-pane-child-chip-max) truncate ${names === "always" ? "inline" : "hidden pane-wide:inline"}`}>{failed && progress.retryable ? t("common.retry") : step.label}</span>
+        <span className={`min-w-0 max-w-(--size-pane-child-chip-max) truncate ${names === "always" ? "inline" : "hidden pane-wide:inline"}`}>{step.label}</span>
         <span aria-hidden="true" className="shrink-0 text-muted-foreground">{pending ? "…" : "›"}</span>
       </button>
     </Hint>
-  );
-}
-
-/**
- * The relationship focus the operator asked for, while it is in flight or
- * after it failed (B15). A visible source band owns this feedback; the Agent
- * area keeps it reachable when the core has moved that source out of view.
- */
-export function RelationStatus({ actions, visiblePaneIds }: { actions: Actions; visiblePaneIds: readonly string[] }) {
-  const { t } = useInterfaceTranslation();
-  const relation = useUiStore((s) => s.relation);
-  const outcome = useShellStore((s) => s.rest?.status?.pane_focus_request);
-  const band = useShellStore((s) => s.rest?.terminal?.headers?.[relation?.sourcePaneId ?? ""]?.band);
-  if (!relation) return null;
-  // A visible source band owns its move's feedback. Retain the existing
-  // fallback only when that band is no longer on screen or cannot show it.
-  if (visiblePaneIds.includes(relation.sourcePaneId) && band?.action?.pane_id === relation.targetPaneId) return null;
-  const state = relationState(relation, outcome, t);
-  if (!state) return null;
-  if (state.phase === "pending") {
-    return (
-      <div className="flex shrink-0 items-center gap-sm bg-card px-sm py-xxs text-caption text-muted-foreground" role="status" data-relation-status="pending">
-        <span className="min-w-0 flex-1 truncate">{t("panes.relation.opening", { name: relation.label })}</span>
-        <Button variant="ghost" size="sm" className="h-auto shrink-0 px-none text-muted-foreground hover:bg-transparent hover:text-foreground" data-relation-dismiss="true" onClick={() => actions.dismissRelation()}>
-          {t("workspace.dismiss")}
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="flex shrink-0 items-center gap-sm bg-card px-sm py-xxs text-caption" role="alert" data-relation-status="failed">
-      <Hint label={state.message} reveals>
-      <span className="min-w-0 flex-1 truncate text-destructive">
-        {state.message}
-      </span>
-      </Hint>
-      {state.retryable ? (
-        <Button variant="ghost" size="sm" className="h-auto shrink-0 px-none text-subtle-foreground hover:bg-transparent hover:text-foreground" data-relation-retry="true" onClick={() => actions.retryRelation()}>
-          {t("common.retry")}
-        </Button>
-      ) : null}
-      <Button variant="ghost" size="sm" className="h-auto shrink-0 px-none text-muted-foreground hover:bg-transparent hover:text-foreground" data-relation-dismiss="true" onClick={() => actions.dismissRelation()}>
-        {t("workspace.dismiss")}
-      </Button>
-    </div>
   );
 }
 
@@ -433,10 +385,7 @@ function useRevisitOffer(paneId: string, open: boolean): RevisitOffer {
   });
 }
 
-export function useRelationProgress(sourcePaneId: string, targetPaneId: string | null) {
-  const { t } = useInterfaceTranslation();
-  const relation = useUiStore((s) => s.relation);
-  const outcome = useShellStore((s) => s.rest?.status?.pane_focus_request);
-  if (!targetPaneId || relation?.sourcePaneId !== sourcePaneId || relation.targetPaneId !== targetPaneId) return null;
-  return relationState(relation, outcome, t);
+/** Whether the focus asked from `sourcePaneId` for `targetPaneId` is in flight. */
+export function useRelationPending(sourcePaneId: string, targetPaneId: string | null): boolean {
+  return useUiStore((s) => relationPending(s.relation, sourcePaneId, targetPaneId));
 }

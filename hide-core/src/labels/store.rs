@@ -169,11 +169,11 @@ pub(crate) struct PaneRecord {
     /// until the restored pane settles: `changed_unix_ms` stays unless it
     /// settles in another (`forget_engine_state`).
     #[serde(skip)]
-    pub(crate) status_before_engine: Option<String>,
+    pub(crate) status_before_engine: Option<crate::agent_state::agent_turn::ScreenRead>,
     #[serde(default)]
     pub(crate) changed_unix_ms: u64,
     #[serde(default)]
-    pub(crate) agent_status: Option<String>,
+    pub(crate) agent_status: Option<crate::agent_state::agent_turn::ScreenRead>,
     /// What the session says without any AI; see `facts`.
     #[serde(default)]
     pub(crate) facts: SessionFacts,
@@ -308,7 +308,7 @@ impl PaneRecord {
         self.notice_owed = None;
         self.notice_finalized = None;
         self.seq_of_earlier_engine = true;
-        self.status_before_engine = self.agent_status.clone();
+        self.status_before_engine = self.agent_status;
     }
 
     /// A new session in the pane: nothing the old one said or decided stays.
@@ -480,7 +480,7 @@ impl PaneRecord {
     /// past since is not known.
     pub(crate) fn at_rest_under(&self, seq: Option<u64>) -> bool {
         seq == Some(self.state_change_seq)
-            && matches!(self.agent_status.as_deref(), Some("idle" | "done"))
+            && self.agent_status == Some(crate::agent_state::agent_turn::ScreenRead::AtRest)
     }
 
     /// The keys of the session's last tool calls that have a result, with

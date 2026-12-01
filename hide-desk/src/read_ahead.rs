@@ -353,7 +353,7 @@ pub fn mark(adapter: AdapterId, cli: Option<&Path>, skills: Option<&Path>) -> St
 /// A program's resolved file with its size and change time; a link an
 /// update moves (Homebrew's `Cellar/<version>`) changes the first.
 fn file_facts(path: &Path) -> String {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let real = hide_platform::fs::identity::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     let size = std::fs::metadata(&real).map_or(0, |facts| facts.len());
     format!("{} {size} {}", real.display(), modified(&real))
 }

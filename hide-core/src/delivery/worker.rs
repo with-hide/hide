@@ -553,7 +553,7 @@ pub(crate) struct WatchWork {
     pub id: String,
     pub observation: Option<Observation>,
     pub gone: bool,
-    pub status: String,
+    pub status: crate::agent_state::agent_turn::Screen,
     pub state_change_seq: Option<u64>,
     pub status_changed_at_unix_ms: u64,
     pub source: ActivitySource,
@@ -1189,7 +1189,7 @@ fn apply(
                 .iter_mut()
                 .find(|stored| stored.id == watch.id)
                 .ok_or("watch_unavailable")?;
-            if stored.last_status == "unknown" {
+            if !crate::agent_state::agent_turn::screen_known(&stored.last_status) {
                 stored.last_status = target.status.clone();
                 stored.last_state_change_seq = target.state_change_seq;
                 stored.last_engine = target.engine.clone();
@@ -1243,9 +1243,7 @@ fn apply(
             // not yet laid for the engine's current state hands nothing over.
             let working_since = observed
                 .projected_turn()
-                .filter(|projected| {
-                    projected.turn.activity == crate::agent_state::AgentActivity::Working
-                })
+                .filter(|projected| projected.working())
                 .map(|projected| projected.working_since(observed));
             let intake = mailbox::gap_pull(
                 ledger,
@@ -1279,7 +1277,7 @@ fn apply(
             let closed = matches!(command, Command::Send { .. })
                 && target
                     .as_ref()
-                    .is_some_and(|target| target.status == "closed");
+                    .is_some_and(|target| target.status.is_closed());
             match value["id"].as_str() {
                 Some(id) if closed && ledger.end_letter(id, now) => ledger
                     .letters
@@ -2059,7 +2057,6 @@ mod tests {
             status_changed_at_unix_ms: 1,
             last_input_at_unix_ms: 0,
             last_submit_at_unix_ms: 0,
-            entered_working_at_unix_ms: 0,
             released_input_at_unix_ms: 0,
             input_generation: 0,
             pane_send_generation: None,
@@ -2415,7 +2412,8 @@ mod tests {
                 for row in &mut rows {
                     if row.pane_id == pane {
                         row.row_facts = Some(crate::request_view::RowFacts {
-                            wake_devices: background,
+                            record: crate::agent_state::agent_turn::Record::default()
+                                .wake(background, 0, false),
                             ..Default::default()
                         });
                     }
@@ -3070,7 +3068,7 @@ mod tests {
     fn failed_read(id: &str) -> watch::Reading {
         watch::Reading {
             id: id.into(),
-            status: String::new(),
+            status: Default::default(),
             status_available: false,
             state_change_seq: None,
             engine: None,

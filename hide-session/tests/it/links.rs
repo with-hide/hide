@@ -582,6 +582,52 @@ fn a_pull_request_its_creating_call_printed_is_made_in_every_format_that_pairs_c
     }
 }
 
+/// agy 1.4 and later stamp a result step with the time its tool started
+/// and write the time it ended in the step's own header. A `gh pr create`
+/// that ran 53 s printed its address when it ended, a second after GitHub
+/// made the pull request; read at its start, the print fell 52 s before it,
+/// outside the time a print is judged by.
+#[test]
+fn an_agy_print_is_read_at_the_time_its_tool_ended() {
+    let call = serde_json::json!({
+        "step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+        "created_at": "2026-12-01T07:52:16Z",
+        "tool_calls": [{"name": "run_command", "args": {"CommandLine": "gh pr create --fill"}}],
+    });
+    let output =
+        "Command exited with code 0.\n\nCommand output:\nhttps://github.com/acme/app/pull/12\n";
+    let result = |header: &str| {
+        serde_json::json!({
+            "step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+            "created_at": "2026-12-01T07:52:22Z", "content": format!("{header}{output}"),
+        })
+    };
+    let read_at = |result: serde_json::Value| {
+        let parsed = parse_events(Agent::Antigravity, &format!("{call}\n{result}\n"));
+        let sighting = parsed.pr_sightings.iter().find(|s| s.number == 12).unwrap();
+        let mark = parsed.links.prs.iter().find(|pr| pr.number == 12).unwrap();
+        assert_eq!(sighting.at_unix_ms, mark.at_unix_ms);
+        mark.at_unix_ms
+    };
+
+    // 2026-12-01T07:53:15Z, the header's `Completed At`.
+    assert_eq!(
+        read_at(result(
+            "Created At: 2026-12-01T16:52:22+09:00\nCompleted At: 2026-12-01T16:53:15+09:00\n"
+        )),
+        1_796_111_595_000
+    );
+    // A step with no header is read at its own time, 2026-12-01T07:52:22Z,
+    // and so is one whose tool printed a `Completed At:` of its own.
+    assert_eq!(read_at(result("")), 1_796_111_542_000);
+    assert_eq!(
+        read_at(result(
+            "build log\nCompleted At: 2026-12-01T16:59:00+09:00\n"
+        )),
+        1_796_111_542_000
+    );
+}
+
 fn claude_call(id: &str, command: &str, at: &str) -> String {
     serde_json::json!({
         "type": "assistant", "sessionId": "s1", "cwd": "/work/app", "entrypoint": "cli",

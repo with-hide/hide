@@ -10,7 +10,7 @@ const mac = { room: "a".repeat(43), name: "MacBook" };
 const mini = { room: "b".repeat(43), name: "맥미니" };
 const panes = (rows: readonly { row: GroupRow }[]) => rows.map(({ row: r }) => (r.kind === "agent" ? r.pane_id : r.sleep_id));
 
-// PRD device-connect-iroh B55: every paired computer's 내 차례 and 읽을 것 in one place, each row with its computer.
+// PRD device-connect-iroh B55: every paired computer's groups in one place, each row with its computer.
 describe("gatherGroups", () => {
   it("joins each computer's rows newest first, adds their counts and keeps each computer's own fold", () => {
     const macGroups: AgentGroup[] = [
@@ -20,9 +20,10 @@ describe("gatherGroups", () => {
     const miniGroups: AgentGroup[] = [
       { group: "needs_you", count: 1, rows: [row("mini", 200)] },
       { group: "done", count: 1, rows: [row("mini-done", 10, { group: "done" })] },
+      { group: "seen", count: 3, rows: [row("mini-seen", 5, { group: "seen" })], more: [row("mini-seen-old", 1, { group: "seen" })], more_asleep: 2 },
     ];
     const gathered = gatherGroups([{ host: mac, here: true, groups: macGroups }, { host: mini, here: false, groups: miniGroups }]);
-    expect(gathered.map((group) => group.group)).toEqual(["needs_you", "done"]);
+    expect(gathered.map((group) => group.group)).toEqual(["needs_you", "done", "working", "seen"]);
     const needs = gathered[0]!;
     expect(needs.count).toBe(4);
     expect(panes(needs.rows)).toEqual(["mac-new", "mini", "mac-old"]);
@@ -30,11 +31,17 @@ describe("gatherGroups", () => {
     expect(needs.rows.map((item) => item.here)).toEqual([true, false, true]);
     expect(panes(needs.more)).toEqual(["mac-folded"]);
     expect(gathered[1]!.rows[0]!.host).toBe(mini);
+    expect(panes(gathered[2]!.rows)).toEqual(["mac-working"]);
+    expect(gathered[3]!.moreAsleep).toBe(2);
   });
 
-  it("carries no group but 내 차례 and 읽을 것, and leaves out a group no computer has", () => {
-    const only = gatherGroups([{ host: mac, here: true, groups: [{ group: "working", count: 2, rows: [row("w", 1)] }, { group: "seen", count: 1, rows: [row("s", 1)] }] }]);
-    expect(only).toEqual([]);
+  it("carries every group in list order and leaves out only groups no computer has", () => {
+    const only = gatherGroups([
+      { host: mac, here: true, groups: [{ group: "working", count: 2, rows: [row("w", 2, { group: "working" })] }, { group: "seen", count: 1, rows: [row("s", 1, { group: "seen" })] }] },
+      { host: mini, here: false, groups: [{ group: "revisit", count: 1, rows: [row("r", 3, { group: "revisit" })] }] },
+    ]);
+    expect(only.map((group) => group.group)).toEqual(["revisit", "working", "seen"]);
+    expect(gatherGroups([{ host: mac, here: true, groups: [] }])).toEqual([]);
   });
 
   it("puts a row the core has no time for after every timed one", () => {

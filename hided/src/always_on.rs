@@ -271,9 +271,9 @@ fn installation_of(program: Option<&Path>, home: &Path, state_dir: &Path) -> Ins
 /// Whether `program` is a build in `home`'s install root, where a paired
 /// machine's login item runs its core from.
 fn in_core_root(program: &Path, home: &Path) -> bool {
-    let canonical = hide_platform::fs::identity::canonical;
+    use hide_platform::fs::identity::canonical;
     let (Ok(root), Ok(program)) = (
-        canonical(&hide_kit::layout::core_root(home)),
+        canonical(hide_kit::layout::core_root(home)),
         canonical(program),
     ) else {
         return false;

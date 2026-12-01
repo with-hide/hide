@@ -1219,17 +1219,19 @@ pub fn apply_store(target: &KitTarget, changes: Vec<store::StoreChange>) -> stor
     )
 }
 
-/// This machine's store as a copy carries it to a device (PRD
-/// skill-mcp-manager B28): every item with its files, and an MCP server with
-/// its key values, read under the account's lock. Nothing of it may be
-/// logged; the device takes each item in as a `Receive` change.
+/// This machine's store as a copy carries it to another machine that runs
+/// its own Hide (PRD skill-mcp-manager B28, mission-121): a skill from a
+/// folder with its files, a skill from a repository by its source, an MCP
+/// server by its spec without a key value, read under the account's lock.
+/// No file's bytes may be logged; the other machine takes each item in as a
+/// `Receive` change.
 pub fn export_store(target: &KitTarget) -> store::StoreExport {
     let refused = |refusal: KitRefusal| store::StoreExport {
-        items: Vec::new(),
         refused: Some(store::StoreRefusal {
             cause: store::StoreRefusalCause::Failed,
             reason: refusal.detail,
         }),
+        ..store::StoreExport::default()
     };
     if let Err(refusal) = retirement_preflight(target) {
         return refused(refusal);

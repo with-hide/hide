@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Settings › Devices' phone group (operator review 2026-11-23; UI_BEHAVIOR.md,
 // Settings › Devices' phones): a phone is one more device, Add device › 폰 is
-// the one way to pair one, and a screen another machine shows of this one
-// lists the phones with 연결 해제 alone.
+// the one way to pair one, and a paired machine's view of this one draws the
+// same group.
 import { StrictMode, act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -52,7 +52,7 @@ afterEach(() => {
 
 const LOCAL = { agent_scope: { kind: "none" }, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
 
-/** `own`: this machine's own window, which hided sends the `pairing` frame; a screen another machine shows of this one gets none. */
+/** `own`: this machine's own window, which hided sends the `pairing` frame; a paired machine's view of this one gets none. */
 async function mount(mobile: MobileState | null, own = true, strict = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
@@ -231,17 +231,27 @@ it("disconnects a phone only after its confirm", async () => {
   await unmount();
 });
 
-it("lists the phones with Disconnect alone on a screen another machine shows of this one, and pairs nothing there (D-53, D-70)", async () => {
-  const { events, q, unmount } = await mount(frame({ relay: { state: "retrying" } }), false);
-  expect(q('[data-mobile-remote="true"]')).not.toBeNull();
-  expect(q('[data-mobile-remote-line="true"]')?.textContent).toBe("Turning this on or off and pairing a phone happen on This computer. Here you can revoke a phone.");
-  expect(q("[data-mobile-switch], [data-mobile-method-open], [data-device-add-open]")).toBeNull();
-  // The relay's reason is still said, and its retry still reaches hided.
-  expect(q('[data-mobile-problem="relay"]')).not.toBeNull();
+it("draws the same phone group on a paired machine's view, where Add device opens the QR window at once (D-70, D-76)", async () => {
+  // The markup without the ids React numbers per mount.
+  const markup = (q: (selector: string) => HTMLElement | null) => q('[data-device-section="phones"]')!.outerHTML.replace(/ id="[^"]*"/g, "");
+  const own = await mount(frame({ relay: { state: "retrying" } }));
+  const drawn = markup(own.q);
+  await own.unmount();
+  const { events, q, press, set, unmount } = await mount(frame({ relay: { state: "retrying" } }), false);
+  expect(markup(q)).toBe(drawn);
+  // It watches the page as this machine's window does, so its leaving counts toward ending the code.
+  expect(kinds(events)).toEqual(["mobile_observe"]);
   await openMenu(q, "p1");
-  expect(menuItems("p1")).toEqual(["Disconnect…"]);
+  expect(menuItems("p1")).toEqual(["Rename", "Connection details…", "Disconnect…"]);
   await escape();
-  // That screen does not watch the page: its leaving would end this machine's code.
-  expect(kinds(events)).toEqual([]);
+  // It adds no computer (B52): Add device is a phone's, the QR window with no question first.
+  await press('[data-device-add-open="true"]');
+  expect(q("[data-add-device-dialog]")).toBeNull();
+  await set({ relay: { state: "connected" } });
+  expect(q('[data-mobile-pair-dialog="relay"]')).not.toBeNull();
+  expect(kinds(events).at(-1)).toBe("mobile_show_code");
+  await set({ qr: "https://app.withhide.dev/#pair=x", code_expires_at_ms: 300_000 });
+  expect(q("[data-mobile-qr]")?.getAttribute("data-mobile-qr")).toBe("https://app.withhide.dev/#pair=x");
+  await escape();
   await unmount();
 });

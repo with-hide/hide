@@ -38,6 +38,9 @@ use hide_session::thread::{
 use serde_json::Value;
 use std::time::Duration;
 
+mod find;
+pub(super) use find::ThreadFindPayload;
+
 /// Whole pages a thread keeps besides its live one. A forward read that
 /// fills past it lets the oldest go, which an older read brings back.
 pub(super) const HISTORY_PAGES: usize = 4;
@@ -195,13 +198,14 @@ struct OpenThread {
     /// `None` while the agent has not reported a session a thread reads; one
     /// reported later, in the same terminal, is taken up then.
     reference: Option<ThreadReference>,
-    status: String,
+    status: crate::agent_state::agent_turn::Screen,
     state_change_seq: Option<u64>,
     /// Where the live page begins; `None` until the newest page is read.
     tail_start: Option<ThreadCursor>,
     tail_end: Option<ThreadCursor>,
-    /// Where each kept page begins, oldest first, beside the snapshot's pages.
-    starts: Vec<ThreadCursor>,
+    /// Where each kept page begins, oldest first, beside the snapshot's pages,
+    /// and how it was read.
+    starts: Vec<Kept>,
     reading: bool,
     /// The record moved while a read was out: read again when it returns.
     owed: bool,
@@ -213,6 +217,15 @@ struct OpenThread {
     /// page or a refusal answers, a refusal then showing as one.
     drew_page: bool,
     reading_older: bool,
+    /// Which arrangement of kept pages a read was asked for: a find's jump
+    /// or a return to the newest page starts another, and a page asked for
+    /// under an earlier one is dropped when it arrives.
+    epoch: u64,
+    /// The kept pages end before the record does (a find's jump): the live
+    /// page is not read, and reading newer goes on from `tail_start`.
+    detached: bool,
+    /// A find over the record, while the screen has one.
+    find: Option<find::ThreadFind>,
     checking: bool,
     activity: Option<SessionActivity>,
     /// Why the last look failed, logged once until the reason changes.
@@ -220,9 +233,63 @@ struct OpenThread {
     next_check_ms: u64,
     retry_at_ms: Option<u64>,
     inputting: bool,
+    /// The model and the effort the session's agent last wrote down, from
+    /// the newest and the forward pages (`ThreadPage::choice`): what the
+    /// thread shows for a field Hide neither started nor changed.
+    recorded: hide_agent_adapter::LaunchChoice,
+}
+
+/// What a switch line makes of the session's model and effort once it is
+/// typed: Hide's own choice, kept for a restart, and the agent's as the
+/// thread last read it, which the line changes the same way (a Codex model
+/// line resets the effort it recorded too) until the agent writes again.
+struct Switched {
+    kept: hide_agent_adapter::LaunchChoice,
+    runs: hide_agent_adapter::LaunchChoice,
+}
+
+/// A kept page's place in the record and the way it was read, which a find
+/// reads it again by: a page read backward is the same page read `Before`
+/// its end, one read forward is the same page read `From` its start (only
+/// longer, for a page the session still writes).
+#[derive(Clone, Debug)]
+struct Kept {
+    start: ThreadCursor,
+    forward: bool,
+}
+
+impl Kept {
+    fn back(start: ThreadCursor) -> Self {
+        Self {
+            start,
+            forward: false,
+        }
+    }
+
+    fn ahead(start: ThreadCursor) -> Self {
+        Self {
+            start,
+            forward: true,
+        }
+    }
 }
 
 impl OpenThread {
+    /// The oldest kept page's start.
+    fn oldest(&self) -> Option<&ThreadCursor> {
+        self.starts.first().map(|kept| &kept.start)
+    }
+
+    /// Starts another arrangement of kept pages: reads out under the last
+    /// one are dropped when they answer, so none of them is waited on.
+    fn rearrange(&mut self) {
+        self.epoch += 1;
+        self.reading = false;
+        self.reading_older = false;
+        self.owed = false;
+        self.detached = false;
+    }
+
     /// A thread opened on `pane_id`, read on `device`, before any page or
     /// look; a live pane's sets its terminal and status over it.
     fn opened(
@@ -238,7 +305,7 @@ impl OpenThread {
             raw_pane: String::new(),
             terminal_id: None,
             reference,
-            status: String::new(),
+            status: Default::default(),
             state_change_seq: None,
             tail_start: None,
             tail_end: None,
@@ -247,12 +314,16 @@ impl OpenThread {
             owed: false,
             drew_page: false,
             reading_older: false,
+            epoch: 0,
+            detached: false,
+            find: None,
             checking: false,
             activity: None,
             look_failure: None,
             next_check_ms: 0,
             retry_at_ms: None,
             inputting: false,
+            recorded: Default::default(),
         }
     }
 }
@@ -354,6 +425,11 @@ impl ReadFailure {
 enum ReadKind {
     Live,
     Older,
+    /// The page after the newest kept one, while detached.
+    Newer,
+    /// A find's hit page that does not border the kept ones: it replaces
+    /// them; `true` when it was read forward.
+    Jump(bool),
 }
 
 impl Runtime {
@@ -441,6 +517,7 @@ impl Runtime {
             generation,
             pages: Vec::new(),
         }));
+        self.publish_thread_find();
         self.read_session_thread();
         // A session opened beside Desk is one of 한눈에's.
         if self.desk_glance_opened(&payload.pane_id) {
@@ -494,6 +571,7 @@ impl Runtime {
             generation,
             pages: Vec::new(),
         }));
+        self.publish_thread_find();
         self.compose_desk_jobs();
         true
     }
@@ -507,12 +585,7 @@ impl Runtime {
         else {
             return false;
         };
-        let Some(before) = open
-            .starts
-            .first()
-            .filter(|start| !start.at_start())
-            .cloned()
-        else {
+        let Some(before) = open.oldest().filter(|start| !start.at_start()).cloned() else {
             return false;
         };
         if open.reading_older {
@@ -521,19 +594,85 @@ impl Runtime {
         let Some(reference) = open.reference.clone() else {
             return false;
         };
-        if open.starts.len() >= HISTORY_PAGES {
+        // A live thread keeps its live page and refuses past its pages; a
+        // detached one lets its newest page go instead.
+        if open.starts.len() >= HISTORY_PAGES && !open.detached {
             return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
         }
         open.reading_older = true;
-        let (generation, device) = (open.generation, open.device.clone());
+        let (generation, epoch, device) = (open.generation, open.epoch, open.device.clone());
         self.set_session_thread(|thread| thread.older = ThreadOlder::Loading);
         self.spawn_thread_read(
-            generation,
+            (generation, epoch),
             &device,
             reference.request(ThreadRead::Before(before)),
             ReadKind::Older,
         );
         true
+    }
+
+    /// Reads the page after the newest kept one of a detached thread; one
+    /// that reaches the record's end makes the thread live again.
+    pub(super) fn read_newer_session_thread(&mut self, payload: ThreadOlderPayload) -> bool {
+        let Some(open) = self
+            .session_thread
+            .open
+            .as_mut()
+            .filter(|open| open.generation == payload.generation && open.detached)
+        else {
+            return false;
+        };
+        let (Some(reference), Some(from)) = (open.reference.clone(), open.tail_start.clone())
+        else {
+            return false;
+        };
+        if open.reading {
+            return false;
+        }
+        open.reading = true;
+        let (generation, epoch, device) = (open.generation, open.epoch, open.device.clone());
+        self.set_session_thread(|thread| thread.newer = ThreadOlder::Loading);
+        self.spawn_thread_read(
+            (generation, epoch),
+            &device,
+            reference.request(ThreadRead::From(from)),
+            ReadKind::Newer,
+        );
+        true
+    }
+
+    /// Reopens a detached thread at the newest page, as an open reads it.
+    pub(super) fn read_latest_session_thread(&mut self, payload: ThreadOlderPayload) -> bool {
+        let Some(open) = self
+            .session_thread
+            .open
+            .as_mut()
+            .filter(|open| open.generation == payload.generation && open.detached)
+        else {
+            return false;
+        };
+        let _ = open;
+        self.reopen_session_thread()
+    }
+
+    /// Reads the thread again from its newest page, live, as an open reads
+    /// it; the pages it holds stay drawn until that page arrives.
+    fn reopen_session_thread(&mut self) -> bool {
+        let Some(open) = self.session_thread.open.as_mut() else {
+            return false;
+        };
+        open.rearrange();
+        open.tail_start = None;
+        open.tail_end = None;
+        open.starts.clear();
+        let changed = self.set_session_thread(|thread| {
+            thread.detached = false;
+            thread.newer = ThreadOlder::Idle;
+            thread.older = ThreadOlder::Idle;
+            thread.tail = None;
+        });
+        self.read_session_thread();
+        changed
     }
 
     /// Follows the open thread's pane in an engine session read of `device`:
@@ -665,6 +804,7 @@ impl Runtime {
         });
         if !self.ui_attached
             || !ready
+            || open.detached
             || open.checking
             || open.reading
             || open.retry_at_ms.is_some()
@@ -749,6 +889,16 @@ impl Runtime {
             }
             return false;
         }
+        // The operator's own words show where the session writes them: a
+        // thread a find moved off the record's end goes back to it.
+        if self
+            .session_thread
+            .open
+            .as_ref()
+            .is_some_and(|open| open.detached && open.generation == payload.generation)
+        {
+            self.reopen_session_thread();
+        }
         self.type_into_thread(payload, None, reply)
     }
 
@@ -808,11 +958,11 @@ impl Runtime {
         // door for a state that moves after this read. Words in the input
         // that were never sent are someone's: the line would follow them
         // and send them with it (`Hold::Draft`).
-        let busy = match observation.status.as_str() {
-            "blocked" => Some("agent_asking"),
-            "working" => Some("agent_busy"),
-            _ if observation.unsent_draft() => Some("draft"),
-            _ => None,
+        let busy = match crate::agent_state::agent_turn::keys_refused(&observation.status, true) {
+            Some(crate::agent_state::agent_turn::KeysRefused::Prompt) => Some("agent_asking"),
+            Some(crate::agent_state::agent_turn::KeysRefused::Working) => Some("agent_busy"),
+            None if observation.unsent_draft() => Some("draft"),
+            None => None,
         };
         if let Some(reason) = busy {
             return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
@@ -829,6 +979,8 @@ impl Runtime {
                 reply,
             );
         };
+        // The line may name the model the agent wrote down (Grok's effort
+        // line), so it is made from the choice the thread shows.
         let now = self.session_choice(&payload.pane_id);
         let line = match switch.line(to, &now) {
             Ok(line) => line,
@@ -836,7 +988,17 @@ impl Runtime {
                 return self.settle_thread_input_answered(&payload.request_id, Err(reason), reply);
             }
         };
-        let after = switch.after(to, &now);
+        let recorded = self
+            .session_thread
+            .open
+            .as_ref()
+            .filter(|open| open.pane_id == payload.pane_id)
+            .map(|open| open.recorded.clone())
+            .unwrap_or_default();
+        let after = Switched {
+            kept: switch.after(to, &self.typed_choice(&payload.pane_id)),
+            runs: switch.after(to, &recorded),
+        };
         self.type_into_thread(
             ThreadInputPayload {
                 generation: payload.generation,
@@ -851,9 +1013,10 @@ impl Runtime {
         )
     }
 
-    /// The model and effort the session in `pane_id` runs with as Hide knows
-    /// them: the last a session input changed, else its start's.
-    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
+    /// The model and effort Hide gave the session in `pane_id`: the last a
+    /// session input changed, else its start's. Only this is kept for a
+    /// restart, never what the agent wrote down.
+    fn typed_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
         self.reported_session(pane_id)
             .and_then(|session| self.session_thread.switched.get(session))
             .map(|(_, choice)| choice.clone())
@@ -863,6 +1026,50 @@ impl Runtime {
                     .map(|row| self.launch_choice_of(row))
             })
             .unwrap_or_default()
+    }
+
+    /// The model and effort the session in `pane_id` runs with as Hide knows
+    /// them: what Hide gave it ([`Self::typed_choice`]), and for a field Hide
+    /// gave none, what the agent last wrote down while its thread is open
+    /// (`OpenThread::recorded`). What Hide typed stands over the record,
+    /// which names a change only once the agent's next turn runs.
+    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
+        let typed = self.typed_choice(pane_id);
+        let Some(recorded) = self
+            .session_thread
+            .open
+            .as_ref()
+            .filter(|open| open.pane_id == pane_id)
+            .map(|open| &open.recorded)
+        else {
+            return typed;
+        };
+        hide_agent_adapter::LaunchChoice {
+            model: typed.model.or_else(|| recorded.model.clone()),
+            effort: typed.effort.or_else(|| recorded.effort.clone()),
+        }
+    }
+
+    /// Takes what a newest or forward page says the agent wrote down as its
+    /// model and effort, each field the page names replacing the last, and
+    /// shows the session's choice again when that moved it.
+    fn note_recorded_choice(&mut self, choice: &hide_agent_adapter::LaunchChoice) -> bool {
+        let Some(open) = self.session_thread.open.as_mut() else {
+            return false;
+        };
+        let before = open.recorded.clone();
+        if let Some(model) = &choice.model {
+            open.recorded.model = Some(model.clone());
+        }
+        if let Some(effort) = &choice.effort {
+            open.recorded.effort = Some(effort.clone());
+        }
+        if open.recorded == before {
+            return false;
+        }
+        let pane_id = open.pane_id.clone();
+        let shown = self.session_choice(&pane_id);
+        self.set_session_thread(|thread| thread.choice = shown)
     }
 
     /// The session the agent in `pane_id` reports, as the thread reads it.
@@ -908,7 +1115,7 @@ impl Runtime {
     fn type_into_thread(
         &mut self,
         payload: ThreadInputPayload,
-        choice: Option<hide_agent_adapter::LaunchChoice>,
+        choice: Option<Switched>,
         reply: Option<ThreadInputReply>,
     ) -> bool {
         let Some(open) = self.session_thread.open.as_ref().filter(|open| {
@@ -1064,6 +1271,10 @@ impl Runtime {
         let Some(reference) = open.reference.clone() else {
             return false;
         };
+        // A detached thread reads newer only when the screen asks.
+        if open.detached {
+            return false;
+        }
         if open.reading {
             open.owed = true;
             return false;
@@ -1074,14 +1285,19 @@ impl Runtime {
             None => ThreadRead::Newest,
             Some(start) => ThreadRead::From(start.clone()),
         };
-        let (generation, device) = (open.generation, open.device.clone());
-        self.spawn_thread_read(generation, &device, reference.request(read), ReadKind::Live);
+        let (generation, epoch, device) = (open.generation, open.epoch, open.device.clone());
+        self.spawn_thread_read(
+            (generation, epoch),
+            &device,
+            reference.request(read),
+            ReadKind::Live,
+        );
         false
     }
 
     fn spawn_thread_read(
         &mut self,
-        generation: u64,
+        (generation, epoch): (u64, u64),
         device: &str,
         request: ThreadRequest,
         kind: ReadKind,
@@ -1090,7 +1306,7 @@ impl Runtime {
         // A forward read continues the pages already held, whose spawns its
         // output may name; the newest and an older page stand alone.
         let earlier = match (kind, &self.snapshot.session_thread_history) {
-            (ReadKind::Live, Some(history)) => merged_parts(&history.pages),
+            (ReadKind::Live | ReadKind::Newer, Some(history)) => merged_parts(&history.pages),
             _ => BTreeMap::new(),
         };
         let ledger = self.delivery_state().ok();
@@ -1119,7 +1335,7 @@ impl Runtime {
         };
         let Some(context) = self.worker_context.clone() else {
             let answer = read();
-            self.ingest_thread_page(generation, kind, answer);
+            self.ingest_thread_page((generation, epoch), kind, answer);
             return;
         };
         let spawned = thread::Builder::new()
@@ -1127,7 +1343,7 @@ impl Runtime {
             .spawn(move || {
                 let answer = read();
                 apply_in(&context, move |runtime| {
-                    runtime.ingest_thread_page(generation, kind, answer)
+                    runtime.ingest_thread_page((generation, epoch), kind, answer)
                 });
             });
         if spawned.is_err() {
@@ -1137,33 +1353,40 @@ impl Runtime {
                 .session_thread
                 .open
                 .as_mut()
-                .filter(|open| open.generation == generation)
+                .filter(|open| open.generation == generation && open.epoch == epoch)
             {
                 match kind {
-                    ReadKind::Live => open.reading = false,
-                    ReadKind::Older => open.reading_older = false,
+                    ReadKind::Live | ReadKind::Newer => open.reading = false,
+                    ReadKind::Older | ReadKind::Jump(_) => open.reading_older = false,
                 }
+            }
+            // A jump that cannot be read leaves the thread on its newest page.
+            if matches!(kind, ReadKind::Jump(_)) {
+                self.reopen_session_thread();
             }
         }
     }
 
     fn ingest_thread_page(
         &mut self,
-        generation: u64,
+        (generation, epoch): (u64, u64),
         kind: ReadKind,
         answer: Result<ReadPage, ReadFailure>,
     ) -> bool {
+        // A page asked for under an earlier arrangement of the kept pages
+        // (before a find's jump or a return to the newest) borders none of
+        // the pages kept now.
         let Some(open) = self
             .session_thread
             .open
             .as_mut()
-            .filter(|open| open.generation == generation)
+            .filter(|open| open.generation == generation && open.epoch == epoch)
         else {
             return false;
         };
         match kind {
-            ReadKind::Live => open.reading = false,
-            ReadKind::Older => open.reading_older = false,
+            ReadKind::Live | ReadKind::Newer => open.reading = false,
+            ReadKind::Older | ReadKind::Jump(_) => open.reading_older = false,
         }
         let now = unix_milliseconds();
         // Whether the thread shows a page it read, which a refusal leaves as
@@ -1175,10 +1398,39 @@ impl Runtime {
         }
         let changed = match (answer, kind) {
             (Ok(page), ReadKind::Older) => self.prepend_thread_page(page),
-            (Ok(page), ReadKind::Live) if open.tail_start.is_none() => {
-                self.take_newest_thread_page(page)
+            (Ok(page), ReadKind::Jump(forward)) => self.take_jumped_thread_page(page, forward),
+            (Ok(page), ReadKind::Newer) => {
+                self.note_recorded_choice(&page.choice) | self.take_newer_thread_page(page)
             }
-            (Ok(page), ReadKind::Live) => self.take_live_thread_page(page),
+            (Err(ReadFailure::Stale), ReadKind::Newer | ReadKind::Jump(_)) => {
+                self.reattach_stale_thread()
+            }
+            (Err(failure), ReadKind::Newer) => self.set_session_thread(|thread| {
+                thread.newer = ThreadOlder::Failed;
+                if failure == ReadFailure::Unreachable {
+                    thread.connected = false;
+                }
+            }),
+            // The hit's page could not be read: the thread goes back to the
+            // record's end rather than stay off it with nothing to show.
+            (Err(failure), ReadKind::Jump(_)) => {
+                crate::diagnostic!(serde_json::json!({
+                    "kind": "session_thread.find_jump_failed", "generation": generation,
+                    "failure": format!("{failure:?}"),
+                }));
+                self.reopen_session_thread()
+                    | self.set_session_thread(|thread| {
+                        if failure == ReadFailure::Unreachable {
+                            thread.connected = false;
+                        }
+                    })
+            }
+            (Ok(page), ReadKind::Live) if open.tail_start.is_none() => {
+                self.note_recorded_choice(&page.choice) | self.take_newest_thread_page(page)
+            }
+            (Ok(page), ReadKind::Live) => {
+                self.note_recorded_choice(&page.choice) | self.take_live_thread_page(page)
+            }
             (Err(failure), ReadKind::Older) => self.set_session_thread(|thread| {
                 thread.older = ThreadOlder::Failed;
                 if failure == ReadFailure::Unreachable {
@@ -1193,17 +1445,7 @@ impl Runtime {
                 open.retry_at_ms = Some(now + BUSY_RETRY_MS);
                 false
             }
-            (Err(ReadFailure::Stale), ReadKind::Live) => {
-                open.tail_start = None;
-                open.tail_end = None;
-                open.starts.clear();
-                open.owed = true;
-                self.set_session_thread_history(Vec::new())
-                    | self.set_session_thread(|thread| {
-                        thread.tail = None;
-                        thread.has_older = false;
-                    })
-            }
+            (Err(ReadFailure::Stale), ReadKind::Live) => self.reattach_stale_thread(),
             // The session the pane still runs has not written its record
             // yet: its conversation is empty until it does, and the thread
             // reads again each second until a page or a refusal answers
@@ -1262,7 +1504,7 @@ impl Runtime {
         open.starts.clear();
         let mut pages = Vec::new();
         if !page.snapshot.updates.is_empty() {
-            open.starts.push(page.start);
+            open.starts.push(Kept::back(page.start));
             pages.push(Arc::new(page.snapshot));
         }
         self.set_session_thread_history(pages)
@@ -1294,7 +1536,7 @@ impl Runtime {
         // where it ended.
         open.tail_start = Some(page.end.clone());
         open.tail_end = Some(page.end);
-        open.starts.push(page.start);
+        open.starts.push(Kept::ahead(page.start));
         open.owed = true;
         let mut pages = self
             .snapshot
@@ -1306,7 +1548,7 @@ impl Runtime {
         let dropped = pages.len().saturating_sub(HISTORY_PAGES);
         pages.drain(..dropped);
         open.starts.drain(..dropped);
-        let has_older = open.starts.first().is_some_and(|start| !start.at_start());
+        let has_older = open.oldest().is_some_and(|start| !start.at_start());
         self.set_session_thread_history(pages)
             | self.set_session_thread(|thread| {
                 thread.connected = true;
@@ -1322,23 +1564,136 @@ impl Runtime {
         let Some(open) = self.session_thread.open.as_mut() else {
             return false;
         };
+        // Only the page that ends where the oldest kept one begins joins them.
+        if open.oldest() != Some(&page.end) {
+            return self.set_session_thread(|thread| thread.older = ThreadOlder::Idle);
+        }
         // A live page that filled while the read was out may have taken the
-        // last place.
+        // last place; a detached thread lets its newest page go instead.
+        let mut pages: Vec<_> = self
+            .snapshot
+            .session_thread_history
+            .as_ref()
+            .map(|history| history.pages.clone())
+            .unwrap_or_default();
         if open.starts.len() >= HISTORY_PAGES {
-            return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
+            if !open.detached {
+                return self.set_session_thread(|thread| thread.older = ThreadOlder::Capacity);
+            }
+            let newest = open.starts.pop().expect("a full thread keeps pages").start;
+            pages.pop();
+            open.tail_start = Some(newest.clone());
+            open.tail_end = Some(newest);
         }
         let has_older = !page.start.at_start();
-        open.starts.insert(0, page.start);
-        let mut pages = vec![Arc::new(page.snapshot)];
-        if let Some(history) = &self.snapshot.session_thread_history {
-            pages.extend(history.pages.iter().cloned());
-        }
+        open.starts.insert(0, Kept::back(page.start));
+        pages.insert(0, Arc::new(page.snapshot));
         self.set_session_thread_history(pages)
             | self.set_session_thread(|thread| {
                 thread.connected = true;
                 thread.has_older = has_older;
                 thread.older = ThreadOlder::Idle;
+                thread.newer = ThreadOlder::Idle;
             })
+    }
+
+    /// A find's hit page that borders no kept page: it is the only page
+    /// kept now, and the thread is detached until reading newer reaches the
+    /// record's end.
+    fn take_jumped_thread_page(&mut self, page: ReadPage, forward: bool) -> bool {
+        let Some(open) = self.session_thread.open.as_mut() else {
+            return false;
+        };
+        let has_older = !page.start.at_start();
+        // A page read forward to the record's end is the newest: the thread
+        // is live again from where it ends.
+        let detached = !(forward && !page.more);
+        open.detached = detached;
+        open.starts = vec![Kept {
+            start: page.start,
+            forward,
+        }];
+        open.tail_start = Some(page.end.clone());
+        open.tail_end = Some(page.end);
+        self.set_session_thread_history(vec![Arc::new(page.snapshot)])
+            | self.set_session_thread(|thread| {
+                thread.connected = true;
+                thread.detached = detached;
+                thread.has_older = has_older;
+                thread.older = ThreadOlder::Idle;
+                thread.newer = ThreadOlder::Idle;
+                thread.tail = None;
+            })
+    }
+
+    /// The page after a detached thread's newest kept one: kept, the oldest
+    /// going past the thread's pages; one that reaches the record's end is
+    /// the live page again, read on from there as the session writes.
+    fn take_newer_thread_page(&mut self, page: ReadPage) -> bool {
+        let Some(open) = self.session_thread.open.as_mut() else {
+            return false;
+        };
+        if open.tail_start.as_ref() != Some(&page.start) {
+            return self.set_session_thread(|thread| thread.newer = ThreadOlder::Idle);
+        }
+        if !page.more {
+            open.detached = false;
+            open.tail_end = Some(page.end);
+            let tail = (!page.snapshot.updates.is_empty()).then(|| Arc::new(page.snapshot));
+            return self.set_session_thread(|thread| {
+                thread.connected = true;
+                thread.detached = false;
+                thread.newer = ThreadOlder::Idle;
+                thread.tail = tail;
+            });
+        }
+        open.tail_start = Some(page.end.clone());
+        open.tail_end = Some(page.end);
+        open.starts.push(Kept::ahead(page.start));
+        let mut pages = self
+            .snapshot
+            .session_thread_history
+            .as_ref()
+            .map(|history| history.pages.clone())
+            .unwrap_or_default();
+        pages.push(Arc::new(page.snapshot));
+        let dropped = pages.len().saturating_sub(HISTORY_PAGES);
+        pages.drain(..dropped);
+        open.starts.drain(..dropped);
+        let has_older = open.oldest().is_some_and(|start| !start.at_start());
+        self.set_session_thread_history(pages)
+            | self.set_session_thread(|thread| {
+                thread.connected = true;
+                thread.newer = ThreadOlder::Idle;
+                thread.has_older = has_older;
+                if dropped > 0 {
+                    thread.older = ThreadOlder::Idle;
+                }
+            })
+    }
+
+    /// The record was replaced under its cursors: the thread starts over
+    /// from the newest page, live, and a find's hits, which name the old
+    /// record, are dropped.
+    fn reattach_stale_thread(&mut self) -> bool {
+        let Some(open) = self.session_thread.open.as_mut() else {
+            return false;
+        };
+        open.rearrange();
+        open.tail_start = None;
+        open.tail_end = None;
+        open.starts.clear();
+        open.owed = true;
+        let find = open.find.as_mut().map(find::ThreadFind::record_changed);
+        let changed = self.set_session_thread_history(Vec::new())
+            | self.set_session_thread(|thread| {
+                thread.tail = None;
+                thread.has_older = false;
+                thread.detached = false;
+                thread.older = ThreadOlder::Idle;
+                thread.newer = ThreadOlder::Idle;
+            });
+        changed | find.is_some_and(|()| self.publish_thread_find())
     }
 
     /// A look's answer. A failed look takes a read's path: a node that
@@ -1396,7 +1751,7 @@ impl Runtime {
         generation: u64,
         request_id: &str,
         sent: Result<(), &'static str>,
-        choice: Option<&hide_agent_adapter::LaunchChoice>,
+        choice: Option<&Switched>,
     ) -> bool {
         let Some(open) = self
             .session_thread
@@ -1417,9 +1772,12 @@ impl Runtime {
             self.note_delivery_reply(&pane_id, "thread_input");
             self.record_operator_submit(&pane_id);
             if let Some(choice) = choice {
-                self.keep_session_choice(&pane_id, choice);
-                let choice = choice.clone();
-                self.set_session_thread(|thread| thread.choice = choice);
+                self.keep_session_choice(&pane_id, &choice.kept);
+                if let Some(open) = self.session_thread.open.as_mut() {
+                    open.recorded = choice.runs.clone();
+                }
+                let shown = self.session_choice(&pane_id);
+                self.set_session_thread(|thread| thread.choice = shown);
             }
             self.read_session_thread();
         } else if let Err(reason) = sent {
@@ -1595,6 +1953,8 @@ struct ReadPage {
     start: ThreadCursor,
     end: ThreadCursor,
     more: bool,
+    /// What the page says the agent wrote down as its model and effort.
+    choice: hide_agent_adapter::LaunchChoice,
     snapshot: ThreadPageSnapshot,
 }
 
@@ -1623,6 +1983,7 @@ impl ReadPage {
             start: page.start,
             end: page.end,
             more: page.more,
+            choice: page.choice,
             snapshot: ThreadPageSnapshot {
                 record,
                 start: at,
@@ -2387,6 +2748,351 @@ mod tests {
         );
     }
 
+    fn typed(text: &str) -> Value {
+        json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}})
+    }
+
+    fn find(runtime: &mut Runtime, term: &str, step: i8) {
+        let generation = thread(runtime).generation;
+        runtime.find_in_session_thread(ThreadFindPayload {
+            generation,
+            term: term.to_owned(),
+            step,
+        });
+    }
+
+    fn found(runtime: &Runtime) -> crate::model::SessionThreadFindSnapshot {
+        crate::model::SessionThreadFindSnapshot::clone(
+            runtime.snapshot.session_thread_find.as_ref().unwrap(),
+        )
+    }
+
+    fn starts(runtime: &Runtime) -> Vec<u64> {
+        history(runtime)
+            .pages
+            .iter()
+            .map(|page| page.start)
+            .collect()
+    }
+
+    /// A find reads the record from its newest page back to its start,
+    /// matching the operator's and the agent's words in any case but no
+    /// letter or thought, and shows the newest hit; each step reads the page
+    /// of a hit the kept pages lack, which joins them when it borders the
+    /// oldest, and goes round from the oldest hit to the newest.
+    #[test]
+    fn a_find_searches_the_whole_record_and_steps_through_its_hits_from_the_newest() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(900, 1000, false, vec![said("끝")])));
+        open(&mut runtime);
+        node.asked();
+        let letter = json!({"sessionUpdate": "user_message_chunk",
+            "content": {"type": "text", "text": "port in a letter"},
+            "_meta": {"hide": {"origin": "letter"}}});
+        let thought = json!({"sessionUpdate": "agent_thought_chunk",
+            "content": {"type": "text", "text": "port in a thought"}});
+        node.answer(Ok(page(
+            500,
+            900,
+            false,
+            vec![letter, said("포트는 Port 8080"), thought],
+        )));
+        node.answer(Ok(page(
+            0,
+            500,
+            false,
+            vec![typed("PORT 바꿔 줘"), said("네")],
+        )));
+        // The newest hit's page ends where the kept page begins: read as an older page.
+        node.answer(Ok(page(
+            500,
+            900,
+            false,
+            vec![said("x"), said("포트는 Port 8080")],
+        )));
+        find(&mut runtime, "port", 0);
+        assert_eq!(
+            node.asked(),
+            vec![
+                ThreadRead::Before(serde_json::from_value(cursor(900)).unwrap()),
+                ThreadRead::Before(serde_json::from_value(cursor(500)).unwrap()),
+                ThreadRead::Before(serde_json::from_value(cursor(900)).unwrap()),
+            ],
+            "the kept page is searched as the screen holds it, the rest read back to the start"
+        );
+        let shown = found(&runtime);
+        assert_eq!(
+            (
+                shown.term.as_str(),
+                shown.index,
+                shown.total,
+                shown.searching,
+                shown.truncated
+            ),
+            ("port", 1, 2, false, false)
+        );
+        let current = shown.current.unwrap();
+        assert_eq!(
+            (current.record.as_str(), current.start, current.update),
+            ("file-1", 500, 1)
+        );
+        assert_eq!(starts(&runtime), vec![500, 900]);
+        assert!(
+            !thread(&runtime).detached,
+            "a page that borders the kept ones keeps the thread live"
+        );
+
+        // Older: the operator's own words on the record's first page.
+        node.answer(Ok(page(
+            0,
+            500,
+            false,
+            vec![typed("PORT 바꿔 줘"), said("네")],
+        )));
+        find(&mut runtime, "port", 1);
+        let shown = found(&runtime);
+        assert_eq!(shown.index, 2);
+        assert_eq!(shown.current.unwrap().start, 0);
+        assert_eq!(starts(&runtime), vec![0, 500, 900]);
+
+        // Round to the newest, which is kept: nothing is read.
+        node.asked();
+        find(&mut runtime, "port", 1);
+        assert_eq!(found(&runtime).index, 1);
+        assert!(node.asked().is_empty());
+
+        // An empty term ends the find.
+        find(&mut runtime, "", 0);
+        let shown = found(&runtime);
+        assert_eq!(
+            (shown.term.as_str(), shown.total, shown.current),
+            ("", 0, None)
+        );
+    }
+
+    /// A hit far back replaces the kept pages and detaches the thread: no
+    /// live page is read while it is, an older read past the kept pages lets
+    /// the newest go, and reading newer slides on until a page reaches the
+    /// record's end, which makes the thread live again.
+    #[test]
+    fn a_far_hit_detaches_the_thread_until_reading_newer_reaches_the_end() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(2000, 2500, false, vec![said("최근")])));
+        open(&mut runtime);
+        node.answer(Ok(page(1000, 2000, false, vec![said("중간")])));
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        node.asked();
+        find(&mut runtime, "처음", 0);
+        assert_eq!(
+            node.asked().last(),
+            Some(&ThreadRead::Before(
+                serde_json::from_value(cursor(1000)).unwrap()
+            ))
+        );
+        assert_eq!(starts(&runtime), vec![0]);
+        let shown = thread(&runtime);
+        assert!(shown.detached && shown.tail.is_none() && !shown.has_older);
+        assert_eq!(found(&runtime).current.unwrap().start, 0);
+
+        // The agent moves: a detached thread reads no live page.
+        observe(&mut runtime, "working", 2, "t1", true);
+        assert!(node.asked().is_empty());
+
+        let generation = thread(&runtime).generation;
+        node.answer(Ok(page(1000, 2000, true, vec![said("중간")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(starts(&runtime), vec![0, 1000]);
+        assert!(thread(&runtime).detached);
+        node.answer(Ok(page(2000, 2600, false, vec![said("새 답")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        let shown = thread(&runtime);
+        assert!(!shown.detached);
+        assert_eq!(shown.tail.unwrap().updates[0]["content"]["text"], "새 답");
+        node.asked();
+
+        // Live again: the agent moving reads on from the live page.
+        node.answer(Ok(page(2000, 2600, false, vec![said("새 답")])));
+        observe(&mut runtime, "idle", 3, "t1", true);
+        assert_eq!(
+            node.asked(),
+            vec![ThreadRead::From(
+                serde_json::from_value(cursor(2000)).unwrap()
+            )]
+        );
+    }
+
+    /// While live, older reads still stop at the kept pages; once detached,
+    /// an older read lets the newest kept page go instead.
+    #[test]
+    fn only_a_detached_thread_reads_older_past_its_kept_pages() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(5000, 6000, false, vec![said("최근")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        for start in [4000, 3000, 2000] {
+            node.answer(Ok(page(start, start + 1000, false, vec![said("앞")])));
+            runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        }
+        assert_eq!(starts(&runtime), vec![2000, 3000, 4000, 5000]);
+        node.asked();
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        assert!(node.asked().is_empty());
+        assert_eq!(thread(&runtime).older, ThreadOlder::Capacity);
+
+        // A hit on the record's first page detaches it.
+        node.answer(Ok(page(1000, 2000, false, vec![said("앞")])));
+        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
+        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
+        find(&mut runtime, "찾는", 0);
+        assert_eq!(starts(&runtime), vec![0]);
+        node.asked();
+        // Slide newer to four pages, then the older side is at the start;
+        // a jump to a hit in the middle and an older read past four pages
+        // lets the newest go.
+        for start in [1000, 2000, 3000] {
+            node.answer(Ok(page(start, start + 1000, true, vec![said("앞")])));
+            runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        }
+        assert_eq!(starts(&runtime), vec![0, 1000, 2000, 3000]);
+        node.answer(Ok(page(4000, 5000, true, vec![said("앞")])));
+        runtime.read_newer_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(starts(&runtime), vec![1000, 2000, 3000, 4000]);
+        node.answer(Ok(page(0, 1000, false, vec![said("찾는 말")])));
+        runtime.read_older_session_thread(ThreadOlderPayload { generation });
+        assert_eq!(starts(&runtime), vec![0, 1000, 2000, 3000]);
+        assert!(thread(&runtime).detached);
+    }
+
+    /// A record replaced while the find walks it ends the search with no
+    /// hits, saying so; Enter on the same term searches again.
+    #[test]
+    fn a_record_replaced_under_a_find_ends_it_and_the_same_term_searches_again() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(900, 1000, false, vec![said("port")])));
+        open(&mut runtime);
+        node.answer(Err(LinkError::Refused(hide_node_link::HostError::new(
+            hide_node_link::ErrorCode::InvalidRequest,
+            "thread_cursor_stale",
+        ))));
+        find(&mut runtime, "port", 0);
+        let shown = found(&runtime);
+        assert_eq!(
+            (shown.total, shown.unavailable_reason, shown.current),
+            (0, Some("record_changed"), None)
+        );
+        node.asked();
+        node.answer(Ok(page(0, 900, false, vec![said("port")])));
+        find(&mut runtime, "port", 1);
+        let shown = found(&runtime);
+        assert_eq!(
+            (shown.index, shown.total, shown.unavailable_reason),
+            (1, 2, None)
+        );
+        // The newest hit is on the kept page: nothing more is read.
+        assert_eq!(node.asked().len(), 1);
+        assert_eq!(shown.current.unwrap().start, 900);
+    }
+
+    /// A hit in the page the session is still writing, read after the
+    /// thread opened, is shown where it is: nothing is read and the thread
+    /// stays live.
+    #[test]
+    fn a_hit_in_the_live_page_moves_nothing() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("처음")])));
+        open(&mut runtime);
+        node.answer(Ok(page(100, 200, false, vec![said("포트를 바꿨어요")])));
+        observe(&mut runtime, "working", 2, "t1", true);
+        node.asked();
+        find(&mut runtime, "포트", 0);
+        assert!(
+            node.asked().is_empty(),
+            "the record's start is kept: nothing else to read"
+        );
+        let shown = found(&runtime);
+        assert_eq!((shown.index, shown.total), (1, 1));
+        assert_eq!(shown.current.unwrap().start, 100);
+        assert!(!thread(&runtime).detached);
+    }
+
+    /// A hit's page that cannot be read takes the thread back to the
+    /// record's end rather than leave it off the end with nothing new.
+    #[test]
+    fn a_jump_that_cannot_be_read_goes_back_to_the_newest_page() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(2000, 2500, false, vec![said("최근")])));
+        open(&mut runtime);
+        node.answer(Ok(page(1000, 2000, false, vec![said("중간")])));
+        node.answer(Ok(page(0, 1000, false, vec![typed("처음 질문")])));
+        node.answer(Err(LinkError::Refused(hide_node_link::HostError::new(
+            hide_node_link::ErrorCode::Io,
+            "thread_records_unreadable",
+        ))));
+        node.answer(Ok(page(2000, 2600, false, vec![said("최근")])));
+        node.asked();
+        find(&mut runtime, "처음", 0);
+        let reads = node.asked();
+        assert_eq!(reads.last(), Some(&ThreadRead::Newest), "{reads:?}");
+        assert!(!thread(&runtime).detached);
+        assert_eq!(starts(&runtime), vec![2000]);
+        // Live again: the agent moving reads on.
+        node.answer(Ok(page(2600, 2700, false, vec![said("새 답")])));
+        observe(&mut runtime, "working", 2, "t1", true);
+        assert_eq!(node.asked().len(), 1);
+    }
+
+    /// A walk's answer is taken only by the find that started it: a search
+    /// replaced while its walk was out leaves nothing of the old one.
+    #[test]
+    fn a_replaced_search_takes_nothing_from_the_walk_it_replaced() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("b는 여기")])));
+        open(&mut runtime);
+        find(&mut runtime, "b", 0);
+        assert_eq!(found(&runtime).total, 1);
+        let generation = thread(&runtime).generation;
+        // Another term searching, as a find replaced while its walk was out leaves it.
+        runtime
+            .session_thread
+            .open
+            .as_mut()
+            .unwrap()
+            .find
+            .as_mut()
+            .unwrap()
+            .searching_again();
+        let stale = find::Walked {
+            hits: vec![
+                find::Hit {
+                    start: serde_json::from_value(cursor(0)).unwrap(),
+                    end: serde_json::from_value(cursor(100)).unwrap(),
+                    forward: false,
+                    update: 0,
+                };
+                3
+            ],
+            ..find::Walked::default()
+        };
+        let other = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        assert!(!runtime.ingest_thread_find(generation, &other, stale));
+        assert_eq!(found(&runtime).total, 1);
+    }
+
     #[test]
     fn a_record_the_node_cannot_read_says_why_and_a_session_reported_later_is_read() {
         let node = Arc::new(ScriptedNode::default());
@@ -2702,6 +3408,61 @@ mod tests {
         );
     }
 
+    /// Operator request 2026-12-01: a session Hide started without a model
+    /// showed `기본` while its agent wrote down which one it runs. The thread
+    /// shows what the agent wrote for a field Hide gave nothing; what Hide
+    /// typed stands over it, and only what Hide typed is kept for a restart.
+    #[test]
+    fn the_thread_shows_the_model_the_agent_wrote_down_where_hide_gave_none() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|_, _| crate::engine::fake::reply(()));
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        let written = |start: u64, end: u64, model: &str, effort: &str| {
+            let mut page = page(start, end, false, vec![said("끝났어요")]);
+            page["choice"] = json!({"model": model, "effort": effort});
+            page
+        };
+        node.answer(Ok(written(0, 100, "claude-opus-5-5", "xhigh")));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let shown = |model: &str, effort: &str| hide_agent_adapter::LaunchChoice {
+            model: Some(model.to_owned()),
+            effort: Some(effort.to_owned()),
+        };
+        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "xhigh"));
+        // An effort typed from the bar stands over the one the agent wrote,
+        // and the model it wrote stays shown beside it.
+        node.answer(Ok(page(100, 100, false, Vec::new())));
+        runtime.switch_session_thread(ThreadSwitchPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            model: None,
+            effort: Some("high".to_owned()),
+        });
+        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "high"));
+        // A later turn the agent wrote moves the model Hide never typed, and
+        // not the effort Hide typed.
+        node.answer(Ok(written(100, 200, "claude-sonnet-5-5", "xhigh")));
+        observe(&mut runtime, "idle", 2, "t1", true);
+        assert_eq!(thread(&runtime).choice, shown("claude-sonnet-5-5", "high"));
+        // Only the typed effort is kept: a thread opened again on a record
+        // that names nothing shows it alone.
+        runtime.close_session_thread();
+        node.answer(Ok(page(0, 100, false, Vec::new())));
+        open(&mut runtime);
+        assert_eq!(
+            thread(&runtime).choice,
+            hide_agent_adapter::LaunchChoice {
+                model: None,
+                effort: Some("high".to_owned()),
+            }
+        );
+    }
+
     /// A change of model or effort is typed as the line the agent's
     /// definition names, and the session's choice is what it made; a value
     /// the line could not carry types nothing.
@@ -2828,7 +3589,7 @@ mod tests {
                 .delivery_observations
                 .get_mut("w1:p1")
                 .unwrap()
-                .status = status.to_owned();
+                .status = status.into();
         };
         // A permission or plan question on screen (its Enter would allow
         // it) and a turn under way, as the core reads the pane: the engine

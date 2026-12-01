@@ -55,7 +55,12 @@ pub(super) async fn relay_browser_source(
     })
     .await;
     match source {
-        Ok(Ok(source)) => axum::Json(json!({ "source": source })).into_response(),
+        // An outside file's page is read through the window here that
+        // granted it, which a node's window cannot reach.
+        Ok(Ok(source)) => {
+            let source = source.filter(|source| source.grant.is_none());
+            axum::Json(json!({ "source": source })).into_response()
+        }
         _ => (
             StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(json!({"reason":"core_unavailable"})),

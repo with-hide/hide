@@ -1301,10 +1301,10 @@ pub(crate) mod omp {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join(name);
             fs::create_dir(&cwd).unwrap();
-            let cwd = cwd.canonicalize().unwrap();
+            let cwd = hide_platform::fs::identity::canonical(&cwd).unwrap();
             // Upstream session-paths checks the system temporary root first,
             // even though this fixture checkout is also inside its home.
-            let temp = std::env::temp_dir().canonicalize().unwrap();
+            let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temp).unwrap().to_string_lossy();
             let bucket = format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"));
             let path = home
@@ -1773,8 +1773,8 @@ pub(crate) mod omp {
             .prefix("..omp-route-")
             .tempdir()
             .unwrap();
-        let cwd = checkout.path().canonicalize().unwrap();
-        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let cwd = hide_platform::fs::identity::canonical(checkout.path()).unwrap();
+        let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
         let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap();
         assert!(relative.starts_with(".."));
         // Upstream isRelativeWithin rejects even this ordinary child name.
@@ -1864,7 +1864,7 @@ pub(crate) mod grok {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout 1");
             fs::create_dir(&cwd).unwrap();
-            let cwd = fs::canonicalize(cwd).unwrap();
+            let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
             let folder = home
                 .path()
                 .join(".grok/sessions")
@@ -2552,7 +2552,7 @@ pub(crate) mod grok {
             .iter()
             .filter(|candidate| candidate.agent == Agent::Grok)
             .collect();
-        let root = fs::canonicalize(&native.path).unwrap();
+        let root = hide_platform::fs::identity::canonical(&native.path).unwrap();
         assert!(grok.iter().any(|candidate| candidate.path == root));
         assert!(
             grok.iter()
@@ -2662,7 +2662,7 @@ pub(crate) mod pi {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout");
             fs::create_dir(&cwd).unwrap();
-            let cwd = fs::canonicalize(cwd).unwrap();
+            let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
             // The default folder routes native --session <id>; the header
             // still proves ownership. The filename never supplies the id.
             let encoded = cwd
@@ -2748,11 +2748,19 @@ pub(crate) mod pi {
             transcript.confirmed.native_session_id.as_deref(),
             Some("pi-native-a")
         );
-        assert!(transcript.turns.is_none());
+        // Pi reports its turns, so a stop reads as interrupted
+        // (`a_pi_turn_stopped_in_its_terminal_reads_as_interrupted`); this
+        // history stopped none.
+        assert!(transcript.turns.is_some());
         assert!(transcript.subagents.is_empty());
         let parsed =
             hide_session::parse_events(Agent::Pi, &fs::read_to_string(&native.path).unwrap());
-        assert!(parsed.turn_marks.is_empty());
+        assert!(
+            parsed
+                .turn_marks
+                .iter()
+                .all(|(_, mark)| *mark != hide_session::turns::TurnMark::Interrupted)
+        );
         assert_eq!(parsed.links.cwd.as_deref(), native.cwd.to_str());
         assert_eq!(parsed.links.interactive, None);
         assert_eq!(parsed.links.forked_from, None);
@@ -2765,7 +2773,9 @@ pub(crate) mod pi {
         let by_id = native.read().unwrap();
         assert_eq!(
             by_id.confirmed.source_path.as_deref(),
-            native.path.canonicalize().unwrap().to_str()
+            hide_platform::fs::identity::canonical(&native.path)
+                .unwrap()
+                .to_str()
         );
         native.request.reference_kind = "path".to_owned();
         native.request.reference_value = native.path.display().to_string();
@@ -5270,7 +5280,7 @@ fn opencode_catalog_holds_only_its_root_sessions_in_the_project() {
     let home = home(Agent::OpenCode);
     let checkout = home.path().join("checkout");
     std::fs::create_dir(&checkout).unwrap();
-    let checkout = std::fs::canonicalize(checkout).unwrap();
+    let checkout = hide_platform::fs::identity::canonical(checkout).unwrap();
     let writer = opencode_writer(home.path());
     writer
         .execute(
@@ -5449,7 +5459,7 @@ pub(crate) mod antigravity {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout 1");
             fs::create_dir(&cwd).unwrap();
-            let cwd = fs::canonicalize(cwd).unwrap();
+            let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
             let folder = home.path().join(".gemini/antigravity-cli");
             fs::create_dir_all(&folder).unwrap();
             let database =
@@ -5549,6 +5559,87 @@ pub(crate) mod antigravity {
             transcript.confirmed.native_session_id.as_deref(),
             Some(AGY_ID)
         );
+    }
+
+    /// The link listing hands the link reader each conversation's
+    /// transcript, as it hands every other agent's session files, and
+    /// nothing else in agy's folder: agy's sessions once had a link reader
+    /// that no listing handed a file, so no pull request agy made reached
+    /// its pane.
+    #[test]
+    fn the_link_listing_takes_each_transcript_and_its_read_finds_the_pull_request() {
+        let native = Native::new();
+        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let conversation = transcript.ancestors().nth(3).unwrap();
+        // Tool output agy keeps beside the transcript, and a folder named by
+        // no conversation id.
+        fs::write(conversation.join(".system_generated/steps.jsonl"), "{}\n").unwrap();
+        let stray = conversation
+            .parent()
+            .unwrap()
+            .join("not-a-conversation/.system_generated/logs");
+        fs::create_dir_all(&stray).unwrap();
+        fs::copy(&transcript, stray.join("transcript_full.jsonl")).unwrap();
+        let accounts = hide_session::Accounts::new(native.home.path());
+
+        let listed: Vec<_> = hide_session::links::candidates(&accounts, 0, None)
+            .unwrap()
+            .into_iter()
+            .filter(|candidate| candidate.agent == Agent::Antigravity)
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            Path::new(&listed[0].path),
+            hide_platform::fs::identity::canonical(&transcript).unwrap()
+        );
+
+        let answer = hide_session::links::read(
+            &accounts,
+            &[hide_session::links::ReadRequest {
+                agent: Agent::Antigravity,
+                path: listed[0].path.clone(),
+                checkpoint: None,
+            }],
+        )
+        .remove(0);
+        assert_eq!(answer.error, None);
+        assert_eq!(answer.facts.session_id.as_deref(), Some(AGY_ID));
+        let printed: Vec<_> = answer.facts.prs.iter().map(|pr| pr.number).collect();
+        assert_eq!(printed, [12]);
+    }
+
+    /// A link below agy's conversations folder leads out of it, so neither
+    /// listing that walks the folder follows one, as they follow none for
+    /// any other format: not the conversation's own folder, nor one on the
+    /// way to its transcript.
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_follows_no_link_to_a_transcript() {
+        let native = Native::new();
+        let accounts = hide_session::Accounts::new(native.home.path());
+        let listed = || {
+            let links = hide_session::links::candidates(&accounts, 0, None)
+                .unwrap()
+                .into_iter()
+                .filter(|candidate| candidate.agent == Agent::Antigravity)
+                .count();
+            let usage = hide_session::usage::list(&accounts, Agent::Antigravity, 0)
+                .unwrap()
+                .files
+                .len();
+            (links, usage)
+        };
+        assert_eq!(listed(), (1, 1));
+        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        for linked in [transcript.ancestors().nth(3), transcript.parent()] {
+            let linked = linked.unwrap();
+            let outside = native.home.path().join("outside");
+            fs::rename(linked, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, linked).unwrap();
+            assert_eq!(listed(), (0, 0), "{}", linked.display());
+            fs::remove_file(linked).unwrap();
+            fs::rename(&outside, linked).unwrap();
+        }
     }
 
     #[test]
@@ -5849,7 +5940,12 @@ pub(crate) mod antigravity {
             let other = native.home.path().join("other");
             fs::create_dir(&other).unwrap();
             let elsewhere = LabelTranscriptRequest {
-                cwd: Some(fs::canonicalize(&other).unwrap().display().to_string()),
+                cwd: Some(
+                    hide_platform::fs::identity::canonical(&other)
+                        .unwrap()
+                        .display()
+                        .to_string(),
+                ),
                 ..native.request.clone()
             };
             assert_eq!(
@@ -6228,4 +6324,51 @@ fn a_look_moves_its_write_mark_only_when_a_record_is_written() {
         look(home.path(), &label).wrote_since(first.mark()),
         "OpenCode: a message written again inside its turn"
     );
+}
+
+/// mission-115 turn-readers: Pi 1.0.4 records a turn the operator stopped as
+/// an assistant message whose `stopReason` is `aborted` (a real session,
+/// stopped in its terminal on 2026-11-27, its long fields cut). Its read
+/// ends the turn interrupted, as Claude Code's and Codex's do, so how a turn
+/// ended is one answer for every agent, and a new prompt starts the next.
+#[test]
+fn a_pi_turn_stopped_in_its_terminal_reads_as_interrupted() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().join("checkout");
+    std::fs::create_dir(&cwd).unwrap();
+    let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
+    let encoded = cwd
+        .to_string_lossy()
+        .trim_start_matches(['/', '\\'])
+        .replace(['/', '\\', ':'], "-");
+    let path = home
+        .path()
+        .join(".pi/agent/sessions")
+        .join(format!("--{encoded}--"))
+        .join("2026-11-27T10-10-45-982Z_session.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let fixture = std::fs::read_to_string(fixtures().join("pi-1.0.4/interrupted.jsonl")).unwrap();
+    let mut lines = fixture.lines();
+    let mut header: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    header["cwd"] = serde_json::json!(cwd);
+    let body = lines.collect::<Vec<_>>().join("\n");
+    std::fs::write(&path, format!("{header}\n{body}\n")).unwrap();
+    let mut request = request(Agent::Pi);
+    request.cwd = Some(cwd.display().to_string());
+    let ended = |request: &LabelTranscriptRequest| {
+        read(&hide_session::Accounts::new(home.path()), request)
+            .unwrap()
+            .turns
+            .expect("Pi reports its turns")
+            .ended()
+    };
+    assert_eq!(
+        ended(&request),
+        Some(hide_session::turns::TurnEnded::Interrupted)
+    );
+    let next = serde_json::json!({"type":"message","id":"b0000001","parentId":"a82319ea",
+        "timestamp":"2026-11-27T10:12:00.000Z",
+        "message":{"role":"user","content":[{"type":"text","text":"go on"}],"timestamp":1795774320000_u64}});
+    std::fs::write(&path, format!("{header}\n{body}\n{next}\n")).unwrap();
+    assert_eq!(ended(&request), None, "a new prompt runs its own turn");
 }

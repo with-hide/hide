@@ -36,6 +36,7 @@ mod moved_core;
 #[cfg(unix)]
 mod released_ssh_host;
 mod remote_view;
+mod settings_copy;
 #[cfg(unix)]
 mod update_on_connect;
 

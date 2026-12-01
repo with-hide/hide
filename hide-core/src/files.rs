@@ -1055,7 +1055,9 @@ pub(crate) mod tests {
     fn a_local_file_spelled_through_a_link_to_its_checkout_opens_under_that_spelling() {
         use std::os::unix::fs::symlink;
         let sandbox = tempfile::tempdir().unwrap();
-        let root = sandbox.path().canonicalize().unwrap().join("checkout");
+        let root = hide_platform::fs::identity::canonical(sandbox.path())
+            .unwrap()
+            .join("checkout");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/a.txt"), "a").unwrap();
         symlink(&root, sandbox.path().join("alias")).unwrap();

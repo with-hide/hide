@@ -189,9 +189,8 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     });
     expect(plain.status).toBe(0);
     expect(plain.stdout).not.toContain("Hide Workspace: this session's checkout is");
-    // Outside any pane but inside a registered checkout (a Codex shared daemon,
-    // a plain terminal): the daemon binds the caller by its cwd and the hook
-    // names that checkout.
+    // A session outside a Hide pane receives no Hide guidance, even when
+    // its working directory belongs to a registered checkout.
     const noPaneEnv: NodeJS.ProcessEnv = { ...run.env };
     delete noPaneEnv.HERDR_PANE_ID;
     delete noPaneEnv.HIDE_PANE_ID;
@@ -202,8 +201,8 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
       input: "{}", encoding: "utf8", timeout: 10_000,
     });
     expect(plainInCheckout.status).toBe(0);
-    expect(plainInCheckout.stdout).toContain("Hide Workspace: this session's checkout is");
-    expect(plainInCheckout.stdout).toContain(fs.realpathSync(path.join(local.root, "fixture")));
+    expect(plainInCheckout.stdout).not.toContain("Hide Workspace: this session's checkout is");
+    expect(plainInCheckout.stdout).not.toContain(fs.realpathSync(path.join(local.root, "fixture")));
     const state = JSON.parse(fs.readFileSync(path.join(run.env.HIDE_STATE_DIR!, "hided.json"), "utf8")) as { port: number; token: string };
     await page.evaluate(async ({ port, token }) => {
       await new Promise<void>((resolve, reject) => {
@@ -226,6 +225,10 @@ test("remote pane CLI reaches its own Workspace over SSH and leaves the local Wo
     // The connection installed Hide's kit on the device: `hide` is linked
     // where the device's panes find it, through the helper root's `current`.
     await expect.poll(() => daemonEvents(daemonLog).some((line) => line.kind === "apply.completed" && line.device_id === "ssh-e2e"), { timeout: 120_000 }).toBe(true);
+    // The project is opened on the selected device; register_device leaves
+    // this computer selected, so select the device before opening its project.
+    local.control.send("focus_device", { device_id: "ssh-e2e" });
+    await local.control.until((rest: { navigator?: { focused_device_id?: string } }) => rest.navigator?.focused_device_id === "ssh-e2e", "the SSH device selected before opening its project");
     await remote.attach(run, "ssh-e2e");
     const deviceCli = path.join(run.env.HIDE_HOST_CLI_DIR, "hide");
     expect(fs.readlinkSync(deviceCli)).toBe(path.join(fs.realpathSync(helper), "current", "hide"));

@@ -1074,7 +1074,7 @@ impl<T: PeerTransport> Inner<T> {
                 && earlier.key != key
                 && let Err(error) = self.forget_host(&earlier.key)
             {
-                crate::diagnostic!(json!({
+                hide_platform::diagnostic!(json!({
                     "component": "peer",
                     "event": "pairing.earlier_host_kept",
                     "peer": earlier.key.short(),
@@ -1128,7 +1128,7 @@ impl<T: PeerTransport> Inner<T> {
             return;
         }
         if let Err(error) = self.peers.set_host(key, KnownState::Unpaired) {
-            crate::diagnostic!(json!({
+            hide_platform::diagnostic!(json!({
                 "component": "peer",
                 "event": "pairing.unpaired_not_saved",
                 "peer": key.short(),
@@ -1416,7 +1416,7 @@ impl<T: PeerTransport> Inner<T> {
             }
             Err(StoreError::Full) => refused(PairRefusal::Full),
             Err(error) => {
-                crate::diagnostic!(json!({
+                hide_platform::diagnostic!(json!({
                     "component": "peer",
                     "event": "pairing.grant_not_saved",
                     "peer": key.short(),
@@ -1440,7 +1440,7 @@ impl<T: PeerTransport> Inner<T> {
             Err(error) => {
                 // Unanswered: the grant stays pending and the guest sends
                 // its confirm again.
-                crate::diagnostic!(json!({
+                hide_platform::diagnostic!(json!({
                     "component": "peer",
                     "event": "pairing.confirm_not_saved",
                     "peer": key.short(),
@@ -1477,7 +1477,7 @@ impl<T: PeerTransport> Inner<T> {
                 return;
             }
             if let Err(error) = self.peers.revoke(&key, Some(&grant)) {
-                crate::diagnostic!(json!({
+                hide_platform::diagnostic!(json!({
                     "component": "peer",
                     "event": "pairing.revoke_not_saved",
                     "peer": key.short(),
@@ -1731,7 +1731,7 @@ impl<T: PeerTransport> Inner<T> {
             ConfirmState::Unknown => KnownState::Unpaired,
         };
         if let Err(error) = self.peers.set_host(host, to) {
-            crate::diagnostic!(json!({
+            hide_platform::diagnostic!(json!({
                 "component": "peer",
                 "event": "pairing.confirmed_not_saved",
                 "peer": host.short(),
@@ -1856,7 +1856,7 @@ impl<T: PeerTransport> Inner<T> {
             .host(key)
             .is_some_and(|host| host.grant == grant && host.state == KnownState::RevokePending);
         if removing && let Err(error) = self.forget_host(key) {
-            crate::diagnostic!(json!({
+            hide_platform::diagnostic!(json!({
                 "component": "peer",
                 "event": "pairing.host_not_forgotten",
                 "peer": key.short(),

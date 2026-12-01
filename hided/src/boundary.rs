@@ -1451,7 +1451,7 @@ mod tests {
     fn a_folder_outside_home_is_registered_only_with_its_own_confirmation() {
         let f = fixture();
         let secret = s(&f.outside.join("secret"));
-        let real = f.outside.join("secret").canonicalize().unwrap();
+        let real = hide_platform::fs::identity::canonical(f.outside.join("secret")).unwrap();
         assert_eq!(
             workspace(&f.boundary, &secret, Some(&secret)),
             Ok(real.clone())
@@ -1543,7 +1543,7 @@ mod tests {
     #[test]
     fn a_checkout_outside_home_confines_its_files_like_one_inside() {
         let f = fixture();
-        let root = f.outside.join("secret").canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(f.outside.join("secret")).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         fs::create_dir_all(f.outside.join("beside")).unwrap();
@@ -1557,7 +1557,7 @@ mod tests {
         let main = s(&root.join("src/main.rs"));
         assert!(f.boundary.open_file(&main).is_ok());
         assert!(f.boundary.list_children(&root, &s(&root)).is_ok());
-        let beside = f.outside.join("beside").canonicalize().unwrap();
+        let beside = hide_platform::fs::identity::canonical(f.outside.join("beside")).unwrap();
         for path in [s(&root.join("leak/key")), s(&beside.join("key"))] {
             assert_eq!(
                 f.boundary.resolve_target(&path),
@@ -1601,7 +1601,7 @@ mod tests {
         repository_with_worktree(&repo, &f.outside.join("elsewhere/linked"));
         fs::create_dir_all(repo.join("public")).unwrap();
         fs::write(repo.join("private.key"), "k").unwrap();
-        let root = repo.canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(&repo).unwrap();
         let ask_root = Err(Unregistrable::ConfirmProject(root.clone()));
 
         let public = s(&repo.join("public"));
@@ -1630,7 +1630,9 @@ mod tests {
         repository_with_worktree(&other, &inward);
         assert_eq!(
             f.boundary.resolve_registration(&s(&inward), None),
-            Err(Unregistrable::ConfirmProject(other.canonicalize().unwrap()))
+            Err(Unregistrable::ConfirmProject(
+                hide_platform::fs::identity::canonical(&other).unwrap()
+            ))
         );
 
         let root_text = s(&root);
@@ -1651,7 +1653,7 @@ mod tests {
             path: root.clone(),
         }]);
         assert!(f.boundary.open_file(&s(&root.join("private.key"))).is_ok());
-        let beside = f.outside.join("secret").canonicalize().unwrap();
+        let beside = hide_platform::fs::identity::canonical(f.outside.join("secret")).unwrap();
         assert_eq!(
             f.boundary.resolve_target(&s(&beside)),
             Err(Refusal::OutsideCheckout)
@@ -1680,7 +1682,7 @@ mod tests {
         let written = s(&bundle);
         assert_eq!(
             f.boundary.resolve_registration(&written, Some(&written)),
-            Ok(bundle.canonicalize().unwrap())
+            Ok(hide_platform::fs::identity::canonical(&bundle).unwrap())
         );
     }
 
@@ -1722,7 +1724,7 @@ mod tests {
                 Err(Refusal::InvalidPath),
                 Err(Refusal::NeedsConfirmation),
                 Err(Refusal::InvalidPath),
-                Ok(locked.canonicalize().unwrap()),
+                Ok(hide_platform::fs::identity::canonical(&locked).unwrap()),
             ]
         );
     }
@@ -1827,7 +1829,7 @@ mod tests {
         let link_home = outer.path().join("link-home");
         symlink(&real_home, &link_home).unwrap();
         let boundary = Boundary::new(&link_home).unwrap();
-        let canonical = real_home.canonicalize().unwrap();
+        let canonical = hide_platform::fs::identity::canonical(&real_home).unwrap();
         assert_eq!(boundary.home(), canonical);
         assert_eq!(
             workspace(&boundary, &s(&link_home.join("projects/alpha")), None),
@@ -2412,7 +2414,7 @@ mod tests {
     fn a_clone_target_is_a_free_plain_name_in_a_folder_under_home() {
         let f = fixture();
         let projects = f.home.join("projects");
-        let real = projects.canonicalize().unwrap();
+        let real = hide_platform::fs::identity::canonical(&projects).unwrap();
         assert_eq!(
             f.boundary.resolve_clone_target(&s(&projects), "gamma"),
             Ok(real.clone())
@@ -2424,7 +2426,7 @@ mod tests {
         // Home itself is a parent a clone may use; the folder is below it.
         assert_eq!(
             f.boundary.resolve_clone_target("~", "gamma"),
-            Ok(f.home.canonicalize().unwrap())
+            Ok(hide_platform::fs::identity::canonical(&f.home).unwrap())
         );
         assert_eq!(
             f.boundary.resolve_clone_target(&s(&projects), "alpha"),

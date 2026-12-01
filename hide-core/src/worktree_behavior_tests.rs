@@ -697,7 +697,7 @@ fn idle_and_working_tree_edits_do_not_reread_but_manual_refresh_does() {
         removals: 0,
     };
     next_answer(&mut reader, &request, "the first read");
-    let listed = std::fs::canonicalize(&repo.0).unwrap();
+    let listed = hide_platform::fs::identity::canonical(&repo.0).unwrap();
     let status_before = git_call_count(&listed, "status");
     // The read's own Git calls must not wake the watch, or an idle project
     // would read itself again on every debounce.
@@ -757,7 +757,7 @@ fn behind_upstream_is_absent_without_an_upstream_and_counts_the_fetched_side() {
     )
     .unwrap();
     // git lists the worktree by its real path, which is where the reader runs.
-    let listed = std::fs::canonicalize(&feature).unwrap();
+    let listed = hide_platform::fs::identity::canonical(&feature).unwrap();
     let rev_lists_before = git_call_count(&listed, "rev-list");
     let result = repo.read(None);
     assert_eq!(row(&result).behind_upstream, Some(2));

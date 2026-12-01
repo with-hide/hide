@@ -166,6 +166,7 @@ pub(crate) fn classify_failure(provider: &str, code: Option<i32>, stderr: &str) 
             "not authenticated",
             "not logged in",
             "log in",
+            "sign in",
             "login required",
             "api key",
             "authentication",
@@ -244,6 +245,14 @@ mod tests {
         );
         assert_eq!(
             classify_failure("grok", Some(1), "You are not authenticated."),
+            AiError::NotAuthenticated
+        );
+        assert_eq!(
+            classify_failure(
+                "antigravity",
+                Some(1),
+                "Error: Please sign in to view available models."
+            ),
             AiError::NotAuthenticated
         );
         assert_eq!(

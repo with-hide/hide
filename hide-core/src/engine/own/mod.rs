@@ -1645,7 +1645,7 @@ fn delivery_of(
             .session
             .as_deref()
             .and_then(crate::engine::tokens::session_digest),
-        status: agent.live.status.as_str().to_owned(),
+        status: agent.live.status.screen(),
         state_change_seq: agent.live.seq,
         readiness: agent.readiness(std::time::Instant::now()),
         asks: agent.live.asks,
@@ -2322,7 +2322,11 @@ impl<'g> Engine for OwnEngine<'g> {
     /// no rule matches reads idle as soon as the program shows, before it
     /// draws or reads keys, and agy's fork typed its `/fork` on that idle
     /// into a program that dropped it (journey 871294628).
-    fn pane_agent_status(&self, _wait: Wait, pane: &str) -> Answer<String> {
+    fn pane_agent_status(
+        &self,
+        _wait: Wait,
+        pane: &str,
+    ) -> Answer<crate::agent_state::agent_turn::Screen> {
         self.check()?;
         let now = std::time::Instant::now();
         let topology = self.topology();
@@ -2333,8 +2337,7 @@ impl<'g> Engine for OwnEngine<'g> {
             .filter(|agent| agent.listed(now))
             .filter(|agent| agent.takes_input(now))
             .map_or(agents::Status::Unknown, |agent| agent.live.status)
-            .as_str()
-            .to_owned())
+            .screen())
     }
 
     /// Where the holder's screen is in its scrollback. A holder built
@@ -2802,7 +2805,7 @@ impl<'g> Engine for OwnEngine<'g> {
         let (_, _, agent) = topology.agent(target)?;
         Ok(AgentState {
             agent: Some(shown_kind(&catalog, &agent.kind)),
-            status: agent.live.status.as_str().to_owned(),
+            status: agent.live.status.screen(),
             state_change_seq: agent.live.seq,
         })
     }
@@ -4702,7 +4705,8 @@ mod tests {
     }
 
     fn same_folder(left: &str, right: &std::path::Path) -> bool {
-        std::fs::canonicalize(left).ok() == std::fs::canonicalize(right).ok()
+        hide_platform::fs::identity::canonical(left).ok()
+            == hide_platform::fs::identity::canonical(right).ok()
     }
 
     /// D-28 and B8: a worktree the engine makes goes under Hide's own
@@ -4980,18 +4984,28 @@ mod tests {
         let starting = engine.delivery_agent(WAIT, "worker").unwrap();
         assert_eq!(starting.readiness, Readiness::Launching);
         assert_eq!(starting.kind.as_deref(), Some("claude"));
-        assert_eq!(starting.status, "unknown");
+        assert_eq!(starting.status.to_string(), "unknown");
         // Shown with a screen no rule matches, it reads idle, but takes no
         // input until its start settles: a fork waiting for idle waits.
         holders.say(&pane, &running("claude", ScreenState::Idle));
-        assert_eq!(engine.agent_state(WAIT, "worker").unwrap().status, "idle");
-        assert_eq!(engine.pane_agent_status(WAIT, &pane).unwrap(), "unknown");
+        assert_eq!(
+            engine
+                .agent_state(WAIT, "worker")
+                .unwrap()
+                .status
+                .to_string(),
+            "idle"
+        );
+        assert_eq!(
+            engine.pane_agent_status(WAIT, &pane).unwrap().to_string(),
+            "unknown"
+        );
         holders.say(&pane, &running("claude", ScreenState::Working));
 
         settle_start(&engine, &pane);
         holders.say(&pane, &running("claude", ScreenState::Working));
         let working = engine.agent_state(WAIT, "worker").unwrap();
-        assert_eq!(working.status, "working");
+        assert_eq!(working.status.to_string(), "working");
         assert_eq!(
             engine.delivery_agent(WAIT, &pane).unwrap().readiness,
             Readiness::Launching,
@@ -4999,7 +5013,7 @@ mod tests {
         );
         holders.say(&pane, &claude_at_prompt());
         let done = engine.agent_state(WAIT, "worker").unwrap();
-        assert_eq!(done.status, "done", "a rest after work is done");
+        assert_eq!(done.status.to_string(), "done", "a rest after work is done");
         assert!(done.state_change_seq > working.state_change_seq);
         assert_eq!(
             engine.delivery_agent(WAIT, &pane).unwrap().readiness,
@@ -5008,8 +5022,11 @@ mod tests {
         let listed = engine.agents(WAIT).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name.as_deref(), Some("worker"));
-        assert_eq!(listed[0].agent_status.as_deref(), Some("done"));
-        assert_eq!(engine.pane_agent_status(WAIT, &pane).unwrap(), "done");
+        assert_eq!(listed[0].agent_status, "done".into());
+        assert_eq!(
+            engine.pane_agent_status(WAIT, &pane).unwrap().to_string(),
+            "done"
+        );
     }
 
     /// The executor of a profile's start as a fresh read of the pane's
@@ -5871,7 +5888,7 @@ mod tests {
         let agents = engine.agents(WAIT).unwrap();
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].pane_id, pane);
-        assert_eq!(agents[0].agent_status.as_deref(), Some("working"));
+        assert_eq!(agents[0].agent_status, "working".into());
         assert_eq!(
             holders.rules_given(1),
             [(pane, Some("claude-code".to_owned()))]
@@ -5960,7 +5977,7 @@ mod tests {
             agents[0].agent_session.as_ref().unwrap().value,
             "old-session"
         );
-        assert_eq!(agents[0].agent_status.as_deref(), Some("working"));
+        assert_eq!(agents[0].agent_status, "working".into());
         assert!(!holders.typed(&pane).contains("codex"));
     }
 
@@ -6480,6 +6497,7 @@ mod tests {
                 account: None,
                 refused: None,
                 asked: None,
+                background: None,
             };
             facts.record(&pane, &report, 0).unwrap();
             engine
@@ -6493,7 +6511,7 @@ mod tests {
                 .iter()
                 .find(|agent| agent.pane_id.as_deref() == Some(pane.as_str()))
                 .expect("the session lists the pane's agent");
-            assert_eq!(agent.hook, Some(HookTurn::Working));
+            assert_eq!(agent.hook.turn(), Some(HookTurn::Working));
         }
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -6676,7 +6694,7 @@ mod tests {
         let shown = session.panes.iter().find(|p| p.pane_id == pane).unwrap();
         assert_eq!(shown.cwd.as_deref(), Some("/w/sub"));
         assert_eq!(shown.terminal_title.as_deref(), Some("Fix the tests"));
-        assert_eq!(shown.agent_status, "working");
+        assert_eq!(shown.agent_status.to_string(), "working");
         assert_eq!(shown.foreground_process.as_deref(), Some("gemini"));
         assert_eq!(session.agents[0].agent.as_deref(), Some("gemini"));
         assert_eq!(
@@ -6821,11 +6839,7 @@ mod tests {
         let published = read(&engine);
         assert_eq!(
             published,
-            (
-                Some("idle".to_owned()),
-                true,
-                Some(started + agents::START_SETTLE)
-            ),
+            ("idle".into(), true, Some(started + agents::START_SETTLE)),
             "a screen at rest within the settle"
         );
         settle_start(&engine, &pane);
@@ -6839,7 +6853,7 @@ mod tests {
         );
         assert_eq!(
             read(&engine),
-            (Some("idle".to_owned()), false, None),
+            ("idle".into(), false, None),
             "the coordinator's read at the moment the published read named"
         );
     }

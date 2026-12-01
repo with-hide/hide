@@ -220,7 +220,7 @@ describe("the sign-in line's agent (B47)", () => {
     ({ id, label, availability: "available", enabled: false, skill: { state: "off", reason: null, location: null }, hook: null, doc_url: "", ...over }) as KitAgent;
 
   it("is the first agent that is switched on, in the adapters' order", () => {
-    expect(firstEnabledAgent([agent("claude-code", "Claude Code", {}), agent("codex", "Codex", { enabled: true }), agent("pi", "Pi", { enabled: true })])).toBe("Codex");
+    expect(firstEnabledAgent([agent("claude-code", "Claude Code", {}), agent("codex", "Codex", { enabled: true }), agent("pi", "Pi", { enabled: true })])?.label).toBe("Codex");
   });
 
   it("is nothing when none is switched on or installed", () => {

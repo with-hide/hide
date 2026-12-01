@@ -152,8 +152,10 @@ async fn one_tunnel_streaming_past_the_budget_ends_at_most_one_chunk_over_and_th
             &[],
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -186,8 +188,10 @@ async fn one_tunnel_streaming_past_the_budget_ends_at_most_one_chunk_over_and_th
             b"GET http://example.test/ HTTP/1.1\r\n\r\n",
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -231,8 +235,10 @@ async fn sixteen_tunnels_sending_and_receiving_at_once_end_with_the_counter_at_m
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &relay,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &relay,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -271,8 +277,10 @@ async fn a_direct_tunnel_passes_the_budget_and_one_that_moves_to_the_relay_is_he
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &relay,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &relay,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -317,8 +325,10 @@ async fn a_stream_the_host_drops_unanswered_is_told_apart() {
             &[],
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -344,8 +354,10 @@ async fn a_stream_the_host_drops_unanswered_is_told_apart() {
             &head,
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -380,8 +392,10 @@ async fn a_head_is_counted_before_it_is_written_and_none_is_written_once_the_day
             &head,
             near_read,
             near_write,
-            &refused,
-            &relay,
+            Some(Metered {
+                budget: &refused,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -419,8 +433,10 @@ async fn a_head_is_counted_before_it_is_written_and_none_is_written_once_the_day
             &head,
             near_read,
             near_write,
-            &counted,
-            &relay,
+            Some(Metered {
+                budget: &counted,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -586,6 +602,134 @@ fn proxy_stream(hosts: HashMap<String, IpAddr>) -> DuplexStream {
     guest
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ResponseEnd {
+    Clean,
+    OriginReset,
+    StreamCut,
+}
+
+// The proxy's client speaks HTTP/1.1 even when the origin speaks HTTP/1.0.
+// Hold the origin open until its first body bytes have reached the client,
+// then end it cleanly, reset it, or cut the proxy's downstream stream.
+async fn proxy_response(
+    origin_version: &str,
+    client_version: &str,
+    known_length: bool,
+    end: ResponseEnd,
+) -> Vec<u8> {
+    let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = origin.local_addr().unwrap().port();
+    let (finish, finished) = tokio::sync::oneshot::channel();
+    let length = if known_length {
+        "Content-Length: 15\r\n"
+    } else {
+        ""
+    };
+    let response =
+        format!("{origin_version} 200 OK\r\nConnection: close\r\n{length}\r\nBODY-BEFORE-END");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = origin.accept().await.unwrap();
+        read_head(&mut socket).await.unwrap();
+        socket.write_all(response.as_bytes()).await.unwrap();
+        finished.await.unwrap();
+        if matches!(end, ResponseEnd::OriginReset) {
+            socket.set_zero_linger().unwrap();
+        } else {
+            socket.shutdown().await.unwrap();
+        }
+    });
+    let (mut client, near) = tokio::io::duplex(4 * CHUNK);
+    let proxy = tokio::spawn(serve_proxy(near, 1, Arc::new(HashMap::new())));
+    client
+        .write_all(format!("GET http://127.0.0.1:{port}/ {client_version}\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    within("the first body bytes reached the proxy client", async {
+        let mut bytes = [0; CHUNK];
+        while !answer.windows(15).any(|part| part == b"BODY-BEFORE-END") {
+            let count = client.read(&mut bytes).await.unwrap();
+            assert_ne!(count, 0, "the response ended before its held body");
+            answer.extend_from_slice(&bytes[..count]);
+        }
+    })
+    .await;
+    if matches!(end, ResponseEnd::StreamCut) {
+        proxy.abort();
+    }
+    finish.send(()).unwrap();
+    within("the proxy response ended", client.read_to_end(&mut answer))
+        .await
+        .unwrap();
+    within("the origin ended", server).await.unwrap();
+    let result = within("the proxy ended", proxy).await;
+    if matches!(end, ResponseEnd::StreamCut) {
+        assert!(result.unwrap_err().is_cancelled());
+    } else {
+        result.unwrap();
+    }
+    answer
+}
+
+async fn assert_close_delimited_framing(version: &str) {
+    for end in [
+        ResponseEnd::Clean,
+        ResponseEnd::OriginReset,
+        ResponseEnd::StreamCut,
+    ] {
+        let answer = proxy_response(version, "HTTP/1.1", false, end).await;
+        let head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(
+            head.starts_with("http/1.1 200"),
+            "{version} {end:?}: {head}"
+        );
+        assert!(
+            head.contains("\r\ntransfer-encoding: chunked\r\n"),
+            "{version} {end:?}: {head}"
+        );
+        assert!(!head.contains("\r\ncontent-length:"), "{head}");
+        assert_eq!(
+            answer.ends_with(b"\r\n0\r\n\r\n"),
+            matches!(end, ResponseEnd::Clean),
+            "{version} {end:?}: {head}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_http10_close_delimited_origin_is_framed_by_the_proxy_hop() {
+    assert_close_delimited_framing("HTTP/1.0").await;
+}
+
+#[tokio::test]
+async fn an_http11_close_delimited_origin_is_framed_by_the_proxy_hop() {
+    assert_close_delimited_framing("HTTP/1.1").await;
+}
+
+#[tokio::test]
+async fn an_http10_proxy_client_keeps_close_delimited_framing() {
+    for version in ["HTTP/1.0", "HTTP/1.1"] {
+        let answer = proxy_response(version, "HTTP/1.0", false, ResponseEnd::Clean).await;
+        let text = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(text.starts_with("http/1.0 200"), "{text}");
+        assert!(!text.contains("\r\ntransfer-encoding:"), "{text}");
+        assert!(!text.contains("\r\ncontent-length:"), "{text}");
+        assert!(answer.ends_with(b"\r\n\r\nBODY-BEFORE-END"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn the_proxy_preserves_a_known_body_length_without_chunking() {
+    for version in ["HTTP/1.0", "HTTP/1.1"] {
+        let answer = proxy_response(version, "HTTP/1.1", true, ResponseEnd::Clean).await;
+        let text = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+        assert!(text.contains("\r\ncontent-length: 15\r\n"), "{text}");
+        assert!(!text.contains("\r\ntransfer-encoding:"), "{text}");
+        assert!(answer.ends_with(b"\r\n\r\nBODY-BEFORE-END"), "{text}");
+    }
+}
+
 // The host's proxy sends an absolute-form request to its origin in origin
 // form, without the proxy's credentials or the connection's own headers.
 #[tokio::test]
@@ -632,6 +776,27 @@ async fn connect_dials_the_host_s_network_and_joins_the_two() {
         .unwrap();
     assert!(answer_of(&mut guest).await.starts_with("HTTP/1.1 200"));
     assert!(lock(&heads)[0].starts_with("GET /tunneled"));
+}
+
+// The page's name is resolved by its owner, including a public spelling
+// answered with a private address. Unspecified numerics retain the CLI's
+// cross-system meaning: this node, never the displaying computer.
+#[tokio::test]
+async fn a_public_name_and_unspecified_addresses_dial_on_the_page_owner() {
+    let (port, heads) = origin().await;
+    for host in ["public.example", "0.0.0.0", "[::ffff:0.0.0.0]"] {
+        let hosts = HashMap::from([("public.example".to_owned(), IpAddr::from([127, 0, 0, 1]))]);
+        let mut guest = proxy_stream(hosts);
+        guest
+            .write_all(
+                format!("GET http://{host}:{port}/owner HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        assert!(answer_of(&mut guest).await.starts_with("HTTP/1.1 200"));
+    }
+    assert_eq!(lock(&heads).len(), 3);
 }
 
 // A request that names no origin is refused, and a dial that fails is a
@@ -1165,8 +1330,10 @@ async fn tunnels_moving_from_direct_to_relay_mid_stream_overshoot_by_at_most_2_m
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &path,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &path,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -1217,8 +1384,10 @@ async fn a_relay_tunnel_moving_to_direct_is_not_counted_or_ended() {
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &path,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &path,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -1265,9 +1434,9 @@ async fn a_relay_tunnel_moving_to_direct_is_not_counted_or_ended() {
 /// `hide-peer-iroh` keeps.
 const DIRECT_STREAM_WINDOW: u64 = 1_250_000;
 
-/// A link's mux window: `WINDOW` frames of at most `MAX_CHUNK` bytes
-/// (`hide-peer/src/mux/streams.rs`, 16 x 16 KiB).
-const MUX_STREAM_WINDOW: u64 = 16 * 16 * 1024;
+/// A link's multiplexer window, the multiplexer's own statement of it: what
+/// a stream whose reader read holds unread.
+const MUX_STREAM_WINDOW: u64 = hide_peer::mux::WINDOW_BYTES as u64;
 
 /// A host's half of `PLACES` streams that writes without end into each:
 /// what each write took, partial writes included, and how many streams
@@ -1334,8 +1503,10 @@ where
                 &[],
                 recv,
                 send,
-                &budget,
-                &|| true,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &|| true,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -1459,7 +1630,11 @@ async fn a_cancelled_read_counts_nothing() {
         let budget = Arc::clone(&budget);
         tokio::spawn(async move {
             let (slot, moved) = (slot(), AtomicU64::new(0));
-            copy_reserved(from, to, &[], &budget, &|| true, &slot, &moved, &|| {}).await;
+            let metered = Some(Metered {
+                budget: &budget,
+                relay: &|| true,
+            });
+            copy_reserved(from, to, &[], metered, &slot, &moved, &|| {}).await;
         })
     };
     tokio::task::yield_now().await;
@@ -1500,8 +1675,10 @@ async fn a_spent_day_carries_again_once_the_day_turns() {
             &[],
             near_read,
             near_write,
-            &budget,
-            &|| true,
+            Some(Metered {
+                budget: &budget,
+                relay: &|| true,
+            }),
             &slot(),
             &|| {},
         )
@@ -1573,4 +1750,201 @@ async fn the_listener_answers_relay_budget_once_the_pair_s_relay_day_is_spent() 
         net.ensure("windows-pc", key, pid).await.unwrap().state,
         "relay_budget"
     );
+}
+
+// Host screens and device sessions have eight separate listeners each;
+// every live listener survives a ninth ask, and ended owners go first.
+#[tokio::test]
+async fn device_listeners_share_the_pair_transport_but_not_the_screens_cap() {
+    let (_host, _guest, net, key) = pair().await;
+    let mut owners = Owners::start(MAX_LISTENERS + 1);
+    let own = std::process::id() as i32;
+    for n in 0..MAX_LISTENERS {
+        net.ensure("windows-pc", key, owners.pid(n)).await.unwrap();
+    }
+    let mut held = Vec::new();
+    for n in 0..MAX_LISTENERS {
+        held.push(
+            net.ensure_page(
+                "windows-pc",
+                key,
+                owners.pid(n),
+                Some((format!("device-{n}"), 1000 + n as u16, "ab".repeat(16))),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(
+        net.ensure_page(
+            "windows-pc",
+            key,
+            own,
+            Some(("ninth".into(), 2000, "cd".repeat(16)))
+        )
+        .await,
+        Err("net_limit")
+    );
+    assert_eq!(net.listening(), 2 * MAX_LISTENERS);
+    owners.end(0);
+    let next = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            own,
+            Some(("ninth".into(), 2000, "cd".repeat(16))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        net.listening(),
+        2 * MAX_LISTENERS - 1,
+        "both finished groups reclaimed"
+    );
+    let live = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            owners.pid(1),
+            Some(("device-1".into(), 1001, "ab".repeat(16))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(live.port, held[1].port);
+    assert!(!net.release_page(
+        "windows-pc",
+        key,
+        own,
+        Some("ninth".into()),
+        Some(next.port.wrapping_add(1))
+    ));
+    assert!(net.release_page(
+        "windows-pc",
+        key,
+        own,
+        Some("ninth".into()),
+        Some(next.port)
+    ));
+}
+
+// The guest's existing Page stream reaches only the device-bound host
+// endpoint. It replaces its own credential with that endpoint's, and an
+// ordinary host-screen listener has no credential for this inner endpoint.
+#[tokio::test]
+async fn a_device_listener_carries_its_bound_credential_over_the_existing_pair_stream() {
+    let (_host, _guest, net, key) = pair().await;
+    let endpoint = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = endpoint.local_addr().unwrap().port();
+    let secret = "ab".repeat(16);
+    let expected = secret.clone();
+    let body = b"first\r\n\r\n\xff\0last";
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = endpoint.accept().await.unwrap();
+        let head = read_head(&mut socket).await.unwrap();
+        assert!(authorized(&head, &expected));
+        assert!(head.starts_with(b"POST http://device.local/ HTTP/1.1"));
+        let split = head
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .unwrap()
+            + 4;
+        let mut received = head[split..].to_vec();
+        let mut rest = vec![0; body.len() - received.len()];
+        socket.read_exact(&mut rest).await.unwrap();
+        received.extend(rest);
+        assert_eq!(received, body, "the upload body crosses the pair unchanged");
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nDEVICE")
+            .await
+            .unwrap();
+    });
+    let own = std::process::id() as i32;
+    let listener = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            own,
+            Some(("device".into(), port, secret)),
+        )
+        .await
+        .unwrap();
+    let mut page = page(listener.port).await;
+    let credential =
+        base64::engine::general_purpose::STANDARD.encode(format!("hide:{}", listener.secret));
+    let mut request = format!("POST http://device.local/ HTTP/1.1\r\nHost: device.local\r\nProxy-Authorization: Basic {credential}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+    request.extend(body);
+    page.write_all(&request).await.unwrap();
+    let mut answer = Vec::new();
+    within(
+        "the device response through the paired host",
+        page.read_to_end(&mut answer),
+    )
+    .await
+    .unwrap();
+    assert!(
+        answer.ends_with(b"DEVICE"),
+        "{}",
+        String::from_utf8_lossy(&answer)
+    );
+    within("the endpoint server ended", server).await.unwrap();
+}
+
+// Accepted by the Conductor for link-flow: an opaque, close-delimited
+// HTTP/1.x body in a paired screen still loses the endpoint's reset at the
+// existing Page carrier. Pin this boundary so its replacement must update it.
+#[tokio::test]
+async fn a_paired_opaque_close_delimited_body_still_ends_cleanly_after_an_endpoint_reset() {
+    let (_host, _guest, net, key) = pair().await;
+    let endpoint = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = endpoint.local_addr().unwrap().port();
+    let secret = "cd".repeat(16);
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = endpoint.accept().await.unwrap();
+        assert!(
+            read_head(&mut socket)
+                .await
+                .unwrap()
+                .starts_with(b"CONNECT ")
+        );
+        socket
+            .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            .await
+            .unwrap();
+        assert!(read_head(&mut socket).await.unwrap().starts_with(b"GET "));
+        socket
+            .write_all(b"HTTP/1.0 200 OK\r\n\r\nSHORT")
+            .await
+            .unwrap();
+        socket.set_zero_linger().unwrap();
+    });
+    let listener = net
+        .ensure_page(
+            "windows-pc",
+            key,
+            std::process::id() as i32,
+            Some(("device".into(), port, secret)),
+        )
+        .await
+        .unwrap();
+    let mut browser = page(listener.port).await;
+    let credential =
+        base64::engine::general_purpose::STANDARD.encode(format!("hide:{}", listener.secret));
+    browser.write_all(format!("CONNECT example.test:443 HTTP/1.1\r\nHost: example.test:443\r\nProxy-Authorization: Basic {credential}\r\n\r\n").as_bytes()).await.unwrap();
+    let response = read_head(&mut browser).await.unwrap();
+    assert!(response.starts_with(b"HTTP/1.1 200"));
+    browser
+        .write_all(b"GET / HTTP/1.1\r\nHost: example.test\r\n\r\n")
+        .await
+        .unwrap();
+    let mut body = Vec::new();
+    within(
+        "the accepted opaque carrier boundary",
+        browser.read_to_end(&mut body),
+    )
+    .await
+    .unwrap();
+    // A close-delimited HTTP parser accepts these bytes as a complete body.
+    // Content-Length and chunk framing would reject the same short transfer.
+    assert_eq!(body, b"HTTP/1.0 200 OK\r\n\r\nSHORT");
+    within("the reset endpoint ended", server).await.unwrap();
 }

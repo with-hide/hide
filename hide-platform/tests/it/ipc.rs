@@ -535,7 +535,7 @@ fn serve_lines(listener: LocalListener) -> thread::JoinHandle<()> {
                 Err(error) => {
                     // A later refused connect must retain the accept loop's
                     // reason for ending, rather than silently dropping it.
-                    eprintln!(
+                    println!(
                         "ipc.test.accept_failed kind={:?} raw_os_error={:?}",
                         error.kind(),
                         error.raw_os_error()
@@ -1480,7 +1480,7 @@ fn the_endpoint_is_private_to_the_account() {
 /// never collected for the end: a killed test prints nothing afterwards.
 #[cfg(windows)]
 fn step(begun: std::time::Instant, what: &str) {
-    eprintln!("[elevated ipc] {what} at {:?}", begun.elapsed());
+    println!("[elevated ipc] {what} at {:?}", begun.elapsed());
 }
 
 /// A program Git Bash starts runs with the same elevated token as a

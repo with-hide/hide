@@ -381,8 +381,14 @@ impl Agent {
     pub const fn reads_tool_failures(self) -> bool {
         !matches!(self, Self::Antigravity | Self::Cursor)
     }
-    pub const fn reports_wake_devices(self) -> bool {
+    pub fn reports_wake_devices(self) -> bool {
         self.format().reports_wake_devices()
+    }
+    /// Whether its conversation draws where its background work ended
+    /// (`thread`, `_meta.hide.background_end`): its definition file's
+    /// `[session] background_ends`.
+    pub fn reports_background_ends(self) -> bool {
+        self.format().reports_background_ends()
     }
     pub const fn has_session_file(self) -> bool {
         self.format().has_session_file()
@@ -1411,10 +1417,10 @@ impl Format {
                 extract: |item, _| native_file::parse_line(Agent::Pi, item),
                 link: links::pi_line,
                 turns: Turns {
-                    parser: None,
+                    parser: Some(turns::native::omp),
                     wake: None,
                     tools: Some(tools::pi as tools::Parser),
-                    human_starts_turn: false,
+                    human_starts_turn: true,
                     replies: false,
                 },
             },

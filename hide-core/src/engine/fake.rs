@@ -131,7 +131,7 @@ pub(crate) fn delivery_agent(agent: &Value) -> DeliveryAgent {
         session: agent["agent_session"]["value"]
             .as_str()
             .and_then(tokens::session_digest),
-        status: text("agent_status").unwrap_or_else(|| "unknown".to_owned()),
+        status: crate::agent_state::agent_turn::Screen::reported(text("agent_status")),
         state_change_seq: agent["state_change_seq"].as_u64().unwrap_or_default(),
         readiness: readiness(
             agent["interactive_ready"].as_bool(),
@@ -156,10 +156,9 @@ fn readiness(interactive_ready: Option<bool>, launch_pending: Option<bool>) -> R
 pub(crate) fn agent_state(agent: &Value) -> AgentState {
     AgentState {
         agent: agent["agent"].as_str().map(str::to_owned),
-        status: agent["agent_status"]
-            .as_str()
-            .unwrap_or("unknown")
-            .to_owned(),
+        status: crate::agent_state::agent_turn::Screen::reported(
+            agent["agent_status"].as_str().map(str::to_owned),
+        ),
         state_change_seq: agent["state_change_seq"].as_u64().unwrap_or_default(),
     }
 }
@@ -690,7 +689,11 @@ impl<'g> Engine for FakeEngine<'g> {
         self.ask("pane_token", json!({"pane": pane, "token": token}))
     }
 
-    fn pane_agent_status(&self, _wait: Wait, pane: &str) -> Answer<String> {
+    fn pane_agent_status(
+        &self,
+        _wait: Wait,
+        pane: &str,
+    ) -> Answer<crate::agent_state::agent_turn::Screen> {
         self.ask("pane_agent_status", json!({"pane": pane}))
     }
 

@@ -77,6 +77,8 @@ export type RemoteScreensDeps = {
   daemon: () => Daemon | null;
   /** The resolved shortcuts, to give ⌥⌘n back to the shell's rail. */
   registry: () => readonly Command[];
+  /** The stored set they were resolved from (`menuBindings`), which a screen's page runs as this window's own screen does. */
+  bindings: () => Readonly<Record<string, string>>;
   /** The window's own color, which a screen wears until its page paints. */
   background: string;
   /** The language this window is in, which a screen's page says its words in while its own machine chose none. */
@@ -317,7 +319,7 @@ export class RemoteScreens {
   }
 
   /**
-   * This window's language changed, or it entered or left fullscreen: every
+   * This window's language or shortcuts changed, or it entered or left fullscreen: every
    * loaded page hears it, even when its width did not move (always 0 on
    * Windows and Linux); a page drops a viewer that says nothing new.
    */
@@ -338,7 +340,7 @@ export class RemoteScreens {
     return Math.round((buttonsCover(chrome, screen.bounds.x / zoom) * zoom) / screen.view.webContents.getZoomFactor());
   }
 
-  /** Tells a loaded page what this window calls its machine, the language it is in, its display choices and what its buttons cover. */
+  /** Tells a loaded page what this window calls its machine, the language it is in, its display choices, what its buttons cover and its shortcuts. */
   private tellViewer(screen: Screen): void {
     if (screen.state === "shown") this.sendViewer(screen);
   }
@@ -351,7 +353,7 @@ export class RemoteScreens {
    */
   private sendViewer(screen: Screen): void {
     if (screen.view.webContents.isDestroyed()) return;
-    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons });
+    screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons, bindings: this.deps.bindings() });
   }
 
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */
@@ -446,7 +448,7 @@ export class RemoteScreens {
       ensure: () => this.deps.egress?.ensure(device, key) ?? Promise.resolve("remote_update_here"),
       partition: () => this.deps.egress?.partition(device, key) ?? null,
       filePartition: () => this.deps.egress?.filePartition(device, key) ?? null,
-      devicePartition: (page) => this.deps.egress?.devicePartition(device, key, page) ?? Promise.resolve({ refused: "remote_update_here" }),
+      devicePartition: (page, listener) => this.deps.egress?.devicePartition(device, key, page, listener) ?? Promise.resolve({ refused: "remote_update_here" }),
       holds: (partition) => this.deps.egress?.holds(device, key, partition) ?? false,
       storage: () => {
         const pairing = this.deps.egress?.pairing(device, key) ?? null;
@@ -470,10 +472,11 @@ export class RemoteScreens {
    * the answer; a route this misses still ends with its view.
    */
   private releaseRoute(device: string, key: string, workspace: string, id: string, load: number): void {
+    this.deps.egress?.releaseIdleDevices(device, key);
     const daemon = this.deps.daemon();
     const body = this.routeQuestion(workspace, id, load);
     if (!daemon || body === null) return;
-    void fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}`, {
+    void fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}&owner=${process.pid}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
       body,
@@ -492,7 +495,7 @@ export class RemoteScreens {
     if (!daemon || question === null) return { refused: "not_connected" };
     let answer: Response;
     try {
-      answer = await fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}`, {
+      answer = await fetch(`${daemon.origin}/peer-screen/${encodeURIComponent(device)}/page-route?key=${encodeURIComponent(key)}&owner=${process.pid}`, {
         method: "POST",
         headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
         body: question,
@@ -505,11 +508,11 @@ export class RemoteScreens {
     const body: unknown = await answer.json().catch(() => null);
     const fields = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
     if (!answer.ok) return { refused: typeof fields.reason === "string" && fields.reason.length <= 64 ? fields.reason : "not_connected" };
-    const { url, source_url, own, root, device: page } = fields;
+    const { url, source_url, own, root, device: page, proxy_port, proxy_secret } = fields;
     if (typeof url !== "string" || typeof source_url !== "string" || fields.load !== load || typeof own !== "boolean" || url.length > 8192 || (root !== undefined && (typeof root !== "string" || root.length > 8192))) return { refused: "remote_route_invalid" };
     // The device whose page it is, which a routed loopback page keeps its storage by (`devicePartition`); an older core there names none.
     if (page !== undefined && (typeof page !== "string" || page.length === 0 || page.length > 256)) return { refused: "remote_route_invalid" };
-    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}) };
+    return { url, source_url, load, own, ...(typeof root === "string" ? { root } : {}), ...(typeof page === "string" ? { device: page } : {}), ...(typeof proxy_port === "number" && typeof proxy_secret === "string" ? { proxy_port, proxy_secret } : {}) };
   }
 
   /**
@@ -654,7 +657,8 @@ export class RemoteScreens {
       this.forget(device, "reloaded");
       this.deps.browsers?.()?.remoteReset(screen.source);
     });
-    // ⌥⌘n chooses a computer tile, which is this window's rail, not the screen's (B47).
+    // ⌥⌘n chooses a computer tile, which is this window's rail, not the screen's (B47);
+    // the page runs this window's set too, so it is stopped here, before the page hears it.
     contents.on("before-input-event", (event, input: Input) => {
       if (input.type === "keyDown" && !input.isAutoRepeat && (input.key === "Enter" || input.key === " ")) screen.pressedAt = this.deps.now?.() ?? Date.now();
       // A hold that started in one of its pages ends here as it would in the page.

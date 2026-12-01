@@ -897,6 +897,53 @@ mod tests {
                "agent_kind": "claude", "lineage_parent_pane_id": parent})
     }
 
+    /// mission-115 turn-readers, row 3: a finished turn is said once. A root
+    /// that leaves Done and comes back to it for the same turn (a resize, a
+    /// key the screen read as work) says nothing again; its next turn is news.
+    #[test]
+    fn a_finished_turn_is_announced_once_however_often_its_row_comes_back_to_done() {
+        let mut transitions = Transitions::default();
+        let done = |turn: &str| {
+            let mut agent = row("w1:p1", "done", "none", None);
+            agent["state"] = json!({"ask_keys": [format!("done:{turn}")]});
+            project(&rest(json!([agent])), "local")
+        };
+        let working = project(
+            &rest(json!([row("w1:p1", "working", "none", None)])),
+            "local",
+        );
+        assert!(
+            transitions.observe(&working).0.is_empty(),
+            "the first look only seeds"
+        );
+        assert_eq!(transitions.observe(&done("1000")).0.len(), 1);
+        assert!(transitions.observe(&working).0.is_empty());
+        assert!(
+            transitions.observe(&done("1000")).0.is_empty(),
+            "the same turn comes back to Done"
+        );
+        assert!(transitions.observe(&working).0.is_empty());
+        let next = transitions.observe(&done("2000")).0;
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].state, NoticeState::Done);
+        // A restart starts over from the next look, which seeds: the turn
+        // already announced is not announced again, and the next one is.
+        transitions.reset();
+        assert!(transitions.observe(&done("2000")).0.is_empty(), "a restart");
+        assert!(transitions.observe(&working).0.is_empty());
+        assert_eq!(transitions.observe(&done("3000")).0.len(), 1);
+        // A device's link ends and its row comes back Done: that turn is
+        // no news, and the next finish is, its number past every earlier one.
+        let gone = project(&rest(json!([])), "local");
+        assert!(transitions.observe(&gone).0.is_empty());
+        assert!(
+            transitions.observe(&done("3000")).0.is_empty(),
+            "a device's return"
+        );
+        assert!(transitions.observe(&working).0.is_empty());
+        assert_eq!(transitions.observe(&done("4000")).0.len(), 1);
+    }
+
     #[test]
     fn roots_announce_needs_you_and_done_once_each() {
         let mut transitions = Transitions::default();

@@ -93,7 +93,7 @@ use crate::error::HostError;
 /// 28: a node may dial its core (PRD core-host-node-remote-core D-04): the
 /// core reaches such a node's Herdr and its desktop's browser gateway
 /// through streams inside the link (`link_open`, `link_write`, `link_close`
-/// and [`crate::panes::NodeEvent::LinkData`]), asks that gateway for a
+/// and the `link_data` event, until 111), asks that gateway for a
 /// capability (`browser_gateway`), takes a label generator's lock on the
 /// node that owns the Herdr server, and terminal lines name the screen a
 /// view or a key came from. A node on 27 would refuse the first as unknown,
@@ -218,7 +218,7 @@ use crate::error::HostError;
 /// as unknown, so it is refused at Hello and upgraded.
 /// 55: every device link carries what used to need the SSH connection
 /// beside it (PRD wsl-device D-14, B9, B10): a stream to a page server on the
-/// node's own loopback ([`LinkEnd::Loopback`]) and a terminal attachment
+/// node's own network ([`LinkEnd::PageProxy`]) and a terminal attachment
 /// staged on the node's machine ([`Call::StageAttachment`],
 /// [`Call::RemoveAttachments`]); and a device answers the Hide AI calls, so
 /// an agent signed in only there runs Hide AI with its own login (D-03,
@@ -433,7 +433,8 @@ use crate::error::HostError;
 /// 100: the kit carries the store of skills and MCP items (PRD
 /// skill-mcp-manager): a kit report carries the store's, the `store` pass
 /// and the `follow_store` check answer the store's report alone, and
-/// `store_export` reads a store for a copy to a device; a helper on 99 knows
+/// `store_export` reads a store for a copy (to a device then, as the settings
+/// copy's Skills & MCP item since mission-121); a helper on 99 knows
 /// none of these calls, so it is refused at Hello and upgraded with its
 /// core.
 /// 101: the core's own node runs `glab` (`Glab`, `crate::glab::allowed`) to
@@ -475,7 +476,30 @@ use crate::error::HostError;
 /// as on the core's machine. A node on 106 does not know the call, so it is
 /// refused at Hello and upgraded with its core; a core that meets one reads
 /// the stop again on its clock.
-pub const PROTOCOL_VERSION: u32 = 107;
+/// 108: a device page's authenticated route carries `PageProxy` streams to
+/// the node's HTTP proxy, so every web address uses that device's resolver
+/// and network. The old numeric-only device stream is retired. A node on
+/// 107 is refused at Hello and upgraded with its core before any page dial;
+/// an older core also refuses 108 and never asks it for this new reach.
+/// 109: a node reads back a picture it staged by the name it gave it
+/// (`Call::AttachmentBytes`), so a window draws a picture sent to a device's
+/// pane again after a reload. A node on 108 or older does not know the call,
+/// so it is refused at Hello and upgraded with its core.
+/// 110: a hook's report of a Claude Code turn end carries how many tasks
+/// other than subagents the agent's own list says still run
+/// (`panes::HookStatusReport::background`), so the turn rests as waiting on
+/// them at once; a core on 109 refuses a report with a field it does not
+/// know, so a helper upgrades with its core.
+/// 111: from the byte after a node's answer to its first `Hello`, a link's
+/// carrier is the streams of `hide_peer::mux` rather than lines: the lines
+/// are its first stream, and each page or browser relay connection is a
+/// stream of its own whose first byte names its end ([`LinkEnd::byte`]), so
+/// a sender waits for its reader instead of the stream being ended. The
+/// `link_open`, `link_write` and `link_close` calls and the `link_data` and
+/// `link_closed` events are gone with the queue they fed. A node on 110
+/// keeps writing lines after its answer, so it is refused at Hello and
+/// upgraded with its core, and an older core refuses 111.
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -586,8 +610,9 @@ pub struct ShellLaunch {
     pub env: std::collections::BTreeMap<String, String>,
 }
 
-/// What a link stream the core opens on a node reaches on the node's
-/// machine ([`Call::LinkOpen`]).
+/// What a stream the core opens on a node's link reaches on the node's
+/// machine. The core names it in the stream's first byte ([`Self::byte`]);
+/// only the core opens streams, and the node serves the ends it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkEnd {
@@ -597,11 +622,10 @@ pub enum LinkEnd {
     /// shows (B15). The stream's first bytes ask for a relay ticket the
     /// node handed out over this link.
     BrowserRelay,
-    /// A server on the node machine's own loopback, which a Browser View of
-    /// the core's machine shows (PRD wsl-device B9): every device's link
-    /// carries it, however the link opened. The node refuses any address
-    /// that is not its loopback.
-    Loopback { address: std::net::SocketAddr },
+    /// The node's HTTP forward proxy. Only its linked core may open this
+    /// end, for a live page of this device; names and connections stay on
+    /// this node's network. No address is supplied by the link request.
+    PageProxy,
 }
 
 impl LinkEnd {
@@ -610,14 +634,26 @@ impl LinkEnd {
     pub const fn cap(self) -> usize {
         match self {
             Self::BrowserRelay => crate::panes::MAX_BROWSER_STREAMS,
-            Self::Loopback { .. } => crate::panes::MAX_PAGE_STREAMS,
+            Self::PageProxy => crate::panes::MAX_PAGE_STREAMS,
         }
     }
 
-    /// Whether `other` counts against the same cap: every page stream does,
-    /// whichever port it reaches.
-    pub fn shares_cap(self, other: Self) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    /// The first byte of a stream to this end.
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::BrowserRelay => 1,
+            Self::PageProxy => 2,
+        }
+    }
+
+    /// The end a stream's first byte names; none for a byte no end has,
+    /// whose stream the node ends unread.
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::BrowserRelay),
+            2 => Some(Self::PageProxy),
+            _ => None,
+        }
     }
 }
 
@@ -1166,6 +1202,16 @@ pub enum Call {
     RemoveAttachments {
         request: String,
     },
+    /// At most `hide_host::bytes::MAX_RANGE` bytes from `offset` of a file
+    /// this node staged ([`Call::StageAttachment`]), named by the name the
+    /// node gave it, so a window draws a sent picture again after a reload.
+    /// Only a name the node makes, in its own staging folder, is read; any
+    /// other name is refused as an invalid path.
+    AttachmentBytes {
+        name: String,
+        offset: u64,
+        length: u64,
+    },
     /// Ends the job `leader` leads, a pane's foreground job, for agent sleep
     /// (`hide_platform::process::terminate_group`): `SIGTERM` to its process
     /// group on Unix, and on Windows, where the job is named by its first
@@ -1449,25 +1495,6 @@ pub enum Call {
     StreamClose {
         stream: u64,
     },
-    /// Opens `stream` to `end` on this node's machine for the core: the
-    /// only way a core reaches what listens only there on a node that
-    /// dialed it (PRD core-host-node-remote-core D-18, D-19, B15). What the
-    /// node reads arrives as [`crate::panes::NodeEvent::LinkData`]. A node
-    /// with nothing at that end, a device its core dialed included,
-    /// refuses it.
-    LinkOpen {
-        stream: u64,
-        end: LinkEnd,
-    },
-    /// Base64 bytes for `stream`'s end; answered once they are written.
-    LinkWrite {
-        stream: u64,
-        data: String,
-    },
-    /// Ends `stream` from the core's side.
-    LinkClose {
-        stream: u64,
-    },
     /// Asks the browser gateway of the desktop window on this node's
     /// machine for a capability in `scope` (the Workspace, area and display
     /// the core decided for its caller). Answered with the gateway's
@@ -1536,13 +1563,10 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, a pane's proof answer or stream, or a link stream. Each is
-    /// short on the node, so both ends run them in a lane of their own, and
-    /// four slow machine calls (a port scan, a disk walk) never hold a pane's
-    /// reply or a stream write behind them. One may still wait: a link write
-    /// to an end that stops reading holds its worker until the write
-    /// deadline (`hide_host::link_bridge`, 5 s) and then ends that stream,
-    /// so four such streams can hold the lane for one such window.
+    /// greeting, or a pane's proof answer or stream. Each is short on the
+    /// node, so both ends run them in a lane of their own, and four slow
+    /// machine calls (a port scan, a disk walk) never hold a pane's reply or
+    /// a stream write behind them.
     pub fn is_control(&self) -> bool {
         matches!(
             self,
@@ -1550,9 +1574,6 @@ impl Call {
                 | Self::PaneProofAnswer { .. }
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
-                | Self::LinkOpen { .. }
-                | Self::LinkWrite { .. }
-                | Self::LinkClose { .. }
         )
     }
 
@@ -1674,13 +1695,11 @@ impl Call {
             | Self::PaneWatch
             | Self::StreamWrite { .. }
             | Self::StreamClose { .. }
-            | Self::LinkOpen { .. }
-            | Self::LinkWrite { .. }
-            | Self::LinkClose { .. }
             | Self::BrowserGateway { .. }
             | Self::Feedback { .. }
             | Self::StageAttachment { .. }
             | Self::RemoveAttachments { .. }
+            | Self::AttachmentBytes { .. }
             // An agent signed in on the device runs Hide AI there with its
             // own login; no credential crosses the link (PRD wsl-device
             // D-03, D-06).
@@ -1743,11 +1762,12 @@ pub enum KitAction {
     /// (`hide_kit::follow_store`): a pass when a followed folder changed,
     /// answered with its report, else `null`.
     FollowStore,
-    /// This machine's store as a copy to a device carries it
-    /// (`hide_kit::export_store`, PRD skill-mcp-manager B28), answered with a
-    /// `hide_kit::store::StoreExport` that holds each skill's files and each
-    /// MCP server's key values: the core keeps it in memory and hands each
-    /// item to the device as a `receive` change, and logs none of it.
+    /// This machine's store as the settings copy carries it to another
+    /// machine (`hide_kit::export_store`, mission-121), answered with a
+    /// `hide_kit::store::StoreExport`: each folder skill's files, each git
+    /// skill by its source and each MCP server without its key values. The
+    /// core hands it to the machine that asked on a `store` stream and logs
+    /// none of it.
     StoreExport,
     Status,
     /// The device is being removed from Hide: Hide's parts come off, then

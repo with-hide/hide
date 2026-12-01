@@ -18,6 +18,7 @@ import { useShellStore } from "../store";
 import { COLOR_THEMES, THEME_CHOICES, accentNameOf, readColorTheme, readTheme, type AccentName, type ThemeChoice } from "../theme";
 import { coreErrorText } from "../coreError";
 import { useErrorSince } from "../errorSince";
+import { composingKey } from "../keys";
 
 /** The displayed choice always comes from the core, never an optimistic edit. */
 function LanguageRow({ actions }: { actions: Actions }) {
@@ -140,7 +141,7 @@ function TerminalFontRow({ actions, onCommit }: { actions: Actions; onCommit: ()
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) commit();
+          if (event.key === "Enter" && !composingKey(event)) commit();
           if (event.key === "Escape") setDraft(stored);
         }}
       />

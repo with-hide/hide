@@ -1,17 +1,17 @@
 // A conversation's tools (mockup v3 sections 1, 2, 4): one gray line per run with its counts by kind, the run's lines
-// opened under it, and the call still running under the owl. Every mark is a gray icon of its kind; color is only a
+// opened under it, the call still running under the owl, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
 // failure's red and the changed lines' green and red. Plain values in, no screen state: the phone draws them too.
 
-import { ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { callName } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
-import { formatElapsed, useRunningClock } from "../elapsed";
+import { formatElapsed, formatLength, useRunningClock } from "../elapsed";
 import { Button } from "../ui/button";
 import { diffCounts } from "./diff";
-import { toolMark, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
+import { toolMark, type BackgroundLine, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
 
 const MARK_ICON: Record<ToolMark, LucideIcon> = {
   command: SquareTerminalIcon,
@@ -165,6 +165,67 @@ export function LiveToolLine({ line }: { line: ToolLine }) {
   return (
     <div className="min-w-0 pl-(--size-working-owl) ml-xs" data-conversation-live={line.id}>
       <ToolHead line={line} firstLine />
+    </div>
+  );
+}
+
+/**
+ * Where background work the session started ended (the background end mockup, option A): its own gray line at the
+ * place the record says, right above the words the agent went on with, never counted in a run. A clock for a command
+ * or a monitor and a robot for a subagent, then what ended and how (`백그라운드 명령 끝남`, `서브에이전트 끝남`; `실패`
+ * alone in red, `멈춤` quiet), its description, how long it ran (`1초 미만` under a second) and a subagent's tool calls when it made any, each only when known.
+ * Pressed, it opens in place to the command and its exit code, or to what the subagent handed back, ending in `…` where
+ * the thread's text cap cut it. Without `onToggle`
+ * (the phone, which is sent a failure's kind and result alone) it is the mark and those words, with no chevron.
+ */
+export function BackgroundEndLine({ line, open, onToggle }: { line: BackgroundLine; open: boolean; onToggle?: () => void }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const { end } = line;
+  const Icon = end.kind === "subagent" ? BotIcon : ClockIcon;
+  const tail = [
+    line.durationMs === null ? null : line.durationMs < 1000 ? t("conversation.background.underSecond") : formatLength(requireInterfaceLanguage(i18n.language), line.durationMs),
+    end.tool_uses ? t("conversation.background.toolUses", { count: end.tool_uses }) : null,
+  ].filter((part): part is string => part !== null);
+  const body = end.kind === "subagent" ? (line.output ? [line.cut ? `${line.output}…` : line.output] : []) : [line.command, end.exit_code === undefined ? null : t("conversation.background.exitCode", { code: end.exit_code })].filter((part): part is string => part !== null);
+  const opens = onToggle !== undefined && body.length > 0;
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  const words = (
+    <>
+      <span className="flex h-lh shrink-0 items-center"><Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-background-mark={end.kind} /></span>
+      <span className="shrink-0 whitespace-nowrap">
+        {t(`conversation.background.${end.kind}`)} <span className={cn(end.result === "failed" && "text-destructive")} data-background-result={end.result}>{t(`conversation.background.${end.result}`)}</span>
+      </span>
+      {end.description ? <span className="min-w-0 truncate" title={end.description}><span aria-hidden="true">· </span>{end.description}</span> : null}
+      {tail.length ? <span className="shrink-0 whitespace-nowrap"><span aria-hidden="true">· </span>{tail.join(" · ")}</span> : null}
+      {opens ? <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : null}
+    </>
+  );
+  return (
+    <div className="flex min-w-0 flex-col" data-conversation-background={end.kind} data-background-call={end.call}>
+      {opens ? (
+        <Button variant="text" size="inline" className="max-w-full min-w-0 items-start self-start gap-xs text-body text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-background-line={open ? "open" : "folded"} onClick={onToggle}>
+          {words}
+        </Button>
+      ) : (
+        <p className="flex max-w-full min-w-0 items-start gap-xs self-start text-body text-muted-foreground" data-conversation-background-line="still">{words}</p>
+      )}
+      {opens && open ? (
+        <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">
+          {end.kind === "subagent" ? (
+            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground [overflow-wrap:anywhere]">{line.output}</p>
+          ) : (
+            <>
+              {line.command ? (
+                <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
+                  <ToolMarkIcon mark="command" />
+                  <span className="min-w-0 truncate font-mono text-subtle-foreground" title={line.command}>{line.command.trim().split("\n", 1)[0]}</span>
+                </p>
+              ) : null}
+              {end.exit_code === undefined ? null : <p className={cn("text-caption", end.result === "failed" ? "text-destructive" : "text-muted-foreground")} data-background-exit={end.exit_code}>{t("conversation.background.exitCode", { code: end.exit_code })}</p>}
+            </>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }

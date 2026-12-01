@@ -2496,19 +2496,30 @@ impl Runtime {
             };
             next.remove_fallback(&hide_ai::Item::of(provider, profile));
         }
-        if self.ai_settings.as_ref() != Some(&next) {
-            self.ai_settings = Some(next.clone());
-            self.pending_ai_settings_save = Some(next);
-            changed = true;
-        }
-
-        if changed {
-            if !self.agent_summary() {
-                self.drop_missed_backlog();
-            }
-            self.refresh_background_ai();
+        if !self.set_ai_settings(next) && changed {
+            self.ai_settings_moved();
         }
         true
+    }
+
+    /// Hide AI's settings are `next` from now: on the snapshot at once, and
+    /// in the file by the coordinator, since nothing that touches the disk
+    /// runs under this mutex. Answers whether they changed.
+    pub(super) fn set_ai_settings(&mut self, next: hide_ai::AiSettings) -> bool {
+        if self.ai_settings.as_ref() == Some(&next) {
+            return false;
+        }
+        self.ai_settings = Some(next.clone());
+        self.pending_ai_settings_save = Some(next);
+        self.ai_settings_moved();
+        true
+    }
+
+    fn ai_settings_moved(&mut self) {
+        if !self.agent_summary() {
+            self.drop_missed_backlog();
+        }
+        self.refresh_background_ai();
     }
 
     /// Whether agent labels are shown and asked of a provider (D-11): the
@@ -4250,7 +4261,7 @@ impl Runtime {
                         turn: attempt.and_then(|attempt| {
                             super::memory_promotion::home_turn(
                                 attempt.pull,
-                                agent.activity == "working",
+                                crate::agent_state::is_running(agent),
                                 attempt.ready,
                             )
                         }),

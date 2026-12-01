@@ -9,6 +9,8 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -20,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent_journey import account, daily  # noqa: E402
+from agent_journey import account, daily, runner_python  # noqa: E402
 from agent_journey.cli import require_new_report_folder  # noqa: E402
 from agent_live_check.protection import ProtectionError  # noqa: E402
 from agent_live_check.runtime import kept_login  # noqa: E402
@@ -111,6 +113,73 @@ assert {key: os.environ.get(key) for key in before} == before
         self.assertEqual(done.returncode, 0, done.stderr)
 
 
+class OlderPython(unittest.TestCase):
+    """`request` and `status` are asked over SSH, whose `python3` on macOS is
+    the system's 3.9, under which the runner's code fails to import: on
+    2026-12-01 `status` answered only `failed: TypeError` (runner_python.py)."""
+
+    ENTRY = Path(daily.__file__).parents[1] / "agent-journey-daily.py"
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="journey-python-"))
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.started = []
+
+    def launch_agent(self, interpreter):
+        """The LaunchAgent `setup` writes (daily.plist), set up under `interpreter`."""
+        path = runner_python.launch_agent(self.home)
+        path.parent.mkdir(parents=True)
+        with mock.patch.object(daily.sys, "executable", interpreter), \
+                mock.patch.object(daily, "journey_root", return_value=self.home / "journey"):
+            program = daily.plist({})
+        with open(path, "wb") as stream:
+            plistlib.dump(program, stream)
+
+    def handoff(self, version, executable="/usr/bin/python3"):
+        return runner_python.handoff([str(self.ENTRY), "status"], version=version, executable=executable,
+                                     home=self.home, execv=lambda program, argv: self.started.append((program, argv)))
+
+    def test_an_older_python_starts_the_command_under_the_launch_agents_interpreter(self):
+        self.launch_agent("/opt/runner/bin/python3.14")
+        self.assertIsNone(self.handoff((3, 9, 6)))
+        self.assertEqual(self.started, [("/opt/runner/bin/python3.14",
+                                         ["/opt/runner/bin/python3.14", "-X", "utf8", str(self.ENTRY), "status"])])
+
+    def test_a_python_new_enough_runs_the_command_itself(self):
+        self.launch_agent("/opt/runner/bin/python3.14")
+        self.assertIsNone(self.handoff((3, 12, 0)))
+        self.assertEqual(self.started, [])
+
+    def test_an_older_python_with_no_interpreter_to_start_says_what_it_needs(self):
+        refusal = "agent-journey-daily: needs Python 3.12 or newer"
+        self.assertTrue(self.handoff((3, 9, 6)).startswith(refusal))
+        # Named, but the one already running: starting it again would never end.
+        self.launch_agent("/usr/bin/python3")
+        self.assertTrue(self.handoff((3, 9, 6)).startswith(refusal))
+        self.assertEqual(self.started, [])
+
+    def test_status_prints_the_newest_record(self):
+        record = json.dumps({"format": 1, "request": "0123abcd", "run": "ok"})
+        (self.home / "journey").mkdir()
+        (self.home / "journey" / daily.RECORD).write_text(record)
+        printed = io.StringIO()
+        with mock.patch.object(daily.account, "dedicated", return_value=True), \
+                mock.patch.object(daily, "journey_root", return_value=self.home / "journey"), \
+                contextlib.redirect_stdout(printed):
+            code = daily.main(["status"])
+        self.assertEqual((code, printed.getvalue()), (0, record + "\n"))
+
+    @unittest.skipUnless(Path("/usr/bin/python3").is_file(), "the system Python an SSH command finds")
+    def test_the_system_python_reaches_the_runner(self):
+        # macOS's is 3.9; it hands the command to the LaunchAgent's Python,
+        # whose runner answers, here that this is not the journey account.
+        self.launch_agent(sys.executable)
+        done = subprocess.run(["/usr/bin/python3", str(self.ENTRY), "status"], capture_output=True, text=True,
+                              timeout=60, env={**os.environ, "HOME": str(self.home)})
+        self.assertEqual((done.returncode, done.stdout, done.stderr),
+                         (2, "", "refused: this is not the journey account (scripts/agent_journey/account.py)\n"))
+
+
 class Summary(unittest.TestCase):
     def test_each_agent_reads_as_what_the_journey_saw(self):
         rows = {row["id"]: row for row in daily.summarize(REPORT)}
@@ -150,6 +219,31 @@ class Summary(unittest.TestCase):
             self.assertEqual(daily.check_outside(None, "grok", stream, {}), "usage limit")
         for private in PRIVATE.split():
             self.assertNotIn(private, stream.getvalue())
+
+    def test_a_signed_out_agy_reads_as_login_needed_and_gets_no_prompt(self):
+        # agy 1.5.20 signed out answers a prompt (`-p`) by opening the account's browser on its Google
+        # sign-in; its model list says so and starts nothing, so the prompt is never sent.
+        signed_out = daily.Tail(daily.OUTPUT_TAIL)
+        signed_out.data += (b"Fetching available models...\nError: Please sign in to view available models. "
+                            b"Launch the CLI without arguments to sign in.\n")
+        listed = daily.Tail(daily.OUTPUT_TAIL)
+        listed.data += b"Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+        answered = daily.Tail(daily.OUTPUT_TAIL)
+        answered.data += b"ok\n"
+        for code, models, expected, prompted in ((1, signed_out, "login needed", False), (0, listed, "answers", True)):
+            asked = []
+
+            def step(owner, name, argv, stream, env, seconds, cwd=None, code=code, models=models):
+                asked.append(argv[1:])
+                return (code, models) if argv[1:] == ["models"] else (0, answered)
+            with tempfile.TemporaryDirectory() as root, \
+                    mock.patch.object(daily, "journey_root", return_value=Path(root)), \
+                    mock.patch.object(daily, "step", side_effect=step):
+                (Path(root) / "bin").mkdir()
+                (Path(root) / "bin/agy").write_text("")
+                self.assertEqual(daily.check_outside(None, "agy", io.StringIO(), {}), expected)
+            self.assertEqual(asked[0], ["models"])
+            self.assertEqual(any("-p" in args for args in asked), prompted)
 
     def test_what_an_agent_said_reads_as_its_kind(self):
         for said, kind in (("Claude AI usage limit reached|1764000000", "usage limit"),

@@ -414,14 +414,14 @@ pub enum NodeWork {
 
 /// What `view`, a node of a running mission, is doing now: from its
 /// worker's registration (none or ended is no worker, since `gone_since`;
-/// asleep sleeps) and, for a running one, its agent row's activity
-/// (`working` works, `stopped` rests, or stands stopped when `stopped` says
-/// so); a row Hide cannot see, or whose activity it does not know, says
+/// asleep sleeps) and, for a running one, its agent's turn (working works;
+/// resting, waiting or asking is no work, standing stopped when `stopped`
+/// says so); a row Hide cannot see, or whose turn it cannot read, says
 /// nothing rather than a guess.
 fn node_work(
     mission: &Mission,
     view: &NodeView,
-    row_activity: Option<&str>,
+    row_activity: Option<crate::model::TurnPhase>,
     stopped: Option<&crate::mission_health::WorkerStopped>,
     gone_since: Option<u64>,
 ) -> Option<NodeWork> {
@@ -441,15 +441,15 @@ fn node_work(
         WorkerLife::Ended => None,
         WorkerLife::Asleep => Some(NodeWork::Asleep),
         WorkerLife::Running => match row_activity? {
-            "working" => Some(NodeWork::Working),
-            "stopped" => match stopped {
+            crate::model::TurnPhase::Working => Some(NodeWork::Working),
+            crate::model::TurnPhase::Unknown => None,
+            _ => match stopped {
                 Some(stop) => Some(NodeWork::Stopped {
                     cause: stop.cause.clone(),
                     since_unix_ms: stop.since_unix_ms,
                 }),
                 None => waiting(),
             },
-            _ => None,
         },
     }
 }
@@ -5396,16 +5396,19 @@ impl Runtime {
         hasher.finish()
     }
 
-    /// A mission registration's agent row activity, as its node's `work`
-    /// reads it: none while its machine does not answer, since a device
-    /// that dropped keeps its last rows and they no longer say what the
-    /// agent does (a row Hide cannot see says nothing).
-    fn worker_activity(&self, record: &crate::coordination::AgentRecord) -> Option<&str> {
+    /// Where a mission registration's agent's turn stands, as its node's
+    /// `work` reads it: none while its machine does not answer, since a
+    /// device that dropped keeps its last rows and they no longer say what
+    /// the agent does (a row Hide cannot see says nothing).
+    fn worker_activity(
+        &self,
+        record: &crate::coordination::AgentRecord,
+    ) -> Option<crate::model::TurnPhase> {
         if !self.device_answers(&record.machine) {
             return None;
         }
         self.agent_row(&record.pane_on(self.node.as_str()))
-            .map(|row| row.activity.as_str())
+            .map(|row| row.turn.phase)
     }
 
     /// The mission's device does not answer, so its map shows the last

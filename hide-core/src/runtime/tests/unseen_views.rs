@@ -1059,6 +1059,39 @@ fn each_outside_file_an_agent_opens_is_its_own_row_and_keeps_its_unseen_mark() {
     assert_eq!(listed, [("second.html", true), ("first.html", false)]);
 }
 
+/// Another machine's screen loads an outside HTML file an agent here opened
+/// from a route this machine's daemon reads through the window that granted
+/// it (BROWSER_DISPLAYS, Pages on a paired machine's screen): the core names
+/// that page by the grant and the file's name alone, under the stand-in
+/// root, and names it for no other load.
+#[test]
+fn an_outside_page_is_routed_by_its_grant_and_its_name_alone() {
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    let grant = "c3".repeat(16);
+    let page = open_outside(&mut guard, "recipient", &grant, "room names.html", "page");
+    let (node, checkout) = key();
+    let load = guard
+        .view_displays(&(node.clone(), checkout.clone()))
+        .find(|display| display.id == page)
+        .expect("the outside page's tab")
+        .load;
+    assert_eq!(
+        guard.browser_route_source(&node, &checkout, &page, load),
+        Some(crate::workspace_control::BrowserRouteSource {
+            device_id: node.clone(),
+            checkout_path: "/".into(),
+            url: "file:///room%20names.html".into(),
+            load,
+            grant: Some(grant),
+        })
+    );
+    assert_eq!(
+        guard.browser_route_source(&node, &checkout, &page, load + 1),
+        None
+    );
+}
+
 /// A pane's `N views` lists its Views newest open first, whether or not the
 /// operator has looked at them, and an agent's open again of an older View
 /// brings it back to the top (UI_BEHAVIOR, View openers and comments).

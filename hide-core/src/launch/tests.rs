@@ -35,6 +35,7 @@ fn listed_profile(id: &str, kind: &str, name: &str) -> ProfileSnapshot {
         account: Some(format!("~/.{name}")),
         program: None,
         env_keys: Vec::new(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,

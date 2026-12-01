@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { markdown } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +10,8 @@ import { markdownLive } from "./markdownLivePlugin";
 const views: EditorView[] = [];
 afterEach(() => views.splice(0).forEach((view) => view.destroy()));
 
-function open(doc: string, options: Parameters<typeof markdownLive>[0] = {}): EditorView {
-  const state = EditorState.create({ doc, extensions: [markdown({ extensions: [GFM] }), markdownLive(options)] });
+function open(doc: string, options: Parameters<typeof markdownLive>[0] = {}, more: Extension = []): EditorView {
+  const state = EditorState.create({ doc, extensions: [markdown({ extensions: [GFM] }), markdownLive(options), more] });
   ensureSyntaxTree(state, doc.length, 5000);
   const view = new EditorView({ state, parent: document.body });
   views.push(view);
@@ -65,6 +65,135 @@ describe("markdown live widgets", () => {
   });
 });
 
+describe("markdown live links", () => {
+  const address = "https://mail.naver.com/v2/read/0/108577";
+  const forms = { bare: `- 링크: ${address} (열면 읽음)`, angle: `- 링크: <${address}> (열면 읽음)`, words: `- 링크: [${address}](${address}) (열면 읽음)` };
+  afterEach(() => document.getSelection()?.removeAllRanges());
+
+  /** A text as a conversation draws it (`MarkdownText`): read-only, never revealing; or an editor's. */
+  const text = (doc: string, readOnly: boolean) => {
+    const opened: string[] = [];
+    const files = { base: () => null, openUrl: (url: string) => opened.push(url), openPath: () => {} };
+    const view = readOnly ? open(doc, { reveal: false, files }, [EditorState.readOnly.of(true), EditorView.editable.of(false)]) : open(doc, { files });
+    // jsdom lays nothing out: every press lands on the address's letters.
+    vi.spyOn(view, "posAtCoords").mockReturnValue(doc.indexOf("mail.naver") + 2);
+    return { view, opened };
+  };
+  /** A press on `on`: by default a click on the first link's words and any other press on its line. */
+  const press = (view: EditorView, type: "pointerdown" | "mousedown" | "click", init: MouseEventInit = {}, on?: Element) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, detail: 1, ...init });
+    (on ?? (type === "click" ? view.contentDOM.querySelector(".cm-md-link") : null) ?? view.contentDOM.querySelector(".cm-line")!).dispatchEvent(event);
+    return event;
+  };
+  /** A click as the mouse makes it: a press and its release at the same point, on `on` as `press` picks it. */
+  const click = (view: EditorView, init: MouseEventInit = {}, on?: Element) => {
+    press(view, "pointerdown", init, on ?? view.contentDOM.querySelector(".cm-md-link") ?? undefined);
+    return press(view, "click", init, on);
+  };
+  const words = (view: EditorView) => Array.from(view.contentDOM.querySelectorAll(".cm-md-link"));
+
+  it("opens every form of link on a plain click in a read-only text, through its one opener, and keeps a link's words", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = text(doc, true);
+      press(view, "mousedown");
+      expect(opened).toEqual([]);
+      expect(click(view).defaultPrevented).toBe(true);
+      expect(opened).toEqual([address]);
+      expect(view.contentDOM.querySelector(".cm-md-link")?.textContent).toBe(address);
+    }
+  });
+
+  it("opens the link's own target when its words hold another address, emphasized or between brackets", () => {
+    for (const shown of ["https://mail.naver.com/a", "**https://mail.naver.com/a**", "<https://mail.naver.com/a>"]) {
+      const { view, opened } = text(`[${shown}](https://example.com/b)`, true);
+      for (const link of words(view)) click(view, {}, link);
+      expect(opened.length).toBeGreaterThan(0);
+      expect(new Set(opened)).toEqual(new Set(["https://example.com/b"]));
+    }
+  });
+
+  it("draws and opens a www address over https and an e-mail address as mailto", () => {
+    const { view, opened } = text("보기: www.example.com/a 또는 mail.naver@example.com", true);
+    expect(words(view).map((link) => link.textContent)).toEqual(["www.example.com/a", "mail.naver@example.com"]);
+    for (const link of words(view)) click(view, {}, link);
+    expect(opened).toEqual(["https://www.example.com/a", "mailto:mail.naver@example.com"]);
+  });
+
+  it("draws a link a read-only text has nothing to open for as its words, with no hand, and the editor's as a link", () => {
+    const doc = "[파일](web/src/x.ts) [정의 없음][없다]";
+    const readOnly = text(doc, true).view;
+    expect(words(readOnly)).toHaveLength(0);
+    expect(readOnly.contentDOM.querySelector(".cm-md-plain")?.textContent).toBe("파일");
+    expect(words(text(`intro\n\n${doc}`, false).view).map((link) => link.textContent)).toEqual(["파일"]);
+  });
+
+  it("opens a reference link at its definition's address, and leaves the definition's own address no link", () => {
+    const { view, opened } = text("[문서][r]\n\n[r]: https://example.com/ref", true);
+    expect(words(view).map((link) => link.textContent)).toEqual(["문서"]);
+    click(view);
+    expect(opened).toEqual(["https://example.com/ref"]);
+    click(view, {}, view.contentDOM.querySelectorAll(".cm-line")[2]!);
+    expect(opened).toEqual(["https://example.com/ref"]);
+  });
+
+  it("opens nothing on a click beside a link's words, even where the press's point lands on the link", () => {
+    const { view, opened } = text(forms.bare, true);
+    click(view, {}, view.contentDOM.querySelector(".cm-line")!);
+    expect(opened).toEqual([]);
+  });
+
+  it("opens nothing on a click that ends a drag, on a double-click's second click, or on a shift-click", () => {
+    const { view, opened } = text(forms.bare, true);
+    press(view, "pointerdown", { clientX: 10, clientY: 10 });
+    document.getSelection()!.selectAllChildren(view.contentDOM);
+    press(view, "click", { clientX: 60, clientY: 10 });
+    // A drag that began inside words already selected: the browser lets the selection go on the release.
+    press(view, "pointerdown", { clientX: 10, clientY: 10 });
+    document.getSelection()!.removeAllRanges();
+    press(view, "click", { clientX: 60, clientY: 10 });
+    press(view, "click", { detail: 2 });
+    press(view, "click", { shiftKey: true });
+    expect(opened).toEqual([]);
+  });
+
+  it("opens a link on a click that stayed put inside words still selected, which the browser lets go only after the click", () => {
+    const { view, opened } = text(forms.bare, true);
+    document.getSelection()!.selectAllChildren(view.contentDOM);
+    press(view, "pointerdown", { clientX: 10, clientY: 10 });
+    press(view, "click", { clientX: 12, clientY: 11 });
+    expect(opened).toEqual([address]);
+  });
+
+  it("opens a link once on a modifier-click: on the press, not again on the click", () => {
+    const { view, opened } = text(forms.words, true);
+    press(view, "mousedown", { metaKey: true });
+    click(view, { metaKey: true });
+    expect(opened).toEqual([address]);
+  });
+
+  it("keeps the editor's rule: a plain click opens nothing, a modifier-press opens every form, a bare address too", () => {
+    for (const doc of Object.values(forms)) {
+      const { view, opened } = text(doc, false);
+      click(view);
+      expect(opened).toEqual([]);
+      press(view, "mousedown", { ctrlKey: true });
+      expect(opened).toEqual([address]);
+    }
+  });
+
+  it("draws an autolink as its address alone in a read-only text, and keeps its `<` and `>` in an editor", () => {
+    expect(text(forms.angle, true).view.contentDOM.textContent).toContain(`링크: ${address} (`);
+    expect(text(`intro\n\n${forms.angle}`, false).view.contentDOM.textContent).toContain(`<${address}>`);
+  });
+
+  it("gives a read-only text's links the hand pointer and an editor's none", () => {
+    expect(text(forms.bare, true).view.contentDOM.querySelectorAll(".cm-md-link.cm-md-link-opens")).toHaveLength(1);
+    const editor = text(`intro\n\n${forms.bare}`, false).view;
+    expect(editor.contentDOM.querySelectorAll(".cm-md-link")).toHaveLength(1);
+    expect(editor.contentDOM.querySelectorAll(".cm-md-link-opens")).toHaveLength(0);
+  });
+});
+
 describe("markdown live tables", () => {
   const table = "| 장치 | 질문 |\n|:---|---:|\n| 70년 | 왜 [지금](https://example.com/now)? |";
   const doc = `intro\n\n${table}\n\nend`;
@@ -99,8 +228,20 @@ describe("markdown live tables", () => {
     link.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, metaKey: true }));
     expect(opened).toEqual(["https://example.com/now"]);
     expect(view.state.selection.main.head).toBe(0);
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });
     link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(opened).toEqual(["https://example.com/now"]);
+  });
+
+  it("opens a link in a read-only text's cell on a plain click, never navigating the page", async () => {
+    const opened: string[] = [];
+    const view = open(doc, { reveal: false, files: { base: () => null, openUrl: (url) => opened.push(url), openPath: () => {} } });
+    const link = (await drawn(view)).querySelector("a")!;
+    link.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });
+    link.dispatchEvent(click);
+    expect(opened).toEqual(["https://example.com/now"]);
     expect(click.defaultPrevented).toBe(true);
   });
 

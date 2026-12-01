@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::memory::StartOwed;
 use crate::report::{
     HookSubagent, HookTurn, SUBAGENT_KIND_LIMIT, SUBAGENT_TASK_LIMIT, subagent_words,
 };
@@ -98,6 +99,13 @@ struct Record {
     /// close a background subagent's dialog.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     waiting: Vec<String>,
+    /// What the session's start did not give its agent and a later prompt
+    /// still owes it ([`crate::memory::StartOwed`]): kept by the session's
+    /// own start and prompt hooks ([`owe_start`]) through every [`change`]
+    /// of the session. A plugin's totals ([`store`]) carry none: its plugin
+    /// asks for the index again with each prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_owed: Option<StartOwed>,
 }
 
 /// A subagent the main agent asked for that has not started yet: the kind it
@@ -359,6 +367,10 @@ pub struct SubagentInput {
     /// The task `background_tasks` gives each running subagent it lists
     /// (`description`), by id.
     pub tasks: Vec<(String, String)>,
+    /// How many tasks that are not subagents `background_tasks` lists as
+    /// running (a shell the agent started in the background), when the input
+    /// has that list: the turn waits on them as it ends.
+    pub background: Option<u32>,
     /// The kind of subagent the event is about (`agent_type`).
     pub kind: Option<String>,
     /// The turn the event is about (Codex's `turn_id`).
@@ -439,6 +451,13 @@ impl SubagentInput {
         else {
             return Self::default();
         };
+        let background = input.background_tasks.as_ref().map(|tasks| {
+            let running = tasks.iter().filter(|task| {
+                task.status.as_deref() == Some("running")
+                    && task.kind.as_deref().is_some_and(|kind| kind != "subagent")
+            });
+            u32::try_from(running.count()).unwrap_or(u32::MAX)
+        });
         let running: Option<Vec<Task>> = input.background_tasks.map(|tasks| {
             tasks
                 .into_iter()
@@ -460,6 +479,7 @@ impl SubagentInput {
                 .filter_map(|task| Some((task.id.clone()?, task.description.clone()?)))
                 .collect(),
             running: running.map(|tasks| tasks.into_iter().filter_map(|task| task.id).collect()),
+            background,
             kind: input.agent_type,
             turn: input.turn_id,
             source: input.source,
@@ -684,6 +704,8 @@ pub struct SessionState {
     pub turn: Option<HookTurn>,
     /// Its open approvals.
     pub waiting: Vec<String>,
+    /// What its start still owes it ([`owe_start`]).
+    pub start_owed: Option<StartOwed>,
 }
 
 pub fn session_state(home: &Path, pane_id: &str, who: Reporter<'_>) -> Option<SessionState> {
@@ -693,7 +715,64 @@ pub fn session_state(home: &Path, pane_id: &str, who: Reporter<'_>) -> Option<Se
         session: record.session.clone(),
         turn: record.turn,
         waiting: record.waiting.clone(),
+        start_owed: record.start_owed,
     })
+}
+
+/// Keeps `owed`, what the start of `who`'s session still owes it, in the
+/// session's record of the pane's file, under the lock every change holds.
+/// A session that names none has no record to keep it in, and one with
+/// nothing owed and no record gets none.
+pub fn owe_start(
+    home: &Path,
+    pane_id: &str,
+    who: Reporter<'_>,
+    owed: Option<StartOwed>,
+) -> io::Result<()> {
+    owe_start_in(&crate::route::pane_records(home)?, pane_id, who, owed)
+}
+
+/// [`owe_start`] in a records folder named directly.
+pub fn owe_start_in(
+    records: &Path,
+    pane_id: &str,
+    who: Reporter<'_>,
+    owed: Option<StartOwed>,
+) -> io::Result<()> {
+    if who.session.is_none() {
+        return Ok(());
+    }
+    let path = record_path_in(records, pane_id);
+    if owed.is_none() && !path.is_file() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        hide_platform::fs::private::create_dir_all(parent)?;
+    }
+    let held = hold_in(records, hide_platform::fs::lock::Mode::Exclusive)?;
+    let mut file = read_lenient(&path);
+    match file.sessions.iter_mut().rfind(|record| record.is(who)) {
+        Some(record) if record.start_owed == owed => return Ok(()),
+        Some(record) => record.start_owed = owed,
+        None if owed.is_none() => return Ok(()),
+        // The start's own report makes the session's record after this; the
+        // one written here is that record, found by the session it names.
+        None => {
+            file.sessions.push(Record {
+                version: Some(HOOK_VERSION),
+                agent: who.agent.map(str::to_owned),
+                session: who.session.map(str::to_owned),
+                start_owed: owed,
+                ..Record::default()
+            });
+            if file.sessions.len() > SESSIONS_PER_PANE {
+                file.sessions.remove(0);
+            }
+        }
+    }
+    write_file(&path, &file)?;
+    drop(held);
+    Ok(())
 }
 
 /// One tool event's call, as far as its input was read: whether a subagent
@@ -1499,6 +1578,48 @@ mod tests {
                 done: 1
             }
         );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What a start owes is its session's own: the start's report and the
+    /// session's later events keep it, another session of the pane owes
+    /// nothing by it, and it is gone once given.
+    #[test]
+    fn what_a_start_owes_stays_with_its_session_until_it_is_given() {
+        let root = home("start-owed");
+        let pane = "w7B:pM";
+        let owed = |who| session_state(&root, pane, who).and_then(|state| state.start_owed);
+        // Nothing owed and no record: none is made.
+        owe_start(&root, pane, WHO, None).unwrap();
+        assert_eq!(session_state(&root, pane, WHO), None);
+        owe_start(&root, pane, WHO, Some(StartOwed::Index)).unwrap();
+        change(&root, pane, Change::SessionStarted, WHO).unwrap();
+        change(&root, pane, Change::Started(None), WHO).unwrap();
+        assert_eq!(owed(WHO), Some(StartOwed::Index));
+        let next = Reporter {
+            session: Some("session-b"),
+            ..WHO
+        };
+        change(&root, pane, Change::SessionStarted, next).unwrap();
+        assert_eq!(owed(next), None);
+        assert_eq!(owed(WHO), Some(StartOwed::Index));
+        owe_start(&root, pane, WHO, None).unwrap();
+        assert_eq!(owed(WHO), None);
+        // The count the session's events made is still its own.
+        assert_eq!(
+            records(&root, pane)
+                .iter()
+                .find(|record| record.session.as_deref() == WHO.session)
+                .map(|record| record.counters.working),
+            Some(1)
+        );
+        // A session that names none has no record to keep it in.
+        let blind = Reporter {
+            session: None,
+            ..WHO
+        };
+        owe_start(&root, "w7B:pN", blind, Some(StartOwed::Whole)).unwrap();
+        assert_eq!(session_state(&root, "w7B:pN", blind), None);
         fs::remove_dir_all(&root).unwrap();
     }
 

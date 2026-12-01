@@ -18,6 +18,13 @@ sys.excepthook = lambda kind, value, trace: report(kind)
 threading.excepthook = lambda failure: report(failure.exc_type)
 
 if __name__ == "__main__":
+    # Before the runner is imported, which an older Python cannot read.
+    from agent_journey.runner_python import handoff
+
+    refusal = handoff(sys.argv)
+    if refusal:
+        sys.stderr.write(refusal + "\n")
+        sys.exit(2)
     from agent_journey.daily import main
 
     sys.exit(main())

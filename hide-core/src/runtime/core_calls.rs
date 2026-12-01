@@ -157,7 +157,13 @@ impl Runtime {
         }
     }
 
-    fn peer_keyed(&self, key: &str) -> Result<&PeerMachine, String> {
+    /// The connection to the other cores, for a worker that asks one off
+    /// the lock; none in a core no daemon gave one.
+    pub(super) fn core_link(&self) -> Option<Arc<dyn CoreLink>> {
+        self.core_letters.link.clone()
+    }
+
+    pub(super) fn peer_keyed(&self, key: &str) -> Result<&PeerMachine, String> {
         self.snapshot
             .navigator
             .peers

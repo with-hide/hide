@@ -95,7 +95,7 @@ fn read_open_ask(agent: &SidebarAgentSnapshot) -> bool {
         && agent.group != "needs_you"
         && !agent.blocked
         && !agent.unread
-        && agent.activity != "working"
+        && !super::is_running(agent)
         && agent.resolved.is_none()
         && ask_stamp(agent).is_some()
 }
@@ -143,7 +143,7 @@ pub(crate) fn resolve_refusal(agent: &SidebarAgentSnapshot) -> Option<&'static s
 /// with nothing left to see: an unread finish stays under 읽을 것 and a wait
 /// under 대기, rather than resting with a mark that says otherwise.
 pub(crate) fn auto_resolvable(agent: &SidebarAgentSnapshot, input_after: Option<u64>) -> bool {
-    if agent.activity != "stopped"
+    if agent.turn.phase != crate::model::TurnPhase::Resting
         || agent.blocked
         || agent.demand != "none"
         || agent.group != "seen"

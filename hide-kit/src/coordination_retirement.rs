@@ -348,7 +348,7 @@ fn home_anchor(home: &Path, path: &Path) -> Result<PathBuf, KitRefusal> {
         return Ok(home.to_path_buf());
     }
     // Resolve only the selected anchor, never a child that may redirect a read.
-    let resolved = fs::canonicalize(home).map_err(|error| {
+    let resolved = hide_platform::fs::identity::canonical(home).map_err(|error| {
         KitRefusal::unsafe_path(home, format!("HOME authority cannot be inspected: {error}"))
     })?;
     if path.starts_with(&resolved) {
@@ -397,7 +397,7 @@ fn run_state_anchor(target: &KitTarget, path: &Path) -> Result<PathBuf, KitRefus
         return Ok(anchor);
     }
     for root in &target.retirement_projects {
-        if let Ok(resolved) = fs::canonicalize(root)
+        if let Ok(resolved) = hide_platform::fs::identity::canonical(root)
             && authorized(&resolved)
         {
             return Ok(resolved);

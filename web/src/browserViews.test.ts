@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressShown, addressUrl, browserDisplays, defaultBrowserAddress, fileUrl, hostKey, isHtmlFile, parseWorkspaceKey, placements, retainedRow, stillFits, stillWanted, withoutClosed } from "./browserViews";
+import { addressShown, addressUrl, browserDisplays, defaultBrowserAddress, fileUrl, hostKey, isHtmlFile, outsideInInventory, outsidePageAddress, parseWorkspaceKey, placements, retainedRow, stillFits, stillWanted, withoutClosed } from "./browserViews";
 import type { ViewLayoutSnapshot } from "./snapshot";
 import { workspaceKey } from "./viewLayout";
 
@@ -40,17 +40,17 @@ describe("open in default browser", () => {
     }
   });
 
-  it("offers no loopback page of another machine, whose localhost the default browser would read as this one's", () => {
+  it("offers no local-network page of another machine in this machine's default browser", () => {
     for (const address of ["http://localhost:8765/", "http://LOCALHOST.:8765/", "http://127.0.0.1:8765/a", "http://127.42.0.9/", "http://[::1]:8765/", "http://[::ffff:127.0.0.1]:8765/", "http://[::127.0.0.1]/", "http://0.0.0.0:8765/", "http://[::]:8765/", "http://[::ffff:0.0.0.0]:8765/"]) {
       expect(defaultBrowserAddress(address, "devbox", "mac")).toBeNull();
       expect(defaultBrowserAddress(address, "mac", "mac")).not.toBeNull();
     }
     expect(defaultBrowserAddress("https://example.com/", "devbox", "mac")).toBe("https://example.com/");
     expect(defaultBrowserAddress("http://localhost.example.com/", "devbox", "mac")).toBe("http://localhost.example.com/");
-    // A device's LAN page loads from this machine's network in the display
-    // too, so the default browser opens the same page (#3086).
-    expect(defaultBrowserAddress("http://[::ffff:10.0.0.1]/", "devbox", "mac")).toBe("http://[::ffff:a00:1]/");
-    expect(defaultBrowserAddress("http://printer.local/", "devbox", "mac")).toBe("http://printer.local/");
+    for (const address of ["http://[::ffff:10.0.0.1]/", "http://printer.local/", "http://printer/", "http://100.64.0.1/", "http://169.254.169.254/"]) {
+      expect(defaultBrowserAddress(address, "devbox", "mac")).toBeNull();
+      expect(defaultBrowserAddress(address, "mac", "mac")).not.toBeNull();
+    }
   });
 
   // In another computer's screen the default browser is the showing
@@ -104,6 +104,29 @@ describe("placing pages", () => {
       ] } },
     } as unknown as ViewLayoutSnapshot;
     expect(browserDisplays(outside)).toEqual([{ id: "e1", area_id: "a1", url: "", load: 2, grant }]);
+  });
+
+  it("names an outside HTML file's page in another machine's screen by its route's address, as the core spells it, and never its grant", () => {
+    const outside = {
+      root: { area: { id: "a1", active: "e1", displays: [
+        { id: "e1", kind: "external", path: "", load: 2, external: { grant: "0".repeat(32), name: "room names.html", kind: "html" } },
+        { id: "e2", kind: "external", path: "", load: 1, external: { grant: "f".repeat(32), name: "shot.png", kind: "image" } },
+      ] } },
+    } as unknown as ViewLayoutSnapshot;
+    // hide-core's `an_outside_page_is_routed_by_its_grant_and_its_name_alone` holds the same spelling.
+    expect(outsidePageAddress("room names.html")).toBe("file:///room%20names.html");
+    expect(browserDisplays(outside, true)).toEqual([{ id: "e1", area_id: "a1", url: "file:///room%20names.html", load: 2 }]);
+  });
+
+  it("knows an outside file's page by the core's inventory, which names it with no address", () => {
+    const workspace = { device_id: "local", path: "/Users/example/project" };
+    const inventory = [
+      { ...workspace, view_id: "e1", area_id: "a1", url: null, load: 0 },
+      { ...workspace, view_id: "d1", area_id: "a1", url: "https://example.com/", load: 1 },
+    ];
+    expect(outsideInInventory(inventory, workspaceKey(workspace), "e1")).toBe(true);
+    expect(outsideInInventory(inventory, workspaceKey(workspace), "d1")).toBe(false);
+    expect(outsideInInventory(inventory, workspaceKey({ ...workspace, path: "/other" }), "e1")).toBe(false);
   });
 
   it("reads back the Workspace a host key names", () => {

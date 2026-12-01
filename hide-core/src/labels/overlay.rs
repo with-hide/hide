@@ -17,6 +17,7 @@ use hide_session::turns::Waiting;
 use super::analysis::LabelEnd;
 use super::facts::SessionFacts;
 use super::store::{self, PaneRecord, WakeRead};
+use crate::agent_state::agent_turn::Record;
 use crate::request_view::RowFacts;
 use crate::sidebar::{
     AgentLabel, SessionAgentPayload, SessionAgentSessionPayload, SessionSnapshotPayload,
@@ -274,8 +275,7 @@ impl LabelOverlay {
             if !label.proves(reference.as_deref()) {
                 if let Some(seq) = unrecorded {
                     agent.facts = Some(RowFacts {
-                        turn_ended: Some(hide_session::turns::TurnEnded::Unanswered),
-                        record_seq: Some(seq),
+                        record: Record::unrecorded(seq),
                         ..RowFacts::default()
                     });
                 }
@@ -296,7 +296,6 @@ impl LabelOverlay {
                 agent.agent.as_deref().unwrap_or_default(),
                 agent.agent_session.as_ref(),
             );
-            facts.awaiting_operator = awaiting_operator;
             facts.user_turn = label.user_turn.as_ref().map(|(_, fact)| fact.clone());
             // What the record says of the turn's end, its answered calls, the
             // agent's own question and the background work it left holds
@@ -304,30 +303,35 @@ impl LabelOverlay {
             // of its screen) writes nothing in the session. The state it was
             // read under goes with it, so whoever orders it against a turn
             // (`agent_hooks::facts`, `agent_state::agent_turn`) can.
-            facts.record_seq = label.turn.map(|(seq, _)| seq);
-            facts.answered_calls = label
-                .answered_calls
-                .as_ref()
-                .map(|(_, calls)| calls.clone())
-                .unwrap_or_default();
-            facts.turn_ended = label.turn_ended.map(|(_, ended)| ended);
-            if let Some(seq) = unrecorded.filter(|_| facts.turn_ended.is_none()) {
-                facts.turn_ended = Some(hide_session::turns::TurnEnded::Unanswered);
-                facts.record_seq = Some(seq);
-            }
+            facts.record = match (label.turn_ended, unrecorded) {
+                (None, Some(seq)) => Record::unrecorded(seq),
+                (ended, _) => Record::read(
+                    label.turn.map(|(seq, _)| seq),
+                    ended.map(|(_, ended)| ended),
+                    label
+                        .answered_calls
+                        .as_ref()
+                        .map(|(_, calls)| calls.clone())
+                        .unwrap_or_default(),
+                ),
+            };
+            facts.record = std::mem::take(&mut facts.record).awaiting_operator(awaiting_operator);
             if let Some((_, read)) = label.wake.as_ref() {
                 let live = read
                     .expiries
                     .iter()
                     .filter(|expiry| expiry.is_none_or(|at| at > now));
-                facts.wake_devices = u32::try_from(live.count()).unwrap_or(u32::MAX);
-                facts.wake_subagents = read.subagents;
-                facts.wake_vanished = read.vanished;
+                facts.record = std::mem::take(&mut facts.record).wake(
+                    u32::try_from(live.count()).unwrap_or(u32::MAX),
+                    read.subagents,
+                    read.vanished,
+                );
             }
-            facts.turn_end_unread =
-                agent.state_change_seq.is_some() && label.turn_end_owed == agent.state_change_seq;
+            facts.record = std::mem::take(&mut facts.record).end_unread(
+                agent.state_change_seq.is_some() && label.turn_end_owed == agent.state_change_seq,
+            );
             if let Some(summary) = &label.summary {
-                let working = agent.agent_status.as_deref() == Some("working");
+                let working = crate::agent_state::agent_turn::label_end_past(agent);
                 let asking = summary.end == Some(LabelEnd::Question);
                 // A pane draws a provider's refusal as the block it is for
                 // the operator now; only the session record tells the two
@@ -397,15 +401,8 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
         end: None,
         line: None,
         recent_turns: Vec::new(),
-        awaiting_operator: false,
         user_turn: None,
-        wake_devices: 0,
-        wake_subagents: 0,
-        turn_end_unread: false,
-        wake_vanished: false,
-        turn_ended: None,
-        answered_calls: Vec::new(),
-        record_seq: None,
+        record: Record::default(),
         asks_again: Vec::new(),
     }
 }

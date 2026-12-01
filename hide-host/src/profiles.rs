@@ -804,6 +804,12 @@ fn listed(home: &Path, file: &File, judged: Judged, values: bool) -> ProfileList
                 account: profile.account.clone(),
                 program: profile.program.clone(),
                 env_keys: profile.env.iter().map(|(key, _)| key.clone()).collect(),
+                empty_env_keys: profile
+                    .env
+                    .iter()
+                    .filter(|(_, value)| value.is_empty())
+                    .map(|(key, _)| key.clone())
+                    .collect(),
                 env: values.then(|| profile.env.clone()),
                 version: profile.version,
                 removing: stored.removing,
@@ -1190,14 +1196,11 @@ fn new_id(file: &File, kind: &str, name: &str) -> ProfileId {
 }
 
 fn log(kind: &str, reason: &str) {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "profiles",
-            "kind": kind,
-            "reason": reason,
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "profiles",
+        "kind": kind,
+        "reason": reason,
+    }));
 }
 
 #[cfg(test)]

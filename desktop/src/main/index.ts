@@ -59,7 +59,6 @@ if (!app.requestSingleInstanceLock()) {
   let desk = false;
   const showMenu = (registry: readonly Command[]) => {
     current = registry;
-    host.setBrowserRegistry(registry);
     const key = JSON.stringify([language.language, desk, registry.map((command) => command.electron)]);
     if (key === shown) return;
     shown = key;
@@ -82,6 +81,7 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     if (resolved.diagnostic) log.event("bindings.defaults", { detail: resolved.diagnostic });
+    host.setBindings(resolved.stored, resolved.registry);
     showMenu(resolved.registry);
   });
 
