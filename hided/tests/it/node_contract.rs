@@ -185,7 +185,7 @@ impl Device {
             .unwrap();
         // The canonical path: the install refuses a link among a state
         // folder's parents, and `/tmp` is one on macOS.
-        let base = fs::canonicalize(root.path()).unwrap();
+        let base = hide_platform::fs::identity::canonical(root.path()).unwrap();
         let home = base.join("h");
         let project = home.join("project");
         fs::create_dir_all(&project).unwrap();

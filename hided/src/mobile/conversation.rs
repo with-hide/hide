@@ -1418,7 +1418,7 @@ mod tests {
     impl Session {
         fn new(lines: &[String]) -> Self {
             let home = tempfile::tempdir().unwrap();
-            let root = home.path().canonicalize().unwrap();
+            let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
             let cwd = root.join("app");
             std::fs::create_dir(&cwd).unwrap();
             let path = root.join(format!(".claude/projects/-work-app/{ID}.jsonl"));
@@ -1474,7 +1474,8 @@ mod tests {
                     )
                 }
                 Agent::Omp => {
-                    let temp = std::env::temp_dir().canonicalize().unwrap();
+                    let temp =
+                        hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
                     let relative = session
                         .cwd
                         .strip_prefix(temp)

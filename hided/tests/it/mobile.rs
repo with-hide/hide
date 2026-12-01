@@ -1278,7 +1278,9 @@ async fn a_start_the_sheet_never_offered_is_refused_by_the_daemon() {
 /// start sheet has a target (Hide keeps no Home to start in: PRD
 /// retire-hide-home D-01). It needs no pane, so no holder starts.
 fn seed_project(dir: &Path) {
-    let project = dir.canonicalize().unwrap().join("work");
+    let project = hide_platform::fs::identity::canonical(dir)
+        .unwrap()
+        .join("work");
     std::fs::create_dir_all(&project).unwrap();
     let state = dir.join("state");
     std::fs::create_dir_all(&state).unwrap();

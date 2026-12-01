@@ -455,7 +455,7 @@ async fn every_letter_a_guests_pane_sends_through_the_faults_lands_in_its_ledger
     let root = crate::fixtures::fixture_root("hf");
     // A core lists a checkout by its real path, and `/tmp` is a link on
     // macOS.
-    let base = root.path().canonicalize().unwrap();
+    let base = hide_platform::fs::identity::canonical(root.path()).unwrap();
     let at = |name: &str| base.join(name);
     let mut relay = Relay::new(relay_program, &base);
     let built = Path::new(env!("CARGO_BIN_EXE_hided")).parent().unwrap();
