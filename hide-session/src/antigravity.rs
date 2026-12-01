@@ -78,9 +78,21 @@ pub fn valid_id(id: &str) -> bool {
 
 /// The transcript of conversation `id`, built from the id alone.
 pub fn transcript(home: &Path, id: &str) -> PathBuf {
-    TRANSCRIPT
-        .iter()
-        .fold(directory(home, id), |path, name| path.join(name))
+    transcript_in(directory(home, id))
+}
+
+fn transcript_in(folder: PathBuf) -> PathBuf {
+    TRANSCRIPT.iter().fold(folder, |path, name| path.join(name))
+}
+
+/// The session file a listing of agy's conversations folder takes for
+/// `entry`, one of that folder's own entries: a conversation folder, named
+/// by its id, gives its transcript, and never the tool output and artifacts
+/// beside it; any other entry gives none. Every listing that walks agy's
+/// folder (links, usage) takes its files here.
+pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
+    let id = entry.file_name()?.to_str()?;
+    valid_id(id).then(|| transcript_in(entry.to_path_buf()))
 }
 
 /// The conversation id a transcript path names.
@@ -538,12 +550,36 @@ pub(crate) fn parse_line(item: &Value) -> LineResult {
         Some("SYSTEM_MESSAGE" | "EPHEMERAL_MESSAGE") => {
             event("user", EventKind::Injected, content.trim())
         }
-        // A tool's result names no tool; only the addresses it printed count.
-        Some("GENERIC") if !content.is_empty() => {
-            LineResult::Sightings(crate::sightings_in(&[content], at))
-        }
+        // A tool's result names no tool; only the addresses it printed count,
+        // at the time the tool ended.
+        Some("GENERIC") if !content.is_empty() => LineResult::Sightings(crate::sightings_in(
+            &[content],
+            completed_at(content).unwrap_or(at),
+        )),
         _ => LineResult::Ignore,
     }
+}
+
+/// When a result step's tool ended, from the timing header agy writes at
+/// the top of the step (`Completed At: 2026-12-01T16:53:15+09:00`). The
+/// step's own `created_at` is when the tool started (agy 1.4 and later), so
+/// a `gh pr create` that ran 53 s printed its address 53 s after it; read
+/// at its start, the print fell outside the time a pull request is judged
+/// made by.
+fn completed_at(content: &str) -> Option<u64> {
+    content
+        .lines()
+        .take_while(|line| timing_line(line))
+        .find_map(|line| line.strip_prefix(COMPLETED))
+        .and_then(|value| crate::parse_rfc3339_unix_ms(value.trim()))
+}
+
+const COMPLETED: &str = "Completed At: ";
+
+/// A line of the timing header agy writes at the top of a result step,
+/// before the tool's own text.
+pub(crate) fn timing_line(line: &str) -> bool {
+    line.starts_with("Created At: ") || line.starts_with(COMPLETED)
 }
 
 /// A prompt the operator typed: a `USER_INPUT` step a hook did not inject
