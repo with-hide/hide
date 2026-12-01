@@ -4,12 +4,15 @@
 //! fallback that cannot panic until that log is installed.
 //!
 //! The role that owns the process's log installs it once ([`install`]) before
-//! it starts work: the daemon hands in `hide_core::diagnostics::emit`, a
-//! device's node the forward over its link, a guest node its own. A process
-//! that installs none (the `hide` command, a pane holder, a hook) writes to
-//! standard error, a write whose failure is ignored: `eprintln!` panics on
-//! that failure, and a login item's stderr is `Logs/core.log`, so a full disk
-//! panicked under a lock on 2026-11-27 (`clippy.toml`).
+//! it starts work: the daemon's `hide_core::diagnostics::install` hands in the
+//! core's log, a device's node the forward over its link, a guest node and a
+//! pane holder their own. A process that installs none (the `hide` command, a
+//! hook) writes to standard error, a write whose failure is ignored:
+//! `eprintln!` panics on that failure, and a login item's stderr is
+//! `Logs/core.log`, so a full disk panicked under a lock on 2026-11-27
+//! (`clippy.toml`). A line written on a path that must never block (a drop,
+//! the reaper, a job's notices) falls back instead to the write that never
+//! blocks ([`emit_never_blocking`]), which drops what does not fit at once.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,20 +35,12 @@ impl Slot {
         }
     }
 
-    /// The first install holds; the same sink again changes nothing. Another
-    /// sink is refused, answers false and is said once through the sink that
-    /// holds, so a role that installs the wrong log is never silent.
+    /// The first install holds. Any later one is refused, answers false and
+    /// is said once through the sink that holds, so a role that installs a
+    /// second log is never silent.
     fn install(&self, sink: fn(Value), fallback: fn(&Value)) -> bool {
         match self.sink.set(sink) {
             Ok(()) => true,
-            Err(_)
-                if self
-                    .sink
-                    .get()
-                    .is_some_and(|held| std::ptr::fn_addr_eq(*held, sink)) =>
-            {
-                true
-            }
             Err(_) => {
                 if !self.refusal_said.swap(true, Ordering::Relaxed) {
                     self.emit(
@@ -76,7 +71,7 @@ macro_rules! diagnostic {
 }
 
 /// Sends every later record to `sink`. The first install holds for the life
-/// of the process; another sink is refused and answers false.
+/// of the process; any later one is refused and answers false.
 pub fn install(sink: fn(Value)) -> bool {
     SLOT.install(sink, to_stderr)
 }
@@ -84,6 +79,15 @@ pub fn install(sink: fn(Value)) -> bool {
 /// Sends `record` to the installed log, or writes it to standard error.
 pub fn emit(record: Value) {
     SLOT.emit(record, to_stderr);
+}
+
+/// [`emit`] for a path that must never block: with no log installed, the
+/// line goes to standard error only as far as a write that never blocks takes
+/// it (`process::sys::diagnose`), and is dropped otherwise.
+pub(crate) fn emit_never_blocking(record: Value) {
+    SLOT.emit(record, |record| {
+        crate::process::diagnose(&format!("{record}\n"))
+    });
 }
 
 /// Writes `record` to standard error, for a sink that has nowhere else to
@@ -126,14 +130,13 @@ mod tests {
             .push(format!("fallback {}", record["kind"]));
     }
 
-    /// A record before an install goes to the one fallback; the first install
-    /// holds, the same sink again changes nothing, and another is refused and
-    /// said once through the sink that holds.
+    /// A record before an install goes to the fallback; the first install
+    /// holds, and any later one is refused and said once through the sink
+    /// that holds.
     #[test]
     fn a_process_has_one_sink_and_one_fallback_before_it() {
         let slot = Slot::new();
         slot.emit(json!({"kind": "early"}), fall_back);
-        assert!(slot.install(first, fall_back));
         assert!(slot.install(first, fall_back));
         slot.emit(json!({"kind": "late"}), fall_back);
         assert!(!slot.install(second, fall_back));
