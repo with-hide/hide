@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import type { Actions } from "./actions";
 import type { ArchiveOffer } from "./archive";
 import type { MenuEntry } from "./components/entry-menu";
-import { revisitMenuItem, starred } from "./components/revisit-mark";
+import { revisitMenuItem, revisitOffer, starred, type RevisitOffer } from "./components/revisit-mark";
 import type { AgentRow } from "./snapshot";
 
 /**
@@ -17,10 +17,6 @@ export type SessionMenuId = "record" | "revisit" | "put_away" | "resolve" | "arc
 export type SessionMenuOffer = {
   /** The row's session has a record to open. */
   record: boolean;
-  /** The row is a task's root, the only row that takes 다시 볼 것, 치우기 and 세션 보관. */
-  root: boolean;
-  /** The core would resolve the session now (`sessionResolvable`). */
-  resolvable: boolean;
   /** The row's device is not connected: the items that act on the session are drawn disabled. */
   disabled: boolean;
   /** 세션 보관 for the row, from `archiveOffer`; a row that is not a root draws none. */
@@ -34,16 +30,26 @@ export type SessionMenu = {
   archive: MenuEntry<"archive"> | null;
 };
 
+/** The two session entries the pane and both sidebar lists share. The pane
+ * also shows an unavailable archive offer explaining how a child is archived. */
+export function sessionManagementItems(revisit: RevisitOffer, archive: ArchiveOffer, t: (key: "taskLens.menu.revisit" | "taskLens.menu.revisitDone" | "archive.menu.archive") => string) {
+  return {
+    revisit: revisit === "hidden" ? null : revisitMenuItem(revisit, t),
+    archive: archive.kind === "hidden" ? null : { id: "archive" as const, icon: "archive" as const, label: t("archive.menu.archive"), unavailable: archive.unavailable },
+  };
+}
+
 export function sessionMenu(agent: AgentRow, offer: SessionMenuOffer, t: TFunction<"translation">): SessionMenu {
   const off = offer.disabled ? "" : null;
   const actions: MenuEntry<"revisit" | "put_away" | "resolve">[] = [];
-  if (offer.root) actions.push({ ...revisitMenuItem(starred(agent) ? "done" : "star", (key) => t(key)), unavailable: off });
-  if (offer.root && readAsk(agent)) actions.push({ id: "put_away", icon: "put_away", label: t("taskLens.menu.putAway"), unavailable: off });
-  if (offer.resolvable) actions.push({ id: "resolve", icon: "check", label: t("agentSessions.resolve"), unavailable: off });
+  const shared = sessionManagementItems(revisitOffer(agent), offer.archive, (key) => t(key));
+  if (shared.revisit) actions.push({ ...shared.revisit, unavailable: off });
+  if (shared.revisit && readAsk(agent)) actions.push({ id: "put_away", icon: "put_away", label: t("taskLens.menu.putAway"), unavailable: off });
+  if (shared.revisit && sessionResolvable(agent)) actions.push({ id: "resolve", icon: "check", label: t("agentSessions.resolve"), unavailable: off });
   return {
     record: { id: "record", icon: "record", label: t("taskLens.menu.record"), unavailable: offer.record ? null : "" },
     actions: actions.map((item, index) => (index === 0 ? { ...item, separated: true } : item)),
-    archive: offer.root && offer.archive.kind === "offered" ? { id: "archive", icon: "archive", label: t("archive.menu.archive"), unavailable: offer.archive.unavailable, separated: true } : null,
+    archive: shared.revisit && shared.archive ? { ...shared.archive, separated: true } : null,
   };
 }
 

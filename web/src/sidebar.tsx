@@ -63,9 +63,8 @@ import { commandLabel } from "./shortcutLabels";
 import type { Digit } from "./shortcuts";
 import { contextAgents, contextWorkspaces, deviceCatalogLine, remoteContext, remoteView } from "./remote";
 import { agentReference } from "./agentReference";
-import { revisitOffer } from "./components/revisit-mark";
 import { archiveOffer } from "./archive";
-import { chooseSessionItem, sessionMenu, sessionResolvable } from "./sessionMenu";
+import { chooseSessionItem, sessionMenu } from "./sessionMenu";
 import { sessionOfAgent } from "./sessionWork";
 import { agentMenu, checkoutMenu, checkoutRemoving, FOLDER_CHECKOUT_ITEMS, folderMenu, primaryCheckout, projectMenu, type MenuHost, type MenuItem } from "./workspaceManage";
 import { projectIssueSource, settingsTarget } from "./projectSettings";
@@ -1873,12 +1872,8 @@ function useAgentRowMenu(actions: Actions): AgentRowMenu {
         const state = useShellStore.getState();
         const number = agentNumber(state, agent.pane_id, useUiStore.getState());
         const chord = number === null ? "" : commandLabel(`select_agent_${number}`, state.rest?.ui_state);
-        // The 태스크 list's row offers the same session items (`sessionMenu`); a root is one the operator owns, as on its pane.
-        const root = revisitOffer(agent) !== "hidden";
         const session = sessionMenu(agent, {
           record: sessionOfAgent(agent) !== null,
-          root,
-          resolvable: root && sessionResolvable(agent),
           disabled: !deviceConnected(state.rest, agent.device_id),
           archive: archiveOffer(state.rest, agent, t),
         }, t);

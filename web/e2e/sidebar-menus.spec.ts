@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentIn, checkoutAt, closePane, openProject, startAgentInCheckout, tabOfPane, tabsOf, withControl } from "./daemon-actions";
 import { startEngine, type EngineServer } from "./engine-fixture";
-import { setAgentSession } from "./fixture-agents";
+import { setAgentSession, setAgentState } from "./fixture-agents";
 import type { HidedControl } from "./hided-control.mjs";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
 import { waitForTerminal } from "./group-start-helper";
@@ -311,16 +311,13 @@ test("Set as default checkout moves the home glyph and the first place to the wo
 });
 
 test("the agent row's menu copies the session id and the agent's reference with the pane's id", async ({ page }) => {
-  const { agentRow, worktreePane, stop } = await startMenus(page);
+  const { agentRow, worktreePane, daemon, stop } = await startMenus(page);
   try {
-    // B7, B8
+    // Keep the agent working so Resolve is absent for the entire assertion.
+    await setAgentState(daemon, worktreePane, "working");
     await expect(agentRow).toBeVisible();
     let menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
-    // The session's items are the 태스크 list row's (sessionMenu); 해결 depends on whether the agent is working, so only the fixed ones are named.
-    const lines = await menuLines(menu);
-    expect(lines.slice(0, 2)).toEqual(["Show", "View record"]);
-    expect(lines).toEqual(expect.arrayContaining(["Revisit later", "Archive session"]));
-    expect(lines.slice(-4)).toEqual(["Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    await expect.poll(() => menuLines(menu)).toEqual(["Show", "View record", "─", "Revisit later", "─", "Archive session", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
     await screenshot(page, "sidebar-menus-agent-dark");
     await page.locator('[data-menu-item="copy_session_id"]').click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(SESSION);

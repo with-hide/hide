@@ -302,10 +302,10 @@ describe("row menus", () => {
 
   it("draws the session's items the 태스크 list's row draws between Show and the copies", () => {
     const agent = legacyAgentRow({ id: "a", pane_id: "p1", identity_label: "배포 전 확인", agent_kind: "claude", mark: "going", group: "working", status_code: "working" as const, changed_at_unix_ms: null, emphasized: false, unread: false, session_id: "0b5e-session" });
-    const session = sessionMenu(agent, { record: true, root: true, resolvable: true, disabled: false, archive: { kind: "offered", unavailable: null } }, t);
-    expect(drawn(agentMenu(agent, "⌥3", session))).toEqual(["Show ⌥3", "View record", "─", "Revisit later", "Resolve", "─", "Archive session", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
+    const session = sessionMenu(agent, { record: true, disabled: false, archive: { kind: "offered", unavailable: null } }, t);
+    expect(drawn(agentMenu(agent, "⌥3", session))).toEqual(["Show ⌥3", "View record", "─", "Revisit later", "─", "Archive session", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
     // A child's row offers only its record, as its 태스크 list row does.
-    const child = sessionMenu({ ...agent, lineage_parent_pane_id: "p0" }, { record: true, root: false, resolvable: false, disabled: false, archive: { kind: "offered", unavailable: "x" } }, t);
+    const child = sessionMenu({ ...agent, lineage_parent_pane_id: "p0" }, { record: true, disabled: false, archive: { kind: "offered", unavailable: "x" } }, t);
     expect(drawn(agentMenu(agent, "", child))).toEqual(["Show", "View record", "─", "Copy name and ID", "Copy session id", "─", "Close tab…"]);
   });
 });

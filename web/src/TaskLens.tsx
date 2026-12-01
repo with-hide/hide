@@ -46,7 +46,7 @@ import { rowPulls } from "./prMark";
 import { machineName } from "./screenMachine";
 import { checkoutPathOfPane, sessionTreeLines } from "./sessionTree";
 import { sessionOfAgent } from "./sessionWork";
-import { chooseSessionItem, sessionMenu, sessionResolvable, type SessionMenuId } from "./sessionMenu";
+import { chooseSessionItem, sessionMenu, type SessionMenuId } from "./sessionMenu";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
@@ -536,8 +536,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
   const record = session ? () => actions.openSessionRecord(session, { pane: agent.pane_id }) : null;
   const toggle = () => actions.toggleSessionTree(agent.pane_id);
   // The ⋯ and a right-click on the row open the same menu (PRD session-archive B1, D-27).
-  const resolvable = sessionResolvable(agent);
-  const menu = useTaskMenu(agent, record, go, resolvable, disabled, actions, true);
+  const menu = useTaskMenu(agent, record, go, disabled, actions);
   // The row's own mark words, as the sidebar row says them (status-marks B3, B33); a fold's rows say the fold.
   // A task waiting in 다시 볼 것 wears the ★ in its mark's slot (PRD revisit-group B6). A read ask rests in
   // 쉬는 중 with a hollow `!` and a resting row's grey line; the mark says it was read, so no word repeats it
@@ -670,11 +669,11 @@ type TaskMenu = { items: () => MenuEntry<TaskMenuId>[]; select: (id: TaskMenuId)
  * 다시 볼 것 · 치우기 · 해결 and, on a root task, 세션 보관, disabled with why
  * where Hide cannot archive it now); last, 세션 닫기, the pane menu's close for the row's pane.
  */
-function useTaskMenu(agent: AgentRow, record: (() => void) | null, onPane: () => void, resolvable: boolean, disabled: boolean, actions: Actions, root: boolean): TaskMenu {
+function useTaskMenu(agent: AgentRow, record: (() => void) | null, onPane: () => void, disabled: boolean, actions: Actions): TaskMenu {
   const { t } = useInterfaceTranslation();
   const items = (): MenuEntry<TaskMenuId>[] => {
-    const archive = root ? archiveOffer(useShellStore.getState().rest, agent, t) : { kind: "hidden" as const };
-    const session = sessionMenu(agent, { record: record !== null, root, resolvable, disabled, archive }, t);
+    const archive = archiveOffer(useShellStore.getState().rest, agent, t);
+    const session = sessionMenu(agent, { record: record !== null, disabled, archive }, t);
     return [
       { ...session.record, shortcut: "Space" },
       { id: "pane", icon: "terminal", label: t("taskLens.menu.pane"), unavailable: disabled ? "" : null, shortcut: "↩" },
@@ -842,7 +841,7 @@ function ChildRow({ parent, child, depth, place, open, selected, disabled, actio
   const beside = useBesideDesk(child.pane_id);
   const record = session ? () => actions.openSessionRecord(session, { pane: child.pane_id }) : null;
   const toggle = () => actions.toggleSessionTree(child.pane_id);
-  const menu = useTaskMenu(child, record, go, false, disabled, actions, false);
+  const menu = useTaskMenu(child, record, go, disabled, actions);
   const quiet = !child.state.title_emphasized && !(selected && child.state.selection_emphasizes_title);
   return (
     <li className={cn("group/task group/turn flex min-w-0 items-stretch rounded-xs pr-xs", !disabled && "cursor-pointer", selected ? "bg-selected" : "hover:bg-accent focus-within:bg-accent", rowDimmed(child) && "opacity-(--opacity-dimmed)")}

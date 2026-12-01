@@ -22,7 +22,8 @@ import { archiveOffer, type ArchiveOffer } from "./archive";
 import { agentsByPane, allAgents } from "./paneAgents";
 import { pairLabelKey, type PairOffer } from "./pairView";
 import { commandLabel } from "./shortcutLabels";
-import { revisitMenuItem, revisitOffer, type RevisitOffer } from "./components/revisit-mark";
+import { sessionManagementItems } from "./sessionMenu";
+import { revisitOffer, type RevisitOffer } from "./components/revisit-mark";
 
 // The delegation tree where the operator works (PRD S6 D-07, B14-B16): a
 // child pane's header returns to its parent, a parent's badge lists every
@@ -207,9 +208,8 @@ export function paneMenuItems(pane: PaneRow, title: string, archive: ArchiveOffe
   // Archive session (PRD session-archive B1-B4, D-08): below Sleep agent on a
   // root agent's pane, disabled with why on a child, an unknown conversation
   // or a disconnected device; a shell, a Factory worker and Hide AI get none.
-  const archiveEntry: MenuEntry<PaneMenuId> | null = archive.kind === "offered" ? { id: "archive_session", icon: "archive", label: translate("archive.menu.archive"), unavailable: archive.unavailable } : null;
-  const revisitEntry: MenuEntry<PaneMenuId> | null = revisit === "hidden" ? null
-    : revisitMenuItem(revisit, (key) => translate(key));
+  const { revisit: revisitEntry, archive: sharedArchive } = sessionManagementItems(revisit, archive, translate);
+  const archiveEntry = sharedArchive && { ...sharedArchive, id: "archive_session" as const };
   if (revisitEntry && pane.sleep_action) agentActions.push(revisitEntry);
   if (archiveEntry && pane.sleep_action) agentActions.push(archiveEntry);
   // Fork agent and Fork agent to the side (PRD fork-operator-root B2, B3, D-03):

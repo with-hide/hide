@@ -6,7 +6,7 @@ import { chooseSessionItem, sessionMenu, sessionResolvable, type SessionMenuOffe
 
 const { t } = initializeInterfaceI18n("en");
 const agent = legacyAgentRow({ id: "a", pane_id: "p1", identity_label: "배포 전 확인", agent_kind: "claude", mark: "quiet", group: "done", status_code: "done" as const, changed_at_unix_ms: null, emphasized: false, unread: false, session_id: "0b5e-session" });
-const root: SessionMenuOffer = { record: true, root: true, resolvable: true, disabled: false, archive: { kind: "offered", unavailable: null } };
+const root: SessionMenuOffer = { record: true, disabled: false, archive: { kind: "offered", unavailable: null } };
 const drawn = (menu: ReturnType<typeof sessionMenu>) =>
   [menu.record, ...menu.actions, ...(menu.archive ? [menu.archive] : [])].flatMap((item) => [...(item.separated ? ["─"] : []), item.unavailable === null ? item.label : `${item.label} (off)`]);
 
@@ -21,7 +21,7 @@ describe("the session's menu items, shared by the 태스크 and 프로젝트 lis
   });
 
   it("offers a row that is not a root only its record, whatever archiveOffer says", () => {
-    expect(drawn(sessionMenu(agent, { ...root, root: false, resolvable: false, archive: { kind: "offered", unavailable: "x" } }, t))).toEqual(["View record"]);
+    expect(drawn(sessionMenu({ ...agent, lineage_parent_pane_id: "parent" }, { ...root, archive: { kind: "offered", unavailable: "x" } }, t))).toEqual(["View record"]);
   });
 
   it("draws the session's actions disabled on a device that is not connected, and the record by whether there is one", () => {
