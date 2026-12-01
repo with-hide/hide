@@ -551,6 +551,23 @@ impl Runtime {
         self.desk.threads.evict(|number| kept.contains(&number));
     }
 
+    /// The Hide Bot threads that ask, each its own Needs You line on this
+    /// machine's scope (D-29, B54); none while Hide Bot is off.
+    pub(in crate::runtime) fn publish_desk_asks(&mut self) -> bool {
+        let asks: Vec<u64> = self
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .filter(|_| self.desk.stored.settings.enabled)
+            .map(|section| section.asks.iter().map(|ask| ask.thread).collect())
+            .unwrap_or_default();
+        let mut by_device = std::collections::BTreeMap::new();
+        if !asks.is_empty() {
+            by_device.insert(self.node.as_str().to_owned(), asks);
+        }
+        self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
+    }
+
     /// The Needs You row thread `line` puts up (D-29): a card that waits,
     /// else a reply Hide AI read as a question while the operator has not
     /// read it.

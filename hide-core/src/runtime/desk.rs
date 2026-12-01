@@ -3155,6 +3155,52 @@ mod tests {
     /// D-92: `에이전트대로` makes each request a card of the agent's own
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
+    /// D-29, B37, B54: a card that waits puts its thread on this machine's
+    /// Needs You, counted with the agents, until it is answered; switching
+    /// Hide Bot off takes it away.
+    #[test]
+    fn a_waiting_card_is_its_threads_needs_you_line_until_answered() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, _) = talking(root.path());
+        choose(&mut runtime, "agent");
+        let needs_you = |runtime: &mut Runtime| {
+            runtime.snapshot_delta_payload(0);
+            let scope = &runtime.snapshot.navigator.agent_scope;
+            (scope.desk_asks.clone(), scope.overview_needs_you)
+        };
+        let (none, before) = needs_you(&mut runtime);
+        assert_eq!(none, Vec::<u64>::new());
+
+        let waiting = request(&mut runtime, "touch notes.md").expect("a card");
+        let thread = runtime.desk.threads.newest().unwrap();
+        assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        let asks = &runtime.snapshot.desk_threads.as_deref().unwrap().asks;
+        assert!(matches!(
+            asks.as_slice(),
+            [crate::model::DeskThreadAsk {
+                ask: crate::model::DeskThreadAskKind::Approval {
+                    card: DeskCardKind::Command
+                },
+                ..
+            }]
+        ));
+        assert!(event(
+            &mut runtime,
+            "desk_approval",
+            json!({"id": waiting, "option": "allow-once"})
+        ));
+        assert_eq!(needs_you(&mut runtime), (vec![], before));
+
+        request(&mut runtime, "touch more.md").expect("a second card");
+        assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        assert!(event(
+            &mut runtime,
+            "desk_settings_set",
+            json!({"enabled": false})
+        ));
+        assert_eq!(needs_you(&mut runtime), (vec![], before));
+    }
+
     #[test]
     fn as_the_agent_each_request_is_a_card_of_its_options_but_a_hide_line() {
         let root = tempfile::tempdir().unwrap();

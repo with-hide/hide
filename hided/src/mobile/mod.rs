@@ -3465,9 +3465,12 @@ mod tests {
         snapshot.navigator.agent_scope.automation_asks = vec!["stopped".into()];
         snapshot.navigator.agent_scope.automation_looks = vec!["once".into()];
         snapshot.navigator.agent_scope.mission_asks = vec!["m1".into()];
+        // Hide Bot's asks stay on the desktop (PRD hide-bot-threads D-29).
+        snapshot.navigator.agent_scope.desk_asks = vec![3];
         let first = hide_core::RestSections::capture(&snapshot, None, 1);
         let mut kept = Value::Null;
         assert!(projection::update_inputs(&mut kept, &first, 0).unwrap());
+        assert_eq!(kept["navigator"]["agent_scope"].get("desk_asks"), None);
         // The missions section as the core writes one waiting mission.
         kept["missions"] = json!({"items": [{
             "id": "m1", "title": "Ship", "device_id": "test-node", "status": "running",

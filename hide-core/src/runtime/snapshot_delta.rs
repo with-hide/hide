@@ -198,6 +198,8 @@ impl Runtime {
         // for a person is its own Needs You line (PRD automations D-12).
         self.refresh_automations();
         self.publish_automation_asks();
+        // A Hide Bot thread that asks is its own Needs You line (D-29).
+        self.publish_desk_asks();
         // The open mission's events, sent for that mission only.
         self.refresh_mission_events();
         // A pane's plan follows its session and the plan book.
