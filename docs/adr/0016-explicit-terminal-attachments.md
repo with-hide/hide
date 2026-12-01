@@ -29,6 +29,7 @@ Device staging lives in the node's private `<state>/terminal-attachments` folder
 The node tracks each request until its last file arrives: a link that ends with a request part way removes that request's files, and `Call::RemoveAttachments` removes a request's files when the core cancels, retires or finishes it.
 `Call::AttachmentBytes` reads one range of a staged picture back by the name the node gave it, for a window that draws a sent picture again, and refuses any other name, or a file that is not a picture, unread (protocol 109).
 A file still being written when either happens is removed by its own write as it finishes, so neither can leave a file that appears after it, and a write whose worker unwinds drops its request the same way (`hide-host/src/attachments.rs`, `Staging` and its `Writing` guard).
+A node whose process is its link waits, up to five seconds, for a write the link's end found under way and for its file's removal before it exits, and records `attachments.unsettled` when the wait runs out (`Staging::settle`, with-hide/hide#3343).
 Each file's call is bounded at 60 seconds, a cancel stops the request between files and removes what it staged, and a device whose link is down refuses the request without waking it.
 Neither filesystem nor network I/O runs under `Mutex<Runtime>`.
 

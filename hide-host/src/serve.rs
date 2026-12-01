@@ -46,15 +46,15 @@ pub const BACKGROUND_CONCURRENCY: usize = 3;
 /// machine call's worker nor wait behind one; the core admits as many.
 pub const PANE_CONCURRENCY: usize = hide_node_link::holders::PANE_LANE;
 
-/// Requests waiting for a worker. The core admits at most [`CONCURRENCY`]
-/// at once, so this fills only behind calls the core stopped waiting for; a
-/// request past it is answered busy, and the reader never waits, so a cancel
-/// or the end of input is always read.
 /// How long a link's end waits for the attachment writes it found under way
 /// (at most one 20 MiB file each, a write of milliseconds) before the node
 /// goes on to exit with them.
 const STAGING_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Requests waiting for a worker. The core admits at most [`CONCURRENCY`]
+/// at once, so this fills only behind calls the core stopped waiting for; a
+/// request past it is answered busy, and the reader never waits, so a cancel
+/// or the end of input is always read.
 const QUEUED: usize = 32;
 
 /// A request line longer than this is refused without being parsed: a save
