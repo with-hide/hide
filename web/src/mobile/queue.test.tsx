@@ -155,3 +155,38 @@ it("keeps send and draws no line on a computer whose hello does not hold the wai
   expect(container.querySelector("[data-phone-send]")).not.toBeNull();
   await unmount();
 });
+
+// Words left in the terminal's input (docs/delivery.md, Words left in the terminal's input): a computer that reads them sends
+// the open detail's `leftover`, which the strip over the reply shows; a reply held back for them stays in the field with no line
+// repeating the strip, `그대로 보내기` sends the strip's words as `leftover`, and `터미널에서 고치기` opens the terminal. A
+// computer before the strip sends none, and the bar stays as it was.
+it("shows the words left in the terminal over the reply, keeps a reply held back for them, and sends them as they are", async () => {
+  const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, queue: true });
+  await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "어떤 걸 볼까요?", truncated: false, at_ms: 1 }], before: null, running: null });
+  const strip = () => container.querySelector<HTMLElement>("[data-leftover-strip]");
+  expect(strip()).toBeNull();
+  await type("회원가입도 봐줘");
+  await act(async () => send().click());
+  const [reply] = inputs();
+  await serve({ type: "input_result", request_id: reply!.request_id as string, ok: false, reason: "terminal_holds" });
+  await serve({ type: "leftover", device_id: "local", pane_id: "w1:p1", leftover: { text: "로그인 버그 고쳐줘", refused: true } });
+  expect(field().value).toBe("회원가입도 봐줘");
+  expect(container.querySelector("[data-phone-input-error]")).toBeNull();
+  expect(strip()?.textContent).toContain("Not sent: words are left in the terminal input · 로그인 버그 고쳐줘");
+
+  await act(async () => container.querySelector<HTMLElement>("[data-leftover-send]")!.click());
+  expect(inputs().at(-1)).toMatchObject({ device_id: "local", pane_id: "w1:p1", leftover: "로그인 버그 고쳐줘" });
+  expect(field().value).toBe("회원가입도 봐줘");
+  await serve({ type: "input_result", request_id: inputs().at(-1)!.request_id as string, ok: true, reason: null });
+  await serve({ type: "leftover", device_id: "local", pane_id: "w1:p1", leftover: null });
+  expect(strip()).toBeNull();
+  expect(field().value).toBe("회원가입도 봐줘");
+
+  await serve({ type: "leftover", device_id: "local", pane_id: "w1:p1", leftover: { text: "로그인 버그 고쳐줘", refused: false } });
+  expect(strip()?.textContent).toContain("Left in the terminal input · 로그인 버그 고쳐줘");
+  await act(async () => container.querySelector<HTMLElement>("[data-leftover-terminal]")!.click());
+  expect(container.querySelector('[data-phone-view="terminal"]')?.getAttribute("data-state")).toBe("active");
+  // On the terminal its words stand beside the strip, which offers no way to the screen already shown.
+  expect(container.querySelector("[data-leftover-terminal]")).toBeNull();
+  await unmount();
+});

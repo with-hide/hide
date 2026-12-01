@@ -3412,6 +3412,70 @@ mod tests {
         assert!(node.asked().is_empty());
     }
 
+    /// mission-115 words-back: words the terminal's input holds are never
+    /// typed over. The box's send types nothing, its words stay unsent, and
+    /// the thread's strip shows the terminal's words as refused; `그대로
+    /// 보내기` with those words is one Enter where they are, and the strip
+    /// goes once it is taken (`docs/delivery.md`, Words left in the
+    /// terminal's input).
+    #[test]
+    fn a_send_over_words_the_terminal_holds_types_nothing_and_send_as_is_is_one_enter() {
+        const TYPED: &str = include_str!(
+            "../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi"
+        );
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            "prompt_agent" | "send_keys" => crate::engine::fake::reply(()),
+            other => panic!("only a read, words and a key, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let input = |text: &str, leftover: bool| ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            text: text.to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+            leftover,
+        };
+        runtime.send_session_thread_input(input("회원가입도 봐줘", false));
+        assert!(fake.calls_of("prompt_agent").is_empty(), "nothing typed");
+        assert!(fake.calls_of("send_keys").is_empty(), "nothing erased");
+        assert_eq!(
+            thread(&runtime).input.map(|input| (input.state, input.reason)),
+            Some((
+                ThreadInputState::Refused,
+                Some(crate::operator_input::HOLDS.to_owned())
+            ))
+        );
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "hello 안녕하세요".to_owned(),
+                refused: true,
+            })
+        );
+
+        node.answer(Ok(page(100, 200, false, vec![said("봤어요")])));
+        runtime.send_session_thread_input(input("hello 안녕하세요", true));
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        assert_eq!(
+            fake.calls_of("send_keys"),
+            [json!({"pane": "w1:p1", "keys": ["enter"]})]
+        );
+        assert_eq!(thread(&runtime).leftover, None);
+    }
+
     #[test]
     fn input_reaches_the_threads_pane_with_its_files_and_nothing_reaches_a_pane_that_changed() {
         let node = Arc::new(ScriptedNode::default());
@@ -4885,6 +4949,14 @@ mod tests {
         let fake = crate::engine::fake::FakeEngine::start({
             let (asking, typed) = (Arc::clone(&asking), Arc::clone(&typed));
             move |method, params| {
+                // The read before typing finds no composer on a blank
+                // screen, so the words are typed as before.
+                if method == "read_screen" {
+                    return crate::engine::fake::reply(crate::engine::PaneText {
+                        text: String::new(),
+                        truncated: false,
+                    });
+                }
                 assert_eq!(method, "prompt_agent");
                 if asking.load(Ordering::SeqCst) {
                     return crate::engine::fake::refused("agent_not_ready", "settling");

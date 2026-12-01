@@ -104,6 +104,14 @@ A sent picture those folders no longer hold (past their bounds, or a device's 24
 The words reach the agent as a phone's reply and a letter's bell do, through the engine's `prompt_agent`: one paste where the program takes bracketed paste, then Enter after the prompt's gap, so a slash command typed in the box runs as the command; the words are the operator's, so they go in whatever the agent shows, an answer to a question or form included.
 That is while the agent rests or asks: words sent while it works wait instead, in the pane's waiting line, and so do words sent while lines wait ahead of them (PRD desk-queue D-01, D-23).
 
+#### Words left in the terminal's input
+
+The words are never typed over words that stand in the agent's own terminal input, which the conversation does not show: words typed in terminal mode and left there, or a turn's words Claude Code gives back there when ■ stops it before it did anything (operator decision 2026-12-01, mockup `words-back` option D; [delivery: Words left in the terminal's input](../delivery/bell-and-composer.md#words-left-in-the-terminals-input)).
+One strip stands just above the box while they are there, `터미널 입력칸에 남은 말 · <the words>`, on one line cut with `…`, with `그대로 보내기` and `터미널에서 고치기`: it appears right after ■ once the stopped turn rests, and at a send, which then types nothing and keeps the box's words, reading `터미널 입력칸에 남은 말이 있어 안 보냈어요 · <the words>` with no notice under the box; a waiting line meeting them stays first and pauses.
+`그대로 보내기` submits what the terminal holds with one Enter, only while it still shows those words, and leaves the box alone; `터미널에서 고치기` shows the pane's terminal, where the operator edits or clears them.
+The strip goes once the agent's state moves (a submission, a new turn) or a key reaches the terminal, and the next send reads the terminal again; Hide never erases, moves or edits those words.
+An agent whose composer Hide cannot read (no declaration, or none on the screen) is sent to as before; Desk's own conversation has no terminal and no strip.
+
 #### The waiting line
 
 The core holds one waiting line per pane, the same in every window, Desk's side panel, the browser and the phone ([ARCHITECTURE.md: The operator's waiting line](../ARCHITECTURE.md#the-operators-waiting-line)).
