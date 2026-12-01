@@ -125,9 +125,11 @@ pub(super) struct Send {
     /// with nothing before it; the core decides it from the agent's list.
     pub kind: hide_desk::commands::Kind,
     /// The files `text` names (PRD desk-2-ui B41), each looked for on
-    /// `node`, the core's own, before the agent is asked.
+    /// `node` before the agent is asked.
     pub files: Vec<String>,
-    pub node: Option<Arc<dyn crate::node_access::NodeLink>>,
+    /// The core's own node, which checks the files and reads the session's
+    /// record ([`super::record`]).
+    pub node: Arc<dyn crate::node_access::NodeLink>,
 }
 
 /// What the worker tells the runtime.
@@ -685,9 +687,7 @@ impl Worker {
     }
 
     fn send(&mut self, send: Send) {
-        if let Some(node) = &send.node
-            && files_gone(node.as_ref(), &send.files)
-        {
+        if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
             self.report(Report::AttachmentsGone { tag: send.tag });
             self.report(Report::TurnEnded {
                 tag: send.tag,
@@ -735,7 +735,7 @@ impl Worker {
             return;
         };
         let text = running.guide.message(send.placement, send.kind, &send.text);
-        running.node = send.node.clone();
+        running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();
         let from = self.arrivals.next();
         match session::prompt(

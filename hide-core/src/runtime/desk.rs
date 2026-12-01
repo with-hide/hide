@@ -963,7 +963,7 @@ impl Runtime {
                 format!("{quoted}{sent}")
             }
         };
-        let node = (!files.is_empty()).then(|| self.own_node());
+        let node = self.own_node();
         let carried = (!self.desk.host.open)
             .then(|| self.desk.stored.conversation.carried())
             .flatten();
