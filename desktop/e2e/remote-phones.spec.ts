@@ -75,6 +75,7 @@ test("another computer's screen turns its phones on and shows the QR, and the co
     await screen.keyboard.press("Escape");
     await screen.locator('[data-mobile-switch="true"]').click();
     await expect(group).toHaveAttribute("data-mobile-exposure", "exposed", { timeout: 20_000 }); // wait-ok: the host's Mobile checks the fake Tailscale and serves
+    await screenshot(screen, "remote-phones-group-ko");
 
     // Add device there is a phone's: the QR window, with no computer to add.
     await screen.locator('[data-device-add-open="true"]').click();
