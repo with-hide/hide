@@ -122,16 +122,17 @@ describe("what Desk opens on its own desk", () => {
     expect(shown()).toBe(true);
   });
 
-  it("folds the desk and keeps its session while ⌘J toggles the pane it left for in place (B26, pane conversation B10)", () => {
+  // Operator decision 2026-12-01: ⌘J in Desk shows the session's own terminal in the panel, Desk and its desk staying;
+  // leaving Desk gives the terminal back to its tab and folds the desk, and in that tab the same chord toggles the
+  // pane's conversation (pane conversation B10).
+  it("shows the session's terminal in place with Desk's desk kept, then toggles the pane's conversation in its own tab (B26, pane conversation B10)", () => {
     actions.openDeskSession("p-session");
     actions.deskOpen(mission);
     actions.deskTerminal();
-    // The Agent tab comes in front (openAgent's own work); leaving Desk folds its desk and keeps the session.
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "p-session", desk: true, terminal: true });
     useUiStore.getState().setScreen({ kind: "workspace" });
     expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
-    expect(useUiStore.getState().deskReturn).toBe("p-session");
-    // Pane conversation D-04/B10 replaces the old Desk round trip: the
-    // same chord switches this pane without reopening Desk's right side.
     useShellStore.setState({ focusedPaneId: "p-session", agents: [{ pane_id: "p-session", thread_capability: "ready", thread_identity: "session-one" }] as never });
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "workspace" });
