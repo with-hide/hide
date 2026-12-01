@@ -2198,14 +2198,14 @@ mod tests {
             ("codex", Look::State(DeskAgentState::NodeMissing, None))
         );
         assert_eq!(
-            looked[4],
+            looked[3],
             (
                 "pi",
                 Look::State(DeskAgentState::CliMissing, Some("pi".into()))
             )
         );
         assert_eq!(
-            looked[5],
+            looked[4],
             (
                 "omp",
                 Look::State(DeskAgentState::CliMissing, Some("omp".into()))

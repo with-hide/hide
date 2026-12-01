@@ -83,12 +83,12 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
     let mut runtime = runtime();
     kit_rows(&mut runtime, None);
     runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
-    set_row(&mut runtime, "pi", |row| {
-        row.update = Some(update("pi update"))
+    set_row(&mut runtime, "omp", |row| {
+        row.update = Some(update("omp update"))
     });
     feed(
         &mut runtime,
-        &[("w1:p1", "pi", false), ("w1:p2", "pi", false)],
+        &[("w1:p1", "omp", false), ("w1:p2", "omp", false)],
     );
     assert_eq!(
         reason(&runtime, "w1:p1"),
@@ -104,7 +104,7 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
         location: None,
         repairs: false,
     };
-    set_row(&mut runtime, "pi", |row| {
+    set_row(&mut runtime, "omp", |row| {
         row.update = None;
         row.hook = Some(plugin);
     });
@@ -118,7 +118,7 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
     // Restarted, it connects, and the badge is forgotten with the session.
     feed(
         &mut runtime,
-        &[("w1:p1", "pi", true), ("w1:p2", "pi", false)],
+        &[("w1:p1", "omp", true), ("w1:p2", "omp", false)],
     );
     assert_eq!(
         connection_of(&runtime, "w1:p1").map(|connection| connection.connected),
