@@ -21,6 +21,7 @@ mod guest_node;
 mod handshake;
 mod mobile;
 mod mobile_relay;
+mod node_child_link;
 mod node_contract;
 #[cfg(unix)]
 mod node_home;
