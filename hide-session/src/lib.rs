@@ -384,6 +384,12 @@ impl Agent {
     pub fn reports_wake_devices(self) -> bool {
         self.format().reports_wake_devices()
     }
+    /// Whether its conversation draws where its background work ended
+    /// (`thread`, `_meta.hide.background_end`): its definition file's
+    /// `[session] background_ends`.
+    pub fn reports_background_ends(self) -> bool {
+        self.format().reports_background_ends()
+    }
     pub const fn has_session_file(self) -> bool {
         self.format().has_session_file()
     }

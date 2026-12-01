@@ -281,6 +281,13 @@ impl SessionFormat {
     pub fn reports_wake_devices(self) -> bool {
         definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.wake_devices)
     }
+    /// Whether the session records say where the agent's background work
+    /// ended, which its conversation draws as one line: the agent definition
+    /// file's `[session] background_ends`. An agent whose file does not say
+    /// so draws none, whatever its records hold.
+    pub fn reports_background_ends(self) -> bool {
+        definition::builtin(self.adapter().id).is_some_and(|agent| agent.session.background_ends)
+    }
     /// Whether Hide's integration reports the agent's session as its session
     /// file's path rather than the id its resume names: Pi 1.0.4 and omp
     /// 18.7.0 hand the extension `sessionManager.getSessionFile()`

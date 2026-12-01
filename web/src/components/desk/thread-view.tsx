@@ -30,7 +30,7 @@ import { QuestionLineView } from "../conversation/question-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type RowGap, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
-import { LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ThreadImage, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
 /** The agent's own todo list (ACP `plan`): each entry in its state, the current one in the working mark. */
@@ -234,6 +234,8 @@ function RowBody({ row, words, lit, found, actions, open, onToggle, foot }: { ro
       );
     case "question":
       return <QuestionLineView line={row.line} />;
+    case "background":
+      return <BackgroundEndLine line={row.line} open={row.open} onToggle={() => onToggle(row.key)} />;
     case "foot":
       return foot(row.live);
   }
@@ -595,10 +597,10 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
   const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom);
-  // A fold of a run or a letter the conversation no longer holds (its page let go) is forgotten with it.
+  // A fold of a run, a letter or a background end the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : []))]));
+    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = (ask: AskLine) => {

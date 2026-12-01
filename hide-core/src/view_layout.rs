@@ -206,7 +206,20 @@ impl ExternalFile {
             kind,
         })
     }
+
+    /// The `file:` address another machine's screen knows this file's page
+    /// by: its name alone under its grant's folder, which a route serves as
+    /// its root (`OUTSIDE_PAGE_ROOT`), since its path stays in the desktop
+    /// host that granted it. The screen's shell spells the same address
+    /// (`outsidePageAddress` in `web/src/browserViews.ts`).
+    pub fn page_address(&self) -> String {
+        hide_platform::path::to_file_url(&format!("{OUTSIDE_PAGE_ROOT}{}", self.name), "")
+    }
 }
+
+/// The folder an outside file's page is served from in another machine's
+/// screen, standing for its grant's folder (`ExternalFile::page_address`).
+pub const OUTSIDE_PAGE_ROOT: &str = "/";
 
 /// Whether `grant` has the shape of a desktop host's grant id.
 pub fn external_grant(grant: &str) -> bool {

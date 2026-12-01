@@ -14,6 +14,11 @@
 //! link, and a page of the core's machine reaches its loopback through the
 //! node's connection to its core. [`PageSources`] is what each side
 //! supplies.
+//!
+//! An outside HTML file an agent of this machine opened is a page only this
+//! machine's desktop window can read, through the grant it holds; a view's
+//! route serves it and the files it declares through that window
+//! ([`PageSources::outside_read`]), never through a path.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -37,6 +42,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore, oneshot, watch};
 
 use crate::browser_assets::{self, Asset};
+use crate::browser_control::{BrowserControl, OutsideBytes};
 use crate::core::CoreHandle;
 use crate::page_forward::{PageForward, PageLink};
 use crate::state_file::new_token;
@@ -58,6 +64,11 @@ const MAX_SCREEN_ROUTE_BUILDS: usize = 4;
 const MAX_DEVICE_ENDPOINTS: usize = 8;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_REQUESTS: usize = 8;
+/// Outside-file reads every view's routes ask of this machine's window at
+/// once; a further one waits for one of them. The window answers eight
+/// requests at once (`browser_control`), so four stay free for `hide
+/// browser`'s page commands and the phone.
+const MAX_OUTSIDE_READS: usize = 4;
 
 /// Where a registry's pages come from, on the machine it runs on. Both
 /// calls block, so the registry makes them off the async runtime.
@@ -75,6 +86,15 @@ pub trait PageSources: Send + Sync + 'static {
     ) -> Result<Option<BrowserRouteSource>, &'static str>;
     /// The way to `device`'s network and files.
     fn way(&self, device: &str) -> Result<Way, &'static str>;
+    /// An outside file's page (`file` absent) or one file in its folder that
+    /// the page names, read now through this machine's desktop window that
+    /// holds `grant`, up to `limit` bytes, and the file's whole size.
+    fn outside_read(
+        &self,
+        grant: &str,
+        file: Option<&str>,
+        limit: u64,
+    ) -> Result<OutsideBytes, &'static str>;
 }
 
 /// How a page of another machine is reached from this one.
@@ -119,9 +139,16 @@ fn owner_alive(screens: Option<&dyn ScreenViews>, owner: &Owner) -> bool {
     }
 }
 
-impl PageSources for CoreHandle {
+/// This machine's pages, where its core runs: the core's Views, and the
+/// outside files its desktop windows granted.
+pub struct MachinePages {
+    pub core: Arc<CoreHandle>,
+    pub windows: Arc<BrowserControl>,
+}
+
+impl PageSources for MachinePages {
     fn own_node(&self) -> &str {
-        self.node().as_str()
+        self.core.node().as_str()
     }
 
     fn source(
@@ -131,18 +158,21 @@ impl PageSources for CoreHandle {
         view: &str,
         load: u64,
     ) -> Result<Option<BrowserRouteSource>, &'static str> {
-        self.browser_route_source(device, checkout, view, load)
+        self.core
+            .browser_route_source(device, checkout, view, load)
             .map_err(|_| "core_unavailable")
     }
 
     fn way(&self, device: &str) -> Result<Way, &'static str> {
-        if device == self.node().as_str() {
+        if device == self.core.node().as_str() {
             return self
+                .core
                 .node_link(device)
                 .map(Way::Own)
                 .map_err(|_| "core_unavailable");
         }
         let route = self
+            .core
             .workspace_remote_routes()
             .map_err(|_| "core_unavailable")?
             .into_iter()
@@ -156,6 +186,21 @@ impl PageSources for CoreHandle {
             .and_then(|link| link.downcast_ref::<RemoteHost>())
             .ok_or("host_unavailable")?;
         Ok(Way::Device(link.clone()))
+    }
+
+    fn outside_read(
+        &self,
+        grant: &str,
+        file: Option<&str>,
+        limit: u64,
+    ) -> Result<OutsideBytes, &'static str> {
+        match self.windows.external_read(grant, file, limit) {
+            Ok(Ok(read)) => Ok(read),
+            // The window's reason (the grant gone with a quit app, a file
+            // that left the folder) is in its own log.
+            Ok(Err(_)) => Err("file_unavailable"),
+            Err((reason, _)) => Err(reason),
+        }
     }
 }
 
@@ -266,6 +311,7 @@ fn same_source(held: &BrowserRouteSource, current: &BrowserRouteSource, web_prox
     if held.device_id != current.device_id
         || held.checkout_path != current.checkout_path
         || held.load != current.load
+        || held.grant != current.grant
     {
         return false;
     }
@@ -356,6 +402,7 @@ pub struct BrowserRoutes {
     routes: Mutex<HashMap<Key, RouteEntry>>,
     build_slots: Arc<Semaphore>,
     screen_build_slots: Arc<Semaphore>,
+    outside_reads: Arc<Semaphore>,
 }
 
 impl BrowserRoutes {
@@ -366,6 +413,7 @@ impl BrowserRoutes {
             routes: Mutex::new(HashMap::new()),
             build_slots: Arc::new(Semaphore::new(MAX_ROUTE_BUILDS)),
             screen_build_slots: Arc::new(Semaphore::new(MAX_SCREEN_ROUTE_BUILDS)),
+            outside_reads: Arc::new(Semaphore::new(MAX_OUTSIDE_READS)),
         })
     }
 
@@ -444,6 +492,11 @@ impl BrowserRoutes {
         // of Desk's desk is the session's that opened it, not the desk's.
         let own = self.pages.own_node() == source.device_id;
         let screen = matches!(key.owner, Owner::Screen { .. });
+        // The window that granted an outside file loads it itself; only
+        // another machine's view of this one needs its route.
+        if source.grant.is_some() && !screen {
+            return Err("view_unavailable");
+        }
         if screen {
             // A view's web page loads its address through this machine's
             // proxy; a file, this machine's or a device's, and a device's
@@ -575,10 +628,14 @@ impl BrowserRoutes {
             return self.device_route(key, source, link.clone()).await.map(Some);
         }
         let (url, kind) = if hide_platform::path::is_file_url(&source.url) {
-            let channel: Arc<dyn NodeLink> = match &way {
-                Way::Device(link) => Arc::new(link.clone()),
-                Way::Own(link) => Arc::clone(link),
-                Way::Core(_) => return Err("file_page_unavailable"),
+            let reader = match (&source.grant, &way) {
+                (Some(grant), Way::Own(_)) => FileReader::Outside {
+                    grant: grant.clone(),
+                    reads: Arc::clone(&self.outside_reads),
+                },
+                (Some(_), _) | (None, Way::Core(_)) => return Err("file_page_unavailable"),
+                (None, Way::Device(link)) => FileReader::Node(Arc::new(link.clone())),
+                (None, Way::Own(link)) => FileReader::Node(Arc::clone(link)),
             };
             let (path, suffix) =
                 hide_platform::path::from_file_url(&source.url).ok_or("invalid_file_url")?;
@@ -602,7 +659,7 @@ impl BrowserRoutes {
                 screens: self.screens.clone(),
                 key: key.clone(),
                 source: source.clone(),
-                channel,
+                reader,
                 secret: secret.clone(),
                 entry: relative.clone(),
                 allowed: Arc::new(Mutex::new(HashMap::new())),
@@ -1181,13 +1238,25 @@ fn forwarded_url(scheme: &str, host: &str, local_addr: SocketAddr, tail: &str) -
     format!("{scheme}://{address}{tail}")
 }
 
+/// Where a file route reads its files: the node that holds the checkout, or,
+/// for an outside file's page, this machine's window that granted it, at
+/// most `MAX_OUTSIDE_READS` at once across every route.
+#[derive(Clone)]
+enum FileReader {
+    Node(Arc<dyn NodeLink>),
+    Outside {
+        grant: String,
+        reads: Arc<Semaphore>,
+    },
+}
+
 #[derive(Clone)]
 struct FileRoute {
     pages: Arc<dyn PageSources>,
     screens: Option<Arc<dyn ScreenViews>>,
     key: Key,
     source: BrowserRouteSource,
-    channel: Arc<dyn NodeLink>,
+    reader: FileReader,
     secret: String,
     entry: String,
     allowed: Arc<Mutex<HashMap<String, Asset>>>,
@@ -1219,11 +1288,19 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
     let Ok(permit) = route.requests.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    // An outside file's read waits its turn at the window here.
+    let outside_turn = match &route.reader {
+        FileReader::Outside { reads, .. } => match Arc::clone(reads).acquire_owned().await {
+            Ok(turn) => Some(turn),
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        FileReader::Node(_) => None,
+    };
     let check = Arc::clone(&route.pages);
     let screens = route.screens.clone();
     let source = route.source.clone();
     let key = route.key.clone();
-    let channel = Arc::clone(&route.channel);
+    let reader = route.reader.clone();
     let decoded = decoded.into_owned();
     let entry = route.entry.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -1243,35 +1320,27 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
         {
             return Err("view_unavailable");
         }
-        let mut bytes = Vec::new();
-        let mut stamp = None;
-        loop {
+        let bytes = match &reader {
             // The page's own checkout, which holds its file even when
             // another checkout's Workspace shows it.
-            let range = node_access::read_bytes(
-                channel.as_ref(),
-                &source.checkout_path,
-                &decoded,
-                bytes.len() as u64,
-                hide_host::bytes::MAX_RANGE,
-            )
-            .map_err(|_| "file_unavailable")?;
-            if range.total > MAX_FILE_BYTES {
-                return Err("file_too_large");
+            FileReader::Node(channel) => {
+                read_checkout_file(channel.as_ref(), &source.checkout_path, &decoded)?
             }
-            if stamp.as_ref().is_some_and(|old| old != &range.file) {
-                return Err("file_changed");
+            // The granted file itself, or one in its folder by the same
+            // path the route serves it at, its folder standing for the root.
+            FileReader::Outside { grant, .. } => {
+                let _turn = outside_turn;
+                let read = check.outside_read(
+                    grant,
+                    (!is_entry).then_some(decoded.as_str()),
+                    MAX_FILE_BYTES,
+                )?;
+                if read.total > MAX_FILE_BYTES {
+                    return Err("file_too_large");
+                }
+                read.bytes
             }
-            stamp = Some(range.file.clone());
-            let chunk = range.bytes().map_err(|_| "file_unavailable")?;
-            if chunk.is_empty() && (bytes.len() as u64) < range.total {
-                return Err("file_unavailable");
-            }
-            bytes.extend_from_slice(&chunk);
-            if bytes.len() as u64 >= range.total {
-                break;
-            }
-        }
+        };
         let additions = if is_entry {
             browser_assets::html_assets(&entry, &bytes)
         } else if asset == Some(Asset::Css) {
@@ -1323,11 +1392,51 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
                 "view_unavailable" => StatusCode::GONE,
                 "file_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
                 "file_changed" => StatusCode::CONFLICT,
+                // The window here is answering other requests; the page's
+                // Reload asks again.
+                "browser_control_busy" => StatusCode::SERVICE_UNAVAILABLE,
                 _ => StatusCode::FORBIDDEN,
             }
             .into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A checkout file a route serves, whole, read through the node that holds
+/// the checkout: refused past `MAX_FILE_BYTES` and when it changes between
+/// two of its ranges.
+fn read_checkout_file(
+    channel: &dyn NodeLink,
+    root: &str,
+    path: &str,
+) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    let mut stamp = None;
+    loop {
+        let range = node_access::read_bytes(
+            channel,
+            root,
+            path,
+            bytes.len() as u64,
+            hide_host::bytes::MAX_RANGE,
+        )
+        .map_err(|_| "file_unavailable")?;
+        if range.total > MAX_FILE_BYTES {
+            return Err("file_too_large");
+        }
+        if stamp.as_ref().is_some_and(|old| old != &range.file) {
+            return Err("file_changed");
+        }
+        stamp = Some(range.file.clone());
+        let chunk = range.bytes().map_err(|_| "file_unavailable")?;
+        if chunk.is_empty() && (bytes.len() as u64) < range.total {
+            return Err("file_unavailable");
+        }
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() as u64 >= range.total {
+            return Ok(bytes);
+        }
     }
 }
 
@@ -1383,6 +1492,15 @@ mod tests {
         fn way(&self, _device: &str) -> Result<Way, &'static str> {
             Ok(Way::Device(self.link.clone()))
         }
+
+        fn outside_read(
+            &self,
+            _grant: &str,
+            _file: Option<&str>,
+            _limit: u64,
+        ) -> Result<OutsideBytes, &'static str> {
+            Err("file_page_unavailable")
+        }
     }
 
     fn device_pages() -> Arc<DevicePages> {
@@ -1390,23 +1508,43 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let input = far.duplicate();
             let end = far.shutdown_handle();
-            crate::screen_net::with_node_proxy(|proxy| {
-                let mut services = hide_host::serve::Services::none(
-                    hide_host::serve::LinkEnd::Shut(Box::new(move || end.shutdown())),
-                );
-                services.page_proxy = Some(proxy);
-                hide_host::serve::serve_with(input, far, services)
-            })
+            let carrier_end = far.shutdown_handle();
+            crate::node_streams::serve(
+                input,
+                far,
+                move || carrier_end.shutdown(),
+                None,
+                |input, output| {
+                    let services = hide_host::serve::Services::none(
+                        hide_host::serve::LinkEnd::Shut(Box::new(move || end.shutdown())),
+                    );
+                    hide_host::serve::serve_with(input, output, services)
+                },
+            )
             .unwrap();
         });
-        Arc::new(DevicePages {
-            link: hide_node::ssh::host::over_local_stream(
-                "device-pages-test",
-                near,
-                None,
-                Box::new(|_| {}),
+        let link = hide_node::ssh::host::over_local_stream(
+            "device-pages-test",
+            near,
+            None,
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        // A device's link is greeted before any page is opened on it, on a
+        // thread of its own as a link's calls are (they block).
+        let greeting = link.clone();
+        std::thread::spawn(move || {
+            hide_node_link::call_as::<hide_node_link::protocol::Hello>(
+                &greeting,
+                hide_node_link::protocol::Call::Hello,
+                Duration::from_secs(30),
             )
-            .unwrap(),
+        })
+        .join()
+        .unwrap()
+        .expect("the fixture's node greets");
+        Arc::new(DevicePages {
+            link,
             worker: std::sync::Mutex::new(Some(worker)),
             displays: std::sync::Mutex::default(),
         })
@@ -1833,7 +1971,18 @@ mod tests {
             socket.write_u8(n as u8).await.unwrap();
             assert_eq!(origins[n].read_u8().await.unwrap(), n as u8);
         }
+        // The window closes a tunnel: its origin reads the end through the
+        // device and closes its own side, as a server does, which ends the
+        // tunnel and frees its place. A direction is a link stream's own,
+        // so the window's end alone leaves the origin's answer its way back.
         drop(sockets.pop());
+        let mut ended = origins.remove(sockets.len());
+        assert_eq!(
+            ended.read(&mut [0_u8; 1]).await.unwrap(),
+            0,
+            "the window's close did not reach its origin"
+        );
+        drop(ended);
         let (recovered, head) = tunnel(&b, port).await;
         assert!(head.starts_with("HTTP/1.1 200"), "after a close: {head}");
         origins.push(origin.accept().await.unwrap().0);
@@ -1986,11 +2135,13 @@ mod tests {
         pages.link.close("test complete");
     }
 
-    // The operator-approved queue-loss contract: an opaque close-delimited
-    // body must not turn into a successful short EOF in this window. The
-    // same socket reset also rejects a Content-Length body.
+    // A response larger than anything the link holds, to a window that
+    // reads slower than its origin writes: the origin waits for the window,
+    // so every byte arrives and the body ends where its origin ended it,
+    // with a length or without one. Before the link's streams waited for
+    // their reader, this window was cut about 3 MiB behind.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_slow_device_response_resets_the_windows_socket_for_both_http_lengths() {
+    async fn a_slow_window_gets_all_of_a_large_device_response_for_both_http_lengths() {
         use base64::Engine as _;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         const BYTES: usize = 50 * 1024 * 1024;
@@ -2029,10 +2180,12 @@ mod tests {
                 socket.write_all(head.as_bytes()).await.unwrap();
                 let chunk = [0x5a; 32 * 1024];
                 for _ in 0..BYTES / chunk.len() {
-                    if socket.write_all(&chunk).await.is_err() {
-                        break;
-                    }
+                    socket
+                        .write_all(&chunk)
+                        .await
+                        .expect("the window's connection was cut");
                 }
+                socket.shutdown().await.unwrap();
             });
             let mut browser =
                 tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
@@ -2050,24 +2203,29 @@ mod tests {
                 .write_all(b"GET /response HTTP/1.1\r\nHost: fixture\r\n\r\n")
                 .await
                 .unwrap();
-            // Stop reading until the origin has offered its large response.
-            // There is no timer that assumes when the queue has filled.
-            tokio::time::timeout(Duration::from_secs(30), sending)
-                .await
-                .unwrap()
-                .unwrap();
-            let mut response = Vec::new();
-            let result =
-                tokio::time::timeout(Duration::from_secs(30), browser.read_to_end(&mut response))
-                    .await
-                    .unwrap();
-            assert_eq!(
-                result.unwrap_err().kind(),
-                std::io::ErrorKind::ConnectionReset,
-                "Content-Length={length}, bytes={}",
-                response.len()
-            );
-            assert!(response.len() < BYTES);
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(browser.read_u8().await.unwrap());
+            }
+            let mut received = 0;
+            let mut chunk = vec![0_u8; 64 * 1024];
+            let whole = tokio::time::timeout(Duration::from_secs(300), async {
+                loop {
+                    let read = browser.read(&mut chunk).await.unwrap_or_else(|error| {
+                        panic!("Content-Length={length}: cut after {received} bytes: {error}")
+                    });
+                    if read == 0 {
+                        break;
+                    }
+                    assert!(chunk[..read].iter().all(|byte| *byte == 0x5a));
+                    received += read;
+                    tokio::time::sleep(Duration::from_millis(5)).await; // wait-ok: the workload, a window limited to one read each 5 ms
+                }
+            })
+            .await;
+            assert!(whole.is_ok(), "Content-Length={length}: the response hung");
+            assert_eq!(received, BYTES, "Content-Length={length}");
+            sending.await.unwrap();
             pages.link.close("test complete");
         }
     }
@@ -2118,6 +2276,131 @@ mod tests {
                 .err(),
             Some("host_unavailable")
         );
+    }
+
+    /// What ends a device's response in the middle of its body.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Cut {
+        /// The device's link ends.
+        Link,
+        /// The page's origin resets its connection.
+        Origin,
+    }
+
+    /// A device page's HTTPS response (bytes inside `CONNECT`, which no
+    /// hop frames) that `cut` ends after its first part: how the window's
+    /// read of it ended, and how many body bytes it read.
+    async fn cut_response(cut: Cut, length: bool) -> (std::io::Result<()>, usize) {
+        use base64::Engine as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const PART: usize = 256 * 1024;
+        let pages = device_pages();
+        let routes = BrowserRoutes::new(pages.clone(), None);
+        let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = origin.local_addr().unwrap();
+        let source = format!("https://{address}/response");
+        pages
+            .displays
+            .lock()
+            .unwrap()
+            .insert("d1".into(), display("device-a", "/repo", &source, 1));
+        let route = routes
+            .resolve(
+                "device-a".into(),
+                "/repo".into(),
+                "d1".into(),
+                1,
+                std::process::id() as i32,
+            )
+            .await
+            .unwrap();
+        let (arrived, part_arrived) = tokio::sync::oneshot::channel::<()>();
+        let sending = tokio::spawn(async move {
+            let (mut socket, _) = origin.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
+            let head = if length {
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", 4 * PART)
+            } else {
+                "HTTP/1.0 200 OK\r\n\r\n".into()
+            };
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&vec![0x5a; PART]).await.unwrap();
+            // The window read the part before anything ends the response.
+            let _ = part_arrived.await;
+            if cut == Cut::Origin {
+                socket.set_zero_linger().unwrap();
+                drop(socket);
+            } else {
+                // Held open: the link ends under it.
+                let _ = socket.read_u8().await;
+            }
+        });
+        let mut browser =
+            tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, route.proxy_port.unwrap()))
+                .await
+                .unwrap();
+        let credential = base64::engine::general_purpose::STANDARD
+            .encode(format!("hide:{}", route.proxy_secret.unwrap()));
+        browser.write_all(format!("CONNECT {address} HTTP/1.1\r\nHost: {address}\r\nProxy-Authorization: Basic {credential}\r\n\r\n").as_bytes()).await.unwrap();
+        let mut connected = Vec::new();
+        while !connected.ends_with(b"\r\n\r\n") {
+            connected.push(browser.read_u8().await.unwrap());
+        }
+        assert!(connected.starts_with(b"HTTP/1.1 200"));
+        browser
+            .write_all(b"GET /response HTTP/1.1\r\nHost: fixture\r\n\r\n")
+            .await
+            .unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(browser.read_u8().await.unwrap());
+        }
+        let mut part = vec![0_u8; PART];
+        browser.read_exact(&mut part).await.unwrap();
+        let mut read = PART;
+        arrived.send(()).unwrap();
+        if cut == Cut::Link {
+            pages.link.close("the device disconnected");
+        }
+        let mut rest = Vec::new();
+        let ended = tokio::time::timeout(Duration::from_secs(60), browser.read_to_end(&mut rest))
+            .await
+            .expect("the cut response never ended");
+        read += rest.len();
+        sending.abort();
+        pages.link.close("test complete");
+        (ended.map(|_| ()), read)
+    }
+
+    // A link that ends under a response is a failure the window sees: its
+    // socket is reset, so a body with no length is never read as complete.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_link_that_ends_mid_response_resets_the_windows_socket() {
+        for length in [false, true] {
+            let (ended, read) = cut_response(Cut::Link, length).await;
+            assert_eq!(
+                ended.unwrap_err().kind(),
+                std::io::ErrorKind::ConnectionReset,
+                "Content-Length={length}, bytes={read}"
+            );
+        }
+    }
+
+    // An origin that resets inside `CONNECT` ends the window's connection
+    // without a failure, as it always did: the device's proxy joins the two
+    // connections and has only an end to pass on. A body with a length is
+    // short of it; one with no length reads as complete
+    // (docs/install/systems.md).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_origins_reset_inside_connect_ends_the_windows_connection_without_a_failure() {
+        for length in [false, true] {
+            let (ended, read) = cut_response(Cut::Origin, length).await;
+            assert!(ended.is_ok(), "Content-Length={length}: {ended:?}");
+            assert!(read < 4 * 256 * 1024, "Content-Length={length}");
+        }
     }
 
     fn route_request(checkout_path: &str) -> RouteRequest {
@@ -2188,6 +2471,9 @@ mod tests {
         observed: watch::Sender<u64>,
         source: std::sync::Mutex<Option<BrowserRouteSource>>,
         others: std::sync::Mutex<HashMap<String, BrowserRouteSource>>,
+        /// The outside files the window here holds, by grant: each file,
+        /// whose folder its page's other files are read from.
+        granted: std::sync::Mutex<HashMap<String, std::path::PathBuf>>,
     }
 
     impl PageSources for OneDisplay {
@@ -2223,6 +2509,28 @@ mod tests {
                 Err("host_unavailable")
             }
         }
+
+        /// Stands in for the desktop window's `/external-read`, which
+        /// itself keeps a read inside the grant's folder.
+        fn outside_read(
+            &self,
+            grant: &str,
+            file: Option<&str>,
+            limit: u64,
+        ) -> Result<OutsideBytes, &'static str> {
+            let held = self.granted.lock().unwrap().get(grant).cloned();
+            let held = held.ok_or("file_unavailable")?;
+            let target = match file {
+                None => held,
+                Some(file) => held.parent().unwrap().join(file),
+            };
+            let bytes = std::fs::read(target).map_err(|_| "file_unavailable")?;
+            let total = bytes.len() as u64;
+            Ok(OutsideBytes {
+                bytes: bytes.into_iter().take(limit as usize).collect(),
+                total,
+            })
+        }
     }
 
     /// The seats held now.
@@ -2253,6 +2561,7 @@ mod tests {
             checkout_path: checkout.to_owned(),
             url: url.to_owned(),
             load,
+            grant: None,
         }
     }
 
@@ -2266,6 +2575,7 @@ mod tests {
             observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(source)),
             others: std::sync::Mutex::default(),
+            granted: std::sync::Mutex::default(),
         });
         let views = Arc::new(Views::default());
         views.0.lock().unwrap().extend(open.iter().copied());
@@ -2321,6 +2631,19 @@ mod tests {
     // The core reports the page's current address without replacing its
     // load. The collector must keep the page's existing endpoint, including
     // when the report of a move arrives after the file request.
+    /// Waits until nothing listens at `address`. A route's server ends when
+    /// it sees its route dropped, on a task of its own, so the address may
+    /// still take a connection right after the reaper returned.
+    async fn closed(address: &str) {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while tokio::net::TcpStream::connect(address).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("a route still listens at {address}"));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_file_route_survives_its_pages_same_load_moves() {
         for (device, in_screen) in [("host", true), ("device-c", false), ("device-c", true)] {
@@ -2396,7 +2719,7 @@ mod tests {
                 .split('/')
                 .next()
                 .unwrap();
-            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+            closed(address).await;
         }
     }
 
@@ -2415,6 +2738,7 @@ mod tests {
             observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(display("core", "/repo", &original, 1))),
             others: std::sync::Mutex::default(),
+            granted: std::sync::Mutex::default(),
         });
         let routes = BrowserRoutes::new(pages.clone(), None);
         let pid = std::process::id() as i32;
@@ -2476,7 +2800,7 @@ mod tests {
             .split('/')
             .next()
             .unwrap();
-        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+        closed(address).await;
     }
 
     #[test]
@@ -2661,6 +2985,83 @@ mod tests {
                 .err(),
             Some("view_unavailable")
         );
+    }
+
+    // docs/BROWSER_DISPLAYS.md, Its outside files: an outside HTML file an
+    // agent of this machine opened loads in another machine's view from a
+    // route the view owns, each file read through the window here that
+    // granted it, by its grant and never a path: the page and the files it
+    // declares in its folder, under the policy of a checkout's file page,
+    // and nothing else of the folder. This machine's own window, which
+    // loads the grant itself, gets no route; a grant the window let go of
+    // reads nothing, and the View's next load ends the route.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_view_s_outside_page_is_read_through_the_window_that_granted_it() {
+        let place = tempfile::tempdir().unwrap();
+        let folder = place.path().join("scratchpad");
+        std::fs::create_dir_all(folder.join("img")).unwrap();
+        let file = folder.join("mock.html");
+        std::fs::write(&file, r#"<img src="img/chart.png">"#).unwrap();
+        std::fs::write(folder.join("img/chart.png"), b"png").unwrap();
+        std::fs::write(folder.join(".env"), "SECRET=1").unwrap();
+        let grant = "d4".repeat(16);
+        let source = BrowserRouteSource {
+            device_id: "host".into(),
+            checkout_path: "/".into(),
+            url: "file:///mock.html".into(),
+            load: 3,
+            grant: Some(grant.clone()),
+        };
+        let (routes, pages, _views) = registry(source, &[1]);
+        pages
+            .granted
+            .lock()
+            .unwrap()
+            .insert(grant.clone(), file.clone());
+
+        let (resolved, own) = routes
+            .resolve_for_screen("host".into(), "/repo".into(), "d1".into(), 3, screen(1, 1))
+            .await
+            .expect("a route for the view");
+        assert!(own);
+        assert!(
+            resolved.url.starts_with("http://127.0.0.1:"),
+            "{}",
+            resolved.url
+        );
+        assert!(resolved.url.ends_with("/mock%2Ehtml"), "{}", resolved.url);
+        assert_eq!(resolved.source_url, "file:///mock.html");
+        let at = prefix(&resolved.url);
+        let (status, body, policy) = fetch(&resolved.url, &format!("{at}mock.html")).await;
+        assert_eq!(
+            (status, body.as_slice()),
+            (200, &br#"<img src="img/chart.png">"#[..])
+        );
+        assert!(policy.is_some_and(|policy| policy.contains("connect-src 'none'")));
+        assert_eq!(
+            fetch(&resolved.url, &format!("{at}img/chart.png")).await.0,
+            200
+        );
+        assert_eq!(fetch(&resolved.url, &format!("{at}.env")).await.0, 403);
+        assert_eq!(
+            fetch(&resolved.url, &format!("{at}../mock.html")).await.0,
+            403
+        );
+
+        let window = std::process::id() as i32;
+        assert_eq!(
+            routes
+                .resolve("host".into(), "/repo".into(), "d1".into(), 3, window)
+                .await
+                .err(),
+            Some("view_unavailable"),
+            "the window that holds the grant loads it itself"
+        );
+
+        pages.granted.lock().unwrap().clear();
+        assert_eq!(fetch(&resolved.url, &format!("{at}mock.html")).await.0, 403);
+        pages.source.lock().unwrap().as_mut().unwrap().load = 4;
+        assert_eq!(fetch(&resolved.url, &format!("{at}mock.html")).await.0, 410);
     }
 
     // A view's pages: this machine's web pages load their address as its
@@ -2922,6 +3323,7 @@ mod tests {
             observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(display("host", &root, &page, 1))),
             others: std::sync::Mutex::default(),
+            granted: std::sync::Mutex::default(),
         });
         let screens = crate::remote_screen::RemoteScreens::new();
         let routes = BrowserRoutes::new(

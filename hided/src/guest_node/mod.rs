@@ -457,10 +457,11 @@ pub fn run(dir: &str) -> ! {
         // The link's end closes its stream (`LinkEnd::Shut`), whichever end
         // ended the link.
         let ending = stream.shutdown_handle();
-        let served = crate::screen_net::with_node_proxy(|proxy| {
+        let carrier_end = stream.shutdown_handle();
+        let serving = |input, output| {
             hide_host::serve::serve_with(
-                reader,
-                stream,
+                input,
+                output,
                 Services {
                     end: LinkEnd::Shut(Box::new(move || ending.shutdown())),
                     terminals: Some(terminals.as_ref()),
@@ -470,12 +471,18 @@ pub fn run(dir: &str) -> ! {
                     checkout_callers: true,
                     opened_roots: None,
                     browser: None,
-                    page_proxy: Some(proxy),
                     worktree_facts: Some(worktree_facts.clone()),
                     panes: Some(slot.clone()),
                 },
             )
-        });
+        };
+        let served = crate::node_streams::serve(
+            reader,
+            stream,
+            move || carrier_end.shutdown(),
+            None,
+            serving,
+        );
         life.end();
         record(
             "guest_node.link_ended",

@@ -120,15 +120,72 @@ fn attachment(item: &Value, marks: &mut Vec<WakeMark>) {
 /// `running` status, or a notification with none, is an event of a task that
 /// goes on.
 fn notifications(text: &str, marks: &mut Vec<WakeMark>) {
-    for part in text.split(NOTIFICATION).skip(1) {
-        let part = part.split("</task-notification>").next().unwrap_or(part);
-        let (Some(id), Some(status)) = (tag(part, "task-id"), tag(part, "status")) else {
-            continue;
-        };
-        if matches!(status.trim(), "completed" | "failed" | "killed" | "stopped") {
-            push(marks, id_of(id.trim()).map(|id| WakeMark::Ended { id }));
-        }
+    for end in task_ends(text) {
+        push(marks, id_of(end.id).map(|id| WakeMark::Ended { id }));
     }
+}
+
+/// How a task a `<task-notification>` names ended, by its `status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskStatus {
+    Completed,
+    Failed,
+    /// `killed` or `stopped`: ended by Claude, the operator or a process that
+    /// went away, not by itself.
+    Stopped,
+}
+
+/// One `<task-notification>` that says a task ended, in Claude Code's own
+/// tags: the one reading both the wait (`WakeMark::Ended`) and the
+/// conversation's line where the work ended (`thread::claude`) take, so the
+/// two never say different things.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TaskEnd<'a> {
+    pub id: &'a str,
+    pub status: TaskStatus,
+    /// The call that started the task (`tool-use-id`).
+    pub call: Option<&'a str>,
+    /// Claude Code's one line about it: `Background command "<what>"
+    /// completed (exit code 0)`, `Agent "<what>" finished`, `Monitor
+    /// "<what>" stream ended`.
+    pub summary: Option<&'a str>,
+    /// What a subagent handed back.
+    pub result: Option<&'a str>,
+    /// A subagent's `<usage>`: its `tool_uses` and `duration_ms` tags.
+    pub usage: Option<&'a str>,
+}
+
+/// The tasks `text`'s notifications say ended, in order; an event of a task
+/// that goes on (a monitor's, with no status or `running`) is none.
+pub(crate) fn task_ends(text: &str) -> impl Iterator<Item = TaskEnd<'_>> {
+    text.split(NOTIFICATION).skip(1).filter_map(|part| {
+        let part = part.split("</task-notification>").next().unwrap_or(part);
+        let status = match tag(part, "status")?.trim() {
+            "completed" => TaskStatus::Completed,
+            "failed" => TaskStatus::Failed,
+            "killed" | "stopped" => TaskStatus::Stopped,
+            _ => return None,
+        };
+        // A subagent's text comes last and may hold anything, so it is read
+        // from its own tags only after the fixed ones.
+        let result = part.find("<result>").and_then(|start| {
+            let body = &part[start + "<result>".len()..];
+            Some(&body[..body.rfind("</result>")?])
+        });
+        Some(TaskEnd {
+            id: tag(part, "task-id")?.trim(),
+            status,
+            call: tag(part, "tool-use-id").map(str::trim),
+            summary: tag(part, "summary").map(str::trim),
+            result,
+            usage: tag(part, "usage"),
+        })
+    })
+}
+
+/// The number in `usage`'s `<name>` tag.
+pub(crate) fn usage_number(usage: &str, name: &str) -> Option<u64> {
+    tag(usage, name)?.trim().parse().ok()
 }
 
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
@@ -139,6 +196,43 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 
 fn id_of(id: &str) -> Option<String> {
     (!id.is_empty() && id.len() <= NATIVE_ID_LIMIT_BYTES).then(|| id.to_owned())
+}
+
+/// Background work a tool result's own message says its call started.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TaskStart<'a> {
+    /// A shell command, run there at once or moved there after it timed out.
+    Command(&'a str),
+    /// A monitor, with the text after its id, which may say when it expires.
+    Monitor {
+        id: &'a str,
+        rest: &'a str,
+    },
+    Subagent(&'a str),
+}
+
+/// What `text`, a tool result's text, says its call started in the
+/// background: the one reading of a start, which the wait and the thread's
+/// start mark both take.
+pub(crate) fn task_start(text: &str) -> Option<TaskStart<'_>> {
+    let timed_out = opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
+    if let Some(id) = opening(text, BACKGROUND_STARTED)
+        .or(timed_out)
+        .and_then(token)
+    {
+        return Some(TaskStart::Command(id));
+    }
+    if let Some(rest) = opening(text, MONITOR_STARTED)
+        && let Some(id) = token(rest)
+    {
+        return Some(TaskStart::Monitor { id, rest });
+    }
+    if text.trim_start().starts_with(AGENT_LAUNCHED)
+        && let Some(id) = after(text, "agentId: ").and_then(token)
+    {
+        return Some(TaskStart::Subagent(id));
+    }
+    None
 }
 
 /// The task id that begins at the start of `text`.
@@ -195,53 +289,38 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
             _ => continue,
         };
         for text in texts {
-            let timed_out =
-                opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
-            if let Some(id) = opening(text, BACKGROUND_STARTED)
-                .or(timed_out)
-                .and_then(token)
-            {
-                push(
-                    marks,
-                    id_of(id).map(|id| WakeMark::Started {
-                        id,
-                        expires_at_unix_ms: None,
-                        subagent: false,
-                    }),
-                );
-            } else if let Some(rest) = opening(text, MONITOR_STARTED)
-                && let Some(id) = token(rest)
-            {
-                // A monitor that announces an expiry but has no time to count
-                // it from cannot be proven alive.
-                let expires = match after(rest, "expires in ").and_then(duration_ms) {
-                    Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
-                    None => Some(None),
-                };
-                let Some(expires) = expires else {
-                    push(marks, None);
-                    continue;
-                };
-                push(
-                    marks,
-                    id_of(id).map(|id| WakeMark::Started {
-                        id,
-                        expires_at_unix_ms: expires,
-                        subagent: false,
-                    }),
-                );
-            } else if text.trim_start().starts_with(AGENT_LAUNCHED)
-                && let Some(id) = after(text, "agentId: ").and_then(token)
-            {
-                push(
-                    marks,
-                    id_of(id).map(|id| WakeMark::Started {
-                        id,
-                        expires_at_unix_ms: None,
-                        subagent: true,
-                    }),
-                );
-            }
+            let Some(start) = task_start(text) else {
+                continue;
+            };
+            let (id, subagent, rest) = match start {
+                TaskStart::Command(id) => (id, false, None),
+                TaskStart::Subagent(id) => (id, true, None),
+                TaskStart::Monitor { id, rest } => (id, false, Some(rest)),
+            };
+            let expires = match rest {
+                None => None,
+                Some(rest) => {
+                    // A monitor that announces an expiry but has no time to
+                    // count it from cannot be proven alive.
+                    let expires = match after(rest, "expires in ").and_then(duration_ms) {
+                        Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
+                        None => Some(None),
+                    };
+                    let Some(expires) = expires else {
+                        push(marks, None);
+                        continue;
+                    };
+                    expires
+                }
+            };
+            push(
+                marks,
+                id_of(id).map(|id| WakeMark::Started {
+                    id,
+                    expires_at_unix_ms: expires,
+                    subagent,
+                }),
+            );
         }
     }
 }

@@ -65,3 +65,8 @@ efforts = ["off", "auto", "low", "medium", "high", "xhigh", "max"]
 # Esc aborts the turn under way, as in Pi.
 [interrupt]
 keys = ["esc"]
+
+# omp hands the agent the end of its background jobs (`bash` run async, a
+# `task` subagent) in an `async-result` message naming each job.
+[session]
+background_ends = true

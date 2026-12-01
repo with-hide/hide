@@ -274,7 +274,7 @@ pub struct LinkBrowser {
     pub generation: u64,
 }
 
-impl hide_host::link_bridge::BrowserGateway for LinkBrowser {
+impl hide_host::browser_gateway::BrowserGateway for LinkBrowser {
     fn capability(&self, scope: &Value, relay: bool) -> Result<Value, String> {
         self.browser.capability(scope, relay, self.generation)
     }

@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon, MinusIcon, MonitorIcon
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AreaEmpty } from "./AreaEmpty";
-import { addressShown, addressUrl, clearBrowserAttachments, defaultBrowserAddress, focusBrowserDisplay, hostKey, mountBrowserAttachments, noteBrowserAttachment, notePageState, parseWorkspaceKey, registerBrowserSlot, syncBrowserFront, useBrowserStore } from "./browserViews";
+import { addressShown, addressUrl, clearBrowserAttachments, defaultBrowserAddress, focusBrowserDisplay, hostKey, mountBrowserAttachments, noteBrowserAttachment, notePageState, outsideInInventory, parseWorkspaceKey, registerBrowserSlot, syncBrowserFront, useBrowserStore } from "./browserViews";
 import { NewTabBody } from "./components/new-tab-body";
 import { changedFiles } from "./newTab";
 import { useUiStore } from "./ui";
@@ -456,14 +456,18 @@ export function BrowserHost({ actions }: { actions: Actions }) {
     const bridge = browserBridge();
     if (!bridge) return undefined;
     const unsubscribe = bridge.onEvent((event) => {
+      // An outside file's address is a path only the window that granted it
+      // may know; in another machine's screen its page is that machine's
+      // route, which the core's inventory names with no address.
+      const outside = (event: { external?: true; workspace: string; id: string }) =>
+        event.external === true || outsideInInventory(useShellStore.getState().rest?.browser_views, event.workspace, event.id);
       if (event.kind === "state") {
         notePageState(event);
-        // An outside file's address is a path this window alone may know.
-        const workspace = event.external ? null : parseWorkspaceKey(event.workspace);
+        const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.reportBrowserState(workspace, event.id, event.state.url, event.state.title, event.load, event.state.loading, event.state.failure, true);
       } else if (event.kind === "gone") {
         noteBrowserAttachment(event);
-        const workspace = event.external ? null : parseWorkspaceKey(event.workspace);
+        const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.reportBrowserState(workspace, event.id, event.url, "", event.load, false, null, false);
       } else if (event.kind === "attached") {
         noteBrowserAttachment(event);

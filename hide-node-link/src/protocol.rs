@@ -93,7 +93,7 @@ use crate::error::HostError;
 /// 28: a node may dial its core (PRD core-host-node-remote-core D-04): the
 /// core reaches such a node's Herdr and its desktop's browser gateway
 /// through streams inside the link (`link_open`, `link_write`, `link_close`
-/// and [`crate::panes::NodeEvent::LinkData`]), asks that gateway for a
+/// and the `link_data` event, until 111), asks that gateway for a
 /// capability (`browser_gateway`), takes a label generator's lock on the
 /// node that owns the Herdr server, and terminal lines name the screen a
 /// view or a key came from. A node on 27 would refuse the first as unknown,
@@ -489,7 +489,16 @@ use crate::error::HostError;
 /// (`panes::HookStatusReport::background`), so the turn rests as waiting on
 /// them at once; a core on 109 refuses a report with a field it does not
 /// know, so a helper upgrades with its core.
-pub const PROTOCOL_VERSION: u32 = 110;
+/// 111: from the byte after a node's answer to its first `Hello`, a link's
+/// carrier is the streams of `hide_peer::mux` rather than lines: the lines
+/// are its first stream, and each page or browser relay connection is a
+/// stream of its own whose first byte names its end ([`LinkEnd::byte`]), so
+/// a sender waits for its reader instead of the stream being ended. The
+/// `link_open`, `link_write` and `link_close` calls and the `link_data` and
+/// `link_closed` events are gone with the queue they fed. A node on 110
+/// keeps writing lines after its answer, so it is refused at Hello and
+/// upgraded with its core, and an older core refuses 111.
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -600,8 +609,9 @@ pub struct ShellLaunch {
     pub env: std::collections::BTreeMap<String, String>,
 }
 
-/// What a link stream the core opens on a node reaches on the node's
-/// machine ([`Call::LinkOpen`]).
+/// What a stream the core opens on a node's link reaches on the node's
+/// machine. The core names it in the stream's first byte ([`Self::byte`]);
+/// only the core opens streams, and the node serves the ends it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LinkEnd {
@@ -627,10 +637,22 @@ impl LinkEnd {
         }
     }
 
-    /// Whether `other` counts against the same cap: every page stream does,
-    /// whichever port it reaches.
-    pub fn shares_cap(self, other: Self) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    /// The first byte of a stream to this end.
+    pub const fn byte(self) -> u8 {
+        match self {
+            Self::BrowserRelay => 1,
+            Self::PageProxy => 2,
+        }
+    }
+
+    /// The end a stream's first byte names; none for a byte no end has,
+    /// whose stream the node ends unread.
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            1 => Some(Self::BrowserRelay),
+            2 => Some(Self::PageProxy),
+            _ => None,
+        }
     }
 }
 
@@ -1472,25 +1494,6 @@ pub enum Call {
     StreamClose {
         stream: u64,
     },
-    /// Opens `stream` to `end` on this node's machine for the core: the
-    /// only way a core reaches what listens only there on a node that
-    /// dialed it (PRD core-host-node-remote-core D-18, D-19, B15). What the
-    /// node reads arrives as [`crate::panes::NodeEvent::LinkData`]. A node
-    /// with nothing at that end, a device its core dialed included,
-    /// refuses it.
-    LinkOpen {
-        stream: u64,
-        end: LinkEnd,
-    },
-    /// Base64 bytes for `stream`'s end; answered once they are written.
-    LinkWrite {
-        stream: u64,
-        data: String,
-    },
-    /// Ends `stream` from the core's side.
-    LinkClose {
-        stream: u64,
-    },
     /// Asks the browser gateway of the desktop window on this node's
     /// machine for a capability in `scope` (the Workspace, area and display
     /// the core decided for its caller). Answered with the gateway's
@@ -1559,13 +1562,10 @@ impl Call {
     }
 
     /// Whether this request is link control rather than machine work: a
-    /// greeting, a pane's proof answer or stream, or a link stream. Each is
-    /// short on the node, so both ends run them in a lane of their own, and
-    /// four slow machine calls (a port scan, a disk walk) never hold a pane's
-    /// reply or a stream write behind them. One may still wait: a link write
-    /// to an end that stops reading holds its worker until the write
-    /// deadline (`hide_host::link_bridge`, 5 s) and then ends that stream,
-    /// so four such streams can hold the lane for one such window.
+    /// greeting, or a pane's proof answer or stream. Each is short on the
+    /// node, so both ends run them in a lane of their own, and four slow
+    /// machine calls (a port scan, a disk walk) never hold a pane's reply or
+    /// a stream write behind them.
     pub fn is_control(&self) -> bool {
         matches!(
             self,
@@ -1573,9 +1573,6 @@ impl Call {
                 | Self::PaneProofAnswer { .. }
                 | Self::StreamWrite { .. }
                 | Self::StreamClose { .. }
-                | Self::LinkOpen { .. }
-                | Self::LinkWrite { .. }
-                | Self::LinkClose { .. }
         )
     }
 
@@ -1697,9 +1694,6 @@ impl Call {
             | Self::PaneWatch
             | Self::StreamWrite { .. }
             | Self::StreamClose { .. }
-            | Self::LinkOpen { .. }
-            | Self::LinkWrite { .. }
-            | Self::LinkClose { .. }
             | Self::BrowserGateway { .. }
             | Self::Feedback { .. }
             | Self::StageAttachment { .. }

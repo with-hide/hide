@@ -85,9 +85,16 @@ pub struct Session {
     /// The session records prove which background tasks still run and when
     /// a new process began, so a turn that rests with one running waits on
     /// it (PRD agent-blocked-state B18, D-26). Claude Code's do; Codex writes
-    /// no record when a command ends.
+    /// a command only when it ends, so its records never prove one runs.
     #[serde(default)]
     pub wake_devices: bool,
+    /// The session records say where background work the agent started
+    /// ended (a command, a subagent, a monitor), so its conversation draws
+    /// one line there (`hide_session::thread`, `_meta.hide.background_end`).
+    /// An agent whose records prove its devices proves their ends too, so
+    /// `wake_devices` needs this.
+    #[serde(default)]
+    pub background_ends: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
@@ -716,6 +723,14 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if origin == Origin::User && file.session.is_some() {
         return Err(format!("{name}: session is for the built-in agents' files"));
+    }
+    if file
+        .session
+        .is_some_and(|session| session.wake_devices && !session.background_ends)
+    {
+        return Err(format!(
+            "{name}: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        ));
     }
     if let Some(display) = &file.name
         && (display.trim().is_empty()
@@ -1575,6 +1590,32 @@ mod tests {
         .answer
         .unwrap();
         assert_eq!(answer.marker.as_deref(), Some("❯"));
+    }
+
+    /// An agent whose records prove the devices its wait is on proves their
+    /// ends too, so a built-in file that says `wake_devices` without
+    /// `background_ends` is refused at the build.
+    #[test]
+    fn a_session_that_proves_devices_without_their_ends_is_refused_by_the_read_the_build_runs() {
+        let file = |session: &str| {
+            format!(
+                "schema = 1\nid = \"x\"\nname = \"X\"\nexecutables = [\"x\"]\nhooks = \"none\"\n[session]\n{session}"
+            )
+        };
+        assert_eq!(
+            read("x.toml", &file("wake_devices = true\n"), Origin::Builtin).unwrap_err(),
+            "x.toml: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        );
+        for fine in [
+            "wake_devices = true\nbackground_ends = true\n",
+            "background_ends = true\n",
+            "",
+        ] {
+            assert!(
+                read("x.toml", &file(fine), Origin::Builtin).is_ok(),
+                "{fine}"
+            );
+        }
     }
 
     /// `[desk] left_out` names commands as typed after `/`, at most a name

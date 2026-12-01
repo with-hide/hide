@@ -499,7 +499,11 @@ export type ServerFrame =
 /** The only messages a phone sends after its first frame. */
 export type PhoneMessage =
   /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean }
+  /**
+   * `thread`: the bundle draws the session's thread with the desktop's rows; `background_end`: it also draws where
+   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call).
+   */
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }

@@ -436,7 +436,7 @@ function reopenDetail(): void {
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
   patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null } });
-  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true });
+  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true });
 }
 
 /** Opens an agent's detail; the eye row of the list opens it on 볼 것 (B11), any other row on the conversation. */
@@ -451,7 +451,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   if (!sameKey(state.detail?.key ?? null, key)) dropFiles();
   patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null }, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
-  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true });
+  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true });
 }
 
 /**
