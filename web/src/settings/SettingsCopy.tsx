@@ -34,6 +34,7 @@ import {
 import { useShellStore } from "../store";
 import { FixCommand } from "./FixCommand";
 import { SignInCommand } from "./SignInCommand";
+import { useAgentsDemand } from "./useAgentsDemand";
 
 /**
  * `<computer>에서 설정 복사` at the right of the Settings header, on a screen of
@@ -193,6 +194,11 @@ function PreviewRow({ row, from, server, checked, onToggle }: { row: SettingsCop
  * and what is left to do on the server, each with what to run there or the
  * profile to open.
  */
+function SignInDemand({ actions }: { actions: Actions }) {
+  useAgentsDemand(actions, false);
+  return null;
+}
+
 function CopyResult({ copy, server, actions, onClose, onOpenProfile }: { copy: Copy; server: string; actions: Actions; onClose: () => void; onOpenProfile: (agent: string, name: string) => void }) {
   const { t } = useInterfaceTranslation();
   const { copied, failed } = copyOutcome(copy.rows);
@@ -226,6 +232,8 @@ function CopyResult({ copy, server, actions, onClose, onOpenProfile }: { copy: C
             </div>
           ))}
         </div>
+        {/* An agent's sign-in is read by the provider probe, which runs only while something on the page reads it: the line goes by itself once the agent signs in there. */}
+        {lines.some((line) => line.kind === "agent_sign_in") ? <SignInDemand actions={actions} /> : null}
         {lines.length > 0 ? (
           <section className="flex flex-col gap-sm" data-settings-copy-group="follow_ups">
             <h3 className="text-caption font-medium text-muted-foreground">{t("settingsCopy.group.todo", { machine: server })}</h3>

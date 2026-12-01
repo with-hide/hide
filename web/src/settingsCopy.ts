@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
 import type { Peer } from "./pairing";
 import type { MissionScope, MissionStrength } from "./snapshot";
+import { accentNameOf } from "./theme";
 
 type Translate = TFunction<"translation">;
 
@@ -129,6 +130,12 @@ function agentWords(agent: string, profile: string | null | undefined, model: st
   return [agentProductName(agent), profile, model].filter((part): part is string => Boolean(part)).join(" · ");
 }
 
+/** An accent as Settings names it ("강조색 라임"), or the stored value itself when no choice names it. */
+function accentWords(hex: string, t: Translate): string {
+  const name = accentNameOf(hex);
+  return t("settings.accentName", { name: name ? t(`settings.accent.${name}`) : hex.toUpperCase() });
+}
+
 /** What the window's computer has for one item, in a few words: what the row says will land on the server. */
 export function rowWords(item: SettingsCopyItem, from: CopiedSettings, t: Translate): string {
   const on = (value: boolean) => t(value ? "settingsCopy.on" : "settingsCopy.off");
@@ -139,6 +146,7 @@ export function rowWords(item: SettingsCopyItem, from: CopiedSettings, t: Transl
       return [
         t(`settings.colorTheme.${look.color_theme}`),
         t(`settings.theme.${look.theme}`),
+        accentWords(look.accent_hex, t),
         t("settingsCopy.appearance.text", { size: look.font_size }),
         t("settingsCopy.appearance.terminal", { size: look.terminal_font_size }),
         look.terminal_font_family || t("settings.terminalFontDefault"),

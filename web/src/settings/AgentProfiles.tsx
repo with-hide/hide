@@ -27,7 +27,7 @@ import { InlineProfiles, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachine
 import { Note } from "../components/settings-rows";
 import { agentSignIn } from "../agentAdapters";
 import { signedOutOnCore } from "../hideAi";
-import { isCoreMachine, windowDeviceId } from "../screenMachine";
+import { coreMachineAway, isCoreMachine } from "../screenMachine";
 import { SignInCommand } from "./SignInCommand";
 import { hostBridge } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -73,8 +73,8 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   const native = useShellStore((s) => hostWays(device.id, s.rest?.navigator?.devices, hostBridge() !== null).native);
   // Limits are read on this machine alone, for its own profiles (B23).
   const ownUsage = useShellStore((s) => (s.usage?.nodes[0]?.node === device.id ? s.usage : null));
-  // The sign-in command runs on this machine: named when it is not the computer this window runs on.
-  const here = useShellStore((s) => windowDeviceId(s.rest?.navigator?.devices) === device.id);
+  // The sign-in command runs on the core's machine, named when the operator sits at another computer.
+  const signInMachine = useShellStore((s) => coreMachineAway(s.rest?.navigator?.devices, t));
   // An agent's own account is read as signed out only by Hide AI's probe, on the core's machine.
   const ai = useShellStore((s) => (isCoreMachine(s.rest?.navigator?.devices, device.id) ? s.rest?.status?.background_ai : undefined));
   const signedOut = (agent: string) => signedOutOnCore(ai, agent);
@@ -197,7 +197,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <InlineProfiles
         view={shown}
         machine={machine}
-        signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={here ? null : name} actions={actions} /> : undefined}
+        signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={signInMachine} actions={actions} /> : undefined}
         onAdd={() => {
           if (!waiting) setSent(null);
           setOpen({ kind: "add", agent: agent.id, draft: profileDraft(null) });

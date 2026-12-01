@@ -118,7 +118,7 @@ it("previews in three groups, dims what is the same, colors what is finished the
   expect(view.q("[data-settings-copy-group='as_is']")?.textContent).toContain("그대로 복사돼요");
   expect(view.q("[data-settings-copy-group='finish']")?.textContent).toContain("복사하고 Mac mini에서 마저 해요");
   expect(view.q("[data-settings-copy-group='not_copied']")?.textContent).toContain("에이전트 로그인, GitHub 로그인, 봇, 휴대폰 · 기기 연결, 알림");
-  expect(view.q("[data-settings-copy-row='appearance']")?.textContent).toContain("Hide · 어둡게 · 글자 13 · 터미널 14 · JetBrains Mono");
+  expect(view.q("[data-settings-copy-row='appearance']")?.textContent).toContain("Hide · 어둡게 · 강조색 라임 · 글자 13 · 터미널 14 · JetBrains Mono");
   expect(view.q("[data-settings-copy-row='mission']")?.textContent).toContain("동시 4개 · 머지까지 · 꼼꼼하게");
   // Already the same: dimmed, says so, cannot be chosen, and the footer says it was left out.
   const same = view.q("[data-settings-copy-row='sleep_after']")!;
@@ -171,9 +171,26 @@ it("shows one success line, each failed item with Retry, and what is left to do 
   expect(view.q("[data-settings-copy-todo='code_host_sign_in']")?.textContent).toContain("Mac mini에서 실행하세요gh auth login");
   expect(view.q("[data-settings-copy-todo='code_host_sign_in'] button[aria-label]")).not.toBeNull();
   expect(view.q("[data-settings-copy-todo='profile_variable']")?.textContent).toContain("프로필 opengateway 키 비어 있음OPENAI_API_KEY");
+  // No agent's sign-in is left, so the result asks the core for no provider probe.
+  expect(view.events.filter((event) => event.kind === "ai_settings")).toEqual([]);
   await view.press("[data-settings-copy-open-profile='opengateway']");
   expect(view.opened).toEqual([["codex", "opengateway"]]);
   // Opening the profile closes the copy.
   expect(view.q("[data-settings-copy]")).toBeNull();
+  await view.unmount();
+});
+
+it("keeps the provider probe running while an agent's sign-in is left, so the line goes once the agent signs in there", async () => {
+  const view = await mount(state(offered));
+  await view.press("[data-settings-copy-open]");
+  await view.press("[data-settings-copy-apply]");
+  const done = offered.rows.map((row) => ({ ...row, outcome: row.same ? null : ("copied" as const) }));
+  await view.copy({ ...offered, state: "applied", rows: done, follow_ups: [{ kind: "agent_sign_in", agent: "codex" }] });
+  expect(view.q("[data-settings-copy-todo='agent_sign_in']")?.textContent).toContain("codex login");
+  expect(view.events.filter((event) => event.kind === "ai_settings").map((event) => event.payload)).toEqual([{ observing: true }]);
+  // Signed in there: the line is gone and so is the demand.
+  await view.copy({ ...offered, state: "applied", rows: done, follow_ups: [] });
+  expect(view.q("[data-settings-copy-todo='agent_sign_in']")).toBeNull();
+  expect(view.events.filter((event) => event.kind === "ai_settings").map((event) => event.payload)).toEqual([{ observing: true }, { observing: false }]);
   await view.unmount();
 });
