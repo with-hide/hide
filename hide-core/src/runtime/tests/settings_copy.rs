@@ -72,6 +72,7 @@ fn profile(name: &str, variables: &[&str]) -> ProfileSnapshot {
         account: Some(format!("/Users/me/accounts/{name}")),
         program: None,
         env_keys: variables.iter().map(|name| (*name).to_owned()).collect(),
+        empty_env_keys: Vec::new(),
         version: 1,
         install: None,
         folder: None,
@@ -249,4 +250,117 @@ fn a_copy_is_forgotten_with_its_machines_connection() {
     pair.paired(true, false, false);
     pair.mini.runtime.lock().unwrap().refresh_settings_copy();
     assert_eq!(copy(&pair), None);
+}
+
+/// What is left to do on the Mac mini after a copy, as the Mac mini reads
+/// it: a copied agent signed out there, a copied profile's variable with no
+/// value there, a code host its checkout reads as signed out.
+#[test]
+fn what_is_left_to_do_is_read_from_what_the_machine_copied_onto_already_knows() {
+    let pair = Pair::start();
+    let announced = announced(&pair);
+    {
+        let mut mac = pair.mac.runtime.lock().unwrap();
+        let mut ai = hide_ai::AiSettings::default();
+        ai.set_runs_on(hide_ai::Item::agent(hide_ai::ProviderId::CODEX));
+        mac.ai_settings = Some(ai);
+    }
+    previewed(&pair, &announced);
+    from_view(&pair, "settings_copy_apply", json!({"items": ["hide_ai"]}));
+    let mut mini = pair.mini.runtime.lock().unwrap();
+    assert_eq!(
+        row(
+            &mini.snapshot.status.settings_copy[&mac_key()],
+            Item::HideAi
+        ),
+        (true, Some(Outcome::Copied))
+    );
+    mini.refresh_settings_copy();
+    assert_eq!(
+        mini.snapshot.status.settings_copy[&mac_key()].follow_ups,
+        []
+    );
+
+    // Codex reads as signed out here; Claude's sign-in was not read.
+    let provider = |agent: &str, state: &str| crate::model::BackgroundAiProviderSnapshot {
+        agent: agent.to_owned(),
+        state: state.to_owned(),
+        ..Default::default()
+    };
+    mini.background_ai_providers = vec![
+        provider("codex", "needs_login"),
+        provider("claude-code", "unread"),
+    ];
+    // A checkout of the Mac mini reads GitHub as signed out.
+    let node = mini.node.to_string();
+    let workspace = &mut mini.snapshot.navigator.workspaces[0];
+    workspace.device_id = node.clone();
+    let github = &mut workspace.checkouts[0].github;
+    github.failure_category = Some(hide_node_link::gh::GithubFailureCategory::NotLoggedIn);
+    github.host = Some(crate::code_host::declaration(&crate::github::host::GITHUB));
+    let sign_in = github.host.as_ref().unwrap().access.sign_in.clone();
+    // The copy also wrote a profile whose variable has no value here.
+    let mut kit = mini.kit_state(&node);
+    let mut work = profile("work", &["ANTHROPIC_API_KEY", "PROXY"]);
+    work.empty_env_keys = vec!["ANTHROPIC_API_KEY".to_owned()];
+    kit.profiles = Some(ProfilesSnapshot {
+        state: ProfilesState::Listed,
+        version: 1,
+        profiles: vec![work],
+        defaults: Default::default(),
+    });
+    mini.kit_states.insert(node, kit);
+    let copy = mini
+        .snapshot
+        .status
+        .settings_copy
+        .get_mut(&mac_key())
+        .unwrap();
+    copy.from.as_mut().unwrap().profiles = Some(vec![crate::settings_copy::Profile {
+        agent: "claude-code".to_owned(),
+        name: "work".to_owned(),
+        account: None,
+        program: None,
+        variables: vec!["ANTHROPIC_API_KEY".to_owned(), "PROXY".to_owned()],
+    }]);
+    copy.rows.push(crate::settings_copy::CopyRow {
+        item: Item::Profiles,
+        same: true,
+        outcome: Some(Outcome::Copied),
+        not_installed: Vec::new(),
+    });
+
+    mini.refresh_settings_copy();
+    use crate::settings_copy::FollowUp;
+    assert_eq!(
+        mini.snapshot.status.settings_copy[&mac_key()].follow_ups,
+        [
+            FollowUp::AgentSignIn {
+                agent: "codex".to_owned()
+            },
+            FollowUp::ProfileVariable {
+                agent: "claude-code".to_owned(),
+                profile: "work".to_owned(),
+                variable: "ANTHROPIC_API_KEY".to_owned(),
+            },
+            FollowUp::CodeHostSignIn {
+                host: "github".to_owned(),
+                command: sign_in,
+            },
+        ]
+    );
+}
+
+/// Every agent Hide AI can find signed out says how it signs in, so a
+/// follow-up never names an agent without the line that signs it in.
+#[test]
+fn every_agent_hide_ai_reads_the_sign_in_of_names_its_sign_in_line() {
+    for provider in hide_ai::PROVIDERS {
+        let definition = hide_agent_adapter::definition::builtin(provider.agent()).unwrap();
+        assert!(
+            definition.sign_in.is_some(),
+            "{} names no [sign_in]",
+            provider.agent()
+        );
+    }
 }

@@ -43,6 +43,9 @@ pub struct WebAdapter {
     /// Whether the agent's definition names the keys that interrupt its turn
     /// (`[interrupt]`), so a session input offers ■ while it works.
     pub interrupt: bool,
+    /// The line the operator runs in a terminal to sign the agent in
+    /// (`[sign_in]`); absent for an agent whose sign-in Hide does not read.
+    pub sign_in: Option<&'static str>,
 }
 
 /// The slots of a running session a session input can change, as the
@@ -127,5 +130,7 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             }),
         interrupt: super::definition::builtin(row.id)
             .is_some_and(|definition| definition.interrupt.is_some()),
+        sign_in: super::definition::builtin(row.id)
+            .and_then(|definition| definition.sign_in.as_deref()),
     })
 }

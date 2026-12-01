@@ -119,18 +119,13 @@ impl AdapterId {
     }
 
     /// What the operator runs in a terminal to sign in (B6): the agent's own
-    /// sign-in, which Desk uses as it is (D-81).
+    /// sign-in, which Desk uses as it is (D-81), as its definition file
+    /// names it (`[sign_in] run`). Every Desk agent's file names one, which
+    /// this crate's tests check.
     pub fn login_command(self) -> &'static str {
-        match self.0 {
-            AgentId::ClaudeCode => "claude /login",
-            AgentId::Codex => "codex login",
-            AgentId::Pi => "pi /login",
-            AgentId::OpenCode => "opencode auth login",
-            AgentId::Omp => "omp login",
-            AgentId::Antigravity => "agy",
-            AgentId::Grok => "grok login",
-            AgentId::Cursor => "cursor-agent login",
-        }
+        hide_agent_adapter::definition::builtin(self.catalog().id)
+            .and_then(|definition| definition.sign_in.as_deref())
+            .expect("every Desk agent's definition names its sign-in")
     }
 
     /// Where the adapter tells a compaction's end, when it tells it outside
@@ -385,6 +380,7 @@ mod tests {
             ["claude", "codex", "grok", "opencode", "pi", "omp", "agy"]
         );
         for adapter in AdapterId::all() {
+            assert!(!adapter.login_command().is_empty());
             assert_eq!(AdapterId::parse(adapter.as_str()), Some(adapter));
             assert_eq!(
                 serde_json::to_value(adapter).unwrap(),

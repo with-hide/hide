@@ -202,3 +202,8 @@ efforts = ["low", "medium", "high", "xhigh"]
 # 2026-11-27).
 [interrupt]
 keys = ["ctrl-c"]
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "grok login"

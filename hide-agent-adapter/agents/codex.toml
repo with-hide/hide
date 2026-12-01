@@ -267,3 +267,8 @@ model_resets_effort = true
 # Esc interrupts a turn, as its working line says (`esc to interrupt`).
 [interrupt]
 keys = ["esc"]
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "codex login"
