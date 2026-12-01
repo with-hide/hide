@@ -84,7 +84,7 @@ export async function deviceLanFixture() {
 }
 
 /** The same share/answer events and terminal confirmation as pairing's wire contract. */
-async function pairCandidates(host: { origin: string; token: string }, guest: Isolated): Promise<void> {
+export async function pairCandidates(host: { origin: string; token: string }, guest: Isolated): Promise<void> {
   const ws = new WebSocket(host.origin.replace(/^http/, "ws") + "/ws", { headers: { origin: host.origin } });
   type Frame = { type?: string; payload?: { link?: string; asks?: { id: string }[] } };
   const frames: Frame[] = [];

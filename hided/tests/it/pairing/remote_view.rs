@@ -260,7 +260,6 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
     for kind in [
         "pairing_share",
         "access_approve",
-        "mobile_show_code",
         "s3_unclassified_probe",
     ] {
         send(&mut view, kind, json!({"request_id": "v1"})).await;
@@ -359,6 +358,95 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
         serde_json::from_str::<Value>(&body).unwrap()["reason"],
         "paused_there"
     );
+}
+
+/// The host's phones from a paired machine's view (D-70, D-76): the view
+/// turns phones on and shows the QR a person at the host sees too, counts as
+/// a screen watching Settings › Devices, so the code outlives the host's own
+/// page leaving, and ends with the last watcher: here the view, whose machine
+/// goes without a word, so its connection drops while the page is still on
+/// Settings.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() {
+    let root = crate::fixtures::fixture_root("hq");
+    let tailscale = crate::support::fake_tailscale::FakeTailscale::new(root.path());
+    tailscale.ready();
+    let running = hided::start_daemon(hided::env::Env {
+        tailscale_bin: Some(tailscale.bin.clone()),
+        ..host_env(root.path())
+    })
+    .await
+    .unwrap();
+    let host = Terminal::new(
+        root.path().join("host-home"),
+        root.path().join("host-state"),
+        None,
+    );
+    let guest = Terminal::new(
+        root.path().join("guest-home"),
+        root.path().join("guest-state"),
+        Some(GUEST),
+    );
+    let _stop = StopOnDrop(&guest);
+    let connected = guest.run(&["connect"]);
+    assert!(connected.ok, "the guest daemon: {}", connected.text());
+    let (window, host_id, _) = pair_by_link(&running, &host, &guest).await;
+    drop(window);
+    let (port, token) = daemon_of(&guest);
+    let mut view = open_view(port, &token, &host_id, &host_key(&guest)).await;
+    until(&mut view, "the host's snapshot", |frame| {
+        frame["type"] == "snapshot"
+    })
+    .await;
+    let mobile = |wanted: fn(&Value) -> bool| {
+        move |frame: &Value| frame["type"] == "mobile" && wanted(&frame["payload"])
+    };
+
+    // The view turns phones on and asks for a code, as the host's own window
+    // does; the host's window watching too sees the same QR.
+    send(&mut view, "mobile_observe", json!({"observing": true})).await;
+    send(&mut view, "mobile_method", json!({"method": "tailscale"})).await;
+    send(&mut view, "mobile_enable", json!({"enabled": true})).await;
+    until(&mut view, "phones on", mobile(|p| p["exposure"] == "exposed")).await;
+    send(&mut view, "mobile_show_code", json!({})).await;
+    let shown = until(&mut view, "the QR", mobile(|p| p["qr"].is_string())).await;
+    let shown = &shown.last().unwrap()["payload"];
+    assert!(shown["code_expires_at_ms"].is_u64(), "{shown}");
+    let with_view = host_clients(&running).await;
+    let mut own = Window::open(&running, "web").await;
+    own.send("mobile_observe", json!({"observing": true})).await;
+    let at_host = own
+        .frame("the same QR", |frame| {
+            frame["type"] == "mobile" && frame["payload"]["qr"].is_string()
+        })
+        .await;
+    assert_eq!(at_host["payload"]["qr"], shown["qr"]);
+
+    // The host's page leaving keeps the code: the view still watches. A
+    // window opened once the host has let the page go is sent the code as
+    // it is then.
+    drop(own);
+    let deadline = Instant::now() + WITHIN;
+    while host_clients(&running).await != with_view {
+        assert!(Instant::now() < deadline, "the host's page stayed");
+        tokio::time::sleep(Duration::from_millis(50)).await; // wait-ok: the host lets a screen go once its socket closes, and counts it out last
+    }
+    let mut own = Window::open(&running, "web").await;
+    let kept = own
+        .frame("the code now", |frame| frame["type"] == "mobile")
+        .await;
+    assert_eq!(kept["payload"]["qr"], shown["qr"], "the view is a watcher");
+
+    // The guest's daemon stops with its view still on Settings: the host's
+    // side of the view drops, and with it the last watcher and the code.
+    let stopped = guest.run(&["stop"]);
+    assert!(stopped.ok, "{}", stopped.text());
+    own.frame("the code ended", |frame| {
+        frame["type"] == "mobile" && frame["payload"]["qr"].is_null()
+    })
+    .await;
+    running.mobile.shutdown().await;
+    running.stop();
 }
 
 /// Security pre-review S1: a page is the screen of the key its machine was

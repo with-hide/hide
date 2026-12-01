@@ -95,14 +95,15 @@ export function DevicesTab({ actions }: { actions: Actions }) {
     setAddStep(request === "add_computer" ? "computer" : "choose");
     setAdding(true);
   }, [request, devices]);
-  // hided rechecks the phone checklist while this machine's own window shows
-  // the tab; showing it makes no pairing code and voids none (B58). A
-  // restarted daemon has forgotten it, so every live connection says so again.
+  // hided rechecks the phone checklist while a window shows the tab, this
+  // machine's or a paired machine's view, and the pairing code ends with the
+  // last one; showing it makes no code and voids none (B58). A restarted
+  // daemon has forgotten it, so every live connection says so again.
   useEffect(() => {
-    if (!live || !ownScreen) return;
+    if (!live) return;
     actions.observeMobile(true);
     return () => actions.observeMobile(false);
-  }, [actions, live, ownScreen]);
+  }, [actions, live]);
   useEffect(() => {
     if (adding) return;
     setAddKind("hide");
@@ -153,12 +154,21 @@ export function DevicesTab({ actions }: { actions: Actions }) {
             {t("devices.introTry")} ›
           </Button>
         </p>
-        {canAdd ? (
-          <Button variant="secondary" size="sm" className="shrink-0" onClick={() => { setAddStep("choose"); setAdding(true); }} data-device-add-open="true">
-            <PlusIcon aria-hidden="true" />
-            {t("devices.addTitle")}
-          </Button>
-        ) : null}
+        {/* A paired machine's view adds no computer (B52), so its Add device is a phone's: the QR window (D-70, D-76). */}
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          onClick={() => {
+            if (!canAdd) return setPairingPhone(true);
+            setAddStep("choose");
+            setAdding(true);
+          }}
+          data-device-add-open="true"
+        >
+          <PlusIcon aria-hidden="true" />
+          {t("devices.addTitle")}
+        </Button>
       </div>
       <Group title={t("devices.section.thisComputer")} data-device-section="this">
         {ownRows.map(row)}
@@ -170,7 +180,7 @@ export function DevicesTab({ actions }: { actions: Actions }) {
         {empty ? <Row label={canAdd ? <FirstDeviceGuide machine={ownName} /> : <Note>{t("devices.empty.none")}</Note>} data-devices-empty="true" /> : null}
       </Group>
       <div ref={phonesRef} className="scroll-mt-md">
-        <PhoneGroup actions={actions} own={ownScreen} pairing={pairingPhone} onPairingClose={() => setPairingPhone(false)} />
+        <PhoneGroup actions={actions} pairing={pairingPhone} onPairingClose={() => setPairingPhone(false)} />
       </div>
       {sharing && ownScreen ? <ShareDialog actions={actions} onClose={() => setSharing(false)} /> : null}
       {renaming ? (
