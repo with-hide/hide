@@ -254,7 +254,6 @@ export function switchedItems(now: number): DeskItem[] {
   return [
     { kind: "user", id: 21, text: "오늘 끝난 거 정리해줘", at_ms: at(now, 30), mentions: [] },
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 22, text: "세 개 끝났어요: release 노트, 갤러리 비교, reel 자막. 갤러리 비교는 다크 캡처가 남았어요.", at_ms: at(now, 29), state: "done", thought_ms: null },
-    { kind: "switch", id: 23, from: "claude", to: "codex", carried: "all" },
     { kind: "user", id: 24, text: "그럼 다크 캡처는 이어서 맡겨줘", at_ms: at(now, 20), mentions: [] },
     { kind: "reply", mentions: [], missions: [], agent: "codex", id: 25, text: "갤러리 비교 스레드에 다크 모드 캡처를 이어서 하라고 전했어요.", at_ms: at(now, 19), state: "done", thought_ms: null },
     { kind: "model", id: 26, model: "gpt-mini", effort: "medium" },
@@ -310,7 +309,6 @@ export const LONG_CARD: Extract<DeskItem, { kind: "approval" }> = {
 /** The lines of the card scene that change no state, and Desk's own approval card asked and answered. */
 export function cardSceneItems(): DeskItem[] {
   return [
-    { kind: "switch", id: 51, from: "claude", to: "codex", carried: "all" },
     { kind: "approval", id: 53, card: "command", command: "git worktree add ../desk-mention -b desk/mention-button", folder: "~/projects/herdr-ide", reason: "PR로 낼 일이라 새 worktree에서 하려고 해요.", state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null },
     { kind: "approval", id: 54, card: "command", command: "git worktree add ../desk-mention -b desk/mention-button", folder: "~/projects/herdr-ide", reason: null, state: "allowed", options: CLAUDE_OPTIONS, chosen: "allow_once", refusal: null },
     WAITING_CARD,
@@ -328,8 +326,6 @@ export function stateItems(now: number): DeskItem[] {
     { ...WAITING_CARD, id: 92, command: "hide agent archive agent-18301", state: "rejected", chosen: "reject_once", refusal: "대신 끝날 때까지 기다렸다가 보관해줘" },
     { kind: "user", id: 93, text: "대신 끝날 때까지 기다렸다가 보관해줘", at_ms: at(now, 2), mentions: [] },
     { kind: "model", id: 65, model: "sonnet", effort: "low" },
-    { kind: "switch", id: 66, from: "claude", to: "codex", carried: "trimmed" },
-    { kind: "switch", id: 67, from: "codex", to: "claude", carried: "none" },
     { kind: "notice", id: 68, notice: "preparing", agent: "codex", detail: null },
     { kind: "notice", id: 69, notice: "install_failed", agent: "codex", detail: "네트워크에 연결할 수 없어요" },
     { kind: "notice", id: 70, notice: "login_needed", agent: "codex", detail: "codex login" },
