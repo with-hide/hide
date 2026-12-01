@@ -4,6 +4,7 @@
 //! test binary per crate", owns the rule.
 
 mod adapters;
+mod background_end;
 mod conversation_cursor;
 mod cursor;
 mod environment;

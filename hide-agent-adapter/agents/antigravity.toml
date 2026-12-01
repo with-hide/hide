@@ -124,6 +124,12 @@ efforts = ["low", "medium", "high", "xhigh", "max"]
 [interrupt]
 keys = ["esc"]
 
+# agy hands the agent a message when a background task ends (`Task id "…"
+# finished with result:` or `… was canceled …`), and the step that moved
+# the command there names its task and command.
+[session]
+background_ends = true
+
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]

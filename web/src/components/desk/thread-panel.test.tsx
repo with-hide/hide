@@ -837,6 +837,28 @@ it("keeps an opened gray line open when the page before adds calls at its start,
   expect(run().getAttribute("data-conversation-run")).toBe("folded");
 });
 
+// A background end's line opened on a press and folded again at once: the conversation forgot every open key it did
+// not count among its runs and letters.
+it("opens a background end's line in place and folds it with one press", async () => {
+  const { container } = await mount({ ...job, activity: "done" });
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("빌드 돌려 줘"),
+      shell("b1", "pnpm build"),
+      { sessionUpdate: "tool_call", toolCallId: "bg:t1", kind: "execute", title: "Build", status: "failed", _meta: { hide: { background_end: { kind: "command", result: "failed", exit_code: 2, description: "Build", call: "b1" } } } },
+      said("빌드가 실패했어요."),
+    ],
+    parts: {}, sessions: {},
+  } as ThreadPage);
+  const line = () => container.querySelector<HTMLElement>("[data-conversation-background-line]")!;
+  expect(line().getAttribute("data-conversation-background-line")).toBe("folded");
+  await act(async () => line().click());
+  expect(line().getAttribute("data-conversation-background-line")).toBe("open");
+  expect(container.querySelector("[data-background-body]")?.textContent).toBe("pnpm buildExit code 2");
+  await act(async () => line().click());
+  expect(line().getAttribute("data-conversation-background-line")).toBe("folded");
+});
+
 it("tells parts apart by what they lead to, not by how they are drawn or typed", async () => {
   const { container } = await mount({ ...job, activity: "done" });
   await shown({

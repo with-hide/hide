@@ -152,8 +152,10 @@ async fn one_tunnel_streaming_past_the_budget_ends_at_most_one_chunk_over_and_th
             &[],
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -186,8 +188,10 @@ async fn one_tunnel_streaming_past_the_budget_ends_at_most_one_chunk_over_and_th
             b"GET http://example.test/ HTTP/1.1\r\n\r\n",
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -231,8 +235,10 @@ async fn sixteen_tunnels_sending_and_receiving_at_once_end_with_the_counter_at_m
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &relay,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &relay,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -271,8 +277,10 @@ async fn a_direct_tunnel_passes_the_budget_and_one_that_moves_to_the_relay_is_he
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &relay,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &relay,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -317,8 +325,10 @@ async fn a_stream_the_host_drops_unanswered_is_told_apart() {
             &[],
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -344,8 +354,10 @@ async fn a_stream_the_host_drops_unanswered_is_told_apart() {
             &head,
             near_read,
             near_write,
-            &budget,
-            &relay,
+            Some(Metered {
+                budget: &budget,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -380,8 +392,10 @@ async fn a_head_is_counted_before_it_is_written_and_none_is_written_once_the_day
             &head,
             near_read,
             near_write,
-            &refused,
-            &relay,
+            Some(Metered {
+                budget: &refused,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -419,8 +433,10 @@ async fn a_head_is_counted_before_it_is_written_and_none_is_written_once_the_day
             &head,
             near_read,
             near_write,
-            &counted,
-            &relay,
+            Some(Metered {
+                budget: &counted,
+                relay: &relay,
+            }),
             &slot(),
             &|| {},
         ),
@@ -1314,8 +1330,10 @@ async fn tunnels_moving_from_direct_to_relay_mid_stream_overshoot_by_at_most_2_m
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &path,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &path,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -1366,8 +1384,10 @@ async fn a_relay_tunnel_moving_to_direct_is_not_counted_or_ended() {
                 &[],
                 near_read,
                 near_write,
-                &budget,
-                &path,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &path,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -1414,9 +1434,9 @@ async fn a_relay_tunnel_moving_to_direct_is_not_counted_or_ended() {
 /// `hide-peer-iroh` keeps.
 const DIRECT_STREAM_WINDOW: u64 = 1_250_000;
 
-/// A link's mux window: `WINDOW` frames of at most `MAX_CHUNK` bytes
-/// (`hide-peer/src/mux/streams.rs`, 16 x 16 KiB).
-const MUX_STREAM_WINDOW: u64 = 16 * 16 * 1024;
+/// A link's multiplexer window, the multiplexer's own statement of it: what
+/// a stream whose reader read holds unread.
+const MUX_STREAM_WINDOW: u64 = hide_peer::mux::WINDOW_BYTES as u64;
 
 /// A host's half of `PLACES` streams that writes without end into each:
 /// what each write took, partial writes included, and how many streams
@@ -1483,8 +1503,10 @@ where
                 &[],
                 recv,
                 send,
-                &budget,
-                &|| true,
+                Some(Metered {
+                    budget: &budget,
+                    relay: &|| true,
+                }),
                 &slot(),
                 &|| {},
             )
@@ -1608,7 +1630,11 @@ async fn a_cancelled_read_counts_nothing() {
         let budget = Arc::clone(&budget);
         tokio::spawn(async move {
             let (slot, moved) = (slot(), AtomicU64::new(0));
-            copy_reserved(from, to, &[], &budget, &|| true, &slot, &moved, &|| {}).await;
+            let metered = Some(Metered {
+                budget: &budget,
+                relay: &|| true,
+            });
+            copy_reserved(from, to, &[], metered, &slot, &moved, &|| {}).await;
         })
     };
     tokio::task::yield_now().await;
@@ -1649,8 +1675,10 @@ async fn a_spent_day_carries_again_once_the_day_turns() {
             &[],
             near_read,
             near_write,
-            &budget,
-            &|| true,
+            Some(Metered {
+                budget: &budget,
+                relay: &|| true,
+            }),
             &slot(),
             &|| {},
         )
