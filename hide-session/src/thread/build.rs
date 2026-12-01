@@ -264,6 +264,14 @@ impl BackgroundEnd {
     }
 }
 
+/// Background work a page saw start (`Thread::background_started`).
+#[derive(Debug)]
+struct Started {
+    description: String,
+    call: Option<String>,
+    at_ms: Option<u64>,
+}
+
 /// The updates of one page, in record order, and what the page passed over.
 #[derive(Debug, Default)]
 pub(crate) struct Thread {
@@ -292,8 +300,9 @@ pub(crate) struct Thread {
     /// turn did ran on in the background (Codex's).
     ended_turns: BTreeSet<String>,
     /// The background work this page saw start, by task id, for a format
-    /// whose end names only the task: what it was and when it started.
-    started: BTreeMap<String, (String, Option<u64>)>,
+    /// whose end names only the task: what it was, the call that started it
+    /// and when.
+    started: BTreeMap<String, Started>,
     /// Whether a record that should hold conversation could not be read.
     unreadable: bool,
     /// When the record being read was written, in Unix milliseconds: a
@@ -335,12 +344,16 @@ impl Thread {
         self.ended_turns.contains(turn)
     }
 
-    /// Background work `task` started, as `description`, at the record
-    /// being read: an end of it on this page that does not say these takes
-    /// them, its length the time between the two records.
-    pub fn background_started(&mut self, task: &str, description: &str) {
-        self.started
-            .insert(task.to_owned(), (description.to_owned(), self.at_ms));
+    /// Background work `task` started, as `description`, by `call`, at the
+    /// record being read: an end of it on this page that does not say these
+    /// takes them, its length the time between the two records.
+    pub fn background_started(&mut self, task: &str, description: &str, call: Option<&str>) {
+        let start = Started {
+            description: description.to_owned(),
+            call: call.map(str::to_owned),
+            at_ms: self.at_ms,
+        };
+        self.started.insert(task.to_owned(), start);
     }
 
     /// Whether this page saw background work `task` start.
@@ -701,11 +714,12 @@ impl Thread {
         if !self.background_ends {
             return;
         }
-        if let Some((description, started_ms)) = self.started.remove(&end.task) {
-            end.description = end.description.or(Some(description));
+        if let Some(start) = self.started.remove(&end.task) {
+            end.description = end.description.or(Some(start.description));
+            end.call = end.call.or(start.call);
             end.duration_ms = end.duration_ms.or_else(|| {
                 self.at_ms
-                    .zip(started_ms)
+                    .zip(start.at_ms)
                     .and_then(|(ended, started)| ended.checked_sub(started))
             });
         }

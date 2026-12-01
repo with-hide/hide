@@ -16,7 +16,10 @@ use hide_agent_adapter::HookDialect;
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
-use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
+    Part, Step, Thread,
+};
 use super::{THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor, ThreadPage, ThreadRead};
 use crate::opencode::{Owner, Schema, prove, sql_refusal, with_read};
 use crate::{ReadRefusal, SessionReadScope};
@@ -329,10 +332,65 @@ fn draw(message: &Message, schema: Schema, thread: &mut Thread) {
                 None if !message.parts.is_empty() => pieces(id, &message.parts, false, thread),
                 None => thread.unreadable("opencode_message_shape"),
             },
+            Some("synthetic") => background_end(data, thread),
             // Turn ends, compactions and the like are not conversation.
             _ => {}
         },
     }
+}
+
+/// What OpenCode 2.x hands the agent when a background job ends: a
+/// `synthetic` message whose `metadata` says the job's `source` (`shell`,
+/// `subagent`), its id and `state` (`completed`, `error`, `cancelled`) and a
+/// command's `exit`, with the command or the subagent's description and,
+/// for a subagent, what it handed back inside its tag. Any other synthetic
+/// message is not background work and stays out, as before.
+fn background_end(data: &Value, thread: &mut Thread) {
+    let meta = &data["metadata"];
+    let (kind, task) = match meta["source"].as_str() {
+        Some("shell") => (
+            BackgroundKind::Command,
+            meta["jobID"].as_str().or(meta["shellID"].as_str()),
+        ),
+        Some("subagent") => (BackgroundKind::Subagent, meta["childID"].as_str()),
+        _ => return,
+    };
+    let exit_code = meta["exit"].as_i64();
+    let result = match meta["state"].as_str() {
+        Some("completed") if exit_code.is_none_or(|code| code == 0) => BackgroundResult::Ended,
+        Some("completed" | "error") => BackgroundResult::Failed,
+        Some("cancelled") => BackgroundResult::Stopped,
+        _ => {
+            thread.skip("opencode_background_end_unknown");
+            return;
+        }
+    };
+    let Some(task) = task else {
+        thread.skip("opencode_background_end_unknown");
+        return;
+    };
+    let mut end = BackgroundEnd::new(task, kind, result);
+    end.exit_code = exit_code;
+    end.description = data["description"].as_str().map(str::to_owned);
+    if kind == BackgroundKind::Subagent {
+        end.output = data["text"]
+            .as_str()
+            .map(|text| untagged(text, "subagent").to_owned());
+    }
+    thread.background_end(end);
+}
+
+/// The words inside `<tag …>` and `</tag>`, or the whole text without them.
+fn untagged<'a>(text: &'a str, tag: &str) -> &'a str {
+    let inner = text
+        .strip_prefix(&format!("<{tag}"))
+        .and_then(|rest| rest.split_once('>'))
+        .map_or(text, |(_, rest)| rest);
+    inner
+        .trim_end()
+        .strip_suffix(&format!("</{tag}>"))
+        .unwrap_or(inner)
+        .trim()
 }
 
 /// The pieces of a message kept in rows, up to [`PARTS_PER_MESSAGE`].

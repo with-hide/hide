@@ -113,3 +113,8 @@ regex = ['┃ +\S[^\n]* · \S[^\n]*\n *╹▀']
 # `esc again to interrupt`, so ■ presses it twice.
 [interrupt]
 keys = ["esc", "esc"]
+
+# OpenCode 2.x hands the agent a `synthetic` message when a background
+# shell command or subagent ends, its metadata saying the job and its state.
+[session]
+background_ends = true

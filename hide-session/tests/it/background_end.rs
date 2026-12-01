@@ -30,15 +30,28 @@ impl Placed {
     /// The sample at `fixture`, put at `at` (relative to the home), for the
     /// session `id`.
     fn new(fixture: &str, at: &str, id: &str) -> Self {
+        Self::files(&[(fixture, at)], id, |_| String::new())
+    }
+
+    /// The files `files` (each a fixture and where it goes relative to the
+    /// home, after `{group}`, which `group` names from the checkout, is
+    /// replaced), the first being the session read, for the session `id`.
+    fn files(files: &[(&str, &str)], id: &str, group: impl Fn(&Path) -> String) -> Self {
         let home = tempfile::tempdir().unwrap();
         let root = home.path().canonicalize().unwrap();
         let cwd = root.join("app");
         std::fs::create_dir(&cwd).unwrap();
-        let text = std::fs::read_to_string(fixtures().join(fixture)).unwrap();
         let native = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
-        let path = root.join(at);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, text.replace(CHECKOUT, &native[1..native.len() - 1])).unwrap();
+        let group = group(&cwd);
+        let mut paths = files.iter().map(|(fixture, at)| {
+            let text = std::fs::read_to_string(fixtures().join(fixture)).unwrap();
+            let path = root.join(at.replace("{group}", &group));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text.replace(CHECKOUT, &native[1..native.len() - 1])).unwrap();
+            path
+        });
+        let path = paths.next().unwrap();
+        paths.for_each(drop);
         Self {
             _home: home,
             home: root,
@@ -261,18 +274,168 @@ fn antigravity_draws_a_background_task_that_finished_or_was_killed() {
     }
 }
 
+/// Grok 1.0.92, run for this sample: two commands it moved to the
+/// background, one failing, a subagent it did not wait on, then one command
+/// the agent killed and a subagent it waited on. Grok writes each end with
+/// its times and exit code, and the call that started a command; a killed
+/// one says it stopped, and a subagent the agent waited on is its call's
+/// result, not background work.
+#[test]
+fn grok_draws_its_background_commands_and_the_subagent_it_did_not_wait_on() {
+    let grok = |id: &str| {
+        let at = format!(".grok/sessions/{{group}}/{id}");
+        Placed::files(
+            &[
+                (
+                    &format!("grok-1.0.92/{id}/updates.jsonl"),
+                    &format!("{at}/updates.jsonl"),
+                ),
+                (
+                    &format!("grok-1.0.92/{id}/summary.json"),
+                    &format!("{at}/summary.json"),
+                ),
+            ],
+            id,
+            url_group,
+        )
+        .updates(Agent::Grok)
+    };
+    let lines = |updates: &[Value]| {
+        ends(updates)
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lines(&grok("01a22eef-dcb4-7d90-8a86-0e5bdf69bd15")),
+        [
+            json!(["bg:10131743-b7b6-4f8f-88fb-90c2c6978b64", "failed", {"kind": "command",
+                "result": "failed", "exit_code": 3, "duration_ms": 4_015,
+                "description": "Background sleep then exit 3",
+                "call": "call-b8d4aa37-79c1-46e5-bf67-db438ba03234-1"}, 1796083813000_u64, null]),
+            json!(["bg:873e617b-25c6-4fb4-bbf8-50ce8bc5bce3", "completed", {"kind": "command",
+                "result": "ended", "exit_code": 0, "duration_ms": 2_029,
+                "description": "Background sleep then echo ok",
+                "call": "call-deceb339-12e4-4b98-bd3e-823fbe19d2d7-2"}, 1796083813000_u64, null]),
+            json!(["bg:01a22ef0-09cf-78b1-a13b-67ff895ee0e1", "completed", {"kind": "subagent",
+                "result": "ended", "duration_ms": 4_110, "tool_uses": 0,
+                "description": "Reply with ready"}, 1796083817000_u64, "ready"]),
+        ]
+    );
+    assert_eq!(
+        lines(&grok("01a22ef0-f0a1-72f0-af8e-445d86f45c9a")),
+        [
+            json!(["bg:93ad573a-f9d8-471f-aa8d-e78b03f52295", "completed", {"kind": "command",
+            "result": "stopped", "duration_ms": 6_297,
+            "description": "Start sleep 120 in the background",
+            "call": "call-eeb17c37-6ce3-40ea-813a-d72664d9e06a-1"}, 1796083890000_u64, null])
+        ]
+    );
+}
+
+/// Grok's session folder for a checkout: its path, percent-encoded.
+fn url_group(cwd: &Path) -> String {
+    cwd.to_str()
+        .unwrap()
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// OpenCode 2.0.29, run for this sample: two shell commands it ran in the
+/// background, one failing, and a subagent it did not wait on. OpenCode
+/// hands each end to the agent as a `synthetic` message whose metadata says
+/// the job, its state and a command's exit code; it writes no length and no
+/// starting call, so the lines carry none.
+#[test]
+fn opencode_draws_each_background_job_where_it_handed_the_end_over() {
+    let id = "ses_dd10d283bffe9fM4AyWyapa3SC";
+    let mut placed = Placed::new("opencode-2.0.29/opencode.sql", "opencode.sql", id);
+    let folder = placed.home.join(".local/share/opencode");
+    std::fs::create_dir_all(&folder).unwrap();
+    let database = folder.join("opencode.db");
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch(&std::fs::read_to_string(&placed.path).unwrap())
+        .unwrap();
+    placed.path = database;
+    let lines = ends(&placed.updates(Agent::OpenCode))
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            json!(["bg:ses_dd10d1decffeoHJP1JGrUZLpU5", "completed", {"kind": "subagent",
+                "result": "ended", "description": "Reply ready"}, 1796084025904_u64, "ready"]),
+            json!(["bg:sh_22ef2e228002b6q3hfu68y0zVd", "completed", {"kind": "command",
+                "result": "ended", "exit_code": 0, "description": "sleep 2; echo ok"},
+                1796084025905_u64, null]),
+            json!(["bg:sh_22ef2e2280011ls7rUGDThI6HO", "failed", {"kind": "command",
+                "result": "failed", "exit_code": 3, "description": "sleep 4; echo built; exit 3"},
+                1796084025905_u64, null]),
+        ]
+    );
+}
+
+/// omp 18.7.0, run for this sample: two commands it ran as background
+/// jobs, one failing, and a subagent job. omp hands the ends over together
+/// in one `async-result` message whose details name each job, its label and
+/// its length; a command says only how it failed, so the one that succeeded
+/// carries no exit code, and each line takes the call that started it from
+/// the job id that call's result names.
+#[test]
+fn omp_draws_each_job_of_its_async_result() {
+    let id = "01a22ef3-18da-72a9-b70f-9e1980351a44";
+    let at = format!(".omp/agent/sessions/{{group}}/2026-12-01T00-13-33-274Z_{id}.jsonl");
+    let updates = Placed::files(&[("omp-18.7.0/session.jsonl", &at)], id, |cwd| {
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
+        format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"))
+    })
+    .updates(Agent::Omp);
+    let lines = ends(&updates)
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect::<Vec<_>>();
+    let at = 1796084049142_u64; // 2026-12-01T00:14:09.142Z
+    assert_eq!(
+        lines,
+        [
+            json!(["bg:ReadyCheck", "completed", {"kind": "subagent", "result": "ended",
+                "duration_ms": 1_527, "description": "ReadyCheck",
+                "call": "toolu_016PJS8CWVv3skfTZNKQJtEV"}, at,
+                "{\n  \"reply\": \"ready\"\n}"]),
+            json!(["bg:bg_2", "completed", {"kind": "command", "result": "ended",
+                "duration_ms": 2_027, "description": "sleep 2; echo ok",
+                "call": "toolu_01EtPRjbHgXngjjiM7VNULPh"}, at, null]),
+            json!(["bg:bg_1", "failed", {"kind": "command", "result": "failed", "exit_code": 3,
+                "duration_ms": 4_027, "description": "sleep 4; echo built; exit 3",
+                "call": "toolu_01RwfU5unCYs4eUx4PC8tsWP"}, at, null]),
+        ]
+    );
+}
+
 /// The definition files say which agents draw the line, and every agent
 /// that proves its devices (the wait on them) proves their ends too.
 #[test]
 fn the_definition_files_say_which_agents_draw_the_line() {
+    // Exactly the agents whose sample above draws a line: an agent declared
+    // here has its records' end read, and no other draws one.
     let declared = ADAPTERS
         .iter()
         .filter_map(|adapter| adapter.session)
         .filter(|format| format.reports_background_ends())
-        .collect::<Vec<_>>();
-    assert!(declared.contains(&hide_agent_adapter::SessionFormat::Claude));
-    assert!(declared.contains(&hide_agent_adapter::SessionFormat::Codex));
-    assert!(declared.contains(&hide_agent_adapter::SessionFormat::Antigravity));
+        .map(|format| format!("{format:?}"))
+        .collect::<std::collections::BTreeSet<_>>();
+    let sampled = ["Claude", "Codex", "Grok", "OpenCode", "Omp", "Antigravity"];
+    assert_eq!(declared, sampled.map(str::to_owned).into_iter().collect());
     // Every agent that proves its devices proves their ends.
     for adapter in ADAPTERS {
         if let Some(format) = adapter.session

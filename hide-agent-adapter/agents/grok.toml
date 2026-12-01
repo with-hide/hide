@@ -202,3 +202,9 @@ efforts = ["low", "medium", "high", "xhigh"]
 # 2026-11-27).
 [interrupt]
 keys = ["ctrl-c"]
+
+# Grok's own updates say where its background work ended: `task_completed`
+# for a command it moved to the background, `subagent_finished` that wakes
+# the agent for a subagent it did not wait on.
+[session]
+background_ends = true

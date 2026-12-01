@@ -65,7 +65,7 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
         }
         Some("GENERIC") => {
             if let Some((task, description)) = background_start(content) {
-                thread.background_started(task, description);
+                thread.background_started(task, description, None);
             }
             thread.result_in_order(outcome(record, content));
         }

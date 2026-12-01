@@ -3,8 +3,9 @@
 //! `user`, `assistant` (text, thinking and `toolCall` blocks) or
 //! `toolResult` (the call's id, its tool's name, its content and `details`).
 //! omp keeps an image's bytes beside its sessions and records a
-//! `blob:sha256:<hash>` reference instead (`~/.omp/agent/blobs`). Titles
-//! and kinds follow pi-acp (D-04).
+//! `blob:sha256:<hash>` reference instead (`~/.omp/agent/blobs`), and hands
+//! the agent the end of its background jobs in an `async-result` custom
+//! message. Titles and kinds follow pi-acp (D-04).
 
 use std::path::Path;
 
@@ -12,7 +13,10 @@ use agent_client_protocol_schema::v1::{PlanEntryStatus, ToolKind};
 use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
-use super::build::{Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{
+    BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome, Part, Step,
+    Thread,
+};
 use super::{Lines, Session};
 
 pub(super) const LINES: Lines = Lines {
@@ -22,6 +26,10 @@ pub(super) const LINES: Lines = Lines {
 };
 
 fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
+    if record["type"] == "custom_message" && record["customType"] == "async-result" {
+        async_results(record, thread);
+        return;
+    }
     if record["type"] != "message" {
         return;
     }
@@ -59,6 +67,86 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         // compaction summaries) are not the conversation drawn here.
         _ => {}
     }
+}
+
+/// The section mark omp writes before each job's result:
+/// `── Job <id> (<label>) ──`.
+const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
+
+/// omp's delivery of background jobs that ended: `details.jobs` names each
+/// one (`jobId`, `type` `bash` or `task`, `label`, `durationMs`) and the
+/// content holds each one's result under its mark. A command says how it
+/// failed (`Command exited with code N`, `Command timed out`, `Command
+/// aborted`) and says nothing when it succeeded; a subagent's
+/// `<task-result status="…">` holds its `<output>`.
+fn async_results(record: &Value, thread: &mut Thread) {
+    let content = record["content"].as_str().unwrap_or_default();
+    for job in record["details"]["jobs"].as_array().into_iter().flatten() {
+        let Some(id) = job["jobId"].as_str() else {
+            thread.skip("omp_background_end_unknown");
+            continue;
+        };
+        let section = job_section(content, id);
+        let mut end = match (job["type"].as_str(), section) {
+            (Some("bash"), Some(section)) => command_end(id, section),
+            (Some("task"), Some(section)) => match subagent_end(id, section) {
+                Some(end) => end,
+                None => {
+                    thread.skip("omp_background_end_unknown");
+                    continue;
+                }
+            },
+            _ => {
+                thread.skip("omp_background_end_unknown");
+                continue;
+            }
+        };
+        end.duration_ms = job["durationMs"].as_u64();
+        end.description = job["label"].as_str().map(str::to_owned);
+        thread.background_end(end);
+    }
+}
+
+/// The text under job `id`'s mark, up to the next mark.
+fn job_section<'a>(content: &'a str, id: &str) -> Option<&'a str> {
+    content.split(JOB_MARK).skip(1).find_map(|section| {
+        let rest = section.strip_prefix(id)?;
+        rest.starts_with([' ', '\n']).then_some(rest)
+    })
+}
+
+fn command_end(id: &str, section: &str) -> BackgroundEnd {
+    let exit_code = section
+        .lines()
+        .find_map(|line| line.strip_prefix("Command exited with code "))
+        .and_then(|code| code.trim().trim_end_matches('.').parse::<i64>().ok());
+    let lines = || section.lines().map(str::trim);
+    let result = if lines().any(|line| line.starts_with("Command aborted")) {
+        BackgroundResult::Stopped
+    } else if exit_code.is_some() || lines().any(|line| line.starts_with("Command timed out")) {
+        BackgroundResult::Failed
+    } else {
+        BackgroundResult::Ended
+    };
+    let mut end = BackgroundEnd::new(id, BackgroundKind::Command, result);
+    end.exit_code = exit_code;
+    end
+}
+
+fn subagent_end(id: &str, section: &str) -> Option<BackgroundEnd> {
+    let tag = section.split_once("<task-result ")?.1;
+    let status = tag.split_once("status=\"")?.1.split_once('"')?.0;
+    let result = match status {
+        "completed" => BackgroundResult::Ended,
+        "aborted" | "cancelled" | "canceled" => BackgroundResult::Stopped,
+        _ => BackgroundResult::Failed,
+    };
+    let mut end = BackgroundEnd::new(id, BackgroundKind::Subagent, result);
+    end.output = tag
+        .split_once("<output>")
+        .and_then(|(_, rest)| rest.split_once("</output>"))
+        .map(|(output, _)| output.trim().to_owned());
+    Some(end)
 }
 
 /// A message block as a thread part. Pi names an attached file in an empty
@@ -173,6 +261,12 @@ fn result(message: &Value, blocks: &[Value], session: &Session<'_>, thread: &mut
     if tool == "todo" {
         thread.plan(todos(details));
         return;
+    }
+    // omp's call that started a background job (a command, a subagent) names it.
+    if details["async"]["state"] == "running"
+        && let Some(job) = details["async"]["jobId"].as_str()
+    {
+        thread.background_started(job, "", Some(id));
     }
     let failed = message["isError"] == true;
     let mut outcome = Outcome {
