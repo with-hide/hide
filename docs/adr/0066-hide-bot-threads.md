@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/transition.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -75,8 +75,8 @@ A new session is told, before its first ordinary message, the newest 20 other th
 
 ### The old room on `main` until the screen lands
 
-`transition.rs` keeps the room before threads working on `main`: the old room is the newest thread's conversation, its box's message is a reply to it or a new thread, and the old `desk`, `desk_live` fields are that thread's.
-The screen's change deletes it.
+`transition.rs` kept the room before threads working on `main` until the screen landed: the old room was the newest thread's conversation, its box's message a reply to it or a new thread, and the old `desk`, `desk_live` fields that thread's.
+The screen's change deleted it with the old one-conversation fields and `desk_send`; every window now reads threads.
 
 ## Consequences
 
