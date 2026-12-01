@@ -61,7 +61,7 @@ const desk = (items: DeskItem[], state: DeskAgent["state"] = "ready", signedIn: 
   host: { state: "ready", detail: null },
   conversation: { generation: 1, items, dropped: 0, queued, queued_max: 8, queued_full: queued.length >= 8, queued_held: held, queued_paused: false, ...line },
   approvals_waiting: 0,
-  settings: { enabled: true, default_agent: "claude", location: "worktree", cap: 8, permission: "allow_all" },
+  settings: { enabled: true, default_agent: "claude", location: "worktree", cap: 8, threads_cap: 8, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 });
 

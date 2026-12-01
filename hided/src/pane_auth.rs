@@ -79,7 +79,7 @@ enum Binding {
 }
 
 /// What a Desk command refused for an ended Desk process says to do.
-const DESK_NEXT_ACTION: &str = "Restart Desk from its room in Hide";
+const DESK_NEXT_ACTION: &str = "Restart Hide Bot from its room in Hide";
 
 #[derive(Clone)]
 pub struct Capability {

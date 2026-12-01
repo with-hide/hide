@@ -1094,6 +1094,7 @@ HELP_SOURCES = (
     "hided/src/plan_cli.rs",
     "hided/src/automation_cli.rs",
     "hided/src/session_cli.rs",
+    "hided/src/thread_cli.rs",
     "hided/src/device_cli.rs",
     "hided/src/phone_cli.rs",
     "hided/src/access_cli.rs",

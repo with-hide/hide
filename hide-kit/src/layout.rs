@@ -308,6 +308,32 @@ pub fn desk_store(state_dir: &Path) -> PathBuf {
     desk_dir(state_dir).join("desk.json")
 }
 
+/// Hide Bot's threads (ADR 0066): one file per thread and an index, beside
+/// `desk.json` and outside it, so an older Hide neither reads nor removes
+/// them; its owner is the core's thread store.
+pub fn desk_threads_dir(state_dir: &Path) -> PathBuf {
+    desk_dir(state_dir).join("threads")
+}
+
+/// The threads' index: the next number, the move from `desk.json`'s one
+/// conversation, and one line per thread, written after the thread files
+/// it names.
+pub fn desk_threads_index(threads_dir: &Path) -> PathBuf {
+    threads_dir.join("index.json")
+}
+
+/// One thread's file: its first post, conversation and waiting messages.
+pub fn desk_thread_file(threads_dir: &Path, number: u64) -> PathBuf {
+    threads_dir.join(format!("{number}.json"))
+}
+
+/// `desk.json` as it was before its conversation became thread 1, written
+/// once and readable by its owner alone, so a downgrade can be put back by
+/// hand.
+pub fn desk_store_backup(state_dir: &Path) -> PathBuf {
+    desk_dir(state_dir).join("desk.json.pre-threads.bak")
+}
+
 /// Legacy command lists, read only when the agent-owned file is missing.
 pub fn desk_commands(state_dir: &Path) -> PathBuf {
     desk_dir(state_dir).join("commands.json")

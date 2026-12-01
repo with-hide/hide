@@ -529,6 +529,14 @@
     "line": "Reads the raw events of a session around one request, for when the exact words or tool output matter.",
     "example": "hide session read agent-7 --request 3"
   },
+  "thread list": {
+    "line": "Lists Hide Bot's threads, newest first, one line each with its state, agent, replies and sessions; 20 by default and up to 100 with --limit.",
+    "example": "hide thread list --limit 50"
+  },
+  "thread read": {
+    "line": "Reads one Hide Bot thread: its first post, then its newest replies up to 64 KiB, and says how to read the earlier ones.",
+    "example": "hide thread read #12"
+  },
   "session fold-ask": {
     "line": "Folds one of your own session's open questions that the work settled, with the reason; it leaves Needs You and stays under Settled, where the operator can open it again.",
     "example": "hide session fold-ask missed-412-0 --reason \"The operator merged the pull request\""

@@ -28,6 +28,7 @@ pub mod core_update;
 pub mod delivery_cli;
 pub mod demand;
 pub mod desk_host;
+mod desk_thread_call;
 pub mod desktop_notices;
 pub mod device_cli;
 pub mod ending;
@@ -98,6 +99,7 @@ pub mod session_cli;
 pub mod shell_exec;
 pub mod spawn;
 pub mod state_file;
+pub mod thread_cli;
 // The old folder is this Mac's history; no Windows build ever wrote it.
 #[cfg(unix)]
 pub mod state_move;

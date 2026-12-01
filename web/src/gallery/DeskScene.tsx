@@ -632,7 +632,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "settings-off":
       sidebar = null;
       // On, one row set to 묻기 so both answers show; off is every default, 바로 on each row.
-      body = <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={{ enabled: state === "settings", default_agent: "claude", location: "desk", cap: 8, permission: "allow_all" }} agents={AGENTS} onChange={noop} /></div>;
+      body = <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={{ enabled: state === "settings", default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" }} agents={AGENTS} onChange={noop} /></div>;
       break;
   }
   return (

@@ -1,0 +1,86 @@
+# 0066. Hide Bot threads and seats
+
+- Status: Accepted
+- Date: 2026-12-02
+- Code: `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/transition.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+
+## Context
+
+Desk ([ADR 0032](0032-desk.md)) is one room with one conversation and one agent process: the core keeps the conversation, its waiting messages and its approval cards, and one worker owns the process.
+Every message the operator sends goes into that one conversation, so a quick question waits behind a long job, and an answer about one task reads in the middle of another.
+PRD hide-bot-threads (mission-122) renames Desk to Hide Bot and makes every post its own thread with its own agent conversation (D-02, D-03), which reverses ADR 0032's one conversation and one process.
+This record holds the core side: the store, the seat a thread runs in, the one place that decides what goes next, a thread's state, and how threads are read; ADR 0032 still owns the agent boundary (`hide-desk`), the approval cards, the commands, the adapters and the switch in Settings › Labs.
+
+## Decision
+
+### Threads on disk
+
+A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
+They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
+`index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
+`<n>.json` holds a thread's body and is read only while the thread has work or a window or the command line asks for it.
+One save thread (`LatestFiles`) writes them off the lock in the order they were handed, a file handed again going after what was handed between, so each body lands before the index that names it and each removal after the index that dropped its line.
+No file is written past the cap its read takes (16 MiB for the index, 8 MiB for a body), so the file before it stays and a start never meets one it refuses.
+A line whose file is gone at a start or a read gets its body made again with its first post and nothing waiting (`desk.thread_body_lost`).
+Numbers only grow and a removed number is never used again (D-17).
+At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, so the folder may hold more until one ends (D-18).
+A thread's conversation keeps ADR 0032's caps: 500 items and 2 MiB of text, the oldest dropped first.
+
+### The move from one conversation
+
+The first start of this build moves `desk.json`'s conversation and waiting messages into thread 1, titled `이전 대화`, run by Desk's chosen agent, else the last that answered, else the first default (D-17).
+Before it writes, it keeps `desk.json` as it was once, owner-only, in `desk.json.pre-threads.bak`, and the index marks the move, so a second start, or a start after the process ended between two of the move's writes, moves nothing again (B43).
+`desk.json` stays readable by an older Hide: its settings are kept and every field this build adds may be absent.
+
+### Seats
+
+A seat is one agent process a thread sits in (D-06), and the seat line is the threads waiting for one (D-09).
+The cap is a setting from 1 to 8, 8 by default (`threads_cap`, D-07), and `seats::runnable` is the one place that turns it into seats: one in this build, whatever the cap, until seats of their own come.
+The rules that grant, take and order seats are written for any number: a thread waiting in line takes an empty seat, else the one whose thread rested longest, never one that is busy (a turn runs, a card waits, a refusal is still to be told) or whose thread still has runnable messages (D-08).
+A seat that takes another thread ends its process first, and the thread that gave it up loads its stored session on its next message (`session/load`); no session is deleted.
+The thread that takes it starts on a closed host, so its session is told of the other threads and carries its conversation as a new one does, and an end the old process reports after the seat moved stops nothing of it (`Report::Ended` names its thread).
+The turn, the waiting cards, the refusal still to tell the agent, and a session not yet told the guide belong to the seat and leave with its process.
+A thread's own facts stay on its line and outlive any seat: a stop (`Process`, `SignIn`, `Failed`, kept in the index), a paused line, its session, its verdict and what was read.
+Hide Bot has one identity on the ledger (`hide:desk`), so what it started is counted where it was.
+
+### One place decides what goes next
+
+`desk_dispatch` runs after every event and every report and is the only start path (D-09).
+A refusal due to its agent goes first, in its own seat; then for each thread that can go (`ThreadLine::can_go`, the one predicate the wanting list, a seat's keep and the waiting state read), oldest in the seat line first, its next message goes once nothing stands before it: no turn or refusal in its seat, its agent ready and Hide Bot on.
+A thread can go while it is not held (a `Process` or `SignIn` stop) and has a message marked `once`, or waiting messages on a line that is not paused.
+A reply to a paused thread, and `보내기` on one of its stopped messages, mark that message `once`: it goes ahead of the line alone, in a seat it has or the next one free, and the rest stay stopped; `보내기` is refused while the thread's own turn runs (PRD desk-queue B16).
+Each kind has its own cap of eight, so a full stopped line never refuses the reply that would go, and the check hided makes before committing files reads the same rule.
+A thread in a seat starts it there; one without takes a free or quiet seat, or stands in the line, where it reads `대기 중 · n번째`, and leaves the line once it can no longer go.
+A new post waits with at most eight others, a ninth refused (`desk_posts_full`) with its words and files left in the box, and a waiting post can be taken back with its files held ten minutes for the next message (`DESK_KEPT_MS`), at most eight such holds.
+A send refused after hided committed its staged files (another window filled the line between the check and the send) holds those files the same way and names them in the refusal (`kept`).
+A held file leaves its hold only once the message that names it is taken, so a refused send leaves it for the next.
+
+### A thread's state
+
+The core decides one state per thread, read by every window and `hide thread list` alike (D-11), in this order: asking (a waiting card, a reply Hide AI read as a question, or a question of a session the thread started), thinking (its seat starts or writes), waiting in line, stopped, working (a session it started is working, starting, waiting, or open on a device that is not connected), done.
+Hide AI reads whether the last reply ends on a question on the label worker's path, asked off the lock: the turn's end queues one ask per thread, the worker submits it after it dropped the lock, and the answer is kept only while no turn runs in that thread, no reply of the operator's waits in it, and the reply is still its last; the next turn's start clears it.
+What the sessions a thread started do is read once a pass, when the rows or Desk's queue move (`refresh_desk_jobs`, `compose_desk_jobs`), by intent through one card index and never from Desk's newest 64 cards; past the ledger's marks, or once its pane let it go, a session is found by its saved identity in whatever row runs it now.
+When that read moves for a thread, its row's `rev` moves and the section is composed again, so its state, the counts and a window's tabs follow; every other read takes the last pass's facts.
+A spawn is the thread's once Desk admits it, queued or started, and a session cancelled while it waited is not counted among the thread's sessions (D-16).
+Unread is the last reply against the one the operator last read in a thread's reply tab, kept in the index, so it is the same in every window and after a restart (D-16); the section reads unread over every thread, a row the live rows' cap left out included.
+A thread that asks the operator is one Needs You line (`agent_scope.desk_asks`, counted like `automation_asks`, never sent to the phone): a waiting card until it is answered or closes, else a question until its reply is read; a session's own question stays on the session's line and is not counted again (D-29).
+
+### Reading threads
+
+The snapshot section `desk_threads` carries the newest 50 rows, the live rows past them that still have work (at most 200), the counts, the asks and a sweep mark; a body never rides the snapshot.
+A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
+`hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
+A read names a chip by its name, never its hidden form, and carries no guide.
+A new session is told, before its first ordinary message, the newest 20 other threads, one line each, cleaned of control characters and cut to 120 characters (D-04), and reads one with `hide thread read` when it needs it.
+
+### The old room on `main` until the screen lands
+
+`transition.rs` keeps the room before threads working on `main`: the old room is the newest thread's conversation, its box's message is a reply to it or a new thread, and the old `desk`, `desk_live` fields are that thread's.
+The screen's change deletes it.
+
+## Consequences
+
+The store and the start decision are written for many seats, so more seats change `runnable` and the worker's routing, and no rule of this record.
+A downgrade hides the threads and reads `desk.json` as it was before the move; an upgrade brings them back.
+The diagnostic log names threads and seats by number and never carries a post's words (D-23).
+ADR 0032's statements of one process and one conversation point here.

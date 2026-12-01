@@ -12280,6 +12280,59 @@
         },
         {
             "answers": [],
+            "arguments": [],
+            "command": "thread list",
+            "options": [
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread read",
+            "options": [
+                {
+                    "name": "--before",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
             "arguments": [
                 {
                     "name": "card",
@@ -12565,7 +12618,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:44c334e1bab121ba1c01b977e560afd9006d4e395e746787ce1ab6a9036bae43",
+    "digest": "sha256:97b8a4a50518dcb633ede09a73245acbcd20334ae3d746fc6dacaf1a232aa07d",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -12673,6 +12726,11 @@
             "ok": "ok"
         },
         "task": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "thread": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"
@@ -12863,6 +12921,7 @@
         "session": "non-empty, at most 4096 bytes, no control characters, does not start with -",
         "span": "whole minutes or hours, such as 30m or 2h",
         "text": "non-empty, no control characters, does not start with --",
+        "thread": "a Hide Bot thread: its number above 0, bare or as #12",
         "unsigned": "a decimal integer from 0 to 18446744073709551615",
         "unsigned32": "a decimal integer from 0 to 4294967295",
         "word": "one word, taken as written even when it starts with -",

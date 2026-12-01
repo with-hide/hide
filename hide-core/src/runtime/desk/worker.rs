@@ -33,8 +33,17 @@ const MAX_QUEUED_INCOMING: usize = 4096;
 /// Tool calls remembered per session for the permission request that may
 /// follow one; the oldest is forgotten first.
 const MAX_ANNOUNCED: usize = 256;
+/// The one seat this worker runs; its reports are that seat's. Node
+/// `seats` runs one process per seat and routes each report by its seat.
+pub(super) const SEAT: usize = 0;
 
 pub(super) enum Order {
+    /// Hide AI read the reply: a question's line, or none.
+    Verdict {
+        thread: u64,
+        reply: u64,
+        line: Option<String>,
+    },
     /// Look at every agent (its adapter, Node, its own CLI), install every
     /// adapter not in place (D-80), and read the commands of each agent in
     /// place and switched on in Settings › Agents (`on`) whose list is not
@@ -111,10 +120,15 @@ pub(super) enum Order {
 
 pub(super) struct Send {
     pub tag: u64,
+    /// The thread the message is in: a process runs one thread's session,
+    /// so a message of another thread ends it first (D-08).
+    pub thread: u64,
     pub adapter: AdapterId,
     pub text: String,
     /// The conversation so far, for a session that starts new.
     pub carried: Option<String>,
+    /// The other threads a new session is told of (D-04).
+    pub recent: hide_desk::Recent,
     pub resume: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -133,6 +147,12 @@ pub(super) struct Send {
 
 /// What the worker tells the runtime.
 pub(super) enum Report {
+    /// Hide AI's read of a finished reply (D-11, D-29).
+    Verdict {
+        thread: u64,
+        reply: u64,
+        line: Option<String>,
+    },
     Availability(Vec<(AdapterId, DeskAgentState, Option<String>)>),
     Installing {
         adapter: AdapterId,
@@ -226,6 +246,9 @@ pub(super) enum Report {
         unexpected: bool,
         detail: Option<String>,
         turn: Option<TurnEnd>,
+        /// The thread whose session the process ran, so an end that comes
+        /// after another thread took the seat stops only its own thread.
+        thread: u64,
     },
 }
 
@@ -352,6 +375,8 @@ struct Worker {
 struct Running {
     host: Host,
     adapter: AdapterId,
+    /// The thread whose session runs.
+    thread: u64,
     session_id: String,
     credential: DeskCredential,
     /// The tool calls the session announced, by id.
@@ -419,6 +444,15 @@ impl Worker {
             }),
             Order::Install { adapter, asked } => self.install(adapter, asked),
             Order::Send(send) => self.send(send),
+            Order::Verdict {
+                thread,
+                reply,
+                line,
+            } => self.report(Report::Verdict {
+                thread,
+                reply,
+                line,
+            }),
             Order::Cancel => {
                 if let Some(running) = &self.running
                     && running.turn.running().is_some()
@@ -571,13 +605,36 @@ impl Worker {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => guard.desk_report(report),
-            Err(poisoned) => poisoned.into_inner().desk_report(report),
+        let (changed, verdicts) = {
+            let mut guard = runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (guard.desk_report(report), guard.take_desk_verdicts())
         };
         drop(runtime);
         if changed {
             self.notifier.notify();
+        }
+        // Off the lock: an analyzer that is down answers at once.
+        if let Some((analyzer, language, asks)) = verdicts {
+            for ask in asks {
+                let orders = self.orders.clone();
+                let (thread, reply) = (ask.thread, ask.reply);
+                analyzer.submit(crate::labels::desk_reply_job(
+                    language,
+                    thread,
+                    reply,
+                    &ask.operator,
+                    &ask.text,
+                    move |line| {
+                        let _ = orders.send(Order::Verdict {
+                            thread,
+                            reply,
+                            line,
+                        });
+                    },
+                ));
+            }
         }
     }
 
@@ -684,10 +741,12 @@ impl Worker {
             });
             return;
         }
+        // A process runs one thread's session of one agent; it never
+        // deletes a session, so the thread it leaves loads it again (D-08).
         if self
             .running
             .as_ref()
-            .is_some_and(|running| running.adapter != send.adapter)
+            .is_some_and(|running| running.adapter != send.adapter || running.thread != send.thread)
         {
             self.end_process(false);
         }
@@ -696,7 +755,10 @@ impl Worker {
             match self.open(&send) {
                 Ok((mut running, resume_failed, choices)) => {
                     if send.resume.is_none() || resume_failed {
-                        running.guide = hide_desk::Guide::new_session(send.carried.clone());
+                        running.guide = hide_desk::Guide::new_session(
+                            send.carried.clone(),
+                            send.recent.clone(),
+                        );
                     }
                     self.report(Report::Opened {
                         adapter: send.adapter,
@@ -835,6 +897,7 @@ impl Worker {
             Running {
                 host,
                 adapter,
+                thread: send.thread,
                 session_id: opened.session_id,
                 credential,
                 announced: HashMap::new(),
@@ -1143,6 +1206,7 @@ impl Worker {
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.cap_crossed",
+            "seat": SEAT,
             "descendants": measure.descendants,
             "rss_bytes": measure.rss_bytes,
         }));
@@ -1190,6 +1254,7 @@ impl Worker {
             host,
             credential,
             turn,
+            thread,
             ..
         } = running;
         let turn = last.or_else(|| {
@@ -1211,6 +1276,7 @@ impl Worker {
             unexpected,
             detail,
             turn,
+            thread,
         });
     }
 }
@@ -1492,6 +1558,7 @@ mod tests {
             running: Some(Running {
                 host,
                 adapter,
+                thread: 1,
                 session_id: "s1".into(),
                 credential: DeskCredential {
                     reference: PathBuf::new(),
@@ -1534,9 +1601,9 @@ mod tests {
     fn after(runtime: &Arc<Mutex<Runtime>>) -> (bool, usize, Option<DeskHostState>) {
         let runtime = runtime.lock().unwrap();
         (
-            runtime.desk.turn.is_some(),
-            runtime.desk.stored.queued.len(),
-            runtime.desk.host.state,
+            runtime.desk.test_seat().turn.is_some(),
+            runtime.desk.test_queued(),
+            runtime.desk.test_seat().host.state,
         )
     }
 
@@ -2000,6 +2067,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .desk
+                .test_seat()
                 .turn
                 .as_ref()
                 .is_none_or(|turn| turn.tag != tag)

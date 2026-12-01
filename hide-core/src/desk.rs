@@ -11,9 +11,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DESK_CAP_MAX, DeskCarried, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection,
-    DeskSettings, DeskTurnLine,
+    DESK_CAP_MAX, DeskChoiceSnapshot, DeskItem, DeskNotice, DeskSelection, DeskSettings,
+    DeskTurnLine,
 };
+
+pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
 
@@ -43,6 +45,25 @@ pub fn desk_context(node: &str) -> crate::workspace_control::Context {
         checkout_id: caller.into(),
         checkout_path: String::new(),
     }
+}
+
+/// `text` with each chip `mentions` names read as `@<name>`, as a window
+/// draws it (`namedMention` in `web/src/desk.ts`): a thread's row and
+/// `hide thread read` show the operator's words, not the chips' marks
+/// (`@<kind>(<id> <name>)`).
+pub fn named_text(text: &str, mentions: &[crate::model::DeskMention]) -> String {
+    use crate::model::DeskMentionKind;
+    mentions.iter().fold(text.to_owned(), |text, mention| {
+        let kind = match mention.kind {
+            DeskMentionKind::Session => "session",
+            DeskMentionKind::Project => "project",
+            DeskMentionKind::Thread => "thread",
+        };
+        text.replace(
+            &format!("@{kind}({} {})", mention.id, mention.name),
+            &format!("@{}", mention.name),
+        )
+    })
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -541,7 +562,55 @@ pub(crate) struct Conversation {
     pub next_id: u64,
 }
 
+/// Reads a conversation item by item: one this build does not know (a
+/// kind a later Hide added, or the agent switch an earlier Desk kept, D-21)
+/// is dropped alone with a diagnostic, never the store or thread it is in.
+pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Conversation, D::Error> {
+    #[derive(Deserialize)]
+    struct Loose {
+        generation: u64,
+        items: Vec<serde_json::Value>,
+        dropped: u64,
+        next_id: u64,
+    }
+    let loose = Loose::deserialize(deserializer)?;
+    let total = loose.items.len();
+    let items: Vec<DeskItem> = loose
+        .items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect();
+    if items.len() < total {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk", "kind": "desk_store.items_dropped",
+            "dropped": total - items.len(),
+        }));
+    }
+    Ok(Conversation {
+        generation: loose.generation,
+        items,
+        dropped: loose.dropped,
+        next_id: loose.next_id,
+    })
+}
+
 impl Conversation {
+    /// The files the operator's message `item` carried, which `다시 시도`
+    /// sends again; none for any other item.
+    pub(crate) fn attachments_of(&self, item: u64) -> Vec<crate::model::DeskAttachment> {
+        self.items
+            .iter()
+            .find_map(|candidate| match candidate {
+                DeskItem::User {
+                    id, attachments, ..
+                } if *id == item => Some(attachments.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -659,33 +728,12 @@ impl Conversation {
         self.items.retain(|item| item.id() != id);
     }
 
-    /// Starts a new conversation: everything above is gone from the screen.
-    pub(crate) fn clear(&mut self) {
-        self.generation += 1;
-        self.items.clear();
-        self.dropped = 0;
-    }
-
     /// The operator's messages and the replies, newest last, as the next
     /// agent reads them; the oldest are left out past
     /// [`MAX_CARRIED_BYTES`].
     pub(crate) fn carried(&self) -> Option<String> {
-        self.carry().0
-    }
-
-    /// How much of the conversation a switch now would carry.
-    pub(crate) fn carried_extent(&self) -> DeskCarried {
-        match self.carry() {
-            (None, _) => DeskCarried::None,
-            (Some(_), true) => DeskCarried::Trimmed,
-            (Some(_), false) => DeskCarried::All,
-        }
-    }
-
-    fn carry(&self) -> (Option<String>, bool) {
         let mut lines = Vec::new();
         let mut bytes = 0;
-        let mut trimmed = false;
         for item in self.items.iter().rev() {
             let line = match item {
                 DeskItem::User { text, .. } => format!("Operator: {text}"),
@@ -693,17 +741,16 @@ impl Conversation {
                 _ => continue,
             };
             if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
-                trimmed = true;
                 break;
             }
             bytes += line.len() + 1;
             lines.push(line);
         }
         if lines.is_empty() {
-            return (None, trimmed);
+            return None;
         }
         lines.reverse();
-        (Some(lines.join("\n")), trimmed || self.dropped > 0)
+        Some(lines.join("\n"))
     }
 }
 
@@ -722,6 +769,10 @@ pub(crate) struct KnownChoices {
 pub(crate) struct Stored {
     pub selection: DeskSelection,
     pub settings: DeskSettings,
+    /// Empty since its conversation moved to thread 1 (ADR 0066, D-17), and
+    /// written whole so an older Hide still reads the store; what an older
+    /// Hide wrote in it since becomes one more thread at the next start.
+    #[serde(deserialize_with = "conversation_leniently")]
     pub conversation: Conversation,
     /// Each agent's last ACP session, loaded again on the next start (B11).
     pub sessions: Vec<(AdapterId, String)>,
@@ -2919,6 +2970,7 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            once: false,
         };
         let mut stored = Stored::default();
         stored
@@ -2950,6 +3002,7 @@ mod restart_tests {
             at_ms: 5,
             mentions: Vec::new(),
             attachments: vec![file("shot.png"), file("install.log")],
+            once: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -2957,6 +3010,7 @@ mod restart_tests {
             at_ms: 6,
             mentions: Vec::new(),
             attachments: vec![file("only.png")],
+            once: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

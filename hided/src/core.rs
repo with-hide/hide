@@ -175,6 +175,14 @@ enum Command {
         call: hide_core::access::Call,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    DeskThreadCall {
+        call: hide_core::DeskThreadCall,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
+    DeskThreadRead {
+        command: hide_core::DeskThreadCommand,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -250,6 +258,10 @@ enum Command {
     },
     DeskFilesInUse {
         reply: Sender<Vec<String>>,
+    },
+    DeskHoldFiles {
+        files: Vec<hide_core::DeskAttachment>,
+        reply: Sender<()>,
     },
     InputFilesInUse {
         reply: Sender<Vec<String>>,
@@ -1029,6 +1041,34 @@ impl CoreHandle {
     /// The automation screen's call, sent from `screen`: a focus it moves,
     /// such as giving the run's pane back, is chosen there, so one made in
     /// another machine's view counts only while that view shows.
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`).
+    pub fn desk_thread_call(
+        &self,
+        call: hide_core::DeskThreadCall,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskThreadCall { call, reply })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
+    /// `hide thread list|read`, answered on the core's owner thread.
+    pub fn desk_thread_command(
+        &self,
+        command: hide_core::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskThreadRead { command, reply })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
     pub fn automation_from(
         &self,
         call: hide_core::automations::Call,
@@ -1385,6 +1425,18 @@ impl CoreHandle {
             .map_err(|_| "core owner thread is gone".to_owned())?;
         rx.recv()
             .map_err(|_| "core owner thread dropped desk-files reply".to_owned())
+    }
+
+    /// Holds the files of a send the core refused after they were
+    /// committed; see `Core::desk_hold_files`. Answered once held, so the
+    /// window's next call finds them.
+    pub fn desk_hold_files(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::DeskHoldFiles { files, reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped desk-hold reply".to_owned())
     }
 
     /// The files the operator's waiting words name; see
@@ -2263,6 +2315,12 @@ fn owner_loop(
             Command::Access { call, reply } => {
                 let _ = reply.send(core.access(call));
             }
+            Command::DeskThreadCall { call, reply } => {
+                let _ = reply.send(core.desk_thread_call(call));
+            }
+            Command::DeskThreadRead { command, reply } => {
+                let _ = reply.send(core.desk_thread_command(&command));
+            }
             Command::Automation {
                 call,
                 screen,
@@ -2391,6 +2449,10 @@ fn owner_loop(
             }
             Command::DeskFilesInUse { reply } => {
                 let _ = reply.send(core.desk_files_in_use());
+            }
+            Command::DeskHoldFiles { files, reply } => {
+                core.desk_hold_files(files);
+                let _ = reply.send(());
             }
             Command::InputFilesInUse { reply } => {
                 let _ = reply.send(core.input_files_in_use());

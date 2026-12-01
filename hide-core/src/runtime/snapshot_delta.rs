@@ -45,6 +45,8 @@ pub(super) struct DeltaState {
     last_desk_jobs: Option<Arc<crate::model::DeskJobsSnapshot>>,
     desk_mentions_revision: u64,
     last_desk_mentions: Option<Arc<crate::model::DeskMentionsSnapshot>>,
+    desk_threads_revision: u64,
+    last_desk_threads: Option<Arc<crate::model::DeskThreadsSection>>,
     session_cards_revision: u64,
     last_session_cards: Option<Arc<crate::model::SessionCardsSnapshot>>,
     desk_commands_revision: u64,
@@ -196,6 +198,8 @@ impl Runtime {
         // for a person is its own Needs You line (PRD automations D-12).
         self.refresh_automations();
         self.publish_automation_asks();
+        // A Hide Bot thread that asks is its own Needs You line (D-29).
+        self.publish_desk_asks();
         // The open mission's events, sent for that mission only.
         self.refresh_mission_events();
         // A pane's plan follows its session and the plan book.
@@ -330,6 +334,17 @@ impl Runtime {
             self.delta.revision += 1;
             self.delta.desk_mentions_revision = self.delta.revision;
             self.delta.last_desk_mentions = Some(Arc::clone(mentions));
+        }
+        if let Some(threads) = &self.snapshot.desk_threads
+            && self
+                .delta
+                .last_desk_threads
+                .as_ref()
+                .is_none_or(|last| !Arc::ptr_eq(last, threads))
+        {
+            self.delta.revision += 1;
+            self.delta.desk_threads_revision = self.delta.revision;
+            self.delta.last_desk_threads = Some(Arc::clone(threads));
         }
         if let Some(commands) = &self.snapshot.desk_commands
             && self
@@ -521,6 +536,12 @@ impl Runtime {
                 .last_desk_mentions
                 .as_ref()
                 .filter(|_| self.delta.desk_mentions_revision > have_revision)
+                .map(Arc::clone),
+            desk_threads: self
+                .delta
+                .last_desk_threads
+                .as_ref()
+                .filter(|_| self.delta.desk_threads_revision > have_revision)
                 .map(Arc::clone),
             session_cards: self
                 .delta

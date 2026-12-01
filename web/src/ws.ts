@@ -5,6 +5,7 @@ import { BACKOFF_START_MS, connectionAfterHealthFails, nextBackoff } from "./con
 import { clearPending, receiveBytes, receiveBytesError, receiveBytesRefusal } from "./fileBytes";
 import { receiveAccessResult, refuseWaitingAccessCalls } from "./accessCall";
 import { receiveAutomationResult, refuseWaitingAutomationCalls } from "./automationCall";
+import { receiveDeskThreadResult, refuseWaitingDeskThreadCalls } from "./deskThreadCall";
 import { receiveGuestCloseResult, refuseWaitingGuestCloses } from "./guestCloseCall";
 import { movesOperatorFocus, numbered } from "./operatorFocus";
 import { showProjectOpened } from "./opening";
@@ -141,6 +142,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
     loseThreadInputConnection();
     clearPending("socket_closed");
     refuseWaitingAutomationCalls();
+    refuseWaitingDeskThreadCalls();
     refuseWaitingAccessCalls();
     refuseWaitingGuestCloses();
     resetBrowserComments();
@@ -233,6 +235,10 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
       }
       if (frame.type === "automation_result") {
         receiveAutomationResult(frame.payload as unknown as { request_id: string; ok: boolean; value?: unknown; code?: string });
+        return;
+      }
+      if (frame.type === "desk_thread_result") {
+        receiveDeskThreadResult(frame.payload as unknown as { request_id: string; ok: boolean; value?: unknown; code?: string });
         return;
       }
       if (frame.type === "access_result") {

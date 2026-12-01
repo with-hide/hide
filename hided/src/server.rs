@@ -1561,6 +1561,9 @@ async fn screen_loop(
                             Ok(ClientAction::Automation(event)) => {
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
+                            Ok(ClientAction::DeskThread(event)) => {
+                                crate::desk_thread_call::spawn(&state.core, &state.attachments, event, device_frames_tx.clone());
+                            }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
                             }
@@ -2085,6 +2088,9 @@ enum ScopedRequest {
     /// `hide session list|record|read`: a read of the Project's sessions,
     /// which needs no shell.
     Session(hide_core::links::session_command::SessionCommand),
+    /// `hide thread list|read`: a read of Hide Bot's threads, the core's
+    /// own store, allowed and refused as `Session` is (D-05).
+    Thread(hide_core::DeskThreadCommand),
     /// `hide memory`: Project Memory's own store, which needs no shell.
     Memory(hide_core::memory_command::MemoryCommand),
     /// The `Memory` hook request: a hook's Project Memory, which needs no
@@ -2153,6 +2159,7 @@ impl ScopedRequest {
             Self::Delivery(..)
                 | Self::Links(..)
                 | Self::Session(..)
+                | Self::Thread(..)
                 | Self::Memory(..)
                 | Self::MemoryHook(..)
                 | Self::Mission(..)
@@ -2202,6 +2209,7 @@ impl ScopedRequest {
             | Self::BrowserRelay(..)
             | Self::Links(..)
             | Self::Session(..)
+            | Self::Thread(..)
             | Self::WorktreeRemove(..)
             | Self::AccessList
             | Self::Store(..)
@@ -2310,6 +2318,11 @@ async fn scoped_client_loop(
                         >(value["command"].clone())
                         .ok()
                         .map(ScopedRequest::Session),
+                        Some("thread") => serde_json::from_value::<hide_core::DeskThreadCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .map(ScopedRequest::Thread),
                         Some("delivery") => {
                             hide_core::delivery::Command::from_wire(value["command"].clone())
                                 .ok()
@@ -2560,6 +2573,12 @@ async fn scoped_client_loop(
                                         "Retry; the reason is in Hide's diagnostic log",
                                     ))?;
                                     hide_core::links::session_command::run(&scope, &command, core.as_ref())?
+                                }
+                                ScopedRequest::Thread(command) => {
+                                    core.desk_thread_command(command).map_err(|code| {
+                                        let next = crate::thread_cli::next_action(&code);
+                                        (code, next)
+                                    })?
                                 }
                                 ScopedRequest::Memory(command) => {
                                     core.prepare_memory(&cap.context.device_id, &cap.pane_id, &cap.context, command)
@@ -3010,6 +3029,9 @@ enum ClientAction {
     /// A window's call on the automations that waits for the core's answer
     /// (`automation_screen`).
     Automation(Value),
+    /// A window's call on Hide Bot's threads that waits for the core's
+    /// answer (`desk_thread_call`).
+    DeskThread(Value),
     /// Settings › Bots' call whose answer carries a made bot's code
     /// (`access_screen`), from this machine's own window only.
     Access(Value),
@@ -3108,6 +3130,7 @@ fn handle_client_text(
             return Ok(ClientAction::NodeAsk(event));
         }
         Some(crate::automation_screen::KIND) => return Ok(ClientAction::Automation(event)),
+        Some(crate::desk_thread_call::KIND) => return Ok(ClientAction::DeskThread(event)),
         // A made bot's code lets a program in, so, like a pairing link, it
         // reaches this machine's own window alone: a linked node's screen
         // is a window too, but another machine's.
