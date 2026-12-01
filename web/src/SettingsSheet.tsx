@@ -127,9 +127,9 @@ function SettingsSheet({ actions }: { actions: Actions }) {
               <SettingsCopyButton
                 actions={actions}
                 server={ownName}
-                onOpenProfile={(agent, name) => {
-                  useUiStore.getState().requestProfile({ agent, name });
-                  setTab("agents");
+                onOpenFollowUp={(target) => {
+                  useUiStore.getState().requestFollowUp(target);
+                  setTab(target.kind === "profile" ? "agents" : "skills");
                 }}
               />
               <Hint label={t("settings.close")} shortcut="Esc">

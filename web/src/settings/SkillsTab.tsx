@@ -136,6 +136,14 @@ function MachineStore({ machine, machines, own, onMachine, devices, actions }: {
   const removal = useStoreRequest(device.id, actions);
   const check = useStoreRequest(device.id, actions);
   const checkedOnOpen = useRef(false);
+  // A settings copy's follow-up asked for this machine's MCP server (its keys are empty here): its keys open once the store lists it.
+  const asked = useUiStore((s) => s.followUpRequested);
+  const requestedMcp = asked?.kind === "mcp" && device.id === own && !readOnly ? (report?.items.find((item) => item.kind === "mcp" && item.name === asked.server) ?? null) : null;
+  useEffect(() => {
+    if (!requestedMcp) return;
+    useUiStore.getState().requestFollowUp(null);
+    setKeys(requestedMcp);
+  }, [requestedMcp?.id]);
   useEffect(() => {
     if (checkedOnOpen.current || readOnly || !report?.items.some((item) => item.source.kind === "git")) return;
     checkedOnOpen.current = true;
@@ -194,7 +202,6 @@ function MachineStore({ machine, machines, own, onMachine, devices, actions }: {
           </SelectContent>
         </Select>
       ) : null}
-      {device.id !== own && !readOnly && !empty ? <CopyFromHere device={device} own={own} actions={actions} /> : null}
       {empty ? null : (
         <Button size="sm" disabled={readOnly} onClick={() => setAdding(true)} data-store-add="true">
           <PlusIcon aria-hidden="true" />
@@ -226,7 +233,6 @@ function MachineStore({ machine, machines, own, onMachine, devices, actions }: {
           <p className="text-subhead text-muted-foreground">{t("store.empty", { device: name })}</p>
           {!readOnly ? (
             <div className="flex gap-sm">
-              {device.id !== own ? <CopyFromHere device={device} own={own} actions={actions} /> : null}
               <Button size="sm" onClick={() => setAdding(true)} data-store-empty-add="true">
                 <PlusIcon aria-hidden="true" />
                 {t("store.add")}
@@ -334,40 +340,6 @@ function UpdatesChip({ count, checkedAt, onOpen }: { count: number; checkedAt: n
 /** The small dot after a version a check found newer (B36). */
 function UpdateDot({ className }: { className?: string }) {
   return <span aria-hidden="true" className={cn("inline-block size-(--size-status-mark) shrink-0 rounded-full bg-primary", className)} />;
-}
-
-/** 이 Mac에서 복사: this Mac's list onto the device, with the keys typed again there (B27). */
-function CopyFromHere({ device, own, actions }: { device: Device; own: string; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const devices = useShellStore((s) => s.rest?.navigator?.devices);
-  const [sent, setSent] = useState<string | null>(null);
-  const answer = useShellStore((s) => (sent ? s.rest?.status?.store_answers?.find((row) => row.request_id === sent) : undefined));
-  const pending = sent !== null && (!answer || answer.state === "pending");
-  const refusal = answer?.refused ?? answer?.outcomes.find((outcome) => outcome.refused)?.refused;
-  const failed = answer?.state === "refused" || !!refusal;
-  return (
-    <span className="inline-flex items-center gap-xs">
-      {failed ? (
-        <span role="img" aria-label={refusalText(refusal?.cause ?? "failed", t)} title={refusalText(refusal?.cause ?? "failed", t)} data-store-copy-failed={device.id}>
-          <FailedMark />
-        </span>
-      ) : null}
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled={pending}
-        aria-busy={pending}
-        onClick={() => {
-          const id = `store-copy-${Date.now().toString(36)}`;
-          setSent(id);
-          actions.copyStore(device.id, id);
-        }}
-        data-store-copy={device.id}
-      >
-        {t("store.copyFrom", { device: machineName(devices, own, t) })}
-      </Button>
-    </span>
-  );
 }
 
 /** A section's title and count, with the page's controls at its right when it is the first. */

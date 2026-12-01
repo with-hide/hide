@@ -8,6 +8,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { clientI18n } from "../i18n/translator";
 import type { SettingsCopy } from "../settingsCopy";
 import { useShellStore } from "../store";
+import type { FollowUpTarget } from "../ui";
 import type { DispatchFn } from "../ws";
 import { SettingsCopyButton } from "./SettingsCopy";
 
@@ -64,7 +65,7 @@ async function mount(next: ReturnType<typeof state>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
   const events: Parameters<DispatchFn>[0][] = [];
-  const opened: [string, string][] = [];
+  const opened: FollowUpTarget[] = [];
   const actions = createActions((event) => { events.push(event); return true; });
   const container = document.createElement("div");
   document.body.append(container);
@@ -72,7 +73,7 @@ async function mount(next: ReturnType<typeof state>) {
   const saved = useShellStore.getState();
   await act(async () => {
     useShellStore.setState(next as never);
-    root.render(<TooltipProvider><SettingsCopyButton actions={actions} server="Mac mini" onOpenProfile={(agent, name) => opened.push([agent, name])} /></TooltipProvider>);
+    root.render(<TooltipProvider><SettingsCopyButton actions={actions} server="Mac mini" onOpenFollowUp={(target) => opened.push(target)} /></TooltipProvider>);
   });
   const q = (selector: string) => document.body.querySelector(selector) as HTMLElement | null;
   const press = async (selector: string) => {
@@ -174,7 +175,7 @@ it("shows one success line, each failed item with Retry, and what is left to do 
   // No agent's sign-in is left, so the result asks the core for no provider probe.
   expect(view.events.filter((event) => event.kind === "ai_settings")).toEqual([]);
   await view.press("[data-settings-copy-open-profile='opengateway']");
-  expect(view.opened).toEqual([["codex", "opengateway"]]);
+  expect(view.opened).toEqual([{ kind: "profile", agent: "codex", name: "opengateway" }]);
   // Opening the profile closes the copy.
   expect(view.q("[data-settings-copy]")).toBeNull();
   await view.unmount();
@@ -192,5 +193,45 @@ it("keeps the provider probe running while an agent's sign-in is left, so the li
   await view.copy({ ...offered, state: "applied", rows: done, follow_ups: [] });
   expect(view.q("[data-settings-copy-todo='agent_sign_in']")).toBeNull();
   expect(view.events.filter((event) => event.kind === "ai_settings").map((event) => event.payload)).toEqual([{ observing: true }, { observing: false }]);
+  await view.unmount();
+});
+
+// The store is one row copied as it is: its counts in the preview, each item
+// that did not arrive with the store's own reason once it failed, a
+// connection that ended as its own reason, and an MCP server whose keys are
+// empty there as a line that opens it on this machine's Skills & MCP page.
+it("copies the store as one row, names each item that did not arrive, and opens an MCP server whose keys are empty there", async () => {
+  const withStore: SettingsCopy = {
+    ...offered,
+    from: {
+      ...offered.from!,
+      skills: [
+        { kind: "skill", name: "archify", source: { kind: "git", url: "https://github.com/acme/archify" }, on: true, digest: "a" },
+        { kind: "skill", name: "notes", source: { kind: "folder", path: "/skills/notes" }, on: true, digest: "b" },
+        { kind: "mcp", name: "github", source: { kind: "pasted" }, on: true, digest: "c" },
+      ] as never,
+    },
+    rows: [...offered.rows.slice(0, 4), { item: "skills", same: false, outcome: null }, ...offered.rows.slice(4)],
+  };
+  const view = await mount(state(withStore));
+  await view.press("[data-settings-copy-open]");
+  const row = view.q("[data-settings-copy-row='skills']")!;
+  expect(row.closest("[data-settings-copy-group]")?.getAttribute("data-settings-copy-group")).toBe("as_is");
+  expect(row.textContent).toContain("스킬·MCP");
+  expect(row.textContent).toContain("스킬 2개 · MCP 1개");
+  await view.press("[data-settings-copy-apply]");
+  expect(view.events.at(-1)).toMatchObject({ kind: "settings_copy_apply", payload: { items: ["appearance", "mission", "labs", "skills", "agents", "profiles"] } });
+  const ended = (skills: SettingsCopy["rows"][number]): SettingsCopy => ({ ...withStore, state: "applied", rows: withStore.rows.map((one) => (one.item === "skills" ? skills : { ...one, outcome: one.same ? null : "copied" })) });
+  await view.copy({ ...ended({ item: "skills", same: false, outcome: "failed", not_copied: [{ kind: "skill", name: "archify", cause: "no_access" }] }), follow_ups: [{ kind: "mcp_key", server: "github", key: "GITHUB_TOKEN" }] });
+  expect(view.q("[data-settings-copy-failed-why='skills']")?.textContent).toBe("archify · 읽을 수 없어요. 비공개일 수 있어요");
+  expect(view.q("[data-settings-copy-todo='mcp_key']")?.textContent).toContain("MCP github 키 비어 있음GITHUB_TOKEN");
+  await view.copy(ended({ item: "skills", same: false, outcome: "failed", failure: "connection_ended" }));
+  expect(view.q("[data-settings-copy-failed-why='skills']")?.textContent).toBe("Mac mini에 연결이 끊겨서 못 했어요");
+  await view.press("[data-settings-copy-retry='skills']");
+  expect(view.events.at(-1)).toMatchObject({ kind: "settings_copy_apply", payload: { items: ["skills"] } });
+  await view.copy({ ...ended({ item: "skills", same: false, outcome: "copied" }), follow_ups: [{ kind: "mcp_key", server: "github", key: "GITHUB_TOKEN" }] });
+  await view.press("[data-settings-copy-open-mcp='github']");
+  expect(view.opened).toEqual([{ kind: "mcp", server: "github" }]);
+  expect(view.q("[data-settings-copy]")).toBeNull();
   await view.unmount();
 });

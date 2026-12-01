@@ -20,6 +20,7 @@ export const settingsCopyEnglish = {
   "settingsCopy.item.sleep_after": "Sleep after",
   "settingsCopy.item.issue_link": "Issue link",
   "settingsCopy.item.labs": "Labs",
+  "settingsCopy.item.skills": "Skills & MCP",
   "settingsCopy.item.agents": "Agents",
   "settingsCopy.item.profiles": "Profiles",
   "settingsCopy.separator": ", ",
@@ -56,6 +57,13 @@ export const settingsCopyEnglish = {
   "settingsCopy.todo.signIn": "Not signed in to {{agent}}",
   "settingsCopy.todo.profileKeys": "Profile {{profile}}: keys are empty",
   "settingsCopy.todo.openProfile": "Open profile",
+  "settingsCopy.skills.skills_one": "{{count}} skill",
+  "settingsCopy.skills.skills_other": "{{count}} skills",
+  "settingsCopy.skills.mcps_one": "{{count}} MCP server",
+  "settingsCopy.skills.mcps_other": "{{count}} MCP servers",
+  "settingsCopy.connectionEnded": "The connection to {{machine}} ended before it was done",
+  "settingsCopy.todo.mcpKeys": "MCP {{server}}: keys are empty",
+  "settingsCopy.todo.openMcp": "Open MCP",
 } as const;
 
 const ko = {
@@ -76,6 +84,7 @@ const ko = {
   "settingsCopy.item.sleep_after": "잠들기",
   "settingsCopy.item.issue_link": "이슈 연결",
   "settingsCopy.item.labs": "Labs",
+  "settingsCopy.item.skills": "스킬·MCP",
   "settingsCopy.item.agents": "에이전트",
   "settingsCopy.item.profiles": "프로필",
   "settingsCopy.separator": ", ",
@@ -112,6 +121,13 @@ const ko = {
   "settingsCopy.todo.signIn": "{{agent}} 로그인 안 됨",
   "settingsCopy.todo.profileKeys": "프로필 {{profile}} 키 비어 있음",
   "settingsCopy.todo.openProfile": "프로필 열기",
+  "settingsCopy.skills.skills_one": "스킬 {{count}}개",
+  "settingsCopy.skills.skills_other": "스킬 {{count}}개",
+  "settingsCopy.skills.mcps_one": "MCP {{count}}개",
+  "settingsCopy.skills.mcps_other": "MCP {{count}}개",
+  "settingsCopy.connectionEnded": "{{machine}}에 연결이 끊겨서 못 했어요",
+  "settingsCopy.todo.mcpKeys": "MCP {{server}} 키 비어 있음",
+  "settingsCopy.todo.openMcp": "MCP 열기",
 } satisfies Catalog<typeof settingsCopyEnglish>;
 
 const zhCN = {
@@ -132,6 +148,7 @@ const zhCN = {
   "settingsCopy.item.sleep_after": "休眠",
   "settingsCopy.item.issue_link": "议题关联",
   "settingsCopy.item.labs": "Labs",
+  "settingsCopy.item.skills": "技能与 MCP",
   "settingsCopy.item.agents": "智能体",
   "settingsCopy.item.profiles": "配置文件",
   "settingsCopy.separator": "、",
@@ -168,6 +185,13 @@ const zhCN = {
   "settingsCopy.todo.signIn": "未登录 {{agent}}",
   "settingsCopy.todo.profileKeys": "配置文件 {{profile}} 的密钥为空",
   "settingsCopy.todo.openProfile": "打开配置文件",
+  "settingsCopy.skills.skills_one": "{{count}} 个技能",
+  "settingsCopy.skills.skills_other": "{{count}} 个技能",
+  "settingsCopy.skills.mcps_one": "{{count}} 个 MCP",
+  "settingsCopy.skills.mcps_other": "{{count}} 个 MCP",
+  "settingsCopy.connectionEnded": "与 {{machine}} 的连接已断开，未能完成",
+  "settingsCopy.todo.mcpKeys": "MCP {{server}} 的密钥为空",
+  "settingsCopy.todo.openMcp": "打开 MCP",
 } satisfies Catalog<typeof settingsCopyEnglish>;
 
 const ja = {
@@ -188,6 +212,7 @@ const ja = {
   "settingsCopy.item.sleep_after": "スリープ",
   "settingsCopy.item.issue_link": "Issue の関連付け",
   "settingsCopy.item.labs": "Labs",
+  "settingsCopy.item.skills": "スキル・MCP",
   "settingsCopy.item.agents": "エージェント",
   "settingsCopy.item.profiles": "プロファイル",
   "settingsCopy.separator": "、",
@@ -224,6 +249,13 @@ const ja = {
   "settingsCopy.todo.signIn": "{{agent}}に未ログイン",
   "settingsCopy.todo.profileKeys": "プロファイル {{profile}} のキーが空",
   "settingsCopy.todo.openProfile": "プロファイルを開く",
+  "settingsCopy.skills.skills_one": "スキル {{count}} 個",
+  "settingsCopy.skills.skills_other": "スキル {{count}} 個",
+  "settingsCopy.skills.mcps_one": "MCP {{count}} 個",
+  "settingsCopy.skills.mcps_other": "MCP {{count}} 個",
+  "settingsCopy.connectionEnded": "{{machine}}との接続が切れて完了できませんでした",
+  "settingsCopy.todo.mcpKeys": "MCP {{server}} のキーが空",
+  "settingsCopy.todo.openMcp": "MCP を開く",
 } satisfies Catalog<typeof settingsCopyEnglish>;
 
 export const settingsCopyCatalogs = { en: settingsCopyEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof settingsCopyEnglish>;

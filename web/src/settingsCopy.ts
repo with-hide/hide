@@ -9,13 +9,13 @@
 import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
 import type { Peer } from "./pairing";
-import type { MissionScope, MissionStrength } from "./snapshot";
+import type { MissionScope, MissionStrength, StoreRefusalCause, StoreSource } from "./snapshot";
 import { accentNameOf } from "./theme";
 
 type Translate = TFunction<"translation">;
 
 /** One part of the settings a copy carries, in the preview's order (`contracts/snapshot-wire-enums.json`: `settings_copy_item`). */
-export type SettingsCopyItem = "appearance" | "mission" | "models" | "hide_ai" | "sleep_after" | "issue_link" | "labs" | "agents" | "profiles";
+export type SettingsCopyItem = "appearance" | "mission" | "models" | "hide_ai" | "sleep_after" | "issue_link" | "labs" | "skills" | "agents" | "profiles";
 
 type AiItem = { agent: string; profile?: string | null; model: string };
 
@@ -28,18 +28,34 @@ export type CopiedSettings = {
   sleep_after?: { hours: number | null };
   issue_link?: { closes_instruction: boolean };
   labs?: { desk: boolean };
+  /** Its store of skills and MCP servers, with no file and no key value (hide-core `settings_copy::StoreItem`). */
+  skills?: { kind: "skill" | "mcp"; name: string; source: StoreSource; on: boolean; off_for?: string[]; digest: string }[];
   agents?: { agent: string; on: boolean }[];
   profiles?: { agent: string; name: string; account?: string | null; program?: string | null; variables: string[] }[];
 };
 
-/** One row of the preview: whether the server has it the same already, how a chosen one ended, and the agents it cannot turn on there. */
-export type SettingsCopyRow = { item: SettingsCopyItem; same: boolean; outcome: "copied" | "failed" | null; not_installed?: string[] };
+/** One item of the store that did not arrive on the server, with the store's own reason. */
+export type SettingsCopyNotCopied = { kind: "skill" | "mcp"; name: string; cause: StoreRefusalCause };
+
+/**
+ * One row of the preview: whether the server has it the same already, how a chosen one ended, and the agents it cannot turn on there;
+ * for `skills` once it failed, each item that did not arrive, or why the whole row failed (`settings_copy_row_failure`).
+ */
+export type SettingsCopyRow = {
+  item: SettingsCopyItem;
+  same: boolean;
+  outcome: "copied" | "failed" | null;
+  not_installed?: string[];
+  not_copied?: SettingsCopyNotCopied[];
+  failure?: "connection_ended" | "failed";
+};
 
 /** What is left to do on the server, each read from what it already knows (`settings_copy_follow_up`). */
 export type SettingsCopyFollowUp =
   | { kind: "agent_sign_in"; agent: string }
   | { kind: "profile_variable"; agent: string; profile: string; variable: string }
-  | { kind: "code_host_sign_in"; host: string; command: string };
+  | { kind: "code_host_sign_in"; host: string; command: string }
+  | { kind: "mcp_key"; server: string; key: string };
 
 /** One computer's copy onto the server (`status.settings_copy[<its key>]`). */
 export type SettingsCopy = {
@@ -92,22 +108,45 @@ export function copyOutcome(rows: readonly SettingsCopyRow[]): { copied: Setting
 /** One profile with values left to type on the server, its variables in the core's order. */
 export type ProfileFollowUp = { agent: string; profile: string; variables: string[] };
 
+/** One MCP server the copy brought with keys left to type on the server, in the core's order. */
+export type McpFollowUp = { server: string; keys: string[] };
+
 /**
  * What is left to do on the server, as the result lists it: each sign-in on
- * its own line, and a profile's empty variables on one line per profile.
+ * its own line, and a profile's or an MCP server's empty keys on one line
+ * each.
  */
-export function followUpLines(followUps: readonly SettingsCopyFollowUp[]): ({ kind: "agent_sign_in"; agent: string } | { kind: "code_host_sign_in"; host: string; command: string } | ({ kind: "profile" } & ProfileFollowUp))[] {
+export function followUpLines(
+  followUps: readonly SettingsCopyFollowUp[],
+): ({ kind: "agent_sign_in"; agent: string } | { kind: "code_host_sign_in"; host: string; command: string } | ({ kind: "profile" } & ProfileFollowUp) | ({ kind: "mcp" } & McpFollowUp))[] {
   const lines: ReturnType<typeof followUpLines> = [];
   for (const followUp of followUps) {
-    if (followUp.kind !== "profile_variable") {
-      lines.push(followUp);
+    if (followUp.kind === "profile_variable") {
+      const line = lines.find((row) => row.kind === "profile" && row.agent === followUp.agent && row.profile === followUp.profile);
+      if (line?.kind === "profile") line.variables.push(followUp.variable);
+      else lines.push({ kind: "profile", agent: followUp.agent, profile: followUp.profile, variables: [followUp.variable] });
       continue;
     }
-    const line = lines.find((row) => row.kind === "profile" && row.agent === followUp.agent && row.profile === followUp.profile);
-    if (line?.kind === "profile") line.variables.push(followUp.variable);
-    else lines.push({ kind: "profile", agent: followUp.agent, profile: followUp.profile, variables: [followUp.variable] });
+    if (followUp.kind === "mcp_key") {
+      const line = lines.find((row) => row.kind === "mcp" && row.server === followUp.server);
+      if (line?.kind === "mcp") line.keys.push(followUp.key);
+      else lines.push({ kind: "mcp", server: followUp.server, keys: [followUp.key] });
+      continue;
+    }
+    lines.push(followUp);
   }
   return lines;
+}
+
+/**
+ * Why a chosen item failed, in its result line: for `skills`, each item that
+ * did not arrive with the store's own reason ("foo · 저장소를 읽지 못했어요"), or a
+ * connection that ended; anything else the one line every failed item has.
+ */
+export function failedWords(row: SettingsCopyRow, server: string, t: Translate): string {
+  if (row.failure === "connection_ended") return t("settingsCopy.connectionEnded", { machine: server });
+  if (row.not_copied && row.not_copied.length > 0) return nameList(row.not_copied.map((item) => `${item.name} · ${t(`store.refused.${item.cause}`)}`), t);
+  return t("settingsCopy.itemFailed");
 }
 
 /** An item's name in the preview and the result. */
@@ -184,6 +223,13 @@ export function rowWords(item: SettingsCopyItem, from: CopiedSettings, t: Transl
       return `${t("issueSettings.closesInstruction")} · ${on(from.issue_link?.closes_instruction ?? false)}`;
     case "labs":
       return `Desk · ${on(from.labs?.desk ?? false)}`;
+    case "skills": {
+      const items = from.skills ?? [];
+      const skills = items.filter((row) => row.kind === "skill").length;
+      const mcps = items.length - skills;
+      const counts = [skills > 0 ? t("settingsCopy.skills.skills", { count: skills }) : null, mcps > 0 ? t("settingsCopy.skills.mcps", { count: mcps }) : null].filter(Boolean);
+      return counts.length === 0 ? t("settingsCopy.none") : counts.join(" · ");
+    }
     case "agents": {
       const turnedOn = (from.agents ?? []).filter((row) => row.on).map((row) => agentProductName(row.agent));
       return turnedOn.length === 0 ? t("settingsCopy.agents.noneOn") : t("settingsCopy.agents.on", { agents: nameList(turnedOn, t) });

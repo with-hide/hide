@@ -55,13 +55,15 @@ describe("the result", () => {
     expect(copyOutcome(ended)).toEqual({ copied: ["appearance", "agents"], failed: ["labs"] });
   });
 
-  it("puts each sign-in on its own line and one profile's empty keys on one line", () => {
+  it("puts each sign-in on its own line and one profile's or MCP server's empty keys on one line", () => {
     const lines = followUpLines([
       { kind: "agent_sign_in", agent: "claude-code" },
       { kind: "profile_variable", agent: "codex", profile: "opengateway", variable: "OPENAI_API_KEY" },
       { kind: "code_host_sign_in", host: "github", command: "gh auth login" },
       { kind: "profile_variable", agent: "codex", profile: "opengateway", variable: "OPENAI_BASE_URL" },
       { kind: "profile_variable", agent: "claude-code", profile: "opengateway", variable: "ANTHROPIC_API_KEY" },
+      { kind: "mcp_key", server: "github", key: "GITHUB_TOKEN" },
+      { kind: "mcp_key", server: "github", key: "GITHUB_HOST" },
     ]);
     expect(lines).toEqual([
       { kind: "agent_sign_in", agent: "claude-code" },
@@ -69,6 +71,7 @@ describe("the result", () => {
       { kind: "code_host_sign_in", host: "github", command: "gh auth login" },
       // The same name under another agent is another profile.
       { kind: "profile", agent: "claude-code", profile: "opengateway", variables: ["ANTHROPIC_API_KEY"] },
+      { kind: "mcp", server: "github", keys: ["GITHUB_TOKEN", "GITHUB_HOST"] },
     ]);
   });
 });
