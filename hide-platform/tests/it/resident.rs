@@ -748,9 +748,13 @@ fn a_job_that_ends_nothing_on_close_keeps_the_resident() {
     assert!(resident.is_running(), "the resident ended with the job");
 }
 
-/// The job a core started through WMI runs in lets a process leave and ends
-/// none when it closes (with-hide/hide#2912): the resident starts there, in
-/// the job or out of it, and outlives the starter.
+/// A job with the limits with-hide/hide#2912 reported for a core started
+/// through WMI (processes may leave, none ends on close): the resident starts
+/// and outlives the starter. A single such job lets the breakaway through, so
+/// this passes on the rule before #2912's too: the refusal needs the job a
+/// WMI start makes, which a test cannot build, and was reproduced and seen
+/// gone on a Windows machine by hand; the rule's own test is
+/// `a_job_ends_its_members_only_when_it_kills_on_close` in `resident.rs`.
 #[cfg(windows)]
 #[test]
 fn a_job_that_lets_processes_leave_and_ends_none_accepts_the_resident() {
