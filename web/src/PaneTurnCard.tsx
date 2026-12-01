@@ -102,7 +102,7 @@ export function PaneTurnCard({ paneId, actions, trigger, anchorClassName = "flex
           side="bottom"
           align="start"
           collisionPadding={8}
-          className="max-h-[min(var(--radix-popover-content-available-height),70dvh)] w-(--size-turn-card) overflow-y-auto p-0 text-caption"
+          className="w-(--size-turn-card) p-0 text-caption"
           data-pane-turn-card={paneId}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}

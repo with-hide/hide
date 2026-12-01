@@ -180,7 +180,7 @@ function ProjectChip({ projects }: { projects: readonly { id: string; label: str
           <ChevronDownIcon aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto">
+      <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup value={chosen?.id ?? ""} onValueChange={(value) => useUiStore.getState().setOverview({ projectId: value || null, panel: null })}>
           <DropdownMenuRadioItem value="">{t("overviewTasks.allProjects")}</DropdownMenuRadioItem>
           <DropdownMenuSeparator />

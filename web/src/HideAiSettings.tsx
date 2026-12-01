@@ -58,7 +58,7 @@ export function HideAiSettings({ project, actions }: { project: ProjectSuggestio
           </Button>
         </PopoverTrigger>
       </Hint>
-      <PopoverContent align="end" className="flex max-h-(--radix-popover-content-available-height) flex-col gap-md overflow-auto p-md" aria-label={t("hideAiTool.settings")} data-hide-ai-settings={id}>
+      <PopoverContent align="end" className="flex flex-col gap-md p-md" aria-label={t("hideAiTool.settings")} data-hide-ai-settings={id}>
         <h4 className="flex min-w-0 items-center gap-xs text-body font-semibold">
           <BrainIcon aria-hidden="true" className="size-(--size-icon) shrink-0" />
           <span className="shrink-0">{t("hideAiTool.title")}</span>

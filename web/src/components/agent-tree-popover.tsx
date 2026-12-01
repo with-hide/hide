@@ -197,7 +197,7 @@ export function AgentTreePopover({
       </Hint>
       <PopoverContent
         align="start"
-        className="w-(--size-agent-children-popover) p-none"
+        className="flex w-(--size-agent-children-popover) flex-col p-none"
         data-agent-tree={root.pane_id}
         data-agent-tree-mode={raised ? "raised" : "tree"}
         onOpenAutoFocus={(event) => {
