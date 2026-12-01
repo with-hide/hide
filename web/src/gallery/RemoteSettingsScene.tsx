@@ -75,14 +75,14 @@ function mockCopy(state: SettingsCopy["state"]): SettingsCopy {
 const COPY_STATES: readonly SettingsCopy["state"][] = ["asking", "offered", "failed", "applying", "applied"];
 
 /** Puts the stand-in bridge on the page before anything hears the viewer. */
-function standInBridge(lang: string): void {
+function standInBridge(lang: string, name: string): void {
   (window as unknown as { hideRemote?: unknown }).hideRemote = {
     bridge: 1,
     socket: { events: () => undefined, open: () => undefined, send: () => undefined, close: () => undefined },
     clipboardWrite: async () => false,
     onMenuCommand: () => undefined,
     onVisible: () => undefined,
-    onViewer: (listener: (viewer: { language: string; name: string | null }) => void) => listener({ language: lang, name: SHOWN_AS }),
+    onViewer: (listener: (viewer: { language: string; name: string | null }) => void) => listener({ language: lang, name }),
   };
 }
 
@@ -92,9 +92,10 @@ export function RemoteSettingsScene({ params }: { params: URLSearchParams }) {
   if (!["en", "ko", "ja", "zh-CN"].includes(lang)) throw new Error(`Unknown language ${lang}`);
   const shown = params.get("window") ?? "remote";
   if (shown !== "remote" && shown !== "own") throw new Error(`Unknown settings window ${shown}`);
-  if (shown === "remote") standInBridge(lang);
   const copy = params.get("copy") as SettingsCopy["state"] | null;
   if (copy !== null && (!COPY_STATES.includes(copy) || shown !== "remote")) throw new Error(`Unknown settings copy ${copy}`);
+  // The copy's sentences name the server, so its states call it as the mockup does.
+  if (shown === "remote") standInBridge(lang, copy ? "Mac mini" : SHOWN_AS);
   const actions = useMemo(() => createActions(() => true), []);
   useLayoutEffect(() => {
     const pc: Device = { agent_scope: EMPTY_GALLERY_SCOPE, id: "windows-pc", label: null, machine_name: "DESKTOP-7Q2", kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null, ...(shown === "own" ? { host: PC_HOST } : {}) };
