@@ -50,6 +50,11 @@ pub const PANE_CONCURRENCY: usize = hide_node_link::holders::PANE_LANE;
 /// at once, so this fills only behind calls the core stopped waiting for; a
 /// request past it is answered busy, and the reader never waits, so a cancel
 /// or the end of input is always read.
+/// How long a link's end waits for the attachment writes it found under way
+/// (at most one 20 MiB file each, a write of milliseconds) before the node
+/// goes on to exit with them.
+const STAGING_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
 const QUEUED: usize = 32;
 
 /// A request line longer than this is refused without being parsed: a save
@@ -346,6 +351,15 @@ fn serve_in(
                 env.panes.close();
             }
             panes.stop();
+            // A node whose process is its link exits right after this, so a
+            // write the end found under way is waited for, with its file's
+            // removal, rather than killed with its file on disk.
+            if !staging.settle(STAGING_SETTLE) {
+                hide_platform::diagnostic!(serde_json::json!({
+                    "component": "node",
+                    "kind": "attachments.unsettled",
+                }));
+            }
         });
     };
     // The link's watch runs until every other thread of the link ended, so
