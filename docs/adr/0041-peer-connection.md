@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-19
-- Code: `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/`, `hided/src/peer_host.rs`, `hided/src/peer_dial.rs`, `hided/src/peer_core.rs`, `hided/src/pairing.rs`, `contracts/peer-link.json`
+- Code: `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/`, `hided/src/peer_host.rs`, `hided/src/peer_dial.rs`, `hided/src/peer_core.rs`, `hided/src/pairing.rs`, `contracts/peer-link.json`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 
 ## Decision
 
@@ -211,6 +211,9 @@ Each machine of a pair has a core of its own, and the `core` stream (kind 11) is
 A side that holds an active grant on the other opens it when the connection comes up or the grant turns active, at most one each way, and both sides write on whichever is open, so a machine that is only opened answers on the stream the other opened.
 Its messages are one tagged list (`hide_peer_protocol::core::CoreMessage`, in `contracts/peer-link.json`): a letter with the sending core's id for it and its sender's registration id and name (`Agent`), `letter_taken` with the registration that took it or `letter_refused` with a reason, and a read, a typed send or a start one core asks of the other (`call`) with its `call_answer`.
 A later build adds a kind to the list, and a reader skips a type it does not know.
+A call names what it asks (`Ask`): `delivery` and `pane` are an agent's command and name who asks it (`from`), and one without it is answered `invalid_request`; `settings` names no one and takes no command, and is answered with the settings the answering core lets the asking machine copy (mission-121, `hide-core/src/settings_copy.rs`).
+A reader that does not know an ask cannot read the call, which ends the stream, so `settings` goes only to a machine whose hello named `settings_copy` (`hello::CAPABILITIES`); the asking core reads that from `PeerMachine::settings_copy`, which the daemon sets from the connection's agreed capabilities, and offers no copy of any other machine.
+The answering core hands its settings only to a machine it holds an active grant to open (`access::settings_admit`), refused `machine_not_permitted` otherwise, and they name an agent profile's variables by name only, never a value.
 
 `hided/src/peer_core.rs` is the one place a daemon handles it, and it decides nothing: who may write, read or start is the core's to judge from the pairing it was told ([delivery.md: Another machine's agents](../delivery.md#another-machines-agents)), and the letters wait in the core's ledger, not in the daemon.
 The daemon asks the core for what waits for a connected peer whenever the core says its outbox moved or a stream opens, and sends a letter again after 30 s without an answer and on the next stream; the receiving core keeps the same letter once.
