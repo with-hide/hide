@@ -35,6 +35,8 @@ export const DESK_THREAD_SCENES = [
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
   { state: "pictures", label: "Thread from the store: a message with a picture it sent and one its record holds, each a press (operator decision 2026-11-30)" },
   { state: "picture-open", label: "Thread from the store: a message's first picture opened large over the blurred scrim, ‹ › and 1 / 2 (operator decision 2026-11-30)" },
+  { state: "background", label: "Thread from the store: where background work ended, each its own gray line above the words after it, a failed command in red with its exit code, a subagent with its length and tool calls, a monitor, a stopped command (operator decision 2026-12-01, option A)" },
+  { state: "background-open", label: "Thread from the store: a background command's line and a subagent's line opened, its command and exit code, what it handed back (operator decision 2026-12-01, option A)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -179,6 +181,43 @@ function rowsPage(): ThreadPage {
   };
 }
 
+/**
+ * A session whose background work ended while it worked and rested: a build it moved to the background that failed, a
+ * review subagent it did not wait on, one that answered in under a second with no tool call, a monitor whose stream ended
+ * and a command it stopped, each drawn where the record
+ * says it ended, right above the agent's next words.
+ */
+function backgroundPage(now: number): ThreadPage {
+  const ended = (id: string, at: number, end: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    sessionUpdate: "tool_call", toolCallId: `bg:${id}`, kind: end.kind === "subagent" ? "think" : "execute", title: "", status: end.result === "failed" ? "failed" : "completed", ...extra, _meta: { hide: { at_ms: at, background_end: end } },
+  });
+  return {
+    record: "r1", start: 0, updates: [
+      asked("후보 빌드 돌려 두고, 리뷰는 서브에이전트한테 맡겨 줘."),
+      said("빌드를 뒤에서 돌리고 리뷰를 맡겼어요. 기다리는 동안 문서를 고칠게요."),
+      shell("b1", "pnpm --dir desktop package", "completed", { _meta: { hide: { at_ms: now - 25 * 60_000 } } }),
+      { sessionUpdate: "tool_call", toolCallId: "t1", kind: "think", title: "Review the background end line", status: "completed" },
+      edit("e1", "docs/ui-behavior/session-thread.md", "", "Where background work the agent started ended", "completed"),
+      ended("b1x", now - 22 * 60_000 - 59_000, { kind: "command", result: "failed", exit_code: 1, description: "Build the candidate", call: "b1" }),
+      said("빌드가 종료 코드 1로 실패했어요. 로그를 보고 고칠게요."),
+      shell("r1", "tail -40 package.log", "completed"),
+      ended("a1", now - 14 * 60_000, { kind: "subagent", result: "ended", description: "Review the background end line", duration_ms: 616_000, tool_uses: 53, call: "t1" }, {
+        content: [{ type: "content", content: { type: "text", text: "리뷰 끝났어요. 막을 것은 없고, 휴대폰 줄에 종료 코드가 빠진 것은 결정대로예요. 작은 것 두 개:\n1. 멈춤 줄의 색이 실패와 같아 보이지 않는지 다크에서 한 번 더 봐 주세요.\n2. 시간이 없는 줄은 끝에 점이 남지 않아야 해요." } }],
+      }),
+      said("리뷰 지적 두 개를 반영할게요."),
+      ended("a2", now - 9 * 60_000, { kind: "subagent", result: "ended", description: "Check arithmetic", duration_ms: 412, tool_uses: 0 }, {
+        content: [{ type: "content", content: { type: "text", text: "17 times 3 is 51." } }],
+      }),
+      ended("m1", now - 6 * 60_000, { kind: "monitor", result: "ended", description: "CI checks on the pull request" }),
+      said("CI 감시가 끝났어요. 모두 통과했어요."),
+      ended("b2", now - 2 * 60_000, { kind: "command", result: "stopped", description: "Watch the dev server" }),
+      said("개발 서버 감시는 멈췄어요. 이제 PR을 열게요."),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
 function thread(pane: string, page: ThreadPage | null, extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
   return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, ...extra };
 }
@@ -225,6 +264,8 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       pictures: thread(job.pane_id!, picturesPage()),
       "picture-open": thread(job.pane_id!, picturesPage()),
       find: thread(job.pane_id!, null, { has_older: true, detached: true, newer: "idle" }),
+      background: thread(job.pane_id!, backgroundPage(now)),
+      "background-open": thread(job.pane_id!, backgroundPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -251,6 +292,21 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       const first = document.querySelector<HTMLElement>("[data-desk-attachment-open]");
       if (!first) return false;
       first.click();
+      return true;
+    };
+    if (press()) return undefined;
+    const watch = new MutationObserver(() => { if (press()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [state]);
+
+  // The opened lines are reached as the operator reaches them: a press on each, once the conversation draws them.
+  useEffect(() => {
+    if (state !== "background-open") return undefined;
+    const press = () => {
+      const lines = [...document.querySelectorAll<HTMLElement>('[data-conversation-background-line="folded"]')];
+      if (lines.length < 2) return false;
+      lines.forEach((line) => line.click());
       return true;
     };
     if (press()) return undefined;

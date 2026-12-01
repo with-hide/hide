@@ -7,7 +7,12 @@ use hide_agent_adapter::HookDialect;
 use serde_json::Value;
 
 use super::Lines;
-use super::build::{AnswerKey, Call, FileDiff, Origin, Outcome, Part, Step, Thread};
+use super::build::{
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
+    Origin, Outcome, Part, Step, Thread,
+};
+use crate::claude_attachment::Attachment;
+use crate::turns::wake::{TaskEnd, TaskStart, TaskStatus, task_ends, task_start, usage_number};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -18,6 +23,15 @@ pub(super) const LINES: Lines = Lines {
 fn record(record: &Value, thread: &mut Thread) {
     let role = match record["type"].as_str() {
         Some(role @ ("user" | "assistant")) => role,
+        // What Claude Code hands the agent between two calls while it works:
+        // a background task's end among them. A subagent's records are its
+        // own thread's.
+        Some("attachment") if record["isSidechain"] != true => {
+            if let Some(Attachment::QueuedCommand { prompt: Some(text) }) = Attachment::of(record) {
+                background_ends(text, thread);
+            }
+            return;
+        }
         // Summaries, snapshots, hook attachments and the like are not
         // conversation.
         _ => return,
@@ -33,6 +47,9 @@ fn record(record: &Value, thread: &mut Thread) {
     match (role, &message["content"]) {
         ("user", Value::String(text)) if image_note(text) => thread.skip("claude_image_note"),
         ("user", Value::String(text)) => {
+            // A background task's end that woke a resting agent; the
+            // notification itself is never the operator's words.
+            background_ends(text, thread);
             thread.user(record["uuid"].as_str(), origin(record), [Part::Text(text)]);
         }
         ("user", Value::Array(blocks)) => user_blocks(record, blocks, thread),
@@ -44,6 +61,113 @@ fn record(record: &Value, thread: &mut Thread) {
         }
         _ => thread.unreadable("claude_record_shape"),
     }
+}
+
+/// Where each background task `text`'s `<task-notification>`s name ended,
+/// read by the same reading the wait takes (`turns::wake::task_ends`), at the
+/// record that hands it to the agent: the user record that wakes a resting
+/// agent, or the queued command a working one takes between two calls, each
+/// right above the words that follow. The queue's own `enqueue` record, which
+/// may stand between two calls of a run, draws nothing. Only a text that is
+/// a notification counts, one that opens with it, as every one Claude Code
+/// writes does: words that quote one draw no end.
+fn background_ends(text: &str, thread: &mut Thread) {
+    if !text.trim_start().starts_with("<task-notification>") {
+        return;
+    }
+    for end in task_ends(text) {
+        match background_end(&end) {
+            Some(end) => thread.background_end(end),
+            None => thread.skip("claude_background_end_unknown"),
+        }
+    }
+}
+
+/// A task's end as the thread's line states it, from its notification's
+/// tags and the one line Claude Code writes about it (`summary`):
+/// `Background command "<description>" completed (exit code 0)`, `…failed
+/// with exit code 1`, `Agent "<description>" finished`, `Monitor
+/// "<description>" stream ended`, `…script failed (exit 1)`. A summary that
+/// names none of these kinds leaves the kind out, how it ended being its
+/// status's, for the screen to take from where the work started; `Agent
+/// "<description>" is waiting on its own background work`, which Claude Code
+/// writes with a completed status while the subagent has not ended, draws
+/// nothing.
+fn background_end(end: &TaskEnd<'_>) -> Option<BackgroundEnd> {
+    let summary = end.summary?;
+    let opening = summary.split('"').next().unwrap_or(summary).trim_start();
+    let kind = if opening.starts_with("Agent") {
+        Some(BackgroundKind::Subagent)
+    } else if opening.starts_with("Monitor") {
+        Some(BackgroundKind::Monitor)
+    } else if [
+        "Background command",
+        "Background shell command",
+        "Shell command",
+    ]
+    .iter()
+    .any(|word| opening.starts_with(word))
+    {
+        Some(BackgroundKind::Command)
+    } else {
+        // A summary that names no kind, such as `Task "<description>" was
+        // stopped by the user`, which the operator's stop from `/tasks`
+        // writes: the status says how it ended and the screen takes the kind
+        // from where the work started, drawing nothing without it.
+        None
+    };
+    let result = match end.status {
+        TaskStatus::Completed => BackgroundResult::Ended,
+        TaskStatus::Failed => BackgroundResult::Failed,
+        TaskStatus::Stopped => BackgroundResult::Stopped,
+    };
+    // The description is what the quotes hold, quotes inside it kept; the
+    // exit code is said after it.
+    let (description, after) = match (summary.find('"'), summary.rfind('"')) {
+        (Some(open), Some(close)) if close > open => {
+            (Some(&summary[open + 1..close]), &summary[close + 1..])
+        }
+        _ => (None, summary),
+    };
+    if kind == Some(BackgroundKind::Subagent) && after.trim_start().starts_with("is waiting") {
+        return None;
+    }
+    let mut line = BackgroundEnd::new(end.id, kind, result);
+    line.description = description.map(unescape);
+    line.exit_code = exit_code(after);
+    line.call = end.call.filter(|call| !call.is_empty()).map(str::to_owned);
+    if let Some(usage) = end.usage {
+        line.duration_ms = usage_number(usage, "duration_ms");
+        line.tool_uses = usage_number(usage, "tool_uses");
+    }
+    line.output = end.result.map(|text| unescape(text.trim()));
+    Some(line)
+}
+
+/// The exit code a summary names after its description: `(exit code 0)`,
+/// `with exit code 255`, `(exit 1)`.
+fn exit_code(text: &str) -> Option<i64> {
+    let at = text
+        .find("exit code ")
+        .map(|at| at + "exit code ".len())
+        .or_else(|| text.find("(exit ").map(|at| at + "(exit ".len()))?;
+    let digits = &text[at..];
+    let end = digits
+        .char_indices()
+        .find(|&(index, c)| !(c.is_ascii_digit() || (index == 0 && c == '-')))
+        .map_or(digits.len(), |(index, _)| index);
+    digits[..end].parse().ok()
+}
+
+/// Text Claude Code wrote inside a notification's tags, where it escapes
+/// `&`, `<`, `>` and quotes.
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Provider metadata that proves a message is not the operator's words.
@@ -265,6 +389,20 @@ fn result(record: &Value, block: &Value, thread: &mut Thread) {
         });
     }
     thread.result(id, outcome);
+    // A call that moved work to the background says so in its result, read
+    // as the wait reads it: where it started, for an end that does not say
+    // what it was.
+    if !failed && let Some(start) = texts.iter().find_map(|text| task_start(text)) {
+        let (task, kind) = match start {
+            TaskStart::Command(task) => (task, BackgroundKind::Command),
+            TaskStart::Monitor { id, .. } => (id, BackgroundKind::Monitor),
+            TaskStart::Subagent(task) => (task, BackgroundKind::Subagent),
+        };
+        let mut start = BackgroundStart::new(task);
+        start.kind = Some(kind);
+        start.call = Some(id.to_owned());
+        thread.background_started(start);
+    }
 }
 
 /// A path as a title shows it: relative to the session's checkout when it
@@ -285,7 +423,7 @@ mod tests {
     use serde_json::json;
 
     fn read(records: &[Value]) -> Vec<Value> {
-        let mut thread = Thread::default();
+        let mut thread = Thread::new(true);
         for record_ in records {
             record(record_, &mut thread);
         }
@@ -326,5 +464,130 @@ mod tests {
         assert!(updates[1]["_meta"]["hide"].get("question").is_none());
         assert_eq!(updates[2]["status"], json!("failed"));
         assert!(updates[2]["_meta"]["hide"].get("answers").is_none());
+    }
+
+    fn notification(status: &str, summary: &str) -> Value {
+        json!({"type": "user", "origin": {"kind": "task-notification"}, "message": {"role": "user",
+            "content": format!("<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>")}})
+    }
+
+    fn end_of(record: Value) -> Option<Value> {
+        read(&[record])
+            .into_iter()
+            .find_map(|update| update["_meta"]["hide"].get("background_end").cloned())
+    }
+
+    /// Each way Claude Code words an end, as its records on this Mac hold
+    /// them: the description in its quotes, an exit code after it, an
+    /// escaped `&` read back as the character.
+    #[test]
+    fn each_summary_claude_code_writes_names_its_kind_description_and_exit_code() {
+        for (status, summary, kind, result, description, exit) in [
+            (
+                "completed",
+                r#"Background command "a &amp;&amp; b" completed (exit code 0)"#,
+                "command",
+                "ended",
+                Some("a && b"),
+                Some(0),
+            ),
+            (
+                "completed",
+                r#"Background command "rg x" completed (exit code 1: No matches found)"#,
+                "command",
+                "ended",
+                Some("rg x"),
+                Some(1),
+            ),
+            (
+                "failed",
+                r#"Background command "Wait for the build" failed with exit code 144"#,
+                "command",
+                "failed",
+                Some("Wait for the build"),
+                Some(144),
+            ),
+            (
+                "killed",
+                r#"Background command "say "hi"" was stopped"#,
+                "command",
+                "stopped",
+                Some(r#"say "hi""#),
+                None,
+            ),
+            (
+                "failed",
+                r#"Monitor "watch CI" script failed (exit 2)"#,
+                "monitor",
+                "failed",
+                Some("watch CI"),
+                Some(2),
+            ),
+            (
+                "stopped",
+                r#"Agent "Review" was stopped by Claude"#,
+                "subagent",
+                "stopped",
+                Some("Review"),
+                None,
+            ),
+            (
+                "stopped",
+                "Background shell command didn't finish before the previous session ended",
+                "command",
+                "stopped",
+                None,
+                None,
+            ),
+        ] {
+            let end = end_of(notification(status, summary)).unwrap_or_else(|| panic!("{summary}"));
+            assert_eq!(end["kind"], json!(kind), "{summary}");
+            assert_eq!(end["result"], json!(result), "{summary}");
+            assert_eq!(
+                end.get("description"),
+                description.map(|text| json!(text)).as_ref(),
+                "{summary}"
+            );
+            assert_eq!(
+                end.get("exit_code"),
+                exit.map(|code| json!(code)).as_ref(),
+                "{summary}"
+            );
+            assert_eq!(end["call"], json!("toolu_1"));
+        }
+    }
+
+    /// A monitor's event of a watch that goes on, the queue's own record and
+    /// a subagent still waiting on its own work draw no line; a summary that
+    /// names no kind, such as the operator's stop from `/tasks`, leaves the
+    /// kind out and says how it ended by its status.
+    #[test]
+    fn an_event_that_ends_nothing_draws_no_line_and_one_that_names_no_kind_leaves_it_out() {
+        let running = json!({"type": "user", "message": {"role": "user", "content":
+            "<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor \"m\" event</summary>\n<event>line</event>\n</task-notification>"}});
+        assert!(end_of(running).is_none());
+        let queued = json!({"type": "queue-operation", "operation": "enqueue", "content":
+            "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n</task-notification>"});
+        assert!(end_of(queued).is_none());
+        let waiting = notification(
+            "completed",
+            r#"Agent "Review" is waiting on its own background work"#,
+        );
+        assert!(end_of(waiting.clone()).is_none());
+        let mut thread = Thread::new(true);
+        record(&waiting, &mut thread);
+        assert_eq!(
+            thread.into_parts().1.get("claude_background_end_unknown"),
+            Some(&1)
+        );
+        let stopped = end_of(notification(
+            "killed",
+            r#"Task "Manual stop target" was stopped by the user"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            stopped,
+            json!({"result": "stopped", "description": "Manual stop target", "call": "toolu_1"})
+        );
     }
 }

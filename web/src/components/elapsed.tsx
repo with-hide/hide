@@ -58,6 +58,20 @@ export function useElapsed(since: number | null | undefined): string | null {
   return useSyncExternalStore(subscribe, () => (since == null ? null : formatElapsed(language, (timer === null ? Date.now() : now) - since)));
 }
 
+/**
+ * How long something ran, in its two largest units (`3분 4초`, `1시간 2분`, `42초`), as the line of background work that
+ * ended says it: a unit that is zero after the first is left out.
+ */
+export function formatLength(language: InterfaceLanguage, elapsedMs: number): string {
+  const seconds = Math.floor(Math.max(0, elapsedMs) / 1000);
+  const pair = (big: number, bigUnit: "minute" | "hour" | "day", small: number, smallUnit: "second" | "minute" | "hour") =>
+    small ? `${formatUnit(language, big, bigUnit)} ${formatUnit(language, small, smallUnit)}` : formatUnit(language, big, bigUnit);
+  if (seconds < 60) return formatUnit(language, seconds, "second");
+  if (seconds < 3600) return pair(Math.floor(seconds / 60), "minute", seconds % 60, "second");
+  if (seconds < 86_400) return pair(Math.floor(seconds / 3600), "hour", Math.floor((seconds % 3600) / 60), "minute");
+  return pair(Math.floor(seconds / 86_400), "day", Math.floor((seconds % 86_400) / 3600), "hour");
+}
+
 /** `0:12`, `3:04`, `1:02:09`: a run's length as a clock reads it; a moment from the future is `0:00`. */
 export function formatRunning(elapsedMs: number): string {
   const seconds = Math.floor(Math.max(0, elapsedMs) / 1000);
