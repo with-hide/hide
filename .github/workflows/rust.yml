@@ -227,6 +227,14 @@ jobs:
         with:
           name: rust-tests
           path: ${{ runner.temp }}
+      - name: Install the pinned toolchain once
+        # The shard builds nothing, so no `rust-cache` step runs the first
+        # `rustc` call that makes rustup install the version
+        # `rust-toolchain.toml` pins; a test whose fixture compiles a program
+        # (`hide-host`'s stand-in Git) would make that call itself, several at
+        # once, and race rustup's download. One call here installs it first.
+        timeout-minutes: 5
+        run: rustc --version
       - name: Test this shard's slice
         # hide-ai drives its codex backend against a python fake app server.
         # `slice` deals the tests round-robin across every binary, so each
