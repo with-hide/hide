@@ -1640,12 +1640,16 @@ pub struct DeskThreadPage {
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The first post, which is never among `items` or `queued`.
     pub head: DeskThreadHeadSnapshot,
-    /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or
-    /// [`DESK_THREAD_PAGE_BYTES`].
+    /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or the call's
+    /// bytes ([`DESK_THREAD_PAGE_BYTES`] for a window,
+    /// [`DESK_THREAD_READ_BYTES`] for `hide thread read`).
     pub items: Vec<DeskItem>,
     /// Older items exist before `items`.
     pub more: bool,
+    /// The replies waiting their turn; a post still waiting for a seat is
+    /// taken back with `cancel`, not from here.
     pub queued: Vec<DeskQueuedMessage>,
     pub queued_max: usize,
     pub queued_paused: bool,
@@ -1667,6 +1671,35 @@ pub const DESK_THREAD_PAGE_BYTES: usize = 256 * 1024;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskThreadListPage {
     pub rows: Vec<DeskThreadRow>,
+    pub more: bool,
+}
+
+/// `hide thread list|read` (PRD hide-bot-threads D-05, B40, B41): what an
+/// agent, the operator's terminal or a bot reads of Hide Bot's threads,
+/// changing nothing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DeskThreadCommand {
+    /// The newest threads first, at most `limit`, cut to
+    /// [`DESK_THREAD_LIST_MAX`]; [`DESK_THREAD_LIST_DEFAULT`] when none.
+    List { limit: Option<u32> },
+    /// A thread's first post and its newest replies within
+    /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given.
+    Read { thread: u64, before: Option<u64> },
+}
+
+/// Threads `hide thread list` shows when it names no `--limit`.
+pub const DESK_THREAD_LIST_DEFAULT: u32 = 20;
+/// The most threads `hide thread list` shows.
+pub const DESK_THREAD_LIST_MAX: u32 = 100;
+/// Bytes of item text `hide thread read` carries at most.
+pub const DESK_THREAD_READ_BYTES: usize = 64 * 1024;
+
+/// `hide thread list`'s answer: the newest threads first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskThreadNewest {
+    pub threads: Vec<DeskThreadRow>,
+    /// Older threads were left out.
     pub more: bool,
 }
 

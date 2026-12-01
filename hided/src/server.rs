@@ -2088,6 +2088,9 @@ enum ScopedRequest {
     /// `hide session list|record|read`: a read of the Project's sessions,
     /// which needs no shell.
     Session(hide_core::links::session_command::SessionCommand),
+    /// `hide thread list|read`: a read of Hide Bot's threads, the core's
+    /// own store, allowed and refused as `Session` is (D-05).
+    Thread(hide_core::DeskThreadCommand),
     /// `hide memory`: Project Memory's own store, which needs no shell.
     Memory(hide_core::memory_command::MemoryCommand),
     /// The `Memory` hook request: a hook's Project Memory, which needs no
@@ -2156,6 +2159,7 @@ impl ScopedRequest {
             Self::Delivery(..)
                 | Self::Links(..)
                 | Self::Session(..)
+                | Self::Thread(..)
                 | Self::Memory(..)
                 | Self::MemoryHook(..)
                 | Self::Mission(..)
@@ -2205,6 +2209,7 @@ impl ScopedRequest {
             | Self::BrowserRelay(..)
             | Self::Links(..)
             | Self::Session(..)
+            | Self::Thread(..)
             | Self::WorktreeRemove(..)
             | Self::AccessList
             | Self::Store(..)
@@ -2313,6 +2318,11 @@ async fn scoped_client_loop(
                         >(value["command"].clone())
                         .ok()
                         .map(ScopedRequest::Session),
+                        Some("thread") => serde_json::from_value::<hide_core::DeskThreadCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .map(ScopedRequest::Thread),
                         Some("delivery") => {
                             hide_core::delivery::Command::from_wire(value["command"].clone())
                                 .ok()
@@ -2563,6 +2573,12 @@ async fn scoped_client_loop(
                                         "Retry; the reason is in Hide's diagnostic log",
                                     ))?;
                                     hide_core::links::session_command::run(&scope, &command, core.as_ref())?
+                                }
+                                ScopedRequest::Thread(command) => {
+                                    core.desk_thread_command(command).map_err(|code| {
+                                        let next = crate::thread_cli::next_action(&code);
+                                        (code, next)
+                                    })?
                                 }
                                 ScopedRequest::Memory(command) => {
                                     core.prepare_memory(&cap.context.device_id, &cap.pane_id, &cap.context, command)

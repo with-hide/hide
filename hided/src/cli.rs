@@ -154,6 +154,9 @@ pub enum CommandKind {
     /// `hide session list|record|read`: the Project's sessions, narrowed in
     /// three steps (PRD agent-session-read D-01).
     Session(crate::session_cli::Cli),
+    /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
+    /// (PRD hide-bot-threads D-05).
+    Thread(crate::thread_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).
     /// `hide memory …`; `json` asks for the answer as the one JSON line
@@ -485,6 +488,11 @@ pub(crate) const TOPICS: &[Topic] = &[
         word: "mcp",
         shown: Shown::Row("Tools", "the MCP servers Hide gives every agent"),
         usage: || usage(crate::store_cli::MCP_USAGE),
+    },
+    Topic {
+        word: "thread",
+        shown: Shown::Row("Hide", "Hide Bot's threads: list, read"),
+        usage: || usage(crate::thread_cli::USAGE),
     },
     Topic {
         word: "status",
@@ -966,6 +974,12 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Session)
                 .map_err(|reason| wrong(reason, crate::session_cli::USAGE))
         }
+        Some("thread") => {
+            admitted(&args[1..], crate::thread_cli::USAGE)?;
+            crate::thread_cli::parse(iter)
+                .map(CommandKind::Thread)
+                .map_err(|reason| wrong(reason, crate::thread_cli::USAGE))
+        }
         Some("memory") => {
             admitted(&args[1..], MEMORY_USAGE)?;
             parse_memory(iter).map_err(|reason| wrong(reason, MEMORY_USAGE))
@@ -1398,6 +1412,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::WorkspaceAction { .. }
                     | CommandKind::Links(_)
                     | CommandKind::Session(_)
+                    | CommandKind::Thread(_)
                     | CommandKind::Memory { .. }
             ) =>
         {
@@ -1514,6 +1529,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         }
         CommandKind::Links(query) => links(&env, &query),
         CommandKind::Session(cli) => crate::session_cli::run(&env, &cli),
+        CommandKind::Thread(cli) => crate::thread_cli::run(&env, &cli),
         CommandKind::Memory { command, json } => memory(&env, &command, json),
     }
 }

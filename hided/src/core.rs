@@ -179,6 +179,10 @@ enum Command {
         call: hide_core::DeskThreadCall,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    DeskThreadRead {
+        command: hide_core::DeskThreadCommand,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -1041,6 +1045,20 @@ impl CoreHandle {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::DeskThreadCall { call, reply })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
+    /// `hide thread list|read`, answered on the core's owner thread.
+    pub fn desk_thread_command(
+        &self,
+        command: hide_core::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskThreadRead { command, reply })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
@@ -2283,6 +2301,9 @@ fn owner_loop(
             }
             Command::DeskThreadCall { call, reply } => {
                 let _ = reply.send(core.desk_thread_call(call));
+            }
+            Command::DeskThreadRead { command, reply } => {
+                let _ = reply.send(core.desk_thread_command(&command));
             }
             Command::Automation {
                 call,

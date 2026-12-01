@@ -819,6 +819,7 @@ impl Runtime {
         let id = body.conversation.next_id();
         body.head.item = id;
         let count = u32::try_from(files.len()).unwrap_or(u32::MAX);
+        let named = crate::desk::named_text(text, &mentions);
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
@@ -829,7 +830,7 @@ impl Runtime {
         let line = ThreadLine {
             model: selection.model,
             effort: selection.effort,
-            ..ThreadLine::new(at_ms, Some(agent), text, count)
+            ..ThreadLine::new(at_ms, Some(agent), &named, count)
         };
         let thread = self.desk.threads.create(line, body);
         self.desk_threads_sweep();

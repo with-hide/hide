@@ -14,10 +14,11 @@ use super::threads::{self, Facts};
 use super::{DeskCleared, refused};
 use crate::desk::thread_store::ThreadLine;
 use crate::model::{
-    DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_PAGE_BYTES, DESK_THREAD_PAGE_ITEMS,
-    DESK_THREAD_ROWS, DeskAttachment, DeskItem, DeskMentionKind, DeskThreadCall,
-    DeskThreadCancelled, DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadPage,
-    DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
+    DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_LIST_MAX,
+    DESK_THREAD_PAGE_BYTES, DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS,
+    DeskAttachment, DeskItem, DeskMentionKind, DeskThreadCall, DeskThreadCancelled,
+    DeskThreadCommand, DeskThreadHeadSnapshot, DeskThreadListPage, DeskThreadNewest,
+    DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
 };
 
 /// The files of a cancelled post, held for the box that took it back.
@@ -67,7 +68,7 @@ impl Runtime {
                 Ok((encode(serde_json::to_value(sent))?, !check))
             }
             DeskThreadCall::Read(read) => {
-                let page = self.desk_thread_page(&read)?;
+                let page = self.desk_thread_page(&read, DESK_THREAD_PAGE_BYTES)?;
                 Ok((encode(serde_json::to_value(page))?, false))
             }
             DeskThreadCall::List(list) => {
@@ -224,8 +225,60 @@ impl Runtime {
         self.desk_intent_thread(&intent)
     }
 
-    /// One page of a thread.
-    pub(crate) fn desk_thread_page(&self, read: &DeskThreadRead) -> Result<DeskThreadPage, String> {
+    /// The thread `hide thread read` names, so its body is read off the
+    /// lock first.
+    pub(crate) fn desk_thread_command_target(command: &DeskThreadCommand) -> Option<u64> {
+        match command {
+            DeskThreadCommand::Read { thread, .. } => Some(*thread),
+            DeskThreadCommand::List { .. } => None,
+        }
+    }
+
+    /// `hide thread list|read`: the same rows and pages a window reads, the
+    /// newest threads first and a page of at most 64 KiB; Hide Bot switched
+    /// off still answers with the threads it left (D-05, B42).
+    pub(crate) fn desk_thread_command(&self, command: &DeskThreadCommand) -> Result<Value, String> {
+        if self.desk.threads.unreadable() {
+            return Err("desk_threads_unreadable".into());
+        }
+        let value = match command {
+            DeskThreadCommand::List { limit } => {
+                let limit = limit
+                    .unwrap_or(DESK_THREAD_LIST_DEFAULT)
+                    .clamp(1, DESK_THREAD_LIST_MAX) as usize;
+                let facts = self.desk_all_thread_facts();
+                let none = Facts::default();
+                let lines: Vec<&ThreadLine> = self.desk.threads.lines().collect();
+                serde_json::to_value(DeskThreadNewest {
+                    threads: lines
+                        .iter()
+                        .rev()
+                        .take(limit)
+                        .map(|line| {
+                            self.desk_thread_row_of(line, facts.get(&line.number).unwrap_or(&none))
+                        })
+                        .collect(),
+                    more: lines.len() > limit,
+                })
+            }
+            DeskThreadCommand::Read { thread, before } => {
+                let read = DeskThreadRead {
+                    thread: Some(*thread),
+                    pane: None,
+                    before: *before,
+                };
+                serde_json::to_value(self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?)
+            }
+        };
+        value.map_err(|error| format!("desk_thread_encode: {error}"))
+    }
+
+    /// One page of a thread, its items' text within `budget` bytes.
+    pub(crate) fn desk_thread_page(
+        &self,
+        read: &DeskThreadRead,
+        budget: usize,
+    ) -> Result<DeskThreadPage, String> {
         let thread = read
             .thread
             .or_else(|| {
@@ -249,13 +302,18 @@ impl Runtime {
         let mut bytes = 0;
         while start > 0 && end - start < DESK_THREAD_PAGE_ITEMS {
             let size = items[start - 1].text_bytes();
-            if bytes + size > DESK_THREAD_PAGE_BYTES && start < end {
+            if bytes + size > budget && start < end {
                 break;
             }
             bytes += size;
             start -= 1;
         }
-        let mut page_items = items[start..end].to_vec();
+        // The first post is the page's head, never one of its items.
+        let mut page_items: Vec<DeskItem> = items[start..end]
+            .iter()
+            .filter(|item| item.id() != body.head.item)
+            .cloned()
+            .collect();
         self.desk_fill_chips(&mut page_items, None);
         let index = self.desk_card_index();
         let cards = self.desk_cards(&index);
@@ -318,7 +376,12 @@ impl Runtime {
             },
             items: page_items,
             more: start > 0,
-            queued: body.queued.clone(),
+            queued: body
+                .queued
+                .iter()
+                .filter(|message| message.id != body.head.item)
+                .cloned()
+                .collect(),
             queued_max: DESK_QUEUED_MAX,
             queued_paused: line.paused && !body.queued.is_empty(),
             queued_held: threads::held(line) && !body.queued.is_empty(),
@@ -470,12 +533,14 @@ mod tests {
 
         let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
         assert_eq!(page["head"]["text"], "첫 글\n둘째 줄");
-        assert_eq!(page["items"].as_array().unwrap().len(), 2);
+        // The first post is the head, never one of the items.
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["kind"], "reply");
         assert_eq!(page["more"], false);
         assert_eq!(page["row"]["title"], "첫 글");
         assert_eq!(page["row"]["state"], "done");
         assert_eq!(page["row"]["unread"], true);
-        let through = page["items"][1]["id"].as_u64().unwrap();
+        let through = page["items"][0]["id"].as_u64().unwrap();
         assert_eq!(
             call(&mut runtime, json!({"list": {"before": 2}})).unwrap()["rows"][0]["number"],
             1
@@ -498,6 +563,35 @@ mod tests {
 
         let (runtime, _received) = started(root.path());
         assert_eq!(rows(&runtime)[0]["unread"], false);
+    }
+
+    /// B34, B35, D-11: why a thread stopped is the thread's, on its line:
+    /// another thread taking the seat, and a start, leave it stopped until
+    /// it runs again.
+    #[test]
+    fn a_stopped_thread_stays_stopped_when_another_takes_its_seat_and_across_a_start() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let send = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.desk_report(Report::TurnEnded {
+            tag: send.tag,
+            outcome: TurnOutcome::Failed(Some("quota".into())),
+        });
+        assert_eq!(rows(&runtime)[0]["state"], "stopped");
+
+        call(&mut runtime, json!({"send": {"text": "다음"}})).unwrap();
+        assert_eq!(sent(&received).thread, 2, "the second post took the seat");
+        let states: Vec<Value> = rows(&runtime)
+            .iter()
+            .map(|row| row["state"].clone())
+            .collect();
+        assert_eq!(states, [json!("stopped"), json!("thinking")]);
+        drop((runtime, received));
+
+        let (runtime, _received) = started(root.path());
+        assert_eq!(rows(&runtime)[0]["state"], "stopped");
     }
 
     /// B24: a post that waits for the one seat is taken back whole, its

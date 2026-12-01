@@ -138,7 +138,9 @@ pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,
     LinkOrigin, SCHEMA_VERSION, Snapshot, SnapshotDeltaPayload,
 };
-pub use model::{DeskThreadCall, DeskThreadSend};
+pub use model::{
+    DESK_THREAD_LIST_MAX, DeskMention, DeskThreadCall, DeskThreadCommand, DeskThreadSend,
+};
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;
 pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVia};

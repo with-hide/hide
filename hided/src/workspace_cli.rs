@@ -714,6 +714,26 @@ pub fn request_memory(
     })
 }
 
+/// `hide thread list|read`: a read of Hide Bot's threads, answered by the
+/// core without a shell.
+pub fn request_thread(
+    credential: &mut Credential,
+    command: &hide_core::DeskThreadCommand,
+) -> Result<Value, String> {
+    credential.run(|path, after| {
+        let reference = read_reference(path)?;
+        let request_id = fresh_request_id()?;
+        run_exchange(
+            path,
+            &reference,
+            json!({"type":"thread","request_id":request_id,"command":command}),
+            &request_id,
+            false,
+            after,
+        )
+    })
+}
+
 /// `hide mission`: a Conductor's command over its mission, answered by
 /// the core without a shell. Running it again converges: a plan or node
 /// change repeated changes nothing more.

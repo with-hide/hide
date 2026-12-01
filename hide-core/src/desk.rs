@@ -47,6 +47,25 @@ pub fn desk_context(node: &str) -> crate::workspace_control::Context {
     }
 }
 
+/// `text` with each chip `mentions` names read as `@<name>`, as a window
+/// draws it (`namedMention` in `web/src/desk.ts`): a thread's row and
+/// `hide thread read` show the operator's words, not the chips' marks
+/// (`@<kind>(<id> <name>)`).
+pub fn named_text(text: &str, mentions: &[crate::model::DeskMention]) -> String {
+    use crate::model::DeskMentionKind;
+    mentions.iter().fold(text.to_owned(), |text, mention| {
+        let kind = match mention.kind {
+            DeskMentionKind::Session => "session",
+            DeskMentionKind::Project => "project",
+            DeskMentionKind::Thread => "thread",
+        };
+        text.replace(
+            &format!("@{kind}({} {})", mention.id, mention.name),
+            &format!("@{}", mention.name),
+        )
+    })
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeskCredential {
     /// The reference file the process's `HIDE_CAP_REF` names.

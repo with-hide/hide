@@ -1042,6 +1042,19 @@ impl Core {
         Ok(answer)
     }
 
+    /// `hide thread list|read` (D-05): the thread a read names is read off
+    /// the lock first; nothing changes.
+    pub fn desk_thread_command(
+        &self,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_command") {
+            return Err("desk_thread_unavailable".into());
+        }
+        self.desk_thread_load(crate::runtime::Runtime::desk_thread_command_target(command));
+        lock_recover(&self.runtime).desk_thread_command(command)
+    }
+
     /// Reads thread `thread`'s body off the lock when memory does not hold
     /// it, and gives it to the runtime; the core's calls run one at a time
     /// on its owner thread, so nothing changes the thread in between.
