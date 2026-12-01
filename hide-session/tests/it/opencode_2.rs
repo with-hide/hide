@@ -1450,7 +1450,7 @@ mod listings {
         let home = home();
         let checkout = home.path().join("project");
         std::fs::create_dir_all(&checkout).unwrap();
-        let checkout = checkout.canonicalize().unwrap();
+        let checkout = hide_platform::fs::identity::canonical(&checkout).unwrap();
         writer(home.path())
             .execute(
                 "UPDATE session_v2 SET directory = ?1",

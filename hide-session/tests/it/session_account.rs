@@ -48,7 +48,7 @@ fn listed(accounts: &Accounts) -> Vec<String> {
 #[test]
 fn a_session_file_belongs_to_the_innermost_registered_account_that_holds_it() {
     let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(root.path()).unwrap();
     let home = root.join("home");
     let outer = root.join("outer");
     let inner = outer.join("projects/inner");
@@ -88,7 +88,9 @@ fn a_session_file_belongs_to_the_innermost_registered_account_that_holds_it() {
 #[test]
 fn a_named_accounts_session_belongs_to_that_account() {
     let root = tempfile::tempdir().unwrap();
-    let home = root.path().canonicalize().unwrap().join("home");
+    let home = hide_platform::fs::identity::canonical(root.path())
+        .unwrap()
+        .join("home");
     let journey = Profile {
         account: Some(AccountRef::Name("journey".to_owned())),
         ..Profile::builtin_default("omp")
@@ -321,7 +323,7 @@ fn opencode_of(accounts: &Accounts, id: &str) -> Result<AccountKey, String> {
 #[test]
 fn an_opencode_session_belongs_to_the_one_account_whose_database_holds_it() {
     let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(root.path()).unwrap();
     let home = root.join("home");
     let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
     opencode_account(&a, &["ses_only_in_a", "ses_in_both"]);
@@ -376,7 +378,7 @@ fn by_id(accounts: &Accounts, agent: Agent, id: &str) -> Result<AccountKey, Stri
 #[test]
 fn a_session_named_by_id_alone_keeps_the_default_account_only_while_it_is_the_agents_one() {
     let root = tempfile::tempdir().unwrap();
-    let root = root.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(root.path()).unwrap();
     let home = root.join("home");
     let wrapper = Profile {
         name: "wrapper".into(),
