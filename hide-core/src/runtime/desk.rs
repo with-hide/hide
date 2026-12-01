@@ -3775,11 +3775,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, tag) = talking(root.path());
         let id = ask(&mut runtime);
-        assert!(event(
-            &mut runtime,
-            "desk_send",
-            json!({"text": "clean only dist"})
-        ));
+        assert!(say(&mut runtime, json!({"text": "clean only dist"})));
         assert!(event(
             &mut runtime,
             "desk_approval",
