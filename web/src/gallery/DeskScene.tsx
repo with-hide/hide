@@ -9,6 +9,7 @@
 import { DiamondIcon, PlayIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { createActions } from "../actions";
+import { SignInCommand } from "../settings/SignInCommand";
 import { AgentMark } from "../AgentMark";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu, SessionAgentBar } from "../components/desk/desk-composer";
 import { QueueGroup } from "../components/desk/queue-group";
@@ -95,6 +96,7 @@ export const DESK_SCENES = [
   { state: "outputs", label: "결과물 기준 (B30)" },
   { state: "chat-states", label: "채팅 상태: 승인 답 (항상 허용, 한 줄과 거절), 알림 줄, 생각 중 · 중단 (B5-B8, B11, B13-B15, B47)" },
   { state: "thread-states", label: "스레드 읽기 실패 · 읽는 중 · 빈 · 연결 안 됨 (B23, B27)" },
+  { state: "session-bar", label: "세션 입력칸의 모델 메뉴: 목록 · 읽는 중 · 로그인 필요 · 못 읽음" },
   { state: "mission-layout", label: "답 속 미션: 표 칸·목록 항목은 그 자리의 한 줄 칩, 칩 행 없음 (피드백 1, Q 가)" },
   { state: "chips", label: "답 속 칩 전부 · 흐린 칩 · 칩 상세 카드 (B50, D-86)" },
   { state: "ended", label: "끝난 세션: 기록 칩 · 상세 카드 · 기록 읽기 · 이어서 하기 (frame J, K)" },
@@ -234,8 +236,8 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
         // The session's bar (mission-106): the agent fixed, its model a menu, and an effort Hide cannot change for OpenCode-like agents yet.
         <SessionAgentBar
           agent={{ kind: job.agent_kind ?? "claude", label: "Claude" }}
-          model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], fixed: null }}
-          effort={{ value: null, label: null, choices: [], fixed: "OpenCode: Hide cannot change the effort here yet: change it in the terminal" }}
+          model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
+          effort={{ value: null, label: null, choices: [], missing: null, fixed: "OpenCode: Hide cannot change the effort here yet: change it in the terminal" }}
           switchHint={{ model: "/model", effort: null }}
           onModel={noop}
           onEffort={noop}
@@ -247,6 +249,51 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
       onTerminal={noop} {...PART_ACTIONS}
     />
   </>;
+}
+
+/** agy's own list as `agy models` names it, the menu's names. */
+const AGY_MODELS = [
+  ["gemini-4-neon-high", "Gemini 4 Neon (High)"],
+  ["gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"],
+  ["gemini-4-carbon-high", "Gemini 4 Carbon (High)"],
+  ["gemini-4-hydrogen-high", "Gemini 4 Hydrogen (High)"],
+  ["gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)"],
+  ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+  ["claude-opus-5-5-high", "Claude Opus 5.5 (High)"],
+  ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"],
+].map(([id, label]) => ({ id: id!, label: label! }));
+
+/**
+ * A session's bar with its model menu open, in each state its list can be in:
+ * listed, still being read, kept from being read by a sign-out, and not read
+ * for another reason.
+ */
+function SessionBarStates() {
+  const actions = useMemo(() => createActions(() => true), []);
+  const states = [
+    ["listed", null, "gemini-4-hydrogen-high"],
+    ["loading", "loading", null],
+    ["signed-out", "signed_out", null],
+    ["unavailable", "unavailable", null],
+  ] as const;
+  return (
+    <div className="grid min-w-0 flex-1 grid-cols-4 items-end gap-xl p-xl" data-desk-scene-session-bar="true">
+      {states.map(([key, missing, model]) => (
+        <div key={key} className="flex min-w-0 flex-col rounded-xl border border-border px-md py-sm" data-desk-scene-session-bar-state={key}>
+          <SessionAgentBar
+            agent={{ kind: "agy", label: "Antigravity" }}
+            model={{ value: model, label: AGY_MODELS.find((one) => one.id === model)?.label ?? null, choices: missing ? [] : AGY_MODELS, missing, fixed: null }}
+            effort={{ value: null, label: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+            switchHint={{ model: "/model", effort: "/effort" }}
+            signIn={<SignInCommand agent="antigravity" machine={null} actions={actions} />}
+            open="model"
+            onModel={noop}
+            onEffort={noop}
+          />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** A session whose pane is gone, read from the record Hide keeps (frame K): no composer, no terminal, 이어서 하기 at its foot. */
@@ -522,6 +569,10 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       );
       break;
     }
+    case "session-bar":
+      sidebar = null;
+      body = <SessionBarStates />;
+      break;
     case "drop": {
       const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];
       body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;

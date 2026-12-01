@@ -16,6 +16,7 @@ import { receiveThreadInputResult } from "../../sessionDraftSends";
 import { useUiStore } from "../../ui";
 import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
+import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
 import { forgetScrolls } from "../../conversationScroll";
 import { drawnRows, layOutConversation, scrollConversation, watchResizes } from "./thread-test-layout";
@@ -91,7 +92,7 @@ afterEach(async () => {
 });
 
 async function mount(card: DeskJob | null = job, foot: ReactNode = null, { asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, onSessionWake }: { asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; onSessionWake?: () => void } = {}) {
-  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn() };
+  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -1485,6 +1486,29 @@ it("holds the bar while the agent's question card is on screen: a change's Enter
   });
   expect(document.body.querySelector('[data-session-bar-choice="high"]')).toBeNull();
   expect(actions.switchThread).not.toHaveBeenCalled();
+});
+
+// Operator report 2026-12-01: an Antigravity session's model menu opened empty while Hide had not read agy's list.
+it("says why the model menu has no list instead of opening it empty, and lists agy's models by agy's names once read", async () => {
+  forgetCatalogs();
+  const { container } = await mount();
+  const agyRow = { pane_id: "w1:p2", agent_kind: "agy", activity: "stopped", state: { working: false, asking: false } } as AgentRow;
+  const agy = (row: Record<string, unknown>) => ({ status: { background_ai: { providers: [{ id: "antigravity", agent: "antigravity", device_id: null, state: "needs_login", models: [], model_labels: {}, ...row }] } } }) as unknown as SnapshotRest;
+  const openModel = async () => {
+    const model = container.querySelector<HTMLButtonElement>('[data-session-bar="model"]')!;
+    await act(async () => model.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+  };
+  await act(async () => useShellStore.setState({ sessionThread: section(), agents: [agyRow], rest: agy({ models_unavailable_reason: "antigravity_not_authenticated" }) }));
+  await openModel();
+  const signedOut = document.body.querySelector<HTMLElement>('[data-session-bar-list="signed_out"]')!;
+  expect(signedOut.textContent).toContain("Could not read the model list");
+  expect(signedOut.textContent).toContain("Sign in to Antigravity");
+  expect(signedOut.querySelector('[data-sign-in-command="antigravity"]')?.textContent).toContain("agy");
+  await openModel();
+  await act(async () => useShellStore.setState({ rest: agy({ state: "ready", models: ["gemini-4-neon-high", "gemini-pro-orchestrator"], model_labels: { "gemini-4-neon-high": "Gemini 4 Neon (High)" } }) }));
+  await openModel();
+  expect(document.body.querySelector("[data-session-bar-list]")).toBeNull();
+  expect(Array.from(document.body.querySelectorAll<HTMLElement>("[data-session-bar-choice]")).map((one) => one.textContent)).toEqual(["Gemini 4 Neon (High)", "gemini-pro-orchestrator"]);
 });
 
 it("keeps a slot Hide cannot change in a running session read-only, and says so", async () => {
