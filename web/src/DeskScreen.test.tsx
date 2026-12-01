@@ -229,6 +229,19 @@ describe("Hide Bot's room", () => {
     expect(useUiStore.getState().screen).toEqual({ kind: "main" });
   });
 
+  // PRD B7, B8, B30 and review round 1 (second reviewer): a thread answering a
+  // follow-up keeps its counts and agent mark; a new post shows its state alone.
+  it("keeps a thinking thread's counts and agent mark once it has replies, and shows a new post's state alone", async () => {
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
+    await render(desk(), undefined, thread([answered], { state: "thinking" }));
+    expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("1");
+    expect(row().querySelector("[title='Claude Code']")).not.toBeNull();
+    await show(desk(), thread([], { state: "thinking" }));
+    expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
+    expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
+  });
+
   // Operator decision 2026-11-27 (mission-109): leaving is the sidebar's row and the recent-tab chord, and a new
   // conversation has no entry on screen, so the head carries neither; it reads Hide Bot's face, its name and where a
   // new post goes (Doop frame ①), and a count stands only while a thread counts.

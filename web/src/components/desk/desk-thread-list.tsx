@@ -56,8 +56,9 @@ export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "
  */
 export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, onOpen, onCancel }: { row: DeskThreadRow; selected: boolean; jobs: Readonly<Record<string, DeskJob>>; cancelFailed?: boolean; onOpen: () => void; onCancel?: () => void }) {
   const { t } = useInterfaceTranslation();
-  const preview = row.state === "thinking" || row.state === "waiting" ? null : previewText(row, jobs, t);
-  const counted = row.state !== "thinking" && row.state !== "waiting";
+  // A thread answering a follow-up keeps its last answer and counts (B7, B8); only a new post, with none yet, shows its state alone.
+  const preview = previewText(row, jobs, t);
+  const counted = (row.state !== "thinking" && row.state !== "waiting") || row.replies > 0 || row.sessions > 0;
   const words = row.text || (row.files > 0 ? t("desk.list.files", { count: row.files }) : row.title);
   return (
     <div
@@ -81,7 +82,7 @@ export function DeskThreadRowView({ row, selected, jobs, cancelFailed = false, o
           </p>
         ) : null}
         <div className="mt-sm flex min-w-0 items-center gap-md text-caption font-medium text-muted-foreground">
-          {row.agent && row.state !== "thinking" && row.state !== "waiting" ? <span title={agentProductName(row.agent)} className="inline-flex"><AgentMark kind={row.agent} className="size-(--size-icon)" /></span> : null}
+          {row.agent ? <span title={agentProductName(row.agent)} className="inline-flex"><AgentMark kind={row.agent} className="size-(--size-icon)" /></span> : null}
           <ThreadStateWord row={row} />
           {counted ? <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
           {counted ? <span data-desk-thread-sessions={row.sessions}>{t("desk.list.sessions", { count: row.sessions })}</span> : null}
