@@ -26,7 +26,7 @@
 mod avatar;
 mod mcp;
 mod skill;
-mod source;
+pub(crate) mod source;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -2006,12 +2006,22 @@ fn receive(
         ));
     }
     let id = StoreItem::id_of(carried.kind, &carried.name);
+    // A git skill held at the commit it arrives at is that skill already:
+    // only its switches follow the other machine's, and nothing is fetched.
+    if matches!(carried.content, Carried::Repository)
+        && let Some(held) = store.item_mut(&id)
+        && held.source == carried.source.received()
+    {
+        held.on = carried.on;
+        held.off_for.clone_from(&carried.off_for);
+        return Ok(());
+    }
     room_for(store, usize::from(store.item(&id).is_none()))?;
     let staged = ctx.staging().join(source::fresh_id("received-"));
     let body = match &carried.content {
         Carried::Repository => fetched
-            .received_of(&carried.name)
-            .and_then(|folder| skill::take_in(folder, &staged))
+            .received_of(&carried.source)
+            .and_then(|folder| skill::take_in(&folder, &staged))
             .map(ItemBody::Skill),
         content => applier(carried.kind).import(ctx, &carried.name, content, &staged),
     }
@@ -2130,7 +2140,42 @@ pub(crate) fn export(
             }
         }
     }
+    hold_to(&mut export, COPY_BYTE_LIMIT);
     export
+}
+
+/// Holds `export` to `limit` bytes as it crosses, the entries of what was
+/// left out included, since the other machine refuses a stream past it:
+/// the largest item kept goes out alone, as too large, until it fits.
+pub(crate) fn hold_to(export: &mut StoreExport, limit: u64) {
+    while exported_bytes(export) > limit {
+        let Some(largest) = (0..export.items.len()).max_by_key(|&index| {
+            serde_json::to_vec(&export.items[index]).map_or(0, |bytes| bytes.len())
+        }) else {
+            return;
+        };
+        let item = export.items.remove(largest);
+        let reason = format!(
+            "{} does not fit in the {} MiB one copy carries",
+            item.name,
+            COPY_BYTE_LIMIT / 1024 / 1024
+        );
+        log(
+            "store.export_left_out",
+            Some(&StoreItem::id_of(item.kind, &item.name)),
+            &reason,
+        );
+        export.left_out.push(LeftOut {
+            kind: item.kind,
+            name: item.name,
+            refusal: StoreRefusal::new(StoreRefusalCause::TooLarge, reason),
+        });
+    }
+}
+
+/// The bytes `export` is as JSON, as the copy hands it to the other machine.
+fn exported_bytes(export: &StoreExport) -> u64 {
+    serde_json::to_vec(export).map_or(u64::MAX, |bytes| bytes.len() as u64)
 }
 
 fn push_trash(ctx: &Ctx<'_>, store: &mut StoreRecord, entry: TrashEntry) {

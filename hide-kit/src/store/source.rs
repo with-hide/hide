@@ -63,9 +63,10 @@ pub(crate) struct Fetched {
     previews: Vec<(SourceSpec, Result<Preview, StoreRefusal>)>,
     latest: Option<Result<Vec<(String, Latest)>, StoreRefusal>>,
     diffs: Vec<(String, Result<UpdateDiff, StoreRefusal>)>,
-    /// Each git skill another machine carried by its source, by name: the
-    /// skill's folder in this machine's own fetch of it.
-    received: Vec<(String, Result<PathBuf, StoreRefusal>)>,
+    /// Each repository another machine's skills were carried from, by its
+    /// address and commit: this machine's own fetch of it, read once for
+    /// every skill of it the pass takes in.
+    received: Vec<((String, String), Result<PathBuf, StoreRefusal>)>,
     /// The folders those fetches made, removed once the pass took them in.
     fetches: Vec<PathBuf>,
     /// Owners' pictures downloaded for the pass to keep under the lock.
@@ -126,9 +127,35 @@ impl Fetched {
         }
     }
 
-    pub(crate) fn received_of(&self, name: &str) -> Result<&Path, StoreRefusal> {
-        match self.received.iter().find(|(asked, _)| asked == name) {
-            Some((_, Ok(folder))) => Ok(folder),
+    /// How many repositories the pass fetched for carried skills.
+    #[cfg(test)]
+    pub(crate) fn repositories(&self) -> usize {
+        self.received.len()
+    }
+
+    /// The folder of a carried git skill in this machine's fetch of its
+    /// repository at the commit its source names.
+    pub(crate) fn received_of(&self, source: &Source) -> Result<PathBuf, StoreRefusal> {
+        let Source::Git {
+            url, path, commit, ..
+        } = source
+        else {
+            return Err(self.missing());
+        };
+        // A skill at the repository's root has an empty path; any other
+        // stays inside it, whatever the machine that carried it wrote.
+        if !path.is_empty() && !super::skill::stays_inside(path) {
+            return Err(StoreRefusal::new(
+                StoreRefusalCause::Failed,
+                format!("{path} is not a path inside a repository"),
+            ));
+        }
+        match self
+            .received
+            .iter()
+            .find(|((asked, at), _)| asked == url && at == commit)
+        {
+            Some((_, Ok(repo))) => Ok(join_relative(repo, path)),
             Some((_, Err(refusal))) => Err(refusal.clone()),
             None => Err(self.missing()),
         }
@@ -217,14 +244,24 @@ pub(crate) fn fetch(
                     }
                 }
             }
-            StoreChange::Receive { item }
-                if matches!(item.content, Carried::Repository)
-                    && !fetched.received.iter().any(|(name, _)| *name == item.name) =>
-            {
+            // A repository is fetched once a pass however many of its skills
+            // arrive, and not at all for a skill this machine holds at that
+            // commit already, which the pass keeps as it is.
+            StoreChange::Receive { item } if matches!(item.content, Carried::Repository) => {
+                let held = record
+                    .item(&StoreItem::id_of(item.kind, &item.name))
+                    .is_some_and(|held| held.source == item.source.received());
+                let Source::Git { url, commit, .. } = &item.source else {
+                    continue;
+                };
+                let key = (url.clone(), commit.clone());
+                if held || fetched.received.iter().any(|(asked, _)| *asked == key) {
+                    continue;
+                }
                 let folder = staging.join(format!("{FETCHING}{}", fresh_id("r")));
                 let received = fetch_received(target, &folder, item.kind, &item.source);
                 fetched.fetches.push(folder);
-                fetched.received.push((item.name.clone(), received));
+                fetched.received.push((key, received));
             }
             StoreChange::PreviewUpdate { item } => {
                 let diff = match record.item(item) {
@@ -252,20 +289,18 @@ pub(crate) fn fresh_id(prefix: &str) -> String {
     )
 }
 
-/// A git skill another machine carried by its source (B28), fetched with
-/// this machine's own git at the commit the source names, into `folder`:
-/// the skill's folder in the fetch. A repository this machine's git cannot
-/// read answers why, as an inspect would (B4).
+/// The repository of a git skill another machine carried by its source
+/// (B28), fetched with this machine's own git at the commit the source
+/// names, into `folder`: the repository's own folder in the fetch. A
+/// repository this machine's git cannot read answers why, as an inspect
+/// would (B4).
 fn fetch_received(
     target: &KitTarget,
     folder: &Path,
     kind: ItemKind,
     source: &Source,
 ) -> Result<PathBuf, StoreRefusal> {
-    let Source::Git {
-        url, path, commit, ..
-    } = source
-    else {
+    let Source::Git { url, commit, .. } = source else {
         return Err(StoreRefusal::new(
             StoreRefusalCause::Failed,
             "only a skill from a repository is carried by its source",
@@ -289,11 +324,12 @@ fn fetch_received(
         url: url.clone(),
         // A commit is fetched by itself after the clone.
         reference: Some(commit.clone()),
-        path: path.clone(),
+        // The whole repository: every carried skill of it is read from it.
+        path: String::new(),
         name: String::new(),
     };
     clone(&git, &address, &repo, 1)?;
-    Ok(join_relative(&repo, path))
+    Ok(repo)
 }
 
 /// `url` without a secret before its host: an `http(s)` address may hold a

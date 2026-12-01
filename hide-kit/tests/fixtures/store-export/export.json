@@ -1,0 +1,55 @@
+{
+  "items": [
+    {
+      "kind": "skill",
+      "name": "archify",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/acme/skills.git",
+        "path": "skills/archify",
+        "reference": "main",
+        "commit": "4f2a9c1e0b7d3a5f6c8e9d0b1a2c3d4e5f6a7b8c",
+        "tag": "v0.4.1"
+      },
+      "on": true,
+      "off_for": ["antigravity"],
+      "latest": { "commit": "9b31e07c2d4f6a8b0c1d2e3f4a5b6c7d8e9f0a1b", "tag": "v0.5.0" },
+      "content": { "kind": "repository" }
+    },
+    {
+      "kind": "skill",
+      "name": "notes",
+      "source": { "kind": "folder", "path": "/Users/al/skills/notes" },
+      "on": true,
+      "content": {
+        "kind": "skill",
+        "files": [
+          { "path": "SKILL.md", "data": "LS0tCm5hbWU6IG5vdGVzCi0tLQo=" },
+          { "path": "scripts/run.sh", "executable": true, "data": "IyEvYmluL3NoCg==" }
+        ]
+      }
+    },
+    {
+      "kind": "mcp",
+      "name": "github",
+      "source": { "kind": "pasted" },
+      "on": false,
+      "content": {
+        "kind": "mcp",
+        "body": {
+          "server": {
+            "name": "github",
+            "reach": { "kind": "local", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": ["GITHUB_TOKEN"] }
+          }
+        }
+      }
+    }
+  ],
+  "left_out": [
+    {
+      "kind": "skill",
+      "name": "huge",
+      "refusal": { "cause": "too_large", "reason": "huge does not fit in the 30 MiB one copy carries" }
+    }
+  ]
+}

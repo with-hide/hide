@@ -1281,6 +1281,127 @@ fn a_skill_past_what_one_copy_carries_is_left_out_alone_as_too_large() {
     assert!(serde_json::to_vec(&export).unwrap().len() as u64 <= crate::store::COPY_BYTE_LIMIT);
 }
 
+/// What crosses to another machine of another build is held by a committed
+/// export: each kind of carried content and an item left out. A renamed field
+/// or kind fails here, as it would fail an older machine's whole row.
+#[test]
+fn the_export_another_machine_reads_keeps_its_shape() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/store-export/export.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let pinned: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let export: crate::store::StoreExport = serde_json::from_value(pinned.clone()).unwrap();
+    let kinds: Vec<&str> = export
+        .items
+        .iter()
+        .map(|item| match item.content {
+            Carried::Skill { .. } => "skill",
+            Carried::Repository => "repository",
+            Carried::Mcp { .. } => "mcp",
+        })
+        .collect();
+    assert_eq!(kinds, ["repository", "skill", "mcp"]);
+    assert_eq!(export.left_out.len(), 1);
+    assert_eq!(serde_json::to_value(&export).unwrap(), pinned);
+}
+
+#[test]
+fn a_copy_is_held_to_its_cap_as_it_crosses_with_what_was_left_out_counted() {
+    let carried = |name: &str, bytes: usize| crate::store::CarriedItem {
+        kind: ItemKind::Skill,
+        name: name.to_owned(),
+        source: Source::Copy {
+            from: format!("/skills/{name}"),
+        },
+        on: true,
+        off_for: Default::default(),
+        latest: None,
+        content: Carried::Skill {
+            files: vec![crate::store::CarriedFile {
+                path: "SKILL.md".to_owned(),
+                executable: false,
+                data: "x".repeat(bytes),
+            }],
+        },
+    };
+    let mut export = crate::store::StoreExport {
+        items: vec![carried("large", 4000), carried("small", 10)],
+        left_out: vec![crate::store::LeftOut {
+            kind: ItemKind::Skill,
+            name: "huge".to_owned(),
+            refusal: crate::store::StoreRefusal::new(StoreRefusalCause::TooLarge, "past the cap"),
+        }],
+        refused: None,
+    };
+    // The items alone fit, but not with the entry of what was left out: the
+    // other machine counts the whole export, so the largest item goes too.
+    let whole = serde_json::to_vec(&export).unwrap().len() as u64;
+    crate::store::hold_to(&mut export, whole - 1);
+    assert!((serde_json::to_vec(&export).unwrap().len() as u64) < whole);
+    let kept: Vec<&str> = export.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(kept, ["small"]);
+    let left: Vec<(&str, StoreRefusalCause)> = export
+        .left_out
+        .iter()
+        .map(|item| (item.name.as_str(), item.refusal.cause))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            ("huge", StoreRefusalCause::TooLarge),
+            ("large", StoreRefusalCause::TooLarge)
+        ]
+    );
+}
+
+#[test]
+fn a_repository_two_carried_skills_come_from_is_fetched_once_and_not_again_once_held() {
+    let here = every_agent();
+    let (repo, url) = repository(&here);
+    install(&here, SourceSpec::Git { url }, &["archify", "notes"]);
+    let export = crate::export_store(&here.target);
+    let received: Vec<StoreChange> = export
+        .items
+        .iter()
+        .map(|item| StoreChange::Receive {
+            item: Box::new(item.clone()),
+        })
+        .collect();
+    assert_eq!(received.len(), 2);
+
+    let there = every_agent();
+    let fetched = crate::store::source::fetch(
+        &there.target,
+        &crate::layout::store_dir(there.home()),
+        &crate::store::StoreRecord::default(),
+        &received,
+    );
+    assert_eq!(fetched.repositories(), 1, "one clone for both skills");
+    drop(fetched);
+    let report = crate::apply_store(&there.target, received.clone());
+    assert!(
+        report
+            .outcomes
+            .iter()
+            .all(|outcome| outcome.refused.is_none()),
+        "{:?}",
+        report.outcomes
+    );
+
+    // With the repository gone, the same copy again still lands: each skill
+    // is held at that commit, so nothing is fetched and a retry converges.
+    std::fs::rename(&repo, here.root.join("gone")).unwrap();
+    let again = crate::apply_store(&there.target, received);
+    assert!(
+        again
+            .outcomes
+            .iter()
+            .all(|outcome| outcome.refused.is_none()),
+        "{:?}",
+        again.outcomes
+    );
+}
+
 #[test]
 fn a_copy_carries_no_credential_a_repository_address_held() {
     let here = every_agent();
