@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::super::Runtime;
 use super::jobs::CardIndex;
-use super::seats::Seat;
+use super::seats::{Host, Seat};
 use crate::desk::NamedSession;
 use crate::desk::thread_store::{
     MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadSpawned, ThreadStore, ThreadsMigrated,
@@ -52,7 +52,7 @@ pub(super) struct Threads {
     sweep_rev: u64,
     /// What the sessions each thread started do, as the last pass of
     /// Desk's cards read them; in memory only, and only threads whose
-    /// sessions ask or hold a place.
+    /// sessions ask, hold a place or were cancelled.
     spawned: BTreeMap<u64, SpawnedFacts>,
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
@@ -65,6 +65,9 @@ pub(super) struct Threads {
 pub(super) struct SpawnedFacts {
     pub(super) asking: bool,
     pub(super) working: bool,
+    /// Its sessions cancelled while they waited in Desk's queue, which its
+    /// row does not count (D-16).
+    pub(super) cancelled: u32,
 }
 
 /// One session a thread started as its tab reads it: its card, and the
@@ -426,6 +429,8 @@ pub(super) struct Facts {
     pub(super) spawned_asking: bool,
     /// A session it started holds a place.
     pub(super) spawned_working: bool,
+    /// Sessions it started that were cancelled while they waited.
+    pub(super) spawned_cancelled: u32,
     /// Its place in the seat line, from 1.
     pub(super) wait: Option<u32>,
 }
@@ -503,6 +508,7 @@ impl Runtime {
             let entry = facts.entry(number).or_default();
             entry.spawned_asking = spawned.asking;
             entry.spawned_working = spawned.working;
+            entry.spawned_cancelled = spawned.cancelled;
         }
         facts
     }
@@ -531,7 +537,7 @@ impl Runtime {
             .into_iter()
             .map(|(card, row)| (card.id.clone(), ThreadCard { card, row }))
             .collect();
-        let live = |card: &ThreadCard<'_>| card.row.is_some() || card.card.holds_place();
+        let live = |card: &ThreadCard<'_>| card.row.is_some() || card.card.has_work();
         let saved: Vec<(&str, &NamedSession)> = spawned
             .iter()
             .filter(|spawned| !cards.get(&spawned.intent).is_some_and(live))
@@ -572,11 +578,13 @@ impl Runtime {
                 };
                 let asking = found.card.state == DeskJobState::Open
                     && found.card.activity == Some(DeskJobActivity::Asking);
-                let working = found.card.holds_place();
-                if asking || working {
+                let working = found.card.has_work();
+                let cancelled = found.card.state == DeskJobState::Cancelled;
+                if asking || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
                     entry.asking |= asking;
                     entry.working |= working;
+                    entry.cancelled += u32::from(cancelled);
                 }
                 // Its identity finds its row; where its record is read is a
                 // chip's, so the index does not carry it a thousand times.
@@ -658,7 +666,9 @@ impl Runtime {
             files: line.files,
             preview: line.preview.clone(),
             replies: line.replies,
-            sessions: u32::try_from(line.spawned.len()).unwrap_or(u32::MAX),
+            sessions: u32::try_from(line.spawned.len())
+                .unwrap_or(u32::MAX)
+                .saturating_sub(facts.spawned_cancelled),
             state,
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
@@ -719,12 +729,24 @@ impl Runtime {
                 .map(|(number, _)| *number)
                 .collect()
         };
+        // Said once each time live rows start to be left out.
+        let cut_before = self
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .map_or(0, |section| section.live_more);
+        if live_more > 0 && cut_before == 0 {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.live_rows_cut",
+                "left_out": live_more,
+            }));
+        }
         let section = DeskThreadsSection {
             more: newest > 0,
-            unread: rows
-                .iter()
-                .chain(live.iter().map(|(_, row)| row))
-                .any(|row| row.unread),
+            // Any thread's, a row left out of the section included (review
+            // round 2, O4).
+            unread: threads.lines().any(ThreadLine::unread),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
@@ -742,6 +764,19 @@ impl Runtime {
         };
         if self.snapshot.desk_threads.as_deref() != Some(&section) {
             self.snapshot.desk_threads = Some(Arc::new(section));
+            // The `@` menu's threads follow the section, not the next
+            // refresh of the rows (review round 2, O5).
+            let threads = self.desk_mention_threads();
+            if let Some(mentions) = self
+                .snapshot
+                .desk_mentions
+                .as_deref()
+                .filter(|mentions| mentions.threads != threads)
+            {
+                let mut next = mentions.clone();
+                next.threads = threads;
+                self.snapshot.desk_mentions = Some(Arc::new(next));
+            }
         }
         let keep = |number: u64| {
             self.desk
@@ -942,6 +977,16 @@ impl Runtime {
         // Sessions the thread that gave the seat up had not told its agent
         // of yet are not told it now (review m11).
         let untold = taken.untold.take().is_some();
+        // Its process ends before the next thread's starts (D-08): the seat
+        // holds no session of the thread that took it, so that thread's
+        // first turn opens its own with the recent threads and what it
+        // carried (review round 2, S1).
+        if before != Some(number) {
+            taken.host = Host {
+                state: Some(DeskHostState::Idle),
+                ..Host::default()
+            };
+        }
         if let Some(before) = before.filter(|before| *before != number) {
             crate::diagnostic!(json!({
                 "component": "desk",

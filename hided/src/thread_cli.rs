@@ -198,7 +198,21 @@ fn draw_read(page: &Value, thread: u64, now: u64) -> String {
             "\nearlier replies left out; hide thread read {thread} --before {first} reads them"
         );
     }
-    let cards = page["cards"].as_array().cloned().unwrap_or_default();
+    // A session the thread started has its card on its tab (`spawned`),
+    // keyed by its job; a session a chip names has its own in `cards`
+    // (review round 2, S6).
+    let cards: Vec<Value> = page["spawned"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|tab| !tab["card"].is_null())
+        .map(|tab| {
+            let mut card = tab["card"].clone();
+            card["id"] = tab["job_id"].clone();
+            card
+        })
+        .chain(page["cards"].as_array().into_iter().flatten().cloned())
+        .collect();
     for item in page["items"].as_array().into_iter().flatten() {
         item_text(&mut text, item, &cards, now);
     }
@@ -265,11 +279,16 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
         }
         Some("job") => {
             let card = cards.iter().find(|card| card["id"] == item["job_id"]);
+            // An open session says what its agent does; any other its state.
+            let state = |card: &Value| match card["activity"].as_str() {
+                Some(_) if card["state"] == "open" => line(&card["activity"]),
+                _ => line(&card["state"]),
+            };
             let _ = writeln!(
                 text,
                 "\nsession {} · {}",
                 card.map_or_else(|| line(&item["job_id"]), |card| line(&card["title"])),
-                card.map_or_else(|| "gone".to_owned(), |card| line(&card["state"]))
+                card.map_or_else(|| "gone".to_owned(), state)
             );
         }
         Some("approval") => {
@@ -356,7 +375,9 @@ mod tests {
                 {"kind": "reply", "id": 7, "text": "정리했어요\n둘째 줄", "at_ms": 0},
                 {"kind": "job", "id": 8, "job_id": "j1"},
             ],
-            "cards": [{"id": "j1", "title": "login cleanup", "state": "working"}],
+            "spawned": [{"job_id": "j1", "pane_id": "w1:p3",
+                "card": {"id": "j1", "title": "login cleanup", "state": "open", "activity": "working"}}],
+            "cards": [],
             "queued": [{"text": "하나 더", "mentions": [], "attachments": []}],
         });
         assert_eq!(

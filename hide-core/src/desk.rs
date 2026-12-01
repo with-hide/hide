@@ -597,6 +597,20 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Conversation {
+    /// The files the operator's message `item` carried, which `다시 시도`
+    /// sends again; none for any other item.
+    pub(crate) fn attachments_of(&self, item: u64) -> Vec<crate::model::DeskAttachment> {
+        self.items
+            .iter()
+            .find_map(|candidate| match candidate {
+                DeskItem::User {
+                    id, attachments, ..
+                } if *id == item => Some(attachments.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id

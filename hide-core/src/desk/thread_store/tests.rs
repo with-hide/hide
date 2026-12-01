@@ -217,6 +217,35 @@ fn what_an_older_hide_wrote_after_a_downgrade_becomes_one_more_thread() {
     assert_eq!(again.index, upgraded.index, "and moves nothing twice");
 }
 
+/// Review round 2, O2: a conversation an older Hide wrote after a
+/// downgrade with the same size and ids as the one that moved, but newer
+/// words, is one more thread, not taken for the moved one and wiped; a mark
+/// written before the mark kept the time still reads.
+#[test]
+fn a_same_size_conversation_with_newer_words_is_one_more_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (threads, file, before) = earlier_desk(root.path());
+    start(&threads, &file);
+    let mut older: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    older["conversation"]["items"][0]["text"] = "옛 Hide에서 다시 한 말".into();
+    older["conversation"]["items"][0]["at_ms"] = 5000.into();
+    std::fs::write(&file, serde_json::to_vec(&older).unwrap()).unwrap();
+
+    let (upgraded, _) = start(&threads, &file);
+    let numbers: Vec<u64> = upgraded
+        .index
+        .lines
+        .iter()
+        .map(|line| line.number)
+        .collect();
+    assert_eq!(numbers, [1, 2]);
+    let mark: ThreadsMigrated = serde_json::from_value(serde_json::json!({
+        "generation": 2, "next_id": 6, "items": 5, "queued": [6],
+    }))
+    .unwrap();
+    assert_eq!(mark.newest_item_ms, 0);
+}
+
 #[test]
 fn an_older_hide_reads_the_desk_json_this_build_writes() {
     // The fields Desk before threads requires, with no default of theirs.

@@ -506,6 +506,13 @@ pub enum DeskAskKind {
 }
 
 impl DeskJobSnapshot {
+    /// Whether the job is still to do for the thread that started it: it
+    /// waits in Desk's queue or holds a place (D-11, D-28), so the thread
+    /// reads working and keeps it past its cap of sessions.
+    pub fn has_work(&self) -> bool {
+        self.state == DeskJobState::Queued || self.holds_place()
+    }
+
     /// Whether the job holds one of Desk's places (B21, B22, B37, B38): it
     /// starts, or it is open and its agent has not come to rest (done or
     /// asleep), a device's session whose row is not there while the device
