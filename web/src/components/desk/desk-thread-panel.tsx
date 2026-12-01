@@ -68,7 +68,6 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       setHeld({ page: kept.length ? { ...answer.value, items: [...kept, ...answer.value.items], more: older.current.length ? held.page?.more ?? answer.value.more : answer.value.more } : answer.value, state: "ready" });
     });
     // `held` is read for `more` only; a new read is asked by the thread, its rev and the sweep.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread, rev, sweep]);
   const earlier = useCallback(() => {
     const before = held.page?.items[0]?.id;
