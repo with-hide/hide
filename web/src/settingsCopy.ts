@@ -10,6 +10,7 @@ import type { TFunction } from "i18next";
 import { agentProductName } from "./agentAdapters";
 import type { Peer } from "./pairing";
 import type { MissionScope, MissionStrength, StoreRefusalCause, StoreSource } from "./snapshot";
+import { refusalText } from "./settings/skillsMcp";
 import { accentNameOf } from "./theme";
 
 type Translate = TFunction<"translation">;
@@ -145,7 +146,7 @@ export function followUpLines(
  */
 export function failedWords(row: SettingsCopyRow, server: string, t: Translate): string {
   if (row.failure === "connection_ended") return t("settingsCopy.connectionEnded", { machine: server });
-  if (row.not_copied && row.not_copied.length > 0) return nameList(row.not_copied.map((item) => `${item.name} · ${t(`store.refused.${item.cause}`)}`), t);
+  if (row.not_copied && row.not_copied.length > 0) return nameList(row.not_copied.map((item) => `${item.name} · ${refusalText(item.cause, t)}`), t);
   return t("settingsCopy.itemFailed");
 }
 

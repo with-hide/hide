@@ -24,7 +24,7 @@ import type { Device, StoreCell, StoreFoundCopy, StoreItem, StoreItemKind, Store
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { agentMachines, type AgentMachine } from "./agentRows";
-import { AddDialog, AdoptDialog, AskDialog, FilesDialog, KeysDialog, UpdateDialog, refusalText, type AdoptTarget } from "./StoreDialogs";
+import { AddDialog, AdoptDialog, AskDialog, FilesDialog, KeysDialog, UpdateDialog, type AdoptTarget } from "./StoreDialogs";
 import {
   agentShortName,
   allSwitch,
@@ -38,6 +38,7 @@ import {
   keyNames,
   openableSource,
   pathParts,
+  refusalText,
   rowLine,
   serverLine,
   shownAgents,
