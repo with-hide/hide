@@ -465,6 +465,14 @@ impl PaneRecord {
         ))
     }
 
+    /// The engine state of the last complete read when it found the
+    /// conversation went on in another session of the agent
+    /// (`TurnTracker::continued_elsewhere`); `None` otherwise.
+    pub(crate) fn continued_elsewhere(&self) -> Option<u64> {
+        let seq = self.turns_seq?;
+        self.turns.as_ref()?.continued_elsewhere().then_some(seq)
+    }
+
     /// How the session's last turn ended, with the engine state it was read
     /// under; `None` while it runs or the read does not settle it.
     pub(crate) fn turn_ended(&self) -> Option<(u64, hide_session::turns::TurnEnded)> {

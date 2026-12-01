@@ -680,6 +680,16 @@ impl HookFacts {
                 .refused
                 .clone()
                 .filter(|_| turn == Some(HookTurn::Done));
+            // The conversation went on in another session of the agent, one
+            // that runs outside the pane (Claude Code's background sessions,
+            // whose hooks speak for no pane): this session's last turn is not
+            // what the pane shows, so the screen decides, as for an agent whose
+            // hook reported no turn.
+            if agent_turn::continued_elsewhere(agent) {
+                agent.hook = Hook::default();
+                agent.hook_refused = None;
+                agent.hook_asked = None;
+            }
             tokens.insert(
                 pane,
                 PaneHookTokens {
@@ -1092,6 +1102,36 @@ mod tests {
         facts.record("w1:p1", &ended, 130).unwrap();
         facts.record("w1:p1", &asking("call-1"), 140).unwrap();
         assert_eq!(refused_at(&mut facts), (Some(HookTurn::Waiting), None));
+    }
+
+    /// A pane's Claude Code moved its conversation to its background sessions
+    /// (`/bg` or `←`): the session read finds `continued-in`, so the hook's
+    /// last turn of the pane's session is not laid and the screen decides.
+    /// Before, the row stood at that turn's end, at rest, while the
+    /// conversation worked on the pane's screen.
+    #[test]
+    fn a_session_that_continued_elsewhere_lays_no_hook_turn() {
+        let mut facts = HookFacts::default();
+        facts
+            .record("w1:p1", &report(Some("s-1"), Some(HookTurn::Done)), 10)
+            .unwrap();
+        let mut ended = read(
+            "working",
+            9,
+            Some(hide_session::turns::TurnEnded::Completed),
+            &[],
+        );
+        lay(&mut facts, &mut ended);
+        assert_eq!(ended.agents[0].hook.turn(), Some(HookTurn::Done));
+        let mut moved = payload("s-1");
+        moved.agents[0].agent_status = "working".into();
+        moved.agents[0].state_change_seq = Some(12);
+        moved.agents[0].facts = Some(crate::request_view::RowFacts {
+            record: crate::agent_state::agent_turn::Record::continued_elsewhere(12),
+            ..Default::default()
+        });
+        lay(&mut facts, &mut moved);
+        assert_eq!(moved.agents[0].hook.turn(), None);
     }
 
     /// The command a permission request asks to run stands on an agent whose
