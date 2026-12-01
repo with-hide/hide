@@ -186,7 +186,6 @@ fn the_built_in_definitions_are_herdrs_twenty_two_and_omp() {
             "maki",
             "muse",
             "omp",
-            "opencode",
             "pi",
             "qodercli",
             "qwen",
@@ -210,7 +209,6 @@ fn each_agent_with_hides_features_takes_its_identity_from_its_definition() {
         (AgentId::ClaudeCode, Hooks::Claude),
         (AgentId::Codex, Hooks::Codex),
         (AgentId::Grok, Hooks::Grok),
-        (AgentId::OpenCode, Hooks::Opencode),
         (AgentId::Pi, Hooks::Pi),
         (AgentId::Omp, Hooks::Omp),
         (AgentId::Antigravity, Hooks::Agy),
@@ -314,25 +312,25 @@ fn a_file_with_a_built_in_id_replaces_only_its_screen_rules() {
 
 #[test]
 fn a_starts_ready_rule_is_an_idle_rule_of_the_screen_rules_the_agent_ends_up_with() {
-    let opencode = builtin("opencode").unwrap();
-    assert_eq!(opencode.start_ready.as_deref(), Some("model_line_idle"));
-    let model_line = "\n[[screen.rules]]\nid = \"model_line_idle\"\nstate = \"idle\"\ncontains = [\"build ·\"]\n";
+    let claude = builtin("claude-code").unwrap();
+    assert_eq!(claude.start_ready.as_deref(), Some("live_prompt_box"));
+    let prompt_box = "\n[[screen.rules]]\nid = \"live_prompt_box\"\nstate = \"idle\"\ncontains = [\"❯\"]\n";
     let busy = "\n[[screen.rules]]\nid = \"busy\"\nstate = \"working\"\ncontains = [\"busy\"]\n";
     let new_agent =
         "schema = 1\nid = \"mine\"\nname = \"Mine\"\nexecutables = [\"mine\"]\nhooks = \"none\"\n";
     let catalog = Catalog::read(vec![
         // Rules without the ready rule would hold every start to its deadline.
         text(
-            "opencode-a.toml",
-            &format!("schema = 1\nid = \"opencode\"\n{RULES}"),
+            "claude-code-a.toml",
+            &format!("schema = 1\nid = \"claude-code\"\n{RULES}"),
         ),
         text(
-            "opencode-b.toml",
-            &format!("schema = 1\nid = \"opencode\"\n{RULES}{model_line}"),
+            "claude-code-b.toml",
+            &format!("schema = 1\nid = \"claude-code\"\n{RULES}{prompt_box}"),
         ),
         text(
             "copy.toml",
-            "schema = 1\nid = \"copy\"\nname = \"Copy\"\nbased_on = \"opencode\"\nexecutables = [\"copy\"]\n",
+            "schema = 1\nid = \"copy\"\nname = \"Copy\"\nbased_on = \"claude-code\"\nexecutables = [\"copy\"]\n",
         ),
         text(
             "mine.toml",
@@ -354,7 +352,7 @@ fn a_starts_ready_rule_is_an_idle_rule_of_the_screen_rules_the_agent_ends_up_wit
     assert_eq!(
         reasons,
         [
-            "opencode-a.toml: start.ready names screen rule \"model_line_idle\", which [screen] does not have",
+            "claude-code-a.toml: start.ready names screen rule \"live_prompt_box\", which [screen] does not have",
             "busy.toml: start.ready names screen rule \"busy\", which is not an idle rule",
         ]
     );
@@ -366,10 +364,10 @@ fn a_starts_ready_rule_is_an_idle_rule_of_the_screen_rules_the_agent_ends_up_wit
             .unwrap()
     };
     assert_eq!(
-        find("opencode").screen.as_ref().unwrap().source,
-        Source::User("opencode-b.toml".into())
+        find("claude-code").screen.as_ref().unwrap().source,
+        Source::User("claude-code-b.toml".into())
     );
-    assert_eq!(find("copy").start_ready.as_deref(), Some("model_line_idle"));
+    assert_eq!(find("copy").start_ready.as_deref(), Some("live_prompt_box"));
     assert_eq!(find("mine").start_ready.as_deref(), Some("ready"));
 }
 

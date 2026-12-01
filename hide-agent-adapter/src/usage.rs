@@ -93,7 +93,6 @@ pub enum TokenSource {
     ClaudeTranscript,
     CodexRollout,
     GrokUpdates,
-    OpenCodeParts,
     PiSession,
     OmpSession,
     /// The per-call token counts of agy's `transcript_full.jsonl`.
@@ -105,7 +104,6 @@ impl TokenSource {
             Self::ClaudeTranscript => crate::SessionFormat::Claude,
             Self::CodexRollout => crate::SessionFormat::Codex,
             Self::GrokUpdates => crate::SessionFormat::Grok,
-            Self::OpenCodeParts => crate::SessionFormat::OpenCode,
             Self::PiSession => crate::SessionFormat::Pi,
             Self::OmpSession => crate::SessionFormat::Omp,
             Self::AntigravityTranscript => crate::SessionFormat::Antigravity,
