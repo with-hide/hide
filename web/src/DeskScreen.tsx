@@ -53,6 +53,7 @@ import { DeskPaneReturn } from "./components/desk/desk-entry";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "./components/desk/desk-room";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { DeskSettingsTab } from "./components/desk/desk-settings";
+import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
@@ -232,7 +233,7 @@ function useThreadSend({ thread, draft, setDraft, tray, kept, setKept, agent, on
     if (staged) files.forEach((file, index) => keepSent(staged.stages[index]!, file.name, file.image));
     setNotice(null);
     setSending(true);
-    const call = { text: out.text, mentions: out.mentions, ...(staged ? { stages: staged.stages } : {}), ...(kept.length ? { kept: kept.map((file) => file.path) } : {}) };
+    const call = { text: out.text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(kept.length ? { kept: kept.map((file) => file.path) } : {}) };
     void callDeskThreads({ send: thread === null ? call : { ...call, thread } }).then((answer) => {
       setSending(false);
       if (!answer.ok) return setNotice(sendRefusal(answer.code, agent, t));
@@ -619,7 +620,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   const onMention = (mention: DeskMention) => threadMention(actions, thread, tabs, mention);
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-desk-thread-panel={thread}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <DeskThreadTop
         row={row}
         page={read.page}
@@ -644,8 +645,10 @@ function threadMention(actions: Actions, thread: number, tabs: readonly ThreadSe
     return;
   }
   if (mention.kind === "session") {
-    const tab = tabs.find((one) => one.pane === mention.id);
-    return actions.openDeskSession(mention.id, tab ? { thread } : {});
+    // A session that moved panes is opened where it runs now, as the room's own session follows it.
+    const pane = livePane(useShellStore.getState().deskJobs?.moved, mention.id);
+    const tab = tabs.find((one) => one.pane === pane);
+    return actions.openDeskSession(pane, tab ? { thread } : {});
   }
   const rest = useShellStore.getState().rest;
   const project = catalogWorkspaces(rest).find((row) => row.checkouts.some((checkout) => checkout.path === mention.id));
@@ -744,7 +747,8 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
   const answering = live !== null;
   const lineNotice = blocked ? t(`desk.panel.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(row.agent) ?? "" }) : reply.notice;
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
+    <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" data-desk-thread-scroll="true">
         {page?.more ? (
           <div className="flex justify-center pt-md">
@@ -805,7 +809,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
           ) : null}
         </DeskComposer>
       </div>
-    </div>
+    </FileDropZone>
   );
 }
 

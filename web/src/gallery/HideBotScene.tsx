@@ -1,0 +1,164 @@
+// Hide Bot's threads from the store (PRD hide-bot-threads, Doop frames ①-⑦):
+// the real room, sidebar rows and settings over the sections the core sends,
+// in the wire's own shape. A thread's page is answered here, as the core
+// answers `desk_thread_call` `read`; nothing leaves the page.
+
+import { useLayoutEffect, useMemo } from "react";
+import { createActions } from "../actions";
+import { DeskScreen } from "../DeskScreen";
+import { DeskSettingsTab } from "../components/desk/desk-settings";
+import { SidebarHeader } from "../components/sidebar-header";
+import { SidebarDeskAskRow } from "../components/sidebar-desk-ask-row";
+import { TooltipProvider } from "../components/ui/tooltip";
+import type { DeskItem, DeskJob } from "../desk";
+import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
+import { openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { requireInterfaceLanguage } from "../i18n/locale";
+import { useFollowInterfaceLanguage } from "../i18n/translator";
+import { ExternalToolsTab } from "../settings/ExternalToolsTab";
+import type { DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "../snapshot";
+import { useShellStore } from "../store";
+import { useUiStore } from "../ui";
+import { AGENTS, CLAUDE_OPTIONS, storyJobs } from "./deskSceneData";
+
+export const HIDE_BOT_SCENES = [
+  { state: "list", label: "① Hide Bot: posts oldest first, each with its state, replies and sessions; the head's counts (B5-B9)" },
+  { state: "thread", label: "② A thread at the right: its first post, the replies tab and a tab per session it started (B12-B14)" },
+  { state: "tabs", label: "③ A thread whose sessions overflow the strip fold into +n (B13, B52)" },
+  { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
+  { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
+  { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
+  { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
+  { state: "settings", label: "⑥ Settings › Labs › Hide Bot: the session cap and, beside it, the conversation cap (B27)" },
+  { state: "bots", label: "⑥ Settings › Bots: the built-in Hide Bot row above the connected bots (B49)" },
+] as const;
+
+type SceneState = (typeof HIDE_BOT_SCENES)[number]["state"];
+
+const MINUTE = 60_000;
+const noop = () => undefined;
+
+function row(number: number, now: number, text: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow {
+  return {
+    number, opener: { kind: "operator" }, at_unix_ms: now - (60 - number) * MINUTE, last_at_unix_ms: now - (60 - number) * MINUTE, agent: "claude",
+    title: text.split("\n")[0]!, text, text_cut: false, files: 0, preview: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, blocked: null, rev: 1,
+    ...extra,
+  };
+}
+
+/** The room's posts: one of each state the list draws, and one with a reply no window has read. */
+function rows(now: number): DeskThreadRow[] {
+  return [
+    row(41, now, "release 노트 초안 써 줘", { replies: 2, sessions: 1, preview: { kind: "text", text: "초안을 notes.md에 썼어요. 표현만 한 번 봐 주세요." } }),
+    row(42, now, "mention 버튼 정리하고 PR까지 올려 줘", { replies: 3, sessions: 2, state: "working", preview: { kind: "job", job_id: "mention" } }),
+    row(43, now, "갤러리 캡처 라이트·다크로 비교해 줘", { replies: 4, sessions: 1, state: "asking", preview: { kind: "text", text: "다크 모드도 찍을까요, 라이트만 볼까요?" } }),
+    row(44, now, "어제 머지된 PR 요약해 줘", { replies: 1, sessions: 0, unread: true, preview: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Desk 화면 정리예요." } }),
+    row(45, now, "record-now 다시 돌려 봐", { agent: "codex", state: "thinking" }),
+    row(46, now, "reel 자막 타이밍 맞춰 줘", { state: "waiting", wait: 1 }),
+  ];
+}
+
+function section(list: DeskThreadRow[], asks: DeskThreadAsk[] = []): DeskThreadsSection {
+  const of = (states: DeskThreadRow["state"][]) => list.filter((one) => states.includes(one.state)).map((one) => one.number);
+  return {
+    rows: list, more: true, live_rows: [], live_more: 0, sweep_rev: 0,
+    counts: { asking: of(["asking"]).length, active: of(["thinking", "waiting", "working"]).length },
+    asking: of(["asking"]), active: of(["thinking", "waiting", "working"]),
+    unread: list.some((one) => one.unread), asks, unreadable: false,
+  };
+}
+
+const DESK: DeskSection = {
+  selection: { agent: "claude", model: null, effort: null },
+  agents: AGENTS,
+  host: { state: "ready", detail: null },
+  conversation: { generation: 1, items: [], dropped: 0, queued: [], queued_max: 8, queued_full: false, queued_held: false, queued_paused: false },
+  approvals_waiting: 0,
+  settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" },
+  lane: { view_width: null, session_width: null },
+};
+
+/** The thread open at the right, as the core's `read` answers it: its first post is the head, never an item (letter-54547). */
+function page(now: number, state: SceneState, opened: DeskThreadRow, cards: DeskJob[]): DeskThreadPage {
+  const at = (minutes: number) => now - minutes * MINUTE;
+  const items: DeskItem[] = [
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", thought_ms: null },
+    ...cards.map((card, index): DeskItem => ({ kind: "job", id: 3 + index, job_id: card.id })),
+    { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), mentions: [] },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null },
+    ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/herdr-ide/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
+  ];
+  return {
+    row: opened, agent: opened.agent, model: null, effort: null,
+    head: { text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms },
+    items: state === "waiting" ? [] : items, more: false,
+    queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null,
+    spawned: state === "waiting" ? [] : cards.map((card) => ({ job_id: card.id, pane_id: card.pane_id, card })),
+    cards: state === "waiting" ? [] : cards, records: [], gone_threads: [],
+  };
+}
+
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, tabs: 42, asking: 43, waiting: 46, blocked: 45 };
+
+export function HideBotScene({ params }: { params: URLSearchParams }) {
+  useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
+  const theme = params.get("theme") === "light" ? "light" : "dark";
+  const state = (params.get("state") ?? "list") as SceneState;
+  if (!HIDE_BOT_SCENES.some((scene) => scene.state === state)) throw new Error(`Unknown Hide Bot scene ${state}`);
+  const now = useMemo(() => Date.now(), []);
+  const actions = useMemo(() => createActions(() => true), []);
+  const jobs = useMemo(() => storyJobs(now), [now]);
+  const list = useMemo(() => {
+    const drawn = rows(now);
+    if (state !== "blocked") return drawn;
+    return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, blocked: "signed_out" as const } : one));
+  }, [now, state]);
+  const asks: DeskThreadAsk[] = useMemo(() => [
+    { thread: 43, title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, ask: { kind: "approval", card: "command" } },
+    { thread: 44, title: "어제 머지된 PR 요약해 줘", since_unix_ms: now - 12 * MINUTE, ask: { kind: "question", line: "주간 노트에도 옮겨 둘까요?" } },
+  ], [now]);
+
+  useLayoutEffect(() => {
+    const thread = OPEN[state] ?? null;
+    const extra = state === "tabs" ? ["gallery", "release", "record", "1b"] : [];
+    const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread }));
+    const opened = list.find((one) => one.number === thread);
+    configureDeskThreadCalls((event) => {
+      const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
+      if ("read" in call && opened) queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value: page(now, state, opened, cards) }));
+      else queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: false, code: "thread_not_found" }));
+      return true;
+    });
+    const deskThreads = section(list, asks);
+    const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
+    useShellStore.setState({
+      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [], files_more: 0 } }, deskLive: null,
+      rest: { ui_state: { interface_language: "ko" }, navigator: { devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }] } },
+      access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+    } as never);
+    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: thread === null ? DESK_ROOM_CLOSED : openThread(DESK_ROOM_CLOSED, thread) } as never);
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.classList.toggle("light", theme === "light");
+    return () => {
+      configureDeskThreadCalls(null);
+    };
+  }, [state, theme, now, list, asks, jobs]);
+
+  const body = state === "needs-you" ? (
+    <aside className="flex h-full w-(--size-sidebar-ideal) flex-col border-r border-sidebar-border bg-sidebar" data-hide-bot-scene-sidebar="true">
+      <SidebarHeader desk={{ selected: false, unread: true, chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
+      <ul className="py-xs">
+        {[...asks].sort((a, b) => a.since_unix_ms - b.since_unix_ms).map((ask) => <SidebarDeskAskRow key={ask.thread} ask={{ ...ask, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
+      </ul>
+    </aside>
+  ) : state === "settings" ? (
+    <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={DESK.settings} agents={AGENTS} onChange={noop} /></div>
+  ) : state === "bots" ? (
+    <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><ExternalToolsTab actions={actions} /></div>
+  ) : <DeskScreen actions={actions} />;
+  return (
+    <TooltipProvider>
+      <div className="flex h-screen min-h-0 bg-background text-foreground" data-hide-bot-scene={state}>{body}</div>
+    </TooltipProvider>
+  );
+}
