@@ -535,11 +535,9 @@ impl Engine {
             let path = candidate.path.as_str();
             match self.store.checkpoint(&self.device, agent, path) {
                 Ok(saved) => {
-                    if agent != Agent::OpenCode
-                        && saved.as_ref().is_some_and(|(stamp, checkpoint)| {
-                            stamp == &candidate && checkpoint.is_finished()
-                        })
-                    {
+                    if saved.as_ref().is_some_and(|(stamp, checkpoint)| {
+                        stamp == &candidate && checkpoint.is_finished()
+                    }) {
                         work.progress.files_done += 1;
                         if work.queue.is_empty() {
                             self.finish(index, now, &zone);

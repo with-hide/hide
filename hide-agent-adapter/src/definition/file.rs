@@ -266,19 +266,11 @@ pub struct Desk {
     /// list, and a message that starts with any entry's words is never sent.
     #[serde(default)]
     pub left_out: Vec<String>,
-    /// Where the agent's ACP adapter tells a compaction's end outside the
-    /// reply: a JSON pointer into a `session_info_update`, to an object
-    /// whose `status` is `completed` or `failed` (with `error.message`).
-    /// None for an adapter that tells it in its reply.
-    #[serde(default)]
-    pub compaction_meta: Option<String>,
 }
 
 /// The most entries a `[desk] left_out` holds, and the most bytes in one.
 pub const MAX_LEFT_OUT: usize = 32;
 pub const MAX_LEFT_OUT_BYTES: usize = 64;
-/// A longer `compaction_meta` pointer is refused with its file.
-pub const MAX_COMPACTION_META_BYTES: usize = 128;
 
 fn check_desk(name: &str, desk: &Desk) -> Result<(), String> {
     if desk.left_out.len() > MAX_LEFT_OUT {
@@ -299,15 +291,6 @@ fn check_desk(name: &str, desk: &Desk) -> Result<(), String> {
     }) {
         return Err(format!(
             "{name}: desk.left_out {bad:?} is not a command name, and at most one argument, without the slash"
-        ));
-    }
-    if let Some(pointer) = &desk.compaction_meta
-        && (!pointer.starts_with('/')
-            || pointer.len() > MAX_COMPACTION_META_BYTES
-            || pointer.chars().any(|c| c.is_whitespace() || c.is_control()))
-    {
-        return Err(format!(
-            "{name}: desk.compaction_meta {pointer:?} is not a JSON pointer of at most {MAX_COMPACTION_META_BYTES} bytes"
         ));
     }
     Ok(())
@@ -563,7 +546,6 @@ pub enum Hooks {
     Claude,
     Codex,
     Grok,
-    Opencode,
     Pi,
     Omp,
     Agy,
@@ -574,11 +556,11 @@ pub enum Hooks {
 impl Hooks {
     /// Whether the dialect's hook reports a turn that waits on the operator
     /// (docs/agent-hooks.md, The turn the hook reports): Claude Code's and
-    /// Codex's `PermissionRequest`, OpenCode's `permission.asked`. Any other
+    /// Codex's `PermissionRequest`. Any other
     /// hook's working turn says nothing of a wait, so the screen's blocked
     /// prompt says it.
     pub const fn reports_waits(self) -> bool {
-        matches!(self, Self::Claude | Self::Codex | Self::Opencode)
+        matches!(self, Self::Claude | Self::Codex)
     }
 }
 
@@ -598,8 +580,6 @@ pub enum McpFormat {
     Codex,
     /// `[mcp_servers]` in TOML, a remote server's `type` naming its transport.
     Grok,
-    /// `mcp` in JSON, a local server's command as one list.
-    Opencode,
     /// `mcpServers` in JSON with no `type`, Streamable HTTP its only remote
     /// transport.
     Pi,
@@ -648,7 +628,7 @@ pub struct Start {
     /// ready for its first input: a start is typed into only once the screen
     /// has matched it (`docs/ARCHITECTURE.md`, Agents on the core's own
     /// engine). For an agent that reads keys and draws its input before it
-    /// takes a line, as OpenCode 2 does before its model loads.
+    /// takes a line.
     #[serde(default)]
     pub ready: Option<String>,
 }
@@ -1040,7 +1020,7 @@ pub enum AccountPath {
     Skills,
     /// The file the agent keeps its trust of folders in.
     FolderTrust,
-    /// Where the agent keeps its sessions: a folder, or OpenCode's database.
+    /// Where the agent keeps its sessions.
     Sessions,
     /// The file that holds the account's sign-in.
     Login,
@@ -1674,21 +1654,7 @@ mod tests {
         .desk
         .unwrap();
         assert_eq!(desk.left_out, ["logout", "session delete"]);
-        let meta = read(
-            "x.toml",
-            &file("compaction_meta = \"/_meta/x~1compaction\"\n"),
-            Origin::Builtin,
-        )
-        .unwrap()
-        .desk
-        .unwrap();
-        assert_eq!(
-            meta.compaction_meta.as_deref(),
-            Some("/_meta/x~1compaction")
-        );
         for refused in [
-            "compaction_meta = \"_meta\"\n",
-            "compaction_meta = \"/a b\"\n",
             "left_out = [\"/logout\"]\n",
             "left_out = [\"\"]\n",
             "left_out = [\"a b c\"]\n",

@@ -2171,7 +2171,7 @@ mod tests {
         full.folder.path = wide(1024);
         full.machine = "m".repeat(64);
         full.agent = AgentChoice {
-            kind: "opencode".into(),
+            kind: "antigravity".into(),
             profile: Some("p".repeat(128)),
             model: Some("m".repeat(128)),
             effort: Some("e".repeat(128)),
@@ -2193,7 +2193,7 @@ mod tests {
                 machine: None,
                 name: format!("auto-{}-r{}-a{}", "i".repeat(16), u64::MAX, u32::MAX),
                 intent: attempt_intent(&"i".repeat(16), u64::MAX, u32::MAX),
-                kind: "opencode".into(),
+                kind: "antigravity".into(),
                 repo: Some(wide(1024)),
                 branch: Some(branch.clone()),
                 path: None,
@@ -2226,7 +2226,7 @@ mod tests {
             run.reason = Some(reason_code(&wide(1000)));
             run.agent_id = Some("a".repeat(128));
             run.conversation = Some(Conversation {
-                kind: "opencode".into(),
+                kind: "antigravity".into(),
                 id: "c".repeat(256),
             });
             run.answer = answer_paragraph(&wide(5000));

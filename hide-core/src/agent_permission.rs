@@ -152,7 +152,6 @@ mod tests {
             ("claude", words(&CLAUDE_FULL_ACCESS)),
             ("codex", words(&CODEX_FULL_ACCESS)),
             ("grok", words(&["--always-approve"])),
-            ("opencode", words(&["--auto"])),
             ("omp", words(&["--auto-approve"])),
             ("agy", words(&["--dangerously-skip-permissions"])),
             ("pi", Vec::new()),

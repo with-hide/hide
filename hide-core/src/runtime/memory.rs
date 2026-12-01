@@ -405,40 +405,12 @@ pub(crate) fn project_session_read(
 }
 
 /// How far `session`'s conversation reaches and when it was last written:
-/// a session file's size and modification time, or for OpenCode, which
-/// keeps no file, how many messages its database holds for the session and
-/// its newest write, in the unit its conversation read counts (a message's
-/// index).
+/// its session file's size and modification time.
 pub(crate) fn session_stat(
     sessions_node: &dyn NodeLink,
     session: &ProjectSession,
     timeout: std::time::Duration,
 ) -> Result<SessionStat, String> {
-    if session.agent == Agent::OpenCode {
-        let activity: hide_session::session_activity::SessionActivity =
-            hide_node_link::link::call_as_reader(
-                sessions_node,
-                session.agent,
-                hide_node_link::sessions::ReaderFeature::Activity,
-                Call::SessionActivity {
-                    request: hide_session::session_activity::SessionActivityRequest {
-                        agent: session.agent,
-                        account: session.account.clone(),
-                        reference_kind: "id".to_owned(),
-                        reference_value: session.id.clone(),
-                        cwd: Some(session.checkout_path.to_string_lossy().into_owned()),
-                        exact_route: false,
-                        expected_id: None,
-                    },
-                },
-                timeout,
-            )
-            .map_err(|error| error.to_string())?;
-        return Ok(SessionStat {
-            size: activity.bytes,
-            modified_unix_ms: Some(activity.modified_at_unix_ms),
-        });
-    }
     hide_node_link::link::call_as_reader(
         sessions_node,
         session.agent,
@@ -622,9 +594,6 @@ pub(super) fn load_session_detail(
             events: Vec::new(),
         });
     }
-    if Agent::from_kind(&row.provider) == Some(Agent::OpenCode) {
-        return load_opencode_detail(sessions_node, database, project_id, row);
-    }
     let agent = Agent::from_kind(&row.provider)
         .filter(|agent| agent.has_session_file())
         .ok_or_else(|| format!("Unsupported session provider: {}", row.provider))?;
@@ -779,116 +748,6 @@ fn learned_by_offset(
         learned.entry(offset).or_default().push(number);
     }
     Ok(learned)
-}
-
-/// The most bounded reads one OpenCode archive detail takes: a session read
-/// a budget at a time, as large as one session file the detail parses.
-const OPENCODE_DETAIL_READS: usize = (hide_session::SESSION_READ_LIMIT_BYTES
-    / hide_session::SESSION_INCREMENT_READ_LIMIT_BYTES)
-    as usize;
-
-/// An OpenCode session's archive detail, read from OpenCode's database in
-/// the bounded reads its label reader makes, each between the root and
-/// checkout proof of the catalog row. Hide's Memory receipt rides in a part
-/// only Hide's plugin writes, so it is checked as provider-injected text.
-fn load_opencode_detail(
-    sessions_node: &dyn NodeLink,
-    database: &Path,
-    project_id: &str,
-    row: SessionRowSnapshot,
-) -> Result<ArchiveDetailSnapshot, String> {
-    let mut request = hide_session::label_transcript::LabelTranscriptRequest {
-        agent: Agent::OpenCode,
-        account: row.account.clone(),
-        reference_kind: "id".into(),
-        reference_value: row.id.clone(),
-        cwd: Some(row.checkout_path.clone()),
-        checkpoint: None,
-        subagents: Default::default(),
-        turns: None,
-        tools: None,
-    };
-    let mut events = Vec::new();
-    let mut receipts = Vec::new();
-    let mut owner = None;
-    for read in 0.. {
-        if read == OPENCODE_DETAIL_READS {
-            return Err("Session unavailable: session_too_large".to_owned());
-        }
-        let transcript: hide_session::label_transcript::LabelTranscript =
-            hide_node_link::link::call_as_reader(
-                sessions_node,
-                Agent::OpenCode,
-                hide_node_link::sessions::ReaderFeature::Conversation,
-                Call::LabelTranscript {
-                    request: Box::new(request.clone()),
-                },
-                SESSION_CALL_TIMEOUT,
-            )
-            .map_err(|error| format!("Session unavailable: {error}"))?;
-        // A session rewound or replaced between reads is not one history.
-        if transcript.rescanned.is_some()
-            || owner.get_or_insert_with(|| transcript.confirmed.incarnation.clone())
-                != &transcript.confirmed.incarnation
-        {
-            return Err("Session unavailable: label_session_read_changed".to_owned());
-        }
-        events.extend(transcript.events);
-        receipts.extend(transcript.memory_receipts);
-        if !transcript.has_more {
-            break;
-        }
-        request.checkpoint = Some(transcript.checkpoint);
-    }
-    let store = MemoryStore::exists(database)
-        .then(|| MemoryStore::open_read_only(database).map_err(|error| error.to_string()))
-        .transpose()?;
-    let learned = learned_by_offset(store.as_ref(), project_id, &row.provider, &row.id)?;
-    let events = events
-        .into_iter()
-        .map(|event| {
-            let receipt = store.as_ref().and_then(|store| {
-                receipts
-                    .iter()
-                    .filter(|receipt| receipt.offset == event.offset)
-                    .find_map(|receipt| {
-                        trusted_memory_receipt(
-                            store,
-                            project_id,
-                            &row.provider,
-                            &row.id,
-                            true,
-                            &receipt.text,
-                        )
-                    })
-            });
-            ArchiveEventSnapshot {
-                source_offset: Some(event.offset),
-                role: event.kind.role().to_owned(),
-                kind: match event.kind {
-                    hide_session::label_transcript::LabelEventKind::Human => "human",
-                    hide_session::label_transcript::LabelEventKind::Assistant => "assistant",
-                    hide_session::label_transcript::LabelEventKind::Interrupted => "interrupted",
-                }
-                .to_owned(),
-                at_unix_ms: event.at_unix_ms,
-                memory_received: receipt.map(|receipt| receipt.numbers()).unwrap_or_default(),
-                memory_learned: learned.get(&event.offset).cloned().unwrap_or_default(),
-                text: event.text,
-            }
-        })
-        .collect();
-    Ok(ArchiveDetailSnapshot {
-        id: row.id,
-        kind: "session".to_owned(),
-        title: row
-            .title
-            .or(row.first_human_request)
-            .unwrap_or_else(|| "Session".to_owned()),
-        provider: Some(row.provider_label),
-        unavailable_reason: None,
-        events,
-    })
 }
 
 pub(super) struct MemoryReceipt {

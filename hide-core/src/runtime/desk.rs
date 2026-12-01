@@ -204,8 +204,6 @@ struct Turn {
     lines: crate::desk::TurnLines,
     /// What its newest tool call does, until the agent writes again.
     now: Option<crate::model::DeskStepKind>,
-    /// The compaction the agent told outside its reply.
-    compaction: Option<crate::model::DeskCompaction>,
     /// How its message goes: a command opens no session to load again.
     kind: hide_desk::commands::Kind,
 }
@@ -1000,7 +998,6 @@ impl Runtime {
             first_text_at_ms: None,
             lines: Default::default(),
             now: None,
-            compaction: None,
             kind,
         });
         let resume = self
@@ -1463,9 +1460,8 @@ impl Runtime {
 
     /// Ends the turn: its reply joins the conversation, with the calls,
     /// thoughts and items it came with in order. A command that ends
-    /// as it should without a word, and without a compaction its adapter
-    /// tells, still answers: its empty reply is the line that it finished,
-    /// whichever agent ran it (letter-48464).
+    /// as it should without a word still answers: its empty reply is the
+    /// line that it finished, whichever agent ran it (letter-48464).
     fn finish_turn(&mut self, state: DeskReplyState) {
         let Some(turn) = self.desk.turn.take() else {
             return;
@@ -1483,11 +1479,7 @@ impl Runtime {
             && turn.kind == hide_desk::commands::Kind::Command;
         // A turn that only ran calls keeps them too, so a failed one shows what it did;
         // one that only came with items leaves them where they stand.
-        if turn.answer.written() > 0
-            || turn.compaction.is_some()
-            || finished_command
-            || turn.lines.worked()
-        {
+        if turn.answer.written() > 0 || finished_command || turn.lines.worked() {
             let id = self.desk.stored.conversation.next_id();
             if let Some(ended) = self.desk.ended.back_mut() {
                 ended.reply = Some(id);
@@ -1514,7 +1506,6 @@ impl Runtime {
                 steps: crate::model::OldSteps,
                 mentions,
                 missions,
-                compaction: turn.compaction,
             });
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
@@ -1796,9 +1787,9 @@ impl Runtime {
                     return false;
                 }
                 // Whether the agent ended its turn on a plain refusal
-                // without a word after it: OpenCode's turn ends cancelled
-                // there and Antigravity's as answered, while an agent that
-                // went on said so itself.
+                // without a word after it, cancelled or answered as its ACP
+                // adapter tells it (Antigravity's ends answered), while an
+                // agent that went on said so itself.
                 let silent = matches!(outcome, TurnOutcome::Done | TurnOutcome::Cancelled)
                     && self.desk.turn.as_ref().is_some_and(|turn| {
                         self.desk.refusal.as_ref().is_some_and(|refusal| {
@@ -1911,23 +1902,6 @@ impl Runtime {
                 self.save_agent_commands();
                 self.compose_agent_commands();
                 return true;
-            }
-            Report::Compacted { tag, compaction } => {
-                if let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) {
-                    turn.compaction = Some(match compaction {
-                        hide_desk::adapter::Compaction::Done => crate::model::DeskCompaction {
-                            done: true,
-                            reason: None,
-                        },
-                        hide_desk::adapter::Compaction::Failed(reason) => {
-                            crate::model::DeskCompaction {
-                                done: false,
-                                reason,
-                            }
-                        }
-                    });
-                }
-                return false;
             }
             Report::Choices { adapter, choices } => {
                 if !self.learn_choices(adapter, &choices) {
@@ -2863,7 +2837,7 @@ mod tests {
         );
     }
 
-    /// OpenCode ends its turn on a refusal that carries no words (its ACP
+    /// An agent can end its turn on a refusal that carries no words (an ACP
     /// reply has no place for them): Desk tells it, so it says so and goes
     /// on as an agent that went on itself would, with no message shown as
     /// the operator's.
@@ -3383,20 +3357,13 @@ mod tests {
         // Switched off in Settings › Agents: Grok is left out.
         kit_on(
             &mut runtime,
-            &[
-                "claude-code",
-                "codex",
-                "opencode",
-                "pi",
-                "omp",
-                "antigravity",
-            ],
+            &["claude-code", "codex", "pi", "omp", "antigravity"],
         );
         runtime.ingest_background_ai(read(&[
             ("claude-code", "ready", true),
             ("codex", "ready", true),
             ("antigravity", "needs_login", true),
-            ("opencode", "ready", false),
+            ("omp", "ready", false),
         ]));
         let desk = runtime.snapshot.desk.as_ref().unwrap();
         let bar: Vec<(&str, &str, Option<bool>)> = desk
@@ -3409,10 +3376,9 @@ mod tests {
             [
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                // A read that could not check the sign-in claims none.
-                ("opencode", "OpenCode", None),
                 // Not read yet: nothing is claimed.
                 ("pi", "Pi", None),
+                // A read that could not check the sign-in claims none.
                 ("omp", "omp", None),
                 ("agy", "Antigravity", Some(false)),
             ]
@@ -3567,14 +3533,14 @@ mod tests {
     fn a_failed_turn_shows_the_agent_s_own_reason_when_it_gave_one() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent": "opencode"}));
+        event(&mut runtime, "desk_select", json!({"agent": "pi"}));
         for (text, reason) in [
             ("first", Some("Model not found: bai/gone".to_owned())),
             ("second", None),
         ] {
             assert!(event(&mut runtime, "desk_send", json!({"text": text})));
             let send = sent(&received);
-            opened(&mut runtime, AdapterId::OPENCODE);
+            opened(&mut runtime, AdapterId::PI);
             runtime.desk_report(Report::TurnEnded {
                 tag: send.tag,
                 outcome: TurnOutcome::Failed(reason.clone()),
@@ -3600,13 +3566,13 @@ mod tests {
     fn a_turn_refused_for_the_sign_in_points_at_the_agent_s_login_and_starts_afresh() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent": "opencode"}));
+        event(&mut runtime, "desk_select", json!({"agent": "codex"}));
         assert!(event(&mut runtime, "desk_send", json!({"text": "hello"})));
         let send = sent(&received);
-        opened(&mut runtime, AdapterId::OPENCODE);
+        opened(&mut runtime, AdapterId::CODEX);
         // What the worker reports for the refusal, in its order.
         runtime.desk_report(Report::OpenFailed {
-            adapter: AdapterId::OPENCODE,
+            adapter: AdapterId::CODEX,
             error: OpenError::Login,
             turn: Some(send.tag),
         });
@@ -3626,7 +3592,7 @@ mod tests {
         assert!(
             items.iter().any(|item| matches!(item,
                 DeskItem::Notice { notice: DeskNotice::LoginNeeded, detail: Some(command), .. }
-                    if command == "opencode auth login")),
+                    if command == "codex login")),
             "{items:?}"
         );
         assert!(
@@ -5020,16 +4986,11 @@ mod tests {
             (runtime, received)
         };
         let (mut runtime, _received) = start(root.path());
-        read_ahead(
-            &mut runtime,
-            AdapterId::OPENCODE,
-            &["init", "review"],
-            "opencode 2.0.29",
-        );
+        read_ahead(&mut runtime, AdapterId::PI, &["init", "review"], "pi 1.0.4");
         drop(runtime);
         let (mut runtime, received) = start(root.path());
         assert_eq!(
-            runtime.snapshot.desk_commands.as_ref().unwrap().lists[&AdapterId::OPENCODE].len(),
+            runtime.snapshot.desk_commands.as_ref().unwrap().lists[&AdapterId::PI].len(),
             2
         );
         while received.try_recv().is_ok() {}
@@ -5044,22 +5005,17 @@ mod tests {
             })
             .expect("a look");
         assert_eq!(
-            marks[&AdapterId::OPENCODE],
-            crate::agent_commands::ReadMark::of("opencode 2.0.29", 1_000)
+            marks[&AdapterId::PI],
+            crate::agent_commands::ReadMark::of("pi 1.0.4", 1_000)
         );
 
         // The same list read again under a new version keeps the new mark.
-        read_ahead(
-            &mut runtime,
-            AdapterId::OPENCODE,
-            &["init", "review"],
-            "opencode 2.0.30",
-        );
+        read_ahead(&mut runtime, AdapterId::PI, &["init", "review"], "pi 1.0.5");
         drop(runtime);
         let saved = crate::agent_commands::AgentCommandsStore::new(path).restore();
         assert_eq!(
-            saved.read[&AdapterId::OPENCODE],
-            crate::agent_commands::ReadMark::of("opencode 2.0.30", 1_000)
+            saved.read[&AdapterId::PI],
+            crate::agent_commands::ReadMark::of("pi 1.0.5", 1_000)
         );
     }
 
@@ -5250,7 +5206,7 @@ mod tests {
         };
         let last = ends(&mut runtime, "/compact", TurnOutcome::Done);
         assert!(
-            matches!(&last, Some(DeskItem::Reply { text, compaction: None, state: DeskReplyState::Done, .. }) if text.is_empty()),
+            matches!(&last, Some(DeskItem::Reply { text, state: DeskReplyState::Done, .. }) if text.is_empty()),
             "{last:?}"
         );
         let last = ends(&mut runtime, "hello", TurnOutcome::Done);
@@ -5261,38 +5217,6 @@ mod tests {
         let last = ends(&mut runtime, "/compact", TurnOutcome::Cancelled);
         assert!(
             matches!(&last, Some(DeskItem::User { text, .. }) if text == "/compact"),
-            "{last:?}"
-        );
-    }
-
-    /// OpenCode tells `/compact`'s end only in its session's `_meta`: the
-    /// answer is that one line, not an empty reply.
-    #[test]
-    fn a_compaction_told_outside_the_reply_is_the_answer_s_line() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut runtime, received) = runtime(root.path());
-        event(&mut runtime, "desk_select", json!({"agent": "opencode"}));
-        event(&mut runtime, "desk_send", json!({"text": "/compact"}));
-        let tag = sent(&received).tag;
-        opened(&mut runtime, AdapterId::OPENCODE);
-        runtime.desk_report(Report::Compacted {
-            tag,
-            compaction: hide_desk::adapter::Compaction::Failed(Some(
-                "Nothing to compact yet".into(),
-            )),
-        });
-        runtime.desk_report(Report::TurnEnded {
-            tag,
-            outcome: TurnOutcome::Done,
-        });
-        let last = items(&runtime).pop();
-        assert!(
-            matches!(&last, Some(DeskItem::Reply { text, compaction: Some(compaction), .. })
-            if text.is_empty()
-                && *compaction == crate::model::DeskCompaction {
-                    done: false,
-                    reason: Some("Nothing to compact yet".into()),
-                }),
             "{last:?}"
         );
     }

@@ -268,7 +268,7 @@ export function signedOutOnCore(ai: BackgroundAi | undefined, agent: string): bo
 }
 
 /** One of the agent's states as the screen words it. */
-export type ProviderReason = "ready" | "needs_login" | "usage_limited" | "not_installed" | "unavailable" | "read_only" | "unsupported" | "unread";
+export type ProviderReason = "ready" | "needs_login" | "usage_limited" | "not_installed" | "unavailable" | "unsupported" | "unread";
 
 export function providerReason(provider: AiProvider): ProviderReason {
   switch (provider.state) {
@@ -278,9 +278,8 @@ export function providerReason(provider: AiProvider): ProviderReason {
     case "not_installed":
     case "unavailable":
     case "unread":
-      return provider.state;
     case "unsupported":
-      return provider.message === "cannot_guarantee_read_only" ? "read_only" : "unsupported";
+      return provider.state;
     default:
       return "unavailable";
   }

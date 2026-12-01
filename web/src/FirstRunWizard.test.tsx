@@ -83,11 +83,11 @@ it("opens a remote project's first agent from that device's kit, regardless of l
   const next = state(false, AGENTS, [provider("claude", "Claude Code", "claude-code", true)]);
   Object.assign(next.rest.ui_state, { first_run: { version: 1, step: "project" }, first_run_choices: { project_device: "build" }, workspace_registrations: [] });
   Object.assign(next.rest.navigator, { focused_device_id: "build" });
-  next.rest.navigator.devices.push({ id: "build", kind: "remote", state: "ready", label: "Build server", kit: { agents: [agent("opencode", "OpenCode", "available"), agent("claude-code", "Claude Code", "not_installed")].map((row) => ({ ...row, enabled: true })), components: [], busy: false } } as never);
+  next.rest.navigator.devices.push({ id: "build", kind: "remote", state: "ready", label: "Build server", kit: { agents: [agent("pi", "Pi", "available"), agent("claude-code", "Claude Code", "not_installed")].map((row) => ({ ...row, enabled: true })), components: [], busy: false } } as never);
   const { events, unmount } = await mount(next);
   await act(async () => way("project").click());
   await act(async () => useShellStore.setState((current) => ({ revision: current.revision + 1, rest: { ...current.rest, ui_state: { ...current.rest?.ui_state, workspace_registrations: [{ id: "remote-project", label: "project", path: "~/project", device_id: "build" }] } } }) as never));
-  expect(useStartPanel.getState().preset).toEqual({ projectId: "remote-project", kind: "opencode" });
+  expect(useStartPanel.getState().preset).toEqual({ projectId: "remote-project", kind: "pi" });
   expect(events.find((event) => event.kind === "first_run_advance")?.payload).toEqual({ from: "project" });
   await unmount();
 });
@@ -546,14 +546,14 @@ it("on a desktop with no notification service, says so with Continue and no Turn
   vi.unstubAllGlobals();
 });
 
-it("shows an agent installed on a system Hide cannot attach to yet as a dimmed tile with no switch, no install link and nothing under What changes (B49)", async () => {
-  const agents = [...AGENTS, agent("opencode", "OpenCode", "unsupported_system")];
+it("shows an agent an older device build reports as unsupported on its system as a dimmed tile with no switch, no install link and nothing under What changes (B49)", async () => {
+  const agents = [...AGENTS, agent("pi", "Pi", "unsupported_system")];
   const { unmount } = await mount(state(true, agents));
-  const tileEl = tile("opencode", "unavailable");
+  const tileEl = tile("pi", "unavailable");
   expect(tileEl?.getAttribute("role")).toBeNull();
   expect(tileEl?.querySelector("[data-onboarding-status]")?.textContent).toMatch(/^Not on .+ yet$/);
-  expect(document.querySelector('[data-onboarding-install="opencode"]')).toBeNull();
+  expect(document.querySelector('[data-onboarding-install="pi"]')).toBeNull();
   await act(async () => { (document.querySelector("[data-first-run-what-changes]") as HTMLElement).click(); });
-  expect(document.querySelector("[data-first-run-changes]")?.textContent).not.toContain("OpenCode");
+  expect(document.querySelector("[data-first-run-changes]")?.textContent).not.toContain("Pi");
   await unmount();
 });

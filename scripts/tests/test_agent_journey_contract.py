@@ -63,7 +63,7 @@ class Guides:
         self.updates = {row[0] for row in updates[1:]}
         systems = [row[0] for table in tables(section("docs/install/systems.md", "## What each system supports"))
                    for row in table[1:]]
-        listed = [cell for cell in systems if "each with its hook, plugin or extension and skill" in cell]
+        listed = [cell for cell in systems if "each with its hook or extension and skill" in cell]
         self.agents_row = listed[0] if len(listed) == 1 else ""
         self.letters = {cell.rsplit("one row per agent: ", 1)[-1] for cell in systems
                         if cell.startswith("Letters to an agent while it works")} | set(systems)

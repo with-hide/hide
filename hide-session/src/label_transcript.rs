@@ -6,9 +6,8 @@
 //! and for a device (`hided node serve`), so the two cannot drift in what
 //! they read, prove or refuse. It holds no state: the caller keeps the
 //! checkpoint and hands it back on the next read. A read locates the session
-//! the engine's reference names (a Claude Code or Codex file, an OpenCode
-//! database row), proves the provider's native owner before and after the
-//! read, and returns conversation events without injected scaffolding.
+//! the engine's reference names (the agent's session file), proves the
+//! provider's native owner before and after the read, and returns conversation events without injected scaffolding.
 //! Pi additionally returns its resolved source as an internal effect expectation;
 //! callers never project that path into UI snapshots. Failures are stable codes.
 //!
@@ -135,7 +134,7 @@ const WORK_TURN_PAGES: usize = 64;
 /// Return only the requested original turn, through the same location,
 /// owner and replacement checks as labels. No other turn reaches a caller.
 pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<WorkTurn, String> {
-    let (kind, value) = if matches!(turn.agent, Agent::OpenCode | Agent::Cursor) {
+    let (kind, value) = if turn.agent == Agent::Cursor {
         ("id", turn.session_id.as_str())
     } else {
         turn.path
@@ -153,25 +152,7 @@ pub fn read_work_turn(accounts: &Accounts, turn: &WorkTurnRequest) -> Result<Wor
         turns: None,
         tools: None,
     };
-    if turn.agent == Agent::OpenCode {
-        // The turn is read in the account whose database holds its session.
-        let mut found = Err("session_file_missing".to_owned());
-        for (account, accounts) in accounts.each(Agent::OpenCode) {
-            found = crate::opencode::message_checkpoint(
-                &accounts,
-                &turn.session_id,
-                &turn.cwd,
-                turn.offset,
-            )
-            .map(|(checkpoint, _)| (account, checkpoint));
-            if !matches!(&found, Err(reason) if reason == "session_file_missing") {
-                break;
-            }
-        }
-        let (account, checkpoint) = found?;
-        request.account = account;
-        request.checkpoint = Some(checkpoint);
-    } else if turn.agent != Agent::Cursor {
+    if turn.agent != Agent::Cursor {
         let (path, confirmed) =
             locate_confirmed(accounts, turn.agent, kind, value, Some(&turn.cwd))?;
         if confirmed.native_session_id.as_deref() != Some(&turn.session_id) {
@@ -295,8 +276,7 @@ pub struct LabelEvent {
     pub kind: LabelEventKind,
     pub at_unix_ms: u64,
     pub text: String,
-    /// Byte offset of the record that produced it (for OpenCode, the
-    /// message's index).
+    /// Byte offset of the record that produced it.
     pub offset: u64,
     /// Images attached to a person's message; their bytes are not in `text`.
     #[serde(default)]
@@ -342,7 +322,7 @@ pub struct LabelTranscript {
     pub skipped_lines: usize,
     pub skipped_reasons: BTreeMap<String, usize>,
     /// The name the agent gave the session, when this read saw it: Claude
-    /// Code's `ai-title`, Codex's `thread_name`, OpenCode's session title.
+    /// Code's `ai-title`, Codex's `thread_name`.
     #[serde(default)]
     pub title: Option<String>,
     /// A name with explicit manual provenance (Claude Code's `custom-title`,
@@ -357,9 +337,8 @@ pub struct LabelTranscript {
     #[serde(default)]
     pub issue_sightings: Vec<crate::PrSighting>,
     /// Hide's Project Memory receipts the session stored in context only its
-    /// runtime injects: a hook's context for Claude Code, Codex, Pi and omp,
-    /// and the synthetic prompt part Hide's plugin writes for OpenCode. The
-    /// core checks each one's tag before it records the delivery (PRD
+    /// runtime injects: a hook's context for Claude Code, Codex, Pi and omp.
+    /// The core checks each one's tag before it records the delivery (PRD
     /// project-memory-v2 D-16). The open questions' receipts
     /// ([`ASKS_RECEIPT_MARKER`]) ride the same list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -407,9 +386,6 @@ pub fn read(
         return Err("label_session_id_invalid".into());
     }
     let accounts = &accounts.reading(request.agent, &request.account)?;
-    if request.agent == Agent::OpenCode {
-        return crate::opencode::read(accounts, request);
-    }
     let (path, before) = locate_confirmed(
         accounts,
         request.agent,
@@ -551,9 +527,7 @@ pub fn read(
         Agent::Cursor => None,
         // agy keeps a conversation's title in its index, not its transcript.
         Agent::Antigravity => crate::antigravity::title(&path),
-        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp | Agent::OpenCode => {
-            parsed.title.clone()
-        }
+        Agent::Claude | Agent::Grok | Agent::Pi | Agent::Omp => parsed.title.clone(),
     };
     let anchor = events
         .iter()

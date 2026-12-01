@@ -253,7 +253,7 @@ mod tests {
         for kind in ["claude-code", "codex", "pi", "grok"] {
             assert!(check_of(kind).is_some(), "{kind}");
         }
-        for kind in ["omp", "opencode", "antigravity"] {
+        for kind in ["omp", "antigravity"] {
             assert!(check_of(kind).is_none(), "{kind}");
         }
     }

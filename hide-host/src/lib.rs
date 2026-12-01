@@ -43,7 +43,6 @@ pub mod list;
 mod login;
 pub mod memory;
 pub mod mutate;
-pub mod opencode_fork;
 pub mod pane_holders;
 pub mod pane_peer;
 pub mod panes;

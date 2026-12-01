@@ -44,7 +44,7 @@ it("resolves the live pane by device, provider and native session together", () 
   const projects = [{ workspace, agents, device: null }] as unknown as BoardProject[];
   const session = { device_id: "local", agent: "claude", session_id: "shared" };
   expect(sessionPlace(projects, session, null)?.agent?.pane_id).toBe("right");
-  expect(sessionPlace(projects, { ...session, agent: "opencode" }, null)).toBeNull();
+  expect(sessionPlace(projects, { ...session, agent: "pi" }, null)).toBeNull();
 });
 
 it("finds a History hit in the line a repeat was merged into (B23)", () => {

@@ -36,7 +36,7 @@ Close the laptop and the work keeps going.
 It works with the agent CLIs you already signed in to: no new API key, no hosted service.
 
 <p align="center">
-  <kbd>Claude Code</kbd> <kbd>Codex</kbd> <kbd>Antigravity</kbd> <kbd>OpenCode</kbd> <kbd>Grok</kbd> <kbd>Pi</kbd> <kbd>omp</kbd>
+  <kbd>Claude Code</kbd> <kbd>Codex</kbd> <kbd>Antigravity</kbd> <kbd>Grok</kbd> <kbd>Pi</kbd> <kbd>omp</kbd>
 </p>
 
 ## Features

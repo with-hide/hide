@@ -9,11 +9,9 @@
 //! these places, and a read for one agent's account names the account by its
 //! key, which must be one of them ([`Accounts::reading`]).
 //!
-//! The default account follows only the variable the node captured and
-//! checked at startup (`crate::environment`: OpenCode's `XDG_DATA_HOME`);
-//! every other agent's default sessions are read at their default place
-//! below the home. A profile's account is resolved as the node resolves it
-//! for a start, for a node that honours no variable.
+//! Every agent's default sessions are read at their default place below the
+//! home. A profile's account is resolved as the node resolves it for a
+//! start, for a node that honours no variable.
 
 use std::path::{Path, PathBuf};
 
@@ -38,17 +36,15 @@ fn adapter(agent: Agent) -> Option<&'static hide_agent_adapter::AgentAdapter> {
         Agent::Grok => AgentId::Grok,
         Agent::Pi => AgentId::Pi,
         Agent::Omp => AgentId::Omp,
-        Agent::OpenCode => AgentId::OpenCode,
         Agent::Antigravity => AgentId::Antigravity,
         Agent::Cursor => return None,
     };
     Some(id.adapter())
 }
 
-/// Where one account keeps one agent's sessions: `place`, a folder (or
-/// OpenCode's database), below `anchor`, the folder a reader proves the path
-/// down from with no link in between: the home, the account folder a profile
-/// names, or the data folder the node's `XDG_DATA_HOME` names.
+/// Where one account keeps one agent's sessions: `place`, a folder below
+/// `anchor`, the folder a reader proves the path down from with no link in
+/// between: the home, or the account folder a profile names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Root {
     pub anchor: PathBuf,
@@ -68,9 +64,8 @@ impl Root {
 struct Registered {
     agent: Agent,
     key: AccountKey,
-    /// The account's place, or why it cannot be named (the node's own
-    /// `XDG_DATA_HOME` is no usable path, for OpenCode's default).
-    root: Result<Root, &'static str>,
+    /// The account's place.
+    root: Root,
     /// Every place of the account (`hide_agent_adapter::resolve`), when it
     /// could be resolved.
     places: Option<Account>,
@@ -96,16 +91,14 @@ impl Accounts {
             let Some(adapter) = adapter(agent) else {
                 continue;
             };
-            let (root, places) = match default_root(home, agent, adapter) {
-                Ok(None) => continue,
-                Ok(Some((root, places))) => (Ok(root), Some(places)),
-                Err(reason) => (Err(reason), None),
+            let Some((root, places)) = default_root(home, adapter) else {
+                continue;
             };
             registered.push(Registered {
                 agent,
                 key: AccountKey::Default,
                 root,
-                places,
+                places: Some(places),
             });
         }
         Self {
@@ -172,10 +165,10 @@ impl Accounts {
             self.registered.push(Registered {
                 agent,
                 key: account.key.clone(),
-                root: Ok(Root {
+                root: Root {
                     anchor,
                     place: place.to_path_buf(),
-                }),
+                },
                 places: Some(account),
             });
         }
@@ -241,30 +234,27 @@ impl Accounts {
     }
 
     /// The account a read of `agent` locates its session in: the one
-    /// [`Self::reading`] chose, else the default. `Ok(None)` for an agent
-    /// that keeps no account (Cursor); an error when its place cannot be
-    /// named.
-    pub(crate) fn root(&self, agent: Agent) -> Result<Option<&Root>, &'static str> {
-        match self.registered.iter().find(|known| known.agent == agent) {
-            Some(known) => known.root.as_ref().map(Some).map_err(|reason| *reason),
-            None => Ok(None),
-        }
+    /// [`Self::reading`] chose, else the default. `None` for an agent that
+    /// keeps no account (Cursor).
+    pub(crate) fn root(&self, agent: Agent) -> Option<&Root> {
+        self.registered
+            .iter()
+            .find(|known| known.agent == agent)
+            .map(|known| &known.root)
     }
 
-    /// Every account `agent` keeps sessions in that can be named, the
-    /// default first: where a path a caller names may lie, and what a
-    /// listing walks.
+    /// Every account `agent` keeps sessions in, the default first: where a
+    /// path a caller names may lie, and what a listing walks.
     pub(crate) fn roots(&self, agent: Agent) -> impl Iterator<Item = (&AccountKey, &Root)> {
         self.registered
             .iter()
             .filter(move |known| known.agent == agent)
-            .filter_map(|known| known.root.as_ref().ok().map(|root| (&known.key, root)))
+            .map(|known| (&known.key, &known.root))
     }
 
     /// Each account `agent` keeps sessions in, as the accounts a read of it
     /// in that account alone sees ([`Self::reading`]), the default first:
-    /// what a listing of a store kept per account (OpenCode's database)
-    /// reads one by one.
+    /// what a listing of a store kept per account reads one by one.
     pub fn each(&self, agent: Agent) -> Vec<(AccountKey, Self)> {
         self.registered
             .iter()
@@ -329,33 +319,25 @@ impl Root {
     }
 }
 
-/// `agent`'s default account's sessions place under `home`, with every
-/// place of the account: `Ok(None)` when the agent keeps no sessions, an
-/// error when the node's own `XDG_DATA_HOME` is no usable path.
+/// The default account's sessions place under `home` of the agent
+/// `adapter` declares, with every place of the account: `None` when the
+/// agent keeps no sessions.
 fn default_root(
     home: &Path,
-    agent: Agent,
     adapter: &hide_agent_adapter::AgentAdapter,
-) -> Result<Option<(Root, Account)>, &'static str> {
-    let mut node = NodeEnv::new(Some(home.to_path_buf()));
-    let mut anchor = home.to_path_buf();
-    if agent == Agent::OpenCode {
-        let data = crate::environment::data_home()?;
-        node = node.with_variable(
-            "XDG_DATA_HOME",
-            data.map(|path| path.as_os_str().to_os_string()),
-        );
-        if let Some(data) = data {
-            anchor = data.to_path_buf();
-        }
-    }
+) -> Option<(Root, Account)> {
+    let node = NodeEnv::new(Some(home.to_path_buf()));
     let account = adapter
         .resolve(&Profile::builtin_default(adapter.id), &node)
-        .expect("the node's checked variables and a known home leave nothing to refuse");
-    let Some(place) = account.path(AccountPath::Sessions).map(Path::to_path_buf) else {
-        return Ok(None);
-    };
-    Ok(Some((Root { anchor, place }, account)))
+        .expect("a known home leaves nothing to refuse");
+    let place = account.path(AccountPath::Sessions).map(Path::to_path_buf)?;
+    Some((
+        Root {
+            anchor: home.to_path_buf(),
+            place,
+        },
+        account,
+    ))
 }
 
 #[cfg(test)]
@@ -382,11 +364,11 @@ mod tests {
 
         let reading = accounts.reading(Agent::Claude, &key).unwrap();
         assert_eq!(
-            reading.root(Agent::Claude).unwrap().unwrap().place,
+            reading.root(Agent::Claude).unwrap().place,
             other.join("projects")
         );
         assert_eq!(
-            accounts.root(Agent::Claude).unwrap().unwrap().anchor,
+            accounts.root(Agent::Claude).unwrap().anchor,
             home,
             "the default account is read until a read names another"
         );

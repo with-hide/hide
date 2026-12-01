@@ -172,17 +172,22 @@ fn key(agent: &str, path: &Path) -> String {
     format!("mcp:{agent}:{}", path.display())
 }
 
-/// `place`'s file in its agent's shape.
-fn file_of(place: &Place) -> Result<McpFile, String> {
-    let agent = match place.columns.first() {
+/// The agent whose file `place` is: its column, or, for a place the record
+/// rebuilt, the agent its key names.
+fn agent_of(place: &Place) -> &str {
+    match place.columns.first() {
         Some(column) => column.as_str(),
         None => place
             .key
             .strip_prefix("mcp:")
             .and_then(|rest| rest.split_once(':'))
             .map_or("", |(agent, _)| agent),
-    };
-    crate::agents::adapter(agent)
+    }
+}
+
+/// `place`'s file in its agent's shape.
+fn file_of(place: &Place) -> Result<McpFile, String> {
+    crate::agents::adapter(agent_of(place))
         .and_then(|adapter| McpFile::at(adapter.declaration(), place.path.clone()))
         .ok_or_else(|| {
             format!(
@@ -241,12 +246,6 @@ fn refusal(adapter: &AgentAdapter, server: &Server) -> Option<String> {
             Transport::Sse => "an SSE",
         };
         return Some(format!("{} does not take {kind} server", adapter.label));
-    }
-    if !mcp::takes_name(format, &server.name) {
-        return Some(format!(
-            "{} reads a server named {} as something else",
-            adapter.label, server.name
-        ));
     }
     None
 }
@@ -343,6 +342,10 @@ fn keys_failed(error: crate::mcp_keys::KeyFileError) -> StoreRefusal {
 impl Applier for McpApplier {
     fn kind(&self) -> ItemKind {
         ItemKind::Mcp
+    }
+
+    fn retired(&self, place: &Place) -> bool {
+        crate::retired_agents::is_retired(agent_of(place))
     }
 
     fn columns(&self) -> Vec<Column> {

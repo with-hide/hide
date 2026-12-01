@@ -36,7 +36,6 @@ pub const PI: PluginFile = PluginFile {
     source_name: SOURCE_NAME,
     version: VERSION,
     config: AgentId::Pi,
-    own_folder: None,
     file_name: "hide.ts",
     template: TEMPLATE,
     constants: &[
@@ -51,7 +50,6 @@ pub const OMP: PluginFile = PluginFile {
     source_name: SOURCE_NAME,
     version: VERSION,
     config: AgentId::Omp,
-    own_folder: None,
     file_name: "hide.ts",
     template: TEMPLATE,
     constants: &[

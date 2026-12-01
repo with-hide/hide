@@ -101,20 +101,19 @@ class JourneySpawn(unittest.TestCase):
         self.assert_typed_prompt(outer, native)
 
     def test_an_untrusted_start_types_the_prompt_of_an_agent_hide_never_launches_one_to(self):
-        # OpenCode 2.4.2 started cold sent its `--prompt` before its
-        # configuration named the model (hand run 46094104848); Hide types
-        # OpenCode's first input, so the journey's start does too. agy 1.5.19
-        # runs a start argument behind its folder trust question, so Hide
-        # types its first input too.
-        for agent in ("opencode", "pi", "antigravity"):
+        # agy 1.5.19 runs a start argument behind its folder trust question,
+        # so Hide types its first input, as it types Pi's; the journey's
+        # start does too.
+        for agent in ("pi", "antigravity"):
             with self.subTest(agent=agent):
                 outer, native = self.command(untrusted=True, agent=agent)
                 self.assert_typed_prompt(outer, native)
         # A stand-in has no ladder of its own and keeps the prompt argument.
-        outer, native = self.command(untrusted=True, agent="opencode", brief_start=False)
+        outer, native = self.command(untrusted=True, agent="pi", brief_start=False)
         self.assertNotIn("--brief", outer)
-        self.assertEqual(len(native), 1)
-        self.assertRegex(native[0], r"^--prompt=Reply with exactly JOURNEY-[0-9A-F]{8}$")
+        self.assertEqual(native[0], "--")
+        self.assertEqual(len(native), 2)
+        self.assertRegex(native[1], r"^Reply with exactly JOURNEY-[0-9A-F]{8}$")
 
     def test_starts_without_a_model_leave_the_product_default(self):
         for untrusted in (False, True):
@@ -125,6 +124,59 @@ class JourneySpawn(unittest.TestCase):
                     self.assert_typed_prompt(outer, native)
                 else:
                     self.assert_brief_only(outer, native)
+
+
+
+class Answers:
+    """A controller whose `hide agent spawn` answers each of `answers` in turn."""
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def hide(self, argv):
+        self.asked.append(argv)
+        return self.answers.pop(0)
+
+
+def brief_not_submitted(cause):
+    return {"ok": False, "error": {"code": "brief_not_submitted",
+                                   "message": "The agent started but did not take its brief within 30 seconds",
+                                   "spawn": {"id": "spawn-7", "pane": "w1:p2", "cause": cause}}}
+
+
+class SpawnRetry(unittest.TestCase):
+    """The same intent is asked again only for the refusals the product says
+    a later ask of the same command finishes (hided/src/server.rs,
+    `delivery_next_action`)."""
+
+    def spawn(self, controller):
+        contract = json.loads((ROOT / "contracts/agent-journey.json").read_text())
+        row = next(row for row in contract if row["id"] == "pi")
+        # A stop the operator asked for never comes, and no pause between asks is waited out.
+        owner = SimpleNamespace(cancelled=SimpleNamespace(wait=lambda seconds: False))
+        runtime = SimpleNamespace(run=Path("run"), probe=Path("run/probe"), owner=owner)
+        journey = Journey(runtime, None, controller, cells.plan(contract, ["pi"]), row, Path("repository"), {}, None,
+                          branch="journey-pi", created=[], sessions=Path("sessions"), route={}, composer_judge=None,
+                          failure_logs=None)
+        return journey.spawn("journey-pi", Path("repository"), "journey-pi", Path("worktree"), "Reply", brief=True)
+
+    def test_a_brief_the_agent_was_not_ready_for_is_asked_again_with_the_same_intent(self):
+        # Pi in a fresh private home was still downloading its tools at the core's 30 s brief wait.
+        started = {"ok": True, "value": {"pane": "w1:p2", "id": "agent-1"}}
+        controller = Answers(brief_not_submitted("not_ready"), started)
+        args, answer, attempts = self.spawn(controller)
+        self.assertEqual(answer, started)
+        self.assertEqual(attempts, [brief_not_submitted("not_ready"), started])
+        self.assertEqual(controller.asked, [args, args])
+        self.assertEqual(args[args.index("--intent") + 1], "journey-pi")
+
+    def test_a_brief_refused_for_another_cause_is_the_starts_answer(self):
+        for cause in ("question", "agent_ended", "folder_trust", None):
+            with self.subTest(cause=cause):
+                controller = Answers(brief_not_submitted(cause), {"ok": True, "value": {}})
+                _, answer, attempts = self.spawn(controller)
+                self.assertEqual(answer, brief_not_submitted(cause))
+                self.assertEqual(len(attempts), 1)
 
 
 if __name__ == "__main__":

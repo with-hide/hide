@@ -125,10 +125,6 @@ fn all_seven_active_hook_transports_receive_letters_with_only_the_shells_xdg_sta
             json!({"conversationId":"984dbf44-34b2-444c-91fd-34a2581196c4", "invocationNum":0}),
         ),
         (
-            vec!["opencode", "prompt"],
-            json!({"session_id":"route-session", "prompt":"bell"}),
-        ),
-        (
             vec!["pi", "prompt"],
             json!({"session_id":"route-session", "prompt":"bell", "version":version}),
         ),

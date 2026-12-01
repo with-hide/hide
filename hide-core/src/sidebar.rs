@@ -660,8 +660,7 @@ pub fn update_badged_sessions<'a>(
 /// in, the session that wore that badge reads `started_before_hide` until it
 /// is restarted. Otherwise only Claude Code's and Codex's sessions can be
 /// reopened to connect them, so no other agent has a connection to judge
-/// (B19); an OpenCode session started before Hide's plugin keeps its
-/// children mark and reason instead. An agent switched off has no status,
+/// (B19). An agent switched off has no status,
 /// and a machine whose hooks Hide has not read leaves the cause unknown
 /// rather than naming one (B16).
 fn pane_connection(
@@ -1765,7 +1764,7 @@ mod tests {
     /// working turn while its agent's question or permission is on the
     /// screen: the screen's blocked prompt holds the row, and the agent's own
     /// question its session read holds is a question. A hook that reports
-    /// waits (Claude Code, Codex, OpenCode) still answers the screen.
+    /// waits (Claude Code, Codex) still answers the screen.
     #[test]
     fn a_hook_that_reports_no_waits_leaves_the_wait_to_the_screen_and_the_session() {
         use hide_node_link::panes::HookTurn;
@@ -1790,7 +1789,7 @@ mod tests {
                 "{kind}"
             );
         }
-        for kind in ["claude", "codex", "opencode"] {
+        for kind in ["claude", "codex"] {
             assert_eq!(
                 agent_demand(&agent(kind, "blocked")),
                 AgentDemand::None,
@@ -2140,7 +2139,6 @@ mod tests {
             ("claude", "Claude"),
             ("codex", "Codex"),
             ("grok", "grok"),
-            ("opencode", "OpenCode"),
             ("pi", "pi"),
             ("omp", "omp"),
             ("cursor", "cursor"),

@@ -124,7 +124,7 @@ class EndsWhatItStarted(unittest.TestCase):
                         "the holder should outlive its node, as a real one does")
         # The cell's own end, after the failed restart: the killed node is
         # all it still names.
-        cleaned = module.clean(node, "p", None, owned)
+        cleaned = module.clean(node, "p", owned)
         self.assertEqual(cleaned["left"], [])
         self.assert_none_runs([first, record["holder"], record["program"]])
         self.assertFalse(root.exists())
@@ -153,7 +153,7 @@ class EndsWhatItStarted(unittest.TestCase):
                 print(json.dumps({{"stopped": stop.signum}}), flush=True)
                 raise SystemExit(128 + stop.signum)
             finally:
-                print(json.dumps({{"left": lane.clean(node, "p", None, owned)["left"]}}), flush=True)
+                print(json.dumps({{"left": lane.clean(node, "p", owned)["left"]}}), flush=True)
         """))
         run = subprocess.Popen([sys.executable, str(driver)], stdout=subprocess.PIPE, text=True)
         try:

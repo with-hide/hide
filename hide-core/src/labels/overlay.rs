@@ -420,8 +420,8 @@ fn row_facts(facts: &SessionFacts) -> RowFacts {
 impl ProvenLabel {
     /// The native session this label proves for `kind`, and the reference a
     /// lifecycle proof of it takes: the one its reader names, a file reader's
-    /// proven path or the id the engine reported (OpenCode's session, agy's
-    /// conversation, which agy's reader finds its transcript by).
+    /// proven path or the id the engine reported (agy's conversation, which
+    /// agy's reader finds its transcript by).
     fn native(
         &self,
         kind: &str,

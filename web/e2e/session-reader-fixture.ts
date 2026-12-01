@@ -1,15 +1,12 @@
-import { expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { labelMarker } from "./pane-fixture";
 import { copyFixtureShim } from "./shims/build";
-import { fixtureExecutable, fixtureProgram } from "./platform-fixture";
-import { agentIn, preparePaneInput, sendKeys, withControl } from "./daemon-actions";
+import { fixtureExecutable } from "./platform-fixture";
 import { builtHooks } from "./engine-fixture";
-import type { Daemon } from "./hided-fixture";
 
 export const PI_ID = "fixture-pi-native";
 export const PI_TITLE = "요청 보기 - Pi native title";
@@ -214,144 +211,3 @@ export function prepareEngineWriter(fixture: { root: string }, kind: NativeFileR
   return session;
 }
 
-export const OPENCODE_ID = "ses_fixtureopencoderoot";
-export const OPENCODE_TITLE = "요청 보기 - OpenCode native title";
-export const OPENCODE_CHILD_TITLE = "Explore the code (@explore subagent)";
-
-/**
- * OpenCode 1.18.30's own tables, as its migrations create them for these reads, and the write-ahead log and
- * busy wait it opens its database with, so a reader never blocks its writes.
- */
-export const OPENCODE_SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA busy_timeout = 5000;
-CREATE TABLE IF NOT EXISTS session (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, slug text NOT NULL,
-  directory text NOT NULL, title text NOT NULL, version text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL);
-CREATE TABLE IF NOT EXISTS message (id text PRIMARY KEY, session_id text NOT NULL REFERENCES session(id) ON DELETE CASCADE,
-  time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
-CREATE TABLE IF NOT EXISTS part (id text PRIMARY KEY, message_id text NOT NULL REFERENCES message(id) ON DELETE CASCADE,
-  session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);`;
-
-// Run as `opencode` in a pane: a first launch writes its session into
-// OpenCode's database the way OpenCode does (a root session in the pane's
-// checkout and a subagent's child session under it), a `-s <id>` launch
-// continues it without writing, and each reports its session id the way
-// OpenCode's integration does, from this process, the pane's foreground
-// program: Hide's plugin asking the helper's `session` operation, and a line typed into the pane
-// (`working`, `idle`) is the turn the plugin reports (`turn`). Every argument
-// list is logged.
-const OPENCODE_DOUBLE = String.raw`
-const fs = require("node:fs");
-const path = require("node:path");
-const { execFileSync } = require("node:child_process");
-// Node 22 calls its SQLite module experimental; the pane shows OpenCode, not that notice.
-process.removeAllListeners("warning");
-const { DatabaseSync } = require("node:sqlite");
-const config = JSON.parse(fs.readFileSync(path.join(path.dirname(process.argv[1]), "opencode-double.json"), "utf8"));
-const argv = process.argv.slice(2);
-fs.appendFileSync(config.launches, JSON.stringify(argv) + "\n");
-// A wake selects the session first and may add options after it, such as the default full-access option.
-if (!(argv[0] === "-s" && argv[1] === config.id)) {
-  fs.mkdirSync(path.dirname(config.database), { recursive: true });
-  const db = new DatabaseSync(config.database);
-  db.exec(config.schema);
-  const at = Date.now();
-  const session = db.prepare("INSERT INTO session VALUES (?, 'prj_fixture', ?, ?, ?, ?, '1.18.30', ?, ?)");
-  const message = db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)");
-  const part = db.prepare("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)");
-  const directory = fs.realpathSync(process.cwd());
-  session.run(config.id, null, "brave-otter", directory, config.title, at, at + 2);
-  message.run("msg_01", config.id, at, at, JSON.stringify({ role: "user", time: { created: at } }));
-  part.run("prt_01", "msg_01", config.id, at, at, JSON.stringify({ type: "text", text: "요청 보기를 만들어줘" }));
-  message.run("msg_02", config.id, at + 1, at + 2, JSON.stringify({ role: "assistant", time: { created: at + 1, completed: at + 2 } }));
-  part.run("prt_02", "msg_02", config.id, at + 1, at + 1, JSON.stringify({ type: "text", text: config.answer }));
-  session.run(config.child, config.id, "quiet-heron", directory, config.childTitle, at + 1, at + 1);
-  message.run("msg_c1", config.child, at + 1, at + 1, JSON.stringify({ role: "user", time: { created: at + 1 } }));
-  part.run("prt_c1", "msg_c1", config.child, at + 1, at + 1, JSON.stringify({ type: "text", text: "subagent task" }));
-  db.close();
-}
-// The helper answers on its standard output; the pane shows OpenCode, not that.
-const helper = (operation, input) => {
-  const answer = JSON.parse(execFileSync(config.hooks, ["opencode", operation], { input: JSON.stringify(input), encoding: "utf8", timeout: 10000 }));
-  if (answer.reported !== true) throw new Error("OpenCode fixture's " + operation + " report was refused");
-};
-helper("session", { session_id: config.id });
-require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
-  const [request, state] = line.trim().split(" ");
-  const turn = { working: "working", idle: "done" }[state];
-  if (turn) {
-    // The real TUI redraws the interrupt hint as a turn starts and ends.
-    // Its screen transition also gives the native reader a new engine state.
-    process.stdout.write("\x1b[2J\x1b[H" + (state === "working" ? "opencode esc to interrupt\n" : "opencode fixture ready\n"));
-    helper("turn", { session_id: config.id, turn });
-    fs.writeFileSync(config.turnReceipt, request);
-  }
-});
-process.stdout.write("opencode fixture ready\n");
-setInterval(() => {}, 1 << 30);
-`;
-
-/** What the OpenCode double needs of a run: its root, with HOME under it. */
-type OpenCodeHost = { root: string };
-
-/** Installs the OpenCode double as `opencode`; answers its database's path. */
-export function prepareOpenCodeWriter(fixture: OpenCodeHost): string {
-  const database = path.join(fixture.root, "home", ".local", "share", "opencode", "opencode.db");
-  const bin = path.join(fixture.root, "bin");
-  fs.writeFileSync(path.join(bin, "opencode-double.json"), JSON.stringify({
-    hooks: builtHooks(), database, schema: OPENCODE_SCHEMA, id: OPENCODE_ID, title: OPENCODE_TITLE,
-    child: `${OPENCODE_ID}child`, childTitle: OPENCODE_CHILD_TITLE, launches: path.join(fixture.root, "opencode-launches.jsonl"),
-    turnReceipt: path.join(fixture.root, "opencode-turn-receipt"),
-    answer: labelMarker({task:"Generated OpenCode goal",progress:"완료"}),
-  }));
-  fixtureProgram(bin, "opencode", OPENCODE_DOUBLE);
-  return database;
-}
-
-/** What OpenCode writes while its `question` tool waits, and once it is answered. */
-export function writeOpenCodeQuestion(database: string, state: "running" | "completed"): void {
-  const db = new DatabaseSync(database);
-  db.exec(OPENCODE_SCHEMA);
-  const at = Date.now();
-  const input = { questions: [{ question: "어느 브랜치에 올릴까요?", header: "Branch", options: [{ label: "main", description: "기본" }, { label: "release", description: "배포" }] }] };
-  const time = state === "running" ? { created: at } : { created: at - 1, completed: at };
-  const toolState = state === "running" ? { status: "running", input, time: { start: at } } : { status: "completed", input, output: "main", title: "", metadata: {}, time: { start: at - 1, end: at } };
-  db.prepare("INSERT INTO message VALUES ('msg_03', ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, time_updated = excluded.time_updated")
-    .run(OPENCODE_ID, at, at, JSON.stringify({ role: "assistant", time }));
-  db.prepare("INSERT INTO part VALUES ('prt_03', 'msg_03', ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, time_updated = excluded.time_updated")
-    .run(OPENCODE_ID, at, at, JSON.stringify({ type: "tool", tool: "question", callID: "call_q1", state: toolState }));
-  db.close();
-}
-
-
-/**
- * OpenCode's integration telling the engine the pane's state as OpenCode
- * moves, and waiting until the engine lists the pane so: the plugin's
- * `turn` report: the line typed into the pane is read by the double
- * (`OPENCODE_DOUBLE`), which asks the helper from inside the pane.
- */
-export async function reportOpenCodeState(fixture: OpenCodeHost, daemon: Pick<Daemon, "origin" | "token" | "stateDir">, pane: string, state: "working" | "idle"): Promise<void> {
-  const request = randomUUID();
-  const receipt = path.join(fixture.root, "opencode-turn-receipt");
-  const engineRead = () => fs.readFileSync(path.join(daemon.stateDir, "Logs", "core.jsonl"), "utf8").trim().split("\n")
-    .map(line => JSON.parse(line) as { kind?: string; pane_id?: string; state_change_seq?: number; activity?: string })
-    .findLast(record => record.kind === "pane.read_record" && record.pane_id === pane);
-  const before = engineRead()?.state_change_seq;
-  expect(before, "the engine has read the initial OpenCode screen").toBeDefined();
-  await withControl(daemon, async (control) => {
-    await preparePaneInput(control, pane);
-    sendKeys(control, pane, `${request} ${state}\r`);
-    // A row already at rest cannot acknowledge a new idle report. Keep
-    // the input connection until the double has reported this command.
-    await expect.poll(() => fs.existsSync(receipt) ? fs.readFileSync(receipt, "utf8") : "",
-      { message: `OpenCode reported ${state}`, timeout: 10_000 }).toBe(request);
-    // A plugin report can change activity before the holder reads its new
-    // screen. Do not draw the next state until that engine transition lands.
-    await expect.poll(() => engineRead()?.state_change_seq,
-      { message: `the engine read OpenCode's ${state} screen`, timeout: 10_000 }).toBeGreaterThan(before!);
-    await control.until((rest) => {
-      const row = agentIn(rest, pane);
-      return row && (state === "working" ? row.activity === "working" : row.activity !== "working") ? true : undefined;
-    }, `${pane} listed ${state}`, 10_000);
-  });
-}

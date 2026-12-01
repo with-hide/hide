@@ -4,7 +4,7 @@ import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, D
 import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
 import { useInterfaceTranslation } from "../../i18n/client";
-import type { DeskAttachment, DeskCompaction, DeskSessionChip } from "../../snapshot";
+import type { DeskAttachment, DeskSessionChip } from "../../snapshot";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
@@ -117,13 +117,11 @@ function useSameList<T>(list: readonly T[], key: (one: T) => string): readonly T
  * closes, so a `live` answer shows them while it is still written; a stopped answer keeps what it said and says it
  * stopped (B7). Given `copy`, it offers `복사` of its original words, each
  * session and mission said by its name, always under it and on every code
- * block (Doop E2). A compaction the agent told outside its words (OpenCode's
- * `/compact`) is one line of its own, so that answer is never empty; a
- * finished answer with neither words nor a compaction is a command that
- * ended without a word, which the core keeps only for one, and it says the
- * command finished.
+ * block (Doop E2). A finished answer with no words is a command that ended
+ * without a word, which the core keeps only for one, and it says the command
+ * finished.
  */
-export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, compaction = null, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; compaction?: DeskCompaction | null; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
+export function DeskReply({ text, stopped = false, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, onMention, onMission, onFile, copy }: { text: string; stopped?: boolean; live?: boolean; mentions?: readonly DeskMention[]; missions?: readonly DeskMissionMention[]; onMention?: (mention: DeskMention) => void; onMission?: (missionId: string) => void; /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */ onFile?: (file: FoundAnswerPath) => void; copy?: CopyText }) {
   const { t } = useInterfaceTranslation();
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
@@ -149,12 +147,7 @@ export function DeskReply({ text, stopped = false, live = false, mentions = NO_R
   return (
     <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
       {text === "" ? null : words}
-      {compaction ? (
-        <span className="text-body text-subtle-foreground" data-desk-reply-compaction={compaction.done ? "done" : "failed"}>
-          {compaction.done ? t("desk.reply.compacted") : compaction.reason ? t("desk.reply.notCompactedWhy", { reason: compaction.reason }) : t("desk.reply.notCompacted")}
-        </span>
-      ) : null}
-      {text === "" && !compaction && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
+      {text === "" && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
       {stopped ? <span className="text-micro text-muted-foreground">{t("desk.reply.stopped")}</span> : null}
     </div>
   );
@@ -487,7 +480,7 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
       const last = row.key === segment.lastWords;
       return (
         <AgentText data-desk-turn-words={row.key}>
-          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} compaction={last ? source.compaction : null} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
+          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
         </AgentText>
       );
     }
@@ -557,7 +550,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const chips = useSameList(live?.mentions ?? NO_CHIPS, (chip) => `${chip.pane_id} ${chip.name}`);
   const liveMentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
   const liveMissions = useSameList(live?.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
-  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false, compaction: null } : null), [live, liveMentions, liveMissions]);
+  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, thoughtMs: null, mentions: liveMentions, missions: liveMissions, live: true, stopped: false } : null), [live, liveMentions, liveMissions]);
   const footed = working !== null;
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
@@ -598,7 +591,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
               </div>
             ))
             : row.kind === "cut" ? <ToolRunLine run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
-            : <DeskReply text={row.source.text} stopped={row.source.stopped} compaction={row.source.compaction} />}
+            : <DeskReply text={row.source.text} stopped={row.source.stopped} />}
         </li>
       ))}
     </ol>

@@ -154,7 +154,7 @@ class PrivateHome(unittest.TestCase):
         from agent_live_check.runtime import clean_env
         with patch.dict(os.environ, {'PATH': '/usr/bin', 'LANG': 'C',
                         'CLAUDE_CODE_OAUTH_TOKEN': 'secret', 'CLAUDE_CODE_USE_BEDROCK': '1',
-                        'NPM_CONFIG_USERCONFIG': '/private/npmrc', 'OPENCODE_AUTH': 'secret'}, clear=True):
+                        'NPM_CONFIG_USERCONFIG': '/private/npmrc', 'GROK_API_KEY': 'secret'}, clear=True):
             self.assertEqual(clean_env(private=True), {'PATH': '/usr/bin', 'LANG': 'C'})
 
     def test_a_cache_refuses_the_first_byte_past_its_cap(self):
@@ -237,12 +237,6 @@ class PrivateHome(unittest.TestCase):
         self.assertEqual(json.loads((self.root / 'pi/.pi/agent/models.json').read_text())
                          ['providers']['journey']['apiKey'], '${JOURNEY_FAKE_KEY}')
         self.assertIn('env_key = "JOURNEY_FAKE_KEY"', (self.root / 'grok/.grok/config.toml').read_text())
-        # OpenCode may use no provider but the fake: one start took its free
-        # hosted model over the configured one.
-        opencode = next((self.root / 'opencode').rglob('opencode.json'))
-        self.assertEqual(json.loads(opencode.read_text())['policies'],
-                         [{'action': 'provider.use', 'resource': '*', 'effect': 'deny'},
-                          {'action': 'provider.use', 'resource': 'journey', 'effect': 'allow'}])
 
     def test_a_profile_account_gets_the_update_policy_its_agent_keeps_in_a_file(self):
         # Codex's update notice in a profile account stood in front of its
@@ -250,7 +244,7 @@ class PrivateHome(unittest.TestCase):
         contract = json.loads((Path(__file__).resolve().parents[2] / 'contracts/agent-journey.json').read_text())
         kept_in_file = [row for row in contract
                         if row['fake_home']['status'] == 'proven' and row['fake_home']['auto_update']['kind'] == 'config']
-        self.assertEqual(sorted(row['agent_cli'] for row in kept_in_file), ['codex', 'omp', 'opencode'])
+        self.assertEqual(sorted(row['agent_cli'] for row in kept_in_file), ['codex', 'omp'])
         for row in kept_in_file:
             kind = row['agent_cli']
             with self.subTest(kind=kind):
@@ -398,42 +392,6 @@ class OmpWatch(unittest.TestCase):
             database_watch.digest(self.root, self.scratch, '.omp/agent/agent.db')
 
 
-class OpenCodeWatch(unittest.TestCase):
-    def test_credentials_change_stops_but_sessions_do_not_and_the_original_is_untouched(self):
-        import sqlite3
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder).resolve()
-            path = root / '.local/share/opencode/opencode.db'
-            path.parent.mkdir(parents=True)
-            connection = sqlite3.connect(path)
-            try:
-                connection.executescript('''
-                    PRAGMA journal_mode=WAL;
-                    CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT,
-                        value TEXT, connector_id TEXT, method_id TEXT, active INTEGER,
-                        time_created INTEGER, time_updated INTEGER);
-                    CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT);
-                    INSERT INTO credential VALUES ('id', 'fixture', 'key', 'private-fixture', NULL, NULL, 1, 1, 1);
-                    INSERT INTO session VALUES ('session', 'first');
-                ''')
-                before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in path.parent.iterdir()}
-                scratch = root / 'private-copy'
-                watch = fake_private.OperatorWatch(root, scratch)
-                self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in path.parent.iterdir()})
-                self.assertNotIn('private-fixture', json.dumps(watch.before))
-                connection.execute("UPDATE session SET title = 'second'")
-                connection.commit()
-                self.assertEqual(watch.check()['changed'], [])
-                connection.execute("UPDATE credential SET value = 'changed'")
-                connection.commit()
-                self.assertEqual(watch.check()['external_changes'], ['.local/share/opencode/opencode.db'])
-                self.assertEqual(list(scratch.iterdir()), [])
-                if sys.platform == 'darwin':
-                    self.assertEqual({row['method'] for row in watch.copies}, {'apfs_clone'})
-            finally:
-                connection.close()
-
-
 if __name__ == '__main__':
     unittest.main()
 
@@ -464,9 +422,9 @@ class AccountVariables(unittest.TestCase):
                     self.assertEqual(ran.stdout.decode().strip(), expected)
 
     def test_an_agents_wrapper_keeps_only_a_profile_accounts_folder_never_another_under_home(self):
-        # A default start whose pane carried the daemon's own XDG folders
-        # got them back, and OpenCode read a configuration with no fake
-        # provider (run 42586901056).
+        # A default start whose pane carried a value of the daemon's own got
+        # it back, and its agent read a configuration with no fake provider
+        # (run 42586901056).
         import subprocess
         from types import SimpleNamespace
         from agent_journey import ci, local
@@ -474,18 +432,18 @@ class AccountVariables(unittest.TestCase):
             folder = Path(folder).resolve()
             runtime = SimpleNamespace(home=folder / "home", bin=folder / "bin", state=folder / "state",
                                       run=folder / "run")
-            program = ci.wrapper(runtime, sys.executable, "opencode", os.environ.get("PATH", ""),
-                                 account_vars=["XDG_CONFIG_HOME"])
+            program = ci.wrapper(runtime, sys.executable, "codex", os.environ.get("PATH", ""),
+                                 account_vars=["CODEX_HOME"])
             # The wrapper runs the agent with its own arguments after it.
-            env = {key: value for key, value in os.environ.items() if key != "XDG_CONFIG_HOME"}
-            own = ci.AGENT_ENV["opencode"]["XDG_CONFIG_HOME"]
-            profile = runtime.home / local.PROFILE_ROOT / "opencode" / "config"
+            env = {key: value for key, value in os.environ.items() if key != "CODEX_HOME"}
+            own = ci.AGENT_ENV["codex"]["CODEX_HOME"]
+            profile = runtime.home / local.PROFILE_ROOT / "codex"
             for given, expected in ((str(profile), str(profile)),
-                                    (str(runtime.home / ".config-daemon"), str(runtime.home / own)),
+                                    (str(runtime.home / ".codex-daemon"), str(runtime.home / own)),
                                     (None, str(runtime.home / own))):
                 with self.subTest(given=given):
-                    ran = subprocess.run([str(program), "-c", "import os; print(os.environ['XDG_CONFIG_HOME'])"],
+                    ran = subprocess.run([str(program), "-c", "import os; print(os.environ['CODEX_HOME'])"],
                                          capture_output=True, timeout=60,
-                                         env={**env, **({"XDG_CONFIG_HOME": given} if given else {})})
+                                         env={**env, **({"CODEX_HOME": given} if given else {})})
                     self.assertEqual(ran.returncode, 0, ran.stderr)
                     self.assertEqual(ran.stdout.decode().strip(), expected)

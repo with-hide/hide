@@ -40,8 +40,15 @@ TURN_TRACE_CAP = 8
 # The grid the journey's one view of a pane draws at.
 VIEW_COLS, VIEW_ROWS = 120, 40
 # Refusals the product answers while the same spawn is still under way, each
-# saying to ask again with the same intent.
-RETRY = ("request_timeout", "spawn_busy", "native_identity_unavailable")
+# saying to ask again with the same intent, by code, and the one cause
+# (`error.spawn.cause`) a code is asked again for, or None for every cause.
+# A brief the agent was not ready for within the core's 30 s wait
+# (`brief_not_submitted`, cause `not_ready`) is typed by the same command
+# again: a fresh private home's Pi was still downloading its tools at that
+# wait (the journey account's run on 179253a3, 2026-12-01). Another cause of
+# it (a question its screen asks, an agent that ended) is the start's answer.
+RETRY = {"request_timeout": None, "spawn_busy": None, "native_identity_unavailable": None,
+         "brief_not_submitted": "not_ready"}
 # An agent whose letters ride its next prompt confirms one once its host
 # wrote the reply after it (Pi, omp), which can land after the turn reads idle.
 CONFIRM_SECONDS = 60
@@ -112,13 +119,30 @@ def token():
     return "JOURNEY-" + secrets.token_hex(4).upper()
 
 
+def refused_spawn(answer):
+    """The spawn a refusal names (`error.spawn`): its id, pane and cause; empty
+    when it names none."""
+    error = answer.get("error") if isinstance(answer, dict) else None
+    spawn = error.get("spawn") if isinstance(error, dict) else None
+    return spawn if isinstance(spawn, dict) else {}
+
+
 def refused_pane(answer):
     """The pane a refused spawn still names in its refusal, which is the one
     the hook that could not report ran in; None when it names none."""
-    error = answer.get("error") if isinstance(answer, dict) else None
-    spawn = error.get("spawn") if isinstance(error, dict) else None
-    pane = spawn.get("pane") if isinstance(spawn, dict) else None
+    pane = refused_spawn(answer).get("pane")
     return pane if isinstance(pane, str) and pane else None
+
+
+def retried(answer):
+    """Whether a spawn's answer is one RETRY asks again with the same intent."""
+    if isinstance(answer, dict) and answer.get("ok") is True:
+        return False
+    code = cells.refusal(answer)[0]
+    if code not in RETRY:
+        return False
+    cause = RETRY[code]
+    return cause is None or refused_spawn(answer).get("cause") == cause
 
 
 def prompt(value):
@@ -508,7 +532,7 @@ class Journey:
         while True:
             answer = self.controller.hide(args)
             attempts.append(answer)
-            if answer.get("ok") is True or cells.refusal(answer)[0] not in RETRY:
+            if not retried(answer):
                 break
             if time.monotonic() > end:
                 break
@@ -542,7 +566,7 @@ class Journey:
         if spawned[0] != cells.PASS:
             self.pane = self.pane or self.pane_of(answer)
         # A refused spawn's pane closes with the rest too: one left open held
-        # OpenCode's 293 MB until the guardian's 2 GiB cap ended the run's
+        # its agent's 293 MB until the guardian's 2 GiB cap ended the run's
         # daemon (Windows, run 42586901056).
         self.opened.append(self.pane)
         self.checkout = worktree.resolve()
@@ -1120,10 +1144,7 @@ class Journey:
         worktree = self.runtime.probe / "worktrees-untrusted" / self.id
         # The prompt reaches the agent as Hide's own first input does: the
         # agent's prompt argument where its ladder starts with it, typed
-        # where Hide never launches one. OpenCode 2.4.2 started cold sends a
-        # `--prompt` before its configuration names the model, to its own
-        # hosted one (hand run 46094104848, Linux and macOS alike), the race
-        # its declaration types around.
+        # where Hide never launches one.
         typed = self.own_rungs and not self.launches()
         args, answer, attempts = self.spawn("journey-untrusted-" + self.id, repository, "journey-untrusted-" + self.id,
                                             worktree, prompt(value), brief=typed)
@@ -1170,7 +1191,7 @@ class Journey:
 
     def requests(self):
         """Model requests the run's sessions of this agent made."""
-        return model_requests(self.kind, self.paths, self.sessions)
+        return model_requests(self.kind, self.paths)
 
     def engine_view(self, worktree):
         """What the core holds for a refused spawn: its workspaces and whether

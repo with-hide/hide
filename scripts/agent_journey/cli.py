@@ -28,8 +28,8 @@ from agent_live_check.runtime import clean_env
 from agent_live_check.sandbox import WriteSandbox
 from agent_live_check.system import STOP_SIGNALS, WINDOWS, exe, git as git_program, launcher, tool_path
 
-from . import (ci, clis, cells, fake_lane, fake_model, fake_private, cli_cache, hook_records, memory, opencode_service,
-               profiles, update_policy)
+from . import (ci, clis, cells, fake_lane, fake_model, fake_private, cli_cache, hook_records, memory, profiles,
+               update_policy)
 from .controller import Controller
 from .contract import load_contract
 from .failure import FailureLogs, drop_on_pass
@@ -38,7 +38,7 @@ from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
 from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
-                    disable_hide_ai, opencode_model, operator_trust, route, update_check, wrapper)
+                    disable_hide_ai, operator_trust, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
 
@@ -190,29 +190,6 @@ def check_operator_trust(report, operator, run, when):
                 f"the candidate left Claude trust in the operator's {path} after its worktrees were removed: {', '.join(keys)}")
 
 
-def provider_keys(runtime, kind, names, environment=None):
-    """Private files holding the values of the variables `names` (by
-    provider) from the journey's own environment, for an agent's wrapper to
-    read at each start; under the probe, which the cleanup removes even when
-    it is unconfirmed. Returns the files by variable and the refusal of a
-    variable the environment does not carry, or None."""
-    environment = os.environ if environment is None else environment
-    for provider, variables in names.items():
-        missing = [name for name in variables if not environment.get(name)]
-        if missing:
-            return {}, (f"{kind}'s chosen provider {provider} reads {', '.join(missing)} from the environment, which "
-                        "the shell running the journey does not set; set it there and rerun")
-    variables = sorted({name for values in names.values() for name in values})
-    if not variables:
-        return {}, None
-    folder = runtime.probe / "keys" / kind
-    runtime.credential_roots.add(folder)
-    private_directory(folder)
-    for name in variables:
-        write_private(folder / name, environment[name].encode())
-    return {name: folder / name for name in variables}, None
-
-
 def git(runtime, args, cwd, tree_write=False):
     env = {**runtime.env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     runtime.owner.run([git_program(), *args], env=env, cwd=cwd, tree_write=tree_write)
@@ -288,7 +265,7 @@ def wait_kit(daemon, ids):
     return daemon.wait(report, KIT_SECONDS, "the kit to install each agent's hook")["failed"]
 
 
-def prepare_local(runtime, report, table, rows, measured, operator, root, fake, services, fake_key, dedicated=False):
+def prepare_local(runtime, report, table, rows, measured, operator, root, fake, fake_key, dedicated=False):
     """Local mode's guard, write sandbox and each agent's route; the agents
     ready to measure. With `fake` (each agent's fake model URL) no login is
     read or copied: each agent's private folder points it at the fake, with
@@ -322,26 +299,17 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue
         extra = fake_lane.configure(kind, runtime.home, fake[key], root, local=True, key=fake_key) if fake else None
-        keys = {}
         if extra is not None:
             agent["fake_env"] = sorted(extra)
         elif kind == "claude":
             claude_config(runtime.home, root)
         elif kind == "agy":
             agy_home(runtime.home, operator)
-        elif kind == "opencode":
-            keys, refusal = provider_keys(runtime, kind, opencode_model(operator, runtime.home / opencode_service.CONFIG))
-            agent["key_env"] = sorted(keys)
-            if refusal:
-                agent["login"] = refusal
-                cells.settle_agent(table, key, refusal)
-                continue
         private = runtime.home / entry["config"] if entry["config"] else None
         if private is not None and entry["copies"] and not fake:
             # Made before the CLI's first run: any run, `--version` included,
-            # makes its folders with the account's umask (OpenCode 2.0.29
-            # makes its XDG data folder 0755), and the login copy below
-            # refuses a folder that is not private.
+            # makes its folders with the account's umask, and the login copy
+            # below refuses a folder that is not private.
             private_directory(private)
         if not fake:
             # A fake's account carries the switch already (fake_lane.configure). After the agent's own
@@ -350,11 +318,8 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             if left_on:
                 agent["update_check"] = left_on
         launch = wrapper(runtime.bin, executables[key], operator, runtime.state, kind, runtime.home, sandbox,
-                         os.environ.get("PATH", ""), extra, keys, rows[key]["account_vars"])
+                         os.environ.get("PATH", ""), extra, rows[key]["account_vars"])
         environment = {**clean_env(), "HOME": str(operator), "TMPDIR": str(run / "agent-tmp")}
-        if kind == "opencode":
-            agent["service_port"] = opencode_service.configure(runtime.home / opencode_service.CONFIG)
-            services[key] = (launch, environment, agent["service_port"])
         _, version, _ = owner.run([str(launch), "--version"], env=environment, check=False)
         agent["version"] = version.strip()[:120]
         agent["pin"] = clis.pin(kind, agent["version"])
@@ -366,8 +331,8 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             recipe = {"id": key, "overlay": {"env": {}, "copies": entry["copies"], "settings": [],
                                              "provenance": entry["provenance"]}}
             try:
-                write_backs = [WriteBack(operator / source, private / name) for source, name in entry["copies"]
-                               if source not in entry.get("not_written_back", ())] if dedicated else []
+                write_backs = ([WriteBack(operator / source, private / name) for source, name in entry["copies"]]
+                               if dedicated else [])
                 agent["private_configuration"] = prepare_overlay(recipe, runtime.probe, operator, owner=owner,
                                                                  env=clean_env(), root=private)["copies"]
                 runtime.write_backs.extend(write_backs)
@@ -399,7 +364,7 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
     return sandbox, guard, ready
 
 
-def prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, services, fake_key):
+def prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, fake_key):
     """Only pinned, declared key-only CLIs may enter a private local HOME."""
     helper = runtime.checkout / "target/debug/examples/journey_cache"
     if not helper.is_file():
@@ -426,7 +391,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
     legacy_ready = []
     if fallback:
         legacy_sandbox, guard, legacy_ready = prepare_local(runtime, report, table, rows, fallback, operator,
-                                                           root, urls, services, fake_key)
+                                                           root, urls, fake_key)
         runtime.journey_sandboxes = [legacy_sandbox, sandbox]
         runtime.sandbox = sandbox
         for key in fallback:
@@ -452,9 +417,6 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
         launch = ci.wrapper(runtime, program, kind, tool_path(None), fake_env=extra, sandbox=sandbox,
                             account_vars=row["account_vars"])
         environment = {**clean_env(private=True), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}
-        if kind == "opencode":
-            agent["service_port"] = opencode_service.configure(runtime.home / opencode_service.CONFIG)
-            services[key] = (launch, environment, agent["service_port"])
         _, version, _ = runtime.owner.run([str(launch), "--version"], env=environment)
         agent["version"] = version.strip()[:120]
         agent["pin"] = clis.pin(kind, agent["version"])
@@ -469,7 +431,7 @@ def prepare_fake_local(runtime, report, table, rows, measured, operator, root, u
     return sandbox, guard, ready + legacy_ready
 
 
-def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, services, diagnostics=None):
+def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, diagnostics=None):
     """CI mode's agents in the disposable HOME, pointed at the fake model
     (`fake`, each agent's URL) or replaced by the fixture stand-ins; the
     agents ready to measure."""
@@ -497,8 +459,8 @@ def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, 
             program = diagnostic.launcher(runtime, program)
         journey_config = runtime.probe / f"fixture-{kind}.config" if fixture_bin else None
         installed = ci.runs_as_installed(rows[key], fixture_bin)
-        # The journey's own runs of an agent run as installed (`--version`,
-        # OpenCode's service) go through a wrapper no pane finds.
+        # The journey's own runs of an agent run as installed (`--version`)
+        # go through a wrapper no pane finds.
         launch = ci.wrapper(runtime, program, kind, os.environ.get("PATH", ""), journey_config, fake_env,
                             folder=runtime.run / "launchers" if installed else None,
                             account_vars=rows[key]["account_vars"])
@@ -507,9 +469,6 @@ def prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, fake, 
                                                                 journey_config, fake_env))
             agent["started_as"] = "installed"
         environment = {**clean_env(), "HOME": str(runtime.home), "TMPDIR": runtime.env["TMPDIR"]}
-        if kind == "opencode":
-            agent["service_port"] = opencode_service.configure(runtime.home / opencode_service.CONFIG)
-            services[key] = (launch, environment, agent["service_port"])
         _, version, _ = runtime.owner.run([str(launch), "--version"], env=environment, check=False)
         agent["version"] = version.strip()[:120]
         agent["pin"] = None if fixture_bin else clis.pin(kind, agent["version"])
@@ -635,8 +594,6 @@ def main(argv=None):
     watch = None
     # One fake model per agent, so each one's log counts that agent's requests alone.
     servers = {}
-    # Each OpenCode agent's program, environment and private server port, whose server the run ends.
-    services = {}
     diagnostics = []
     try:
         home = run / "probe/daemon-home"
@@ -671,13 +628,13 @@ def main(argv=None):
             # Before hided starts, which reads the file once.
             disable_hide_ai(runtime.home)
         if local and fake:
-            sandbox, guard, ready = prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, services, fake_key)
+            sandbox, guard, ready = prepare_fake_local(runtime, report, table, rows, measured, operator, root, urls, fake_key)
         elif local:
-            sandbox, guard, ready = prepare_local(runtime, report, table, rows, measured, operator, root, urls, services,
-                                                  fake_key, dedicated)
+            sandbox, guard, ready = prepare_local(runtime, report, table, rows, measured, operator, root, urls, fake_key,
+                                                  dedicated)
         else:
             sandbox, ready = None, prepare_ci(runtime, report, table, rows, measured, fixture_bin, root, urls,
-                                              services, diagnostics)
+                                              diagnostics)
         # Each agent's profile in an account of its own, in the profile file
         # before hided starts, so its first kit pass reaches that account.
         accounts = profiles.prepare(runtime, table, rows, ready, root, urls, fake_key) if fake else {}
@@ -730,8 +687,7 @@ def main(argv=None):
                                   sessions=(ROUTES[rows[key]["agent_cli"]]["sessions"](operator, runtime.home)
                                             if legacy else runtime.home),
                                   route=({**route(rows[key]["agent_cli"], runtime.home),
-                                          **({"fake_env": agent["fake_env"]} if fake else {}),
-                                          **({"key_env": agent["key_env"]} if agent.get("key_env") else {})} if legacy
+                                          **({"fake_env": agent["fake_env"]} if fake else {})} if legacy
                                          else {"args": [], "env": ci.route_names(rows[key]["agent_cli"], fixture_bin,
                                                                                  agent.get("fake_env"))}),
                                   composer_judge=composer_judge,
@@ -745,13 +701,6 @@ def main(argv=None):
                         if not servers[key].authenticated or servers[key].auth_failures:
                             refuse("fake_api_key_route_not_proven: " + key)
                     journey.close(keep=journey.pane)
-                if key in services:
-                    # Its pane closed at Sleep and opened again at Wake: one server must still serve it.
-                    running = opencode_service.ours(str(runtime.home))
-                    agent["opencode_servers_after_wake"] = running
-                    if running is not None and len(running) > 1:
-                        report.setdefault("product_findings", []).append(
-                            f"{len(running)} OpenCode servers of the run ran after Sleep and Wake: {running}")
                 untrusted_reason = (ROUTES[rows[key]["agent_cli"]]["untrusted"] if legacy else
                                     ci.FIXTURE_UNTRUSTED if fixture_bin else None)
                 if untrusted_reason:
@@ -775,17 +724,6 @@ def main(argv=None):
                     agent["refused_past_budget"] = servers[key].refused
                 agent["request_budget"] = request_budget(rows[key], args)
                 journey.close()
-                if key in services:
-                    # Its panes are closed and no later agent uses it: ended now, so the
-                    # server, which outlives every terminal, holds no memory under the
-                    # run's cap while the next agents run.
-                    launch, environment, port = services[key]
-                    try:
-                        with owner.teardown():
-                            agent["opencode_service"] = opencode_service.stop(launch, environment, port,
-                                                                              str(runtime.home), runtime.owner)
-                    except Exception as error:
-                        agent["opencode_service"] = {"port": port, "left": [f"stop failed: {error}"]}
     except Exception as error:
         # A stop the operator asked for is not a failure; the cells say "interrupted".
         if not isinstance(error, Cancelled):
@@ -797,19 +735,6 @@ def main(argv=None):
         for server in servers.values():
             server.shutdown()
             server.server_close()
-        for key, (launch, environment, port) in services.items():
-            # Before the owner closes: the server outlives every terminal, and the run started it.
-            # Its own stop runs past the run's deadline too, as the rest of the teardown does.
-            agent = next(row for row in report["agents"] if row["id"] == key)
-            if "opencode_service" in agent and not agent["opencode_service"]["left"]:
-                # Already ended once its agent's cells settled.
-                continue
-            try:
-                with owner.teardown():
-                    agent["opencode_service"] = opencode_service.stop(launch, environment, port,
-                                                                      str(runtime.home), runtime.owner)
-            except Exception as error:
-                agent["opencode_service"] = {"port": port, "left": [f"stop failed: {error}"]}
         if runtime:
             # The hooks' records, read where the candidate keeps them beside its
             # own state folder (`hook_records.folder`), in local mode too: HOME
@@ -850,17 +775,6 @@ def main(argv=None):
                     report["failures"].append({"type": "DiagnosticError", "reason": diagnostic.result["failure"]})
             except Exception as error:
                 report["failures"].append({"type": "DiagnosticError", "reason": type(error).__name__})
-        for key, (_, _, port) in services.items():
-            # The owner's close ended every process the run owns, the server
-            # included; one still answering now outlived the run.
-            service = next(row for row in report["agents"] if row["id"] == key)["opencode_service"]
-            if service["left"]:
-                service["left"] = opencode_service.left(port, str(runtime.home))
-                if not service["left"]:
-                    service["stopped_by"] = "the run's close"
-            if service["left"]:
-                report["failures"].append({"type": "CleanupError", "reason": "opencode_server_left: "
-                                           + json.dumps(service["left"])})
         # Hide AI's model requests, apart from the agents' budget: none in
         # local mode, where it is off, and counted in CI mode, where it is on.
         try:

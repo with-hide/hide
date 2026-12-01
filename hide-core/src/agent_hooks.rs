@@ -97,9 +97,9 @@ pub fn kit_update(
 
 /// The hook `dialect` speaks through, as a machine's kit reported it: Claude
 /// Code's and Codex's kit parts, or the hook piece on the agent's own row
-/// (OpenCode's plugin, Pi's and omp's extension, Grok's, Cursor's and
-/// agy's hook entries). This Mac's Claude Code and Codex hooks are read from their files
-/// instead (`hide_agent_hooks::Diagnosis`); the others have no other reading.
+/// (Pi's and omp's extension, Grok's, Cursor's and agy's hook entries). This
+/// Mac's Claude Code and Codex hooks are read from their files instead
+/// (`hide_agent_hooks::Diagnosis`); the others have no other reading.
 pub fn kit_hook_status(
     kit: &crate::model::KitSnapshot,
     dialect: HookDialect,
@@ -115,8 +115,7 @@ pub fn kit_hook_status(
     let state = match dialect {
         HookDialect::ClaudeCode => part(ComponentId::ClaudeCodeHook)?,
         HookDialect::Codex => part(ComponentId::CodexHook)?,
-        HookDialect::OpenCode
-        | HookDialect::Pi
+        HookDialect::Pi
         | HookDialect::Omp
         | HookDialect::Grok
         | HookDialect::Cursor
@@ -190,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_grok_and_cursor_panes_are_judged_by_the_hook_piece_on_their_own_kit_row() {
+    fn pi_grok_and_cursor_panes_are_judged_by_the_hook_piece_on_their_own_kit_row() {
         let piece = |state| crate::model::KitPieceSnapshot {
             state,
             why: None,
@@ -217,7 +216,6 @@ mod tests {
         use hide_agent_hooks::HookStatus;
         use hide_kit::ComponentState;
         for (dialect, id) in [
-            (HookDialect::OpenCode, "opencode"),
             (HookDialect::Pi, "pi"),
             (HookDialect::Omp, "omp"),
             (HookDialect::Grok, "grok"),

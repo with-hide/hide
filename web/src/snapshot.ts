@@ -2894,12 +2894,12 @@ export type AiProvider = {
   /** The connected device this row's agent runs on; null or absent is the core's own machine. */
   device_id?: string | null;
   label: string;
-  /** The id the logos key the same agent by: the install kit's adapter id (`claude-code`, `codex`, `grok`, `opencode`, `pi`, `antigravity`). */
+  /** The id the logos key the same agent by: the install kit's adapter id (`claude-code`, `codex`, `grok`, `pi`, `antigravity`). */
   agent: string;
   /** `ready`, `needs_login`, `usage_limited`, `not_installed`, `unavailable`, `unsupported`, or `unread`. */
   state: string;
   headline: string;
-  /** The provider layer's own reason code (`cannot_guarantee_read_only`, `model_not_offered:<model>`), never prose. */
+  /** The provider layer's own reason code (`model_not_offered:<model>`), never prose. */
   message: string | null;
   /** The agent's program was found. */
   installed: boolean;
@@ -3439,7 +3439,7 @@ export type ProjectSuggestions = {
   intro_seen: boolean;
   status: SuggestionsStatus;
   /** `suggestions_ai` (B19). */
-  ai: "ready" | "not_ready" | "cannot_investigate";
+  ai: "ready" | "not_ready";
   /** `suggestions_github` (D-41). */
   github: "connected" | "missing";
   settings: SuggestionSettings;
@@ -3451,7 +3451,7 @@ export type ProjectSuggestions = {
 };
 
 /** An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79); `contracts/snapshot-wire-enums.json` `desk_agent`. */
-export type DeskAgentId = "claude" | "codex" | "grok" | "opencode" | "pi" | "omp" | "agy";
+export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
 export type DeskAgentState = "checking" | "ready" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
 export type DeskHostState = "idle" | "starting" | "ready" | "thinking" | "stopped";
@@ -3503,7 +3503,7 @@ export type DeskItem =
    * `lines_cut` how many of its oldest lines a cap dropped; `mentions` are the sessions its text names as
    * `@session(<pane> <name>)`.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; /** A compaction the agent told outside its reply (OpenCode's `/compact`), shown as one line; absent otherwise. */ compaction?: DeskCompaction }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; mentions: DeskSessionChip[]; missions: DeskMissionMention[] }
   | { kind: "switch"; id: number; from: DeskAgentId | null; to: DeskAgentId; carried: "all" | "trimmed" | "none" }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /**
@@ -3606,8 +3606,6 @@ export type DeskJob = {
   /** The panes of a Conductor's workers. */
   workers: string[];
 };
-/** How a compaction the agent told outside its reply ended: done, or not with the agent's own reason. */
-export type DeskCompaction = { done: boolean; reason: string | null };
 
 /** One of the agent's own commands (ACP slash commands): `name` as the operator types it to run it (`/compact`, or Codex's `$skill` as the agent names it); `hint` is what follows it. */
 export type DeskCommand = { name: string; description: string; hint?: string };

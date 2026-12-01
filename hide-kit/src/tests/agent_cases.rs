@@ -910,7 +910,6 @@ fn a_folder_the_agent_makes_is_not_the_agent_being_installed() {
     for (program, id, folder) in [
         ("pi", "pi", ".pi/agent"),
         ("grok", "grok", ".grok"),
-        ("opencode", "opencode", ".config/opencode"),
         ("omp", "omp", ".omp/agent"),
     ] {
         let fixture = Fixture::new();
@@ -1115,7 +1114,6 @@ fn an_agent_older_than_its_minimum_version_gets_no_hook_plugin_or_extension() {
     let fixture = Fixture::new();
     let agents = [
         ("grok", "grok", ".grok"),
-        ("opencode", "opencode", ".config/opencode"),
         ("pi", "pi", ".pi/agent"),
         ("omp", "omp", ".omp/agent"),
         ("antigravity", "agy", ".gemini/config"),
@@ -1155,8 +1153,8 @@ fn an_agent_older_than_its_minimum_version_gets_no_hook_plugin_or_extension() {
             "{id}: Hide's file was written"
         );
         // The row says what to update and how: omp's and agy's installers
-        // leave their program in `~/.local/bin`, while a Grok, OpenCode or Pi
-        // there came from no way their vendors document, so it gets no
+        // leave their program in `~/.local/bin`, while a Grok or Pi there
+        // came from no way their vendors document, so it gets no
         // command.
         let command = match id {
             "omp" => Some("omp update"),
@@ -1393,23 +1391,19 @@ fn grok_gets_the_guidance_hook_with_the_switch_and_loses_it_with_it() {
 }
 
 #[test]
-fn claude_code_and_codex_do_everything_opencode_pi_omp_and_antigravity_collaborate_and_grok_is_partial()
- {
+fn claude_code_and_codex_do_everything_pi_omp_and_antigravity_collaborate_and_grok_is_partial() {
     use crate::agents::Feature::{self, *};
     // The expected rows come from the PRDs and the hook research, not from
     // the table: what Hide does for each agent in this build (D-10, B18;
-    // opencode-plugin D-11: OpenCode takes letters and is refused a launch,
-    // so it is no longer Basic, while no bell rings for it; grok-grok-hooks:
-    // Grok gets the opener guard and the subagent count from its official
-    // hooks (they never fire for a Task subagent, issue 911), takes no
-    // letters and stays Basic, and discards a session-start hook's output). The session-reader common contract B1/B6
-    // enables starts for the five agents besides Claude Code and Codex
-    // without enabling their future reader/sleep/fork features. The complete
-    // Pi and OMP slices add native title and exact sleep/fork beside the
-    // accepted extension's collaboration features (reader B1/B2/B3/B14, D13);
-    // the Grok slice adds the same to its hook features and Grok stays Basic;
-    // the OpenCode slice does the same beside its plugin.
-    let opencode = [Skill, Guidance, Letters, Memory, Sleep, Fork, Start, Titles];
+    // grok-grok-hooks: Grok gets the opener guard and the subagent count from
+    // its official hooks (they never fire for a Task subagent, issue 911),
+    // takes no letters and stays Basic, and discards a session-start hook's
+    // output). The session-reader common contract B1/B6 enables starts for
+    // the agents besides Claude Code and Codex without enabling their future
+    // reader/sleep/fork features. The complete Pi and OMP slices add native
+    // title and exact sleep/fork beside the accepted extension's
+    // collaboration features (reader B1/B2/B3/B14, D13); the Grok slice adds
+    // the same to its hook features and Grok stays Basic.
     // pi-omp-extension D-08, D-09, D-10: Pi and omp take letters and Memory
     // and are refused a launch through Hide's extension; only omp runs
     // subagents, and no bell rings for either. Their session readers add sleep, fork and titles.
@@ -1420,11 +1414,10 @@ fn claude_code_and_codex_do_everything_opencode_pi_omp_and_antigravity_collabora
     let antigravity = [
         Skill, Guidance, Letters, Bell, Memory, Sleep, Fork, Start, Titles,
     ];
-    let expected: [(&str, &[Feature], bool); 7] = [
+    let expected: [(&str, &[Feature], bool); 6] = [
         ("claude-code", &Feature::ALL, false),
         ("codex", &Feature::ALL, false),
         ("grok", &[Skill, Bell, Sleep, Fork, Start, Titles], true),
-        ("opencode", &opencode, false),
         ("pi", &pi, false),
         ("omp", &omp, false),
         ("antigravity", &antigravity, false),
@@ -1449,7 +1442,7 @@ fn claude_code_and_codex_do_everything_opencode_pi_omp_and_antigravity_collabora
 #[test]
 fn the_features_the_hook_gives_are_the_ones_a_hook_runtime_exists_for() {
     // Letters and Memory come from the six-event hook, a script file of
-    // Hide's (OpenCode's plugin, Pi's and omp's extension) or agy's hook
+    // Hide's (Pi's and omp's extension) or agy's hook
     // block, which answers its prompt event,
     // which the hook crate speaks a dialect for; the subagent count and the
     // opener guard also come from Grok's own hook file. An agent
@@ -1603,29 +1596,37 @@ fn grok_without_its_own_folder_gets_no_folder_and_its_row_says_why() {
     assert!(!fixture.home().join(".grok").exists());
 }
 
-fn opencode_plugin(fixture: &Fixture) -> PathBuf {
-    hide_agent_hooks::opencode::PLUGIN.path(fixture.home(), None)
+fn pi_extension(fixture: &Fixture) -> PathBuf {
+    hide_agent_hooks::pi_extension::PI_PLUGIN.path(fixture.home(), None)
+}
+
+/// An operator's edit of Hide's extension: a line added at its end.
+fn edited_extension(fixture: &Fixture) -> String {
+    format!(
+        "{}// the operator's line\n",
+        std::fs::read_to_string(pi_extension(fixture)).unwrap()
+    )
 }
 
 #[test]
-fn opencode_switched_on_gets_hides_plugin_beside_herdrs_and_reads_installed() {
+fn pi_switched_on_gets_hides_extension_beside_herdrs_and_reads_installed() {
     let fixture = Fixture::new();
-    install(&fixture, "opencode", ".config/opencode");
+    install(&fixture, "pi", ".pi/agent");
     let herdr = fixture
         .home()
-        .join(".config/opencode/plugins/herdr-agent-state.js");
+        .join(".pi/agent/extensions/herdr-agent-state.ts");
     std::fs::create_dir_all(herdr.parent().unwrap()).unwrap();
-    std::fs::write(&herdr, b"herdr's plugin").unwrap();
+    std::fs::write(&herdr, b"herdr's extension").unwrap();
 
-    let report = apply(&fixture.target, &Scope::agents(["opencode"], []));
+    let report = apply(&fixture.target, &Scope::agents(["pi"], []));
 
-    let opencode = agent(&report, "opencode");
-    let hook = opencode.hook.as_ref().unwrap();
-    assert_eq!(hook.state, ComponentState::Installed, "{opencode:?}");
-    assert_eq!(hook.location.as_deref(), opencode_plugin(&fixture).to_str());
+    let pi = agent(&report, "pi");
+    let hook = pi.hook.as_ref().unwrap();
+    assert_eq!(hook.state, ComponentState::Installed, "{pi:?}");
+    assert_eq!(hook.location.as_deref(), pi_extension(&fixture).to_str());
     assert_eq!(
-        std::fs::read_to_string(opencode_plugin(&fixture)).unwrap(),
-        hide_agent_hooks::opencode::V1.text(
+        std::fs::read_to_string(pi_extension(&fixture)).unwrap(),
+        hide_agent_hooks::pi_extension::PI.text(
             hide_agent_hooks::route::HookTarget::new(
                 &fixture.target.kit_dir.join("hide-agent-hooks"),
                 &crate::layout::state_dir_from_process(fixture.home()),
@@ -1634,115 +1635,107 @@ fn opencode_switched_on_gets_hides_plugin_beside_herdrs_and_reads_installed() {
             .unwrap()
         )
     );
-    assert_eq!(std::fs::read(&herdr).unwrap(), b"herdr's plugin");
+    assert_eq!(std::fs::read(&herdr).unwrap(), b"herdr's extension");
     assert!(
         record(&fixture)["installed"]
             .as_array()
             .unwrap()
-            .contains(&json!("hook:opencode"))
+            .contains(&json!("hook:pi"))
     );
 }
 
 #[test]
-fn an_edited_opencode_plugin_reads_outdated_and_stays_until_reinstall() {
+fn an_edited_pi_extension_reads_outdated_and_stays_until_reinstall() {
     let fixture = Fixture::new();
-    install(&fixture, "opencode", ".config/opencode");
-    apply(&fixture.target, &Scope::agents(["opencode"], []));
-    let edited = std::fs::read_to_string(opencode_plugin(&fixture))
-        .unwrap()
-        .replace("RUNNING_LIMIT = 8", "RUNNING_LIMIT = 3");
-    std::fs::write(opencode_plugin(&fixture), &edited).unwrap();
+    install(&fixture, "pi", ".pi/agent");
+    apply(&fixture.target, &Scope::agents(["pi"], []));
+    let edited = edited_extension(&fixture);
+    std::fs::write(pi_extension(&fixture), &edited).unwrap();
 
     let report = apply(&fixture.target, &Scope::automatic());
 
-    let hook = agent(&report, "opencode").hook.clone().unwrap();
+    let hook = agent(&report, "pi").hook.clone().unwrap();
     assert_eq!(hook.state, ComponentState::Outdated);
     assert!(hook.reason.unwrap().contains("edited"));
     assert_eq!(
-        std::fs::read_to_string(opencode_plugin(&fixture)).unwrap(),
+        std::fs::read_to_string(pi_extension(&fixture)).unwrap(),
         edited
     );
 
     // Reinstall is the agent's switch made again.
-    let report = apply(&fixture.target, &Scope::agents(["opencode"], []));
+    let report = apply(&fixture.target, &Scope::agents(["pi"], []));
     assert_eq!(
-        agent(&report, "opencode").hook.as_ref().unwrap().state,
+        agent(&report, "pi").hook.as_ref().unwrap().state,
         ComponentState::Installed
     );
 }
 
 #[test]
-fn switching_opencode_off_removes_only_an_unedited_plugin() {
+fn switching_pi_off_removes_only_an_unedited_extension() {
     let fixture = Fixture::new();
-    install(&fixture, "opencode", ".config/opencode");
-    apply(&fixture.target, &Scope::agents(["opencode"], []));
+    install(&fixture, "pi", ".pi/agent");
+    apply(&fixture.target, &Scope::agents(["pi"], []));
 
-    let report = apply(&fixture.target, &Scope::agents([], ["opencode"]));
+    let report = apply(&fixture.target, &Scope::agents([], ["pi"]));
 
     assert_eq!(
-        agent(&report, "opencode").hook.as_ref().unwrap().state,
+        agent(&report, "pi").hook.as_ref().unwrap().state,
         ComponentState::Off
     );
-    assert!(!opencode_plugin(&fixture).exists());
+    assert!(!pi_extension(&fixture).exists());
     assert!(
         !record(&fixture)["installed"]
             .as_array()
             .unwrap()
-            .contains(&json!("hook:opencode"))
+            .contains(&json!("hook:pi"))
     );
 
-    // An edited plugin is the operator's: switching off leaves it.
-    apply(&fixture.target, &Scope::agents(["opencode"], []));
-    let edited = std::fs::read_to_string(opencode_plugin(&fixture))
-        .unwrap()
-        .replace("RUNNING_LIMIT = 8", "RUNNING_LIMIT = 3");
-    std::fs::write(opencode_plugin(&fixture), &edited).unwrap();
-    apply(&fixture.target, &Scope::agents([], ["opencode"]));
+    // An edited extension is the operator's: switching off leaves it.
+    apply(&fixture.target, &Scope::agents(["pi"], []));
+    let edited = edited_extension(&fixture);
+    std::fs::write(pi_extension(&fixture), &edited).unwrap();
+    apply(&fixture.target, &Scope::agents([], ["pi"]));
     assert_eq!(
-        std::fs::read_to_string(opencode_plugin(&fixture)).unwrap(),
+        std::fs::read_to_string(pi_extension(&fixture)).unwrap(),
         edited
     );
 }
 
 #[test]
-fn opencode_without_its_config_folder_gets_no_folder_made_and_says_why() {
+fn pi_without_its_own_folder_gets_no_folder_made_and_says_why() {
     let fixture = Fixture::new();
-    executable(&fixture.home().join(".local/bin/opencode"), "#!/bin/sh\n");
+    executable(&fixture.home().join(".local/bin/pi"), "#!/bin/sh\n");
 
-    let report = apply(&fixture.target, &Scope::agents(["opencode"], []));
+    let report = apply(&fixture.target, &Scope::agents(["pi"], []));
 
-    let hook = agent(&report, "opencode").hook.clone().unwrap();
+    let hook = agent(&report, "pi").hook.clone().unwrap();
     assert_eq!(hook.state, ComponentState::Absent);
     assert!(hook.reason.unwrap().contains("has not created"));
     // The screen words the cause with the folder; the sentence above is the log's.
     let why = hook.why.unwrap();
     assert_eq!(why.cause, crate::PartCause::NotCreatedYet);
-    assert!(why.value.unwrap().ends_with(".config/opencode"));
-    assert!(!fixture.home().join(".config/opencode").exists());
+    assert!(why.value.unwrap().ends_with(".pi/agent"));
+    assert!(!fixture.home().join(".pi/agent").exists());
 }
 
 #[test]
-fn a_plugin_named_like_hides_that_hide_did_not_write_is_left_alone() {
+fn an_extension_named_like_hides_that_hide_did_not_write_is_left_alone() {
     let fixture = Fixture::new();
-    install(&fixture, "opencode", ".config/opencode");
-    std::fs::create_dir_all(opencode_plugin(&fixture).parent().unwrap()).unwrap();
-    std::fs::write(
-        opencode_plugin(&fixture),
-        "export const Mine = async () => ({})\n",
-    )
-    .unwrap();
+    install(&fixture, "pi", ".pi/agent");
+    std::fs::create_dir_all(pi_extension(&fixture).parent().unwrap()).unwrap();
+    std::fs::write(pi_extension(&fixture), "export default function () {}\n").unwrap();
 
-    let report = apply(&fixture.target, &Scope::agents(["opencode"], []));
+    let report = apply(&fixture.target, &Scope::agents(["pi"], []));
 
-    let hook = agent(&report, "opencode").hook.clone().unwrap();
+    let hook = agent(&report, "pi").hook.clone().unwrap();
     assert_eq!(hook.state, ComponentState::Absent);
     assert!(hook.reason.unwrap().contains("did not write"));
     assert_eq!(
-        std::fs::read_to_string(opencode_plugin(&fixture)).unwrap(),
-        "export const Mine = async () => ({})\n"
+        std::fs::read_to_string(pi_extension(&fixture)).unwrap(),
+        "export default function () {}\n"
     );
-    apply(&fixture.target, &Scope::agents([], ["opencode"]));
-    assert!(opencode_plugin(&fixture).exists());
+    apply(&fixture.target, &Scope::agents([], ["pi"]));
+    assert!(pi_extension(&fixture).exists());
 }
 
 /// Switching Pi off takes out the folder trust Hide recorded for the

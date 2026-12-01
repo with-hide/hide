@@ -43,8 +43,6 @@ export function useHideAiWords() {
         };
       case "not_installed":
         return { tone: "warn", text: t("hideAi.state.notInstalled") };
-      case "read_only":
-        return { tone: "warn", text: t("hideAi.state.readOnly") };
       case "unsupported":
         return { tone: "warn", text: t("hideAi.state.unsupported") };
       case "unread":

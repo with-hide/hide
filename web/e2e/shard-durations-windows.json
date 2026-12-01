@@ -19,8 +19,6 @@
   "agent-start-platform.spec.ts › grok starts through spawn with a visible state": 10.8,
   "agent-start-platform.spec.ts › omp starts from a typed command with a visible state": 7.4,
   "agent-start-platform.spec.ts › omp starts through spawn with a visible state": 10.6,
-  "agent-start-platform.spec.ts › opencode starts from a typed command with a visible state": 7.3,
-  "agent-start-platform.spec.ts › opencode starts through spawn with a visible state": 10.6,
   "agent-start-platform.spec.ts › pi starts from a typed command with a visible state": 7.3,
   "agent-start-platform.spec.ts › pi starts through spawn with a visible state": 10.7,
   "browser-launch.spec.ts › test browser startup preserves defaults and the Windows loopback fix": 0.0,

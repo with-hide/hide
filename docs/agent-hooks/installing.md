@@ -12,12 +12,11 @@ Its own records are the exception: they stay in the state folder of the daemon t
 | --- | --- |
 | Claude Code | `~/.claude/settings.json` |
 | Codex | `~/.codex/hooks.json` |
-| OpenCode | `~/.config/opencode/plugins/hide.js` and `~/.config/opencode/plugins/hide-opencode/` (see [OpenCode: Hide's plugin](opencode-pi.md#opencode-hides-plugin)) |
-| Pi | `~/.pi/agent/extensions/hide.ts` (see [Pi and omp: Hide's extension](opencode-pi.md#pi-and-omp-hides-extension)) |
+| Pi | `~/.pi/agent/extensions/hide.ts` (see [Pi and omp: Hide's extension](pi-omp.md#pi-and-omp-hides-extension)) |
 | omp | `~/.omp/agent/extensions/hide.ts` (same section) |
 | Grok | `~/.grok/hooks/hide.json`, Hide's own file ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)) |
 
-On Windows `~` is the account's profile folder (`%USERPROFILE%`), where Claude Code, Codex, Grok keeps these files and OpenCode, Pi and omp load their plugins and extensions from.
+On Windows `~` is the account's profile folder (`%USERPROFILE%`), where Claude Code, Codex, Grok keeps these files and Pi and omp load their extensions from.
 Beside the hooks, Hide records Claude Code's, Codex's, agy's, Grok's, Pi's and Qwen Code's own folder trust for the worktree or automation folder it starts that agent in, in each agent's own file ([Folder trust for the folders Hide starts agents in](folder-trust-and-mcp.md#folder-trust-for-the-folders-hide-starts-agents-in)).
 It also writes the MCP servers the operator keeps in Hide's store into each agent's own MCP file, one entry per server, and takes them out again ([MCP servers](folder-trust-and-mcp.md#mcp-servers)).
 
@@ -59,8 +58,8 @@ The helper sends its own hook requests to the daemon of this state folder when `
 The installer rejects relative, non-UTF-8, NUL-containing or oversized state paths before writing an entry.
 Without a nonempty explicit `HIDE_STATE_DIR`, a malformed, relative or duplicate captured route fails the call rather than falling back to another daemon.
 This covers an app opened from the Dock without `XDG_STATE_HOME` while an agent's shell exports it, and agents whose hooks do not inherit Hide's environment.
-The current Grok and agy entries, Pi and omp extensions, and both OpenCode server plugins use the same rule; the kit updates their owned entries through its normal pass and records the exact route-bearing Codex command as trusted.
-The install versions are Claude Code and Codex 11, Grok 9, agy 10, Pi and omp 12, OpenCode V1 11, OpenCode's server plugin 5 and its TUI plugin 3.
+The current Grok and agy entries and the Pi and omp extensions use the same rule; the kit updates their owned entries through its normal pass and records the exact route-bearing Codex command as trusted.
+The install versions are Claude Code and Codex 11, Grok 9, agy 10, and Pi and omp 12.
 Every kit pass compares the captured folder with the running daemon's folder, so a state move or a daemon started with another environment rewrites an unedited generated command without another version bump.
 The account kit records which daemon state folder owns those commands; a different daemon sharing that HOME cannot change them while the recorded owner's lifetime lock is held.
 File identity treats aliases or case changes of the same state folder as the same owner.
@@ -169,9 +168,9 @@ Install and remove are deliberately not CLI subcommands: writing to the operator
 
 An account can hold more than one Hide installation: the desktop app, one per account and named `app`; a device helper another machine's Hide put under a helper root, or a build Hide placed there, named `root:<helper root>` (`hide_agent_hooks::route::install_of_root`); and a login item's core run from `~/.hide/core` with no app, as on a machine connected as a server, named `root:<home>/.hide/core`.
 Each installation's kit writes its own entries and acts only in its own panes, so a Windows PC that runs Hide and is also a Mac's device keeps both sets of agents reporting.
-Every entry carries its installation (`--install-b64`), and OpenCode's, Pi's and omp's plugin files carry it in their names: the app's keep the names earlier builds wrote, and another installation's add a 16-hex mark (`route::mark`).
+Every entry carries its installation (`--install-b64`), and Pi's and omp's extension files carry it in their names: the app's keep the names earlier builds wrote, and another installation's add a 16-hex mark (`route::mark`).
 A pass judges, installs and takes out only its own entries: those that name its installation, those an earlier build wrote without naming one, which read as an older version and are replaced, and those whose helper is gone.
-A device helper's first pass takes out the plugin files its earlier build wrote under the app's names.
+A device helper's first pass takes out the extension files its earlier build wrote under the app's names.
 A third kind is another machine's work on this account, a guest's (PRD device-connect-iroh D-77 (4), [ARCHITECTURE.md](../ARCHITECTURE.md#a-guests-hook-entries)): its builds sit under that guest's install root in the host's state folder, and it is named `guest-root:<install root>` (`route::install_of_guest_root`, which `hide_kit::layout::install_of_root` picks for a folder spelled as a guest's install root), and its kit keeps the hook entries and plugin files and nothing else (`hide_kit::guest_target`, `KitTarget::hooks_only`).
 It takes no `hide` command or `PATH` link, writes and removes no skill, which every Hide of the account shares, and retires no old layout; the host's Hide takes its entries out by that name when nothing of the guest runs on the machine (`hide_kit::remove_guest`), so the name's start is in `contracts/peer-link.json` for the two builds to spell alike.
 A guest's entries are on the account while its node runs, and every pane of a guest's installation names it, so a guest's entry acts in its own panes alone: in a pane of another installation and in a place that names none, a terminal outside Hide among them, its helper reads its environment and arguments, says nothing and ends, with no file or socket touched (`route::foreign_pane`).
@@ -227,7 +226,7 @@ What stays shared: the skill stubs and the folder trust Hide records for Grok, a
 
 ### Profile accounts
 
-A profile whose account is not its agent's default ([ARCHITECTURE.md](../ARCHITECTURE.md#agent-profiles-and-accounts)) gets the agent's pieces in that account too: its hook (the entries in the hook file, Grok's and agy's hook files, or the plugin or extension script) and, for an agent that keeps its skills in its own folder (Claude Code), Hide's skill stubs.
+A profile whose account is not its agent's default ([ARCHITECTURE.md](../ARCHITECTURE.md#agent-profiles-and-accounts)) gets the agent's pieces in that account too: its hook (the entries in the hook file, Grok's and agy's hook files, or the extension script) and, for an agent that keeps its skills in its own folder (Claude Code), Hide's skill stubs.
 The skill folder every agent shares (`~/.agents/skills`) is the default account's alone, so a profile adds nothing there.
 Every place comes from `hide_agent_adapter::resolve` for a node that honours none of the agent's variables, and the hook code takes it as an `AccountAt` (`hide-agent-hooks/src/account.rs`), so neither crate names an account folder.
 A pass reads the profiles from the node's profile file ([ARCHITECTURE.md](../ARCHITECTURE.md#the-nodes-profile-file)), the ones in use and the ones being removed, once it holds the account's lock (`KitTarget::profiles`, a `ProfileSource`), so it installs and takes out by the file as it is while it writes; every change of the file is followed by a pass of its own. It answers each profile's place and pieces (`ProfileReport`, `hide-kit/src/targets.rs`).

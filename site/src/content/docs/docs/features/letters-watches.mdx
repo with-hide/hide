@@ -98,10 +98,10 @@ Letters have no keyboard shortcut. **Deliver now** and **Done** are buttons.
 
 Quoted from the rows named below in `docs/INSTALL.md`, "What each system supports". A letter's path depends on the agent, so the table has one row per agent.
 
-- **Letters and watches, agent registration and spawning, and agent sleep.** macOS and Linux: "supported: all seven measured agents pass spawning, letters, `sleep_wake`, same-session `resume` and independent-session `fork` on the fake model". Windows: the same, plus "a draft that prevents quitting on the agent's own keys still leaves the forced-termination wake gap unverified by this run".
+- **Letters and watches, agent registration and spawning, and agent sleep.** macOS and Linux: "supported: all six measured agents pass spawning, letters, `sleep_wake`, same-session `resume` and independent-session `fork` on the fake model". Windows: the same, plus "a draft that prevents quitting on the agent's own keys still leaves the forced-termination wake gap unverified by this run".
 - **Letters to an agent while it works, per agent.**
   - Claude Code and Codex: macOS "supported mid-turn"; Windows and Linux "supported at rest ... mid-turn reading is unverified".
-  - OpenCode and omp: macOS "supported mid-turn"; Windows and Linux "supported on the next prompt ... tool-result delivery is implemented and fixture-tested but unverified in a real mid-turn session".
+  - omp: macOS "supported mid-turn"; Windows and Linux "supported on the next prompt ... tool-result delivery is implemented and fixture-tested but unverified in a real mid-turn session".
   - Pi and Antigravity: every system "supported on the next prompt"; mid-turn delivery is unverified.
   - Grok: every system "supported at rest ... mid-turn `PreToolUse` delivery and picker safety are not measured by this journey".
 - **A letter held on a possible draft goes in once the composer reads empty.** macOS: "supported for Claude Code and Codex, the agents a bell rings ... narrow panes and the light theme are unverified". Windows: "unverified ... no composer of a real agent has been read on Windows"; it closes when the agent journey's composer cell passes on the Windows lane. Linux: "unverified: the same"; it closes when that cell passes on the Linux lane.

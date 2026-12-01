@@ -86,20 +86,6 @@ fn agents() -> Vec<Agent> {
             table: &["mcpServers"],
         },
         Agent {
-            kind: "opencode",
-            file: ".config/opencode/opencode.json",
-            original: "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"model\": \"x/y\",\n  \"mcp\": {\n    \"mine\": {\"type\": \"local\", \"command\": [\"my-tool\"]}\n  }\n}\n",
-            toml: false,
-            local: json!({
-                "type": "local",
-                "command": ["npx", "-y", "@modelcontextprotocol/server-github"],
-                "environment": {"GITHUB_TOKEN": KEY}
-            }),
-            http: json!({"type": "remote", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer lin"}}),
-            sse: None,
-            table: &["mcp"],
-        },
-        Agent {
             kind: "codex",
             file: ".codex/config.toml",
             original: "# my settings\nmodel = \"gpt-5\"\n\n[mcp_servers.mine]\ncommand = \"my-tool\" # mine\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n",
@@ -466,12 +452,7 @@ fn writing_the_same_server_again_changes_no_byte_and_a_new_key_rewrites_it() {
             agent.kind
         );
         let entry = &servers(&agent, &path)["github"];
-        let env = if agent.kind == "opencode" {
-            "environment"
-        } else {
-            "env"
-        };
-        assert_eq!(entry[env]["GITHUB_TOKEN"], "ghp_new", "{}", agent.kind);
+        assert_eq!(entry["env"]["GITHUB_TOKEN"], "ghp_new", "{}", agent.kind);
     }
 }
 
@@ -700,45 +681,6 @@ fn a_key_that_is_missing_or_runs_a_command_writes_nothing() {
             agent.kind
         );
     }
-}
-
-#[test]
-fn opencodes_second_shape_is_read_and_a_server_written_from_it_moves_to_the_first() {
-    let agent = agents()
-        .into_iter()
-        .find(|agent| agent.kind == "opencode")
-        .unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let file = default_file(&agent, home.path());
-    let path = home.path().join(agent.file);
-    let original =
-        "{\"mcp\": {\"servers\": {\"github\": {\"type\": \"local\", \"command\": [\"gh-mcp\"]}}}}";
-    write(&path, original);
-    let found = mcp::entries(&file).unwrap();
-    assert_eq!(
-        found
-            .iter()
-            .map(|found| found.name.as_str())
-            .collect::<Vec<_>>(),
-        ["github"],
-        "the second shape's table is no server of the first"
-    );
-    // A server named like OpenCode 2's table cannot be written beside it.
-    let (server, keys) = github();
-    let mut named_servers = server.clone();
-    named_servers.name = "servers".to_owned();
-    assert!(!mcp::takes_name(file.format(), "servers"));
-    assert_eq!(
-        mcp::write(&file, &named_servers, &keys).unwrap(),
-        Written::Unsupported
-    );
-    assert_eq!(mcp::write(&file, &server, &keys).unwrap(), Written::Written);
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(written["mcp"]["github"], agent.local);
-    // The second shape's table, emptied by the move, goes.
-    assert_eq!(written["mcp"].get("servers"), None);
-    assert!(mcp::remove(&file, "github").unwrap());
-    assert!(mcp::entries(&file).unwrap().is_empty());
 }
 
 #[test]

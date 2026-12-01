@@ -261,7 +261,9 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
             &mut mac,
             &[
                 ("codex", true, true),
-                ("opencode", true, false),
+                ("grok", true, false),
+                // What a Mac on a build before 1.3.0 still lists.
+                ("opencode", true, true),
                 ("pi", true, true),
             ],
         );
@@ -282,7 +284,7 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
             &mut mini,
             &[
                 ("codex", true, false),
-                ("opencode", true, true),
+                ("grok", true, true),
                 ("pi", false, false),
             ],
         );
@@ -331,12 +333,18 @@ fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
         ui.conductor_settings.candidates[0].profile,
         Some(hide_agent_adapter::ProfileId("mini-work".to_owned()))
     );
-    // Codex is switched on and OpenCode off through the Mac mini's kit,
-    // which finishes them; pi is not installed here, so nothing is asked of it.
+    // Codex is switched on and Grok off through the Mac mini's kit, which
+    // finishes them; pi is not installed here and OpenCode is no agent of
+    // this build, so nothing is asked of either.
     let pending = mini.local_kit_pending.as_ref().unwrap();
     assert!(pending.agent_on.contains("codex"));
-    assert!(pending.agent_off.contains("opencode"));
-    assert!(!pending.agent_on.contains("pi") && !pending.agent_off.contains("pi"));
+    assert!(pending.agent_off.contains("grok"));
+    for agent in ["pi", "opencode"] {
+        assert!(
+            !pending.agent_on.contains(agent) && !pending.agent_off.contains(agent),
+            "{agent}"
+        );
+    }
 }
 
 /// Labs is written only where Desk runs: a machine without Desk fails the

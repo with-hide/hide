@@ -42,7 +42,6 @@ mod codex;
 mod cursor;
 mod grok;
 mod hide_call;
-mod opencode;
 mod pi;
 
 pub use hide_call::{
@@ -178,8 +177,6 @@ pub struct ThreadRequest {
 enum Reader {
     /// One JSON record per line.
     Lines(Lines),
-    /// OpenCode's database, both of its schemas.
-    OpenCode,
     /// Cursor's content-addressed chat store.
     Cursor,
     /// Declared unreadable; the adapter row says why. Every format has a
@@ -222,7 +219,6 @@ const fn reader(format: SessionFormat) -> Reader {
         SessionFormat::Codex => Reader::Lines(codex::LINES),
         SessionFormat::Grok => Reader::Lines(grok::LINES),
         SessionFormat::Pi | SessionFormat::Omp => Reader::Lines(pi::LINES),
-        SessionFormat::OpenCode => Reader::OpenCode,
         SessionFormat::Antigravity => Reader::Lines(antigravity::LINES),
         SessionFormat::Cursor => Reader::Cursor,
     }
@@ -235,8 +231,7 @@ pub const fn reads(format: SessionFormat) -> bool {
 
 /// The page of `agent`'s session that ends at `before`, or its newest page.
 ///
-/// OpenCode's database is read for the root session `scope` names. A file
-/// format reads `path`, which must lie in the agent's session folder
+/// A format reads `path`, which must lie in the agent's session folder
 /// and, for a format that proves its owner from native records, belong to
 /// `scope`. A read that cannot answer returns a named refusal, never an
 /// empty page: a format declared unreadable, a missing or replaced file, a
@@ -293,16 +288,6 @@ pub fn read_pane_thread(
     }
     if !reads(request.agent.format()) {
         return Err("thread_unsupported".into());
-    }
-    if request.agent == Agent::OpenCode {
-        if request.reference_kind != "id" {
-            return Err("session_kind_unsupported".into());
-        }
-        let scope = SessionReadScope {
-            id: request.reference_value.clone(),
-            cwd: request.cwd.clone().ok_or("session_route_unconfirmed")?,
-        };
-        return read_page(accounts, request.agent, None, &scope, &request.read);
     }
     let (path, confirmed) = crate::label_transcript::locate_confirmed(
         accounts,
@@ -382,7 +367,6 @@ fn read_records(
     let ends = agent.reports_background_ends();
     match reader(agent.format()) {
         Reader::Unsupported => Err(ReadRefusal::from("thread_unsupported")),
-        Reader::OpenCode => opencode::read(accounts, scope, read, ends),
         Reader::Cursor => {
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
             crate::inside_session_root(accounts, &[agent], path)
