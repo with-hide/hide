@@ -13,6 +13,7 @@
       "highlights": [
         {
           "drawing": "conversation",
+          "measure": "hide_feature_used:pane_conversation",
           "chapter": "conversation",
           "settings": null,
           "text": {
@@ -36,6 +37,7 @@
         },
         {
           "drawing": "answer",
+          "measure": "hide_feature_used:phone_answer",
           "chapter": null,
           "settings": null,
           "links": [
@@ -79,6 +81,7 @@
         },
         {
           "drawing": "connect",
+          "measure": "hide_device_connected",
           "chapter": "connect",
           "settings": null,
           "text": {
