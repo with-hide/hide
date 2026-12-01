@@ -125,6 +125,7 @@ pub(crate) mod session_archive;
 mod session_command;
 mod session_state;
 mod session_thread;
+mod settings_copy;
 mod snapshot_delta;
 mod ssh_hosts;
 pub(crate) mod start_hook;

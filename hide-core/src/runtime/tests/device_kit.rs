@@ -3000,6 +3000,7 @@ fn a_paired_machine_ready_over_ssh_sends_path_ssh_once() {
         opens: Some(PeerOpens::Active),
         opened_by: None,
         connected: true,
+        settings_copy: false,
         path: Some(path),
         reason: None,
         update: None,

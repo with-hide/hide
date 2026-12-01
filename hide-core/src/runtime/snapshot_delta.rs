@@ -202,6 +202,9 @@ impl Runtime {
         self.refresh_plans();
         // The 제안 tab follows Hide AI's readiness and GitHub's answer.
         self.refresh_suggestions();
+        // A copy of another machine's settings forgets a machine that left
+        // and reads what is left to do here; with no copy it reads nothing.
+        self.refresh_settings_copy();
         // The pane floor's answers follow the layouts, the text scales and
         // the tabs on screen (`pane_floor`).
         self.refresh_pane_floor();

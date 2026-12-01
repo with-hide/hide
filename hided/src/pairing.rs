@@ -2952,6 +2952,7 @@ fn rows(
                 opens: Some(opens),
                 opened_by: None,
                 connected: link.is_some(),
+                settings_copy: link.as_ref().is_some_and(copies_settings),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -2996,6 +2997,7 @@ fn rows(
                 opens: None,
                 opened_by,
                 connected: link.is_some(),
+                settings_copy: link.as_ref().is_some_and(copies_settings),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3069,6 +3071,12 @@ fn name_one(mut paired: Vec<Paired>, text: &str) -> Result<Paired, &'static str>
     }
 }
 
+/// Whether both builds of a connection named `settings_copy` (mission-121):
+/// only then may one ask the other for its settings.
+fn copies_settings(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::SETTINGS_COPY)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3109,6 +3117,7 @@ mod tests {
             opens: opens.then_some(PeerOpens::Active),
             opened_by: opened_by.then_some(PeerOpenedBy::Active),
             connected: false,
+            settings_copy: false,
             path: None,
             reason: None,
             update: None,

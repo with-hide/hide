@@ -7097,6 +7097,22 @@ pub(crate) fn default_font_size() -> f32 {
     13.0
 }
 
+/// The bounds of Appearance's Interface text slider, in CSS pixels
+/// (`FONT_SIZE_MIN` and `FONT_SIZE_MAX` in `web/src/settings.ts`).
+pub const FONT_SIZE_MIN: f32 = 11.0;
+pub const FONT_SIZE_MAX: f32 = 17.0;
+
+pub(crate) fn font_size_fits(size: f32) -> bool {
+    (FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&size)
+}
+
+/// Whether `hex` is an accent Appearance can choose: `#` and six hex digits.
+pub(crate) fn accent_hex_fits(hex: &str) -> bool {
+    hex.len() == 7
+        && hex.starts_with('#')
+        && hex[1..].chars().all(|digit| digit.is_ascii_hexdigit())
+}
+
 /// The bounds of Appearance's Terminal text slider, in CSS pixels; the
 /// default is the `--text-terminal-base` token every terminal drew before
 /// the setting existed.
@@ -8597,6 +8613,11 @@ pub struct StatusSnapshot {
     /// agent-profiles B2-B13); absent until one was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_profile_answer: Option<crate::agent_profiles::ProfileAnswer>,
+    /// Each machine that asked to copy its settings onto this one, by its
+    /// key, while it is connected (mission-121, `settings_copy`): its
+    /// preview, how each chosen item ended and what is left to do here.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings_copy: BTreeMap<String, crate::settings_copy::SettingsCopy>,
     /// What the latest store requests came to, oldest first, at most
     /// `kit_store::ANSWER_LIMIT` (PRD skill-mcp-manager): a request finds its
     /// own by id.
@@ -9424,6 +9445,7 @@ impl Snapshot {
                 ssh_hosts: SshHostsSnapshot::default(),
                 machine_profiles: MachineProfilesSnapshot::default(),
                 agent_profile_answer: None,
+                settings_copy: BTreeMap::new(),
                 store_answers: Vec::new(),
                 store_asks: Vec::new(),
                 diagnostics: Vec::new(),
@@ -10629,6 +10651,81 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "profiles_state", &profiles_states);
         checked.insert("profiles_state");
+
+        {
+            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome};
+            for variant in Item::ALL {
+                match variant {
+                    Item::Appearance
+                    | Item::Mission
+                    | Item::Models
+                    | Item::HideAi
+                    | Item::SleepAfter
+                    | Item::IssueLink
+                    | Item::Labs
+                    | Item::Agents
+                    | Item::Profiles => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_item", &Item::ALL);
+            checked.insert("settings_copy_item");
+            let states = [
+                CopyState::Asking,
+                CopyState::Offered,
+                CopyState::Failed,
+                CopyState::Applying,
+                CopyState::Applied,
+            ];
+            for variant in states {
+                match variant {
+                    CopyState::Asking
+                    | CopyState::Offered
+                    | CopyState::Failed
+                    | CopyState::Applying
+                    | CopyState::Applied => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_state", &states);
+            checked.insert("settings_copy_state");
+            let outcomes = [Outcome::Copied, Outcome::Failed];
+            for variant in outcomes {
+                match variant {
+                    Outcome::Copied | Outcome::Failed => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_outcome", &outcomes);
+            checked.insert("settings_copy_outcome");
+            let follow_ups = [
+                FollowUp::AgentSignIn {
+                    agent: String::new(),
+                },
+                FollowUp::ProfileVariable {
+                    agent: String::new(),
+                    profile: String::new(),
+                    variable: String::new(),
+                },
+                FollowUp::CodeHostSignIn {
+                    host: String::new(),
+                    command: String::new(),
+                },
+            ];
+            let kinds: Vec<serde_json::Value> = follow_ups
+                .iter()
+                .map(|variant| {
+                    match variant {
+                        FollowUp::AgentSignIn { .. }
+                        | FollowUp::ProfileVariable { .. }
+                        | FollowUp::CodeHostSignIn { .. } => {}
+                    }
+                    serde_json::to_value(variant).unwrap()["kind"].clone()
+                })
+                .collect();
+            assert_eq!(
+                contract["settings_copy_follow_up"],
+                serde_json::Value::from(kinds)
+            );
+            checked.insert("settings_copy_follow_up");
+        }
 
         let sleep_causes = [crate::agent_sleep::SleepCause::MemoryPressure];
         for variant in sleep_causes {

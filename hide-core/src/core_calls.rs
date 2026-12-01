@@ -102,6 +102,13 @@ pub trait CoreLink: Send + Sync {
         within: Duration,
     ) -> Result<Value, String>;
 
+    /// Asks the core of machine `key` for its settings a person may copy
+    /// onto this machine (mission-121, `crate::settings_copy`), and waits
+    /// for its answer at most `within`: the settings it handed, or the
+    /// refusal's code. Asked only of a machine whose hello named
+    /// `settings_copy`. Called off the core's lock.
+    fn settings(&self, key: &str, within: Duration) -> Result<Value, String>;
+
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
     fn outbox_moved(&self);

@@ -2012,6 +2012,8 @@ pub(super) enum Event {
     AgentProfileChange(super::agent_profiles::ProfileChangePayload),
     IssueSettingsSet(IssueSettingsSetPayload),
     ConductorSettingsSet(ConductorSettingsSetPayload),
+    SettingsCopyAsk(super::settings_copy::SettingsCopyAskPayload),
+    SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
     MissionMaterial(MissionMaterialPayload),
@@ -2440,6 +2442,14 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "issue_settings_set" => decode!(IssueSettingsSetPayload, IssueSettingsSet),
         "conductor_settings_set" => decode!(ConductorSettingsSetPayload, ConductorSettingsSet),
+        "settings_copy_ask" => decode!(
+            super::settings_copy::SettingsCopyAskPayload,
+            SettingsCopyAsk
+        ),
+        "settings_copy_apply" => decode!(
+            super::settings_copy::SettingsCopyApplyPayload,
+            SettingsCopyApply
+        ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
@@ -4531,6 +4541,8 @@ impl Runtime {
             Event::ProjectSettingsSet(payload) => self.set_project_settings(payload),
             Event::AgentProfileChange(payload) => self.change_agent_profile(payload),
             Event::IssueSettingsSet(payload) => self.set_issue_settings(payload),
+            Event::SettingsCopyAsk(payload) => self.ask_settings_copy(payload),
+            Event::SettingsCopyApply(payload) => self.apply_settings_copy(payload),
             Event::ConductorSettingsSet(payload) => {
                 let mut settings = self.snapshot.ui_state.conductor_settings.clone();
                 if let Some(concurrency) = payload.concurrency {

@@ -443,6 +443,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("set_checkout_issue", Screen),
     ("set_checkout_purpose", Screen),
     ("set_primary_checkout", Screen),
+    ("settings_copy_apply", Window),
+    ("settings_copy_ask", Window),
     ("sidebar_lens_set", Screen),
     ("sidebar_project_set", Screen),
     ("ssh_hosts_list", Local),

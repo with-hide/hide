@@ -24,11 +24,11 @@ const MAC: &str = "macbook";
 const MINI: &str = "mac-mini";
 const WITHIN: Duration = Duration::from_secs(5);
 
-fn mac_key() -> String {
+pub(super) fn mac_key() -> String {
     "a1".repeat(32)
 }
 
-fn mini_key() -> String {
+pub(super) fn mini_key() -> String {
     "b2".repeat(32)
 }
 
@@ -57,20 +57,25 @@ impl CoreLink for Wire {
         call.run(within)
     }
 
+    fn settings(&self, _: &str, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        there.lock().unwrap().core_settings(&self.here)
+    }
+
     fn outbox_moved(&self) {
         self.moved.fetch_add(1, Ordering::SeqCst);
     }
 }
 
-struct Pair {
-    mac: Fixture,
-    mini: Fixture,
+pub(super) struct Pair {
+    pub(super) mac: Fixture,
+    pub(super) mini: Fixture,
     mac_wire: Arc<Wire>,
 }
 
 impl Pair {
     /// The MacBook opens the Mac mini, and the two are connected.
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         Self::of(Fixture::start(), Fixture::start_on(MINI))
     }
 
@@ -99,7 +104,7 @@ impl Pair {
     /// Tells both cores the pairing, as the daemon does: the MacBook opens
     /// the Mac mini when `mac_opens`, the Mac mini the MacBook when
     /// `mini_opens`.
-    fn paired(&self, mac_opens: bool, mini_opens: bool, connected: bool) {
+    pub(super) fn paired(&self, mac_opens: bool, mini_opens: bool, connected: bool) {
         let told = |fixture: &Fixture, key: String, device: &str, name: &str, opens, opened_by| {
             let event = serde_json::to_vec(&json!({
                 "schema_version": SCHEMA_VERSION,
@@ -109,6 +114,7 @@ impl Pair {
                     "opens": if opens { json!("active") } else { Value::Null },
                     "opened_by": if opened_by { json!("active") } else { Value::Null },
                     "connected": connected, "path": if connected { json!("direct") } else { Value::Null },
+                    "settings_copy": connected,
                     "reason": null, "update": null,
                 }]},
             }))

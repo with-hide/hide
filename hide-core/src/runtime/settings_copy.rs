@@ -1,0 +1,835 @@
+//! The runtime's half of copying one machine's settings onto another
+//! (mission-121, `crate::settings_copy`).
+//!
+//! On the machine whose Settings show the copy (B): a view of B that a
+//! machine opening B seats asks for that machine's settings
+//! (`settings_copy_ask`), a worker asks its core off the lock and settles
+//! the preview under it, and the chosen items are written by the methods
+//! their Settings pages' events use (`settings_copy_apply`), so each keeps
+//! its own checks. The profiles go first, through the node as `hide agent
+//! profile` changes them and off the lock, since the models and Hide AI name
+//! profiles by name. What is left to do here is read again before each
+//! publish from what this machine already knows.
+//!
+//! On the machine copied from (A): its core hands [`Settings`] only to a
+//! machine it holds an active grant to open (`access::settings_admit`).
+
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::Runtime;
+use super::look::LookScreen;
+use crate::agent_profiles::ProfileCommand;
+use crate::settings_copy::{
+    AgentOn, AiItem, Appearance, CopyRow, CopyState, FollowUp, HideAi, IssueLink, Item, Labs,
+    Mission, Model, Outcome, Profile, Settings, SettingsCopy, SleepAfter,
+};
+
+/// How long the other machine's core has to hand its settings: a read
+/// crossing two machines (`peer_core::READ_WITHIN`).
+const ASK_WITHIN: Duration = Duration::from_secs(15);
+
+/// `settings_copy_ask`: a view asks for its machine's settings. It names
+/// nothing: the machine is the view's own, which hided says.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SettingsCopyAskPayload {}
+
+/// `settings_copy_apply`: the items the operator chose, a retry included.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SettingsCopyApplyPayload {
+    items: Vec<Item>,
+}
+
+fn log(kind: &str, key: &str, detail: Value) {
+    crate::diagnostic!(json!({
+        "component": "settings_copy",
+        "kind": kind,
+        "peer": key.get(..16).unwrap_or(key),
+        "detail": detail,
+    }));
+}
+
+impl Runtime {
+    /// This machine's settings for machine `key` to copy: answered only to a
+    /// machine this one holds an active grant to open.
+    pub(crate) fn core_settings(&self, key: &str) -> Result<Value, String> {
+        let machine = self.peer_keyed(key)?;
+        crate::access::settings_admit(machine)?;
+        serde_json::to_value(self.copyable_settings()).map_err(|_| "invalid_response".to_owned())
+    }
+
+    /// What this machine's settings are, as another machine may copy them:
+    /// the one value A hands and B compares with. An item this machine
+    /// cannot say now is left out.
+    pub(super) fn copyable_settings(&self) -> Settings {
+        let ui = &self.snapshot.ui_state;
+        let conductor = &ui.conductor_settings;
+        let profiles = self.machine_profiles(self.node.as_str());
+        let profile_name = |agent: &str, id: &hide_agent_adapter::ProfileId| {
+            crate::launch::listed(agent, id, profiles).map(|(_, name)| name)
+        };
+        let models = conductor
+            .candidates
+            .iter()
+            .map(|candidate| {
+                let profile = match &candidate.profile {
+                    Some(id) if !id.is_default() => Some(profile_name(&candidate.agent, id)?),
+                    _ => None,
+                };
+                Some(Model {
+                    agent: candidate.agent.clone(),
+                    profile,
+                    model: candidate.model.clone(),
+                    effort: candidate.effort.clone(),
+                    purpose: candidate.purpose.clone(),
+                })
+            })
+            .collect::<Option<Vec<_>>>();
+        let hide_ai = self.ai_settings.as_ref().and_then(|ai| {
+            let item = |item: &hide_ai::Item| {
+                let profile = match &item.profile {
+                    Some(id) => Some(profile_name(item.provider.agent(), id)?),
+                    None => None,
+                };
+                Some(AiItem {
+                    agent: item.provider.as_str().to_owned(),
+                    profile,
+                    model: ai.effective_model(item).to_owned(),
+                })
+            };
+            Some(HideAi {
+                enabled: ai.enabled,
+                runs_on: match ai.chosen {
+                    true => Some(item(&ai.runs_on)?),
+                    false => None,
+                },
+                fallback: ai
+                    .fallback
+                    .iter()
+                    .map(|entry| item(&entry.item))
+                    .collect::<Option<_>>()?,
+            })
+        });
+        // Only an installed agent's switch is a choice: one this machine
+        // does not have says nothing of the other's.
+        let agents = Some(self.own_kit_agents())
+            .filter(|agents| !agents.is_empty())
+            .map(|agents| {
+                agents
+                    .iter()
+                    .filter(|agent| agent.availability == hide_kit::Availability::Available)
+                    .map(|agent| AgentOn {
+                        agent: agent.id.clone(),
+                        on: agent.enabled,
+                    })
+                    .collect()
+            });
+        let profiles = profiles
+            .filter(|listed| listed.state == crate::model::ProfilesState::Listed)
+            .map(|listed| {
+                listed
+                    .profiles
+                    .iter()
+                    .filter(|profile| profile.startable)
+                    .map(|profile| Profile {
+                        agent: profile.kind.clone(),
+                        name: profile.name.clone(),
+                        account: profile
+                            .account
+                            .as_deref()
+                            .map(|account| self.portable(account)),
+                        program: profile.program.clone(),
+                        variables: profile.env_keys.clone(),
+                    })
+                    .collect()
+            });
+        Settings {
+            appearance: Some(Appearance {
+                color_theme: ui.color_theme,
+                theme: ui.theme,
+                accent_hex: ui.accent_hex.clone(),
+                font_size: ui.font_size,
+                terminal_font_size: ui.terminal_font_size,
+                terminal_font_family: ui.terminal_font_family.clone(),
+                rail_counts_shown: ui.rail_counts_shown,
+            }),
+            mission: Some(Mission {
+                concurrency: conductor.concurrency,
+                default_scope: conductor.default_scope,
+                clean_merged: conductor.clean_merged,
+                default_strength: conductor.default_strength,
+            }),
+            models,
+            hide_ai,
+            sleep_after: Some(SleepAfter {
+                hours: ui.agent_sleep_after_hours,
+            }),
+            issue_link: Some(IssueLink {
+                closes_instruction: ui.issue_settings.closes_instruction,
+            }),
+            labs: self.desk_enabled().map(|desk| Labs { desk }),
+            agents,
+            profiles,
+        }
+    }
+
+    /// A folder written so it names the same place on another machine:
+    /// under this machine's home as `~/…`, which a profile's add expands
+    /// there; anything else as it is.
+    fn portable(&self, account: &str) -> String {
+        let Some(home) = self.home_path.as_deref().and_then(|home| home.to_str()) else {
+            return account.to_owned();
+        };
+        let home = home.trim_end_matches(['/', '\\']);
+        match account.strip_prefix(home) {
+            Some("") => "~".to_owned(),
+            Some(rest) if rest.starts_with(['/', '\\']) => format!("~{}", rest.replace('\\', "/")),
+            _ => account.to_owned(),
+        }
+    }
+
+    fn own_kit_agents(&self) -> &[crate::model::KitAgentSnapshot] {
+        self.kit_states
+            .get(self.node.as_str())
+            .map_or(&[], |kit| kit.agents.as_slice())
+    }
+
+    /// `settings_copy_ask`: the view this event came from asks for its
+    /// machine's settings. Only a view of a connected machine that opens
+    /// this one, and whose build copies, asks; anything else is logged.
+    pub(super) fn ask_settings_copy(&mut self, _: SettingsCopyAskPayload) -> bool {
+        let Some(LookScreen::View(key)) = self.look.pressed_on() else {
+            log("settings_copy.not_a_view", "", json!({}));
+            return false;
+        };
+        let offered = self.peer_keyed(&key).is_ok_and(|machine| {
+            machine.connected
+                && machine.settings_copy
+                && machine.opened_by == Some(crate::peer_machines::PeerOpenedBy::Active)
+        });
+        if !offered {
+            log("settings_copy.not_offered", &key, json!({}));
+            return false;
+        }
+        let copies = &self.snapshot.status.settings_copy;
+        if copies
+            .get(&key)
+            .is_some_and(|copy| matches!(copy.state, CopyState::Asking | CopyState::Applying))
+        {
+            return false;
+        }
+        // One copy per machine that opens this one, and those are capped
+        // where they are paired; the cap here only bounds memory.
+        if !copies.contains_key(&key) && copies.len() >= crate::peer_machines::MAX_PEERS {
+            log("settings_copy.too_many", &key, json!({}));
+            return false;
+        }
+        self.snapshot.status.settings_copy.insert(
+            key.clone(),
+            SettingsCopy {
+                state: CopyState::Asking,
+                from: None,
+                rows: Vec::new(),
+                follow_ups: Vec::new(),
+            },
+        );
+        let (Some(link), Some(context)) = (self.core_link(), self.worker_context.clone()) else {
+            self.settle_settings_offer(&key, Err("machine_unavailable".to_owned()));
+            return true;
+        };
+        let asked = key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-settings-copy".to_owned())
+            .spawn(move || {
+                let answer = link.settings(&asked, ASK_WITHIN);
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return;
+                };
+                let changed = runtime
+                    .lock()
+                    .map(|mut runtime| runtime.settle_settings_offer(&asked, answer))
+                    .unwrap_or(false);
+                if changed {
+                    context.notifier.notify();
+                }
+            });
+        if let Err(error) = spawned {
+            self.settle_settings_offer(&key, Err(error.to_string()));
+        }
+        true
+    }
+
+    /// What machine `key` answered: its settings, each item compared with
+    /// this machine's, or the refusal, which is logged.
+    pub(super) fn settle_settings_offer(
+        &mut self,
+        key: &str,
+        answer: Result<Value, String>,
+    ) -> bool {
+        if self
+            .snapshot
+            .status
+            .settings_copy
+            .get(key)
+            .is_none_or(|copy| copy.state != CopyState::Asking)
+        {
+            return false;
+        }
+        let offered = answer.and_then(|answer| {
+            serde_json::from_value::<Settings>(answer)
+                .ok()
+                .filter(Settings::bounded)
+                .ok_or_else(|| "invalid_response".to_owned())
+        });
+        let copy = match offered {
+            Ok(from) => {
+                let here = self.copyable_settings();
+                let own = self.own_kit_agents();
+                SettingsCopy {
+                    state: CopyState::Offered,
+                    rows: from
+                        .items()
+                        .map(|item| CopyRow {
+                            item,
+                            same: same(item, &from, &here),
+                            outcome: None,
+                            not_installed: not_installed(item, &from, own),
+                        })
+                        .collect(),
+                    from: Some(from),
+                    follow_ups: Vec::new(),
+                }
+            }
+            Err(code) => {
+                log("settings_copy.ask_failed", key, json!({"code": code}));
+                SettingsCopy {
+                    state: CopyState::Failed,
+                    from: None,
+                    rows: Vec::new(),
+                    follow_ups: Vec::new(),
+                }
+            }
+        };
+        self.snapshot
+            .status
+            .settings_copy
+            .insert(key.to_owned(), copy);
+        true
+    }
+
+    /// `settings_copy_apply`: writes the chosen items of the view's copy.
+    pub(super) fn apply_settings_copy(&mut self, payload: SettingsCopyApplyPayload) -> bool {
+        let Some(LookScreen::View(key)) = self.look.pressed_on() else {
+            log("settings_copy.not_a_view", "", json!({}));
+            return false;
+        };
+        let Some(copy) = self.snapshot.status.settings_copy.get_mut(&key) else {
+            log("settings_copy.nothing_offered", &key, json!({}));
+            return false;
+        };
+        let (Some(from), CopyState::Offered | CopyState::Applied) = (copy.from.clone(), copy.state)
+        else {
+            return false;
+        };
+        let chosen: Vec<Item> = Item::ALL
+            .into_iter()
+            .filter(|item| payload.items.contains(item))
+            .filter(|item| copy.rows.iter().any(|row| row.item == *item))
+            .collect();
+        if chosen.is_empty() {
+            return false;
+        }
+        copy.state = CopyState::Applying;
+        for row in copy
+            .rows
+            .iter_mut()
+            .filter(|row| chosen.contains(&row.item))
+        {
+            row.outcome = None;
+        }
+        let profiles = match chosen.contains(&Item::Profiles) {
+            true => self.profile_commands(from.profiles.as_deref().unwrap_or_default()),
+            false => Vec::new(),
+        };
+        let Some(context) = self.worker_context.clone().filter(|_| !profiles.is_empty()) else {
+            let refused = match profiles.is_empty() {
+                true => Vec::new(),
+                false => vec!["runtime_unavailable".to_owned()],
+            };
+            self.finish_settings_copy(&key, &chosen, refused);
+            return true;
+        };
+        let node = self.node.as_str().to_owned();
+        let applying = key.clone();
+        let items = chosen.clone();
+        let spawned = std::thread::Builder::new()
+            .name("hide-core-settings-copy".to_owned())
+            .spawn(move || {
+                // One profile change at a time, each through the node as
+                // `hide agent profile` runs it, off the lock.
+                let mut refused = Vec::new();
+                for command in profiles {
+                    let Some(runtime) = context.runtime.upgrade() else {
+                        return;
+                    };
+                    let prepared = runtime
+                        .lock()
+                        .map_err(|_| "runtime_unavailable".to_owned())
+                        .and_then(|mut runtime| {
+                            runtime.prepare_agent_profile_command(&node, command)
+                        });
+                    drop(runtime);
+                    if let Err(code) = prepared.and_then(|prepared| prepared.run().map(drop)) {
+                        refused.push(code);
+                    }
+                }
+                let Some(runtime) = context.runtime.upgrade() else {
+                    return;
+                };
+                let changed = runtime
+                    .lock()
+                    .map(|mut runtime| runtime.finish_settings_copy(&applying, &items, refused))
+                    .unwrap_or(false);
+                if changed {
+                    context.notifier.notify();
+                }
+            });
+        if let Err(error) = spawned {
+            self.finish_settings_copy(&key, &chosen, vec![error.to_string()]);
+        }
+        true
+    }
+
+    /// The `hide agent profile` changes that make this machine's profiles
+    /// hold each of `wanted`: an add for one it lacks, each variable named
+    /// with no value, and for one it has an edit of its program and of the
+    /// variables it lacks, which leaves every value it holds as it is.
+    fn profile_commands(&self, wanted: &[Profile]) -> Vec<ProfileCommand> {
+        let listed = self.machine_profiles(self.node.as_str());
+        let empty = |names: Vec<&String>| -> Vec<String> {
+            names.into_iter().map(|name| format!("{name}=")).collect()
+        };
+        wanted
+            .iter()
+            .filter_map(|profile| {
+                let have = listed.and_then(|listed| {
+                    listed
+                        .profiles
+                        .iter()
+                        .find(|have| have.kind == profile.agent && have.name == profile.name)
+                });
+                let Some(have) = have else {
+                    return Some(ProfileCommand::Add {
+                        machine: None,
+                        kind: profile.agent.clone(),
+                        name: profile.name.clone(),
+                        account: profile.account.clone(),
+                        program: profile.program.clone(),
+                        env: empty(profile.variables.iter().collect()),
+                        default: false,
+                    });
+                };
+                let missing = empty(
+                    profile
+                        .variables
+                        .iter()
+                        .filter(|name| !have.env_keys.contains(name))
+                        .collect(),
+                );
+                (have.program != profile.program || !missing.is_empty()).then(|| {
+                    ProfileCommand::Edit {
+                        machine: None,
+                        kind: profile.agent.clone(),
+                        name: profile.name.clone(),
+                        rename: None,
+                        program: profile.program.clone(),
+                        no_program: profile.program.is_none(),
+                        env: missing,
+                        unset_env: Vec::new(),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Writes the chosen items other than the profiles, which went first,
+    /// and says how each ended: it now reads as the other machine's, or it
+    /// failed, and why is logged.
+    pub(super) fn finish_settings_copy(
+        &mut self,
+        key: &str,
+        chosen: &[Item],
+        refused: Vec<String>,
+    ) -> bool {
+        let Some(from) = self
+            .snapshot
+            .status
+            .settings_copy
+            .get(key)
+            .filter(|copy| copy.state == CopyState::Applying)
+            .and_then(|copy| copy.from.clone())
+        else {
+            return false;
+        };
+        let mut failed: Vec<(Item, String)> = Vec::new();
+        if !refused.is_empty() {
+            failed.push((Item::Profiles, refused.join(",")));
+        }
+        for item in chosen.iter().filter(|item| **item != Item::Profiles) {
+            if let Err(code) = self.write_item(*item, &from) {
+                failed.push((*item, code));
+            }
+        }
+        let here = self.copyable_settings();
+        let own = self.own_kit_agents().to_vec();
+        let (mut copied, mut not_copied) = (0, 0);
+        let Some(copy) = self.snapshot.status.settings_copy.get_mut(key) else {
+            return true;
+        };
+        for row in copy.rows.iter_mut() {
+            row.same = same(row.item, &from, &here);
+            row.not_installed = not_installed(row.item, &from, &own);
+            if !chosen.contains(&row.item) {
+                continue;
+            }
+            let refused = failed.iter().any(|(item, _)| *item == row.item);
+            // The kit's switch is queued, and its row says when it is done.
+            let written = !refused && (row.item == Item::Agents || row.same);
+            row.outcome = Some(match written {
+                true => {
+                    copied += 1;
+                    Outcome::Copied
+                }
+                false => {
+                    not_copied += 1;
+                    if !refused {
+                        failed.push((row.item, "differs_after_write".to_owned()));
+                    }
+                    Outcome::Failed
+                }
+            });
+        }
+        copy.state = CopyState::Applied;
+        if !failed.is_empty() {
+            let failed: Vec<Value> = failed
+                .iter()
+                .map(|(item, code)| json!({"item": item.as_str(), "code": code}))
+                .collect();
+            log("settings_copy.items_failed", key, json!(failed));
+        }
+        if let Some(sink) = &self.product_analytics {
+            sink.capture(crate::product_analytics::Event::SettingsCopied {
+                copied,
+                failed: not_copied,
+            });
+        }
+        // The sign-ins the follow-ups read are asked again now.
+        self.ask_ai_catalog_read();
+        self.refresh_settings_copy();
+        true
+    }
+
+    /// Writes one item by the method its Settings page's event uses. An
+    /// owner's refusal is the item's failure: it is logged with the copy and
+    /// not shown, since the row already says the item failed.
+    fn write_item(&mut self, item: Item, from: &Settings) -> Result<(), String> {
+        let before = self.snapshot.status.last_error.clone();
+        let written = self.write_through(item, from);
+        let refusal = match self.snapshot.status.last_error != before {
+            true => std::mem::replace(&mut self.snapshot.status.last_error, before),
+            false => None,
+        };
+        match (written, refusal) {
+            (Err(code), _) => Err(code),
+            (Ok(()), Some(error)) => Err(error.kind),
+            (Ok(()), None) => Ok(()),
+        }
+    }
+
+    fn write_through(&mut self, item: Item, from: &Settings) -> Result<(), String> {
+        let absent = || "absent".to_owned();
+        let node = self.node.as_str().to_owned();
+        match item {
+            Item::Appearance => self.set_appearance(from.appearance.as_ref().ok_or_else(absent)?),
+            Item::Mission => {
+                let mission = from.mission.as_ref().ok_or_else(absent)?;
+                let mut settings = self.snapshot.ui_state.conductor_settings.clone();
+                settings.concurrency = mission.concurrency;
+                settings.default_scope = mission.default_scope;
+                settings.clean_merged = mission.clean_merged;
+                settings.default_strength = mission.default_strength;
+                self.set_conductor_settings(settings);
+                Ok(())
+            }
+            Item::Models => {
+                let models = from.models.as_ref().ok_or_else(absent)?;
+                let profiles = self.machine_profiles(&node);
+                let candidates = models
+                    .iter()
+                    .map(|model| {
+                        let profile = match &model.profile {
+                            Some(name) => {
+                                Some(crate::launch::chosen(&model.agent, name, profiles)?.0)
+                            }
+                            None => None,
+                        };
+                        Ok(crate::missions::Candidate {
+                            agent: model.agent.clone(),
+                            profile,
+                            model: model.model.clone(),
+                            effort: model.effort.clone(),
+                            purpose: model.purpose.clone(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                let mut settings = self.snapshot.ui_state.conductor_settings.clone();
+                settings.candidates = candidates;
+                self.set_conductor_settings(settings);
+                Ok(())
+            }
+            Item::HideAi => self.copy_hide_ai(from.hide_ai.as_ref().ok_or_else(absent)?),
+            Item::SleepAfter => {
+                let sleep = from.sleep_after.ok_or_else(absent)?;
+                self.set_agent_sleep_after(super::agent_sleep::AgentSleepSetPayload {
+                    after_hours: sleep.hours,
+                });
+                Ok(())
+            }
+            Item::IssueLink => {
+                let link = from.issue_link.ok_or_else(absent)?;
+                self.set_issue_settings(super::events::IssueSettingsSetPayload {
+                    ai_worktree_name: None,
+                    closes_instruction: Some(link.closes_instruction),
+                });
+                Ok(())
+            }
+            Item::Labs => {
+                let labs = from.labs.ok_or_else(absent)?;
+                if self.desk_enabled().is_none() {
+                    return Err("desk_unavailable".to_owned());
+                }
+                self.set_desk_enabled(labs.desk);
+                Ok(())
+            }
+            Item::Agents => {
+                let installed: Vec<String> = self
+                    .own_kit_agents()
+                    .iter()
+                    .filter(|agent| agent.availability == hide_kit::Availability::Available)
+                    .map(|agent| agent.id.clone())
+                    .collect();
+                for agent in from.agents.iter().flatten() {
+                    if installed.contains(&agent.agent) {
+                        self.request_kit_agent_set(&node, &agent.agent, agent.on);
+                    }
+                }
+                Ok(())
+            }
+            Item::Profiles => Ok(()),
+        }
+    }
+
+    /// Appearance as the other machine has it, each value checked as its
+    /// slider, field or picker bounds it, saved with this machine's UI state.
+    fn set_appearance(&mut self, appearance: &Appearance) -> Result<(), String> {
+        if !crate::model::accent_hex_fits(&appearance.accent_hex)
+            || !crate::model::font_size_fits(appearance.font_size)
+            || !crate::model::terminal_font_size_fits(appearance.terminal_font_size)
+            || !crate::model::terminal_font_family_fits(&appearance.terminal_font_family)
+        {
+            return Err("appearance_out_of_range".to_owned());
+        }
+        let ui = &mut self.snapshot.ui_state;
+        let mut changed = false;
+        let mut set = |changed_here: bool| changed |= changed_here;
+        set(
+            std::mem::replace(&mut ui.color_theme, appearance.color_theme)
+                != appearance.color_theme,
+        );
+        set(std::mem::replace(&mut ui.theme, appearance.theme) != appearance.theme);
+        set(
+            std::mem::replace(&mut ui.accent_hex, appearance.accent_hex.clone())
+                != appearance.accent_hex,
+        );
+        set(std::mem::replace(&mut ui.font_size, appearance.font_size) != appearance.font_size);
+        set(
+            std::mem::replace(&mut ui.terminal_font_size, appearance.terminal_font_size)
+                != appearance.terminal_font_size,
+        );
+        set(std::mem::replace(
+            &mut ui.terminal_font_family,
+            appearance.terminal_font_family.clone(),
+        ) != appearance.terminal_font_family);
+        set(
+            std::mem::replace(&mut ui.rail_counts_shown, appearance.rail_counts_shown)
+                != appearance.rail_counts_shown,
+        );
+        if changed {
+            self.persist_ui_state();
+        }
+        Ok(())
+    }
+
+    /// Hide AI as the other machine has it, every item run on this machine.
+    /// An item is not refused for being unable to answer here yet: the
+    /// follow-ups ask for its sign-in.
+    fn copy_hide_ai(&mut self, ai: &HideAi) -> Result<(), String> {
+        let profiles = self.machine_profiles(self.node.as_str());
+        let item = |item: &AiItem| -> Result<hide_ai::Item, String> {
+            let provider =
+                hide_ai::ProviderId::from_id(&item.agent).ok_or("ai_settings.unknown_provider")?;
+            let profile = match &item.profile {
+                Some(name) => Some(crate::launch::chosen(provider.agent(), name, profiles)?.0),
+                None => None,
+            };
+            Ok(hide_ai::Item::of(provider, profile))
+        };
+        let mut next = self.ai_settings.clone().unwrap_or_default();
+        next.enabled = ai.enabled;
+        next.fallback.clear();
+        match &ai.runs_on {
+            Some(wanted) => {
+                let runs_on = item(wanted)?;
+                next.place(&runs_on, None);
+                next.set_runs_on(runs_on.clone());
+                next.set_model(&runs_on, wanted.model.clone());
+            }
+            None => next.chosen = false,
+        }
+        for wanted in &ai.fallback {
+            let entry = item(wanted)?;
+            next.place(&entry, None);
+            next.add_fallback(entry, Some(wanted.model.clone()))
+                .map_err(|_| "ai_settings.fallback_refused".to_owned())?;
+        }
+        self.set_ai_settings(next);
+        Ok(())
+    }
+
+    /// Before each publish: forgets the copy of a machine no longer
+    /// connected, and reads again what is left to do after each applied
+    /// copy. It reads only what this machine holds in memory, and with no
+    /// copy it reads nothing.
+    pub(super) fn refresh_settings_copy(&mut self) {
+        if self.snapshot.status.settings_copy.is_empty() {
+            return;
+        }
+        let peers = &self.snapshot.navigator.peers;
+        self.snapshot.status.settings_copy.retain(|key, _| {
+            peers
+                .iter()
+                .any(|machine| machine.key == *key && machine.connected)
+        });
+        if !self
+            .snapshot
+            .status
+            .settings_copy
+            .values()
+            .any(|copy| copy.state == CopyState::Applied)
+        {
+            return;
+        }
+        let follow_ups = self.follow_ups();
+        for copy in self.snapshot.status.settings_copy.values_mut() {
+            if copy.state == CopyState::Applied && copy.follow_ups != follow_ups {
+                copy.follow_ups = follow_ups.clone();
+            }
+        }
+    }
+
+    /// What is left to do here after a copy, each from a fact this machine
+    /// already reads; a fact it does not read lists nothing.
+    fn follow_ups(&self) -> Vec<FollowUp> {
+        let node = self.node.as_str();
+        let mut follow_ups: Vec<FollowUp> = Vec::new();
+        let checkouts = self
+            .snapshot
+            .navigator
+            .workspaces
+            .iter()
+            .filter(|workspace| workspace.device_id == node)
+            .flat_map(|workspace| &workspace.checkouts);
+        for checkout in checkouts {
+            let github = &checkout.github;
+            if github.failure_category
+                != Some(hide_node_link::gh::GithubFailureCategory::NotLoggedIn)
+            {
+                continue;
+            }
+            let Some(host) = &github.host else {
+                continue;
+            };
+            let follow_up = FollowUp::CodeHostSignIn {
+                host: host.key.clone(),
+                command: host.access.sign_in.clone(),
+            };
+            if !follow_ups.contains(&follow_up) {
+                follow_ups.push(follow_up);
+            }
+        }
+        follow_ups
+    }
+}
+
+/// Whether this machine already has `item` as `from` has it, so copying it
+/// would change nothing.
+fn same(item: Item, from: &Settings, here: &Settings) -> bool {
+    match item {
+        Item::Appearance => from.appearance == here.appearance,
+        Item::Mission => from.mission == here.mission,
+        Item::Models => from.models == here.models,
+        Item::HideAi => from.hide_ai == here.hide_ai,
+        Item::SleepAfter => from.sleep_after == here.sleep_after,
+        Item::IssueLink => from.issue_link == here.issue_link,
+        Item::Labs => from.labs == here.labs,
+        // Each agent installed on both is on or off as there.
+        Item::Agents => from.agents.iter().flatten().all(|wanted| {
+            here.agents
+                .iter()
+                .flatten()
+                .find(|have| have.agent == wanted.agent)
+                .is_none_or(|have| have.on == wanted.on)
+        }),
+        // Each profile is here by its agent and name, with its program and
+        // at least its variables' names; the values are this machine's, and
+        // an edit keeps the account a profile has.
+        Item::Profiles => from.profiles.iter().flatten().all(|wanted| {
+            here.profiles.iter().flatten().any(|have| {
+                have.agent == wanted.agent
+                    && have.name == wanted.name
+                    && have.program == wanted.program
+                    && wanted
+                        .variables
+                        .iter()
+                        .all(|name| have.variables.contains(name))
+            })
+        }),
+    }
+}
+
+/// For `agents`: the agents `from` has on that this machine knows but has
+/// not installed, which no switch here turns on.
+fn not_installed(
+    item: Item,
+    from: &Settings,
+    own: &[crate::model::KitAgentSnapshot],
+) -> Vec<String> {
+    if item != Item::Agents {
+        return Vec::new();
+    }
+    from.agents
+        .iter()
+        .flatten()
+        .filter(|wanted| wanted.on)
+        .filter(|wanted| {
+            own.iter().any(|agent| {
+                agent.id == wanted.agent && agent.availability != hide_kit::Availability::Available
+            })
+        })
+        .map(|wanted| wanted.agent.clone())
+        .collect()
+}
