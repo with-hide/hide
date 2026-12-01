@@ -87,7 +87,7 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
   ];
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
-    head: { text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms },
+    head: { item: 1, text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms },
     items: state === "waiting" ? [] : items, more: false,
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null,
     spawned: state === "waiting" ? [] : cards.map((card) => ({ job_id: card.id, pane_id: card.pane_id, card })),

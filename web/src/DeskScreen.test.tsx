@@ -100,7 +100,7 @@ const threadsOf = (body: Thread | null, rev: number): DeskThreadsSection => ({
 const pageOf = (body: Thread, rev: number): DeskThreadPage => {
   const cards = useShellStore.getState().deskJobs?.jobs ?? [];
   return {
-    row: threadRowOf(body, rev), agent: "claude", model: null, effort: null, head: { ...body.head, at_unix_ms: 0 }, items: body.items, more: false,
+    row: threadRowOf(body, rev), agent: "claude", model: null, effort: null, head: { item: 1, ...body.head, at_unix_ms: 0 }, items: body.items, more: false,
     queued: body.queued, queued_max: 8, queued_paused: body.paused && body.queued.length > 0, queued_held: body.held && body.queued.length > 0, queued_cleared: body.cleared,
     spawned: spawnedJobs(body).map((id) => {
       const card = cards.find((one) => one.id === id) ?? null;
@@ -295,14 +295,26 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelectorAll("[data-queue-line]")).toHaveLength(1);
   });
 
-  it("sends the operator's last message again as they wrote it on 다시 시도", async () => {
+  it("sends the first post again on 다시 시도 when its own turn failed, the page keeping it as the head (B34)", async () => {
     await render(desk(), undefined, thread([
-      { kind: "user", id: 1, text: "@project(/work/repo-home repo) fix the build", at_ms: 0, mentions: [repo] },
       { kind: "notice", id: 2, notice: "turn_failed", agent: "claude", detail: null },
-    ]));
+    ], { head: { text: "@project(/work/repo-home repo) fix the build", mentions: [repo], attachments: [] } }));
     await press("[data-desk-notice-action='retry']");
     // The core sends the files of message 1 with it again, when it had any.
     expect(posts()).toEqual([{ thread: 1, text: "@project(/work/repo-home repo) fix the build", mentions: [repo], again: 1 }]);
+  });
+
+  it("sends the operator's newest reply again on 다시 시도, and says a refusal under the box (B34)", async () => {
+    await render(desk(), undefined, thread([
+      { kind: "reply", id: 2, agent: "claude", text: "done", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] },
+      { kind: "user", id: 3, text: "now the tests", at_ms: 0, mentions: [] },
+      { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: null },
+    ]));
+    sendAnswer = () => ({ ok: false, code: "agent_off" });
+    await press("[data-desk-notice-action='retry']");
+    await settle();
+    expect(posts()).toEqual([{ thread: 1, text: "now the tests", mentions: [], again: 3 }]);
+    expect(document.body.querySelector(`${OPEN} [data-desk-composer-notice]`)?.textContent).toBeTruthy();
   });
 
   const dropFile = async (name: string, bytes: number[], at = "[data-desk-composer-frame]") => {

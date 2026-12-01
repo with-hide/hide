@@ -243,7 +243,18 @@ function useThreadSend({ thread, draft, setDraft, tray, kept, setKept, agent, on
       onSent(answer.value.thread);
     });
   };
-  return { send, notice, sending, clearNotice: () => setNotice(null) };
+  /** `다시 시도`: the thread's message `id` again, its files going with it, a refusal said under the box (B34). */
+  const again = (message: { id: number; text: string; mentions: readonly DeskMention[] }) => {
+    if (thread === null || sending) return;
+    setNotice(null);
+    setSending(true);
+    const mentions = message.mentions.map(({ kind, id, name }) => ({ kind, id, name }));
+    void callDeskThreads({ send: { thread, text: message.text, mentions, again: message.id } }).then((answer) => {
+      setSending(false);
+      if (!answer.ok) setNotice(sendRefusal(answer.code, agent, t));
+    });
+  };
+  return { send, again, notice, sending, clearNotice: () => setNotice(null) };
 }
 
 export function DeskScreen({ actions }: { actions: Actions }) {
@@ -729,9 +740,11 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
         return;
       }
       case "retry": {
-        // 다시 시도 sends the operator's last message of this thread again, with its files (B34).
+        // 다시 시도 sends the operator's last message of this thread again, with its files (B34): the newest reply
+        // they wrote, or the first post, which the page keeps as its head rather than among the items.
         const last = [...items].reverse().find((item) => item.kind === "user");
-        if (last?.kind === "user") void callDeskThreads({ send: { thread, text: last.text, mentions: last.mentions, again: last.id } });
+        if (last?.kind === "user") return reply.again(last);
+        if (page) reply.again({ id: page.head.item, text: page.head.text, mentions: page.head.mentions });
         return;
       }
     }

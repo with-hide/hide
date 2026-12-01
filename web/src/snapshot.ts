@@ -3920,7 +3920,8 @@ export type DeskThreadPage = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
-  head: { text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
+  /** The first post, apart from `items`; `item` is its id in the thread, which `다시 시도` sends again. */
+  head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
   items: DeskItem[];
   more: boolean;
