@@ -1330,7 +1330,7 @@ struct OfferedCard {
 fn offered_card() -> OfferedCard {
     use hide_memory::{AnalysisBatch, Candidate, CandidateKind, CandidateRelation, MemoryStore};
     let folder = scratch_dir("hide-core-offered-card-");
-    let root = std::fs::canonicalize(folder.path())
+    let root = hide_platform::fs::identity::canonical(folder.path())
         .unwrap()
         .to_string_lossy()
         .into_owned();

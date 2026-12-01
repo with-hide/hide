@@ -6447,7 +6447,7 @@ fn git_in(root: &std::path::Path, args: &[&str]) -> String {
 fn a_git_mission_in_a_repository_with_no_remote_follows_its_branches_into_main() {
     use crate::missions::WakeEvent;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -6601,7 +6601,7 @@ fn merged_into_trunk(root: &str, head: &str) -> GithubSnapshot {
 #[test]
 fn an_outside_branch_is_in_main_only_once_its_own_work_reached_main() {
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -6855,7 +6855,7 @@ impl crate::node_access::NodeLink for MovesMain {
 #[test]
 fn a_branch_cut_from_a_main_that_moved_during_the_read_has_no_work_of_its_own() {
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -6928,7 +6928,7 @@ fn a_direct_change_already_in_main_is_read_there_when_it_is_done_while_its_missi
     use std::sync::mpsc;
     use std::time::Instant;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -7039,7 +7039,7 @@ fn a_plan_of_more_outside_branches_than_one_read_takes_is_read_whole_when_admitt
     use std::sync::mpsc;
     use std::time::Instant;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -7178,7 +7178,7 @@ fn a_node_followed_while_a_read_is_out_is_read_once_that_read_answers() {
     use std::sync::mpsc;
     use std::time::Instant;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -17516,7 +17516,7 @@ impl crate::node_access::NodeLink for Counting {
 /// it, each but `trunk` holding one commit of its own, and `trunk` out.
 fn repository(branches: &[&str]) -> (tempfile::TempDir, std::path::PathBuf, String) {
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],

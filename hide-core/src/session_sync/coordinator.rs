@@ -2013,7 +2013,8 @@ mod worktree_observer_tests {
         fn new() -> Self {
             let directory = tempfile::tempdir_in(workspace::temp_base_outside_any_repository())
                 .expect("isolated observer directory");
-            let root = directory.path().canonicalize().expect("fixture path");
+            let root =
+                hide_platform::fs::identity::canonical(directory.path()).expect("fixture path");
             let path = hide_platform::path::to_wire_lossy(&root);
             let options: CoreOptions = serde_json::from_value(json!({
                 "schema_version": crate::model::SCHEMA_VERSION,

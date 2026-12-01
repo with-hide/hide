@@ -16,7 +16,8 @@ const TABS: [&str; 3] = ["w-order:t1", "w-order:t2", "w-order:t3"];
 /// leaves for the engine and waits for its answer as it does in the daemon.
 fn live_checkout(name: &str) -> (Runtime, String, PathBuf) {
     let folder = scratch_dir(&format!("hide-bookmark-{name}-"));
-    let directory = folder.path().canonicalize().expect("a real checkout path");
+    let directory =
+        hide_platform::fs::identity::canonical(folder.path()).expect("a real checkout path");
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])

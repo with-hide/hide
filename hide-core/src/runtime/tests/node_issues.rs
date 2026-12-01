@@ -128,7 +128,7 @@ struct Repo {
 /// set to `origin` when given.
 fn repo(origin: Option<&str>, branch: &str) -> Repo {
     let dir = tempfile::tempdir().unwrap();
-    let base = dir.path().canonicalize().unwrap();
+    let base = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let root = base.join("app").to_string_lossy().into_owned();
     let linked = base.join("linked").to_string_lossy().into_owned();
     std::fs::create_dir(&root).unwrap();

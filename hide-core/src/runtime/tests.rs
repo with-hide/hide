@@ -1255,9 +1255,7 @@ fn strip_labels(runtime: &Runtime, checkout_id: &str) -> Vec<String> {
 /// inside the scratch folder too and goes with it.
 fn strip_checkout(name: &str) -> (Runtime, String, PathBuf) {
     let folder = scratch_dir(&format!("hide-strip-{name}-"));
-    let directory = folder
-        .path()
-        .canonicalize()
+    let directory = hide_platform::fs::identity::canonical(folder.path())
         .expect("a real scratch path")
         .join(name);
     std::fs::create_dir(&directory).expect("the checkout folder");
@@ -1416,7 +1414,7 @@ fn open_file(runtime: &mut Runtime, checkout_id: &str, path: &Path) {
 /// Returns the runtime, the repository's checkout id, and both directories.
 fn split_workspace_checkouts(name: &str) -> (Runtime, String, PathBuf, PathBuf) {
     let folder = scratch_dir(&format!("hide-split-{name}-"));
-    let root = folder.path().canonicalize().expect("a real fixture path");
+    let root = hide_platform::fs::identity::canonical(folder.path()).expect("a real fixture path");
     let repository = root.join("repo");
     std::fs::create_dir_all(&repository).expect("repository directory");
     let git = |arguments: &[&str], directory: &Path| {
@@ -1522,7 +1520,8 @@ fn reveal_runtime() -> (Runtime, PathBuf, String, PathBuf, String) {
     for name in ["one", "two"] {
         let folder = scratch_dir(&format!("hide-reveal-{name}-"));
         std::fs::create_dir_all(folder.path().join("deep/nested/leaf")).expect("fixture tree");
-        let directory = folder.path().canonicalize().expect("a real checkout path");
+        let directory =
+            hide_platform::fs::identity::canonical(folder.path()).expect("a real checkout path");
         folders.push(folder);
         assert!(
             std::process::Command::new("git")
@@ -1584,7 +1583,7 @@ fn reveal_event(workspace_id: &str, checkout_id: &str, path: &Path, is_directory
 
 fn explorer_runtime() -> (Runtime, PathBuf) {
     let folder = scratch_dir("hide-explorer-runtime-");
-    let root = folder.path().canonicalize().expect("a real root");
+    let root = hide_platform::fs::identity::canonical(folder.path()).expect("a real root");
     std::fs::create_dir_all(root.join("src/nested")).expect("fixture tree");
     std::fs::write(root.join("src/lib.rs"), "lib\n").expect("fixture file");
     let mut runtime = runtime();

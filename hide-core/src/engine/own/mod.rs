@@ -4705,7 +4705,8 @@ mod tests {
     }
 
     fn same_folder(left: &str, right: &std::path::Path) -> bool {
-        std::fs::canonicalize(left).ok() == std::fs::canonicalize(right).ok()
+        hide_platform::fs::identity::canonical(left).ok()
+            == hide_platform::fs::identity::canonical(right).ok()
     }
 
     /// D-28 and B8: a worktree the engine makes goes under Hide's own

@@ -1811,11 +1811,11 @@ mod tests {
         let source = std::path::PathBuf::from(
             std::env::var_os("HIDE_TEST_STATE_COPY").expect("HIDE_TEST_STATE_COPY names the copy"),
         );
-        let source = std::fs::canonicalize(&source).unwrap();
+        let source = hide_platform::fs::identity::canonical(&source).unwrap();
         let live = hide_platform::host::home_dir().unwrap().join(".hide/state");
         assert_ne!(
             Some(source.clone()),
-            std::fs::canonicalize(&live).ok(),
+            hide_platform::fs::identity::canonical(&live).ok(),
             "the live state folder is never renamed"
         );
         let dir = tempfile::tempdir().unwrap();
@@ -1948,7 +1948,7 @@ mod tests {
             assert!(cards(state, alias).is_empty(), "{alias}");
         }
         assert_eq!(cards(state, node.as_str()), core_cards, "this core's cards");
-        eprintln!(
+        println!(
             "renamed {:?}; files {:?}; device cards {:?}; core cards {}; letters {}; projects {} ({} on devices)",
             outcome.renamed,
             outcome.files,

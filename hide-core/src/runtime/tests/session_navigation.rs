@@ -3636,9 +3636,7 @@ fn an_exited_panes_root_directory_does_not_become_a_checkout() {
 fn a_returned_pane_id_selects_its_layout_when_other_panes_share_the_cwd() {
     let mut runtime = runtime();
     let directory = scratch_dir("hide-selected-checkout-");
-    let path = directory
-        .path()
-        .canonicalize()
+    let path = hide_platform::fs::identity::canonical(directory.path())
         .unwrap()
         .to_string_lossy()
         .into_owned();
@@ -4090,7 +4088,8 @@ fn a_start_with_nothing_saved_skips_a_checkout_whose_folder_is_gone() {
     // the folder that is there.
     for gone_first in [true, false] {
         let folder = scratch_dir("hide-start-gone-");
-        let root = folder.path().canonicalize().expect("a real fixture path");
+        let root =
+            hide_platform::fs::identity::canonical(folder.path()).expect("a real fixture path");
         let (kept, gone) = if gone_first {
             (root.join("kept"), root.join("gone"))
         } else {
