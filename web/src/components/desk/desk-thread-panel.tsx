@@ -47,8 +47,8 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * Reads thread `thread` and again each time `rev` moves (its row changed) or
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
- * `thread_not_found` (B45). A read that answers after the thread changed is
- * dropped.
+ * `thread_not_found` (B45). A read, newest or earlier, that answers after
+ * the thread changed is dropped.
  */
 export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
@@ -56,7 +56,9 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   // stays, the ones that slid off the newest page between two reads too.
   const drawn = useRef<{ page: DeskThreadPage | null; earlier: boolean }>({ page: null, earlier: false });
   const asked = useRef(0);
+  const current = useRef(thread);
   useEffect(() => {
+    current.current = thread;
     drawn.current = { page: null, earlier: false };
     setHeld({ page: null, state: "reading" });
   }, [thread]);
@@ -78,9 +80,10 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     const before = held.page?.items[0]?.id;
     if (before === undefined) return;
     void callDeskThreads({ read: { thread, before } }).then((answer) => {
-      if (!answer.ok) return;
+      if (!answer.ok || current.current !== thread) return;
       setHeld((now) => {
-        if (!now.page) return now;
+        // Another thread, or the same earlier replies already in front: this answer is for a page no longer drawn.
+        if (!now.page || now.page.items[0]?.id !== before) return now;
         const page = now.page;
         drawn.current = { ...drawn.current, earlier: true };
         return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more } };

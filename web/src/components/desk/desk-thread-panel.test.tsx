@@ -18,8 +18,8 @@ function page(ids: number[], more: boolean): DeskThreadPage {
 }
 
 let shown: ReturnType<typeof useDeskThreadPage> | null = null;
-function Probe({ rev }: { rev: number }) {
-  shown = useDeskThreadPage(1, rev, 0);
+function Probe({ rev, thread = 1 }: { rev: number; thread?: number }) {
+  shown = useDeskThreadPage(thread, rev, 0);
   return null;
 }
 
@@ -54,5 +54,35 @@ it("keeps the replies that slid off the newest page once earlier ones were loade
     await settle();
     expect(shown!.page?.items.map((item) => item.id)).toEqual([3, 4, 5, 6, 7, 8, 9]);
     expect(shown!.page?.more).toBe(false);
+  } finally { await act(async () => root.unmount()); }
+});
+
+// Review round 1 (second reviewer): earlier replies asked for one thread and
+// answered after another opened never land in the other thread's page.
+it("drops earlier replies that answer after another thread opened", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let release: (() => void) | null = null;
+  configureDeskThreadCalls((event) => {
+    const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
+    if (!("read" in call)) return true;
+    if (call.read.before !== undefined) {
+      release = () => receiveDeskThreadResult({ request_id, ok: true, value: page([3, 4], false) });
+      return true;
+    }
+    const value = call.read.thread === 1 ? page([5, 6], true) : page([20, 21], false);
+    queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value }));
+    return true;
+  });
+  const root = createRoot(document.createElement("div"));
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  try {
+    await act(async () => root.render(<Probe rev={1} thread={1} />));
+    await settle();
+    await act(async () => shown!.earlier());
+    await act(async () => root.render(<Probe rev={1} thread={2} />));
+    await settle();
+    await act(async () => release!());
+    await settle();
+    expect(shown!.page?.items.map((item) => item.id)).toEqual([20, 21]);
   } finally { await act(async () => root.unmount()); }
 });
