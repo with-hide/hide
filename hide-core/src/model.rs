@@ -1437,6 +1437,11 @@ pub struct ProfileSnapshot {
     pub program: Option<String>,
     /// The names of the variables it adds; their values stay on the node.
     pub env_keys: Vec<String>,
+    /// The names of those that hold no value there, as its node listed
+    /// them: what a settings copy says is left to fill (mission-121). The
+    /// shell reads that from the copy, not here.
+    #[serde(skip)]
+    pub empty_env_keys: Vec<String>,
     pub version: u64,
     /// Where its pieces are; `None` until the kit judged this version.
     pub install: Option<ProfileInstall>,
@@ -1523,6 +1528,7 @@ impl ProfilesSnapshot {
                     }),
                     program: profile.program.clone(),
                     env_keys: profile.env_keys.clone(),
+                    empty_env_keys: profile.empty_env_keys.clone(),
                     version: profile.version,
                     install: profile.removing.then_some(ProfileInstall::Removing),
                     folder: None,

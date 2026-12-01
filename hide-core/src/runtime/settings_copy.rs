@@ -733,19 +733,97 @@ impl Runtime {
         {
             return;
         }
-        let follow_ups = self.follow_ups();
-        for copy in self.snapshot.status.settings_copy.values_mut() {
-            if copy.state == CopyState::Applied && copy.follow_ups != follow_ups {
-                copy.follow_ups = follow_ups.clone();
+        let follow_ups: Vec<(String, Vec<FollowUp>)> = self
+            .snapshot
+            .status
+            .settings_copy
+            .iter()
+            .filter(|(_, copy)| copy.state == CopyState::Applied)
+            .map(|(key, copy)| (key.clone(), self.follow_ups(copy)))
+            .collect();
+        for (key, follow_ups) in follow_ups {
+            if let Some(copy) = self.snapshot.status.settings_copy.get_mut(&key)
+                && copy.follow_ups != follow_ups
+            {
+                copy.follow_ups = follow_ups;
             }
         }
     }
 
-    /// What is left to do here after a copy, each from a fact this machine
+    /// What is left to do here after `copy`, each from a fact this machine
     /// already reads; a fact it does not read lists nothing.
-    fn follow_ups(&self) -> Vec<FollowUp> {
+    fn follow_ups(&self, copy: &SettingsCopy) -> Vec<FollowUp> {
+        let Some(from) = &copy.from else {
+            return Vec::new();
+        };
+        let copied = |item: Item| {
+            copy.rows
+                .iter()
+                .any(|row| row.item == item && row.outcome == Some(Outcome::Copied))
+        };
         let node = self.node.as_str();
         let mut follow_ups: Vec<FollowUp> = Vec::new();
+        let mut push = |follow_up: FollowUp| {
+            if !follow_ups.contains(&follow_up) {
+                follow_ups.push(follow_up);
+            }
+        };
+
+        // An agent the copy turned on or set Hide AI to run, which this
+        // machine reads as signed out, and whose definition says how it
+        // signs in.
+        let turned_on = from
+            .agents
+            .iter()
+            .flatten()
+            .filter(|_| copied(Item::Agents))
+            .filter(|agent| agent.on)
+            .map(|agent| agent.agent.clone());
+        let hide_ai = from
+            .hide_ai
+            .iter()
+            .filter(|_| copied(Item::HideAi))
+            .flat_map(|ai| ai.runs_on.iter().chain(&ai.fallback))
+            .filter_map(|item| hide_ai::ProviderId::from_id(&item.agent))
+            .map(|provider| provider.agent().to_owned());
+        for agent in turned_on.chain(hide_ai) {
+            let signed_out = self.background_ai_providers.iter().any(|provider| {
+                provider.agent == *agent
+                    && provider.device_id.is_none()
+                    && provider.state == "needs_login"
+            });
+            let signs_in = hide_agent_adapter::definition::builtin(&agent)
+                .is_some_and(|definition| definition.sign_in.is_some());
+            if signed_out && signs_in {
+                push(FollowUp::AgentSignIn { agent });
+            }
+        }
+
+        // A variable of a profile the copy wrote that holds no value here.
+        if copied(Item::Profiles)
+            && let Some(listed) = self.machine_profiles(node)
+        {
+            for wanted in from.profiles.iter().flatten() {
+                let Some(have) = listed
+                    .profiles
+                    .iter()
+                    .find(|have| have.kind == wanted.agent && have.name == wanted.name)
+                else {
+                    continue;
+                };
+                for variable in &have.empty_env_keys {
+                    if wanted.variables.contains(variable) {
+                        push(FollowUp::ProfileVariable {
+                            agent: wanted.agent.clone(),
+                            profile: wanted.name.clone(),
+                            variable: variable.clone(),
+                        });
+                    }
+                }
+            }
+        }
+
+        // A code host a checkout of this machine reads as signed out.
         let checkouts = self
             .snapshot
             .navigator
@@ -760,15 +838,11 @@ impl Runtime {
             {
                 continue;
             }
-            let Some(host) = &github.host else {
-                continue;
-            };
-            let follow_up = FollowUp::CodeHostSignIn {
-                host: host.key.clone(),
-                command: host.access.sign_in.clone(),
-            };
-            if !follow_ups.contains(&follow_up) {
-                follow_ups.push(follow_up);
+            if let Some(host) = &github.host {
+                push(FollowUp::CodeHostSignIn {
+                    host: host.key.clone(),
+                    command: host.access.sign_in.clone(),
+                });
             }
         }
         follow_ups

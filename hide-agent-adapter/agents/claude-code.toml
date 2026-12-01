@@ -385,3 +385,8 @@ keys = ["esc"]
 # when a new process began (PRD agent-blocked-state B18, D-26).
 [session]
 wake_devices = true
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "claude /login"

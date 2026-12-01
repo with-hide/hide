@@ -65,3 +65,8 @@ efforts = ["off", "auto", "low", "medium", "high", "xhigh", "max"]
 # Esc aborts the turn under way, as in Pi.
 [interrupt]
 keys = ["esc"]
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "omp login"

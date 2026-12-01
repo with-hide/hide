@@ -123,3 +123,8 @@ efforts = ["low", "medium", "high", "xhigh", "max"]
 # Esc cancels the turn under way, as its working line says (`esc to cancel`).
 [interrupt]
 keys = ["esc"]
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "agy"
