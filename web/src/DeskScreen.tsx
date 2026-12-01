@@ -19,7 +19,7 @@ import { deskOpener, deskShown, endTerminal, followMoved, openSession, outputNam
 import { listRows, nextThread, threadRow } from "./deskThreads";
 import { callDeskThreads } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
-import { DeskThreadTop, QueuedBubble, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
+import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
 import { agentProductName } from "./agentAdapters";
 import type { DeskDraft } from "./ui";
 import { deskViewOf, DESK_SCREEN } from "./deskDesk";
@@ -43,7 +43,7 @@ import { commandLabel } from "./shortcutLabels";
 import { leaveDesk } from "./keyboard";
 import { keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { refusalText, stageDeskFiles } from "./attachments";
-import { DeskChat, DeskEmpty, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
+import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
 import { Separator } from "./components/ui/separator";
@@ -787,7 +787,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
             </GoneThreads.Provider>
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg pb-lg" data-desk-thread-queue={queued.length}>
-                {queued.map((one) => <QueuedBubble key={one.id} text={one.text} files={(one.attachments ?? []).map((file) => file.name)} onCancel={() => actions.deskQueue(thread, "remove", one.id)} />)}
+                {queued.map((one) => <li key={one.id}><DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} /></li>)}
               </ol>
             ) : null}
           </>

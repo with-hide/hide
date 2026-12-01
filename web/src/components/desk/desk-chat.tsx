@@ -75,7 +75,15 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
 export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
 
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
-export function DeskUserMessage({ text, mentions, attachments = [], onMention }: { text: string; mentions: readonly DeskMention[]; attachments?: readonly DeskAttachment[]; onMention?: (mention: DeskMention) => void }) {
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention }: {
+  text: string;
+  mentions: readonly DeskMention[];
+  attachments?: readonly DeskAttachment[];
+  /** A reply waiting for the turn before it (Doop YouBubble `queued`, frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
+  queued?: { onCancel: () => void };
+  onMention?: (mention: DeskMention) => void;
+}) {
+  const { t } = useInterfaceTranslation();
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
   // Desk's files are kept on this machine; a picture this window holds no thumbnail of is read back from there.
   const files = useSentPictures(sent, null);
@@ -87,9 +95,18 @@ export function DeskUserMessage({ text, mentions, attachments = [], onMention }:
     </p>
   ) : null;
   return (
-    <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user">
-      <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
-      {bubble}
+    <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
+      <div className={cn("flex min-w-0 flex-col items-end gap-xs", queued && "opacity-(--opacity-secondary)")}>
+        <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
+        {bubble}
+      </div>
+      {queued ? (
+        <p className="flex items-center gap-xs text-caption text-muted-foreground">
+          <StatusMark mark="quiet" read />
+          {t("desk.panel.queuedBubble")}
+          <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button>
+        </p>
+      ) : null}
     </div>
   );
 }

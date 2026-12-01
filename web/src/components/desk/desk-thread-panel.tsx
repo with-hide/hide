@@ -225,21 +225,3 @@ export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: De
     </div>
   );
 }
-
-/**
- * A reply waiting for the turn before it (Doop YouBubble `queued`, frame ④): the operator's words dimmed where they will
- * stand, `답을 다 쓰면 보내요` under them and `취소`, which takes it out before it goes.
- */
-export function QueuedBubble({ text, files, onCancel }: { text: string; files: readonly string[]; onCancel: () => void }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <li className="flex min-w-0 flex-col items-end gap-xs" data-desk-thread-queued="true">
-      <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-secondary px-md py-sm text-subhead text-foreground opacity-(--opacity-secondary)">{text || files.join(", ")}</p>
-      <p className="flex items-center gap-xs text-caption text-muted-foreground">
-        <StatusMark mark="quiet" read />
-        {t("desk.panel.queuedBubble")}
-        <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={onCancel}>{t("desk.list.cancel")}</Button>
-      </p>
-    </li>
-  );
-}
