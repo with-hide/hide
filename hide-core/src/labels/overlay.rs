@@ -60,6 +60,9 @@ struct ProvenLabel {
     /// How the session's last turn ended, with the engine state it was read
     /// under.
     turn_ended: Option<(u64, hide_session::turns::TurnEnded)>,
+    /// The engine state of the read that found the conversation went on in
+    /// another session of the agent.
+    continued_elsewhere: Option<u64>,
     answered_calls: Option<(u64, Vec<String>)>,
     /// The expiries of the background tasks the session read proves alive,
     /// with the engine state it was read under.
@@ -106,6 +109,7 @@ impl LabelOverlay {
                     turn: record.turn_read(),
                     user_turn: record.user_turn(),
                     turn_ended: record.turn_ended(),
+                    continued_elsewhere: record.continued_elsewhere(),
                     answered_calls: record.answered_calls(),
                     wake: record.wake_read(),
                     turn_end_owed: record.turn_end_owed,
@@ -330,6 +334,12 @@ impl LabelOverlay {
             facts.record = std::mem::take(&mut facts.record).end_unread(
                 agent.state_change_seq.is_some() && label.turn_end_owed == agent.state_change_seq,
             );
+            // The conversation went on in another session, outside the pane:
+            // nothing this session's records said of its turn, its waits or
+            // its work left is the pane's any more.
+            if let Some(seq) = label.continued_elsewhere {
+                facts.record = Record::continued_elsewhere(seq);
+            }
             if let Some(summary) = &label.summary {
                 let working = crate::agent_state::agent_turn::label_end_past(agent);
                 let asking = summary.end == Some(LabelEnd::Question);

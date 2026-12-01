@@ -416,6 +416,10 @@ pub struct Record {
     answered_calls: Vec<String>,
     /// The engine's `state_change_seq` the facts above were read under.
     seq: Option<u64>,
+    /// The read found the conversation went on in another session of the
+    /// agent, one that runs outside the pane (Claude Code's background
+    /// sessions), and no turn of this session started since.
+    continued_elsewhere: bool,
 }
 
 impl Record {
@@ -442,6 +446,17 @@ impl Record {
             Some(hide_session::turns::TurnEnded::Unanswered),
             Vec::new(),
         )
+    }
+
+    /// A read under `seq` that found the conversation went on in another
+    /// session of the agent: it says nothing of a turn's end, a wait or work
+    /// left, since none of this session's is the pane's any more.
+    pub(crate) fn continued_elsewhere(seq: u64) -> Self {
+        Self {
+            seq: Some(seq),
+            continued_elsewhere: true,
+            ..Self::default()
+        }
     }
 
     /// The plan the session's last turn proposed waits for the operator.
@@ -507,6 +522,15 @@ fn screen(agent: &SessionAgentPayload) -> &Screen {
 /// What the session's last complete read says of the turn, if it was read.
 fn record(agent: &SessionAgentPayload) -> Option<&Record> {
     agent.facts.as_ref().map(|facts| &facts.record)
+}
+
+/// Whether the session's last read found the conversation went on in another
+/// session of the agent, outside the pane (Claude Code's `/bg` or `←`): the
+/// pane's hook speaks for a session that no longer runs there, so no hook turn
+/// is laid and the engine's reading of the screen decides
+/// (`agent_hooks::facts`).
+pub(crate) fn continued_elsewhere(agent: &SessionAgentPayload) -> bool {
+    record(agent).is_some_and(|record| record.continued_elsewhere)
 }
 
 /// The engine state the session's last read was made under.
