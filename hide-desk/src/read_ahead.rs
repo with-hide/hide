@@ -2,14 +2,14 @@
 //! lists them at once in Desk's composer and in a session's input (mission-106
 //! command-lists). Every agent Desk speaks with sends its
 //! `available_commands_update` as its session opens, with no prompt (each
-//! measured on 2026-11-27: Claude, Codex, Grok, OpenCode, Pi, omp and agy, in
+//! measured on 2026-11-27: Claude, Codex, Grok, Pi, omp and agy, in
 //! one to three seconds once warm): so a read starts the agent's ACP process
 //! as Desk would, opens a session, waits a bounded time for the list and
 //! ends the whole tree, on every path. Nothing is prompted, so no model is
 //! asked and the process gets no capability ([`crate::adapter::Paths`]).
 //!
 //! The session the read opened is deleted again where the agent offers it
-//! (`sessionCapabilities.delete`: Claude Code, Codex, OpenCode and Pi as
+//! (`sessionCapabilities.delete`: Claude Code, Codex and Pi as
 //! measured), so it does not stay in the agent's list of conversations to
 //! resume; omp, Grok and agy offer only `close`, which keeps it, so each of
 //! their reads leaves one empty session there.
@@ -378,18 +378,18 @@ mod tests {
         let skills = home.path().join("skills");
         std::fs::create_dir_all(skills.join("one")).unwrap();
         std::fs::write(skills.join("one/SKILL.md"), "one").unwrap();
-        let cli = home.path().join("opencode");
+        let cli = home.path().join("omp");
         std::fs::write(&cli, "v1").unwrap();
-        let first = mark(AdapterId::OPENCODE, Some(&cli), Some(&skills));
+        let first = mark(AdapterId::OMP, Some(&cli), Some(&skills));
         assert!(first.contains("skill one "), "{first}");
-        assert_eq!(mark(AdapterId::OPENCODE, Some(&cli), Some(&skills)), first);
+        assert_eq!(mark(AdapterId::OMP, Some(&cli), Some(&skills)), first);
 
         std::fs::create_dir_all(skills.join("two")).unwrap();
-        let added = mark(AdapterId::OPENCODE, Some(&cli), Some(&skills));
+        let added = mark(AdapterId::OMP, Some(&cli), Some(&skills));
         assert_ne!(added, first);
 
         std::fs::write(&cli, "version two").unwrap();
-        let updated = mark(AdapterId::OPENCODE, Some(&cli), Some(&skills));
+        let updated = mark(AdapterId::OMP, Some(&cli), Some(&skills));
         assert_ne!(updated, added);
 
         // An agent spoken to through a pinned adapter carries the pin.

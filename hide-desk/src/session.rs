@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::adapter::{Compaction, CompactionMark, FailedTurnMark};
+use crate::adapter::FailedTurnMark;
 use crate::escapes::Escapes;
 use crate::rpc::{CallError, Connection, Incoming, Sink};
 
@@ -415,8 +415,6 @@ pub struct Answered {
     /// The turn met its adapter's failed-turn mark: the text that came after
     /// it, which is the agent's error and not a reply.
     pub failed: Option<String>,
-    /// A compaction the adapter told outside the reply, in the turn.
-    pub compaction: Option<Compaction>,
     /// The reply's last words, held as an escape string that never ended
     /// (`Escapes::finish`): its owner adds them to the reply.
     pub rest: Option<String>,
@@ -438,10 +436,6 @@ pub struct TurnReader {
     reply: ReplyBlocks,
     /// The adapter's mark of a failed turn, when it has one.
     mark: Option<FailedTurnMark>,
-    /// Where the adapter tells a compaction's end, when it does so outside
-    /// the reply.
-    compaction_mark: Option<CompactionMark>,
-    compaction: Option<Compaction>,
     /// The running turn met the mark: the text written since.
     failed: Option<String>,
     /// What the turn's text has of a terminal's escape sequences is left
@@ -450,15 +444,10 @@ pub struct TurnReader {
 }
 
 impl TurnReader {
-    pub fn new(
-        prelude: Option<String>,
-        mark: Option<FailedTurnMark>,
-        compaction_mark: Option<CompactionMark>,
-    ) -> Self {
+    pub fn new(prelude: Option<String>, mark: Option<FailedTurnMark>) -> Self {
         Self {
             prelude,
             mark,
-            compaction_mark,
             ..Self::default()
         }
     }
@@ -486,7 +475,6 @@ impl TurnReader {
         self.calls.clear();
         self.reply = ReplyBlocks::default();
         self.failed = None;
-        self.compaction = None;
         self.escapes = Escapes::default();
     }
 
@@ -507,13 +495,6 @@ impl TurnReader {
         if let Update::Info(info) = update {
             if self.tag.is_some() && self.mark.is_some_and(|mark| mark.marks(info)) {
                 self.failed.get_or_insert_with(String::new);
-            }
-            if let Some(compaction) = self
-                .compaction_mark
-                .filter(|_| self.tag.is_some())
-                .and_then(|mark| mark.read(info))
-            {
-                self.compaction = Some(compaction);
             }
             return None;
         }
@@ -564,7 +545,6 @@ impl TurnReader {
         self.calls.clear();
         Some(Answered {
             failed,
-            compaction: self.compaction.take(),
             rest,
         })
     }
@@ -615,7 +595,7 @@ mod tests {
     }
 
     fn numbered(updates: &[(u64, Value)]) -> (TurnReader, Vec<String>) {
-        let mut turn = TurnReader::new(Some("pi v1 started".into()), None, None);
+        let mut turn = TurnReader::new(Some("pi v1 started".into()), None);
         turn.start(7, 3);
         let text = updates
             .iter()
@@ -651,7 +631,6 @@ mod tests {
             turn.end(7),
             Some(Answered {
                 failed: None,
-                compaction: None,
                 rest: None,
             })
         );
@@ -705,7 +684,7 @@ mod tests {
         let title =
             json!({"sessionUpdate": "session_info_update", "title": "fail please @@fail429"});
         let read = |mark, updates: &[Value]| {
-            let mut turn = TurnReader::new(None, mark, None);
+            let mut turn = TurnReader::new(None, mark);
             turn.start(7, 0);
             let text: String = updates
                 .iter()
@@ -771,7 +750,7 @@ mod tests {
     /// cap still gives the failure line its first words.
     #[test]
     fn a_failed_turn_s_words_are_cut_at_the_cap_and_say_so() {
-        let mut turn = TurnReader::new(None, AdapterId::CODEX.failed_turn_mark(), None);
+        let mut turn = TurnReader::new(None, AdapterId::CODEX.failed_turn_mark());
         turn.start(7, 0);
         let long = "한도를 넘었어요 ".repeat(400);
         assert!(long.len() > MAX_FAILURE_BYTES);
