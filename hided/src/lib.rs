@@ -609,17 +609,20 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // Other machines' views of this one, which own routes to this
     // machine's files and pages beside this machine's desktops.
     let remote_screens = remote_screen::RemoteScreens::new();
+    // The desktop windows' gateways, shared by `hide browser`, the phone's
+    // screenshot of a page and the outside files a view's routes read.
+    let browser_control = Arc::new(browser_control::BrowserControl::default());
     let browser_routes = browser_routes::BrowserRoutes::new(
-        Arc::clone(&core) as Arc<dyn browser_routes::PageSources>,
+        Arc::new(browser_routes::MachinePages {
+            core: Arc::clone(&core),
+            windows: Arc::clone(&browser_control),
+        }),
         Some(Arc::clone(&remote_screens) as Arc<dyn browser_routes::ScreenViews>),
     );
     let desktop_renderers = Arc::new(AtomicUsize::new(0));
     let _reaper = browser_routes.spawn_reaper(Arc::clone(&desktop_renderers), shutdown.clone());
     let renderers = Arc::new(AtomicUsize::new(0));
     let start_demand = Arc::new(demand::ObservationDemand::default());
-    // The desktop windows' gateways, shared by `hide browser` and the phone's
-    // screenshot of a page.
-    let browser_control = Arc::new(browser_control::BrowserControl::default());
     let desktop_notices = Arc::new(desktop_notices::DesktopNotices::new());
     seat.starting("core.mobile");
     let mobile = mobile::Mobile::start(mobile::Config {

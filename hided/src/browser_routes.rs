@@ -14,6 +14,11 @@
 //! link, and a page of the core's machine reaches its loopback through the
 //! node's connection to its core. [`PageSources`] is what each side
 //! supplies.
+//!
+//! An outside HTML file an agent of this machine opened is a page only this
+//! machine's desktop window can read, through the grant it holds; a view's
+//! route serves it and the files it declares through that window
+//! ([`PageSources::outside_read`]), never through a path.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -37,6 +42,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore, oneshot, watch};
 
 use crate::browser_assets::{self, Asset};
+use crate::browser_control::{BrowserControl, OutsideBytes};
 use crate::core::CoreHandle;
 use crate::page_forward::{PageForward, PageLink};
 use crate::state_file::new_token;
@@ -58,6 +64,11 @@ const MAX_SCREEN_ROUTE_BUILDS: usize = 4;
 const MAX_DEVICE_ENDPOINTS: usize = 8;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_REQUESTS: usize = 8;
+/// Outside-file reads every view's routes ask of this machine's window at
+/// once; a further one waits for one of them. The window answers eight
+/// requests at once (`browser_control`), so four stay free for `hide
+/// browser`'s page commands and the phone.
+const MAX_OUTSIDE_READS: usize = 4;
 
 /// Where a registry's pages come from, on the machine it runs on. Both
 /// calls block, so the registry makes them off the async runtime.
@@ -75,6 +86,15 @@ pub trait PageSources: Send + Sync + 'static {
     ) -> Result<Option<BrowserRouteSource>, &'static str>;
     /// The way to `device`'s network and files.
     fn way(&self, device: &str) -> Result<Way, &'static str>;
+    /// An outside file's page (`file` absent) or one file in its folder that
+    /// the page names, read now through this machine's desktop window that
+    /// holds `grant`, up to `limit` bytes, and the file's whole size.
+    fn outside_read(
+        &self,
+        grant: &str,
+        file: Option<&str>,
+        limit: u64,
+    ) -> Result<OutsideBytes, &'static str>;
 }
 
 /// How a page of another machine is reached from this one.
@@ -119,9 +139,16 @@ fn owner_alive(screens: Option<&dyn ScreenViews>, owner: &Owner) -> bool {
     }
 }
 
-impl PageSources for CoreHandle {
+/// This machine's pages, where its core runs: the core's Views, and the
+/// outside files its desktop windows granted.
+pub struct MachinePages {
+    pub core: Arc<CoreHandle>,
+    pub windows: Arc<BrowserControl>,
+}
+
+impl PageSources for MachinePages {
     fn own_node(&self) -> &str {
-        self.node().as_str()
+        self.core.node().as_str()
     }
 
     fn source(
@@ -131,18 +158,21 @@ impl PageSources for CoreHandle {
         view: &str,
         load: u64,
     ) -> Result<Option<BrowserRouteSource>, &'static str> {
-        self.browser_route_source(device, checkout, view, load)
+        self.core
+            .browser_route_source(device, checkout, view, load)
             .map_err(|_| "core_unavailable")
     }
 
     fn way(&self, device: &str) -> Result<Way, &'static str> {
-        if device == self.node().as_str() {
+        if device == self.core.node().as_str() {
             return self
+                .core
                 .node_link(device)
                 .map(Way::Own)
                 .map_err(|_| "core_unavailable");
         }
         let route = self
+            .core
             .workspace_remote_routes()
             .map_err(|_| "core_unavailable")?
             .into_iter()
@@ -156,6 +186,21 @@ impl PageSources for CoreHandle {
             .and_then(|link| link.downcast_ref::<RemoteHost>())
             .ok_or("host_unavailable")?;
         Ok(Way::Device(link.clone()))
+    }
+
+    fn outside_read(
+        &self,
+        grant: &str,
+        file: Option<&str>,
+        limit: u64,
+    ) -> Result<OutsideBytes, &'static str> {
+        match self.windows.external_read(grant, file, limit) {
+            Ok(Ok(read)) => Ok(read),
+            // The window's reason (the grant gone with a quit app, a file
+            // that left the folder) is in its own log.
+            Ok(Err(_)) => Err("file_unavailable"),
+            Err((reason, _)) => Err(reason),
+        }
     }
 }
 
@@ -266,6 +311,7 @@ fn same_source(held: &BrowserRouteSource, current: &BrowserRouteSource, web_prox
     if held.device_id != current.device_id
         || held.checkout_path != current.checkout_path
         || held.load != current.load
+        || held.grant != current.grant
     {
         return false;
     }
@@ -356,6 +402,7 @@ pub struct BrowserRoutes {
     routes: Mutex<HashMap<Key, RouteEntry>>,
     build_slots: Arc<Semaphore>,
     screen_build_slots: Arc<Semaphore>,
+    outside_reads: Arc<Semaphore>,
 }
 
 impl BrowserRoutes {
@@ -366,6 +413,7 @@ impl BrowserRoutes {
             routes: Mutex::new(HashMap::new()),
             build_slots: Arc::new(Semaphore::new(MAX_ROUTE_BUILDS)),
             screen_build_slots: Arc::new(Semaphore::new(MAX_SCREEN_ROUTE_BUILDS)),
+            outside_reads: Arc::new(Semaphore::new(MAX_OUTSIDE_READS)),
         })
     }
 
@@ -444,6 +492,11 @@ impl BrowserRoutes {
         // of Desk's desk is the session's that opened it, not the desk's.
         let own = self.pages.own_node() == source.device_id;
         let screen = matches!(key.owner, Owner::Screen { .. });
+        // The window that granted an outside file loads it itself; only
+        // another machine's view of this one needs its route.
+        if source.grant.is_some() && !screen {
+            return Err("view_unavailable");
+        }
         if screen {
             // A view's web page loads its address through this machine's
             // proxy; a file, this machine's or a device's, and a device's
@@ -575,10 +628,14 @@ impl BrowserRoutes {
             return self.device_route(key, source, link.clone()).await.map(Some);
         }
         let (url, kind) = if hide_platform::path::is_file_url(&source.url) {
-            let channel: Arc<dyn NodeLink> = match &way {
-                Way::Device(link) => Arc::new(link.clone()),
-                Way::Own(link) => Arc::clone(link),
-                Way::Core(_) => return Err("file_page_unavailable"),
+            let reader = match (&source.grant, &way) {
+                (Some(grant), Way::Own(_)) => FileReader::Outside {
+                    grant: grant.clone(),
+                    reads: Arc::clone(&self.outside_reads),
+                },
+                (Some(_), _) | (None, Way::Core(_)) => return Err("file_page_unavailable"),
+                (None, Way::Device(link)) => FileReader::Node(Arc::new(link.clone())),
+                (None, Way::Own(link)) => FileReader::Node(Arc::clone(link)),
             };
             let (path, suffix) =
                 hide_platform::path::from_file_url(&source.url).ok_or("invalid_file_url")?;
@@ -602,7 +659,7 @@ impl BrowserRoutes {
                 screens: self.screens.clone(),
                 key: key.clone(),
                 source: source.clone(),
-                channel,
+                reader,
                 secret: secret.clone(),
                 entry: relative.clone(),
                 allowed: Arc::new(Mutex::new(HashMap::new())),
@@ -1181,13 +1238,25 @@ fn forwarded_url(scheme: &str, host: &str, local_addr: SocketAddr, tail: &str) -
     format!("{scheme}://{address}{tail}")
 }
 
+/// Where a file route reads its files: the node that holds the checkout, or,
+/// for an outside file's page, this machine's window that granted it, at
+/// most `MAX_OUTSIDE_READS` at once across every route.
+#[derive(Clone)]
+enum FileReader {
+    Node(Arc<dyn NodeLink>),
+    Outside {
+        grant: String,
+        reads: Arc<Semaphore>,
+    },
+}
+
 #[derive(Clone)]
 struct FileRoute {
     pages: Arc<dyn PageSources>,
     screens: Option<Arc<dyn ScreenViews>>,
     key: Key,
     source: BrowserRouteSource,
-    channel: Arc<dyn NodeLink>,
+    reader: FileReader,
     secret: String,
     entry: String,
     allowed: Arc<Mutex<HashMap<String, Asset>>>,
@@ -1219,11 +1288,19 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
     let Ok(permit) = route.requests.clone().try_acquire_owned() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    // An outside file's read waits its turn at the window here.
+    let outside_turn = match &route.reader {
+        FileReader::Outside { reads, .. } => match Arc::clone(reads).acquire_owned().await {
+            Ok(turn) => Some(turn),
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        FileReader::Node(_) => None,
+    };
     let check = Arc::clone(&route.pages);
     let screens = route.screens.clone();
     let source = route.source.clone();
     let key = route.key.clone();
-    let channel = Arc::clone(&route.channel);
+    let reader = route.reader.clone();
     let decoded = decoded.into_owned();
     let entry = route.entry.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -1243,35 +1320,27 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
         {
             return Err("view_unavailable");
         }
-        let mut bytes = Vec::new();
-        let mut stamp = None;
-        loop {
+        let bytes = match &reader {
             // The page's own checkout, which holds its file even when
             // another checkout's Workspace shows it.
-            let range = node_access::read_bytes(
-                channel.as_ref(),
-                &source.checkout_path,
-                &decoded,
-                bytes.len() as u64,
-                hide_host::bytes::MAX_RANGE,
-            )
-            .map_err(|_| "file_unavailable")?;
-            if range.total > MAX_FILE_BYTES {
-                return Err("file_too_large");
+            FileReader::Node(channel) => {
+                read_checkout_file(channel.as_ref(), &source.checkout_path, &decoded)?
             }
-            if stamp.as_ref().is_some_and(|old| old != &range.file) {
-                return Err("file_changed");
+            // The granted file itself, or one in its folder by the same
+            // path the route serves it at, its folder standing for the root.
+            FileReader::Outside { grant, .. } => {
+                let _turn = outside_turn;
+                let read = check.outside_read(
+                    grant,
+                    (!is_entry).then_some(decoded.as_str()),
+                    MAX_FILE_BYTES,
+                )?;
+                if read.total > MAX_FILE_BYTES {
+                    return Err("file_too_large");
+                }
+                read.bytes
             }
-            stamp = Some(range.file.clone());
-            let chunk = range.bytes().map_err(|_| "file_unavailable")?;
-            if chunk.is_empty() && (bytes.len() as u64) < range.total {
-                return Err("file_unavailable");
-            }
-            bytes.extend_from_slice(&chunk);
-            if bytes.len() as u64 >= range.total {
-                break;
-            }
-        }
+        };
         let additions = if is_entry {
             browser_assets::html_assets(&entry, &bytes)
         } else if asset == Some(Asset::Css) {
@@ -1323,11 +1392,51 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
                 "view_unavailable" => StatusCode::GONE,
                 "file_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
                 "file_changed" => StatusCode::CONFLICT,
+                // The window here is answering other requests; the page's
+                // Reload asks again.
+                "browser_control_busy" => StatusCode::SERVICE_UNAVAILABLE,
                 _ => StatusCode::FORBIDDEN,
             }
             .into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// A checkout file a route serves, whole, read through the node that holds
+/// the checkout: refused past `MAX_FILE_BYTES` and when it changes between
+/// two of its ranges.
+fn read_checkout_file(
+    channel: &dyn NodeLink,
+    root: &str,
+    path: &str,
+) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    let mut stamp = None;
+    loop {
+        let range = node_access::read_bytes(
+            channel,
+            root,
+            path,
+            bytes.len() as u64,
+            hide_host::bytes::MAX_RANGE,
+        )
+        .map_err(|_| "file_unavailable")?;
+        if range.total > MAX_FILE_BYTES {
+            return Err("file_too_large");
+        }
+        if stamp.as_ref().is_some_and(|old| old != &range.file) {
+            return Err("file_changed");
+        }
+        stamp = Some(range.file.clone());
+        let chunk = range.bytes().map_err(|_| "file_unavailable")?;
+        if chunk.is_empty() && (bytes.len() as u64) < range.total {
+            return Err("file_unavailable");
+        }
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() as u64 >= range.total {
+            return Ok(bytes);
+        }
     }
 }
 
@@ -1382,6 +1491,15 @@ mod tests {
         }
         fn way(&self, _device: &str) -> Result<Way, &'static str> {
             Ok(Way::Device(self.link.clone()))
+        }
+
+        fn outside_read(
+            &self,
+            _grant: &str,
+            _file: Option<&str>,
+            _limit: u64,
+        ) -> Result<OutsideBytes, &'static str> {
+            Err("file_page_unavailable")
         }
     }
 
@@ -2188,6 +2306,9 @@ mod tests {
         observed: watch::Sender<u64>,
         source: std::sync::Mutex<Option<BrowserRouteSource>>,
         others: std::sync::Mutex<HashMap<String, BrowserRouteSource>>,
+        /// The outside files the window here holds, by grant: each file,
+        /// whose folder its page's other files are read from.
+        granted: std::sync::Mutex<HashMap<String, std::path::PathBuf>>,
     }
 
     impl PageSources for OneDisplay {
@@ -2223,6 +2344,28 @@ mod tests {
                 Err("host_unavailable")
             }
         }
+
+        /// Stands in for the desktop window's `/external-read`, which
+        /// itself keeps a read inside the grant's folder.
+        fn outside_read(
+            &self,
+            grant: &str,
+            file: Option<&str>,
+            limit: u64,
+        ) -> Result<OutsideBytes, &'static str> {
+            let held = self.granted.lock().unwrap().get(grant).cloned();
+            let held = held.ok_or("file_unavailable")?;
+            let target = match file {
+                None => held,
+                Some(file) => held.parent().unwrap().join(file),
+            };
+            let bytes = std::fs::read(target).map_err(|_| "file_unavailable")?;
+            let total = bytes.len() as u64;
+            Ok(OutsideBytes {
+                bytes: bytes.into_iter().take(limit as usize).collect(),
+                total,
+            })
+        }
     }
 
     /// The seats held now.
@@ -2253,6 +2396,7 @@ mod tests {
             checkout_path: checkout.to_owned(),
             url: url.to_owned(),
             load,
+            grant: None,
         }
     }
 
@@ -2266,6 +2410,7 @@ mod tests {
             observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(source)),
             others: std::sync::Mutex::default(),
+            granted: std::sync::Mutex::default(),
         });
         let views = Arc::new(Views::default());
         views.0.lock().unwrap().extend(open.iter().copied());
@@ -2415,6 +2560,7 @@ mod tests {
             observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(display("core", "/repo", &original, 1))),
             others: std::sync::Mutex::default(),
+            granted: std::sync::Mutex::default(),
         });
         let routes = BrowserRoutes::new(pages.clone(), None);
         let pid = std::process::id() as i32;
@@ -2661,6 +2807,83 @@ mod tests {
                 .err(),
             Some("view_unavailable")
         );
+    }
+
+    // docs/BROWSER_DISPLAYS.md, Its outside files: an outside HTML file an
+    // agent of this machine opened loads in another machine's view from a
+    // route the view owns, each file read through the window here that
+    // granted it, by its grant and never a path: the page and the files it
+    // declares in its folder, under the policy of a checkout's file page,
+    // and nothing else of the folder. This machine's own window, which
+    // loads the grant itself, gets no route; a grant the window let go of
+    // reads nothing, and the View's next load ends the route.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_view_s_outside_page_is_read_through_the_window_that_granted_it() {
+        let place = tempfile::tempdir().unwrap();
+        let folder = place.path().join("scratchpad");
+        std::fs::create_dir_all(folder.join("img")).unwrap();
+        let file = folder.join("mock.html");
+        std::fs::write(&file, r#"<img src="img/chart.png">"#).unwrap();
+        std::fs::write(folder.join("img/chart.png"), b"png").unwrap();
+        std::fs::write(folder.join(".env"), "SECRET=1").unwrap();
+        let grant = "d4".repeat(16);
+        let source = BrowserRouteSource {
+            device_id: "host".into(),
+            checkout_path: "/".into(),
+            url: "file:///mock.html".into(),
+            load: 3,
+            grant: Some(grant.clone()),
+        };
+        let (routes, pages, _views) = registry(source, &[1]);
+        pages
+            .granted
+            .lock()
+            .unwrap()
+            .insert(grant.clone(), file.clone());
+
+        let (resolved, own) = routes
+            .resolve_for_screen("host".into(), "/repo".into(), "d1".into(), 3, screen(1, 1))
+            .await
+            .expect("a route for the view");
+        assert!(own);
+        assert!(
+            resolved.url.starts_with("http://127.0.0.1:"),
+            "{}",
+            resolved.url
+        );
+        assert!(resolved.url.ends_with("/mock%2Ehtml"), "{}", resolved.url);
+        assert_eq!(resolved.source_url, "file:///mock.html");
+        let at = prefix(&resolved.url);
+        let (status, body, policy) = fetch(&resolved.url, &format!("{at}mock.html")).await;
+        assert_eq!(
+            (status, body.as_slice()),
+            (200, &br#"<img src="img/chart.png">"#[..])
+        );
+        assert!(policy.is_some_and(|policy| policy.contains("connect-src 'none'")));
+        assert_eq!(
+            fetch(&resolved.url, &format!("{at}img/chart.png")).await.0,
+            200
+        );
+        assert_eq!(fetch(&resolved.url, &format!("{at}.env")).await.0, 403);
+        assert_eq!(
+            fetch(&resolved.url, &format!("{at}../mock.html")).await.0,
+            403
+        );
+
+        let window = std::process::id() as i32;
+        assert_eq!(
+            routes
+                .resolve("host".into(), "/repo".into(), "d1".into(), 3, window)
+                .await
+                .err(),
+            Some("view_unavailable"),
+            "the window that holds the grant loads it itself"
+        );
+
+        pages.granted.lock().unwrap().clear();
+        assert_eq!(fetch(&resolved.url, &format!("{at}mock.html")).await.0, 403);
+        pages.source.lock().unwrap().as_mut().unwrap().load = 4;
+        assert_eq!(fetch(&resolved.url, &format!("{at}mock.html")).await.0, 410);
     }
 
     // A view's pages: this machine's web pages load their address as its
@@ -2922,6 +3145,7 @@ mod tests {
             observed: watch::channel(0).0,
             source: std::sync::Mutex::new(Some(display("host", &root, &page, 1))),
             others: std::sync::Mutex::default(),
+            granted: std::sync::Mutex::default(),
         });
         let screens = crate::remote_screen::RemoteScreens::new();
         let routes = BrowserRoutes::new(

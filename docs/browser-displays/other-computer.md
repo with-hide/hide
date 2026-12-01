@@ -13,7 +13,7 @@ An agent there that runs `hide browser open http://localhost:5173` while the ope
 The screen's preload adds a `browser` member beside `bridge: 1`, the same five calls this window's shell makes of its pages (`sync`, `capture`, `command`, `endCycle`, `onEvent`), on channels of their own (`REMOTE_BROWSER_*` in `desktop/src/channel.ts`); `bridge` stays 1, which every page checks, so an older page ignores the member.
 The main process takes each call only from the screen's own top frame on its own origin (`RemoteScreens.screenOf`), and the page finds the member through `browserBridge()` (`web/src/host.ts`), so `BrowserDisplay` runs there as it does here.
 `BrowserViews` keeps one source per screen beside this window's: a page's key carries its source, and every sync, still, command, held cycle and event belongs to that source alone, so a screen never reaches this window's pages, nor this window's shell a screen's, even for the same Workspace and display id.
-A screen's sync is checked as this window's with that screen's own bounds (`parseRemoteSync`): it names no CDP scope, attachment epoch or outside grant, and one that names an outside file's grant is dropped whole.
+A screen's sync is checked as this window's with that screen's own bounds (`parseRemoteSync`): it names no CDP scope, attachment epoch or outside grant, and one that names an outside file's grant is dropped whole; the screen names an outside HTML file's page by the address its route serves it at instead (Its outside files, below).
 
 **Where a page draws.**
 A display's rectangle in the screen's page is scaled by the screen's zoom, moved to the tile and cut to it (`placeIn`); one with nothing inside the tile is hidden, so no page of that machine covers this window's rail.
@@ -30,7 +30,7 @@ Closing a screen (trimmed past three, another key, every screen closed) closes i
 | Toolbar commands | 20 a second | dropped and logged once |
 | Popups | 2 of the screen's within `MAX_POPUPS` | refused and logged |
 
-No page of a screen loads off screen, enters CDP, or reads an outside file.
+No page of a screen loads off screen, enters CDP, or reads an outside file of this computer.
 A slot that got no page (its proxy, its storage or the bound) has a Reload that applies the screen's last sync again, and Reload on a routed page, in either window, asks the owning core again for the display's current address.
 The core's `host_unavailable` uses the existing device-not-connected failure; `browser_device_limit` asks the operator to close another device's page, in the same existing failure row in both windows; the separate route-count `browser_route_limit` keeps the screen-page-limit words.
 An older window that does not recognize the device-limit cause uses its existing `remoteNetUnavailable` sentence rather than an empty failure.
@@ -58,6 +58,16 @@ A seat holds at most 8, and every guest's routes are built with 4 slots they sha
 A route ends when its seat ends (the tile hid, a newer view took its place, a pause or a moved generation ends the view's socket), when the display moves to another load, and when the page closes in the screen (`DELETE /page-route`, carried as the question is), a route answered after its page closed included; a page that stays loaded while its tile is hidden keeps its scroll, a request it makes meanwhile fails, and its toolbar's Reload, which always asks again for a file page, gets a new route.
 Reload asks for the display's address as the screen last named it, a move the page made inside itself (an anchor, `pushState`) included, never the address its first route answered, and a file page's answer is taken when it names the same file (`sameFileAddress`); once a new route's load commits, the page keeps no history entry of an ended route, and an address that does not map back to its route (an old route, another origin, a path outside the route) reports the file it showed, so the display never becomes a web address.
 The ninth of a view is refused `browser_route_limit` (`Too many pages are open in this screen`), and an older host, which refuses its own files `remote_file_unavailable`, is answered `Update Hide on that computer to open this page here.`
+
+**Its outside files.**
+An HTML file outside every checkout that an agent of that machine opened (`hide browser open /tmp/mock.html`) is a grant of that machine's own desktop window ([Outside pages](file-boundary.md#outside-pages)), which this computer cannot read, so the screen loads its page from that machine as it loads a checkout's file page.
+The screen names the display in its sync by the file's name alone under `/`, which stands for the grant's folder (`ExternalFile::page_address` in `hide-core/src/view_layout.rs`, `outsidePageAddress` in `web/src/browserViews.ts`), never by its grant or a path.
+The host's core answers `/page-route` for it with that address and the grant (`BrowserRouteSource::grant`), only for a display of its own machine, and names none to a node whose core runs elsewhere (`/relay/browser-source` drops it), whose window cannot read the file.
+The host builds the route as for a checkout's file page, with the same caps, policy, seat and load checks, and reads the page and each file it declares through the window that holds the grant (`PageSources::outside_read`, the window's `/external-read`), which keeps every read inside the grant's folder.
+At most four such reads run at once across every route (`MAX_OUTSIDE_READS`), so the window's eight request slots keep room for page commands and the phone; a fifth waits, and one the busy window refuses answers `503`, which the page's Reload asks again.
+The guest loads it as any routed file page (`remoteFilePartition`, `remoteRequest`), so its app needs no change; the screen draws the tab undimmed, with the file's name as its External badge's hint, and reports no address of the page to the core, whose inventory names it with none (`outsideInInventory`).
+The window that granted the file loads it itself and gets no route (`view_unavailable`); a grant that window let go of reads nothing (`403`), and the display's next load ends the route (`410`).
+An older app showing the screen, which draws no page, shows the update notice a web page does; an image, a PDF, a video or a text file outside every checkout is still shown only in the window that granted it.
 
 **Its devices' web pages.**
 A device's web page, on any address, loads in the existing in-memory session of that device's own here, one per machine, key, pairing and device (`remoteDevicePartition`, `hide-remote-device-<hash>`), apart from the screen's logins and file pages.
