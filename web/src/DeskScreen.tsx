@@ -16,7 +16,7 @@ import { hostBridge } from "./host";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { deskOpener, deskShown, endTerminal, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer } from "./deskRoom";
-import { listRows, nextThread, threadRow } from "./deskThreads";
+import { freshRows, leftLive, listRows, nextThread, threadRow } from "./deskThreads";
 import { callDeskThreads } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { DeskThreadTop, ThreadTabStrip, sessionTabs, useDeskThreadPage, type ThreadSessionTab } from "./components/desk/desk-thread-panel";
@@ -282,6 +282,19 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // Older threads this window loaded with `이전 스레드 더 보기` (B46); another window's list is its own.
   const [older, setOlder] = useState<{ rows: DeskThreadRow[]; more: boolean } | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // A loaded older row read while it worked goes stale once it leaves the live rows, so it is read once more.
+  const liveRows = threads?.live_rows ?? NO_ROWS;
+  const wasLive = useRef<number[]>([]);
+  useEffect(() => {
+    const left = leftLive(wasLive.current, liveRows, older?.rows ?? NO_ROWS);
+    wasLive.current = liveRows.map((row) => row.number);
+    for (const number of left) {
+      void callDeskThreads({ list: { before: number + 1 } }).then((answer) => {
+        if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread list: ${answer.code}`);
+        setOlder((now) => (now ? { ...now, rows: freshRows(now.rows, answer.value.rows) } : now));
+      });
+    }
+  }, [liveRows, older]);
   // A refused 취소 or a failed `이전 스레드 더 보기`, said where it was pressed until the next press.
   const [listFailure, setListFailure] = useState<ListFailure | null>(null);
   const sweep = threads?.sweep_rev ?? 0;

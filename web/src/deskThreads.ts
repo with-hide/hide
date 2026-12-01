@@ -36,6 +36,23 @@ export function nextThread(list: readonly number[], open: number | null): number
 }
 
 /**
+ * The loaded older rows that left the section's live rows since `before`
+ * (structure 4.2): their page copy is stale from then on, so the window reads
+ * each once more.
+ */
+export function leftLive(before: readonly number[], now: readonly DeskThreadRow[], older: readonly DeskThreadRow[]): number[] {
+  const live = new Set(now.map((row) => row.number));
+  const loaded = new Set(older.map((row) => row.number));
+  return before.filter((number) => !live.has(number) && loaded.has(number));
+}
+
+/** `older` with each row `fresh` carries replaced by it. */
+export function freshRows(older: readonly DeskThreadRow[], fresh: readonly DeskThreadRow[]): DeskThreadRow[] {
+  const byNumber = new Map(fresh.map((row) => [row.number, row]));
+  return older.map((row) => byNumber.get(row.number) ?? row);
+}
+
+/**
  * The rows the center list draws, oldest first (D-16, B46): the older pages
  * this window loaded, then the section's newest. A loaded row the section
  * also carries as live is drawn as the section has it now; one it no longer

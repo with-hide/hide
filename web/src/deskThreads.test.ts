@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitTabs, listRows, nextThread, threadRow, threadStateWord } from "./deskThreads";
+import { fitTabs, freshRows, leftLive, listRows, nextThread, threadRow, threadStateWord } from "./deskThreads";
 import type { DeskThreadRow } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
@@ -63,5 +63,15 @@ describe("threadStateWord (D-11, design 10)", () => {
   it("names a waiting thread's place only when the core sent one", () => {
     expect(threadStateWord("waiting", 3, t)).toBe('desk.threadState.waiting {"place":3}');
     expect(threadStateWord("waiting", null, t)).toBe("desk.threadState.waitingUnplaced");
+  });
+});
+
+describe("leftLive and freshRows (structure 4.2, review round 1 O2)", () => {
+  it("reads once more only the loaded rows that left the live rows, and puts the fresh copy in their place", () => {
+    const older = [row(3), row(4), row(5)];
+    // 4 and 9 were live; 4 left and is loaded, 9 left but was never loaded, 5 is still live.
+    expect(leftLive([4, 5, 9], [row(5)], older)).toEqual([4]);
+    const ended = { ...row(4), state: "done" as const, rev: 2 };
+    expect(freshRows(older, [ended, row(2)]).map((one) => [one.number, one.rev])).toEqual([[3, 1], [4, 2], [5, 1]]);
   });
 });
