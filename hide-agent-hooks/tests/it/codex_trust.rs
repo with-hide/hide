@@ -320,8 +320,8 @@ fn the_app_server_runs_in_the_account_home() {
     fixture.trust();
     let cwd = std::fs::read_to_string(fixture.codex_home().join("fake-cwd")).unwrap();
     assert_eq!(
-        std::fs::canonicalize(cwd.trim()).unwrap(),
-        std::fs::canonicalize(fixture.home.path()).unwrap()
+        hide_platform::fs::identity::canonical(cwd.trim()).unwrap(),
+        hide_platform::fs::identity::canonical(fixture.home.path()).unwrap()
     );
 }
 

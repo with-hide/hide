@@ -179,7 +179,7 @@ impl<'a> Facts<'a> {
             Ok(Some(repository)) => {
                 let (Ok(root), Ok(main_root)) = (
                     hide_platform::fs::identity::canonical(&repository.root),
-                    hide_platform::fs::identity::canonical(&repository.main_root()),
+                    hide_platform::fs::identity::canonical(repository.main_root()),
                 ) else {
                     return self.unreadable(under);
                 };

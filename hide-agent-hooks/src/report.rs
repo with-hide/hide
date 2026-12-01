@@ -498,6 +498,10 @@ pub fn record_outcome_at(
 /// When the failure record itself cannot be kept, both sentences are
 /// printed: the step that failed and the record that could not hold it, so
 /// the agent is never left with only the second.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a hook's standard error is what the agent runtime shows the agent, so printing to it is the hook's output"
+)]
 pub fn record_and_say(home: &Path, pane_id: &str, agent: &str, event: &str, outcome: &Outcome) {
     if let Err(error) = record_outcome(home, pane_id, agent, event, outcome) {
         if let Some(original) = outcome.message() {

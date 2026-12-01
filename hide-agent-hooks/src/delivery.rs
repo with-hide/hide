@@ -627,6 +627,10 @@ pub fn diagnose(home: &Path, cause: &'static str) -> bool {
     diagnose_failure(home, &cause.into())
 }
 
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a hook's standard error is what the agent runtime shows the agent, so printing to it is the hook's output"
+)]
 pub fn diagnose_failure(home: &Path, failure: &Failure) -> bool {
     let cause = failure.code;
     // A route that does not resolve is a cause nothing can be written for:

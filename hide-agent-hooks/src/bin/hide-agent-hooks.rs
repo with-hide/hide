@@ -14,6 +14,11 @@
 //! operator owns, and the only paths authorised to do that are Hide's first
 //! run and the Settings action the operator pressed (PRD D-25, D-31, B28).
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "the command line of a hook helper: what it prints to standard error is read by the agent runtime or the person who ran it"
+)]
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
