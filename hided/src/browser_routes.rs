@@ -2101,8 +2101,7 @@ mod tests {
                     }
                     assert!(chunk[..read].iter().all(|byte| *byte == 0x5a));
                     received += read;
-                    // The window's deliberately limited rate is the workload.
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    tokio::time::sleep(Duration::from_millis(5)).await; // wait-ok: the workload, a window limited to one read each 5 ms
                 }
             })
             .await;
