@@ -5,7 +5,7 @@ The test's expected values are what these records say, read by eye, never the re
 
 Every sample is cut from a real record and redacted the same way:
 
-- The checkout is `/work/app` (the test puts its own folder there) and the home is `/home/user`.
+- The checkout is `/work/app` (the test puts its own folder there) and the home is `/home/u`.
 - Operator words, commands and the agent's words that named private work are replaced with plain stand-ins of the same shape.
 - Ids, times, exit codes, statuses and the record's own fields are left as written.
 - Records that hold no conversation and nothing about background work (hook runs, notices) may be dropped, and a long tool output cut short.
