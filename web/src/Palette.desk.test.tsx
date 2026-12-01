@@ -32,7 +32,7 @@ const rest = {
 } as unknown as SnapshotRest;
 const file = (root: string, relative: string) => ({ device_id: "local", root_path: root, path: `${root}/${relative}`, relative_path: relative });
 const desk = { settings: { enabled: true } } as unknown as DeskSection;
-/** Thread 1 open at the right, whose first post named herdr-ide. */
+/** Thread 1 open at the right, whose first post named the ide project. */
 const THREAD_ROOM = openThread(DESK_ROOM_CLOSED, 1);
 const NAMED: DeskItem[] = [{ kind: "user", id: 0, text: "", at_ms: 1, mentions: [{ kind: "project", id: "/ide", name: "herdr-ide" }] }];
 
