@@ -6,7 +6,6 @@
 
 import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
 import { chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate } from "../../desk";
-import type { DeskCompaction } from "../../snapshot";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
