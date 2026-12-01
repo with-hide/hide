@@ -11,14 +11,14 @@
 // The connection moves or splits none of this computer's work, and the scene
 // says nothing of the kind.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { DeviceWays, WayBadge, type WaysState } from "../../settings/DeviceWays";
 import { SWITCH_STEPS } from "../../settings/switchWays";
 import type { DeviceSwitchStep } from "../../snapshot";
 import { Row, Status } from "../settings-rows";
-import { ScenePointer } from "./pointer";
+import { ScenePointer, usePointerAt } from "./pointer";
 import { SCENE_CSS, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
@@ -75,18 +75,8 @@ export function ConnectScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const { scroll, step, done, beat } = connectBeat(at);
   const scene = useRef<HTMLDivElement>(null);
-  // Where 서버로 연결 stands once the page has scrolled to it, in percent of
-  // the scene: its words, and so its place, follow the language and the width.
-  const [button, setButton] = useState(POINTER_FALLBACK);
-  useLayoutEffect(() => {
-    if (at < SCROLL_END || at >= PRESS || !scene.current) return;
-    const root = scene.current.getBoundingClientRect();
-    const press = scene.current.querySelector("[data-device-switch]")?.getBoundingClientRect();
-    if (!press || root.width === 0 || root.height === 0) return;
-    const left = ((press.left + press.width * 0.6 - root.left) / root.width) * 100;
-    const top = ((press.top + press.height * 0.4 - root.top) / root.height) * 100;
-    setButton((was) => (Math.abs(was.left - left) < 0.5 && Math.abs(was.top - top) < 0.5 ? was : { left, top }));
-  }, [at]);
+  // Where 서버로 연결 stands once the page has scrolled to it: its words, and so its place, follow the language and the width.
+  const button = usePointerAt(scene, at >= SCROLL_END && at < PRESS ? "[data-device-switch]" : null, POINTER_FALLBACK, at);
   const name = t("whatsNewScene.connect.mini");
   const state: WaysState = {
     deviceId: "scene-mini",

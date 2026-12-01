@@ -28,22 +28,17 @@ async function draw(name: SceneName, at: number): Promise<HTMLElement> {
 }
 
 describe("the conversation scene", () => {
-  it("shows the terminal, turns it into the conversation on the bubble's press, and turns it back", async () => {
+  it("turns the terminal into the conversation, ends the background tests, sends a picture and a log, and opens the picture large", async () => {
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:scene", revokeObjectURL: () => undefined }));
     const beats = [];
-    for (const at of [0, 1_800, SCENES.conversation.stillAt, 7_500, SCENES.conversation.loopMs - 1]) {
+    for (const at of [0, 1_800, 2_800, 3_600, 6_000, 10_000, SCENES.conversation.stillAt]) {
       const scene = await draw("conversation", at);
-      beats.push([scene.dataset.sceneBeat, scene.querySelector("[data-scene-toggle]")!.getAttribute("data-scene-toggle")]);
+      beats.push([scene.dataset.sceneBeat, scene.querySelector("[data-scene-toggle]")!.getAttribute("data-scene-toggle"), scene.querySelector("[data-scene-picture]") !== null]);
     }
-    expect(beats).toEqual([["terminal", "off"], ["turning", "on"], ["conversation", "on"], ["turning", "off"], ["terminal", "off"]]);
-  });
-
-  it("draws one of the two at rest: the terminal before the press, the conversation at its still moment", async () => {
-    const shown = async (at: number) => {
-      const scene = await draw("conversation", at);
-      return [scene.querySelector<HTMLElement>("[data-scene-terminal]")!.style.visibility, scene.querySelector<HTMLElement>("[data-scene-conversation]")!.style.visibility];
-    };
-    expect(await shown(0)).toEqual(["visible", "hidden"]);
-    expect(await shown(SCENES.conversation.stillAt)).toEqual(["hidden", "visible"]);
+    expect(beats).toEqual([
+      ["terminal", "off", false], ["turning", "on", false], ["conversation", "on", false], ["background", "on", false],
+      ["answer", "on", false], ["picture", "on", true], ["sent", "on", false],
+    ]);
   });
 });
 
