@@ -18,8 +18,8 @@ use crate::desk::thread_store::{
 };
 use crate::model::{
     DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity, DeskJobState,
-    DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadRow,
-    DeskThreadState, DeskThreadsSection,
+    DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadPreview,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 
 /// The characters of a thread's title (D-05, D-14).
@@ -549,6 +549,45 @@ impl Runtime {
             .filter(|number| keep(*number))
             .collect();
         self.desk.threads.evict(|number| kept.contains(&number));
+    }
+
+    /// The newest threads but `thread`, which a new session of it is told
+    /// of (D-04): each one's state, title and last reply's line, cut by the
+    /// guide.
+    pub(super) fn desk_recent_threads(&self, thread: u64) -> hide_desk::Recent {
+        let facts = self.desk_all_thread_facts();
+        let none = Facts::default();
+        let others: Vec<&ThreadLine> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.number != thread)
+            .collect();
+        let threads = others
+            .iter()
+            .rev()
+            .take(hide_desk::RECENT_THREADS)
+            .map(|line| {
+                let state = desk_thread_state(line, facts.get(&line.number).unwrap_or(&none));
+                hide_desk::RecentThread {
+                    number: line.number,
+                    state: serde_json::to_value(state)
+                        .ok()
+                        .and_then(|state| state.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    title: thread_title(line),
+                    result: line.preview.as_ref().map(|preview| match preview {
+                        DeskThreadPreview::Text { text } => text.clone(),
+                        DeskThreadPreview::Job { .. } => "started a session".to_owned(),
+                        DeskThreadPreview::Handed { name, line } => format!("{name}: {line}"),
+                    }),
+                }
+            })
+            .collect();
+        hide_desk::Recent {
+            threads,
+            more: others.len() > hide_desk::RECENT_THREADS,
+        }
     }
 
     /// The Hide Bot threads that ask, each its own Needs You line on this

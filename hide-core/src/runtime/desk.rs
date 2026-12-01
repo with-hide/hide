@@ -1233,6 +1233,11 @@ impl Runtime {
             .seats
             .get(seat)
             .is_some_and(|seat| seat.host.open && seat.thread == Some(thread));
+        let recent = if open {
+            hide_desk::Recent::default()
+        } else {
+            self.desk_recent_threads(thread)
+        };
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
@@ -1291,6 +1296,7 @@ impl Runtime {
             adapter: agent,
             text: sent,
             carried,
+            recent,
             resume,
             model,
             effort,

@@ -121,6 +121,8 @@ pub(super) struct Send {
     pub text: String,
     /// The conversation so far, for a session that starts new.
     pub carried: Option<String>,
+    /// The other threads a new session is told of (D-04).
+    pub recent: hide_desk::Recent,
     pub resume: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -712,7 +714,10 @@ impl Worker {
             match self.open(&send) {
                 Ok((mut running, resume_failed, choices)) => {
                     if send.resume.is_none() || resume_failed {
-                        running.guide = hide_desk::Guide::new_session(send.carried.clone());
+                        running.guide = hide_desk::Guide::new_session(
+                            send.carried.clone(),
+                            send.recent.clone(),
+                        );
                     }
                     self.report(Report::Opened {
                         adapter: send.adapter,

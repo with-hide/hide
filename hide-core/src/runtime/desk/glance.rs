@@ -92,7 +92,7 @@ impl Runtime {
                 .agent
                 .map_or("desk", hide_desk::AdapterId::as_str)
                 .to_owned(),
-            name: "Desk".to_owned(),
+            name: "Hide Bot".to_owned(),
             profile: None,
         }
     }

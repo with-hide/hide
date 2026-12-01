@@ -668,7 +668,7 @@ fn queued_answer(intent: &str, position: usize) -> Value {
         "queued": true,
         "intent": intent,
         "position": position,
-        "next_action": "Desk starts it on its own when one of its places frees; tell the operator it waits",
+        "next_action": "Hide Bot starts it on its own when one of its places frees; tell the operator it waits",
     })
 }
 
