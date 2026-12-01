@@ -30,7 +30,8 @@ Native session identity is read from Hide's registration ledger and checked agai
 The runtime owns every holder through its private records (pid and birth time) and its existing process guardian; teardown confirms no holder remains before removing private state.
 Native state uses the runtime's private short socket directory so checkout paths cannot exceed a Unix socket address; the local write sandbox still hides that state and grants only issued pane references.
 On Windows the job each run's process sits in lets a process leave it only by asking, so hided's pane holders leave it through `start_resident` and the run owns them by their records, as on the other systems; the fake-model lane runs there with the Windows process forms.
-It is the check a release runs on the Mac before its tag ([CONTRIBUTING.md: Releases](../../CONTRIBUTING.md#releases)), and the one to run after a change to how Hide starts, wakes or writes to an agent, and after a substantial agent CLI update.
+It is the check a release reads before its tag, from its candidate's fake-model lanes and from the journey account's real-login run on its source ([CONTRIBUTING.md: Releases](../../CONTRIBUTING.md#releases), [The daily real-login journey](journey-modes.md#the-daily-real-login-journey)), and the one to run after a change to how Hide starts, wakes or writes to an agent, and after a substantial agent CLI update.
+A real-login cell that a release, a mission or a verifier counts comes from the journey account's run on the commit, never from a run on a person's own Mac, which borrows that person's logins ([Local mode](journey-modes.md#local-mode-macos)).
 
 ### What it proves
 
@@ -130,7 +131,7 @@ python3 scripts/agent-journey-check.py --mode local --fake-model --agents codex 
 python3 scripts/agent-journey-check.py --mode local --agents claude-code --scenes survey --scene-repetitions 1
 ```
 
-The first runs the real CLI against the fake model with no login; the second uses the operator's login and starts only on an isolated candidate, like every local run ([Local mode](journey-modes.md#local-mode-macos)).
+The first runs the real CLI against the fake model with no login; the second borrows the login of the account that runs it and starts only on an isolated candidate, like every local run ([Local mode](journey-modes.md#local-mode-macos)): on a person's own Mac it is that person's look at a scene, not a release's, a mission's or a verifier's evidence, and the journey account's run does not survey scenes yet.
 An approval scene is measured with the agent started by its program's absolute path and no bypass option (`--dangerously-*`, `--permission-mode bypass*`, `--always-approve`), since the dialog never appears otherwise; the operator's shell aliases add one for Claude Code, Codex and Grok, and Hide's own full-access setting adds the same options.
 
 ### Cells, reasons and exit codes
