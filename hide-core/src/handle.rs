@@ -920,6 +920,34 @@ impl Core {
         lock_recover(&self.runtime).core_settings(key)
     }
 
+    /// This machine's store of skills and MCP servers for machine `key` to
+    /// take in (mission-121), as the JSON that crosses: answered only to a
+    /// machine this one holds an active grant to open, read on this
+    /// machine's own kit worker, and waited for here off the lock at most
+    /// `within`. Nothing of it is logged.
+    pub fn core_store(&self, key: &str, within: std::time::Duration) -> Result<Vec<u8>, String> {
+        if !check_owner_thread(self, "core_calls.store") {
+            return Err("delivery_unavailable".into());
+        }
+        let answered = lock_recover(&self.runtime).ask_store_export(key)?;
+        let export = match answered.recv_timeout(within) {
+            Ok(export) => export?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return Err("store_timeout".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("store_unavailable".into());
+            }
+        };
+        crate::diagnostic!(serde_json::json!({
+            "component": "settings_copy",
+            "kind": "settings_copy.store_handed",
+            "peer": key.get(..16).unwrap_or(key),
+            "items": export.items.len(),
+            "left_out": export.left_out.len(),
+            "refused": export.refused.as_ref().map(|refusal| refusal.cause),
+        }));
+        serde_json::to_vec(&export).map_err(|_| "invalid_response".to_owned())
+    }
+
     /// One call hided makes for an external tool (PRD
     /// hide-external-control): its request, status, leave, its key's proof
     /// or a command's check, under one short lock; the list is saved by its

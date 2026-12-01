@@ -109,6 +109,13 @@ pub trait CoreLink: Send + Sync {
     /// `settings_copy`. Called off the core's lock.
     fn settings(&self, key: &str, within: Duration) -> Result<Value, String>;
 
+    /// Asks the core of machine `key` for its store of skills and MCP
+    /// servers to take in here (mission-121), and waits for it at most
+    /// `within`: the `hide_kit::store::StoreExport` it handed, or the
+    /// refusal's code. Asked only of a machine whose settings listed its
+    /// store. Called off the core's lock.
+    fn store(&self, key: &str, within: Duration) -> Result<Value, String>;
+
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
     fn outbox_moved(&self);

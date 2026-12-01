@@ -353,6 +353,7 @@ fn labs_fails_alone_on_a_machine_that_runs_no_desk() {
             from: None,
             rows: Vec::new(),
             follow_ups: Vec::new(),
+            applying: None,
         },
     );
     mini.settle_settings_offer(
@@ -537,6 +538,8 @@ fn what_is_left_to_do_is_read_from_what_the_machine_copied_onto_already_knows() 
         same: true,
         outcome: Some(Outcome::Copied),
         not_installed: Vec::new(),
+        not_copied: Vec::new(),
+        failure: None,
     });
 
     mini.refresh_settings_copy();
@@ -570,6 +573,321 @@ fn every_agent_hide_ai_reads_the_sign_in_of_names_its_sign_in_line() {
             definition.sign_in.is_some(),
             "{} names no [sign_in]",
             provider.agent()
+        );
+    }
+}
+
+/// One item of a machine's store as its report lists it.
+fn stored(
+    kind: hide_kit::store::ItemKind,
+    name: &str,
+    source: hide_kit::store::Source,
+    digest: &str,
+    empty_keys: &[&str],
+) -> hide_kit::store::ItemReport {
+    hide_kit::store::ItemReport {
+        id: format!("{}:{name}", serde_json::to_value(kind).unwrap().as_str().unwrap()),
+        kind,
+        name: name.to_owned(),
+        owner: None,
+        source,
+        version: hide_kit::store::Version::Copy,
+        update: None,
+        on: true,
+        off_for: Default::default(),
+        folder_missing: false,
+        description: None,
+        files: Vec::new(),
+        server: None,
+        empty_keys: empty_keys.iter().map(|key| (*key).to_owned()).collect(),
+        digest: digest.to_owned(),
+        cells: Vec::new(),
+    }
+}
+
+/// The machine's store holds `items`, as its last report said.
+fn store_holds(runtime: &mut Runtime, items: Vec<hide_kit::store::ItemReport>) {
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    kit.store = Some(hide_kit::store::StoreReport {
+        items,
+        ..Default::default()
+    });
+    runtime.kit_states.insert(node, kit);
+}
+
+fn archify() -> hide_kit::store::Source {
+    hide_kit::store::Source::Git {
+        url: "https://github.com/owner/skills".to_owned(),
+        path: "skills/archify".to_owned(),
+        reference: None,
+        commit: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        tag: None,
+    }
+}
+
+/// The MacBook's store: a skill from a repository, one from a folder, and
+/// an MCP server.
+fn mac_store() -> Vec<hide_kit::store::ItemReport> {
+    use hide_kit::store::{ItemKind, Source};
+    vec![
+        stored(ItemKind::Skill, "archify", archify(), "d-archify", &[]),
+        stored(
+            ItemKind::Skill,
+            "writer",
+            Source::Folder {
+                path: "/Users/me/skills/writer".to_owned(),
+            },
+            "d-writer",
+            &[],
+        ),
+        stored(ItemKind::Mcp, "github", Source::Pasted, "d-github", &[]),
+    ]
+}
+
+/// The store is one row, which reads as the same once the Mac mini has
+/// every item as a copy leaves it: a folder skill as a copy of that folder,
+/// an MCP server by its spec whatever its own key holds.
+#[test]
+fn a_store_is_one_row_that_reads_the_same_once_the_server_has_each_item_as_a_copy_leaves_it() {
+    use hide_kit::store::{ItemKind, Source};
+    let pair = Pair::start();
+    let announced = announced(&pair);
+    store_holds(&mut pair.mac.runtime.lock().unwrap(), mac_store());
+    store_holds(&mut pair.mini.runtime.lock().unwrap(), Vec::new());
+    let offered = previewed(&pair, &announced);
+    assert_eq!(row(&offered, Item::Skills), (false, None));
+    let listed: Vec<&str> = offered.from.as_ref().unwrap().skills.as_ref().unwrap()
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    assert_eq!(listed, ["archify", "writer", "github"]);
+
+    store_holds(
+        &mut pair.mini.runtime.lock().unwrap(),
+        vec![
+            stored(ItemKind::Skill, "archify", archify(), "d-archify", &[]),
+            stored(
+                ItemKind::Skill,
+                "writer",
+                Source::Copy {
+                    from: "/Users/me/skills/writer".to_owned(),
+                },
+                "d-writer",
+                &[],
+            ),
+            stored(ItemKind::Mcp, "github", Source::Pasted, "d-github", &[]),
+        ],
+    );
+    let offered = previewed(&pair, &announced);
+    assert_eq!(row(&offered, Item::Skills), (true, None));
+}
+
+/// A MacBook whose settings list no store (a build before it, or a store
+/// not read yet) is offered no row, and the Mac mini never asks it for one.
+#[test]
+fn an_answer_without_a_store_offers_no_row_and_the_store_is_never_asked() {
+    let pair = Pair::start();
+    let announced = announced(&pair);
+    let offered = previewed(&pair, &announced);
+    assert!(offered.rows.iter().all(|row| row.item != Item::Skills));
+    from_view(&pair, "settings_copy_apply", json!({"items": ["skills"]}));
+    assert_eq!(copy(&pair).unwrap().state, CopyState::Offered);
+    assert_eq!(pair.store_asks(), 0);
+
+    // A later item an earlier reader does not know is left out alone.
+    let mut answer: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/settings-copy/answer.json"
+    ))
+    .unwrap();
+    answer["a_later_item"] = json!({"anything": [1, 2]});
+    let (settings, left_out) = crate::settings_copy::Settings::read(answer).unwrap();
+    assert!(left_out.is_empty());
+    assert!(settings.skills.is_some());
+}
+
+/// The MacBook hands its store only to a machine it opens.
+#[test]
+fn a_machine_hands_its_store_only_to_a_machine_it_opens() {
+    let pair = Pair::start();
+    assert!(pair.mac.runtime.lock().unwrap().ask_store_export(&mini_key()).is_ok());
+    assert_eq!(
+        pair.mini.runtime.lock().unwrap().ask_store_export(&mac_key()).err(),
+        Some(crate::access::MACHINE_NOT_PERMITTED.to_owned())
+    );
+    pair.paired(false, true, true);
+    assert_eq!(
+        pair.mac.runtime.lock().unwrap().ask_store_export(&mini_key()).err(),
+        Some(crate::access::MACHINE_NOT_PERMITTED.to_owned())
+    );
+}
+
+/// The chosen store crosses whole and is taken in by the Mac mini's own
+/// kit worker as one pass; what did not arrive fails alone with the store's
+/// own reason, an MCP server's empty key is left to type there, and no
+/// file's bytes reach the snapshot.
+#[test]
+fn a_chosen_store_arrives_in_one_pass_and_what_did_not_arrive_fails_alone_with_its_reason() {
+    use hide_kit::store::{
+        Carried, CarriedFile, CarriedItem, ChangeOutcome, ItemKind, LeftOut, Source,
+        StoreChange, StoreExport, StoreRefusal, StoreRefusalCause, StoreReport,
+    };
+    const BYTES: &str = "U0tJTEwgYnl0ZXM=";
+    let pair = Pair::start();
+    let announced = announced(&pair);
+    store_holds(&mut pair.mac.runtime.lock().unwrap(), mac_store());
+    store_holds(&mut pair.mini.runtime.lock().unwrap(), Vec::new());
+    previewed(&pair, &announced);
+    let carried = |name: &str, kind, source, content| CarriedItem {
+        kind,
+        name: name.to_owned(),
+        source,
+        on: true,
+        off_for: Default::default(),
+        latest: None,
+        content,
+    };
+    let items = vec![
+        carried("archify", ItemKind::Skill, archify(), Carried::Repository),
+        carried(
+            "writer",
+            ItemKind::Skill,
+            Source::Folder {
+                path: "/Users/me/skills/writer".to_owned(),
+            },
+            Carried::Skill {
+                files: vec![CarriedFile {
+                    path: "SKILL.md".to_owned(),
+                    executable: false,
+                    data: BYTES.to_owned(),
+                }],
+            },
+        ),
+    ];
+    pair.mac_store_reads(StoreExport {
+        items: items.clone(),
+        left_out: vec![LeftOut {
+            kind: ItemKind::Skill,
+            name: "large".to_owned(),
+            refusal: StoreRefusal {
+                cause: StoreRefusalCause::TooLarge,
+                reason: "large does not fit".to_owned(),
+            },
+        }],
+        refused: None,
+    });
+
+    from_view(&pair, "settings_copy_apply", json!({"items": ["skills"]}));
+    announced.recv_timeout(WITHIN).expect("the store came");
+    assert_eq!(pair.store_asks(), 1);
+    let waiting = copy(&pair).unwrap();
+    assert_eq!(waiting.state, CopyState::Applying);
+    assert_eq!(row(&waiting, Item::Skills), (false, None));
+
+    let mut mini = pair.mini.runtime.lock().unwrap();
+    let wire = String::from_utf8(
+        crate::runtime::serialize_snapshot_delta(&mini.snapshot_delta_payload(u64::MAX)).unwrap(),
+    )
+    .unwrap();
+    assert!(!wire.contains(BYTES), "{wire}");
+    let received: Vec<StoreChange> = items
+        .into_iter()
+        .map(|item| StoreChange::Receive {
+            item: Box::new(item),
+        })
+        .collect();
+    assert_eq!(
+        mini.take_local_store_job(),
+        Some(super::super::kit_store::StoreJob::Pass(received.clone()))
+    );
+
+    // The pass: the repository could not be read there, the folder skill
+    // landed, and the server's store lists the MCP server's key as empty.
+    let node = mini.node.to_string();
+    let mut report = StoreReport {
+        items: vec![stored(
+            ItemKind::Mcp,
+            "github",
+            Source::Pasted,
+            "d-github",
+            &["GITHUB_TOKEN"],
+        )],
+        ..Default::default()
+    };
+    report.outcomes = received
+        .iter()
+        .map(|change| ChangeOutcome {
+            refused: matches!(change, StoreChange::Receive { item } if item.name == "archify")
+                .then(|| StoreRefusal {
+                    cause: StoreRefusalCause::NoAccess,
+                    reason: "Repository not found".to_owned(),
+                }),
+            change: change.redacted(),
+            made: None,
+        })
+        .collect();
+    mini.ingest_store_answer(&node, Ok(Some(report)));
+    // What is left to do is read again before each publish.
+    mini.refresh_settings_copy();
+    let settings_copy = mini.snapshot.status.settings_copy[&mac_key()].clone();
+    drop(mini);
+    assert_eq!(settings_copy.state, CopyState::Applied);
+    let skills = settings_copy
+        .rows
+        .iter()
+        .find(|row| row.item == Item::Skills)
+        .unwrap();
+    assert_eq!(skills.outcome, Some(Outcome::Failed));
+    let not_copied: Vec<(&str, StoreRefusalCause)> = skills
+        .not_copied
+        .iter()
+        .map(|item| (item.name.as_str(), item.cause))
+        .collect();
+    assert_eq!(
+        not_copied,
+        [
+            ("large", StoreRefusalCause::TooLarge),
+            ("archify", StoreRefusalCause::NoAccess),
+        ]
+    );
+    assert!(
+        settings_copy
+            .follow_ups
+            .contains(&crate::settings_copy::FollowUp::McpKey {
+                server: "github".to_owned(),
+                key: "GITHUB_TOKEN".to_owned(),
+            }),
+        "{:?}",
+        settings_copy.follow_ups
+    );
+}
+
+/// A store that did not come, because the connection ended or the wait ran
+/// out, fails its row with that reason and ends the copy, never a row that
+/// waits for good.
+#[test]
+fn a_store_that_did_not_come_fails_its_row_as_a_connection_that_ended() {
+    let pair = Pair::start();
+    let announced = announced(&pair);
+    store_holds(&mut pair.mac.runtime.lock().unwrap(), mac_store());
+    previewed(&pair, &announced);
+    for code in ["machine_unavailable", "delivery_timeout"] {
+        let mut mini = pair.mini.runtime.lock().unwrap();
+        let copy = mini.snapshot.status.settings_copy.get_mut(&mac_key()).unwrap();
+        copy.state = CopyState::Applying;
+        copy.applying = Some(crate::settings_copy::Applying {
+            chosen: vec![Item::Skills],
+            ..Default::default()
+        });
+        assert!(mini.finish_settings_copy(&mac_key(), &[Item::Skills], Vec::new(), Some(Err(code.to_owned()))));
+        let copy = &mini.snapshot.status.settings_copy[&mac_key()];
+        assert_eq!(copy.state, CopyState::Applied);
+        let skills = copy.rows.iter().find(|row| row.item == Item::Skills).unwrap();
+        assert_eq!(skills.outcome, Some(Outcome::Failed));
+        assert_eq!(
+            skills.failure,
+            Some(crate::settings_copy::RowFailure::ConnectionEnded),
+            "{code}"
         );
     }
 }

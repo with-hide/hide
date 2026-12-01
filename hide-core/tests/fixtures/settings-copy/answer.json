@@ -46,6 +46,32 @@
   "labs": {
     "desk": true
   },
+  "skills": [
+    {
+      "kind": "skill",
+      "name": "archify",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/owner/skills",
+        "path": "skills/archify",
+        "commit": "0123456789abcdef0123456789abcdef01234567"
+      },
+      "on": true,
+      "off_for": [
+        "antigravity"
+      ],
+      "digest": "9f2c"
+    },
+    {
+      "kind": "mcp",
+      "name": "github",
+      "source": {
+        "kind": "pasted"
+      },
+      "on": true,
+      "digest": "41ab"
+    }
+  ],
   "agents": [
     {
       "agent": "codex",
