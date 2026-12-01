@@ -13,7 +13,7 @@
 // `feed=draft` adds the draft version (`whatsNewDraft.ts`) to the file's, so
 // a release's window is reviewed before its entry is written.
 import { useLayoutEffect } from "react";
-import { WhatsNewDialogBody, UpdateHistoryBody, historyRows } from "../components/whats-new";
+import { StageFrame, WhatsNewDialogBody, UpdateHistoryBody, historyRows } from "../components/whats-new";
 import { Dialog, DialogContent } from "../components/ui/dialog";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -45,10 +45,10 @@ export function WhatsNewScene({ params }: { params: URLSearchParams }) {
     const scene = SCENES[name];
     const at = params.has("at") ? Number(params.get("at")) : scene.stillAt;
     body = (
-      <div className="w-(--size-onboarding-dialog-w) p-lg">
-        <div className="overflow-hidden rounded-md border border-border" data-whats-new-stage={name} data-scene-at={at}>
+      <div className="w-fit p-lg" data-scene-at={at}>
+        <StageFrame name={name} fit="window">
           <scene.Draw at={at} />
-        </div>
+        </StageFrame>
       </div>
     );
   } else if (state.startsWith("dialog")) {

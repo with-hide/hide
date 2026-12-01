@@ -7,7 +7,7 @@ import type { Catalog, Catalogs } from "../schema";
 export const whatsNewScenesEnglish = {
   "whatsNewScene.conversation.title": "Fix the sign-in error",
   "whatsNewScene.conversation.prompt": "Look at the sign-in error.",
-  "whatsNewScene.conversation.reply": "The cause was the **session expiry**.\n\n- `SESSION_TTL` was set to 5 minutes\n- I raised it to 30 and started the tests in the background",
+  "whatsNewScene.conversation.reply": "The cause was the **session expiry**.\n- `SESSION_TTL` was set to 5 minutes\n- I raised it to 30 and started the tests in the background",
   "whatsNewScene.conversation.tests": "Tests",
   "whatsNewScene.conversation.answer": "I still get this screen. The log is attached too.",
 
@@ -96,7 +96,7 @@ export const whatsNewScenesEnglish = {
 const ko: Catalog<typeof whatsNewScenesEnglish> = {
   "whatsNewScene.conversation.title": "로그인 오류 고치기",
   "whatsNewScene.conversation.prompt": "로그인 오류 좀 봐 줘.",
-  "whatsNewScene.conversation.reply": "원인은 **세션 만료 시간**이었어요.\n\n- `SESSION_TTL`이 5분으로 들어가 있었어요\n- 30분으로 바꾸고 테스트를 백그라운드로 돌렸어요",
+  "whatsNewScene.conversation.reply": "원인은 **세션 만료 시간**이었어요.\n- `SESSION_TTL`이 5분으로 들어가 있었어요\n- 30분으로 바꾸고 테스트를 백그라운드로 돌렸어요",
   "whatsNewScene.conversation.tests": "테스트",
   "whatsNewScene.conversation.answer": "아직 이 화면이 떠요. 로그도 같이 봐 줘.",
 
@@ -185,7 +185,7 @@ const ko: Catalog<typeof whatsNewScenesEnglish> = {
 const zh: Catalog<typeof whatsNewScenesEnglish> = {
   "whatsNewScene.conversation.title": "修复登录错误",
   "whatsNewScene.conversation.prompt": "看一下登录错误。",
-  "whatsNewScene.conversation.reply": "原因是**会话过期时间**。\n\n- `SESSION_TTL` 被设成了 5 分钟\n- 已改为 30 分钟，测试在后台运行",
+  "whatsNewScene.conversation.reply": "原因是**会话过期时间**。\n- `SESSION_TTL` 被设成了 5 分钟\n- 已改为 30 分钟，测试在后台运行",
   "whatsNewScene.conversation.tests": "测试",
   "whatsNewScene.conversation.answer": "还是出现这个画面。日志也一起附上了。",
 
@@ -274,7 +274,7 @@ const zh: Catalog<typeof whatsNewScenesEnglish> = {
 const ja: Catalog<typeof whatsNewScenesEnglish> = {
   "whatsNewScene.conversation.title": "ログインエラーを直す",
   "whatsNewScene.conversation.prompt": "ログインエラーを見て。",
-  "whatsNewScene.conversation.reply": "原因は**セッションの有効期限**でした。\n\n- `SESSION_TTL` が 5 分になっていました\n- 30 分に変えて、テストをバックグラウンドで回しました",
+  "whatsNewScene.conversation.reply": "原因は**セッションの有効期限**でした。\n- `SESSION_TTL` が 5 分になっていました\n- 30 分に変えて、テストをバックグラウンドで回しました",
   "whatsNewScene.conversation.tests": "テスト",
   "whatsNewScene.conversation.answer": "まだこの画面が出ます。ログも添付します。",
 

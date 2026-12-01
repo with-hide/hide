@@ -4,9 +4,9 @@
 // while this computer is awake and then asleep, and its rows of what keeps
 // going (agents in the device's terminals go on either way; missions and
 // automations stop over SSH and keep running on a server's own Hide). The
-// page scrolls to the server card's foot, the pointer presses 서버로 연결,
-// the switch's steps run to their end, and the row says it is connected as a
-// server. It is the page's own parts and words (`Row`, `WayBadge`,
+// whole row stands in the picture: the pointer presses 서버로 연결 at the
+// server card's foot, the switch's steps run to their end, and the row says
+// it is connected as a server. It is the page's own parts and words (`Row`, `WayBadge`,
 // `DeviceWays`, `devices.*`); the device is an example, never the operator's.
 // The connection moves or splits none of this computer's work, and the scene
 // says nothing of the kind.
@@ -19,38 +19,31 @@ import { SWITCH_STEPS } from "../../settings/switchWays";
 import type { DeviceSwitchStep } from "../../snapshot";
 import { Row, Status } from "../settings-rows";
 import { ScenePointer, usePointerAt } from "./pointer";
-import { SCENE_CSS, type SceneProps } from "./scene";
+import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
+import { cn } from "../../lib/utils";
 
 /** One loop, in ms: the beats below fall inside it. */
 export const CONNECT_LOOP_MS = 12_500;
 /** The picture's own beat (`deviceWays.css`, 8 s) runs a little faster than the scene, awake first, and holds on asleep. */
 const PICTURE_RATE = 1.2;
 const ASLEEP_AT = 6_400;
-/** Once this computer sleeps, the page scrolls to the rows of what keeps going and the server card's foot. */
-const SCROLL_START = 3_600;
-const SCROLL_END = 4_400;
+/** This computer falls asleep in the picture. */
+const ASLEEP = 3_600;
 /** The pointer comes to 서버로 연결 and presses it. */
 const POINT = 5_200;
 const PRESS = 5_900;
 /** Each step of the switch starts this long after the one before. */
 const STEP_MS = 700;
 const DONE = PRESS + STEP_MS * SWITCH_STEPS.length;
-/** The page scrolls back up to the row, which now says 서버. */
-const BACK_START = DONE + 400;
-const BACK_END = BACK_START + 900;
 /** The moment a still picture shows: this computer asleep, the two ways' rows side by side and the button under them. */
 export const CONNECT_STILL_MS = 5_000;
 
-const ease = (x: number) => 1 - (1 - x) ** 3;
-const between = (at: number, from: number, to: number) => ease(Math.min(1, Math.max(0, (at - from) / (to - from))));
-
-/** Where the scene stands at `at`: how far the page is scrolled (0 top, 1 bottom), the switch's step, and whether it ended. */
-function connectBeat(at: number): { scroll: number; step: DeviceSwitchStep | null; done: boolean; beat: "awake" | "asleep" | "press" | "switching" | "server" } {
+/** Where the scene stands at `at`: the switch's step, and whether it ended. */
+function connectBeat(at: number): { step: DeviceSwitchStep | null; done: boolean; beat: "awake" | "asleep" | "press" | "switching" | "server" } {
   const done = at >= DONE;
-  const scroll = at < BACK_START ? between(at, SCROLL_START, SCROLL_END) : 1 - between(at, BACK_START, BACK_END);
   const step = at >= PRESS && !done ? SWITCH_STEPS[Math.min(SWITCH_STEPS.length - 1, Math.floor((at - PRESS) / STEP_MS))]! : null;
-  const beat = done ? "server" : step ? "switching" : at >= POINT ? "press" : at >= SCROLL_START ? "asleep" : "awake";
-  return { scroll, step, done, beat };
+  const beat = done ? "server" : step ? "switching" : at >= POINT ? "press" : at >= ASLEEP ? "asleep" : "awake";
+  return { step, done, beat };
 }
 
 /** The picture's moment, in its own 8 s beat: awake first, then asleep, held there. */
@@ -73,10 +66,10 @@ const POINTER_FALLBACK = { left: 42, top: 89 };
 
 export function ConnectScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
-  const { scroll, step, done, beat } = connectBeat(at);
+  const { step, done, beat } = connectBeat(at);
   const scene = useRef<HTMLDivElement>(null);
-  // Where 서버로 연결 stands once the page has scrolled to it: its words, and so its place, follow the language and the width.
-  const button = usePointerAt(scene, at >= SCROLL_END && at < PRESS ? "[data-device-switch]" : null, POINTER_FALLBACK, at);
+  // Where 서버로 연결 stands: its words, and so its place, follow the language and the width.
+  const button = usePointerAt(scene, at < PRESS ? "[data-device-switch]" : null, POINTER_FALLBACK, at);
   const name = t("whatsNewScene.connect.mini");
   const state: WaysState = {
     deviceId: "scene-mini",
@@ -92,9 +85,9 @@ export function ConnectScene({ at }: SceneProps) {
     onSwitch: noop,
   };
   return (
-    <div ref={scene} className="wns-ways relative aspect-[2/1] overflow-hidden bg-dialog text-foreground" style={{ "--wns-picture-at": `-${Math.round(pictureAt(at))}ms` } as React.CSSProperties} data-whats-new-scene="connect" data-scene-beat={beat} aria-hidden inert>
+    <div ref={scene} className={cn("wns-ways relative overflow-hidden bg-dialog text-foreground", STAGE_SHAPE)} style={{ "--wns-picture-at": `-${Math.round(pictureAt(at))}ms` } as React.CSSProperties} data-whats-new-scene="connect" data-scene-beat={beat} aria-hidden inert>
       <style>{SCENE_CSS}{SCRUB_CSS}</style>
-      <div className="absolute inset-x-0" style={{ top: `${scroll * 100}%`, transform: `translateY(${-scroll * 100}%)` }} data-scene-page>
+      <div data-scene-page>
         <Row
           data-scene-device-row
           fold={{ open: true, onToggle: noop, label: name, body: <DeviceWays state={state} actions={NO_ACTIONS} /> }}
