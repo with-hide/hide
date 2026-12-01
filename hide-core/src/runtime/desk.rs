@@ -813,6 +813,11 @@ impl Runtime {
         if files.iter().any(|file| file.path.contains('"')) {
             return Some("attachments");
         }
+        Self::desk_mentions_refusal(mentions)
+    }
+
+    /// Why a message's chips are refused: too many, or one past its size.
+    pub(super) fn desk_mentions_refusal(mentions: &[DeskMention]) -> Option<&'static str> {
         if mentions.len() > MAX_MENTIONS
             || mentions.iter().any(|mention| {
                 mention.id.is_empty()
@@ -913,17 +918,7 @@ impl Runtime {
             return Err("thread_not_found");
         };
         let files = match again {
-            Some(again) if files.is_empty() => body
-                .conversation
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    DeskItem::User {
-                        id, attachments, ..
-                    } if *id == again => Some(attachments.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default(),
+            Some(again) if files.is_empty() => body.conversation.attachments_of(again),
             _ => files,
         };
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
@@ -1465,14 +1460,16 @@ impl Runtime {
                     due: false,
                 });
             }
-            if text.is_some() {
-                self.order(Order::Cancel);
-            }
         }
+        // The agent hears its answer before the turn stops, as `desk_stop`
+        // orders it (review round 2, O1).
         self.order(Order::Answer {
             rpc_id: approval.rpc_id,
             outcome: outcome(payload.option.as_deref()),
         });
+        if rejects && text.is_some() {
+            self.order(Order::Cancel);
+        }
         let state = if rejects {
             DeskApprovalState::Rejected
         } else {
@@ -1987,7 +1984,10 @@ impl Runtime {
             .desk
             .threads
             .line_mut(thread)
-            .filter(|held| held.last_reply == Some(reply))
+            // A reply the operator already queued answers the question, so
+            // a late verdict never puts the thread back on Needs You
+            // (review round 2, O4).
+            .filter(|held| held.last_reply == Some(reply) && held.queued == 0)
         else {
             crate::diagnostic!(json!({
                 "component": "desk",
@@ -2524,7 +2524,21 @@ impl Runtime {
                 unexpected,
                 detail,
                 turn,
+                thread: ran,
             } => {
+                // A process that ran another thread than the seat's now (the
+                // seat was taken while it ended) stops nothing of the thread
+                // that took it (review round 2, S1).
+                if self.desk_seat_thread(seat) != Some(ran) {
+                    crate::diagnostic!(json!({
+                        "component": "desk",
+                        "kind": "desk.end_of_another_thread",
+                        "seat": seat,
+                        "thread": ran,
+                        "unexpected": unexpected,
+                    }));
+                    return false;
+                }
                 // The turn that ends with the process ends as the report says.
                 // A turn started since, as `다시 시작` starts the next queued
                 // message beside the old process's end, is not that
@@ -2922,9 +2936,14 @@ impl Runtime {
 
     /// The newest thread, made empty on Claude when there is none.
     pub(in crate::runtime) fn test_thread(&mut self) -> u64 {
-        if let Some(thread) = self.desk.threads.newest() {
-            return thread;
+        match self.desk.threads.newest() {
+            Some(thread) => thread,
+            None => self.test_new_thread(),
         }
+    }
+
+    /// A new empty thread on Claude, the newest.
+    pub(in crate::runtime) fn test_new_thread(&mut self) -> u64 {
         self.desk.threads.create(
             ThreadLine::new(0, Some(AdapterId::CLAUDE), "test", 0),
             ThreadBody {
@@ -3621,9 +3640,19 @@ mod tests {
             json!({"id": id, "option": "reject-once", "text": "  끝날 때까지\n기다렸다가 지워줘 "})
         ));
         let orders: Vec<Order> = received.try_iter().collect();
-        assert!(orders.iter().any(|order| matches!(order,
-            Order::Answer { outcome, .. } if *outcome == selected("reject-once"))));
-        assert!(orders.iter().any(|order| matches!(order, Order::Cancel)));
+        let answered = orders.iter().position(|order| {
+            matches!(order,
+            Order::Answer { outcome, .. } if *outcome == selected("reject-once"))
+        });
+        let cancelled = orders
+            .iter()
+            .position(|order| matches!(order, Order::Cancel));
+        // The agent hears the refusal before the turn is cancelled (review
+        // round 2, O1).
+        assert!(
+            matches!((answered, cancelled), (Some(answer), Some(cancel)) if answer < cancel),
+            "{answered:?} {cancelled:?}"
+        );
         let line = "끝날 때까지 기다렸다가 지워줘";
         assert!(matches!(
             card(&runtime, id),
@@ -4454,6 +4483,9 @@ mod tests {
             turn: Some(send.tag),
         });
         runtime.desk_report(Report::Ended {
+            thread: runtime
+                .desk_seat_thread(worker::SEAT)
+                .expect("a seated thread"),
             unexpected: false,
             detail: None,
             turn: None,
@@ -5004,6 +5036,9 @@ mod tests {
         event(&mut runtime, "desk_send", json!({"text": "two"}));
         // The cap: the turn's end and the process's in one report.
         runtime.desk_report(Report::Ended {
+            thread: runtime
+                .desk_seat_thread(worker::SEAT)
+                .expect("a seated thread"),
             unexpected: true,
             detail: Some("the agent left 60 processes".into()),
             turn: Some(TurnEnd {
@@ -5021,6 +5056,9 @@ mod tests {
         event(&mut runtime, "desk_send", json!({"text": "three"}));
         // A crash under the turn ends it as stopped and sends nothing.
         runtime.desk_report(Report::Ended {
+            thread: runtime
+                .desk_seat_thread(worker::SEAT)
+                .expect("a seated thread"),
             unexpected: true,
             detail: Some("killed".into()),
             turn: Some(TurnEnd {
@@ -5048,6 +5086,9 @@ mod tests {
         let two = sent(&received);
         assert_eq!(two.text, "two");
         runtime.desk_report(Report::Ended {
+            thread: runtime
+                .desk_seat_thread(worker::SEAT)
+                .expect("a seated thread"),
             unexpected: false,
             detail: None,
             turn: Some(TurnEnd {
@@ -5314,6 +5355,9 @@ mod tests {
                 outcome: TurnOutcome::Ended,
             });
             runtime.desk_report(Report::Ended {
+                thread: runtime
+                    .desk_seat_thread(worker::SEAT)
+                    .expect("a seated thread"),
                 unexpected: true,
                 detail: Some("killed".into()),
                 turn,
@@ -5994,6 +6038,9 @@ mod tests {
     fn a_session_opened_on_a_command_is_loaded_again_only_once_told() {
         let ended = |runtime: &mut Runtime| {
             runtime.desk_report(Report::Ended {
+                thread: runtime
+                    .desk_seat_thread(worker::SEAT)
+                    .expect("a seated thread"),
                 unexpected: false,
                 detail: None,
                 turn: None,

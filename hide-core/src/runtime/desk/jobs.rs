@@ -52,12 +52,7 @@ impl Runtime {
         if !args.is_empty() {
             return Err("desk_spawn_args".into());
         }
-        // The session belongs to the calling thread from its first answer,
-        // queued or not, on this machine or a device (D-27, D-28).
         let thread = self.desk_caller_thread(None);
-        if let Some(thread) = thread {
-            self.desk_thread_spawned(thread, intent);
-        }
         if let Some(position) = self.desk_queue_position(intent) {
             return Ok(Some(queued_answer(intent, position)));
         }
@@ -72,6 +67,7 @@ impl Runtime {
             && !self.desk_queue_starting()
             && self.desk_places_taken() < usize::from(self.desk.stored.settings.cap)
         {
+            self.desk_thread_admitted(thread, intent);
             return Ok(None);
         }
         let queue = &mut self.desk.stored.queue;
@@ -92,6 +88,7 @@ impl Runtime {
             state: QueuedState::Waiting,
             code: None,
         });
+        self.desk_thread_admitted(thread, intent);
         self.desk_line(
             thread,
             crate::model::DeskItem::Job {
@@ -102,6 +99,18 @@ impl Runtime {
         // Its card is drawn with the answer, not at the next refresh.
         self.compose_desk_jobs();
         Ok(Some(queued_answer(intent, waiting + 1)))
+    }
+
+    /// A spawn admitted fresh belongs to the calling thread from its first
+    /// answer, queued or not, on this machine or a device (D-27, D-28); one
+    /// refused is no thread's, and an intent a thread already holds stays
+    /// that thread's (review round 2, S3).
+    fn desk_thread_admitted(&mut self, thread: Option<u64>, intent: &str) {
+        if let Some(thread) = thread
+            && self.desk_intent_thread(intent).is_none()
+        {
+            self.desk_thread_spawned(thread, intent);
+        }
     }
 
     /// What follows a spawn Desk's queue took: its card and line were made
@@ -360,20 +369,26 @@ impl Runtime {
     }
 
     /// Thread `thread` started the session `intent`: its line keeps it,
-    /// within its cap, the sessions still holding a place kept first.
+    /// within its cap, the sessions still waiting or holding a place kept
+    /// first.
     fn desk_thread_spawned(&mut self, thread: u64, intent: &str) {
         let full = self.desk.threads.line(thread).is_some_and(|line| {
             line.spawned.len() >= crate::desk::thread_store::MAX_SPAWNED
                 && !line.spawned.iter().any(|spawned| spawned.intent == intent)
         });
-        let holding: HashSet<String> = if full {
-            self.desk_cards(&self.desk_card_index())
-                .into_iter()
-                .filter(|card| card.holds_place())
-                .map(|card| card.id)
-                .collect()
-        } else {
-            HashSet::new()
+        // Which of its sessions still wait or hold a place, read by intent
+        // however old, never from the section's newest cards (review round
+        // 2, S3).
+        let holding: HashSet<String> = match self.desk.threads.line(thread).filter(|_| full) {
+            Some(line) => {
+                let index = self.desk_card_index();
+                self.desk_thread_cards(&index, &line.spawned)
+                    .into_iter()
+                    .filter(|(_, found)| found.card.has_work())
+                    .map(|(intent, _)| intent)
+                    .collect()
+            }
+            None => HashSet::new(),
         };
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return;
@@ -1811,6 +1826,9 @@ impl Runtime {
             &moved,
         );
         let glance = self.desk_glance(&[&jobs, &workers, &named], &index);
+        // A queue change moves no row, so the threads' sessions are read
+        // here too (review round 2, S3).
+        let thread_sessions = self.desk_thread_sessions_read(&index);
         let records = self.desk_records(&moved);
         self.publish_desk_jobs(
             jobs,
@@ -1820,6 +1838,7 @@ impl Runtime {
             moved_snapshot(&moved),
             glance,
         );
+        self.desk_take_thread_sessions(thread_sessions);
     }
 
     /// The cards of the workers `jobs` conduct: each worker pane's spawn,
@@ -3224,6 +3243,41 @@ mod tests {
         assert!(rested > asked);
     }
 
+    /// Review round 2, S3 (D-16, D-28): a spawn queued behind Desk's cap
+    /// makes its thread work at once, a cancel takes it out of the row's
+    /// sessions and a requeue puts it back, each with no refresh between;
+    /// another thread asking for the same intent gets its place in the
+    /// queue, never its session.
+    #[test]
+    fn a_queued_spawn_works_its_thread_at_once_and_stays_the_thread_s_that_asked() {
+        use super::super::{DeskEvent, JobPayload};
+        use crate::model::DeskThreadState;
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 1, &["a"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        let read = |runtime: &Runtime, thread: u64| {
+            let row = thread_row(runtime, thread);
+            (row.state, row.sessions)
+        };
+        let job = |id: &str| JobPayload { id: id.into() };
+
+        assert_eq!(admit(&mut runtime, "c").unwrap()["position"], 1);
+        assert_eq!(read(&runtime, thread), (DeskThreadState::Working, 1));
+        assert!(runtime.desk_event(DeskEvent::JobCancel(job("intent-c"))));
+        assert_eq!(read(&runtime, thread), (DeskThreadState::Done, 0));
+        assert!(runtime.desk_event(DeskEvent::JobRequeue(job("intent-c"))));
+        assert_eq!(read(&runtime, thread), (DeskThreadState::Working, 1));
+
+        let other = runtime.test_new_thread();
+        runtime.desk.test_seat_mut().thread = Some(other);
+        assert_eq!(admit(&mut runtime, "c").unwrap()["position"], 1);
+        assert_eq!(runtime.desk_intent_thread("intent-c"), Some(thread));
+        runtime.compose_desk_sections();
+        assert_eq!(read(&runtime, other).1, 0);
+        assert_eq!(read(&runtime, thread).1, 1);
+    }
+
     /// Review S3 (D-28, B13, B15): a thread keeps the session it started
     /// once its row was seen, so after the ledger let the spawn go and the
     /// session woke in another pane, its row, its tab and `read {pane}`
@@ -3263,7 +3317,47 @@ mod tests {
             .unwrap();
         assert_eq!(page.spawned[0].job_id, "intent-a");
         assert_eq!(page.spawned[0].pane_id.as_deref(), Some("p7"));
+        // The paths `hide thread read` reads a session's line from
+        // (hided `thread_cli`).
+        let wire = serde_json::to_value(&page).unwrap();
+        let tab = &wire["spawned"][0];
+        assert_eq!(tab["job_id"], "intent-a");
+        assert_eq!(
+            (
+                tab["card"]["state"].clone(),
+                tab["card"]["activity"].clone()
+            ),
+            (json!("open"), json!("asking"))
+        );
+        assert!(tab["card"]["title"].is_string());
         assert_eq!(kept(&runtime), ("p7".to_owned(), "s-a".to_owned()));
+    }
+
+    /// Review round 2, S7 (B20): a session the first post names has its
+    /// card on the page, as one a later line names does.
+    #[test]
+    fn a_session_the_first_post_names_has_its_card_on_the_page() {
+        use crate::model::{DESK_THREAD_PAGE_BYTES, DeskMention, DeskMentionKind};
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 2, &[]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk.threads.body_mut(thread).unwrap().head.mentions = vec![DeskMention {
+            kind: DeskMentionKind::Session,
+            id: "p3".into(),
+            name: "login".into(),
+        }];
+        runtime.snapshot.navigator.agents = vec![session_row("p3", "s-login", false, true)];
+        let read = serde_json::from_value(json!({"thread": thread})).unwrap();
+        let page = runtime
+            .desk_thread_page(&read, DESK_THREAD_PAGE_BYTES)
+            .unwrap();
+        let panes: Vec<Option<&str>> = page
+            .cards
+            .iter()
+            .map(|card| card.pane_id.as_deref())
+            .collect();
+        assert_eq!(panes, vec![Some("p3")]);
     }
 
     #[test]

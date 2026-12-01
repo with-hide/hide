@@ -246,6 +246,9 @@ pub(super) enum Report {
         unexpected: bool,
         detail: Option<String>,
         turn: Option<TurnEnd>,
+        /// The thread whose session the process ran, so an end that comes
+        /// after another thread took the seat stops only its own thread.
+        thread: u64,
     },
 }
 
@@ -1251,6 +1254,7 @@ impl Worker {
             host,
             credential,
             turn,
+            thread,
             ..
         } = running;
         let turn = last.or_else(|| {
@@ -1272,6 +1276,7 @@ impl Worker {
             unexpected,
             detail,
             turn,
+            thread,
         });
     }
 }

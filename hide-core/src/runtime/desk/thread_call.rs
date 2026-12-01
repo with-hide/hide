@@ -99,13 +99,24 @@ impl Runtime {
         }
         let text = send.text.trim().to_owned();
         let mut files = send.files;
-        files.extend(self.desk_kept_files(&send.kept, send.check)?);
+        // Read from their hold, and taken out of it only once the message
+        // is taken, so a refusal leaves them for the box (review round 2,
+        // S4).
+        files.extend(self.desk_kept_files(&send.kept, true)?);
         if send.check {
+            let again = match (send.thread, send.again) {
+                (Some(thread), Some(again)) if files.is_empty() => self
+                    .desk
+                    .threads
+                    .body(thread)
+                    .map_or(0, |body| body.conversation.attachments_of(again).len()),
+                _ => 0,
+            };
             self.desk_thread_admits(
                 send.thread,
                 &text,
                 &send.mentions,
-                files.len() + send.staged,
+                files.len() + send.staged + again,
             )?;
             return Ok(DeskThreadSent {
                 thread: send.thread.unwrap_or(0),
@@ -118,6 +129,7 @@ impl Runtime {
             }
             None => self.desk_thread_post(&text, send.mentions, files)?,
         };
+        self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();
         Ok(DeskThreadSent { thread })
     }
@@ -145,7 +157,9 @@ impl Runtime {
         if (text.is_empty() && files == 0) || text.len() > crate::desk::MAX_MESSAGE_BYTES {
             return Err("message_size");
         }
-        if let Some(code) = Self::desk_message_refusal(text, &[], mentions) {
+        // The files are counted, not named, so only the chips are read
+        // here; a message of files alone has no words (review round 2, S4).
+        if let Some(code) = Self::desk_mentions_refusal(mentions) {
             return Err(code);
         }
         let parts = match thread {
@@ -311,7 +325,15 @@ impl Runtime {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
         let facts = self.desk_thread_facts_of(thread);
-        let items = &body.conversation.items;
+        // The first post is the page's head, never one of its items, so the
+        // window is cut over the rest and `more` says only that one of them
+        // is left out (review round 2, S7).
+        let items: Vec<&DeskItem> = body
+            .conversation
+            .items
+            .iter()
+            .filter(|item| item.id() != body.head.item)
+            .collect();
         let end = match read.before {
             Some(before) => items
                 .iter()
@@ -329,11 +351,9 @@ impl Runtime {
             bytes += size;
             start -= 1;
         }
-        // The first post is the page's head, never one of its items.
         let mut page_items: Vec<DeskItem> = items[start..end]
             .iter()
-            .filter(|item| item.id() != body.head.item)
-            .cloned()
+            .map(|item| (*item).clone())
             .collect();
         self.desk_fill_chips(&mut page_items, None);
         let index = self.desk_card_index();
@@ -350,16 +370,37 @@ impl Runtime {
                 }
             })
             .collect();
-        let mut seen = HashSet::new();
-        let named = page_items
+        // The sessions every chip the page draws names, newest first: its
+        // waiting replies', its items' and its first post's.
+        let session_panes = |mentions: &'_ [crate::model::DeskMention]| -> Vec<String> {
+            mentions
+                .iter()
+                .filter(|mention| mention.kind == crate::model::DeskMentionKind::Session)
+                .map(|mention| mention.id.clone())
+                .collect()
+        };
+        let drawn: Vec<String> = body
+            .queued
             .iter()
             .rev()
-            .flat_map(item_panes)
-            .filter(|pane| seen.insert(*pane))
-            .filter_map(|pane| index.rows.get(pane))
+            .flat_map(|message| session_panes(&message.mentions))
+            .chain(
+                page_items
+                    .iter()
+                    .rev()
+                    .flat_map(item_panes)
+                    .map(str::to_owned),
+            )
+            .chain(session_panes(&body.head.mentions))
+            .collect();
+        let mut seen = HashSet::new();
+        let named = drawn
+            .iter()
+            .filter(|pane| seen.insert(pane.as_str()))
+            .filter_map(|pane| index.rows.get(pane.as_str()))
             .map(|row| self.desk_row_card(row, &index))
             .collect();
-        let named_panes: HashSet<&str> = page_items.iter().flat_map(item_panes).collect();
+        let named_panes: HashSet<&str> = drawn.iter().map(String::as_str).collect();
         let records = self
             .snapshot
             .desk_jobs
@@ -762,6 +803,7 @@ mod tests {
         call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
         let b = sent(&received);
         assert_eq!(b.thread, 2, "the second post took the seat");
+        opened(&mut runtime, AdapterId::CLAUDE);
 
         // a) A reply in A waits for the seat, ahead of A's stopped line.
         let check = json!({"send": {"thread": 1, "text": "now", "check": true}});
@@ -776,6 +818,7 @@ mod tests {
         });
         let now = sent(&received);
         assert_eq!((now.thread, now.text.as_str()), (1, "now"));
+        opened(&mut runtime, AdapterId::CLAUDE);
         runtime.desk_report(Report::TurnEnded {
             tag: now.tag,
             outcome: TurnOutcome::Done,
@@ -794,6 +837,7 @@ mod tests {
         .unwrap();
         let again = sent(&received);
         assert_eq!(again.thread, 2);
+        opened(&mut runtime, AdapterId::CLAUDE);
         let second = stopped["queued"][1]["id"].as_u64().unwrap();
         assert!(event(
             &mut runtime,
@@ -807,6 +851,7 @@ mod tests {
         });
         let one = sent(&received);
         assert_eq!((one.thread, one.text.as_str()), (1, "a1"));
+        opened(&mut runtime, AdapterId::CLAUDE);
         runtime.desk_report(Report::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Done,
@@ -871,32 +916,15 @@ mod tests {
     /// leave first and are counted, and a row with work never leaves.
     #[test]
     fn past_the_live_rows_cap_the_oldest_unread_rows_leave_and_one_with_work_stays() {
-        use crate::desk::Conversation;
-        use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
+        use crate::desk::thread_store::ThreadStopped;
         use crate::model::{DESK_LIVE_ROWS, DESK_THREAD_ROWS};
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
         let past = 3;
         for _ in 0..DESK_THREAD_ROWS + DESK_LIVE_ROWS + past {
-            let body = ThreadBody {
-                number: 0,
-                head: ThreadHead {
-                    item: 1,
-                    text: "글".into(),
-                    mentions: Vec::new(),
-                    attachments: Vec::new(),
-                    at_ms: 0,
-                },
-                conversation: Conversation::default(),
-                queued: Vec::new(),
-            };
-            let number = runtime
-                .desk
-                .threads
-                .create(ThreadLine::new(0, Some(AdapterId::CLAUDE), "글", 0), body);
-            let line = runtime.desk.threads.line_mut(number).unwrap();
-            line.last_reply = Some(2);
+            let number = replied(&mut runtime);
             if number == 1 {
+                let line = runtime.desk.threads.line_mut(number).unwrap();
                 line.stopped = Some(ThreadStopped::Failed);
             }
         }
@@ -908,6 +936,86 @@ mod tests {
         let live: Vec<u64> = section.live_rows.iter().map(|row| row.number).collect();
         assert_eq!(live[0], 1, "the oldest has work and stays");
         assert_eq!(live[1], 2 + past as u64, "the oldest unread ones left");
+    }
+
+    /// A thread made whole, its first post item 1 and a reply, item 2, not
+    /// read yet.
+    fn replied(runtime: &mut Runtime) -> u64 {
+        use crate::desk::Conversation;
+        use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine};
+        let body = ThreadBody {
+            number: 0,
+            head: ThreadHead {
+                item: 1,
+                text: "글".into(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: 0,
+            },
+            conversation: Conversation::default(),
+            queued: Vec::new(),
+        };
+        let number = runtime
+            .desk
+            .threads
+            .create(ThreadLine::new(0, Some(AdapterId::CLAUDE), "글", 0), body);
+        runtime.desk.threads.line_mut(number).unwrap().last_reply = Some(2);
+        number
+    }
+
+    /// Review round 2, O4: the section reads unread while any thread has a
+    /// reply not read, a row the live rows' cap left out included.
+    #[test]
+    fn a_reply_not_read_in_a_row_the_cap_left_out_still_reads_unread() {
+        use crate::desk::thread_store::ThreadStopped;
+        use crate::model::{DESK_LIVE_ROWS, DESK_THREAD_ROWS};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        for _ in 0..DESK_THREAD_ROWS + DESK_LIVE_ROWS + 1 {
+            let number = replied(&mut runtime);
+            let line = runtime.desk.threads.line_mut(number).unwrap();
+            if number > 1 {
+                line.seen = 2;
+            }
+            if (2..=DESK_LIVE_ROWS as u64 + 1).contains(&number) {
+                line.stopped = Some(ThreadStopped::Failed);
+            }
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        assert_eq!(section.live_more, 1);
+        assert!(section.unread);
+    }
+
+    /// Review round 2, O4 (D-11): a verdict that comes after the operator
+    /// answered the question with a reply waiting for the seat is dropped,
+    /// and the thread waits rather than asks.
+    #[test]
+    fn a_verdict_after_a_reply_waits_for_the_seat_is_dropped() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        let a = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.desk_report(Report::Text {
+            tag: a.tag,
+            text: "A와 B 중 어느 쪽?".into(),
+        });
+        runtime.desk_report(Report::TurnEnded {
+            tag: a.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let reply = runtime.desk.threads.line(1).unwrap().last_reply.unwrap();
+        call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
+        sent(&received);
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "A로"}})).unwrap();
+
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread: 1,
+            reply,
+            line: Some("A와 B 중 고르기".into()),
+        }));
+        assert_eq!(page(&mut runtime, 1)["row"]["state"], "waiting");
     }
 
     /// Review O1: a thread whose file is gone (the process ended between
@@ -931,6 +1039,187 @@ mod tests {
         assert_eq!(lost["row"]["state"], "done");
         let reply = json!({"send": {"thread": 2, "text": "다시"}});
         assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 2})));
+    }
+
+    /// Review round 2, S1 (D-04, B18): a thread that takes the seat from
+    /// another starts its session new and is told of the others, and the
+    /// end the last thread's process reports late stops nothing of the
+    /// thread in the seat now.
+    #[test]
+    fn a_thread_that_takes_the_seat_starts_new_and_a_late_end_of_the_last_stops_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        let a = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.desk_report(Report::TurnEnded {
+            tag: a.tag,
+            outcome: TurnOutcome::Done,
+        });
+
+        call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
+        let b = sent(&received);
+        assert_eq!(b.thread, 2);
+        let told: Vec<u64> = b.recent.threads.iter().map(|told| told.number).collect();
+        assert_eq!(told, vec![1], "a new session is told of the others");
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.desk_report(Report::Ended {
+            thread: 1,
+            unexpected: true,
+            detail: Some("exit 1".into()),
+            turn: None,
+        });
+        assert_eq!(page(&mut runtime, 2)["row"]["state"], "thinking");
+        runtime.desk_report(Report::TurnEnded {
+            tag: b.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(page(&mut runtime, 2)["row"]["state"], "done");
+    }
+
+    /// Review round 2, S4 (B24): files held from a taken-back post stay
+    /// held when the send that names them is refused, and the next send
+    /// takes them; `다시 시도` with no words of its own is checked with the
+    /// files of the message it sends again.
+    #[test]
+    fn a_refused_send_leaves_its_held_files_for_the_next() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let file = json!({"name": "a.png", "bytes": 1, "path": "/desk/a.png"});
+        call(
+            &mut runtime,
+            json!({"send": {"text": "runs", "files": [file]}}),
+        )
+        .unwrap();
+        let runs = sent(&received);
+        let taken = call(
+            &mut runtime,
+            json!({"send": {"text": "글", "files": [file]}}),
+        );
+        let taken = taken.unwrap()["thread"].clone();
+        call(&mut runtime, json!({"cancel": {"thread": taken}})).unwrap();
+        for at in 0..super::threads::POSTS_WAITING_MAX {
+            call(&mut runtime, json!({"send": {"text": format!("p{at}")}})).unwrap();
+        }
+
+        let kept = json!({"send": {"text": "다시", "kept": ["/desk/a.png"]}});
+        assert_eq!(
+            call(&mut runtime, kept.clone()),
+            Err("desk_posts_full".into())
+        );
+        assert!(
+            runtime
+                .desk_kept_in_use()
+                .any(|held| held.path == "/desk/a.png")
+        );
+        let newest = rows(&runtime)
+            .iter()
+            .filter_map(|row| row["number"].as_u64())
+            .max();
+        call(&mut runtime, json!({"cancel": {"thread": newest}})).unwrap();
+        let thread = call(&mut runtime, kept).unwrap()["thread"].clone();
+        assert_eq!(
+            page(&mut runtime, thread.as_u64().unwrap())["head"]["attachments"],
+            json!([file])
+        );
+
+        runtime.desk_report(Report::TurnEnded {
+            tag: runs.tag,
+            outcome: TurnOutcome::Failed(None),
+        });
+        let first = page(&mut runtime, 1)["head"]["item"].clone();
+        let again = json!({"send": {"thread": 1, "text": "", "again": first, "check": true}});
+        assert_eq!(call(&mut runtime, again), Ok(json!({"thread": 1})));
+        let staged = json!({"send": {"thread": 1, "text": "", "staged": 1, "check": true}});
+        assert_eq!(call(&mut runtime, staged), Ok(json!({"thread": 1})));
+    }
+
+    /// Review round 2, S7 and O6 (D-05): the page is cut over the replies
+    /// after the first post, so a page that reaches the first reply says
+    /// nothing more is left, however long the first post, and `before`
+    /// reads the ones older than the item it names.
+    #[test]
+    fn a_page_that_reaches_the_first_reply_says_nothing_more_is_left() {
+        use crate::model::{DeskItem, DeskThreadRead};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"text": "긴 글 ".repeat(100)}}),
+        )
+        .unwrap();
+        sent(&received);
+        let body = runtime.desk.threads.body_mut(1).unwrap();
+        let mut ids = Vec::new();
+        for text in ["하나", "둘"] {
+            let id = body.conversation.next_id();
+            body.conversation.push(DeskItem::User {
+                id,
+                text: text.repeat(30),
+                at_ms: 0,
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+            });
+            ids.push(id);
+        }
+        let read = |before: Option<u64>| DeskThreadRead {
+            thread: Some(1),
+            pane: None,
+            before,
+        };
+        let page = runtime.desk_thread_page(&read(None), 400).unwrap();
+        let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
+        assert_eq!((listed, page.more), (ids.clone(), false));
+        let page = runtime.desk_thread_page(&read(None), 100).unwrap();
+        let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
+        assert_eq!((listed, page.more), (vec![ids[1]], true));
+        let page = runtime.desk_thread_page(&read(Some(ids[1])), 100).unwrap();
+        let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
+        assert_eq!((listed, page.more), (vec![ids[0]], false));
+    }
+
+    /// Review O6, D-10: a thread's agent is the one it was posted with, so
+    /// a per-thread choice of another is refused, while its model and
+    /// effort are the thread's own and leave the next post's as they were.
+    #[test]
+    fn a_thread_keeps_its_agent_and_takes_a_model_of_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        sent(&received);
+        let other = json!({"thread": 1, "agent": "codex"});
+        assert!(!event(&mut runtime, "desk_select", other));
+        assert_eq!(page(&mut runtime, 1)["agent"], "claude");
+        let model = json!({"thread": 1, "model": "opus"});
+        assert!(event(&mut runtime, "desk_select", model));
+        assert_eq!(page(&mut runtime, 1)["model"], "opus");
+        assert_eq!(runtime.desk.stored.selection.model, None);
+    }
+
+    /// Review O6, B35: `다시 시작` on a thread its agent's sign-in stopped
+    /// lets every thread that sign-in stopped on the same agent go again,
+    /// and none on another agent.
+    #[test]
+    fn a_restart_frees_every_thread_the_same_sign_in_stopped() {
+        use crate::desk::thread_store::ThreadStopped;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        for text in ["A", "B", "C"] {
+            call(&mut runtime, json!({"send": {"text": text}})).unwrap();
+        }
+        sent(&received);
+        for number in 1..=3 {
+            let line = runtime.desk.threads.line_mut(number).unwrap();
+            line.stopped = Some(ThreadStopped::SignIn);
+            if number == 3 {
+                line.agent = Some(AdapterId::CODEX);
+            }
+        }
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
+        let stopped: Vec<Option<ThreadStopped>> = (1..=3)
+            .map(|number| runtime.desk.threads.line(number).unwrap().stopped)
+            .collect();
+        assert_eq!(stopped, vec![None, None, Some(ThreadStopped::SignIn)]);
     }
 
     /// Screen review round 1, B20: a thread chip that names a thread gone

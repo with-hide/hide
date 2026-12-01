@@ -85,11 +85,13 @@ impl Runtime {
             session: None,
             resume: None,
             resume_path: None,
+            // The agent of the thread that opens it, which may not be the
+            // box's choice now (D-10, review round 2, O5).
             provider: self
-                .desk
-                .stored
-                .selection
-                .agent
+                .desk_caller_thread(None)
+                .and_then(|thread| self.desk.threads.line(thread))
+                .and_then(|line| line.agent)
+                .or(self.desk.stored.selection.agent)
                 .map_or("desk", hide_desk::AdapterId::as_str)
                 .to_owned(),
             name: "Hide Bot".to_owned(),
