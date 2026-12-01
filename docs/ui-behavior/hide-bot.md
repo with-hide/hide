@@ -1,0 +1,55 @@
+# Hide Bot's threads
+
+- Code: `web/src/deskThreads.ts`, `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `web/src/settings/ExternalToolsTab.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`
+- Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
+
+## The name and the face
+
+What the code still calls Desk is Hide Bot on every screen: the sidebar, the room, Settings › Labs, the command palette, the shortcut help and the notices, in every language the catalogs carry.
+Hide Bot's face is the blinking Hide icon (`design/brand/hide-icon-blinking.svg`, `HideBotFace` in `web/src/AgentMark.tsx`), drawn wherever Hide Bot is: its sidebar row, the room's head, a thread's replies, its 내 차례 rows, the `@` menu's threads and Settings › Bots; Hide AI keeps its own mark (`HideMark`).
+The rest of the room (the session beside it, its desk, 한눈에, the composer's menus and the conversation's parts) is [Desk and the Hide AI tool](desk.md#desk), read with Hide Bot for Desk.
+
+## The sidebar row and 내 차례
+
+While Settings › Labs › Hide Bot is on, the sidebar's Hide Bot row stands between the Overview row and the `미션` row with Hide Bot's face and name, and nothing else while no thread holds an unread reply.
+A thread that holds a reply no window has read puts one dot on the row (`desk_threads.unread`); a thread that asks is never marked there, since it stands in 내 차례 of its own.
+A thread that asks the operator is its own 내 차례 line (`SidebarDeskAskRow`), in the 프로젝트 list's Needs You and in the 태스크 list's 내 차례, ordered among the other lines by when it began to wait: the Needs You mark and Hide Bot's face, the thread's first post on one line with how long it has waited, and a warning line of what it asks.
+A waiting card's line names what it asks leave for (`명령 실행을 허락해 주세요`, `파일 수정을 허락해 주세요`, `파일 읽기를 허락해 주세요`, `작업을 허락해 주세요`), and stays until the card is answered or closed; a reply Hide AI read as a question is that question, and leaves once the thread's replies are read.
+The core names the lines (`agent_scope.desk_asks`) and holds their words (`desk_threads.asks`); the 내 차례 count and the app icon count each line once, and the phone shows none.
+Pressing a line, from any screen, opens Hide Bot with that thread's replies tab at the right, a thread older than the newest fifty too.
+A line that appears is one desktop notice under the Needs You switch, its first post as the title and `Hide Bot · <what it asks>` as the body; a line that goes takes its notice back, and a click opens the thread as the line does.
+
+## The room
+
+The room's head is Hide Bot's face and name, the agent a new post goes to (`새 글은 Claude Code`), and two counts while they are not zero: `작업 중 n` (threads thinking, waiting for a seat or with a session working) and `물음 n` (threads that ask).
+Each press of a count opens the next of its threads at the right, oldest first and the oldest again after the newest (`nextThread`).
+The center is the list of posts in the order they were posted, oldest at the top, under a caption for each day (`오늘` for today); a post never moves when its thread works.
+A row is who wrote it and when, the post's words on one line, Hide Bot's last reply on one line after its face (a session the reply started names that session, a letter it handed names its receiver), and a footer: the agent's mark, the thread's state in its colour, `답글 n` and `세션 n`, and `새 답글` while a reply is unread.
+The state is the core's, one of `물음`, `생각 중`, `대기 중 · n번째`, `멈춤`, `작업 중` and `끝남`; only `끝남` dims its row.
+A post waiting for a seat carries `취소`, which takes the post back into the center box with its files.
+While older threads exist, `이전 스레드 더 보기` at the top reads the next fifty older ones (`desk_thread_call` `list`).
+The center box posts a new thread; while a thread or a session is open at the right the right side stays, and the new post shows `생각 중` in the list; with only 한눈에 at the right, the new thread opens there.
+
+## A thread at the right
+
+A press on a row opens its thread at the right, drawn as the room's right side is: the thread's first post, two lines, which a press unfolds with its chips and files, `나 · <time> · <agent>` under it, and `✕`, which goes back to 한눈에.
+Under it a strip of tabs: `답글 n`, then one tab per session the thread started, in the order it started them, a finished session's tab dimmed; tabs past the strip's width fold into `+n`, and a tab picked there comes into the strip in place of the last one shown (`fitTabs`).
+A session the thread starts adds its tab with a dot and the replies tab stays in front; a press on a session's card in the replies goes to its tab.
+A session tab draws that session as the session beside Hide Bot does, its head one line with no way back of its own.
+In Hide Bot's room a sidebar row or a 내 차례 row of a session a thread started opens it as that thread's tab; any other session opens at the right with no tab strip.
+The replies tab is the thread's conversation after its first post, drawn as Hide Bot's conversation always was, the reply being written under it.
+The thread's own box writes to the thread's agent, which the bar names and does not change; its model and effort can change; what is typed and attached stays with each thread while the operator moves between tabs and threads.
+A reply sent while Hide Bot writes waits over the box as a dimmed bubble with `취소`, at most eight a thread; ■ pauses them as it pauses a session's line.
+A thread whose agent is switched off, not installed or signed out is read only: its box says why in one line with a way to Settings › Agents.
+The replies tab seen while the window holds the keyboard reads the thread's replies in every window (`desk_thread_seen`).
+A thread the sweep deleted closes at the right, and a chip that names it is dimmed and does not open.
+
+## Threads in the box's `@` menu
+
+The `@` menu of both boxes lists threads beside sessions and projects, each its number, its title and its state; a picked thread is a chip, and a sent chip opens its thread, one older than the newest fifty too.
+A title with brackets or line breaks is cut to one plain line for its chip.
+
+## Settings
+
+Settings › Labs › Hide Bot keeps the session cap, `동시 실행 상한` (1 to 8), and under it the conversation cap, `동시 대화 상한` (1 to 8, 8 by default), the threads Hide Bot answers at once.
+Settings › Bots opens with Hide Bot's own row above the connected bots: its face, `Hide Bot` and `내장`, on or off as Labs has it, where it runs and the threads in progress; it is never counted in the bots' `n / 16`, and a press opens Settings › Labs.
