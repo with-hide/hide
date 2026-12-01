@@ -34,7 +34,7 @@
 
 use std::io::{self, Read, Write};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Once};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -80,7 +80,7 @@ pub(crate) fn bytes_priority() -> i32 {
 /// Twice is not exact: an opener that lets go and opens again faster than
 /// the node lets go of two caps is sent past it. The node then drops that
 /// stream unread and writes `link_stream.cap_reached` with the end and the
-/// number it held; the opener's writes fail and its reads end, so a page's
+/// number it held, once a link; the opener's writes fail and its reads end, so a page's
 /// connection closes with no answer, which its window shows as an empty
 /// response to that one request, and a browser relay connection closes.
 pub(crate) struct Places {
@@ -431,6 +431,51 @@ enum Writing {
 
 impl Write for NodeOutput {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.write_on(bytes);
+        if written.is_err() {
+            self.lost();
+        }
+        written
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let flushed = match &mut self.to {
+            Writing::Lines(lines) => lines
+                .as_mut()
+                .expect("lines are written to the carrier")
+                .flush(),
+            Writing::Streams(lines) => lines.flush(),
+        };
+        if flushed.is_err() {
+            self.lost();
+        }
+        flushed
+    }
+}
+
+impl Drop for NodeOutput {
+    fn drop(&mut self) {
+        self.lost();
+    }
+}
+
+impl NodeOutput {
+    /// The output writes no more. While the core's `Hello` waits for its
+    /// answer the input reads nothing from the carrier, it waits for what
+    /// the answer makes the link, so it is told here that the link failed:
+    /// a core that went away before its answer was written ends the link
+    /// as an input that ended always did.
+    fn lost(&self) {
+        let mut greeting = lock(&self.shared.greeting);
+        if matches!(*greeting, Greeting::Asked { .. }) {
+            *greeting =
+                Greeting::Failed("the link's output ended before its Hello was answered".into());
+        }
+        drop(greeting);
+        self.shared.changed.notify_all();
+    }
+
+    fn write_on(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let lines = match &mut self.to {
             Writing::Streams(lines) => return lines.write_all(bytes).map(|()| bytes.len()),
             Writing::Lines(lines) => lines.as_mut().expect("lines are written to the carrier"),
@@ -457,6 +502,13 @@ impl Write for NodeOutput {
             self.line.clear();
             let Some(answer) = answer else { continue };
             lines.flush()?;
+            // Any `Hello` the node answers makes its end streams, whatever
+            // protocol its core speaks; the core's end makes them only for
+            // an answer of its own protocol (`ssh::host`, `greeted`). The
+            // two agree because a core refuses, and so ends, a link whose
+            // node answers another protocol than its own: a core that ever
+            // keeps a link to a node of another protocol that speaks
+            // streams changes its own test in the same change.
             match answer.outcome {
                 Outcome::Ok(_) => self.start_streams()?,
                 Outcome::Error(_) => self.stay_lines(),
@@ -466,7 +518,7 @@ impl Write for NodeOutput {
             return if at == bytes.len() {
                 Ok(at)
             } else {
-                self.write(&bytes[at..]).map(|rest| at + rest)
+                self.write_on(&bytes[at..]).map(|rest| at + rest)
             };
         }
         self.line.extend_from_slice(&bytes[at..]);
@@ -474,18 +526,6 @@ impl Write for NodeOutput {
         Ok(bytes.len())
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        match &mut self.to {
-            Writing::Lines(lines) => lines
-                .as_mut()
-                .expect("lines are written to the carrier")
-                .flush(),
-            Writing::Streams(lines) => lines.flush(),
-        }
-    }
-}
-
-impl NodeOutput {
     /// The node refused its core's `Hello`: the link stays lines, and the
     /// input reads on from the carrier.
     fn stay_lines(&mut self) {
@@ -561,9 +601,13 @@ impl NodeOutput {
 /// the end holds go on.
 async fn hand_streams(mut opened: mpsc::Receiver<(PipeSend, PipeRecv)>, ends: Arc<Ends>) {
     let places = Arc::new(Places::accepting());
+    // What the core can cause with every stream it opens is written once a
+    // link, so a core that keeps at it pushes nothing else out of the log.
+    let told = Arc::new((Once::new(), Once::new(), Once::new()));
     while let Some((send, mut recv)) = opened.recv().await {
         let ends = Arc::clone(&ends);
         let places = Arc::clone(&places);
+        let told = Arc::clone(&told);
         tokio::spawn(async move {
             let mut first = [0_u8; 1];
             if recv.read_exact(&mut first).await.is_err() {
@@ -573,20 +617,117 @@ async fn hand_streams(mut opened: mpsc::Receiver<(PipeSend, PipeRecv)>, ends: Ar
                 Some(end) => match places.take(end) {
                     Some(place) => ends(end, LinkStream::new(send, recv, Some(place))),
                     // Dropped unread, as below.
-                    None => crate::diagnostic!(json!({
-                        "component": "node_streams",
-                        "kind": "link_stream.cap_reached",
-                        "end": end,
-                        "cap": places.cap(end),
-                    })),
+                    None => {
+                        let once = match end {
+                            LinkEnd::PageProxy => &told.0,
+                            LinkEnd::BrowserRelay => &told.1,
+                        };
+                        once.call_once(|| {
+                            crate::diagnostic!(json!({
+                                "component": "node_streams",
+                                "kind": "link_stream.cap_reached",
+                                "end": end,
+                                "cap": places.cap(end),
+                            }));
+                        });
+                    }
                 },
                 // Dropped unread: the core's writes fail and its reads end.
-                None => crate::diagnostic!(json!({
-                    "component": "node_streams",
-                    "kind": "link_stream.unknown_end",
-                    "byte": first[0],
-                })),
+                None => told.2.call_once(|| {
+                    crate::diagnostic!(json!({
+                        "component": "node_streams",
+                        "kind": "link_stream.unknown_end",
+                        "byte": first[0],
+                    }));
+                }),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A hang guard, never a pause.
+    const WITHIN: Duration = Duration::from_secs(20);
+
+    /// A carrier's writing side whose other end goes away under a write: it
+    /// says when the write began, and fails it once told the carrier ended.
+    struct Gone {
+        began: std::sync::mpsc::Sender<()>,
+        ended: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            let _ = self.began.send(());
+            let _ = self.ended.recv();
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A core that goes away between its `Hello` and the node's answer ends
+    /// the node's link: the input, which reads nothing from the carrier
+    /// while it waits for what the answer makes the link, is told when the
+    /// answer's write fails, and `serve` returns. Left waiting, a guest
+    /// node took no later link and an attach never returned.
+    #[test]
+    fn a_core_that_goes_away_before_its_hello_is_answered_ends_the_nodes_link() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let (mut core, node) = hide_platform::ipc::LocalStream::pair().expect("a pair");
+        core.write_all(b"{\"id\":1,\"op\":\"hello\"}\n").unwrap();
+        let (began, writing) = std::sync::mpsc::channel();
+        let (end, ended) = std::sync::mpsc::channel();
+        let (returned, served) = std::sync::mpsc::channel();
+        let handle = runtime.handle().clone();
+        let serving = std::thread::spawn(move || {
+            let answer = serde_json::to_vec(&Response {
+                id: 1,
+                outcome: Outcome::Ok(json!({})),
+            })
+            .unwrap();
+            let served = serve(
+                node,
+                Gone { began, ended },
+                || {},
+                &handle,
+                Arc::new(|_: LinkEnd, _: LinkStream| {}),
+                |mut input, mut output| {
+                    let mut line = vec![0_u8; 64];
+                    let hello = input.read(&mut line)?;
+                    assert!(line[..hello].ends_with(b"\n"), "the Hello, by itself");
+                    // The request loop's shape: one thread reads requests,
+                    // and an answer is written from another. What follows
+                    // the Hello waits for its answer.
+                    let reading = std::thread::spawn(move || input.read(&mut line));
+                    let mut answered = answer;
+                    answered.push(b'\n');
+                    let written = output.write_all(&answered);
+                    assert!(written.is_err(), "the answer was written");
+                    reading.join().expect("the reader")
+                },
+            );
+            let _ = returned.send(served.map(|_| ()).map_err(|error| error.to_string()));
+        });
+        writing
+            .recv_timeout(WITHIN)
+            .expect("the node began to write its answer");
+        // The core is gone: the carrier ends under the held write.
+        drop(core);
+        end.send(()).unwrap();
+        let served = served
+            .recv_timeout(WITHIN)
+            .expect("the link never ended: its input still waits for the answer");
+        assert!(served.is_err(), "{served:?}");
+        serving.join().unwrap();
     }
 }

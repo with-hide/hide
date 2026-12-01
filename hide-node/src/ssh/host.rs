@@ -2761,6 +2761,14 @@ async fn greeted(
                 else {
                     return None;
                 };
+                // Streams only with a node of this protocol. A node of this
+                // build makes its end streams for any `Hello` it answers
+                // (`crate::streams`), so the two ends agree only because
+                // this end refuses, and ends, a link whose node answers
+                // another protocol (`helper_protocol_refusal`; 24 never
+                // spoke streams). A core that ever keeps a link to a node
+                // of another protocol that speaks streams changes this test
+                // in the same change.
                 let streams = answer
                     .ok
                     .and_then(|hello| serde_json::from_str::<Spoken>(hello.get()).ok())
