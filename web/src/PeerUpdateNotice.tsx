@@ -58,7 +58,9 @@ function Notice({ peer, side, actions, onClose }: { peer: Peer; side: "here" | "
  * does, `업데이트 요청` where the other must and was not asked yet. Nothing
  * in a window that is not this computer's own app, where the app does not
  * update itself (a build that is not a release, an app it cannot replace
- * where it stands), or once the ask was sent.
+ * where it stands), or once the ask was sent. Both presses are
+ * `secondary`: the notice's warning edge is its one color (operator review
+ * 2026-12-02).
  */
 export function PeerUpdateAction({ peer, actions }: { peer: Peer; actions: Actions }) {
   const { t } = useInterfaceTranslation();
@@ -74,7 +76,7 @@ export function PeerUpdateAction({ peer, actions }: { peer: Peer; actions: Actio
   }
   if ((peer.update !== "here" && peer.update !== "here_asked") || status === null || status.phase.kind === "off") return null;
   return offersUpdate(status) ? (
-    <Button variant="tint" size="sm" data-peer-update-now="true" onClick={() => updateNow(status)}>{t("pairing.action.updateHere")}</Button>
+    <Button variant="secondary" size="sm" data-peer-update-now="true" onClick={() => updateNow(status)}>{t("pairing.action.updateHere")}</Button>
   ) : (
     <span className="text-muted-foreground">{t("pairing.notice.updating")}</span>
   );
