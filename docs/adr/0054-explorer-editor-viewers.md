@@ -30,7 +30,7 @@ Structured question and plan content is a separate feature from turn lifecycle f
 An unsupported content field is removed before typed decoding in both directions, preserving native question identities, answered markers and plan waits for a helper that supports turns alone.
 Native session ID projection is independently gated by Identity support; Labels-only answers retain their owner proof while the optional native ID is removed before decoding.
 Missing or malformed facts disable the affected reader feature while file and Git operations remain available; the protocol number alone grants no reader.
-The audited protocol-24 transition keeps its frozen Claude/Codex and partial OpenCode label/link capabilities, with no new reader or structured user-turn content inferred from the current build.
+The audited protocol-24 transition keeps its frozen Claude/Codex label/link capabilities, with no new reader or structured user-turn content inferred from the current build.
 Reader requests and returned bodies are checked against the live link before serialization and decoding; draining, closed or replaced links cannot lend their retired facts to a checkpoint.
 Provider-bearing discovery rows are inspected as bounded raw records before their format enum is decoded, and mixed link batches refuse unsupported members without discarding supported results or advancing the refused member's durable cursor.
 Reader header strings decode JSON escapes before provider and requested-path comparison, so a native Windows path keeps the same identity as the request; strings without escapes remain borrowed.

@@ -6,7 +6,7 @@
 ### A registration that waits for its agent's session
 
 An agent Hide started is registered from the session the engine shows in its pane, and some agents show none until their first turn.
-Codex 0.163.0 runs the session hook that Hide's integration reports from only when its first turn starts, for `codex fork <id>` as for a new start, and OpenCode 2 makes no session before its first prompt; Claude Code runs its hook when it starts, so its spawns and forks register at once.
+Codex 0.163.0 runs the session hook that Hide's integration reports from only when its first turn starts, for `codex fork <id>` as for a new start; Claude Code runs its hook when it starts, so its spawns and forks register at once.
 Instead of failing after a fixed time, such a registration waits in the ledger (`identity_waits`, `coordination::identity_wait`) until the engine shows the session, and the core finishes it then.
 
 `hide agent spawn` still waits up to 5 seconds for the child's session.

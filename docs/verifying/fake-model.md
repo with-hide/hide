@@ -38,7 +38,7 @@ The four guards are enforced before or during every admitted agent's journey:
 4. The adapter declares an API-key environment route, the provider configuration names that variable, and the fake server accepts a model request only when it carries that key.
    Missing or rejected key evidence stops the run with exit 2 after the start attempt; reports record only environment names, authenticated request counts and source references.
 
-The watch covers the `.local/bin/claude` link, the configuration/login files below, and the top-level names under `.claude`, `.codex`, `.gemini`, `.grok`, `.omp`, `.pi` and `.local/share/opencode`.
+The watch covers the `.local/bin/claude` link, the configuration/login files below, and the top-level names under `.claude`, `.codex`, `.gemini`, `.grok`, `.omp` and `.pi`.
 Existing session/history append records are not compared.
 New top-level entries are scanned recursively for run markers, within a shared budget of 50,000 entries and 1 GiB per snapshot; exceeding either cap fails the run.
 An entry disappearing during enumeration or open, and a socket, FIFO or other special entry, contains no file trace and does not fail the watch.
@@ -55,7 +55,6 @@ The exact configuration/login paths, relative to the operator's HOME, are:
 | Grok | `.grok/config.toml`, `.grok/auth.json`, `.grok/trusted_folders.toml`, `.grok/mcp_credentials.json` | [Official settings reference](https://docs.x.ai/build/settings/reference) and [published authentication source](https://github.com/xai-org/grok-build/tree/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-login); the public source is 1.0.45, without a tag for the selected 1.0.52 CLI pin. |
 | Pi | `.pi/agent/settings.json`, `models.json`, `auth.json`, `oauth.json`, `mcp-auth.json`, `keybindings.json`, `trust.json`, `mcp.json` in the same folder | [Pinned package](https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/1.0.4), `dist/migrations.js`, `dist/core/auth-storage.js` and `dist/extensions/mcp/oauth.js`; startup can migrate the legacy OAuth and keybinding files. |
 | omp | `.omp/agent/config.yml`, `.omp/agent/config.yaml`, `.omp/agent/models.yml`, `.omp/agent/settings.json`, `.omp/agent/secrets.yml`, `.omp/agent/secret-placeholder.key`; credential and settings rows of `.omp/agent/agent.db`, read from a private copy | [Pinned paths](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/utils/src/dirs.ts), [settings storage](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/coding-agent/src/session/agent-storage.ts) and [credential storage](https://github.com/can1357/oh-my-pi/blob/v18.7.0/packages/ai/src/auth/sqlite-credential-store.ts). |
-| OpenCode | `.config/opencode/opencode.json`, `opencode.jsonc`, `tui.json`, `cli.json`, `service.json` in the same folder; credential rows of `.local/share/opencode/opencode.db`, read from a private copy | [Pinned credential schema](https://github.com/anomalyco/opencode/blob/v2.0.29/packages/core/src/credential/sql.ts), [database path](https://github.com/anomalyco/opencode/blob/v2.0.29/packages/cli/src/database-path.ts), [configuration migration](https://github.com/anomalyco/opencode/blob/v2.0.29/packages/cli/src/config/migrate.ts); v2 reads the old `auth.json` only for migration. |
 
 Claude Code's mixed global file is scanned for run markers, including normalized absolute project paths.
 Its login/install keys below are compared in memory to identify external changes; unrelated project entries and live counters do not produce external-change notices.
@@ -68,11 +67,9 @@ The whole selected object is hashed canonically in memory, including the absence
 Claude Code is closed source: these names follow its configuration/onboarding format, while its official settings documentation is live rather than version-pinned.
 Every absolute `projects` key is checked against the run directory, which contains the private HOME and both worktree roots; any such key at the end fails even if it was already present at the start.
 
-OpenCode is also covered: the top-level entry names of `~/.local/share/opencode` and its configuration/login rows are watched.
-The six original roots, including `~/.gemini`, remain watched.
+All six roots, `~/.gemini` included, are watched.
 These are the standard home paths; candidate routing overrides are stripped or point to its private home.
 For omp, the comparison hashes `settings(key, value, updated_at)` ordered by `key`, and `auth_credentials(id, provider, credential_type, data, disabled_cause, identity_key, created_at, updated_at)` ordered by `id`.
-For OpenCode, it hashes `credential(id, integration_id, label, value, connector_id, method_id, active, time_created, time_updated)` ordered by `id`.
 Usage counters, refresh leases and session records are excluded.
 The reader copies each raw database and any WAL to a private run folder, checks their identity, size, mode and modification time before and after copying, opens only that copy with SQLite, and removes it before reading the next database.
 On macOS, the already-open source descriptor is cloned with `fclonefileat`; unsupported or cross-volume cloning falls back to a 1 MiB chunked copy, without streaming the cloned database to hash it.
@@ -84,8 +81,8 @@ A concurrent change during copying retries the whole bundle at most three times;
 Only the selected row queries run; a whole-database integrity scan is unnecessary for this watch.
 Top-level entry enumeration and database row reads use the existing configuration-file count cap.
 
-Claude Code, Codex, Grok, OpenCode, Pi and omp declare these routes.
-Their update policies are respectively `DISABLE_AUTOUPDATER`, `check_for_update_on_startup = false`, `GROK_DISABLE_AUTOUPDATER`, `update: disable`, `PI_OFFLINE` and `startup.checkUpdate: false` (omp checks for a version but does not automatically install it); `scripts/agent_journey/update_policy.py` applies them, and the signed-in route calls it too ([Local mode](journey-modes.md#local-mode-macos)).
+Claude Code, Codex, Grok, Pi and omp declare these routes.
+Their update policies are respectively `DISABLE_AUTOUPDATER`, `check_for_update_on_startup = false`, `GROK_DISABLE_AUTOUPDATER`, `PI_OFFLINE` and `startup.checkUpdate: false` (omp checks for a version but does not automatically install it); `scripts/agent_journey/update_policy.py` applies them, and the signed-in route calls it too ([Local mode](journey-modes.md#local-mode-macos)).
 agy keeps the local exception (no API-key environment is proven for its private HOME), so it runs on its existing local route, the daemon home, with the fake model's key and no keychain link.
 Cursor remains excluded by operator decision.
 A missing key or update declaration keeps an adapter on its existing local fake route (`ROUTES` in `scripts/agent_journey/local.py`) with the run's fake-model key, and the report names the exception.

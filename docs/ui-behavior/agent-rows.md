@@ -169,7 +169,7 @@ Hide's hook keeps a `working` and a `done` count per pane and session and report
 docs/agent-hooks.md owns the hook.
 `working` is how many subagents run now, and `done` is how many this session has finished; a new session in the pane starts both again from zero, so `done` is a running tally of the session.
 Each count is separately knowable, and a count the core cannot read is `None`, never zero, in the core's facts; the screens above draw it exactly as none.
-Claude Code, Codex, Grok, OpenCode, omp and Antigravity report a count, and Pi (it runs no subagents) and Cursor declare none; the declaration is `subagent_counts` in `hide-agent-adapter/src/declarations.rs`, and no agent reports a blocked subagent.
+Claude Code, Codex, Grok, omp and Antigravity report a count, and Pi (it runs no subagents) and Cursor declare none; the declaration is `subagent_counts` in `hide-agent-adapter/src/declarations.rs`, and no agent reports a blocked subagent.
 Codex's count follows its subagents past the main turn's end, as Claude Code's does: a subagent still running when the main agent's turn ends stays working until its own end, one the main agent stops itself leaves without being counted done, and a quit and resume of the session counts none of the subagents the quit cut off (docs/agent-hooks.md, Which subagents run).
 With the count, the hook lists the running subagents its agent names by id, oldest first and at most 16 (`HookSubagent`, `report::SUBAGENTS_REPORTED`): the agent's own words for each one's kind and task, made one short line (64 and 120 characters), and when the hook first heard it run; the core keeps them with the count (`agent_hooks::facts`) and lays them on the row as `SidebarAgentSnapshot.subagent_rows`, never more than it counts.
 Each agent says what it says, and a line shows only that (docs/agent-hooks.md, What the hook keeps of each subagent):
@@ -179,7 +179,6 @@ Each agent says what it says, and a line shows only that (docs/agent-hooks.md, W
 | Claude Code | `agent_type` (`Explore`, `general-purpose`) | the `description` of the main agent's `Agent` call that started it |
 | Codex | none: every one is `default` | the name the main agent gave the task (`docs fidelity`) |
 | Grok | its events name no subagent by id, so none is listed, only counted | |
-| OpenCode | the child session's agent (`explore`) | the child session's title |
 | omp | the agent definition the spawn named, unless the general `task` | none |
 | Antigravity | none | the message its parent opened it with |
 Settings > Agents lists no subagent count either: the kit's feature table has no `subagents` entry.

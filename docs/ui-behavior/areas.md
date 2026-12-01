@@ -128,7 +128,7 @@ Closing that shell while it is the tab's only pane, or Close tab… at any time,
 An unnamed tab, a delegated child's tab, a pane whose terminal the engine could not restore and a sleep's own close behave as any other close.
 Reopen closed tab and a wake give a tab back the name it had, named again only when the operator had named it, so a tab never named comes back unnamed rather than named after the agent it showed.
 An agent that quits on its own leaves its shell in the pane, as the engine starts agents inside the pane's shell, so its named tab stays without Hide doing anything.
-A provider whose sleep closes its pane (Pi, OpenCode and omp; [ARCHITECTURE.md](../ARCHITECTURE.md#agent-sleep)) still takes a named tab whose only pane it is while it sleeps, and its wake opens a new tab under the same name.
+A provider whose sleep closes its pane (Pi and omp; [ARCHITECTURE.md](../ARCHITECTURE.md#agent-sleep)) still takes a named tab whose only pane it is while it sleeps, and its wake opens a new tab under the same name.
 
 ## Focus mode
 

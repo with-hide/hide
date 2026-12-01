@@ -9,7 +9,7 @@
 ### Agent sleep
 
 Agent sleep (PRD agent-sleep) ends an agent that has sat seen and untouched past the operator's chosen hours and resumes its conversation when the operator comes back; it exists because the engine has no hibernate of its own.
-Seven kinds sleep, as their adapters declare (`hide-agent-adapter/src/declarations.rs`): Claude Code, Codex and Antigravity sleep in their pane, and Grok, OpenCode, Pi and omp close their pane and keep a dormant record (below).
+Seven kinds sleep, as their adapters declare (`hide-agent-adapter/src/declarations.rs`): Claude Code, Codex and Antigravity sleep in their pane, and Grok, Pi and omp close their pane and keep a dormant record (below).
 The hours are Settings' choice of 1, 2, 4, 12 or 24, or Off, and 12 until the operator chooses (`agent_sleep::DEFAULT_SLEEP_AFTER_HOURS`).
 `core-state.json` keeps the choice under `agent_sleep_hours` and writes an Off the operator chose as 0 (`agent_sleep::stored_after_hours`); a value that is not a choice loads as 12.
 A store without that key moves the `agent_sleep_after_hours` an earlier build wrote, once (`loaded_after_hours`): its 0 stays Off, the 48 and 72 that are gone become 24, and no value, 12 or 24 load as 12, because 24 was that build's default and could not be told from a 24 the operator chose; the earlier key is never written again, so a 24 chosen since is kept, and a build from before the move reads no value and sleeps after its own default.
@@ -119,7 +119,7 @@ An end or a wake for its pane runs on its engine connection and its link (`Sleep
 A visit is that machine's tab coming on screen while it is in front, which the core sees in its next session: the tabs that came on screen wake, and the last look of those and of the tabs that left is stamped.
 Removing the device forgets its records and stamps; its panes are not touched.
 A machine that is not connected neither sleeps nor wakes anything, and nothing waits on its link: the minute decision passes it by, Sleep agent and `hide agent sleep` are refused at once as on a core with no engine (`pane.control_unavailable`, `agent_sleep_unreachable`), a Wake starts nothing and leaves the record asleep (its pane shows the device's `연결 안 됨` in place of the sleep body, so it offers no Wake), and a letter's wake waits in its queue for the connection; an end or a wake already running when the link drops ends within its own bounds (each engine call's five seconds, the start's deadline) and leaves the agent awake or the wake failed with Retry (`a_disconnected_devices_agent_neither_sleeps_nor_wakes_and_nothing_waits`).
-A sleep that closes its pane (Grok, OpenCode, Pi, omp) is refused on any machine but the core's (`core_machine_only`), because the dormant record reopens it from the core machine's catalog.
+A sleep that closes its pane (Grok, Pi, omp) is refused on any machine but the core's (`core_machine_only`), because the dormant record reopens it from the core machine's catalog.
 
 A provider whose implemented sleep dialect declares `closes_pane_when_sleeping` uses a separate dormant conversation record under the same persisted `agent_sleep` store.
 The common mechanism does not grant a provider sleep support; its adapter must declare an implemented reader and resume dialect first.
