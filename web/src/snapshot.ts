@@ -4382,6 +4382,8 @@ export type SnapshotRest = {
     machine_profiles?: MachineProfiles;
     /** What Settings › Agents' last profile request came to; absent until one was made. */
     agent_profile_answer?: AgentProfileAnswer;
+    /** Each computer copying its settings onto this one, by its key, while it is connected (mission-121): its preview, how each chosen item ended and what is left to do here. */
+    settings_copy?: Record<string, import("./settingsCopy").SettingsCopy>;
     /** What the latest store requests came to, oldest first and bounded; a request finds its own by id (PRD skill-mcp-manager). */
     store_answers?: StoreAnswer[];
     /** The installs and updates agents asked for that wait on the operator's confirm (B32). */

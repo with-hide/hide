@@ -212,7 +212,7 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
         const refused = frame.payload as { kind?: string; reason?: string } | undefined;
         if (refused?.kind) refuseCallsOf(refused.kind, refused.reason ?? "refused");
       }
-      if (frame.type === "daemon" || frame.type === "mobile" || frame.type === "pairing" || frame.type === "core_link" || frame.type === "refused") {
+      if (frame.type === "daemon" || frame.type === "mobile" || frame.type === "pairing" || frame.type === "viewer" || frame.type === "core_link" || frame.type === "refused") {
         useShellStore.getState().applyFrame(frame);
         return;
       }

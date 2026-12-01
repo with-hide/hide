@@ -100,7 +100,7 @@ export function useHideAiWords() {
   };
   /** The line that asks for a sign-in when no agent is signed in, on the machine whose agents Hide AI runs. */
   const signIn = (agent: string): string => (coreMachine ? t("hideAi.signInOn", { agent, machine: coreMachine }) : t("hideAi.signIn", { agent }));
-  return { name, state, stateWithUsage, refusal, signIn };
+  return { name, state, stateWithUsage, refusal, signIn, coreMachine };
 }
 
 /** An agent's state as symbol plus words, never colour alone (design 7). */

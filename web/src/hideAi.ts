@@ -276,9 +276,9 @@ export function providerReason(provider: AiProvider): ProviderReason {
   }
 }
 
-/** The name of the first agent that is switched on, for the "sign in to use Hide AI" line (B47); null when none is. */
-export function firstEnabledAgent(agents: readonly KitAgent[] | undefined): string | null {
-  return agents?.find((agent) => agent.enabled && agent.availability === "available")?.label ?? null;
+/** The first agent that is switched on, for the "sign in to use Hide AI" line and its sign-in command (B47); null when none is. */
+export function firstEnabledAgent(agents: readonly KitAgent[] | undefined): KitAgent | null {
+  return agents?.find((agent) => agent.enabled && agent.availability === "available") ?? null;
 }
 
 /**

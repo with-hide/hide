@@ -14,3 +14,12 @@ export function agentProductName(kind: string | null | undefined): string | null
 export function agentProductName(kind: string | null | undefined): string | null {
   return kind == null ? null : (agentAdapter(kind)?.label ?? kind);
 }
+
+/** How an agent signs in, from its definition (`[sign_in]`): the command to run, and what to do once it runs; null when the definition declares none. */
+export type AgentSignIn = { run: string; then?: string | null };
+
+/** The agent's sign-in, the one place the adapter contract's `sign_in` is read. */
+export function agentSignIn(id: string): AgentSignIn | null {
+  const row = agentAdapter(id) as { sign_in?: AgentSignIn | null } | undefined;
+  return row?.sign_in?.run ? row.sign_in : null;
+}

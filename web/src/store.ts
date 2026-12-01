@@ -188,6 +188,11 @@ type Store = {
   coreLink: CoreLink | null;
   /** Why this node was not split from its core on this connection (`core_link` frame, phase `live`); null when it was not tried, did not fail, or the window is no node's. */
   coreSplit: SplitFailure | null;
+  /**
+   * The key of the computer whose window shows this screen (`viewer` frame), by which Settings find
+   * that computer's copy of its settings; null on a computer's own window.
+   */
+  viewerKey: string | null;
   revision: number;
   /** The hub's cursor after the last `terminal` frame; null after a whole snapshot until the hub names the new one. */
   terminalSequence: number | null;
@@ -434,6 +439,7 @@ export const useShellStore = create<Store>((set, get) => ({
   pairingResult: null,
   coreLink: null,
   coreSplit: null,
+  viewerKey: null,
   revision: 0,
   terminalSequence: null,
   terminalEpoch: null,
@@ -751,6 +757,10 @@ export const useShellStore = create<Store>((set, get) => ({
     }
     if (frame.type === "pairing") {
       set({ pairing: frame.payload as unknown as PairingView });
+      return [];
+    }
+    if (frame.type === "viewer") {
+      set({ viewerKey: (payload as { key?: string }).key ?? null });
       return [];
     }
     if (frame.type === "pairing_result") {
