@@ -85,16 +85,13 @@ pub(crate) fn remembered_at(key: &Path) -> Option<String> {
 }
 
 fn reason(home: &std::path::Path, failure: &TrustFailure) -> String {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "kit",
-            "kind": "codex_trust_failed",
-            "home": home.display().to_string(),
-            "cause": format!("{:?}", failure.kind),
-            "detail": failure.detail,
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "kit",
+        "kind": "codex_trust_failed",
+        "home": home.display().to_string(),
+        "cause": format!("{:?}", failure.kind),
+        "detail": failure.detail,
+    }));
     format!(
         "Codex has not trusted Hide's hook: {}; it will ask you to review it",
         failure.kind.summary()

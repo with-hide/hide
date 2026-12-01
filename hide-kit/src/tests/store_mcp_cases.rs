@@ -478,8 +478,8 @@ fn a_key_edit_rewrites_every_file_the_server_is_in_and_a_file_that_failed_gets_i
     assert_eq!(
         cell.path
             .as_deref()
-            .map(|path| std::fs::canonicalize(path).unwrap()),
-        Some(std::fs::canonicalize(&grok).unwrap())
+            .map(|path| hide_platform::fs::identity::canonical(path).unwrap()),
+        Some(hide_platform::fs::identity::canonical(&grok).unwrap())
     );
     assert_eq!(
         std::fs::read_to_string(&grok).unwrap(),

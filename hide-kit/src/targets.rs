@@ -1482,13 +1482,10 @@ pub(crate) fn remove(target: &KitTarget, record: &mut Record) -> Vec<(String, Re
 }
 
 fn log(kind: &str, key: Option<&str>, reason: &str) {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "kit",
-            "kind": kind,
-            "target": key,
-            "reason": reason,
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "kit",
+        "kind": kind,
+        "target": key,
+        "reason": reason,
+    }));
 }
