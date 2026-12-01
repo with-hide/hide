@@ -258,7 +258,11 @@ const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
 /// `_meta.hide.background_end` or a `tool_call_update` with
 /// `_meta.hide.background_start`, kept as a turn's line with each word cut
 /// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
-/// stays under [`MAX_LINE_BYTES`]. `None` for any other update.
+/// stays under [`MAX_LINE_BYTES`]. `None` for any other update; the one
+/// place Desk decides what is a mark (`record.rs` keeps what this keeps).
+/// The facts are the reader's (`Thread::background_end` in
+/// `hide-session/src/thread/build.rs`); a test reads a real record through
+/// the reader to hold the two lists equal.
 pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
     use serde_json::{Map, Value, json};
     let hide = update.pointer("/_meta/hide")?;
@@ -1698,6 +1702,84 @@ mod tests {
                 (90, "bg:d")
             ]
         );
+    }
+
+    /// Past [`MAX_WORD_STARTS`] the oldest piece goes, and a mark older
+    /// than every piece kept stands before the oldest kept.
+    #[test]
+    fn a_turn_remembers_its_newest_word_starts_only() {
+        let mut turn = TurnLines::default();
+        for piece in 0..=MAX_WORD_STARTS {
+            turn.words(10 + 10 * piece as u64, piece, true);
+        }
+        assert_eq!(turn.word_starts().len(), MAX_WORD_STARTS);
+        let mark = kept_background(
+            &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a",
+            "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended"}}}}),
+        )
+        .unwrap();
+        assert!(turn.background(mark, 300));
+        assert_eq!(turn.lines[0].at(), 1);
+    }
+
+    /// What Desk keeps of the reader's own output for a real Claude Code
+    /// record (hide-session's sample, cut from real records): each mark
+    /// with every fact the reader wrote, its time and a subagent's answer,
+    /// and nothing of any other update; a fact the reader adds or renames
+    /// fails here before Desk alone draws it blank.
+    #[test]
+    fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
+        let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../hide-session/tests/fixtures/thread/background-end/claude-2.1.332/projects/-work-app/{id}.jsonl"
+        ));
+        let home = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
+        let cwd = root.join("app");
+        std::fs::create_dir(&cwd).unwrap();
+        let path = root.join(format!(".claude/projects/-work-app/{id}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            std::fs::read_to_string(sample)
+                .unwrap()
+                .replace("/work/app", cwd.to_str().unwrap()),
+        )
+        .unwrap();
+        let page = hide_session::thread::read_thread(
+            &hide_session::Accounts::new(&root),
+            hide_session::Agent::Claude,
+            Some(&path),
+            &hide_session::SessionReadScope {
+                id: id.into(),
+                cwd: cwd.to_str().unwrap().into(),
+            },
+            None,
+        )
+        .unwrap();
+        let mut ends = 0;
+        for update in &page.updates {
+            let update = serde_json::to_value(update).unwrap();
+            let hide = &update["_meta"]["hide"];
+            let mark = ["background_end", "background_start"]
+                .into_iter()
+                .find(|mark| hide.get(*mark).is_some());
+            let kept = kept_background(&update);
+            let Some(mark) = mark else {
+                assert_eq!(kept, None, "{update}");
+                continue;
+            };
+            let kept = kept.unwrap();
+            assert_eq!(kept["_meta"]["hide"][mark], hide[mark], "{update}");
+            assert_eq!(kept["_meta"]["hide"]["at_ms"], hide["at_ms"]);
+            assert_eq!(kept["toolCallId"], update["toolCallId"]);
+            assert_eq!(
+                kept.pointer("/content/0/content/text"),
+                update.pointer("/content/0/content/text")
+            );
+            ends += usize::from(mark == "background_end");
+        }
+        assert_eq!(ends, 5);
     }
 
     fn call(id: usize) -> serde_json::Value {

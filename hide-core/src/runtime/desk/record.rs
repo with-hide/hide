@@ -30,7 +30,8 @@ use serde_json::{Value, json};
 use super::worker::Order;
 use crate::node_access::NodeLink;
 
-/// How long one read of the record may take.
+/// How long one page of a read may take; a read takes at most
+/// [`MAX_PAGES`] of them.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Forward pages one read takes at most; past it the rest is read next time,
 /// from where this read ended.
@@ -41,11 +42,12 @@ const MAX_PAGES: usize = 8;
 pub(super) const TURNS: usize = 2;
 
 /// Where background work started or ended, for turn `tag`: the reader's
-/// update, dated by the record (`_meta.hide.at_ms`).
+/// update kept as a turn's line (`crate::desk::kept_background`), dated by
+/// the record (`_meta.hide.at_ms`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Mark {
     pub tag: u64,
-    pub update: Value,
+    pub line: Value,
 }
 
 /// What Desk has read of its session's record.
@@ -152,17 +154,10 @@ impl Record {
     fn marks(&mut self, updates: impl IntoIterator<Item = Value>, forward: bool) -> Vec<Mark> {
         let mut marks = Vec::new();
         for update in updates {
-            let hide = update.pointer("/_meta/hide");
-            let is_mark = hide.is_some_and(|hide| {
-                hide.get("background_end").is_some() || hide.get("background_start").is_some()
-            });
-            if !is_mark {
+            let Some(line) = crate::desk::kept_background(&update) else {
                 continue;
-            }
-            let owner = match hide
-                .and_then(|hide| hide.get("at_ms"))
-                .and_then(Value::as_u64)
-            {
+            };
+            let owner = match line.pointer("/_meta/hide/at_ms").and_then(Value::as_u64) {
                 Some(at) => self
                     .turns
                     .iter()
@@ -172,7 +167,7 @@ impl Record {
                 None => self.turns.back().filter(|_| forward).map(|(tag, _)| *tag),
             };
             if let Some(tag) = owner {
-                marks.push(Mark { tag, update });
+                marks.push(Mark { tag, line });
             }
         }
         marks
@@ -188,8 +183,9 @@ struct Ask {
 }
 
 /// The thread that reads one Desk session's record. Dropping it closes its
-/// channel, and the thread ends after the read under way, which
-/// [`READ_TIMEOUT`] bounds; the worker never waits for it.
+/// channel, and the thread ends after the read under way and one ask that
+/// waited behind it, each at most [`MAX_PAGES`] pages of [`READ_TIMEOUT`]
+/// (160 s together); the worker never waits for it.
 pub(super) struct Follow {
     asks: Sender<Ask>,
 }
@@ -225,12 +221,9 @@ fn follow(mut record: Record, asks: &Receiver<Ask>, orders: &Sender<Order>) {
             ask = next;
         }
         for mark in record.read(ask.node.as_ref()) {
-            let Some(line) = crate::desk::kept_background(&mark.update) else {
-                continue;
-            };
             let sent = orders.send(Order::Background {
                 tag: mark.tag,
-                line,
+                line: mark.line,
             });
             if sent.is_err() {
                 return;
@@ -284,12 +277,154 @@ mod tests {
         );
         let owned: Vec<(u64, &str)> = next
             .iter()
-            .map(|mark| (mark.tag, mark.update["toolCallId"].as_str().unwrap()))
+            .map(|mark| (mark.tag, mark.line["toolCallId"].as_str().unwrap()))
             .collect();
         assert_eq!(owned, [(7, "bg:b1"), (8, "bg:b2"), (8, "bg:b3")]);
         // A newest page read again after a replaced file takes no end it
         // cannot place in time.
         assert_eq!(record.marks([end("b4", None)], false), []);
+    }
+
+    /// Past [`TURNS`] the oldest turn goes: an end written in it is no
+    /// turn's, since no reply it left is still remembered.
+    #[test]
+    fn an_end_of_a_turn_older_than_the_last_two_is_no_turn_s() {
+        let mut record = record();
+        record.turn(1, 100);
+        record.turn(2, 200);
+        record.turn(3, 300);
+        let marks = record.marks([end("old", Some(150)), end("b2", Some(250))], true);
+        let owned: Vec<(u64, &str)> = marks
+            .iter()
+            .map(|mark| (mark.tag, mark.line["toolCallId"].as_str().unwrap()))
+            .collect();
+        assert_eq!(owned, [(2, "bg:b2")]);
+    }
+
+    /// The core's own node as the record read meets it: each read answers
+    /// the next of `answers`, and every read is kept.
+    struct Pages {
+        answers: std::sync::Mutex<VecDeque<Result<Value, hide_node_link::LinkError>>>,
+        reads: std::sync::Mutex<Vec<ThreadRead>>,
+    }
+
+    impl Pages {
+        fn of(answers: impl IntoIterator<Item = Result<Value, hide_node_link::LinkError>>) -> Self {
+            Self {
+                answers: std::sync::Mutex::new(answers.into_iter().collect()),
+                reads: std::sync::Mutex::default(),
+            }
+        }
+
+        fn reads(&self) -> Vec<ThreadRead> {
+            std::mem::take(&mut *self.reads.lock().unwrap())
+        }
+    }
+
+    impl NodeLink for Pages {
+        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+            static READERS: std::sync::LazyLock<hide_node_link::sessions::ReaderFeatures> =
+                std::sync::LazyLock::new(hide_node_link::sessions::ReaderFeatures::implemented);
+            Some(&READERS)
+        }
+
+        fn call(
+            &self,
+            call: Call,
+            _: Duration,
+        ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+            let Call::SessionThread { request } = call else {
+                panic!("the record read asks only for the session's thread");
+            };
+            self.reads.lock().unwrap().push(request.read);
+            let answer = self
+                .answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("an answer for each read");
+            answer.map(hide_node_link::LinkAnswer::Parsed)
+        }
+    }
+
+    /// A page ending at `at`, with `updates`, saying whether more follow.
+    fn page(at: usize, updates: Value, more: bool) -> Result<Value, hide_node_link::LinkError> {
+        let cursor = |at: usize| json!({"position": at, "incarnation": "f"});
+        Ok(
+            json!({"updates": updates, "start": cursor(at.saturating_sub(1)), "before": null,
+            "end": cursor(at), "more": more, "skipped": {}}),
+        )
+    }
+
+    fn refused(message: &str) -> Result<Value, hide_node_link::LinkError> {
+        Err(hide_node_link::LinkError::Refused(
+            hide_node_link::HostError::new(hide_node_link::ErrorCode::NotFound, message),
+        ))
+    }
+
+    /// Where a forward read began, `None` for the newest page.
+    fn position(read: &ThreadRead) -> Option<u64> {
+        match read {
+            ThreadRead::From(cursor) => serde_json::to_value(cursor).ok()?["position"].as_u64(),
+            _ => None,
+        }
+    }
+
+    /// One read takes at most [`MAX_PAGES`] forward pages; the next goes on
+    /// from where it stopped, so nothing is skipped or read twice.
+    #[test]
+    fn a_read_stops_after_its_page_cap_and_the_next_goes_on_from_there() {
+        let mut record = record();
+        record.turn(1, 100);
+        let pages = Pages::of(std::iter::once(page(1, json!([]), false)).chain(
+            (2..=MAX_PAGES + 2).map(|at| {
+                page(
+                    at,
+                    json!([end(&format!("b{at}"), Some(150))]),
+                    at <= MAX_PAGES + 1,
+                )
+            }),
+        ));
+        assert_eq!(record.read(&pages), []);
+        assert_eq!(pages.reads(), [ThreadRead::Newest]);
+        assert_eq!(record.read(&pages).len(), MAX_PAGES);
+        let reads = pages.reads();
+        assert_eq!(reads.len(), MAX_PAGES);
+        assert_eq!(position(&reads[0]), Some(1));
+        let next = record.read(&pages);
+        assert_eq!(next[0].line["toolCallId"], format!("bg:b{}", MAX_PAGES + 2));
+        assert_eq!(position(&pages.reads()[0]), Some(MAX_PAGES as u64 + 1));
+    }
+
+    /// A refused read keeps what its earlier pages found and draws nothing
+    /// more: a refused first read is asked again from the newest page, and
+    /// a refused forward read starts again from the newest page, where an
+    /// end with a time still finds its turn and the turn's line takes it
+    /// once (`TurnLines::background`).
+    #[test]
+    fn a_refused_read_keeps_what_it_found_and_starts_again_from_the_newest_page() {
+        let mut record = record();
+        record.turn(1, 100);
+        let pages = Pages::of([
+            refused("session_file_missing"),
+            page(4, json!([]), false),
+            page(5, json!([end("b1", Some(150))]), true),
+            refused("thread_cursor_stale"),
+            page(9, json!([end("b1", Some(150)), end("b2", None)]), false),
+        ]);
+        assert_eq!(record.read(&pages), []);
+        assert_eq!(record.read(&pages), []);
+        let found = record.read(&pages);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].line["toolCallId"], "bg:b1");
+        let again = record.read(&pages);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].line["toolCallId"], "bg:b1");
+        let reads = pages.reads();
+        assert_eq!(
+            reads.iter().map(position).collect::<Vec<_>>(),
+            [None, None, Some(4), Some(5), None]
+        );
     }
 
     /// Which agents' records are read follows `[session] background_ends`
