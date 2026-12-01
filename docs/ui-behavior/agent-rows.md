@@ -232,6 +232,7 @@ Web owner: `web/src/PaneRelations.tsx`, `web/src/lineage.ts`, and the [Agent pan
 
 The header identity, the second row, the body's notices and shared badge follow [Agent panes and the Agents explorer](agent-panes.md#agent-panes-and-the-agents-explorer).
 A relationship Open or ancestor step publishes one request-scoped pending state; repeats are ignored until it settles and Retry starts a new request.
+Once the core answers, the shell keeps that answer on the request (`web/src/relationAnswer.ts`): a focus that landed leaves no line, and a failed one keeps its reason and Retry, even after the next open from any page replaces the core's one focus receipt.
 Target retirement, refusal, timeout or remote failure preserves pane geometry and topology and retains the scoped reason, retryability and Dismiss outcome.
 The shell never infers success from an old layout, sends a rollback focus or attributes an unrelated global error to the control.
 A root has no Return control; a child on another device carries that device's real name in the popover.

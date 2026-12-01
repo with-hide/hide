@@ -36,6 +36,8 @@ import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./clo
 import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
 import { RELATION_ANSWER_TIMEOUT_MS, relationState } from "./lineage";
+// Keeps each relationship focus's answer once the core gives it (relationAnswer.ts).
+import "./relationAnswer";
 import { frontDeviceId, localDeviceId, railShown } from "./devices";
 import { machineName, windowDeviceId } from "./screenMachine";
 import { allAgents, boardProjects } from "./navigation";
