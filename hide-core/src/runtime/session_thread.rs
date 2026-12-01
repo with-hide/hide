@@ -3420,9 +3420,8 @@ mod tests {
     /// terminal's input).
     #[test]
     fn a_send_over_words_the_terminal_holds_types_nothing_and_send_as_is_is_one_enter() {
-        const TYPED: &str = include_str!(
-            "../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi"
-        );
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
@@ -3452,7 +3451,9 @@ mod tests {
         assert!(fake.calls_of("prompt_agent").is_empty(), "nothing typed");
         assert!(fake.calls_of("send_keys").is_empty(), "nothing erased");
         assert_eq!(
-            thread(&runtime).input.map(|input| (input.state, input.reason)),
+            thread(&runtime)
+                .input
+                .map(|input| (input.state, input.reason)),
             Some((
                 ThreadInputState::Refused,
                 Some(crate::operator_input::HOLDS.to_owned())
@@ -3482,10 +3483,12 @@ mod tests {
         let mut runtime = runtime(&node);
         let terminals = Arc::new(GrantingTerminals::default());
         runtime.set_terminals(Arc::clone(&terminals) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            assert_eq!(method, "prompt_agent");
-            crate::engine::fake::reply(())
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::reply(())
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -3559,7 +3562,10 @@ mod tests {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| crate::engine::fake::reply(())));
+        let fake =
+            crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| {
+                crate::engine::fake::reply(())
+            }));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         let written = |start: u64, end: u64, model: &str, effort: &str| {
@@ -3613,7 +3619,10 @@ mod tests {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| crate::engine::fake::reply(())));
+        let fake =
+            crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| {
+                crate::engine::fake::reply(())
+            }));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -3791,7 +3800,10 @@ mod tests {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| crate::engine::fake::reply(())));
+        let fake =
+            crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| {
+                crate::engine::fake::reply(())
+            }));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [
@@ -3926,10 +3938,12 @@ mod tests {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            assert_eq!(method, "prompt_agent");
-            crate::engine::fake::refused("pane_not_found", "no such pane")
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::refused("pane_not_found", "no such pane")
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -3984,10 +3998,12 @@ mod tests {
             .hold
             .store(true, std::sync::atomic::Ordering::SeqCst);
         runtime.set_terminals(Arc::clone(&terminals) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            assert_eq!(method, "prompt_agent");
-            crate::engine::fake::reply(())
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::reply(())
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -4045,10 +4061,12 @@ mod tests {
             .hold
             .store(true, std::sync::atomic::Ordering::SeqCst);
         runtime.set_terminals(Arc::clone(&terminals) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            assert_eq!(method, "prompt_agent");
-            crate::engine::fake::reply(())
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::reply(())
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("ready")])));
@@ -4108,9 +4126,11 @@ mod tests {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            panic!("nothing reaches the engine, asked {method}");
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                panic!("nothing reaches the engine, asked {method}");
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -4151,9 +4171,11 @@ mod tests {
             .hold
             .store(true, std::sync::atomic::Ordering::SeqCst);
         runtime.set_terminals(Arc::clone(&terminals) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            panic!("nothing reaches the engine, asked {method}");
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                panic!("nothing reaches the engine, asked {method}");
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -4215,9 +4237,11 @@ mod tests {
             .hold
             .store(true, std::sync::atomic::Ordering::SeqCst);
         runtime.set_terminals(Arc::clone(&terminals) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            panic!("nothing reaches the engine, asked {method}");
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                panic!("nothing reaches the engine, asked {method}");
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
@@ -4282,14 +4306,18 @@ mod tests {
         let mut runtime = runtime(&node);
         let terminals = Arc::new(GrantingTerminals::default());
         runtime.set_terminals(Arc::clone(&terminals) as _);
-        let local = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            unreachable!("a device thread's input reached this machine's engine: {method}")
-        }));
+        let local = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                unreachable!("a device thread's input reached this machine's engine: {method}")
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&local));
-        let device = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            assert_eq!(method, "prompt_agent");
-            crate::engine::fake::reply(())
-        }));
+        let device = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                assert_eq!(method, "prompt_agent");
+                crate::engine::fake::reply(())
+            },
+        ));
         runtime
             .snapshot
             .status
@@ -4715,13 +4743,15 @@ mod tests {
     ) -> (Runtime, Arc<crate::engine::fake::FakeEngine<'static>>, u64) {
         let mut runtime = runtime(node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|method, _| {
-            assert!(
-                matches!(method, "prompt_agent" | "interrupt_agent"),
-                "{method}"
-            );
-            crate::engine::fake::reply(())
-        }));
+        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(
+            |method, _| {
+                assert!(
+                    matches!(method, "prompt_agent" | "interrupt_agent"),
+                    "{method}"
+                );
+                crate::engine::fake::reply(())
+            },
+        ));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "working", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));
@@ -5256,7 +5286,10 @@ mod tests {
         let node = Arc::new(ScriptedNode::default());
         let mut runtime = runtime(&node);
         runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| crate::engine::fake::reply(())));
+        let fake =
+            crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(|_, _| {
+                crate::engine::fake::reply(())
+            }));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "blocked", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("허용할까요?")])));
@@ -5299,7 +5332,8 @@ mod tests {
                 crate::input_queue::Queues::default(),
             );
         }
-        let fake = crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(respond));
+        let fake =
+            crate::engine::fake::FakeEngine::start(crate::engine::fake::blank_screen(respond));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "working", 1, "t1", true);
         node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));

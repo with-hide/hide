@@ -743,7 +743,9 @@ fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go
     let (mut runtime, _) = synced(&stopped);
     let due = runtime.leftover_reads_due();
     assert_eq!(
-        due.iter().map(|due| due.pane_id.as_str()).collect::<Vec<_>>(),
+        due.iter()
+            .map(|due| due.pane_id.as_str())
+            .collect::<Vec<_>>(),
         [PANE]
     );
     runtime.note_leftover_read(&due[0], Ok(Some("로그인 버그 고쳐줘".to_owned())));
@@ -755,7 +757,10 @@ fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go
         })
     );
     runtime.follow_leftovers();
-    assert!(runtime.leftover_reads_due().is_empty(), "read once per stop");
+    assert!(
+        runtime.leftover_reads_due().is_empty(),
+        "read once per stop"
+    );
     assert!(runtime.leftover_snapshot(PANE).is_some(), "nothing moved");
 
     runtime.note_delivery_key_at(PANE, unix_milliseconds());
