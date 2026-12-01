@@ -505,13 +505,14 @@ describe("a remote screen's pages", () => {
 // docs/BROWSER_DISPLAYS.md, Its checkout files: a file of that computer's
 // checkout loads from the route that computer's daemon made for this
 // screen, on its own loopback, which the screen's proxy carries there, in a
-// storage apart from the screen's logins; it reaches its own route alone.
+// storage apart from the screen's logins; it reaches its own route and the
+// web, as a local page does, and no machine or private network.
 describe("a remote screen's file pages", () => {
   const FILE = "file:///Users/me/repo/report.html";
   const ROUTE = "http://127.0.0.1:5000/s3cret/report%2Ehtml";
   const routed = (url = ROUTE, own = true) => async (_workspace: string, _id: string, load: number): Promise<RemoteRoute> => ({ url, source_url: FILE, load, own, root: "/Users/me/repo" });
 
-  it("load from that computer's route, in storage apart from the logins, and reach that route alone", async () => {
+  it("load from that computer's route, in storage apart from the logins, and reach that route and the web alone", async () => {
     for (const own of [true, false]) {
       const { sync, display, views, route, sessions, contentsOf, settle } = screen();
       // A device's file page of that computer is not that computer's own, and loads from its route all the same.
@@ -530,9 +531,13 @@ describe("a remote screen's file pages", () => {
       };
       expect(ask(ROUTE, "mainFrame"), "own " + own).toBe(false);
       expect(ask("http://127.0.0.1:5000/s3cret/style.css", "stylesheet")).toBe(false);
+      expect(ask("http://127.0.0.1:5000/s3cret/data.json", "xhr")).toBe(true);
       expect(ask("http://127.0.0.1:5173/api", "xhr")).toBe(true);
       expect(ask("http://localhost:5000/s3cret/style.css", "stylesheet")).toBe(true);
-      expect(ask("https://cdn.example/app.js", "script")).toBe(true);
+      // A page drawn from a CDN loads it; that computer resolves and dials the name.
+      expect(ask("https://cdn.example/app.js", "script")).toBe(false);
+      expect(ask("https://fonts.example/a.woff2", "font")).toBe(false);
+      expect(ask("https://example.com/", "mainFrame")).toBe(true);
       expect(ask("http://192.168.0.4/", "image")).toBe(true);
       expect(ask("file:///Users/me/repo/.env", "xhr")).toBe(true);
     }

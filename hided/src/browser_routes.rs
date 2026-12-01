@@ -69,6 +69,14 @@ const MAX_FILE_REQUESTS: usize = 8;
 /// requests at once (`browser_control`), so four stay free for `hide
 /// browser`'s page commands and the phone.
 const MAX_OUTSIDE_READS: usize = 4;
+/// What a routed file page may run and load, as a local page may: its own
+/// scripts, inline ones and `eval` included, and the styles, scripts, fonts,
+/// images and frames of its route and of the web. A script's own request
+/// goes only to an `https` or `wss` address, so no script reads a file of
+/// its route, as a local page's reads no file; forms, plugins and a `<base>`
+/// stay off. The window that loads it refuses every address of a machine
+/// or a private network (`routedPageRequest`, desktop/src/main/browserSync.ts).
+const FILE_PAGE_POLICY: &str = "default-src 'self' http: https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' http: https: data: blob:; style-src 'self' 'unsafe-inline' http: https: data:; connect-src https: wss:; form-action 'none'; base-uri 'none'; object-src 'none'";
 
 /// Where a registry's pages come from, on the machine it runs on. Both
 /// calls block, so the registry makes them off the async runtime.
@@ -1374,15 +1382,15 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
             }
             drop(allowed);
             Response::builder()
-            .status(StatusCode::OK)
-            .header(
-                "content-type",
-                crate::server::mime_for(Path::new(&decoded_path_for_mime(uri.path()))),
-            )
-            .header("x-content-type-options", "nosniff")
-            .header("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'")
-            .body(Body::from(bytes))
-            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+                .status(StatusCode::OK)
+                .header(
+                    "content-type",
+                    crate::server::mime_for(Path::new(&decoded_path_for_mime(uri.path()))),
+                )
+                .header("x-content-type-options", "nosniff")
+                .header("content-security-policy", FILE_PAGE_POLICY)
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
         Ok(Err(reason)) => {
             hide_core::diagnostic!(
@@ -2927,7 +2935,13 @@ mod tests {
         let (status, body, policy) = fetch(&resolved.url, &format!("{at}report.html")).await;
         assert_eq!(status, 200);
         assert!(body.starts_with(b"<link"));
-        assert!(policy.is_some_and(|policy| policy.contains("connect-src 'none'")));
+        // A page drawn by its own script runs it, and no script reads a file of its route.
+        let policy = policy.expect("a policy");
+        assert!(
+            policy.contains("script-src 'self' 'unsafe-inline'"),
+            "{policy}"
+        );
+        assert!(policy.contains("connect-src https: wss:;"), "{policy}");
         assert_eq!(fetch(&resolved.url, &format!("{at}style.css")).await.0, 200);
         assert_eq!(
             fetch(&resolved.url, &format!("{at}img/chart.png")).await.0,
@@ -3037,7 +3051,12 @@ mod tests {
             (status, body.as_slice()),
             (200, &br#"<img src="img/chart.png">"#[..])
         );
-        assert!(policy.is_some_and(|policy| policy.contains("connect-src 'none'")));
+        let policy = policy.expect("a policy");
+        assert!(
+            policy.contains("script-src 'self' 'unsafe-inline'"),
+            "{policy}"
+        );
+        assert!(policy.contains("connect-src https: wss:;"), "{policy}");
         assert_eq!(
             fetch(&resolved.url, &format!("{at}img/chart.png")).await.0,
             200

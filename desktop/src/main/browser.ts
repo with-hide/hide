@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
-import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, loadable, localNetworkReach, localPageRequest, type LocalPageVerdict, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routedPageRequest, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
 import { isLoopbackHost } from "../../../web/src/loopbackHost";
 import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
@@ -1403,8 +1403,10 @@ export class BrowserViews {
         callback({ cancel: true });
         return;
       }
-      if (page?.route && !routed(page.route) && isFileAddress(page.route.source_url)) {
-        this.localPageRequest(pageSession, page, details, callback);
+      if (page?.route && isFileAddress(page.route.source_url)) {
+        const verdict = routed(page.route) ? routedPageRequest(page.route, details.url, details.resourceType)
+          : localPageRequest(details.url, details.resourceType, (file) => this.insideCheckout(page, file), page.cdpFileHeld === true);
+        this.filePageRequest(pageSession, page, verdict, details, callback);
         return;
       }
       const outcome = !page
@@ -1422,8 +1424,9 @@ export class BrowserViews {
    * to that computer: none before the proxy is set or once its source is
    * gone, none in a file page's session that no page of it owns, no file of
    * this computer, nothing but its own route from a page that loads from
-   * one (a file page of that computer: its own route's origin alone; a
-   * device's page: its route, which its own site's address is sent to),
+   * one (a file page of that computer: its route, and the public addresses
+   * a local page reaches; a device's page: its route, which its own site's
+   * address is sent to),
    * nothing on that computer's loopback from a page its
    * route did not call its own, and nothing on a local network from a
    * public document (`localNetworkReach`). Each refusal is logged once per
@@ -1435,18 +1438,21 @@ export class BrowserViews {
     let host: string | null = null;
     try { host = new URL(details.url).hostname; } catch { /* refused below */ }
     const route = page?.route && routed(page.route) ? page.route : null;
-    const onRoute = route ? remoteRequest(route, details.url) : null;
+    // A file page loads what one of this window's would (`routedPageRequest`);
+    // a public name is that computer's to resolve, since it dials it.
+    const file = route && isFileAddress(route.source_url) ? routedPageRequest(route, details.url, details.resourceType) : null;
+    const onRoute = route && !file ? remoteRequest(route, details.url) : null;
     // A file page's or a device's session answers only its pages' own
     // routes: a request no page of it owns (a worker's, an unknown
     // contents') has none.
     const devicePage = partition.startsWith(REMOTE_DEVICE_PARTITION);
     const filePage = partition.startsWith(REMOTE_FILE_PARTITION);
-    // A device web page preserves its address through its proxy; a file
-    // page's route remains restricted to its own origin.
+    // A device web page preserves its address through its proxy.
     const reason = !source?.remote?.ready() || (page && (page.source !== source || !page.route)) ? "not_ready"
       : devicePage && ![...this.pages.values()].some((held) => held.partition === partition && held.route?.proxy_port !== undefined) ? "no_page"
       : filePage && !route ? "no_page"
       : isFileAddress(details.url) || host === null ? "file"
+      : file ? ("cancel" in file && file.cancel ? (file.boundary === "network" && !mainFrame ? "local_network" : "off_route") : null)
       : onRoute ? (onRoute.cancel || onRoute.redirectURL ? "off_route" : null)
       : page?.own === false && page.route?.proxy_port === undefined && isLoopbackHost(host) ? "not_own"
       : !localNetworkReach(details.url, mainFrame ? null : this.topOf(details.webContentsId), mainFrame) ? "local_network"
@@ -1468,14 +1474,15 @@ export class BrowserViews {
   }
 
   /**
-   * A local HTML page's request, held to what a browser allows a local page
-   * (`localPageRequest`). A public name is resolved before it is allowed, and
-   * one that answers with a private address is refused; the answer is kept
-   * for the generation, so a name that changes its answer later is not seen.
+   * A file page's request in this window, held to what a browser allows a
+   * local page (`localPageRequest`, or `routedPageRequest` for a device's
+   * file). A public name is resolved here, where the page dials it, before it
+   * is allowed, and one that answers with a private address is refused; the
+   * answer is kept for the generation, so a name that changes its answer
+   * later is not seen.
    */
-  private localPageRequest(pageSession: Session, page: Page, details: Electron.OnBeforeRequestListenerDetails, callback: (response: { cancel: boolean }) => void): void {
+  private filePageRequest(pageSession: Session, page: Page, verdict: LocalPageVerdict, details: Electron.OnBeforeRequestListenerDetails, callback: (response: { cancel: boolean }) => void): void {
     const refuse = (category: "local_file" | "local_network") => { this.fileRefused(page, category, details.resourceType); callback({ cancel: true }); };
-    const verdict = localPageRequest(details.url, details.resourceType, (file) => this.insideCheckout(page, file), page.cdpFileHeld === true);
     if ("cancel" in verdict) {
       if (verdict.cancel) refuse(verdict.boundary === "file" ? "local_file" : "local_network"); else callback({ cancel: false });
       return;
