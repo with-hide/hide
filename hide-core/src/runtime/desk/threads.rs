@@ -267,6 +267,11 @@ impl Threads {
 
 /// A thread's title (D-05, D-14): the first line of its first post with no
 /// control characters, cut at [`TITLE_CHARS`].
+/// The name of thread `thread`'s ask on `item` (`DeskThreadAsk::id`).
+fn ask_id(thread: u64, item: u64) -> String {
+    format!("desk:{thread}:{item}")
+}
+
 pub(super) fn thread_title(line: &ThreadLine) -> String {
     line.text
         .lines()
@@ -615,6 +620,7 @@ impl Runtime {
             let seat = self.desk.seats.of(line.number)?;
             let approval = self.desk.seats.get(seat)?.approvals.first()?;
             return Some(DeskThreadAsk {
+                id: ask_id(line.number, approval.item),
                 thread: line.number,
                 title,
                 since_unix_ms: approval.since_ms,
@@ -628,6 +634,7 @@ impl Runtime {
             return None;
         }
         Some(DeskThreadAsk {
+            id: ask_id(line.number, verdict.reply),
             thread: line.number,
             title,
             since_unix_ms: line.last_at_ms,
@@ -915,6 +922,20 @@ mod tests {
             .into_iter(),
         );
         assert_eq!((counts.asking, counts.active), (1, 3));
+    }
+
+    /// D-29, B38: a session the thread started that asks makes the thread
+    /// ask, and reaches Needs You on its own row, never on a second one.
+    #[test]
+    fn a_session_s_question_asks_on_the_thread_but_is_no_second_needs_you_line() {
+        let runtime = crate::runtime::tests::runtime();
+        let facts = Facts {
+            spawned_asking: true,
+            ..Facts::default()
+        };
+        let line = line(3);
+        assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
+        assert_eq!(runtime.desk_thread_ask(&line, &facts), None);
     }
 
     #[test]

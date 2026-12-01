@@ -38,6 +38,12 @@ const MAX_ANNOUNCED: usize = 256;
 pub(super) const SEAT: usize = 0;
 
 pub(super) enum Order {
+    /// Hide AI read the reply: a question's line, or none.
+    Verdict {
+        thread: u64,
+        reply: u64,
+        line: Option<String>,
+    },
     /// Look at every agent (its adapter, Node, its own CLI), install every
     /// adapter not in place (D-80), and read the commands of each agent in
     /// place and switched on in Settings › Agents (`on`) whose list is not
@@ -141,6 +147,12 @@ pub(super) struct Send {
 
 /// What the worker tells the runtime.
 pub(super) enum Report {
+    /// Hide AI's read of a finished reply (D-11, D-29).
+    Verdict {
+        thread: u64,
+        reply: u64,
+        line: Option<String>,
+    },
     Availability(Vec<(AdapterId, DeskAgentState, Option<String>)>),
     Installing {
         adapter: AdapterId,
@@ -435,6 +447,15 @@ impl Worker {
             }),
             Order::Install { adapter, asked } => self.install(adapter, asked),
             Order::Send(send) => self.send(send),
+            Order::Verdict {
+                thread,
+                reply,
+                line,
+            } => self.report(Report::Verdict {
+                thread,
+                reply,
+                line,
+            }),
             Order::Cancel => {
                 if let Some(running) = &self.running
                     && running.turn.running().is_some()
@@ -587,13 +608,36 @@ impl Worker {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let changed = match runtime.lock() {
-            Ok(mut guard) => guard.desk_report(report),
-            Err(poisoned) => poisoned.into_inner().desk_report(report),
+        let (changed, verdicts) = {
+            let mut guard = runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            (guard.desk_report(report), guard.take_desk_verdicts())
         };
         drop(runtime);
         if changed {
             self.notifier.notify();
+        }
+        // Off the lock: an analyzer that is down answers at once.
+        if let Some((analyzer, language, asks)) = verdicts {
+            for ask in asks {
+                let orders = self.orders.clone();
+                let (thread, reply) = (ask.thread, ask.reply);
+                analyzer.submit(crate::labels::desk_reply_job(
+                    language,
+                    thread,
+                    reply,
+                    &ask.operator,
+                    &ask.text,
+                    move |line| {
+                        let _ = orders.send(Order::Verdict {
+                            thread,
+                            reply,
+                            line,
+                        });
+                    },
+                ));
+            }
         }
     }
 
@@ -1172,6 +1216,7 @@ impl Worker {
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.cap_crossed",
+            "seat": SEAT,
             "descendants": measure.descendants,
             "rss_bytes": measure.rss_bytes,
         }));

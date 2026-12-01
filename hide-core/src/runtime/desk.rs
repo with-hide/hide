@@ -102,6 +102,9 @@ pub(super) struct Desk {
     /// The files of posts cancelled while they waited, held for the box
     /// that took them back (B24); never stored.
     kept: std::collections::VecDeque<thread_call::Kept>,
+    /// Replies to ask Hide AI about, one per thread, handed to the label
+    /// analyzer once the lock is let go (`take_desk_verdicts`).
+    verdicts: Vec<VerdictAsk>,
     /// Agents that refused Desk for their sign-in since their last session
     /// opened: their word reads signed out whatever Hide AI's read of the
     /// login says, since a login file can outlive its sign-in.
@@ -113,6 +116,14 @@ pub(super) struct Desk {
     /// them themselves.
     #[cfg(test)]
     launched: Vec<String>,
+}
+
+/// A finished reply Hide AI is to read for a question (D-11, D-29).
+pub(super) struct VerdictAsk {
+    pub(super) thread: u64,
+    pub(super) reply: u64,
+    pub(super) operator: String,
+    pub(super) text: String,
 }
 
 /// What `모두 지우기` took from Desk's waiting line.
@@ -1692,17 +1703,26 @@ impl Runtime {
                 // Off ends every seat's process and its turn and closes its
                 // cards; the threads, their waiting messages, the seat line
                 // and the sessions they started stay (D-19).
-                let seats: Vec<(usize, bool)> = self
+                let seats: Vec<(usize, Option<u64>, bool)> = self
                     .desk
                     .seats
                     .iter()
-                    .map(|(seat, held)| (seat, held.turn.is_some()))
+                    .map(|(seat, held)| (seat, held.thread, held.turn.is_some()))
                     .collect();
-                for (seat, turn) in seats {
+                for (seat, thread, turn) in seats {
                     if turn {
                         self.order(Order::Cancel);
                     }
                     self.end_desk_process(seat);
+                    if let Some(thread) = thread {
+                        crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.seat_closed",
+                            "seat": seat,
+                            "thread": thread,
+                            "reason": "labs_off",
+                        }));
+                    }
                 }
                 // Desk's desk lets its documents go and keeps its tabs (PRD
                 // desk-own-desk B33).
@@ -1819,6 +1839,30 @@ impl Runtime {
             }
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
             let text = turn.answer.text().to_owned();
+            // A reply with words, finished as the agent meant it, is read
+            // for a question once the lock is let go.
+            if state == DeskReplyState::Done
+                && !turn.cut
+                && turn.kind != hide_desk::commands::Kind::Command
+                && !text.trim().is_empty()
+            {
+                let operator = turn
+                    .message
+                    .and_then(|message| {
+                        body.conversation.items.iter().find_map(|item| match item {
+                            DeskItem::User { id, text, .. } if *id == message => Some(text.clone()),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or_default();
+                self.desk.verdicts.retain(|ask| ask.thread != thread);
+                self.desk.verdicts.push(VerdictAsk {
+                    thread,
+                    reply: id,
+                    operator,
+                    text: text.clone(),
+                });
+            }
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             body.conversation.push(DeskItem::Reply {
@@ -1846,6 +1890,59 @@ impl Runtime {
             self.compose_desk_jobs();
         }
         self.compose_desk_live();
+    }
+
+    /// The replies to ask Hide AI about and the analyzer that asks, taken
+    /// so the asks are handed to it once the lock is let go; none while
+    /// Hide Bot is off or no analyzer runs.
+    pub(super) fn take_desk_verdicts(
+        &mut self,
+    ) -> Option<(
+        Arc<crate::labels::analyzer::LabelAnalyzer>,
+        hide_ai::OutputLanguage,
+        Vec<VerdictAsk>,
+    )> {
+        let asks = std::mem::take(&mut self.desk.verdicts);
+        if asks.is_empty() || !self.desk.stored.settings.enabled {
+            return None;
+        }
+        let analyzer = Arc::clone(&self.label_services.as_ref()?.analyzer);
+        Some((analyzer, self.output_language(), asks))
+    }
+
+    /// Hide AI's read of reply `reply` in thread `thread`: a question puts
+    /// the thread asking until its next turn (D-11), and on Needs You until
+    /// the operator reads it (D-29). A read that comes after the thread
+    /// moved on, or with Hide Bot off, is dropped.
+    fn desk_verdict(&mut self, thread: u64, reply: u64, line: Option<String>) -> bool {
+        let running = self
+            .desk
+            .seats
+            .iter()
+            .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
+        let Some(question) = line.filter(|_| self.desk.stored.settings.enabled && !running) else {
+            return false;
+        };
+        let Some(held) = self
+            .desk
+            .threads
+            .line_mut(thread)
+            .filter(|held| held.last_reply == Some(reply))
+        else {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.verdict_dropped",
+                "thread": thread,
+            }));
+            return false;
+        };
+        held.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+            reply,
+            line: question,
+        });
+        self.desk.threads.line_changed(thread);
+        self.compose_desk_threads();
+        true
     }
 
     /// What the worker learned, applied under the lock; then the one place
@@ -2203,6 +2300,11 @@ impl Runtime {
                 };
                 self.push_notice(thread, DeskNotice::AttachmentsGone, Some(agent), None);
             }
+            Report::Verdict {
+                thread,
+                reply,
+                line,
+            } => return self.desk_verdict(thread, reply, line),
             Report::TurnEnded { tag, outcome } => {
                 let Some(held) = self.desk.seats.get(seat) else {
                     return false;
@@ -3152,6 +3254,105 @@ mod tests {
     /// D-92: `에이전트대로` makes each request a card of the agent's own
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
+    /// D-11, D-29, B53: a reply Hide AI reads as a question puts its
+    /// thread asking and on Needs You; reading it takes the line away but
+    /// not the asking, the thread's next turn ends both, and a read that
+    /// comes after the thread moved on is dropped.
+    #[test]
+    fn a_reply_read_as_a_question_asks_until_its_next_turn_and_is_on_needs_you_until_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        runtime.desk_report(Report::Text {
+            tag,
+            text: "A와 B 중 어느 쪽으로 할까요?".into(),
+        });
+        runtime.desk_report(Report::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Done,
+        });
+        let thread = runtime.desk.threads.newest().unwrap();
+        let reply = runtime
+            .desk
+            .threads
+            .line(thread)
+            .unwrap()
+            .last_reply
+            .unwrap();
+        let asks: Vec<_> = runtime
+            .desk
+            .verdicts
+            .iter()
+            .map(|ask| {
+                (
+                    ask.thread,
+                    ask.reply,
+                    ask.operator.as_str(),
+                    ask.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            asks,
+            [(
+                thread,
+                reply,
+                "what runs now?",
+                "A와 B 중 어느 쪽으로 할까요?"
+            )]
+        );
+        // No analyzer runs here: the asks are let go, not kept.
+        assert!(runtime.take_desk_verdicts().is_none());
+        assert!(runtime.desk.verdicts.is_empty());
+
+        let read = |runtime: &mut Runtime| {
+            runtime.snapshot_delta_payload(0);
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            (
+                section.rows.last().unwrap().state,
+                section
+                    .asks
+                    .iter()
+                    .map(|ask| ask.id.clone())
+                    .collect::<Vec<_>>(),
+                runtime.snapshot.navigator.agent_scope.desk_asks.clone(),
+            )
+        };
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            line: Some("A와 B 중 고르기".into()),
+        }));
+        assert_eq!(
+            read(&mut runtime),
+            (
+                crate::model::DeskThreadState::Asking,
+                vec![format!("desk:{thread}:{reply}")],
+                vec![thread]
+            )
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread, "through": reply})
+        ));
+        assert_eq!(
+            read(&mut runtime),
+            (crate::model::DeskThreadState::Asking, vec![], vec![])
+        );
+
+        assert!(event(&mut runtime, "desk_send", json!({"text": "A로"})));
+        sent(&received);
+        assert_eq!(
+            read(&mut runtime),
+            (crate::model::DeskThreadState::Thinking, vec![], vec![])
+        );
+        assert!(!runtime.desk_report(Report::Verdict {
+            thread,
+            reply,
+            line: Some("A와 B 중 고르기".into()),
+        }));
+    }
+
     /// D-29, B37, B54: a card that waits puts its thread on this machine's
     /// Needs You, counted with the agents, until it is answered; switching
     /// Hide Bot off takes it away.
@@ -3181,6 +3382,15 @@ mod tests {
                 ..
             }]
         ));
+        // Each card is its own ask, named by its item.
+        assert_eq!(asks[0].id, format!("desk:{thread}:{waiting}"));
+        // Read, a card stays until it is answered, as a session's approval does.
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread, "through": waiting})
+        ));
+        assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
         assert!(event(
             &mut runtime,
             "desk_approval",
@@ -3188,8 +3398,12 @@ mod tests {
         ));
         assert_eq!(needs_you(&mut runtime), (vec![], before));
 
-        request(&mut runtime, "touch more.md").expect("a second card");
+        let second = request(&mut runtime, "touch more.md").expect("a second card");
         assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_deref().unwrap().asks[0].id,
+            format!("desk:{thread}:{second}")
+        );
         assert!(event(
             &mut runtime,
             "desk_settings_set",

@@ -1426,6 +1426,10 @@ pub enum DeskThreadAskKind {
 /// scope's `desk_asks` counts it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskThreadAsk {
+    /// The ask's own name, `desk:<thread>:<item>`, the item being the
+    /// waiting card's or the reply read as a question: a new card or a new
+    /// question is a new id, so a window tells each once (structure 5.3).
+    pub id: String,
     pub thread: u64,
     pub title: String,
     pub since_unix_ms: u64,
