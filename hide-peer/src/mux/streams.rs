@@ -109,6 +109,14 @@ pub(super) const CREDIT_EVERY: usize = 8;
 /// and from a released reader no first credit comes. Until a reader has
 /// read, it holds its writer to this many, so a stream that waits to be
 /// accepted costs this end 256 KiB whoever writes it.
+///
+/// It is held by tests that play a released end from raw frames, not by a
+/// contract file (`contracts/peer-link.json` states none of these frames):
+/// `a_writer_keeps_to_what_a_released_reader_holds` fails the moment a
+/// writer of this build starts with more, and
+/// `a_released_writer_floods_a_reader_of_this_build` and
+/// `a_first_credit_for_a_stream_a_released_end_does_not_have_is_dropped`
+/// hold the other direction and the credit such an end never asked for.
 pub const FIRST: usize = 16;
 const _: () = assert!(FIRST <= WINDOW);
 /// What one direction of a stream holds unread at most, once its reader
