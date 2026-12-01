@@ -44,7 +44,9 @@ pub struct WebAdapter {
     /// (`[interrupt]`), so a session input offers ■ while it works.
     pub interrupt: bool,
     /// The line the operator runs in a terminal to sign the agent in
-    /// (`[sign_in]`); absent for an agent whose sign-in Hide does not read.
+    /// (`[sign_in]`); absent for an agent whose definition names none. It
+    /// says nothing of whether Hide reads the agent's sign-in: that is the
+    /// agent's sign-in state where Hide reads one.
     pub sign_in: Option<&'static str>,
 }
 

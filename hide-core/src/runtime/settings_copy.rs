@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::appearance::AppearanceSet;
 use super::look::LookScreen;
 use crate::agent_profiles::ProfileCommand;
 use crate::settings_copy::{
@@ -178,18 +179,28 @@ impl Runtime {
     }
 
     /// A folder written so it names the same place on another machine:
-    /// under this machine's home as `~/…`, which a profile's add expands
-    /// there; anything else as it is.
+    /// under this machine's home as `~/…` by the wire rule
+    /// (`hide_platform::path::wire_relative`), which a profile's add expands
+    /// there, with a final `/` kept as Claude keys its sign-in by it; an omp
+    /// name, or a folder anywhere else, as it is.
     fn portable(&self, account: &str) -> String {
-        let Some(home) = self.home_path.as_deref().and_then(|home| home.to_str()) else {
+        let Ok(wire) = hide_platform::path::to_wire(std::path::Path::new(account)) else {
             return account.to_owned();
         };
-        let home = home.trim_end_matches(['/', '\\']);
-        match account.strip_prefix(home) {
-            Some("") => "~".to_owned(),
-            Some(rest) if rest.starts_with(['/', '\\']) => format!("~{}", rest.replace('\\', "/")),
-            _ => account.to_owned(),
-        }
+        let (folder, slash) = match wire.strip_suffix('/') {
+            Some(folder) if !folder.is_empty() => (folder, "/"),
+            _ => (wire.as_str(), ""),
+        };
+        self.machine_homes(self.node.as_str())
+            .iter()
+            .find_map(|home| hide_platform::path::wire_relative(home, folder).ok())
+            .map_or_else(
+                || account.to_owned(),
+                |below| match below.is_root() {
+                    true => format!("~{slash}"),
+                    false => format!("~/{below}{slash}"),
+                },
+            )
     }
 
     fn own_kit_agents(&self) -> &[crate::model::KitAgentSnapshot] {
@@ -280,10 +291,17 @@ impl Runtime {
             return false;
         }
         let offered = answer.and_then(|answer| {
-            serde_json::from_value::<Settings>(answer)
-                .ok()
-                .filter(Settings::bounded)
-                .ok_or_else(|| "invalid_response".to_owned())
+            let (from, left_out) =
+                Settings::read(answer).ok_or_else(|| "invalid_response".to_owned())?;
+            if !left_out.is_empty() {
+                let left_out: Vec<&str> = left_out.iter().map(|item| item.as_str()).collect();
+                log(
+                    "settings_copy.items_left_out",
+                    key,
+                    json!({"items": left_out}),
+                );
+            }
+            Ok(from)
         });
         let copy = match offered {
             Ok(from) => {
@@ -554,7 +572,19 @@ impl Runtime {
         let absent = || "absent".to_owned();
         let node = self.node.as_str().to_owned();
         match item {
-            Item::Appearance => self.set_appearance(from.appearance.as_ref().ok_or_else(absent)?),
+            Item::Appearance => {
+                let appearance = from.appearance.clone().ok_or_else(absent)?;
+                self.set_appearance_saved(AppearanceSet {
+                    color_theme: Some(appearance.color_theme),
+                    theme: Some(appearance.theme),
+                    accent_hex: Some(appearance.accent_hex),
+                    font_size: Some(appearance.font_size),
+                    terminal_font_size: Some(appearance.terminal_font_size),
+                    terminal_font_family: Some(appearance.terminal_font_family),
+                    rail_counts_shown: Some(appearance.rail_counts_shown),
+                });
+                Ok(())
+            }
             Item::Mission => {
                 let mission = from.mission.as_ref().ok_or_else(absent)?;
                 let mut settings = self.snapshot.ui_state.conductor_settings.clone();
@@ -631,47 +661,6 @@ impl Runtime {
             }
             Item::Profiles => Ok(()),
         }
-    }
-
-    /// Appearance as the other machine has it, each value checked as its
-    /// slider, field or picker bounds it, saved with this machine's UI state.
-    fn set_appearance(&mut self, appearance: &Appearance) -> Result<(), String> {
-        if !crate::model::accent_hex_fits(&appearance.accent_hex)
-            || !crate::model::font_size_fits(appearance.font_size)
-            || !crate::model::terminal_font_size_fits(appearance.terminal_font_size)
-            || !crate::model::terminal_font_family_fits(&appearance.terminal_font_family)
-        {
-            return Err("appearance_out_of_range".to_owned());
-        }
-        let ui = &mut self.snapshot.ui_state;
-        let mut changed = false;
-        let mut set = |changed_here: bool| changed |= changed_here;
-        set(
-            std::mem::replace(&mut ui.color_theme, appearance.color_theme)
-                != appearance.color_theme,
-        );
-        set(std::mem::replace(&mut ui.theme, appearance.theme) != appearance.theme);
-        set(
-            std::mem::replace(&mut ui.accent_hex, appearance.accent_hex.clone())
-                != appearance.accent_hex,
-        );
-        set(std::mem::replace(&mut ui.font_size, appearance.font_size) != appearance.font_size);
-        set(
-            std::mem::replace(&mut ui.terminal_font_size, appearance.terminal_font_size)
-                != appearance.terminal_font_size,
-        );
-        set(std::mem::replace(
-            &mut ui.terminal_font_family,
-            appearance.terminal_font_family.clone(),
-        ) != appearance.terminal_font_family);
-        set(
-            std::mem::replace(&mut ui.rail_counts_shown, appearance.rail_counts_shown)
-                != appearance.rail_counts_shown,
-        );
-        if changed {
-            self.persist_ui_state();
-        }
-        Ok(())
     }
 
     /// Hide AI as the other machine has it, every item run on this machine.

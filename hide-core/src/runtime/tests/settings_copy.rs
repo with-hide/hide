@@ -92,14 +92,24 @@ fn profile(name: &str, variables: &[&str]) -> ProfileSnapshot {
 #[test]
 fn a_machine_hands_its_settings_only_to_a_machine_it_opens_and_never_a_variables_value() {
     let pair = Pair::start();
+    // A folder under the MacBook's home crosses as `~/…`, so it names the
+    // same place under the Mac mini's; one elsewhere crosses as it is.
+    let home = std::env::temp_dir().join("me");
+    let shared = std::env::temp_dir().join("shared").display().to_string();
     {
         let mut mac = pair.mac.runtime.lock().unwrap();
+        mac.home_path = Some(home.clone());
+        mac.home_real = None;
         let node = mac.node.to_string();
         let mut kit = mac.kit_state(&node);
+        let mut work = profile("work", &["ANTHROPIC_API_KEY"]);
+        work.account = Some(home.join("accounts").join("work").display().to_string());
+        let mut elsewhere = profile("shared", &[]);
+        elsewhere.account = Some(shared.clone());
         kit.profiles = Some(ProfilesSnapshot {
             state: ProfilesState::Listed,
             version: 1,
-            profiles: vec![profile("work", &["ANTHROPIC_API_KEY"])],
+            profiles: vec![work, elsewhere],
             defaults: Default::default(),
         });
         mac.kit_states.insert(node, kit);
@@ -107,7 +117,22 @@ fn a_machine_hands_its_settings_only_to_a_machine_it_opens_and_never_a_variables
 
     // The MacBook opens the Mac mini, so it answers the Mac mini.
     let answer = pair.mac.runtime.lock().unwrap().core_settings(&mini_key());
-    let answer = serde_json::to_string(&answer.unwrap()).unwrap();
+    let answer = answer.unwrap();
+    let settings: crate::settings_copy::Settings = serde_json::from_value(answer.clone()).unwrap();
+    let accounts: Vec<(String, Option<String>)> = settings
+        .profiles
+        .unwrap()
+        .into_iter()
+        .map(|profile| (profile.name, profile.account))
+        .collect();
+    assert_eq!(
+        accounts,
+        vec![
+            ("work".to_owned(), Some("~/accounts/work".to_owned())),
+            ("shared".to_owned(), Some(shared)),
+        ]
+    );
+    let answer = serde_json::to_string(&answer).unwrap();
     assert!(answer.contains("\"ANTHROPIC_API_KEY\""));
     assert!(answer.contains("\"work\""));
     assert!(!answer.contains("sk-a-value-never-sent"));
@@ -159,6 +184,175 @@ fn a_view_previews_the_other_machines_settings_and_copies_only_the_chosen_items(
     let mini = pair.mini.runtime.lock().unwrap();
     assert_eq!(mini.snapshot.ui_state.conductor_settings.concurrency, 5);
     assert_eq!(mini.snapshot.ui_state.agent_sleep_after_hours, sleep);
+}
+
+/// The machine's kit agents: each id with whether it is installed and on.
+fn kit_agents(runtime: &mut Runtime, agents: &[(&str, bool, bool)]) {
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    kit.agents = agents
+        .iter()
+        .map(|&(id, installed, enabled)| crate::model::KitAgentSnapshot {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            availability: match installed {
+                true => hide_kit::Availability::Available,
+                false => hide_kit::Availability::NotInstalled,
+            },
+            enabled,
+            chosen: true,
+            skill: crate::model::KitPieceSnapshot {
+                state: hide_kit::ComponentState::Installed,
+                why: None,
+                location: None,
+                repairs: false,
+            },
+            hook: None,
+            partial: false,
+            features: Vec::new(),
+            sessions: None,
+            update: None,
+            doc_url: String::new(),
+        })
+        .collect();
+    runtime.set_kit_state(&node, kit);
+}
+
+fn listed(runtime: &mut Runtime, profiles: Vec<ProfileSnapshot>) {
+    let node = runtime.node.to_string();
+    let mut kit = runtime.kit_state(&node);
+    kit.profiles = Some(ProfilesSnapshot {
+        state: ProfilesState::Listed,
+        version: 1,
+        profiles,
+        defaults: Default::default(),
+    });
+    runtime.kit_states.insert(node, kit);
+}
+
+/// Appearance, Models, Link the issue and the agents' switches are each
+/// written by the method their own Settings control uses; a model's
+/// profile crosses by its name and lands as this machine's profile of that
+/// name, and an agent on there that is not installed here is named.
+#[test]
+fn appearance_models_issue_link_and_agents_are_written_by_their_own_settings() {
+    let pair = Pair::start();
+    let announced = announced(&pair);
+    {
+        let mut mac = pair.mac.runtime.lock().unwrap();
+        let ui = &mut mac.snapshot.ui_state;
+        ui.color_theme = crate::model::ColorTheme::Neutral;
+        ui.theme = crate::model::ThemePreference::Light;
+        ui.accent_hex = "#7dd3fc".to_owned();
+        ui.font_size = 15.0;
+        ui.terminal_font_size = 16.0;
+        ui.terminal_font_family = "Menlo".to_owned();
+        ui.rail_counts_shown = !ui.rail_counts_shown;
+        ui.issue_settings.closes_instruction = !ui.issue_settings.closes_instruction;
+        ui.conductor_settings.candidates = vec![crate::missions::Candidate {
+            agent: "claude-code".to_owned(),
+            profile: Some(hide_agent_adapter::ProfileId("p-work".to_owned())),
+            model: None,
+            effort: None,
+            purpose: "review".to_owned(),
+        }];
+        listed(&mut mac, vec![profile("work", &[])]);
+        kit_agents(&mut mac, &[("codex", true, true), ("pi", true, true)]);
+    }
+    let (closes_instruction, rail_counts) = {
+        let mac = pair.mac.runtime.lock().unwrap();
+        (
+            mac.snapshot.ui_state.issue_settings.closes_instruction,
+            mac.snapshot.ui_state.rail_counts_shown,
+        )
+    };
+    {
+        let mut mini = pair.mini.runtime.lock().unwrap();
+        let mut work = profile("work", &[]);
+        work.id = "mini-work".to_owned();
+        listed(&mut mini, vec![work]);
+        kit_agents(&mut mini, &[("codex", true, false), ("pi", false, false)]);
+    }
+
+    let offered = previewed(&pair, &announced);
+    for item in [
+        Item::Appearance,
+        Item::Models,
+        Item::IssueLink,
+        Item::Agents,
+    ] {
+        assert_eq!(row(&offered, item), (false, None), "{item:?}");
+    }
+    let agents = offered
+        .rows
+        .iter()
+        .find(|row| row.item == Item::Agents)
+        .unwrap();
+    assert_eq!(agents.not_installed, ["pi"]);
+
+    from_view(
+        &pair,
+        "settings_copy_apply",
+        json!({"items": ["appearance", "models", "issue_link", "agents"]}),
+    );
+    let applied = copy(&pair).unwrap();
+    for item in [
+        Item::Appearance,
+        Item::Models,
+        Item::IssueLink,
+        Item::Agents,
+    ] {
+        assert_eq!(row(&applied, item).1, Some(Outcome::Copied), "{item:?}");
+    }
+    let mini = pair.mini.runtime.lock().unwrap();
+    let ui = &mini.snapshot.ui_state;
+    assert_eq!(ui.color_theme, crate::model::ColorTheme::Neutral);
+    assert_eq!(ui.theme, crate::model::ThemePreference::Light);
+    assert_eq!(ui.accent_hex, "#7dd3fc");
+    assert_eq!((ui.font_size, ui.terminal_font_size), (15.0, 16.0));
+    assert_eq!(ui.terminal_font_family, "Menlo");
+    assert_eq!(ui.rail_counts_shown, rail_counts);
+    assert_eq!(ui.issue_settings.closes_instruction, closes_instruction);
+    assert_eq!(
+        ui.conductor_settings.candidates[0].profile,
+        Some(hide_agent_adapter::ProfileId("mini-work".to_owned()))
+    );
+    // Codex is switched on through the Mac mini's kit, which finishes it;
+    // pi is not installed here, so nothing is asked of it.
+    let pending = mini.local_kit_pending.as_ref().unwrap();
+    assert!(pending.agent_on.contains("codex"));
+    assert!(!pending.agent_on.contains("pi"));
+}
+
+/// Labs is written only where Desk runs: a machine without Desk fails the
+/// item alone. (Desk's worker is not started in a core test, since it would
+/// look at the agents.)
+#[test]
+fn labs_fails_alone_on_a_machine_that_runs_no_desk() {
+    let pair = Pair::start();
+    let mut mini = pair.mini.runtime.lock().unwrap();
+    mini.snapshot.status.settings_copy.insert(
+        mac_key(),
+        SettingsCopy {
+            state: CopyState::Asking,
+            from: None,
+            rows: Vec::new(),
+            follow_ups: Vec::new(),
+        },
+    );
+    mini.settle_settings_offer(
+        &mac_key(),
+        Ok(json!({"labs": {"desk": true}, "issue_link": {"closes_instruction": false}})),
+    );
+    drop(mini);
+    from_view(
+        &pair,
+        "settings_copy_apply",
+        json!({"items": ["labs", "issue_link"]}),
+    );
+    let applied = copy(&pair).unwrap();
+    assert_eq!(row(&applied, Item::Labs).1, Some(Outcome::Failed));
+    assert_eq!(row(&applied, Item::IssueLink).1, Some(Outcome::Copied));
 }
 
 #[test]

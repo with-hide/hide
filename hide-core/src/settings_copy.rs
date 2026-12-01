@@ -71,8 +71,9 @@ impl Item {
 
 /// A machine's settings another machine may copy, each item as this
 /// machine has it now. An item it cannot say (its profiles not read yet)
-/// is left out, and an item a later build adds is one an earlier reader
-/// does not know and skips.
+/// is left out. The reader reads each item on its own ([`Settings::read`]):
+/// an item a later build adds, or a value a later build adds inside one,
+/// is one an earlier reader leaves out, and the other items still read.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,51 +217,101 @@ fn name_fits(text: &str) -> bool {
 }
 
 impl Settings {
-    /// Whether every part is within what a machine keeps of another's
-    /// copy: an answer from another machine is checked before any of it is
-    /// shown or kept. Each owner checks its own values again as it writes.
-    pub fn bounded(&self) -> bool {
+    /// Another machine's answer, read one item at a time: an item that
+    /// does not read here, or is not within what a machine keeps of
+    /// another's copy, is left out and named, and the others are offered.
+    /// `None` when the answer is not an object at all.
+    pub fn read(answer: serde_json::Value) -> Option<(Self, Vec<Item>)> {
+        fn take<T: serde::de::DeserializeOwned>(value: serde_json::Value, slot: &mut Option<T>) {
+            *slot = serde_json::from_value(value).ok();
+        }
+        let serde_json::Value::Object(mut fields) = answer else {
+            return None;
+        };
+        let mut settings = Settings::default();
+        let mut left_out = Vec::new();
+        for item in Item::ALL {
+            let Some(value) = fields.remove(item.as_str()) else {
+                continue;
+            };
+            match item {
+                Item::Appearance => take(value, &mut settings.appearance),
+                Item::Mission => take(value, &mut settings.mission),
+                Item::Models => take(value, &mut settings.models),
+                Item::HideAi => take(value, &mut settings.hide_ai),
+                Item::SleepAfter => take(value, &mut settings.sleep_after),
+                Item::IssueLink => take(value, &mut settings.issue_link),
+                Item::Labs => take(value, &mut settings.labs),
+                Item::Agents => take(value, &mut settings.agents),
+                Item::Profiles => take(value, &mut settings.profiles),
+            }
+            if !settings.bounded(item) {
+                settings.leave_out(item);
+            }
+            if !settings.says(item) {
+                left_out.push(item);
+            }
+        }
+        Some((settings, left_out))
+    }
+
+    /// Whether `item`, when this value says it, is within what a machine
+    /// keeps of another's copy: an answer from another machine is checked
+    /// before any of it is shown or kept. Each owner checks its own values
+    /// again as it writes.
+    fn bounded(&self, item: Item) -> bool {
         let optional = |text: &Option<String>| text.as_deref().is_none_or(name_fits);
         let ai_item = |item: &AiItem| {
             name_fits(&item.agent) && optional(&item.profile) && text_fits(&item.model)
         };
-        self.appearance.as_ref().is_none_or(|appearance| {
-            appearance.accent_hex.len() <= 16
-                && text_fits(&appearance.accent_hex)
-                && text_fits(&appearance.terminal_font_family)
-                && appearance.font_size.is_finite()
-                && appearance.terminal_font_size.is_finite()
-        }) && self.models.as_ref().is_none_or(|models| {
-            models.len() <= MAX_ROWS
-                && models.iter().all(|model| {
-                    name_fits(&model.agent)
-                        && optional(&model.profile)
-                        && optional(&model.model)
-                        && optional(&model.effort)
-                        && model.purpose.len() <= MAX_PURPOSE
-                })
-        }) && self.hide_ai.as_ref().is_none_or(|ai| {
-            ai.runs_on.as_ref().is_none_or(ai_item)
-                && ai.fallback.len() <= MAX_ROWS
-                && ai.fallback.iter().all(ai_item)
-        }) && self.agents.as_ref().is_none_or(|agents| {
-            agents.len() <= MAX_ROWS && agents.iter().all(|agent| name_fits(&agent.agent))
-        }) && self.profiles.as_ref().is_none_or(|profiles| {
-            profiles.len() <= MAX_ROWS
-                && profiles.iter().all(|profile| {
-                    name_fits(&profile.agent)
-                        && name_fits(&profile.name)
-                        && optional(&profile.program)
-                        && optional(&profile.account)
-                        && profile.variables.len() <= MAX_ROWS
-                        && profile.variables.iter().all(|name| name_fits(name))
-                })
-        })
+        match item {
+            Item::Appearance => self.appearance.as_ref().is_none_or(|appearance| {
+                appearance.accent_hex.len() <= 16
+                    && text_fits(&appearance.accent_hex)
+                    && text_fits(&appearance.terminal_font_family)
+                    && appearance.font_size.is_finite()
+                    && appearance.terminal_font_size.is_finite()
+            }),
+            Item::Models => self.models.as_ref().is_none_or(|models| {
+                models.len() <= MAX_ROWS
+                    && models.iter().all(|model| {
+                        name_fits(&model.agent)
+                            && optional(&model.profile)
+                            && optional(&model.model)
+                            && optional(&model.effort)
+                            && model.purpose.len() <= MAX_PURPOSE
+                    })
+            }),
+            Item::HideAi => self.hide_ai.as_ref().is_none_or(|ai| {
+                ai.runs_on.as_ref().is_none_or(ai_item)
+                    && ai.fallback.len() <= MAX_ROWS
+                    && ai.fallback.iter().all(ai_item)
+            }),
+            Item::Agents => self.agents.as_ref().is_none_or(|agents| {
+                agents.len() <= MAX_ROWS && agents.iter().all(|agent| name_fits(&agent.agent))
+            }),
+            // A variable is added here as `NAME=` with no value, so a name
+            // holding `=` would carry a value; it is refused.
+            Item::Profiles => self.profiles.as_ref().is_none_or(|profiles| {
+                profiles.len() <= MAX_ROWS
+                    && profiles.iter().all(|profile| {
+                        name_fits(&profile.agent)
+                            && name_fits(&profile.name)
+                            && optional(&profile.program)
+                            && optional(&profile.account)
+                            && profile.variables.len() <= MAX_ROWS
+                            && profile
+                                .variables
+                                .iter()
+                                .all(|name| name_fits(name) && !name.contains('='))
+                    })
+            }),
+            Item::Mission | Item::SleepAfter | Item::IssueLink | Item::Labs => true,
+        }
     }
 
-    /// The items this value says, in the preview's order.
-    pub fn items(&self) -> impl Iterator<Item = Item> + '_ {
-        Item::ALL.into_iter().filter(|item| match item {
+    fn says(&self, item: Item) -> bool {
+        match item {
             Item::Appearance => self.appearance.is_some(),
             Item::Mission => self.mission.is_some(),
             Item::Models => self.models.is_some(),
@@ -270,7 +321,26 @@ impl Settings {
             Item::Labs => self.labs.is_some(),
             Item::Agents => self.agents.is_some(),
             Item::Profiles => self.profiles.is_some(),
-        })
+        }
+    }
+
+    fn leave_out(&mut self, item: Item) {
+        match item {
+            Item::Appearance => self.appearance = None,
+            Item::Mission => self.mission = None,
+            Item::Models => self.models = None,
+            Item::HideAi => self.hide_ai = None,
+            Item::SleepAfter => self.sleep_after = None,
+            Item::IssueLink => self.issue_link = None,
+            Item::Labs => self.labs = None,
+            Item::Agents => self.agents = None,
+            Item::Profiles => self.profiles = None,
+        }
+    }
+
+    /// The items this value says, in the preview's order.
+    pub fn items(&self) -> impl Iterator<Item = Item> + '_ {
+        Item::ALL.into_iter().filter(|item| self.says(*item))
     }
 }
 
@@ -344,4 +414,47 @@ pub struct SettingsCopy {
     pub from: Option<Settings>,
     pub rows: Vec<CopyRow>,
     pub follow_ups: Vec<FollowUp>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The answer one Hide hands another, as a build of this shape writes
+    /// it: a later build reads it, so a field renamed or retyped here fails.
+    const ANSWER: &str = include_str!("../tests/fixtures/settings-copy/answer.json");
+
+    #[test]
+    fn an_answer_of_the_committed_shape_reads_every_item_and_writes_back_the_same() {
+        let sample: serde_json::Value = serde_json::from_str(ANSWER).unwrap();
+        let (settings, left_out) = Settings::read(sample.clone()).unwrap();
+        assert_eq!(left_out, []);
+        assert_eq!(settings.items().collect::<Vec<_>>(), Item::ALL);
+        assert_eq!(serde_json::to_value(&settings).unwrap(), sample);
+    }
+
+    #[test]
+    fn an_item_that_does_not_read_here_is_left_out_and_the_others_are_offered() {
+        let mut answer: serde_json::Value = serde_json::from_str(ANSWER).unwrap();
+        // A palette a later build adds, a variable that would carry a value,
+        // and an item a later build adds.
+        answer["appearance"]["color_theme"] = "sepia".into();
+        answer["profiles"][0]["variables"][0] = "ANTHROPIC_API_KEY=sk-a".into();
+        answer["shortcuts"] = serde_json::json!({"save": "cmd+s"});
+        let (settings, left_out) = Settings::read(answer).unwrap();
+        assert_eq!(left_out, [Item::Appearance, Item::Profiles]);
+        assert_eq!(
+            settings.items().collect::<Vec<_>>(),
+            [
+                Item::Mission,
+                Item::Models,
+                Item::HideAi,
+                Item::SleepAfter,
+                Item::IssueLink,
+                Item::Labs,
+                Item::Agents,
+            ]
+        );
+        assert_eq!(Settings::read(serde_json::json!([])), None);
+    }
 }

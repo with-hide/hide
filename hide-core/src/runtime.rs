@@ -23,6 +23,7 @@ mod agent_permission;
 pub(crate) mod agent_show;
 mod agent_sleep;
 mod agents;
+mod appearance;
 mod attachments;
 mod backlog;
 mod base_push;

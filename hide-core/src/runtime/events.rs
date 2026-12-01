@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::appearance::AppearanceSet;
 use super::documents::CloseAfter;
 use super::*;
 
@@ -4725,22 +4726,14 @@ impl Runtime {
                 self.persist_ui_state();
                 true
             }
-            Event::RailCountsSet(payload) => {
-                if self.snapshot.ui_state.rail_counts_shown == payload.shown {
-                    return false;
-                }
-                self.snapshot.ui_state.rail_counts_shown = payload.shown;
-                self.persist_ui_state();
-                true
-            }
-            Event::ThemeSet(payload) => {
-                if self.snapshot.ui_state.theme == payload.theme {
-                    return false;
-                }
-                self.snapshot.ui_state.theme = payload.theme;
-                self.persist_ui_state();
-                true
-            }
+            Event::RailCountsSet(payload) => self.set_appearance_saved(AppearanceSet {
+                rail_counts_shown: Some(payload.shown),
+                ..AppearanceSet::default()
+            }),
+            Event::ThemeSet(payload) => self.set_appearance_saved(AppearanceSet {
+                theme: Some(payload.theme),
+                ..AppearanceSet::default()
+            }),
             Event::AgentLogoModeSet(payload) => {
                 if self.snapshot.ui_state.agent_logo_mode == payload.mode {
                     return false;
@@ -4757,14 +4750,10 @@ impl Runtime {
                 self.persist_ui_state();
                 true
             }
-            Event::ColorThemeSet(payload) => {
-                if self.snapshot.ui_state.color_theme == payload.color_theme {
-                    return false;
-                }
-                self.snapshot.ui_state.color_theme = payload.color_theme;
-                self.persist_ui_state();
-                true
-            }
+            Event::ColorThemeSet(payload) => self.set_appearance_saved(AppearanceSet {
+                color_theme: Some(payload.color_theme),
+                ..AppearanceSet::default()
+            }),
             Event::ChangesSelect(payload) => {
                 let Some(path) = payload.path else {
                     if self.snapshot.changes.selected_path.is_none() {
@@ -4983,7 +4972,9 @@ impl Runtime {
                         .unwrap_or(current.device_registrations),
                     // The name a move kept for this machine is the core's own, never a shell's.
                     machine_label: current.machine_label,
-                    accent_hex: payload.accent_hex.unwrap_or(current.accent_hex),
+                    // `set_appearance` below owns the accent, the text sizes
+                    // and the terminal font, as it does for a copy.
+                    accent_hex: current.accent_hex,
                     // `theme_set` owns the theme; a shared UI-state save carries it through.
                     theme: current.theme,
                     // `agent_logo_mode_set` owns the logo mode the same way.
@@ -5024,42 +5015,9 @@ impl Runtime {
                         }
                         None => current.sidebar_width,
                     },
-                    font_size: payload.font_size.unwrap_or(current.font_size),
-                    // A size outside the slider's range keeps the last one,
-                    // as the sidebar width does; the slider never sends it.
-                    terminal_font_size: match payload.terminal_font_size {
-                        Some(size) if crate::model::terminal_font_size_fits(size) => size,
-                        Some(size) => {
-                            self.push_diagnostic(
-                                "ui_state.terminal_font_size_out_of_range",
-                                format!(
-                                    "Terminal font size {size} is outside {}..={}; kept {}",
-                                    crate::model::TERMINAL_FONT_SIZE_MIN,
-                                    crate::model::TERMINAL_FONT_SIZE_MAX,
-                                    current.terminal_font_size
-                                ),
-                            );
-                            current.terminal_font_size
-                        }
-                        None => current.terminal_font_size,
-                    },
-                    // A name the field could not have sent (untrimmed, too
-                    // long, a control character) keeps the last one.
-                    terminal_font_family: match payload.terminal_font_family {
-                        Some(family) if crate::model::terminal_font_family_fits(&family) => family,
-                        Some(family) => {
-                            self.push_diagnostic(
-                                "ui_state.terminal_font_family_invalid",
-                                format!(
-                                    "A terminal font name of {} characters is not trimmed, longer than {} or holds a control character; kept the last one",
-                                    family.chars().count(),
-                                    crate::model::TERMINAL_FONT_FAMILY_MAX_CHARS
-                                ),
-                            );
-                            current.terminal_font_family
-                        }
-                        None => current.terminal_font_family,
-                    },
+                    font_size: current.font_size,
+                    terminal_font_size: current.terminal_font_size,
+                    terminal_font_family: current.terminal_font_family,
                     // The zoom chords own this map; a navigator or keyboard
                     // save must not erase it.
                     pane_text_scales: current.pane_text_scales,
@@ -5092,6 +5050,13 @@ impl Runtime {
                     // shared save carries it through for the same reason.
                     recent_places: current.recent_places,
                 };
+                self.set_appearance(AppearanceSet {
+                    accent_hex: payload.accent_hex,
+                    font_size: payload.font_size,
+                    terminal_font_size: payload.terminal_font_size,
+                    terminal_font_family: payload.terminal_font_family,
+                    ..AppearanceSet::default()
+                });
                 // Visibility and popover activity wake the provider reader,
                 // but they are not durable preferences. The shell sends the
                 // current durable values with the shared UI-state event; if

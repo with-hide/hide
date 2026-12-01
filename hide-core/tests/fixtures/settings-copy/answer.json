@@ -1,0 +1,70 @@
+{
+  "appearance": {
+    "color_theme": "neutral",
+    "theme": "light",
+    "accent_hex": "#7dd3fc",
+    "font_size": 15.0,
+    "terminal_font_size": 16.0,
+    "terminal_font_family": "Menlo",
+    "rail_counts_shown": false
+  },
+  "mission": {
+    "concurrency": 5,
+    "default_scope": "merge",
+    "clean_merged": true,
+    "default_strength": "thorough"
+  },
+  "models": [
+    {
+      "agent": "claude-code",
+      "profile": "work",
+      "model": "opus",
+      "effort": "high",
+      "purpose": "review"
+    }
+  ],
+  "hide_ai": {
+    "enabled": true,
+    "runs_on": {
+      "agent": "codex",
+      "model": "gpt-5"
+    },
+    "fallback": [
+      {
+        "agent": "claude-code",
+        "profile": "work",
+        "model": "haiku"
+      }
+    ]
+  },
+  "sleep_after": {
+    "hours": 4
+  },
+  "issue_link": {
+    "closes_instruction": false
+  },
+  "labs": {
+    "desk": true
+  },
+  "agents": [
+    {
+      "agent": "codex",
+      "on": true
+    },
+    {
+      "agent": "opencode",
+      "on": false
+    }
+  ],
+  "profiles": [
+    {
+      "agent": "claude-code",
+      "name": "work",
+      "account": "~/accounts/work",
+      "program": "claude",
+      "variables": [
+        "ANTHROPIC_API_KEY"
+      ]
+    }
+  ]
+}
