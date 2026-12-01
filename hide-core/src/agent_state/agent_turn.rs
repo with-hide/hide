@@ -183,7 +183,7 @@ pub(crate) fn screen_unsettled(screen: &Screen, seq: Option<u64>) -> Option<Scre
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KeysRefused {
     /// The engine holds the pane at a prompt the turn does not show (a hook
-    /// that reported the turn outranks it), and refuses input there.
+    /// that reports the turn working outranks it), and refuses input there.
     Prompt,
     /// A kind that takes letters at its tools (`tool_letters`) is typed into
     /// only at rest, and the engine reads its own screens that take keys as
@@ -633,18 +633,26 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 }
 
 /// A permission prompt or dialog holds the pane: the hook's `waiting` turn,
-/// or the engine's blocked prompt. A hook whose dialect reports waits and
-/// that reported the turn has said whether it waits, so the engine's blocked
-/// prompt is no longer the answer for it; any other hook's turn says nothing
-/// of a wait (agy's working turn while its question or permission is on the
-/// screen), so the screen says it.
+/// or the engine's blocked prompt. A hook whose dialect reports waits says
+/// whether its running turn waits, so while it reports the turn working the
+/// engine's blocked prompt is not the answer; any other hook's working turn
+/// says nothing of a wait (agy's working turn while its question or
+/// permission is on the screen), so the screen says it. Once a hook reported
+/// the turn ended, what the screen shows next is no part of a turn any hook
+/// reports, such as the menu Codex opens after a turn when its account nears
+/// its usage limit (with-hide/hide#3346), so the screen says it, except where
+/// the session read already holds a question or plan approval of the agent's
+/// own on that screen.
 fn approval_prompt(agent: &SessionAgentPayload) -> bool {
     if reports_nothing(agent) {
         return false;
     }
     match hook_turn(agent) {
-        Some(turn) if hook_reports_waits(agent) => turn == HookTurn::Waiting,
         Some(HookTurn::Waiting) => true,
+        Some(HookTurn::Working) if hook_reports_waits(agent) => false,
+        Some(HookTurn::Done | HookTurn::Idle) if hook_reports_waits(agent) => {
+            screen(agent).blocked() && !native_question(agent) && !session_wait(agent)
+        }
         _ => screen(agent).blocked(),
     }
 }

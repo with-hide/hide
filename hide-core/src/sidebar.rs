@@ -1749,11 +1749,17 @@ mod tests {
             axes("working", Some(HookTurn::Idle)),
             (stopped, false, false)
         );
-        // A hook that reports waits and reported the turn answers the
-        // engine's blocked prompt too.
+        // A hook that reports waits answers the engine's blocked prompt
+        // while it reports the turn working; once it reported the turn
+        // ended, a menu on the screen is no part of that turn and holds the
+        // row (with-hide/hide#3346).
         assert_eq!(
             axes("blocked", Some(HookTurn::Working)),
             (working, false, false)
+        );
+        assert_eq!(
+            axes("blocked", Some(HookTurn::Done)),
+            (stopped, false, true)
         );
         assert_eq!(axes("done", None), (stopped, true, false));
         assert_eq!(axes("working", None), (working, false, false));

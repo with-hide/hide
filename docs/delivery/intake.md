@@ -18,7 +18,7 @@ Whether the pane takes input now is apart from the turn, and a row shown at rest
 
 - The turn has no approval prompt and no question or plan approval of the agent's own waiting.
 - The turn is at rest; or it works, the adapter declares no tool-letter intake and the letter's wait is over, counted from when the turn began to work ([Letters while the agent works](letters-while-working.md#letters-while-the-agent-works)).
-- The engine knows the agent's state (`idle`, `done`, `working` or `blocked`, with a state sequence), and does not hold it at its blocked prompt, where its prompt operation refuses (`agent_blocked`): a pane the engine reads `blocked` under a turn whose hook reported no prompt is held `not_ready`.
+- The engine knows the agent's state (`idle`, `done`, `working` or `blocked`, with a state sequence), and does not hold it at its blocked prompt, where its prompt operation refuses (`agent_blocked`): a pane the engine reads `blocked` under a turn whose hook reports it working, with no prompt, is held `not_ready`; under a turn its hook reported ended, that `blocked` is the turn's approval and holds the letter as `blocked` ([status-model.md](../status-model.md#where-each-axis-comes-from)).
   A kind that takes letters at its tools is not rung while the engine reads it `working`, whatever the turn says, since the engine reads Grok's plan review as work.
 - Neither the engine's state nor the turn changed in the last 30 seconds.
 - Hide has routed no key to the pane for 30 seconds.
