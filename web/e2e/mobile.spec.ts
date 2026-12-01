@@ -135,6 +135,9 @@ async function phoneContext(browser: Browser, push?: { endpoint: string; p256dh:
 const SESSION = "0f0e0d0c-0b0a-4000-8000-000000000001";
 
 /** One Claude transcript record: an operator's prompt or the agent's text. */
+/** A web page an agent's words link to; the phone's tab for it is answered in the test, never from the network. */
+const PAGE = "https://example.com/read/0/108577";
+
 function turn(type: "user" | "assistant", text: string, minute: number): string {
   const timestamp = `2026-09-29T${String(9 + Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}:00Z`;
   return JSON.stringify(
@@ -382,7 +385,7 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // The first request carries what the fixture provider answers, so the
     // session keeps the agent's title.
     turns[0] = turn("user", `turn 00 ${labelMarker({ task: "Agent one" })}`, 0);
-    turns[69] = turn("assistant", "turn 69 **굵게**\n\n- 항목 하나\n- 항목 둘\n\n```\ncode line\n```", 69);
+    turns[69] = turn("assistant", `turn 69 **굵게**\n\n- 항목 하나\n- 항목 둘\n\n링크:\n\n- 주소만: ${PAGE}?bare\n- 꺾쇠: <${PAGE}?angle>\n- 글: [${PAGE}?words](${PAGE}?words)\n\n\`\`\`\ncode line\n\`\`\``, 69);
     turns.splice(66, 0, toolOutput("SECRET-TOOL-OUTPUT"), turn("user", "<system-reminder>INJECTED-CONTEXT</system-reminder>", 66));
     fs.writeFileSync(transcript, `${turns.join("\n")}\n`);
     await setAgentSession(fixture, daemon, one, SESSION);
@@ -402,9 +405,20 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // The agent's Markdown is drawn, not shown as marks.
     const newest = conversation.locator("[data-phone-message]").last();
     await expect(newest.locator("strong")).toHaveText("굵게");
-    await expect(newest.locator("li")).toHaveCount(2);
+    await expect(newest.locator("li")).toHaveCount(5);
     await expect(newest.locator("pre")).toHaveText("code line");
     await expect(newest).not.toContainText("**");
+    // A web link of every form is one, its words kept, and a tap opens it in a new tab.
+    const links = newest.locator('a[target="_blank"]');
+    await expect(links).toHaveText([`${PAGE}?bare`, `${PAGE}?angle`, `${PAGE}?words`]);
+    const here = phone.url();
+    await phone.context().route(`${PAGE}**`, (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
+    for (const form of ["bare", "angle", "words"]) {
+      const [tab] = await Promise.all([phone.context().waitForEvent("page"), links.filter({ hasText: `?${form}` }).tap()]);
+      await expect.poll(() => tab.url()).toBe(`${PAGE}?${form}`);
+      await tab.close();
+    }
+    expect(phone.url()).toBe(here);
     // Pulling to the top brings the older pages, down to the first turn.
     await conversation.evaluate((element) => {
       element.scrollTop = 0;
@@ -425,7 +439,11 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await conversation.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
+    await phone.emulateMedia({ colorScheme: "light" });
     await screenshot(phone, "mobile-phone-conversation");
+    await phone.emulateMedia({ colorScheme: "dark" });
+    await screenshot(phone, "mobile-phone-conversation-dark");
+    await phone.emulateMedia({ colorScheme: null });
 
     // Terminal: the pane's recent rows.
     await phone.locator('[data-phone-view="terminal"]').tap();
