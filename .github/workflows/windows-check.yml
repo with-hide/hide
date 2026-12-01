@@ -327,10 +327,10 @@ jobs:
         run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E 'package(hide-kit)'
       - name: Agent hooks, their Windows entries run through PowerShell
         # The hook file writer, the entries Claude Code, Codex, Grok and
-        # Cursor run on Windows, OpenCode's plugin and Pi's and omp's
-        # extension run in Node, the helper's stdin deadline, and how a
-        # PowerShell or POSIX call is read (`hide-shell`). It stands on its
-        # own, so it runs whatever the step above answered.
+        # Cursor run on Windows, Pi's and omp's extension run in Node, the
+        # helper's stdin deadline, and how a PowerShell or POSIX call is read
+        # (`hide-shell`). It stands on its own, so it runs whatever the step
+        # above answered.
         if: ${{ !cancelled() && steps.tests.outcome == 'success' }}
         timeout-minutes: 15
         run: bash scripts/verify-cargo.sh nextest --profile ci $TEST_TARGETS -E '(package(hide-agent-hooks) & (kind(lib) | kind(bin) | test(/^(hook_deadline|windows_hook_command|windows_scripts)::/))) | (package(hide-shell) & kind(lib))'

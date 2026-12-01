@@ -31,10 +31,10 @@ import rust_scan  # noqa: E402
 
 ROOT = pathlib.Path(sys.argv[2]).resolve()
 
-# The folders the seven agents keep an account in, as a path names them:
-# Claude Code's, Codex's, pi's, omp's, Grok's and agy's folders, and
-# OpenCode's config and data folders and its database. A retired agent's
-# folders (`.gemini` alone, `.cursor`) are not an account's.
+# The folders the six agents keep an account in, as a path names them:
+# Claude Code's, Codex's, pi's, omp's, Grok's and agy's folders. A retired
+# agent's folders (`.gemini` alone, `.cursor`, OpenCode's `.config/opencode`)
+# are not an account's.
 FOLDER = re.compile(
     r"(?:^|[/\\])(?:"
     r"\.claude(?:$|[/\\.])"
@@ -43,16 +43,13 @@ FOLDER = re.compile(
     r"|\.omp(?:$|[/\\])"
     r"|\.grok(?:$|[/\\])"
     r"|\.gemini[/\\](?:config|antigravity-cli)"
-    r"|\.config[/\\]opencode"
-    r"|\.local[/\\]share[/\\]opencode"
     r")"
-    r"|opencode\.db"
 )
 
 # A module that is one agent's own: its file, or a folder it sits in, is
 # named after the agent.
 AGENT_MODULE = re.compile(
-    r"^(?:claude|codex|opencode|pi|omp|grok|antigravity|agy|cursor)(?:[_.-].*)?$"
+    r"^(?:claude|codex|pi|omp|grok|antigravity|agy|cursor)(?:[_.-].*)?$"
 )
 
 # Files that may name an agent's folder, each with why.
@@ -115,7 +112,7 @@ def without_test_items(kept: str, blanked: str) -> str:
 
 LITERAL = re.compile(r'(?<![A-Za-z0-9_])b?r(#*)"(.*?)"\1|b?"((?:\\.|[^"\\])*)"', re.S)
 # A path built from several literals: a chain of `.join("…")` calls, or an
-# array of literals (`[".config", "opencode"]`), read as the names joined
+# array of literals (`[".gemini", "config"]`), read as the names joined
 # by `/`.
 QUOTED = r'"(?:\\.|[^"\\])*"'
 JOINS = re.compile(r"(?:\.join\(\s*" + QUOTED + r"\s*\)\s*){2,}")

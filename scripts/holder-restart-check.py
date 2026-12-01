@@ -59,7 +59,7 @@ import time
 CHECKOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CHECKOUT / "scripts"))
 
-from agent_journey import ci, clis, fake_lane, fake_model, opencode_service  # noqa: E402
+from agent_journey import ci, clis, fake_lane, fake_model  # noqa: E402
 from agent_journey.local import TRUST  # noqa: E402
 from agent_live_check.protection import private_directory, write_private  # noqa: E402
 from agent_live_check.runtime import clean_env  # noqa: E402
@@ -113,16 +113,6 @@ def prompt(value):
 
 class Failed(Exception):
     pass
-
-
-class Owner:
-    """What opencode_service.stop runs its commands with."""
-
-    def run(self, argv, env=None, check=False):
-        done = subprocess.run([str(word) for word in argv], env=env, capture_output=True, text=True, timeout=60)
-        if check and done.returncode:
-            raise Failed(f"{argv[0]} exited {done.returncode}")
-        return done.returncode, done.stdout, done.stderr
 
 
 class Node:
@@ -336,8 +326,8 @@ def same_processes(before, after):
     """(None when the holder, the pane's program and every process of its
     tree that something still running hangs from run as the same processes
     as before the kill, else what moved; and the processes that ended with
-    everything under them, a CLI's helpers such as omp's `gh`, OpenCode's
-    `git` or a shell's `grep`, which end on their own). The CLI is the pane's
+    everything under them, a CLI's helpers such as omp's `gh`, a `git` or a
+    shell's `grep`, which end on their own). The CLI is the pane's
     program; the second turn shows it still answers."""
     if before["holder"] != after["holder"]:
         return f"the holder moved: {before['holder']} -> {after['holder']}", []
@@ -387,7 +377,6 @@ def cell(row, binaries, run):
     server, _ = fake_model.serve(log, row["request_budget"])
     url = f"http://127.0.0.1:{server.server_address[1]}"
     node = None
-    service = None
     try:
         repo = repository(root)
         (root / "agent-tmp").mkdir()
@@ -400,10 +389,6 @@ def cell(row, binaries, run):
             trust_agy(runtime.home, repo)
         launch = ci.wrapper(runtime, program, kind, os.environ.get("PATH", ""), None, fake_env)
         environment = {**clean_env(), **home_env(runtime.home), **temp_env(runtime.run / "agent-tmp")}
-        if kind == "opencode":
-            port = opencode_service.configure(runtime.home / opencode_service.CONFIG)
-            service = (launch, {**environment, **opencode_service.environment(runtime.home)}, port,
-                       str(runtime.home))
         version = subprocess.run([str(launch), "--version"], env=environment, capture_output=True, text=True,
                                  timeout=120)
         record["version"] = version.stdout.strip()[:120]
@@ -485,13 +470,13 @@ def cell(row, binaries, run):
         record["reason"] = str(error)
     finally:
         try:
-            record["cleanup"] = clean(node, kind, service, owned)
+            record["cleanup"] = clean(node, kind, owned)
         finally:
             server.shutdown()
     return record
 
 
-def clean(node, pane, service, owned):
+def clean(node, pane, owned):
     """Ends the pane, then what of the lane's still runs, by pid and start
     time; answers what was left, which fails the cell. A stopped run skips
     the polite end, which can wait minutes, and ends everything at once."""
@@ -504,13 +489,6 @@ def clean(node, pane, service, owned):
         except Failed as error:
             left.append(f"the pane did not end: {error}")
         node.quit()
-    if service is not None and not holder_owned.aborted():
-        launch, environment, port, mark = service
-        try:
-            stopped = opencode_service.stop(launch, environment, port, mark, Owner())
-            left.extend(str(item) for item in stopped.get("left", []))
-        except (Failed, OSError, subprocess.SubprocessError) as error:
-            left.append(f"the OpenCode server did not stop: {error}")
     left.extend(owned.close())
     return {"left": left}
 

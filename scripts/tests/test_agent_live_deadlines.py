@@ -79,7 +79,7 @@ class RunDeadline(unittest.TestCase):
 
 class Teardown(unittest.TestCase):
     def test_a_run_past_its_deadline_and_cancelled_still_runs_its_stop(self):
-        # Windows run 39104633599: the deadline refused `opencode service stop` and the server stayed.
+        # Windows run 39104633599: the deadline refused a stop the run owed, and what it started stayed.
         with OwnedProcesses(run_seconds=0) as owner:
             owner.cancelled.set()
             stop = [sys.executable, "-c", "print('stopped')"]

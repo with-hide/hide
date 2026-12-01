@@ -194,10 +194,9 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
-      # hide-agent-hooks runs Hide's OpenCode plugin under Node in its tests
-      # (`tests/it/opencode_plugin.rs`), and the pane holder's screen tests
-      # draw on a headless xterm under Node; the version is pinned, not the
-      # image's.
+      # hide-agent-hooks runs Pi's and omp's extension under Node in its
+      # tests, and the pane holder's screen tests draw on a headless xterm
+      # under Node; the version is pinned, not the image's.
       - uses: pnpm/action-setup@v6
         with:
           version: 10

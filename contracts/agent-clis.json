@@ -17,13 +17,6 @@
       "version": "1.0.52",
       "installer": "grok"
     },
-    "opencode": {
-      "version": "2.0.29",
-      "installer": "npm",
-      "package": "@opencode/cli",
-      "program": "node_modules/@opencode/cli/bin/opencode.exe",
-      "install_scripts": "its postinstall puts the native program at bin/opencode.exe"
-    },
     "pi": {
       "version": "1.0.4",
       "installer": "npm",
