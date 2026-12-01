@@ -110,7 +110,7 @@ The words are never typed over words that stand in the agent's own terminal inpu
 One strip stands just above the box while they are there, `터미널 입력칸에 남은 말 · <the words>`, wrapping to two lines before it cuts the words with `…` (on the phone the words take the first line and the two presses the second), with `그대로 보내기` and `터미널에서 고치기`: it appears right after ■ once the stopped turn rests, and at a send, which then types nothing and keeps the box's words, reading `터미널 입력칸에 남은 말이 있어 안 보냈어요 · <the words>` with no notice under the box; a waiting line meeting them stays first and pauses.
 `그대로 보내기` submits what the terminal holds with one Enter, only while it still shows those words, and leaves the box alone; `터미널에서 고치기` shows the pane's terminal, where the operator edits or clears them.
 The strip goes once the agent's state moves (a submission, a new turn) or a key reaches the terminal, and the next send reads the terminal again; Hide never erases, moves or edits those words.
-An agent whose composer Hide cannot read (no declaration, or none on the screen) is sent to as before; Desk's own conversation has no terminal and no strip.
+An agent whose composer Hide cannot read (no declaration, a version whose composer check has not passed yet, or none on the screen) is sent to as before; Desk's own conversation has no terminal and no strip.
 
 #### The waiting line
 

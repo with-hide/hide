@@ -39,7 +39,7 @@ const NO_CHOICE: { model?: string; effort?: string } = {};
 /** The refusals a thread's input words itself; any other is an attachment's, worded as a terminal attachment's is. */
 // Refusals the strip over the box says itself, words left in the terminal's input: no notice repeats them.
 const STRIP_REASONS = new Set(["terminal_holds", "terminal_empty"]);
-const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported"]);
+const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "uncertain", "unavailable", "device_unreachable", "too_long", "control_characters", "attachment_failed", "input_refused", "switch_unsupported", "needs_model", "invalid_model", "invalid_effort", "invalid_request", "agent_asking", "agent_busy", "draft", "agent_not_working", "interrupt_unsupported", "composer_unreadable", "composer_unconfirmed"]);
 
 /**
  * A session's conversation on screen, connected to the core (PRD desk-2-ui
