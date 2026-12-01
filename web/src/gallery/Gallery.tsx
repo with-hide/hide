@@ -348,6 +348,11 @@ const renderers: Renderers = {
         스킬 설치 요청: structure-check
       </GalleryToast>
     ),
+    "Move Retry": () => (
+      <GalleryToast level="important" actions={<Button variant="text" size="inline">다시 시도</Button>}>
+        상단 pane PR 연결 누락 수정 구현 에이전트를 열지 못했어요. 시간 안에 응답이 없었어요.
+      </GalleryToast>
+    ),
     "Long Korean": () => (
       <GalleryToast level="important" actions={<Button variant="text" size="inline" className="text-destructive">저장 안 함</Button>}>
         notes-for-the-quarterly-planning-review.md 파일에 저장하지 않은 변경이 있어서 마지막 보기를 닫지 않았어요. 저장하거나 저장 안 함을 눌러 닫으세요.
