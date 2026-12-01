@@ -420,7 +420,7 @@ const ko: Catalog<typeof deskEnglish> = {
   "desk.bar.listLoading": "모델 목록을 읽는 중이에요",
   "desk.bar.listUnavailable": "모델 목록을 읽지 못했어요",
   "desk.bar.listSignIn": "{{agent}}에 로그인하면 목록이 나와요",
-  "desk.bar.listTerminal": "터미널에서 {{command}}로 바꿀 수 있어요",
+  "desk.bar.listTerminal": "터미널에서 {{command}} 명령으로 바꿀 수 있어요",
   "desk.settings.defaultAgentNone": "고르지 않음",
   "desk.switch.start": "대화 시작 · {{to}}",
   "desk.approval.card.command": "셸 명령",
