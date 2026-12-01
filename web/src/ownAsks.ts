@@ -11,7 +11,8 @@
 
 import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskThreadAsk, DeskThreadsSection, SnapshotRest } from "./snapshot";
+import type { MessageKey } from "./i18n/catalogs";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadsSection, SnapshotRest } from "./snapshot";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
 export type AutomationAsk = { automation: Automation; reason: AutomationPauseReason; since_unix_ms: number; device_id: string };
@@ -89,6 +90,29 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
     const ask = byThread.get(id);
     return ask ? [{ ...ask, device_id: deviceId }] : [];
   });
+}
+
+/**
+ * Every device's Hide Bot asks from one snapshot, the front device's first, as
+ * the sidebar's 내 차례 lists every device's rows; only the machine that runs
+ * Hide Bot names any.
+ */
+export function everyDeviceDeskAsks(rest: SnapshotRest | null, section: DeskThreadsSection | null, frontId: string | null = null): DeskAsk[] {
+  const devices = rest?.navigator?.devices ?? [];
+  const ordered = frontId === null ? devices : [...devices.filter((device) => device.id === frontId), ...devices.filter((device) => device.id !== frontId)];
+  return ordered.flatMap((device) => deskAsks(section, device.agent_scope.desk_asks ?? [], device.id));
+}
+
+const CARD_ASK: Record<DeskCardKind, MessageKey> = {
+  command: "desk.ask.command",
+  edit: "desk.ask.edit",
+  read: "desk.ask.read",
+  other: "desk.ask.other",
+};
+
+/** What a Hide Bot thread asks, as its 내 차례 line's second line and its notice's body say it (D-29). */
+export function deskAskLine(ask: Pick<DeskAsk, "ask">, t: (key: MessageKey) => string): string {
+  return ask.ask.kind === "approval" ? t(CARD_ASK[ask.ask.card]) : ask.ask.line;
 }
 
 /**

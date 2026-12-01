@@ -8,12 +8,11 @@
 
 import { useMemo } from "react";
 import type { Actions } from "../actions";
+import { deviceScope } from "../agentScope";
 import { HideBotFace } from "../AgentMark";
 import { useInterfaceTranslation } from "../i18n/client";
-import type { MessageKey } from "../i18n/catalogs";
 import { cn } from "../lib/utils";
-import { deskAsks, type DeskAsk } from "../ownAsks";
-import type { DeskCardKind } from "../snapshot";
+import { deskAskLine, deskAsks, everyDeviceDeskAsks, type DeskAsk } from "../ownAsks";
 import { useShellStore } from "../store";
 import { Elapsed } from "./elapsed";
 import { FoldLane } from "./sidebar-agent-row";
@@ -22,27 +21,18 @@ import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
-const CARD_ASK: Record<DeskCardKind, MessageKey> = {
-  command: "desk.ask.command",
-  edit: "desk.ask.edit",
-  read: "desk.ask.read",
-  other: "desk.ask.other",
-};
-
-/** Every device's Hide Bot asks, the front device's first, as the sidebar's 내 차례 lists every device's rows; only the machine that runs Hide Bot names any. */
+/** Every device's Hide Bot asks, the front device's first (`everyDeviceDeskAsks`). */
 export function useEveryDeviceDeskAsks(frontId: string): DeskAsk[] {
-  const devices = useShellStore((s) => s.rest?.navigator?.devices);
+  const rest = useShellStore((s) => s.rest);
   const section = useShellStore((s) => s.deskThreads);
-  return useMemo(() => {
-    if (!devices) return [];
-    const ordered = [...devices.filter((device) => device.id === frontId), ...devices.filter((device) => device.id !== frontId)];
-    return ordered.flatMap((device) => deskAsks(section, device.agent_scope.desk_asks ?? [], device.id));
-  }, [devices, section, frontId]);
+  return useMemo(() => everyDeviceDeskAsks(rest, section, frontId), [rest, section, frontId]);
 }
 
-/** What the thread asks, as its 내 차례 line's second line and its notice's body say it (D-29). */
-export function deskAskLine(ask: Pick<DeskAsk, "ask">, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
-  return ask.ask.kind === "approval" ? t(CARD_ASK[ask.ask.card]) : ask.ask.line;
+/** One device's Hide Bot asks, as a map of that device lists them beside its automations. */
+export function useDeskAsks(deviceId: string | null | undefined): DeskAsk[] {
+  const ids = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.desk_asks : undefined));
+  const section = useShellStore((s) => s.deskThreads);
+  return useMemo(() => (deviceId && ids ? deskAsks(section, ids, deviceId) : []), [section, ids, deviceId]);
 }
 
 export function SidebarDeskAskRow({ ask, inset, actions, className, ...data }: { ask: DeskAsk; inset: string; actions: Actions; className?: string } & Record<`data-${string}`, string>) {

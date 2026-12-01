@@ -145,6 +145,32 @@ it("lists a mission waiting on the operator when no session is drawn", async () 
   } finally { await act(async () => root.unmount()); }
 });
 
+// PRD hide-bot-threads D-29, review round 1 O7: a Hide Bot thread that asks is
+// counted in the device's Needs You, so the Overview lists it too, and its
+// press opens the thread.
+it("lists a Hide Bot thread that asks the operator, whose press opens its replies", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  initializeInterfaceI18n("en");
+  const rest = { navigator: { devices: [{ id: "local", kind: "local", agent_scope: { ...emptyScope(), desk_asks: [3] } }], workspaces: [], focused_device_id: "local" }, status: { remote: [] }, overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: [] } } as unknown as SnapshotRest;
+  const deskThreads = { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, active: 0 }, asking: [3], active: [], unread: false, unreadable: false,
+    asks: [{ id: "desk:3:2", thread: 3, title: "compare the gallery captures", since_unix_ms: 1, ask: { kind: "question", line: "Dark mode too?" } }] };
+  useShellStore.setState({ rest, deskThreads, agents: [], focusedPaneId: null, connection: "live", linkSummaries: null } as never);
+  useUiStore.getState().setOverview({ projectId: null, panel: null });
+  const actions = createActions(() => true);
+  const opened = vi.spyOn(actions, "openDeskThread").mockImplementation(() => undefined);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<TooltipProvider><OverviewGraph projects={[]} deviceId="local" actions={actions} /></TooltipProvider>));
+    const item = container.querySelector<HTMLElement>('[data-graph-mission-asks] [data-graph-desk-ask="3"]');
+    expect(item?.textContent).toContain("compare the gallery captures");
+    expect(item?.textContent).toContain("Dark mode too?");
+    await act(async () => item!.querySelector("button")!.click());
+    expect(opened).toHaveBeenCalledWith(3);
+  } finally { await act(async () => root.unmount()); }
+});
+
 // Review 6 P2-1 of PRD mission-node-simple: a map narrowed to one project
 // lists and counts that project's missions only, on an empty map and beside
 // drawn sessions; the whole map keeps every one the device's scope names.

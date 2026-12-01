@@ -24,8 +24,7 @@ import type { Actions } from "./actions";
 import { statusText } from "./agentStatus";
 import { lookText } from "./automationWords";
 import { requireInterfaceLanguage } from "./i18n/locale";
-import { deskAsks, everyDeviceLooks, type AutomationLook, type DeskAsk } from "./ownAsks";
-import { deskAskLine } from "./components/sidebar-desk-ask-row";
+import { deskAskLine, everyDeviceDeskAsks, everyDeviceLooks, type AutomationLook, type DeskAsk } from "./ownAsks";
 import { askSubjectLead, askSubjectNotice } from "./askSubject";
 import { AGENT_NOTICE_PREFIX } from "./firstRun";
 import type { AgentNotice } from "./generated/hided-ws";
@@ -48,12 +47,6 @@ const DESK_TAG_PREFIX = "desk-ask:";
 function deskTag(ask: DeskAsk): string {
   return `${AGENT_NOTICE_PREFIX}${DESK_TAG_PREFIX}${ask.thread}|${ask.id}`;
 }
-
-/** Every device's Hide Bot asks from one snapshot, as the sidebar's 내 차례 lists them. */
-function everyDeviceDeskAsks(rest: SnapshotRest | null, section: Parameters<typeof deskAsks>[0]): DeskAsk[] {
-  return (rest?.navigator?.devices ?? []).flatMap((device) => deskAsks(section, device.agent_scope.desk_asks ?? [], device.id));
-}
-
 
 /** How hided tags a notice another machine handed over: `peer:<connection id>|<that machine's tag>`. */
 const PEER_TAG_PREFIX = "peer:";
