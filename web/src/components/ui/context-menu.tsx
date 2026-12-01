@@ -2,7 +2,7 @@ import { DropdownMenu as MenuPrimitive, Slot } from "radix-ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type RefObject } from "react";
 import { cn } from "../../lib/utils";
 import { useEscapeLayer, useReturnFocus } from "./layer";
-import { menuContent, menuItem, menuLabel, menuSeparator, menuShortcut } from "./menu-styles";
+import { menuContent, menuHeight, menuItem, menuLabel, menuSeparator, menuShortcut } from "./menu-styles";
 import { useFloatingSurface } from "./floating-surface";
 
 // shadcn's Context Menu API over Radix's menu with a point anchor. Radix's own
@@ -167,7 +167,7 @@ function ContextMenuContent({ className, onCloseAutoFocus, ...props }: Component
         align="start"
         side="bottom"
         sideOffset={0}
-        className={cn(menuContent, "max-h-(--radix-dropdown-menu-content-available-height)", useFloatingSurface(), className)}
+        className={cn(menuContent, menuHeight, useFloatingSurface(), className)}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented) return;
