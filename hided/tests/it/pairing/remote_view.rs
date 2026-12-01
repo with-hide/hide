@@ -257,11 +257,7 @@ async fn a_guest_views_its_host_and_the_view_lets_nothing_in() {
 
     // D-53, B52: what lets a machine or a tool in, and a kind no one
     // classified, is refused on the view's socket alone.
-    for kind in [
-        "pairing_share",
-        "access_approve",
-        "s3_unclassified_probe",
-    ] {
+    for kind in ["pairing_share", "access_approve", "s3_unclassified_probe"] {
         send(&mut view, kind, json!({"request_id": "v1"})).await;
         let seen = until(&mut view, "the refusal", |frame| frame["type"] == "refused").await;
         let refused = seen.last().unwrap();
@@ -407,7 +403,12 @@ async fn a_paired_view_pairs_a_phone_and_its_dropped_connection_ends_the_code() 
     send(&mut view, "mobile_observe", json!({"observing": true})).await;
     send(&mut view, "mobile_method", json!({"method": "tailscale"})).await;
     send(&mut view, "mobile_enable", json!({"enabled": true})).await;
-    until(&mut view, "phones on", mobile(|p| p["exposure"] == "exposed")).await;
+    until(
+        &mut view,
+        "phones on",
+        mobile(|p| p["exposure"] == "exposed"),
+    )
+    .await;
     send(&mut view, "mobile_show_code", json!({})).await;
     let shown = until(&mut view, "the QR", mobile(|p| p["qr"].is_string())).await;
     let shown = &shown.last().unwrap()["payload"];
