@@ -50,6 +50,35 @@ impl Placed {
         }
     }
 
+    /// agy's index row for conversation `id`, which proves its checkout.
+    fn agy_index(self, id: &str) -> Self {
+        let folder = self.home.join(".gemini/antigravity-cli");
+        std::fs::create_dir_all(folder.join("conversations")).unwrap();
+        std::fs::write(folder.join("conversations").join(format!("{id}.db")), b"").unwrap();
+        let index = rusqlite::Connection::open(folder.join("conversation_summaries.db")).unwrap();
+        index
+            .execute_batch(
+                &std::fs::read_to_string(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("tests/fixtures/adapters/antigravity-1.3.6/summaries.sql"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let wire = hide_platform::path::to_wire(Path::new(&self.scope.cwd)).unwrap();
+        let slash = if wire.starts_with('/') { "" } else { "/" };
+        let uri = format!("file://{slash}{}", wire.replace(' ', "%20"));
+        index
+            .execute(
+                "INSERT INTO conversation_summaries (conversation_id, title, last_modified_time, \
+                 workspace_uris, parent_conversation_id, last_user_input_time, app_data_dir) \
+                 VALUES (?1, 'sample', ?3, ?2, '', ?3, 'antigravity-cli')",
+                rusqlite::params![id, json!([uri]).to_string(), "2026-11-28 14:28:26+00:00"],
+            )
+            .unwrap();
+        self
+    }
+
     /// The session's every update as JSON, read as `agent`'s.
     fn updates(&self, agent: Agent) -> Vec<Value> {
         let page = read_thread(
@@ -190,6 +219,48 @@ fn codex_draws_a_command_that_ended_after_its_turn() {
     );
 }
 
+/// Antigravity CLI: a command agy moved to the background that finished,
+/// and one the agent then killed. agy's end names only the task, so the
+/// line takes its command and length from the step that started it, and a
+/// killed one says it stopped.
+#[test]
+fn antigravity_draws_a_background_task_that_finished_or_was_killed() {
+    let agy = |fixture: &str, id: &str| {
+        let transcript = format!(
+            ".gemini/antigravity-cli/brain/{id}/.system_generated/logs/transcript_full.jsonl"
+        );
+        Placed::new(&format!("antigravity-cli/{fixture}"), &transcript, id)
+            .agy_index(id)
+            .updates(Agent::Antigravity)
+    };
+    let finished = agy("finished.jsonl", "d9485536-8293-4391-917a-d69b566d2990");
+    let canceled = agy("canceled.jsonl", "91f53cf8-50a8-4e2d-a27b-09770aa7fe7d");
+    for (updates, line) in [
+        (
+            &finished,
+            json!(["bg:d9485536-8293-4391-917a-d69b566d2990/task-3", "completed",
+            {"kind": "command", "result": "ended", "exit_code": 0, "duration_ms": 91_000,
+             "description": "sleep 90"}, 1795876106000_u64 /* 2026-11-28T14:28:26Z */, null]),
+        ),
+        (
+            &canceled,
+            json!(["bg:91f53cf8-50a8-4e2d-a27b-09770aa7fe7d/task-42", "completed",
+            {"kind": "command", "result": "stopped", "duration_ms": 9_000,
+             "description": "find /work -name \"notes.txt\""}, 1792139779000_u64 /* 2026-10-16T08:36:19Z */, null]),
+        ),
+    ] {
+        let ends = ends(updates);
+        assert_eq!(
+            ends.iter().map(|(line, _)| line).collect::<Vec<_>>(),
+            [&line]
+        );
+        assert_eq!(
+            ends[0].1.map(|next| &next["sessionUpdate"]),
+            Some(&json!("agent_message_chunk"))
+        );
+    }
+}
+
 /// The definition files say which agents draw the line, and every agent
 /// that proves its devices (the wait on them) proves their ends too.
 #[test]
@@ -201,6 +272,7 @@ fn the_definition_files_say_which_agents_draw_the_line() {
         .collect::<Vec<_>>();
     assert!(declared.contains(&hide_agent_adapter::SessionFormat::Claude));
     assert!(declared.contains(&hide_agent_adapter::SessionFormat::Codex));
+    assert!(declared.contains(&hide_agent_adapter::SessionFormat::Antigravity));
     // Every agent that proves its devices proves their ends.
     for adapter in ADAPTERS {
         if let Some(format) = adapter.session

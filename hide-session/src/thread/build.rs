@@ -291,6 +291,9 @@ pub(crate) struct Thread {
     /// a command is written when the command ends: one that ends after its
     /// turn did ran on in the background (Codex's).
     ended_turns: BTreeSet<String>,
+    /// The background work this page saw start, by task id, for a format
+    /// whose end names only the task: what it was and when it started.
+    started: BTreeMap<String, (String, Option<u64>)>,
     /// Whether a record that should hold conversation could not be read.
     unreadable: bool,
     /// When the record being read was written, in Unix milliseconds: a
@@ -330,6 +333,19 @@ impl Thread {
     /// Whether this page saw turn `turn` end.
     pub fn has_turn_ended(&self, turn: &str) -> bool {
         self.ended_turns.contains(turn)
+    }
+
+    /// Background work `task` started, as `description`, at the record
+    /// being read: an end of it on this page that does not say these takes
+    /// them, its length the time between the two records.
+    pub fn background_started(&mut self, task: &str, description: &str) {
+        self.started
+            .insert(task.to_owned(), (description.to_owned(), self.at_ms));
+    }
+
+    /// Whether this page saw background work `task` start.
+    pub fn has_background_started(&self, task: &str) -> bool {
+        self.started.contains_key(task)
     }
 
     /// How many questions call `id` asked, when this page saw it ask.
@@ -681,9 +697,17 @@ impl Thread {
     /// carries them) and a subagent's answer as its content. Every screen
     /// draws it as its own line, never a call of the run beside it. An agent
     /// whose definition file does not declare `background_ends` draws none.
-    pub fn background_end(&mut self, end: BackgroundEnd) {
+    pub fn background_end(&mut self, mut end: BackgroundEnd) {
         if !self.background_ends {
             return;
+        }
+        if let Some((description, started_ms)) = self.started.remove(&end.task) {
+            end.description = end.description.or(Some(description));
+            end.duration_ms = end.duration_ms.or_else(|| {
+                self.at_ms
+                    .zip(started_ms)
+                    .and_then(|(ended, started)| ended.checked_sub(started))
+            });
         }
         let kind = match end.kind {
             BackgroundKind::Command => "command",
