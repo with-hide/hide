@@ -12,6 +12,10 @@ fn log(event: Event) {
     if let Ok(line) = serde_json::to_string(&event) {
         // A failed collector cannot tear down unrelated socket tasks. The
         // deployment supervises this stderr sink independently of the relay.
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "the write's result is ignored, so a stderr that cannot be written loses the line and never unwinds the relay"
+        )]
         let _ = writeln!(std::io::stderr().lock(), "{line}");
     }
 }

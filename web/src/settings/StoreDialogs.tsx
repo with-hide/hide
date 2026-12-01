@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Actions } from "../actions";
@@ -10,15 +9,11 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTi
 import { Input } from "../components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { useInterfaceTranslation } from "../i18n/client";
+import { composingKey } from "../keys";
 import { cn } from "../lib/utils";
 import type { Device, McpPastedServer, McpReach, McpServer, StoreAdoptConfirmation, StoreAsk, StoreFoundSkill, StoreItem, StoreItemKind, StorePreview, StoreRefusalCause, StoreReport, StoreUpdateDiff } from "../snapshot";
-import { agentShortName, addInput, keyNames, previewSource, serverLine, versionValue } from "./skillsMcp";
+import { agentShortName, addInput, keyNames, previewSource, refusalText, serverLine, versionValue } from "./skillsMcp";
 import { useStoreRequest } from "./useStoreRequest";
-
-/** A refused store change in the operator's words; the kit's sentence stays in the log. */
-export function refusalText(cause: StoreRefusalCause | "unavailable", t: TFunction<"translation">): string {
-  return t(`store.refused.${cause}`);
-}
 
 /** Label and value pairs, as the confirm cards lay them out. */
 function Facts({ children }: { children: ReactNode }) {
@@ -181,7 +176,7 @@ export function AddDialog({ device, name, report, shown, local, actions, onClose
         placeholder={local ? t("store.add.placeholder") : `${t("store.add.placeholder")} · ${t("store.add.folderPlaceholder", { device: name })}`}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) next();
+          if (event.key === "Enter" && !composingKey(event)) next();
         }}
         aria-label={t("store.add.placeholder")}
         data-store-add-input="true"

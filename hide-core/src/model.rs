@@ -10659,7 +10659,7 @@ mod wire_enum_tests {
         checked.insert("profiles_state");
 
         {
-            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome};
+            use crate::settings_copy::{CopyState, FollowUp, Item, Outcome, RowFailure};
             for variant in Item::ALL {
                 match variant {
                     Item::Appearance
@@ -10669,6 +10669,7 @@ mod wire_enum_tests {
                     | Item::SleepAfter
                     | Item::IssueLink
                     | Item::Labs
+                    | Item::Skills
                     | Item::Agents
                     | Item::Profiles => {}
                 }
@@ -10701,6 +10702,14 @@ mod wire_enum_tests {
             }
             assert_wire(&contract, "settings_copy_outcome", &outcomes);
             checked.insert("settings_copy_outcome");
+            let failures = [RowFailure::ConnectionEnded, RowFailure::Failed];
+            for variant in failures {
+                match variant {
+                    RowFailure::ConnectionEnded | RowFailure::Failed => {}
+                }
+            }
+            assert_wire(&contract, "settings_copy_row_failure", &failures);
+            checked.insert("settings_copy_row_failure");
             let follow_ups = [
                 FollowUp::AgentSignIn {
                     agent: String::new(),
@@ -10714,6 +10723,10 @@ mod wire_enum_tests {
                     host: String::new(),
                     command: String::new(),
                 },
+                FollowUp::McpKey {
+                    server: String::new(),
+                    key: String::new(),
+                },
             ];
             let kinds: Vec<serde_json::Value> = follow_ups
                 .iter()
@@ -10721,7 +10734,8 @@ mod wire_enum_tests {
                     match variant {
                         FollowUp::AgentSignIn { .. }
                         | FollowUp::ProfileVariable { .. }
-                        | FollowUp::CodeHostSignIn { .. } => {}
+                        | FollowUp::CodeHostSignIn { .. }
+                        | FollowUp::McpKey { .. } => {}
                     }
                     serde_json::to_value(variant).unwrap()["kind"].clone()
                 })

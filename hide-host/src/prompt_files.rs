@@ -77,12 +77,9 @@ fn folder(state: Option<&Path>) -> Result<PathBuf, String> {
 pub fn sweep(state: Option<&Path>) {
     let Ok(folder) = folder(state) else { return };
     if let Err(cause) = drop_finished(&folder, std::time::SystemTime::now()) {
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "component": "prompt_files", "kind": "prompt_files.sweep_failed", "cause": cause,
-            })
-        );
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "prompt_files", "kind": "prompt_files.sweep_failed", "cause": cause,
+        }));
     }
 }
 

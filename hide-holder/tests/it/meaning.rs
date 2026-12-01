@@ -260,7 +260,7 @@ fn a_color_question_is_answered_once_through_conpty() {
     // Anything owed after the first answer has had its time.
     std::thread::park_timeout(std::time::Duration::from_secs(1));
     let heard = String::from_utf8_lossy(&script.heard()).into_owned();
-    eprintln!("a color question heard back {heard:?}");
+    println!("a color question heard back {heard:?}");
     assert_eq!(heard.matches("11;rgb:").count(), 1, "{heard:?}");
 }
 

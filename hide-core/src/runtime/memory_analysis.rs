@@ -3753,7 +3753,7 @@ mod tests {
             let root = temp.path().join("project");
             std::fs::create_dir_all(root.join("src")).unwrap();
             std::fs::write(root.join("src/lib.rs"), "").unwrap();
-            let root = std::fs::canonicalize(root).unwrap();
+            let root = hide_platform::fs::identity::canonical(root).unwrap();
             let node: Arc<dyn NodeLink> = Arc::new(hide_node::Local::new(Some(home.clone())));
             let identity = project_identity(
                 node.as_ref(),
@@ -7285,7 +7285,7 @@ mod tests {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
         assert_eq!(template[0]["type"], "title");
-        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
         let relative = fixture.root.strip_prefix(temp).unwrap().to_string_lossy();
         let folder = fixture
             .home

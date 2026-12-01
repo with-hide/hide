@@ -349,7 +349,7 @@ mod tests {
     #[test]
     fn verify_folder_refuses_what_changed_since_the_measurement() {
         let root = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(root.path()).unwrap();
+        let root = hide_platform::fs::identity::canonical(root.path()).unwrap();
         std::fs::write(root.join("Cargo.toml"), "").unwrap();
         std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
         std::fs::create_dir_all(root.join("target")).unwrap();

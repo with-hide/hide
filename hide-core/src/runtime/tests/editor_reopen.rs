@@ -264,7 +264,8 @@ fn tab_strip_lists_engine_tabs_and_then_the_file_that_was_opened() {
     // the real path, so the fixture has to use it too. The fixture is also
     // made its own repository, because a directory inside another
     // repository is catalogued under that repository's root instead.
-    let directory = directory.canonicalize().expect("a real checkout path");
+    let directory =
+        hide_platform::fs::identity::canonical(&directory).expect("a real checkout path");
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
@@ -318,7 +319,8 @@ fn tab_strip_appends_a_reopened_file_nowhere_and_a_new_engine_tab_at_the_end() {
     // the real path, so the fixture has to use it too. The fixture is also
     // made its own repository, because a directory inside another
     // repository is catalogued under that repository's root instead.
-    let directory = directory.canonicalize().expect("a real checkout path");
+    let directory =
+        hide_platform::fs::identity::canonical(&directory).expect("a real checkout path");
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
@@ -373,7 +375,8 @@ fn tab_strip_keeps_a_file_in_its_slot_while_the_engine_reorders_around_it() {
     // the real path, so the fixture has to use it too. The fixture is also
     // made its own repository, because a directory inside another
     // repository is catalogued under that repository's root instead.
-    let directory = directory.canonicalize().expect("a real checkout path");
+    let directory =
+        hide_platform::fs::identity::canonical(&directory).expect("a real checkout path");
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
@@ -1509,7 +1512,7 @@ fn explorer_file_create_opens_the_created_file_as_a_tab_and_others_do_not() {
     let root_folder = scratch_dir("hide-explorer-open-");
     let root = root_folder.path().to_path_buf();
     std::fs::create_dir_all(root.join("src")).expect("fixture tree");
-    let root = root.canonicalize().expect("a real root");
+    let root = hide_platform::fs::identity::canonical(&root).expect("a real root");
     assert!(
         std::process::Command::new("git")
             .args(["init", "-q", "-b", "main"])

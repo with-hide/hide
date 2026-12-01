@@ -113,7 +113,7 @@ pub(crate) struct Run {
 impl Machine {
     pub(crate) fn new(mode: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         let bin = root.join("bin");
         let checkout = root.join("repo");

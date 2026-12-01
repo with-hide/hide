@@ -181,7 +181,7 @@ test("the session's 뷰 N list holds 볼 것 above 본 것, newest first, previe
   }
 });
 
-test("⌘J goes from Desk's session to its Agent tab, then toggles that pane's conversation (pane-conversation-toggle B10) @platform", async ({ page }) => {
+test("⌘J shows Desk's session's own terminal in place of its conversation, which keeps Escape and brings the conversation back, and its tab's ⌘J toggles the pane's conversation (operator decision 2026-12-01; pane-conversation-toggle B10) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-terminal");
   try {
@@ -189,10 +189,30 @@ test("⌘J goes from Desk's session to its Agent tab, then toggles that pane's c
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
     await expect(panel).toBeVisible();
 
+    // The pane's one terminal stands in the panel, Desk staying in front, and takes the keys typed there.
     await page.keyboard.press(chord("desk_terminal"));
+    const terminal = page.locator(`[data-desk-session-terminal-view="${desk.pane}"]`);
+    await expect(terminal.locator(".xterm-screen")).toBeVisible();
+    await expect(page.locator("[data-workspace-screen]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-session-terminal]")).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.type("desk terminal keys");
+    await expect(terminal.locator(".xterm-rows")).toContainText("desk terminal keys");
+    await screenshot(page, "desk-session-terminal");
+    // Escape is the agent's there, so the panel stays.
+    await page.keyboard.press("Escape");
+    await expect(terminal.locator(".xterm-screen")).toBeVisible();
+
+    // ⌘J again: the conversation is back and its box has the keyboard.
+    await page.keyboard.press(chord("desk_terminal"));
+    await expect(panel).toBeVisible();
+    await expect(terminal).toHaveCount(0);
+    await expect(panel.locator("[data-desk-composer-input]")).toBeFocused();
+    await screenshot(page, "desk-session-conversation");
+
+    // ↗ is the way to the session's own tab, where the same chord toggles the pane's conversation in place.
+    await page.locator("[data-desk-session-own-tab]").click();
     await expect(page.locator("[data-workspace-screen]")).toBeVisible();
     await expect(page.locator(`[data-pane-view="${desk.pane}"]`)).toHaveAttribute("data-focused", "true");
-    await expect(page.locator(`[data-pane-view="${desk.pane}"] [data-desk-pane-to-desk]`)).toBeVisible();
 
     await page.keyboard.press(chord("desk_terminal"));
     await expect(page.locator(`[data-pane-conversation="${desk.pane}"]`)).toBeVisible();

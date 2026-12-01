@@ -272,7 +272,9 @@ async fn a_helper_is_handed_the_plain_spelling_of_a_canonical_path() {
     let script = fake_opener(dir.path());
     let (_role, ended) = tokio::sync::watch::channel(false);
     let handler = handler(&script, ended);
-    let canonical = std::fs::canonicalize(dir.path()).unwrap().join("canonical");
+    let canonical = hide_platform::fs::identity::canonical(dir.path())
+        .unwrap()
+        .join("canonical");
     let plain = hide_platform::fs::identity::canonical(dir.path())
         .unwrap()
         .join("canonical");

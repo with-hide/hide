@@ -4567,7 +4567,10 @@ fn failed_native_reread(kind: &str) {
     assert_eq!(admitted.kind, "path");
     assert_eq!(
         admitted.value,
-        path.canonicalize().unwrap().display().to_string()
+        hide_platform::fs::identity::canonical(&path)
+            .unwrap()
+            .display()
+            .to_string()
     );
     std::fs::write(
         folder.join("other.jsonl"),

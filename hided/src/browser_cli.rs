@@ -118,7 +118,7 @@ mod tests {
     fn an_argument_becomes_the_address_it_names() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("보고서 1.html"), "<p>ok</p>").unwrap();
-        let real = dir.path().canonicalize().unwrap();
+        let real = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let file =
             hide_platform::path::to_file_url(&real.join("보고서 1.html").display().to_string(), "");
         assert_eq!(address("보고서 1.html", dir.path()), Ok(file.clone()));

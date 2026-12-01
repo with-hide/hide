@@ -187,14 +187,11 @@ pub fn save_observed(
     // A directory that cannot be flushed does not undo a save that landed;
     // the node's error stream records it.
     if let Err(error) = atomic::sync_dir(&parent) {
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "component": "save",
-                "kind": "folder_flush_failed",
-                "message": error.to_string(),
-            })
-        );
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "save",
+            "kind": "folder_flush_failed",
+            "message": error.to_string(),
+        }));
     }
     Ok(Saved {
         revision: revision_of(contents),

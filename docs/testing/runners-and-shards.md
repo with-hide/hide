@@ -121,7 +121,8 @@ It has three kinds of job, and the tests are built once.
 - `build tests` compiles the planned crates' tests (the whole workspace in a full plan) and packs them with `scripts/verify-cargo.sh nextest-archive <file>`, `cargo nextest archive`, kept as the run's `rust-tests` artifact for a day.
   It is Linux's saver of the `workspace` set ([BUILD.md](../BUILD.md#cis-rust-caches)).
 - `tests 1/3` to `tests 3/3` each download the archive and run their slice with `scripts/verify-cargo.sh nextest --profile ci --archive-file <file> --partition slice:N/3`.
-  No shard builds: the script runs `cargo-nextest` itself for an archive, so `cargo`, rustup's proxy, never installs the toolchain on a shard.
+  No shard builds: the script runs `cargo-nextest` itself for an archive, so `cargo`, rustup's proxy, installs no toolchain for it.
+  A shard, and the repeat lane on an archived plan, run `rustc --version` once before the tests (`Install the pinned toolchain once`), because a test whose fixture compiles a program would otherwise make rustup's first install itself, several at once, and fail with "could not rename 'downloaded' file".
   `slice` deals the tests round-robin across every binary, so each shard holds a third of each binary, and the three shards' counts add up to the tests one runner ran before the split (9298 on main run [44905662162](https://github.com/with-hide/hide/actions/runs/44905662162)).
 - `lint` checks the shared feature set, the licenses and advisories when the plan's `deny` says so, formatting and Clippy beside the build, not before the tests; it saves the `lint` set, Clippy's check of the dependencies, which no test build makes.
 

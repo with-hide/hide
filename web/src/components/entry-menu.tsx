@@ -44,7 +44,7 @@ export type MenuEntry<Id extends string = string> = MenuPresentation & {
   choices?: { id: Id; label: string; checked: boolean; icon?: MenuSymbol }[];
 };
 
-const entryBounds = "max-h-(--radix-dropdown-menu-content-available-height) max-w-[calc(100vw-var(--spacing-md))]";
+const entryBounds = "max-w-[calc(100vw-var(--spacing-md))]";
 
 type Parts = { Item: typeof DropdownMenuItem | typeof ContextMenuItem; Separator: typeof DropdownMenuSeparator | typeof ContextMenuSeparator };
 

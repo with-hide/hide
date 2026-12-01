@@ -16,10 +16,19 @@
 //! machines: a profile by its agent and its name, never its id, and every
 //! item lands on the receiving machine itself.
 //!
+//! A's store of skills and MCP servers is one item too ([`Item::Skills`]):
+//! the answer lists what A's store holds, with no file and no key value, and
+//! only once the operator copies it does B ask for the store itself
+//! (`Ask::Store`), which A hands on a stream of its own and B's kit worker
+//! takes in as one pass of `Receive` changes.
+//!
 //! The copy is once: nothing follows A afterwards. B keeps one copy per
 //! machine in memory, while that machine is connected, and forgets it with
 //! the connection.
 
+use std::collections::BTreeSet;
+
+use hide_kit::store::{ItemKind, Source, StoreRefusalCause};
 use serde::{Deserialize, Serialize};
 
 use crate::missions::{MissionScope, Strength};
@@ -37,12 +46,13 @@ pub enum Item {
     SleepAfter,
     IssueLink,
     Labs,
+    Skills,
     Agents,
     Profiles,
 }
 
 impl Item {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Appearance,
         Self::Mission,
         Self::Models,
@@ -50,6 +60,7 @@ impl Item {
         Self::SleepAfter,
         Self::IssueLink,
         Self::Labs,
+        Self::Skills,
         Self::Agents,
         Self::Profiles,
     ];
@@ -63,6 +74,7 @@ impl Item {
             Self::SleepAfter => "sleep_after",
             Self::IssueLink => "issue_link",
             Self::Labs => "labs",
+            Self::Skills => "skills",
             Self::Agents => "agents",
             Self::Profiles => "profiles",
         }
@@ -90,6 +102,8 @@ pub struct Settings {
     pub issue_link: Option<IssueLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labs: Option<Labs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<StoreItem>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<AgentOn>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +189,22 @@ pub struct Labs {
     pub desk: bool,
 }
 
+/// Settings › Skills & MCP: one item of the machine's store as its own
+/// report lists it, with no file and no key value. A repository's address
+/// is as it may cross (`Source::carried`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StoreItem {
+    pub kind: ItemKind,
+    pub name: String,
+    pub source: Source,
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub off_for: BTreeSet<String>,
+    /// The digest of a skill's files or of an MCP server's spec, never of
+    /// a key value: the same item on two machines has the same one.
+    pub digest: String,
+}
+
 /// One agent the machine's kit lists, and whether it is on there.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentOn {
@@ -216,6 +246,27 @@ fn name_fits(text: &str) -> bool {
     !text.trim().is_empty() && text_fits(text)
 }
 
+fn source_fits(source: &Source) -> bool {
+    match source {
+        Source::Git {
+            url,
+            path,
+            reference,
+            commit,
+            tag,
+        } => {
+            name_fits(url)
+                && text_fits(path)
+                && text_fits(commit)
+                && reference.as_deref().is_none_or(text_fits)
+                && tag.as_deref().is_none_or(text_fits)
+        }
+        Source::Folder { path } => name_fits(path),
+        Source::Copy { from } => text_fits(from),
+        Source::Pasted => true,
+    }
+}
+
 impl Settings {
     /// Another machine's answer, read one item at a time: an item that
     /// does not read here, or is not within what a machine keeps of
@@ -242,6 +293,7 @@ impl Settings {
                 Item::SleepAfter => take(value, &mut settings.sleep_after),
                 Item::IssueLink => take(value, &mut settings.issue_link),
                 Item::Labs => take(value, &mut settings.labs),
+                Item::Skills => take(value, &mut settings.skills),
                 Item::Agents => take(value, &mut settings.agents),
                 Item::Profiles => take(value, &mut settings.profiles),
             }
@@ -306,6 +358,17 @@ impl Settings {
                                 .all(|name| name_fits(name) && !name.contains('='))
                     })
             }),
+            Item::Skills => self.skills.as_ref().is_none_or(|items| {
+                items.len() <= hide_kit::store::ITEM_LIMIT
+                    && items.iter().all(|item| {
+                        name_fits(&item.name)
+                            && item.digest.len() <= 128
+                            && text_fits(&item.digest)
+                            && item.off_for.len() <= MAX_ROWS
+                            && item.off_for.iter().all(|column| name_fits(column))
+                            && source_fits(&item.source)
+                    })
+            }),
             Item::Mission | Item::SleepAfter | Item::IssueLink | Item::Labs => true,
         }
     }
@@ -319,6 +382,7 @@ impl Settings {
             Item::SleepAfter => self.sleep_after.is_some(),
             Item::IssueLink => self.issue_link.is_some(),
             Item::Labs => self.labs.is_some(),
+            Item::Skills => self.skills.is_some(),
             Item::Agents => self.agents.is_some(),
             Item::Profiles => self.profiles.is_some(),
         }
@@ -333,6 +397,7 @@ impl Settings {
             Item::SleepAfter => self.sleep_after = None,
             Item::IssueLink => self.issue_link = None,
             Item::Labs => self.labs = None,
+            Item::Skills => self.skills = None,
             Item::Agents => self.agents = None,
             Item::Profiles => self.profiles = None,
         }
@@ -384,6 +449,34 @@ pub struct CopyRow {
     /// installed here, which the copy cannot turn on.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub not_installed: Vec<String>,
+    /// For `skills`, once it failed: each skill or MCP server that did not
+    /// arrive, with the store's own reason, the rest having arrived.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub not_copied: Vec<NotCopied>,
+    /// For `skills`, once it failed whole: why, when the operator can act
+    /// on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<RowFailure>,
+}
+
+/// One item of a store copy that did not arrive, and the store's reason.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct NotCopied {
+    pub kind: ItemKind,
+    pub name: String,
+    pub cause: StoreRefusalCause,
+}
+
+/// Why a row failed whole (`contracts/snapshot-wire-enums.json`:
+/// `settings_copy_row_failure`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowFailure {
+    /// The connection to the other machine ended, or it did not hand what
+    /// was asked in time.
+    ConnectionEnded,
+    /// Anything else; why is in the log.
+    Failed,
 }
 
 /// What is left to do on this machine after a copy, each read from what
@@ -403,6 +496,9 @@ pub enum FollowUp {
     /// A checkout of this machine reads its code host as signed out, and
     /// that host's command that signs in.
     CodeHostSignIn { host: String, command: String },
+    /// An MCP server the copy brought holds no value here for a key it
+    /// names.
+    McpKey { server: String, key: String },
 }
 
 /// One machine's copy onto this one (`status.settings_copy`, by that
@@ -414,6 +510,20 @@ pub struct SettingsCopy {
     pub from: Option<Settings>,
     pub rows: Vec<CopyRow>,
     pub follow_ups: Vec<FollowUp>,
+    /// While a copy is written: the items chosen, and the store pass that
+    /// takes in the other machine's store, which ends the copy.
+    #[serde(skip)]
+    pub(crate) applying: Option<Applying>,
+}
+
+/// The copy being written: what was chosen, and the request of the store
+/// pass the `skills` row waits on, once it is queued.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Applying {
+    pub(crate) chosen: Vec<Item>,
+    pub(crate) store_request: Option<String>,
+    /// The items the other machine left out, each failing alone.
+    pub(crate) left_out: Vec<NotCopied>,
 }
 
 #[cfg(test)]
@@ -452,6 +562,7 @@ mod tests {
                 Item::SleepAfter,
                 Item::IssueLink,
                 Item::Labs,
+                Item::Skills,
                 Item::Agents,
             ]
         );

@@ -559,7 +559,9 @@ pub(crate) fn login_shell() -> Option<PathBuf> {
         return None;
     }
     hide_platform::host::default_shell()
-        .inspect_err(|error| eprintln!("kit.login_shell_missing kind={:?}", error.kind()))
+        .inspect_err(|error| {
+            hide_platform::diagnostic!(serde_json::json!({"component": "kit", "kind": "login_shell_missing", "error_kind": format!("{:?}", error.kind())}));
+        })
         .ok()
 }
 

@@ -8,7 +8,7 @@
 Web owner: `web/src/recent.ts`, `web/src/areaCycle.ts`, `web/src/viewFocus.ts`, `web/src/keyboard.ts`, and `CycleOverlay` in `web/src/Overlays.tsx`.
 
 Recent place or View tab cycling (⌃Tab / ⌃⇧Tab in the desktop app, ⌥` / ⌥⇧` in a browser) follows where the keyboard is.
-In a View area it walks the tabs of that exact area, in recent-use order.
+In a View area it walks the tabs of that exact area that its strip draws, in recent-use order; in focus mode that is the left pane's tabs and what the operator opened during the mode, never a tab folded under `다른 것 N` ([focus mode](areas.md#focus-mode)).
 The View scope includes device, checkout and area ID, so an Agent area with the same ID or another checkout cannot widen it.
 A document, diff, View tab bar or visible native browser page names its View area.
 Everywhere outside a View area it walks the places the operator has been, in recent-use order (issue #301): the agent panes the keyboard has been in, one row per pane across every device, project and checkout; the missions whose detail the mission screen showed; the automations whose detail the automation screen showed; and Desk's room. The order survives a reload, quitting the app and a daemon restart.
@@ -61,7 +61,7 @@ A panel row whose tab holds exactly one agent pane is titled by that agent's ide
 Recent Panels and Recent Projects history is session-local and retains only existing projects and surfaces; a deleted highlight moves to the next surviving entry without reordering the held cycle, and if none survives, the cycle cancels and keeps the current selection.
 
 Next tab and Previous tab (⇧⌘] and ⇧⌘[ in the desktop app on macOS, Ctrl+PageDown and Ctrl+PageUp on Windows and Linux) choose the tab beside the one in use, in the order its tab strip draws, wrapping from the last tab to the first and back, as every browser, terminal and editor does.
-They step through the View area that holds the keyboard, and otherwise through the Agent area in use, the strip ⌘1-9 numbers; the choice is the one a click on that tab makes, and the keyboard follows it.
+They step through the tabs the strip of the View area that holds the keyboard draws, so focus mode's folded tabs are passed over, and otherwise through the Agent area in use, the strip ⌘1-9 numbers; the choice is the one a click on that tab makes, and the keyboard follows it.
 A strip with one tab stays as it is.
 There is no overlay and nothing to hold: ⌃Tab stays the recent-use cycle.
 A browser tab has no default chord for either, because Chrome keeps both pairs for its own tabs; Settings, Shortcuts can bind them there.

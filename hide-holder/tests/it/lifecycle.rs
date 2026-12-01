@@ -280,7 +280,7 @@ fn ending_a_pane_ends_what_ignores_its_signals_and_what_it_starts_meanwhile() {
     );
     // Counted: every process the tree recorded, the ones named before the
     // end and every one started after them, ended with the pane.
-    eprintln!(
+    println!(
         "the tree recorded {} processes, {} of them named before the end",
         all.len(),
         started.len()
@@ -476,11 +476,11 @@ fn a_holder_leaves_the_folder_it_started_from_and_runs_its_program_where_asked()
     std::fs::remove_dir(&start_folder).unwrap();
     #[cfg(unix)]
     assert_eq!(
-        hide_platform::process::cwd_of(holder.process.pid)
-            .unwrap()
-            .canonicalize()
-            .unwrap(),
-        folder.program.parent().unwrap().canonicalize().unwrap()
+        hide_platform::fs::identity::canonical(
+            hide_platform::process::cwd_of(holder.process.pid).unwrap()
+        )
+        .unwrap(),
+        hide_platform::fs::identity::canonical(folder.program.parent().unwrap()).unwrap()
     );
     drop(folder);
     let mut connection = holder.open();

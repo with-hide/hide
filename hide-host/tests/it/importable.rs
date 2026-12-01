@@ -48,7 +48,9 @@ struct Home {
 impl Home {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap().join("home");
+        let path = hide_platform::fs::identity::canonical(dir.path())
+            .unwrap()
+            .join("home");
         std::fs::create_dir(&path).unwrap();
         Self { _dir: dir, path }
     }

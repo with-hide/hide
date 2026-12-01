@@ -113,7 +113,7 @@ fn a_flooded_holder_keeps_within_its_budget_once_it_gave_freed_pages_back() {
     holder.wait_logged("holder.memory_returned", before + 1, &mut connection);
     let charged = charged(holder.process.pid);
     let mib = |bytes: u64| bytes as f64 / 1048576.0;
-    eprintln!(
+    println!(
         "after a {FLOOD}-byte flood the holder is charged {:.2} MiB, and {:.2} MiB after its return",
         mib(flooded),
         mib(charged)

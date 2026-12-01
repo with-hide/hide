@@ -371,7 +371,7 @@ pub(super) fn frame_in(
                     // The other end can make every open of its this one, so
                     // the log hears of the first.
                     if !state.unaccepted.swap(true, Ordering::SeqCst) {
-                        crate::diagnostic!(json!({
+                        hide_platform::diagnostic!(json!({
                             "component": "link_mux",
                             "kind": "stream.unaccepted",
                             "stream": stream,

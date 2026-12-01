@@ -14,7 +14,9 @@ fn wire(path: &std::path::Path) -> std::path::PathBuf {
 #[test]
 fn a_folder_answers_its_facts_and_a_missing_or_relative_path_is_refused() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().canonicalize().unwrap().join("plain");
+    let folder = hide_platform::fs::identity::canonical(dir.path())
+        .unwrap()
+        .join("plain");
     std::fs::create_dir_all(folder.join("inner")).unwrap();
     let facts: hide_project::ProjectFacts = serde_json::from_value(
         handle(Call::Project {
@@ -41,7 +43,7 @@ fn a_folder_answers_its_facts_and_a_missing_or_relative_path_is_refused() {
 #[test]
 fn a_linked_worktree_names_its_repository_as_the_project() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     let main = root.join("main");
     let linked = root.join("linked");
     std::fs::create_dir_all(main.join(".git/worktrees/linked")).unwrap();

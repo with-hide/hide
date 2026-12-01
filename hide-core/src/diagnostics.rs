@@ -61,9 +61,16 @@ macro_rules! diagnostic {
 }
 
 /// Sends every record to the Logs file beside `state_path`: the core's, or
-/// a node-role daemon's, which has no core to install it.
+/// a node-role daemon's, which has no core to install it. The records of the
+/// code below the core (`hide_platform::diagnostic!`: the platform layer, the
+/// kit, the node host, the peer link) go to the same log, from the first
+/// install on, so no start path of the daemon has to say so again.
 #[cfg(not(test))]
 pub fn install(state_path: &Path) -> io::Result<()> {
+    static BELOW: std::sync::Once = std::sync::Once::new();
+    BELOW.call_once(|| {
+        hide_platform::diagnostic::install(emit);
+    });
     let directory = state_path
         .parent()
         .ok_or_else(|| io::Error::other("state path has no parent"))?
@@ -238,6 +245,10 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the write below ignores its result, so a stderr that cannot be written loses the line and never unwinds the caller"
+)]
 fn write_stderr_line(message: &str) {
     write_line(&mut io::stderr().lock(), message);
 }

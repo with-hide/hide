@@ -134,7 +134,9 @@ fn an_agy_conversation_the_index_cannot_place_is_counted_under_no_project() {
 fn a_busy_agy_index_refuses_the_read_and_the_next_read_places_the_checkout() {
     let home = tempfile::tempdir().unwrap();
     let id = "a9c0e2f4-0000-4000-8000-00000000000a";
-    let checkout = fs::canonicalize(home.path()).unwrap().join("repo");
+    let checkout = hide_platform::fs::identity::canonical(home.path())
+        .unwrap()
+        .join("repo");
     fs::create_dir(&checkout).unwrap();
     let wire = hide_platform::path::to_wire(&checkout).unwrap();
     let slash = if wire.starts_with('/') { "" } else { "/" };

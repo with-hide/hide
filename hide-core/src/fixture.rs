@@ -44,7 +44,7 @@ pub(crate) fn native_session_folder(
     let bucket = match kind {
         "pi" => format!("--{}--", encode(cwd)),
         "omp" => {
-            let temporary = std::env::temp_dir().canonicalize().unwrap();
+            let temporary = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temporary).unwrap();
             if relative.as_os_str().is_empty() {
                 "-tmp".into()

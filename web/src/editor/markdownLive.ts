@@ -21,7 +21,7 @@ import type { SyntaxNode, Tree } from "@lezer/common";
 import type { Text } from "@codemirror/state";
 import { isMermaidInfo } from "../markdownMermaid";
 
-export type LiveKind = "hide" | "bullet" | "listItem" | "checkbox" | "heading" | "codeHead" | "codeBlock" | "fenceLine" | "quote" | "link" | "plain" | "codeInline" | "html" | "image" | "mermaid" | "table";
+export type LiveKind = "hide" | "autolinkMark" | "bullet" | "listItem" | "checkbox" | "heading" | "codeHead" | "codeBlock" | "fenceLine" | "quote" | "link" | "plain" | "codeInline" | "html" | "image" | "mermaid" | "table";
 
 export type LiveRange = {
   from: number;
@@ -82,12 +82,15 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
   const unaddressed: SyntaxNode[] = [];
   const drawLink = (node: SyntaxNode) => {
     if (overlaps(node.from, node.to)) return;
+    // The words keep a bare address they hold (`[address](address)`); only the
+    // marks, the target and the title hide.
+    const text = linkText(node);
     for (let child = node.firstChild; child; child = child.nextSibling) {
-      if (child.name === "LinkMark" || child.name === "URL" || child.name === "LinkTitle") {
+      const words = text !== null && child.from >= text.from && child.to <= text.to;
+      if (child.name === "LinkMark" || child.name === "LinkTitle" || (child.name === "URL" && !words)) {
         ranges.push({ from: child.from, to: child.to, kind: "hide" });
       }
     }
-    const text = linkText(node);
     if (text) ranges.push({ from: text.from, to: text.to, kind: "link" });
   };
 
@@ -273,8 +276,21 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
       }
 
       if (name === "Link") {
-        if (node.getChild("URL")) drawLink(node);
+        if (linkAddress(node)) drawLink(node);
         else unaddressed.push(node);
+        return;
+      }
+
+      if (name === "LinkMark" && parent === "Autolink") {
+        // An autolink's `<` and `>`, which a read-only text leaves out and an editor keeps as written.
+        ranges.push({ from: node.from, to: node.to, kind: "autolinkMark" });
+        return;
+      }
+
+      if (name === "URL" && enclosingLink(node)?.name !== "Link") {
+        // A bare address, or the one between an autolink's `<` and `>`: a link
+        // whose words are its address. One inside a link's words is words.
+        ranges.push({ from: node.from, to: node.to, kind: "link" });
         return;
       }
     },
@@ -374,6 +390,72 @@ function referenceLabel(node: SyntaxNode, doc: Text): string {
   if (own) return own;
   const text = linkText(node);
   return text ? normalLabel(doc.sliceString(text.from, text.to)) : "";
+}
+
+/**
+ * The link a node of the parse stands in, the one rule the plan, a click and
+ * the phone share: the link around it when there is one (an address inside a
+ * link's words, at any depth, is words of that link), else the autolink or
+ * bare address it is; null inside a definition or an image, and outside any
+ * link.
+ */
+export function enclosingLink(node: SyntaxNode): SyntaxNode | null {
+  for (let up: SyntaxNode | null = node; up; up = up.parent) {
+    if (up.name === "Link") return up;
+    if (up.name === "LinkReference" || up.name === "Image") return null;
+  }
+  for (let up: SyntaxNode | null = node; up; up = up.parent) {
+    if (up.name === "Autolink" || up.name === "URL") return up;
+  }
+  return null;
+}
+
+/**
+ * The address a link opens, as its node in the parse: a link's target after
+ * its words (never an address inside the words), an autolink's address
+ * between `<` and `>`, or a bare address itself; null for a link with no
+ * address (a reference) and for any other node.
+ */
+export function linkAddress(node: SyntaxNode): SyntaxNode | null {
+  if (node.name === "URL") return node;
+  if (node.name === "Autolink") return node.getChild("URL");
+  if (node.name !== "Link") return null;
+  const text = linkText(node);
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.name === "URL" && (!text || child.from >= text.to)) return child;
+  }
+  return null;
+}
+
+/** A bare address as the link it opens: a `www.` address over https, an e-mail address as `mailto:`, any other as written. */
+export function bareAddress(raw: string): string {
+  if (/^www\./i.test(raw)) return `https://${raw}`;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw) && raw.includes("@")) return `mailto:${raw}`;
+  return raw;
+}
+
+/**
+ * What a link (`enclosingLink`) opens: a link's target, or its definition's
+ * when it names a label; an autolink's or a bare address as the web reads it
+ * (`bareAddress`); null when it has none.
+ */
+export function linkHref(link: SyntaxNode, doc: Text, tree: Tree): string | null {
+  const target = linkAddress(link);
+  if (link.name !== "Link") return target ? bareAddress(doc.sliceString(target.from, target.to)) : null;
+  if (target) return doc.sliceString(target.from, target.to);
+  const label = referenceLabel(link, doc);
+  let href: string | null = null;
+  tree.iterate({
+    enter: (ref) => {
+      if (href !== null) return false;
+      if (ref.name !== "LinkReference") return;
+      const own = ref.node.getChild("LinkLabel");
+      const url = ref.node.getChild("URL");
+      if (own && url && normalLabel(doc.sliceString(own.from, own.to)) === label) href = doc.sliceString(url.from, url.to);
+      return false;
+    },
+  });
+  return href;
 }
 
 /** The link's visible text: the range between `[` and `]`, the first two of

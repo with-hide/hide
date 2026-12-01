@@ -144,7 +144,7 @@
     "button": 1
   },
   "web/src/components/agent-tree-popover.tsx": {
-    "button": 2
+    "button": 1
   },
   "web/src/components/agent-tree.tsx": {
     "button": 1

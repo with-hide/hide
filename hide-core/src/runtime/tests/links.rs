@@ -1020,7 +1020,10 @@ fn native_archive_current_journey(kind: &'static str, flag: &str) {
         "intent-during-start-connect",
     ] {
         let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().canonicalize().unwrap().display().to_string();
+        let cwd = hide_platform::fs::identity::canonical(home.path())
+            .unwrap()
+            .display()
+            .to_string();
         let native_folder =
             crate::fixture::native_session_folder(home.path(), kind, std::path::Path::new(&cwd));
         std::fs::create_dir_all(&native_folder).unwrap();
@@ -1349,7 +1352,10 @@ fn native_fork_current_journey(kind: &'static str) {
         "during-input-confirmation",
     ] {
         let home = tempfile::tempdir().unwrap();
-        let cwd = home.path().canonicalize().unwrap().display().to_string();
+        let cwd = hide_platform::fs::identity::canonical(home.path())
+            .unwrap()
+            .display()
+            .to_string();
         let folder =
             crate::fixture::native_session_folder(home.path(), kind, std::path::Path::new(&cwd));
         std::fs::create_dir_all(&folder).unwrap();

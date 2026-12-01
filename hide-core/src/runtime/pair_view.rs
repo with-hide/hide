@@ -57,7 +57,7 @@ impl PairLeft {
 }
 
 /// Why a pair view ended, which the diagnostic names and which decides
-/// whether the keyboard goes back to the pane that held it before (B26).
+/// whether the tab's zoom ends with it.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PairEnd {
     /// The operator left: ⌘., the pressed ◧, the band's way back.
@@ -74,8 +74,8 @@ impl PairEnd {
         }
     }
 
-    /// The operator leaving returns the keyboard and ends the tab's zoom; a
-    /// pane that went leaves both, the engine ending a zoom of its own pane.
+    /// The operator leaving ends the tab's zoom; a pane that went leaves it,
+    /// the engine ending a zoom of its own pane.
     fn is_operators(self) -> bool {
         matches!(self, Self::Left)
     }
@@ -189,13 +189,6 @@ impl Runtime {
         if unchanged {
             return false;
         }
-        // A pair view already on keeps the pane it returns the keyboard to;
-        // a new one takes the pane that holds it now.
-        let before = if on {
-            None
-        } else {
-            self.tab_keyboard_pane(&key, &tab)
-        };
         // Later than every focus already stamped on the Workspace's desks,
         // which a burst of focuses can carry past the clock, so what was in
         // front before the mode reads as before it (D-60).
@@ -206,7 +199,6 @@ impl Runtime {
         if let Some(store) = self.workspace_views.as_mut() {
             if !on {
                 store.views.pair.on = true;
-                store.pair_before = before.map(|pane| (key.clone(), pane));
                 store.pair_since = since;
             }
             store.generation += 1;
@@ -330,9 +322,10 @@ impl Runtime {
 
     /// Turns the mode off, everywhere (D-45); whether it was on. Every desk
     /// it drew folds and the lane closes, keeping each desk's Views; the
-    /// operator leaving also gives the keyboard back (B26) and ends the zoom
-    /// of the tab on screen, so the screen is that tab's terminals alone
-    /// (operator decision 2026-11-24, replacing D-51).
+    /// operator leaving keeps the keyboard on the pane the mode showed last
+    /// and ends the zoom of the tab on screen on that pane, so the screen is
+    /// that tab's terminals alone (operator decisions 2026-11-24, replacing
+    /// D-51, and 2026-12-01, replacing B26's return of the keyboard).
     pub(super) fn end_pair_view(&mut self, cause: PairEnd) -> bool {
         if !self.pair_mode_on() {
             return false;
@@ -349,7 +342,6 @@ impl Runtime {
         store.views.pair.on = false;
         store.pair_desk_folded = None;
         let left = store.pair_left.take();
-        let before = store.pair_before.take();
         store.generation += 1;
         crate::diagnostic!(serde_json::json!({
             "component": "pair_view", "kind": "pair_view.ended",
@@ -365,21 +357,7 @@ impl Runtime {
         let Some(left) = left.or(shown) else {
             return true;
         };
-        let returned = before
-            .filter(|(key, before)| {
-                *key == left.key
-                    && *before != left.pane
-                    && self.pane_tab(key, before).as_deref() == Some(left.tab.as_str())
-            })
-            .map(|(_, pane)| pane);
-        if let Some(pane) = &returned {
-            self.focus_tab_pane(&left.key, pane);
-        }
-        self.unzoom_tab(
-            &left.key,
-            &left.tab,
-            returned.as_deref().unwrap_or(&left.pane),
-        );
+        self.unzoom_tab(&left.key, &left.tab, &left.pane);
         true
     }
 

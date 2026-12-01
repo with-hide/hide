@@ -186,6 +186,54 @@ fn a_mission_nodes_worker_is_refused_without_its_brief() {
     prepare_spawn_of(&mut runtime, &conductor, None, "plain", None).unwrap();
 }
 
+/// A Conductor's spawn while its mission is open is the mission's worker or
+/// checker, the Conductor's own child: one with no parent stood in the
+/// operator's list as work they had started (a verifier spawned without
+/// `--parent` showed as a loose Working row), so it is refused with what to
+/// do, and the same spawn with its parent is taken.
+#[test]
+fn a_conductors_spawn_without_a_parent_is_refused_while_its_mission_is_open() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let conductor = fixture.conductor.clone();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Fix the bug", "cap": 3}),
+    )
+    .unwrap();
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    for intent in ["mission-1:cause", "mission-1:cause:verify"] {
+        let mut parentless = spawn(None, intent, Some("Check it."));
+        if let crate::delivery::Command::Agents {
+            command: crate::coordination::Command::Spawn { parent, .. },
+        } = &mut parentless
+        {
+            *parent = None;
+        }
+        let refused = runtime
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                &conductor.pane_id,
+                &authority(&conductor).context,
+                None,
+                parentless,
+            )
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(refused, "mission_spawn_parent_required", "{intent}");
+    }
+    prepare_spawn_of(
+        &mut runtime,
+        &conductor,
+        None,
+        "mission-1:cause:verify",
+        Some("Check it."),
+    )
+    .unwrap();
+}
+
 /// A mission's view counts a start whose run holds the start line as its
 /// admission counts it, from the moment the run names it to the moment it
 /// lets the line go, and then by the wait it handed over to.
@@ -6483,7 +6531,7 @@ fn git_in(root: &std::path::Path, args: &[&str]) -> String {
 fn a_git_mission_in_a_repository_with_no_remote_follows_its_branches_into_main() {
     use crate::missions::WakeEvent;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -6637,7 +6685,7 @@ fn merged_into_trunk(root: &str, head: &str) -> GithubSnapshot {
 #[test]
 fn an_outside_branch_is_in_main_only_once_its_own_work_reached_main() {
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -6891,7 +6939,7 @@ impl crate::node_access::NodeLink for MovesMain {
 #[test]
 fn a_branch_cut_from_a_main_that_moved_during_the_read_has_no_work_of_its_own() {
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -6964,7 +7012,7 @@ fn a_direct_change_already_in_main_is_read_there_when_it_is_done_while_its_missi
     use std::sync::mpsc;
     use std::time::Instant;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -7075,7 +7123,7 @@ fn a_plan_of_more_outside_branches_than_one_read_takes_is_read_whole_when_admitt
     use std::sync::mpsc;
     use std::time::Instant;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -7214,7 +7262,7 @@ fn a_node_followed_while_a_read_is_out_is_read_once_that_read_answers() {
     use std::sync::mpsc;
     use std::time::Instant;
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],
@@ -17552,7 +17600,7 @@ impl crate::node_access::NodeLink for Counting {
 /// it, each but `trunk` holding one commit of its own, and `trunk` out.
 fn repository(branches: &[&str]) -> (tempfile::TempDir, std::path::PathBuf, String) {
     let folder = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     for args in [
         &["init", "-q", "-b", "trunk"][..],
         &["config", "user.name", "Fixture"],

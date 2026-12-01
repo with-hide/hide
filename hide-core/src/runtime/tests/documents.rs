@@ -196,7 +196,7 @@ impl Fixture {
     /// start.
     fn with(setup: impl FnOnce(Runtime) -> Runtime) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         std::fs::write(root.join("a.txt"), "old\n").unwrap();
         let mut runtime = runtime();
         let checkout_id = crate::device_catalog::checkout_id(DEVICE, &root.to_string_lossy());
@@ -1141,7 +1141,7 @@ fn withdrawing_consent_lets_a_running_save_land() {
 #[test]
 fn a_slow_local_read_blocks_nothing_and_a_reveal_moves_only_when_it_lands() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
     std::fs::create_dir_all(root.join("nested")).unwrap();
     std::fs::write(root.join("nested/b.txt"), "local\n").unwrap();
     let root_text = root.to_string_lossy().into_owned();
@@ -1368,7 +1368,9 @@ fn a_device_explorer_change_runs_on_its_host_and_the_open_tab_follows_it() {
 #[test]
 fn a_device_folder_replaced_after_it_was_listed_takes_no_change_or_open() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap().join("checkout");
+    let root = hide_platform::fs::identity::canonical(dir.path())
+        .unwrap()
+        .join("checkout");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("a.txt"), "first").unwrap();
     let device = FakeDevice::new();

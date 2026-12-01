@@ -220,8 +220,13 @@ impl Applier for SkillApplier {
         Ok(())
     }
 
+    /// A skill from a repository goes by its source, which the other
+    /// machine fetches with its own git; any other skill goes by its files.
     fn export(&self, ctx: &Ctx<'_>, item: &StoreItem) -> Result<Carried, StoreRefusal> {
         use base64::Engine;
+        if matches!(item.source, Source::Git { .. }) {
+            return Ok(Carried::Repository);
+        }
         let root = ctx.item_files(&item.id);
         let files = walk(&root)?
             .files
@@ -281,10 +286,7 @@ fn write_carried(files: &[CarriedFile], root: &Path) -> Result<(), StoreRefusal>
     }
     let mut bytes = 0u64;
     for file in files {
-        let parts = file.path.split('/').collect::<Vec<_>>();
-        if parts.iter().any(|part| {
-            part.is_empty() || *part == "." || *part == ".." || part.contains(['\\', ':', '\0'])
-        }) {
+        if !stays_inside(&file.path) {
             return Err(refused(format!(
                 "{} is not a path inside a skill",
                 file.path
@@ -303,8 +305,9 @@ fn write_carried(files: &[CarriedFile], root: &Path) -> Result<(), StoreRefusal>
                 ),
             ));
         }
-        let target = parts
-            .iter()
+        let target = file
+            .path
+            .split('/')
             .fold(root.to_path_buf(), |path, part| path.join(part));
         if let Some(parent) = target.parent() {
             hide_platform::fs::private::create_dir_all(parent).map_err(|error| {
@@ -590,6 +593,16 @@ fn walk(root: &Path) -> Result<Tree, StoreRefusal> {
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
     Ok(Tree { files, left_out })
+}
+
+/// Whether `path`, `/` between names, stays inside the folder it is read
+/// under on every system: no empty, `.` or `..` name, and no `\`, `:` or
+/// NUL in one. A carried file's path and a carried repository skill's path
+/// are both held to it.
+pub(super) fn stays_inside(path: &str) -> bool {
+    path.split('/').all(|part| {
+        !(part.is_empty() || part == "." || part == ".." || part.contains(['\\', ':', '\0']))
+    })
 }
 
 fn executable(path: &Path) -> bool {

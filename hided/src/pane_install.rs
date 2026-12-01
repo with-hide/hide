@@ -79,8 +79,8 @@ fn other_command(named: &Path, own: &Path) -> Option<PathBuf> {
     if !named.is_absolute() {
         return None;
     }
-    let named = std::fs::canonicalize(named).ok()?;
-    let own = std::fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
+    let named = hide_platform::fs::identity::canonical(named).ok()?;
+    let own = hide_platform::fs::identity::canonical(own).unwrap_or_else(|_| own.to_path_buf());
     (named != own).then_some(named)
 }
 
@@ -95,7 +95,7 @@ mod tests {
         let theirs = folder.path().join("theirs");
         std::fs::write(&mine, b"").unwrap();
         std::fs::write(&theirs, b"").unwrap();
-        let theirs = std::fs::canonicalize(&theirs).unwrap();
+        let theirs = hide_platform::fs::identity::canonical(&theirs).unwrap();
         assert_eq!(other_command(&theirs, &mine), Some(theirs.clone()));
         assert_eq!(other_command(&mine, &mine), None);
         assert_eq!(other_command(&folder.path().join("gone"), &mine), None);
@@ -138,7 +138,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let folder = tempfile::tempdir().unwrap();
-        let folder = std::fs::canonicalize(folder.path()).unwrap();
+        let folder = hide_platform::fs::identity::canonical(folder.path()).unwrap();
         let (state, home) = (folder.join("state"), folder.join("home"));
         let stand_in = |root: &Path| {
             let current = root.join(hide_kit::CURRENT);

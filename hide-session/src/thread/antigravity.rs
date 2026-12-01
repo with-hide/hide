@@ -215,7 +215,7 @@ fn tool_call(id: String, call: &Value) -> Call {
 fn outcome(record: &Value, content: &str) -> Outcome<'static> {
     let body = content
         .lines()
-        .skip_while(|line| line.starts_with("Created At: ") || line.starts_with("Completed At: "))
+        .skip_while(|line| crate::antigravity::timing_line(line))
         .collect::<Vec<_>>()
         .join("\n");
     let exit = body

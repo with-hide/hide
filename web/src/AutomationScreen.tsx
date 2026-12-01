@@ -9,7 +9,7 @@ import { AutomationForm, EXAMPLE_WORDS } from "./AutomationForm";
 import { type Words, RecordWords, ToneMark, useWords } from "./automationMarks";
 import { RunSummary } from "./AutomationRunSummary";
 import { settledPlace } from "./automationPlace";
-import { viewRun } from "./automationRunView";
+import { sayViewing } from "./terminalViewing";
 import { automationGroups } from "./automationGroups";
 import { isOnce, lastResult, onceTaken, onceText, untilText, pauseReasonText, recentSpendText, lineTime, recordText, scheduleText, scheduleWithDate, spendText, whenText } from "./automationWords";
 import { AgentLogo } from "./components/agent-logo";
@@ -706,7 +706,7 @@ function RunView({ automation, run, actions }: { automation: Automation; run: Ex
     if (openable) opening.open();
   }, [live, openable, opening]);
   // Said again well inside the core's hold, so a terminal watched longer than it stays open (B15).
-  useEffect(() => (live ? viewRun((on) => actions.automationRunViewing(automation.id, run.number, on, on ? null : before.current)) : undefined), [actions, automation.id, run.number, live]);
+  useEffect(() => (live ? sayViewing((on) => actions.automationRunViewing(automation.id, run.number, on, on ? null : before.current)) : undefined), [actions, automation.id, run.number, live]);
   const shown = recordText(run, words.now, words.zone, words.language, t);
   const when = whenText(run.due_unix_ms ?? run.started_at_unix_ms, words.now, words.zone, words.language, t);
   let body: ReactNode;

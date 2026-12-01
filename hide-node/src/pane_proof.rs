@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn caller_directory_reads_the_callers_working_directory() {
         let expected = hide_platform::path::to_wire(
-            &hide_platform::fs::identity::canonical(&std::env::current_dir().unwrap()).unwrap(),
+            &hide_platform::fs::identity::canonical(std::env::current_dir().unwrap()).unwrap(),
         )
         .unwrap();
         assert_eq!(caller_directory(std::process::id() as i32), Ok(expected));

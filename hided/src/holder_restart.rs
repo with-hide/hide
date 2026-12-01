@@ -96,7 +96,7 @@ fn launch(state_dir: &Path) -> Result<(), String> {
     let started = hide_platform::process::start_time(daemon)
         .map_err(|error| format!("this daemon's start time: {error}"))?;
     let executable = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| hide_platform::fs::identity::canonical(&path))
         .map_err(|error| error.to_string())?;
     let hide = executable
         .parent()

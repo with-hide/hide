@@ -163,7 +163,7 @@ fn assert_activity(answer: &Value, path: &Path) {
 #[test]
 fn serve_dispatches_activity_success_and_path_free_refusals() {
     let home = tempfile::tempdir().unwrap();
-    let home_path = home.path().canonicalize().unwrap();
+    let home_path = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let claude = transcript(&home_path, "claude");
     let codex = transcript(&home_path, "codex");
     let outside = home_path.join("private-outside.jsonl");
@@ -211,7 +211,7 @@ fn serve_dispatches_activity_success_and_path_free_refusals() {
 #[test]
 fn serve_preserves_kit_protocol_alongside_activity() {
     let home = tempfile::tempdir().unwrap();
-    let home_path = home.path().canonicalize().unwrap();
+    let home_path = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let codex = transcript(&home_path, "codex");
     // A disposable copy has the kit's real install layout, never an installed helper.
     let build = home_path.join("fixture-helper/0123456789abcdef");

@@ -41,7 +41,7 @@ pub fn of_daemon(pinned: Option<&str>) -> Result<String, String> {
 /// This process's build.
 pub fn of_current_exe() -> Result<String, String> {
     let exe = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| hide_platform::fs::identity::canonical(&path))
         .map_err(|error| format!("the daemon's executable could not be found: {error}"))?;
     of_file(&exe)
 }

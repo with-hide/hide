@@ -4566,7 +4566,7 @@ mod tests {
         terminal.write(text.as_bytes());
         let started = std::time::Instant::now();
         let target = terminal.viewport_link_target(0, 0).unwrap();
-        eprintln!("million-byte token lookup: {:?}", started.elapsed());
+        println!("million-byte token lookup: {:?}", started.elapsed());
         assert!(target.is_none());
     }
 

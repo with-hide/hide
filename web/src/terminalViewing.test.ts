@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { viewRun } from "./automationRunView";
+import { sayViewing } from "./terminalViewing";
 
-// PRD automations B15: the core holds a viewing 30 minutes unless it hears it again.
+// PRD automations B15 and Desk's terminal: the core holds a viewing 30 minutes unless it hears it again.
 const CORE_HOLD_MS = 30 * 60_000;
 
-describe("a shown run's terminal", () => {
+describe("a terminal shown outside its tab", () => {
   afterEach(() => vi.useRealTimers());
 
   it("is said again before the core's hold runs out, and no longer once the view leaves", () => {
     vi.useFakeTimers();
     const said: { on: boolean; at: number }[] = [];
-    const stop = viewRun((on) => said.push({ on, at: Date.now() }));
+    const stop = sayViewing((on) => said.push({ on, at: Date.now() }));
     vi.advanceTimersByTime(2 * CORE_HOLD_MS);
     const ons = said.filter((word) => word.on).map((word) => word.at);
     expect(ons.length).toBeGreaterThan(1);

@@ -247,6 +247,95 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     Value::Object(kept)
 }
 
+/// What a subagent handed back, as a background end's line keeps it; a
+/// longer answer is cut on a character and marked `truncated`, as a session's
+/// thread marks a text it cut.
+const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
+
+/// Where Desk's agent's background work started or ended, as its own record
+/// says it (`hide_session::thread`, the reader a session's conversation is
+/// read by): the reader's `bg:<task>` update, a `tool_call` with
+/// `_meta.hide.background_end` or a `tool_call_update` with
+/// `_meta.hide.background_start`, kept as a turn's line with each word cut
+/// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
+/// stays under [`MAX_LINE_BYTES`]. `None` for any other update; the one
+/// place Desk decides what is a mark (`record.rs` keeps what this keeps).
+/// The facts are the reader's (`Thread::background_end` in
+/// `hide-session/src/thread/build.rs`); a test reads a real record through
+/// the reader to hold the two lists equal.
+pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::{Map, Value, json};
+    let hide = update.pointer("/_meta/hide")?;
+    let (mark, facts) = ["background_end", "background_start"]
+        .into_iter()
+        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+    let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
+    let mut kept_facts = Map::new();
+    for (key, value) in facts {
+        let value = match key.as_str() {
+            "description" => word(value, MAX_CALL_TEXT_BYTES),
+            "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
+            "exit_code" | "duration_ms" | "tool_uses" => value.is_number().then(|| value.clone()),
+            _ => None,
+        };
+        if let Some(value) = value {
+            kept_facts.insert(key.clone(), value);
+        }
+    }
+    let mut kept_hide = Map::new();
+    if let Some(at) = hide.get("at_ms").filter(|at| at.is_u64()) {
+        kept_hide.insert("at_ms".into(), at.clone());
+    }
+    kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    let mut kept = Map::new();
+    for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
+        if let Some(value) = update
+            .get(key)
+            .and_then(|value| word(value, MAX_CALL_WORD_BYTES))
+        {
+            kept.insert(key.into(), value);
+        }
+    }
+    if update.get("title").is_some() {
+        kept.insert("title".into(), json!(""));
+    }
+    let answer = update
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|item| Some((item.pointer("/content/text")?.as_str()?, item)));
+    if let Some((text, item)) = answer {
+        let cut = text.len() > MAX_BACKGROUND_OUTPUT_BYTES
+            || item.pointer("/content/_meta/hide/truncated") == Some(&json!(true));
+        let mut block =
+            json!({"type": "text", "text": cut_text(text, MAX_BACKGROUND_OUTPUT_BYTES)});
+        if cut {
+            block["_meta"] = json!({"hide": {"truncated": true}});
+        }
+        kept.insert(
+            "content".into(),
+            json!([{"type": "content", "content": block}]),
+        );
+    }
+    kept.insert("_meta".into(), json!({"hide": Value::Object(kept_hide)}));
+    Some(Value::Object(kept))
+}
+
+/// When a kept call or mark was seen (`_meta.hide.at_ms`).
+fn seen_at(call: &serde_json::Value) -> Option<u64> {
+    call.pointer("/_meta/hide/at_ms")
+        .and_then(serde_json::Value::as_u64)
+}
+
+/// When a turn's line was seen, for a call or a mark.
+fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
+    match line {
+        DeskTurnLine::Tool { call, .. } => seen_at(call),
+        DeskTurnLine::Thought { .. } | DeskTurnLine::Item { .. } => None,
+    }
+}
+
 /// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
 /// [`MAX_TURN_LINE_BYTES`]: past either the oldest goes first and is
 /// counted in `cut`.
@@ -255,9 +344,59 @@ pub(crate) struct TurnLines {
     pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
     pub cut: u32,
     bytes: usize,
+    /// When each piece of the words began, with where in them: kept only
+    /// while the turn runs (and for the read that lands as it ends), so a
+    /// mark the agent's record dates is placed where the words stood then;
+    /// the newest [`MAX_WORD_STARTS`].
+    words: std::collections::VecDeque<(u64, usize)>,
 }
 
+/// Starts of the words' pieces a turn remembers ([`TurnLines::words`]); past
+/// it the oldest goes, and a mark older than every one kept stands before
+/// the oldest piece kept.
+const MAX_WORD_STARTS: usize = 256;
+
 impl TurnLines {
+    /// The lines a finished turn left, to place one more among them.
+    fn of(
+        lines: Vec<DeskTurnLine>,
+        cut: u32,
+        words: std::collections::VecDeque<(u64, usize)>,
+    ) -> Self {
+        let bytes = lines.iter().map(DeskTurnLine::bytes).sum();
+        Self {
+            lines: std::sync::Arc::new(lines),
+            cut,
+            bytes,
+            words,
+        }
+    }
+
+    /// Words came at `at_ms`, from `offset` bytes into them: they begin a
+    /// piece when they are the first, open a paragraph (`paragraph`), or
+    /// follow a line placed since the last piece began, so a mark never
+    /// splits a sentence.
+    pub(crate) fn words(&mut self, at_ms: u64, offset: usize, paragraph: bool) {
+        let begins = match self.words.back() {
+            None => true,
+            Some(&(_, last)) if last == offset => false,
+            Some(&(_, last)) => paragraph || self.lines.last().is_some_and(|line| line.at() > last),
+        };
+        if !begins {
+            return;
+        }
+        if self.words.len() == MAX_WORD_STARTS {
+            self.words.pop_front();
+        }
+        self.words.push_back((at_ms, offset));
+    }
+
+    /// When each piece of the words began, for the read that lands after the
+    /// turn ended.
+    pub(crate) fn word_starts(&self) -> std::collections::VecDeque<(u64, usize)> {
+        self.words.clone()
+    }
+
     /// The call `call` (already [`kept_call`]) the turn made or moved, at
     /// `at` in its words: a new one joins the end, one it holds is replaced
     /// where it stands. Answers whether anything changed.
@@ -283,6 +422,51 @@ impl TurnLines {
         } else {
             self.push(DeskTurnLine::Tool { at, call });
         }
+        self.trim();
+        true
+    }
+
+    /// Where background work started or ended, `line` (already
+    /// [`kept_background`]), placed where the turn stood when the agent's
+    /// record wrote it (`_meta.hide.at_ms`, the agent's clock, which is this
+    /// machine's, since Desk's agent runs beside its core): after the words
+    /// begun before then and the calls Desk saw before then, so it reads
+    /// above the words the agent wrote after it, however late the record was
+    /// read. `written` is how far the words reach now, where a mark with no
+    /// time, or one newer than every piece, stands. A mark the turn holds
+    /// already changes nothing. Answers whether anything changed.
+    pub(crate) fn background(&mut self, line: serde_json::Value, written: usize) -> bool {
+        let same = |held: &DeskTurnLine| {
+            matches!(held, DeskTurnLine::Tool { call, .. }
+                if call.get("toolCallId") == line.get("toolCallId")
+                    && call.get("sessionUpdate") == line.get("sessionUpdate"))
+        };
+        if self.lines.iter().any(same) {
+            return false;
+        }
+        let (at, index) = match seen_at(&line) {
+            Some(when) => {
+                let at = self
+                    .words
+                    .iter()
+                    .find(|(began, _)| *began > when)
+                    .map_or(written, |(_, offset)| *offset);
+                let index = self
+                    .lines
+                    .iter()
+                    .position(|held| {
+                        held.at() > at
+                            || (held.at() == at
+                                && seen_at_line(held).is_some_and(|seen| seen > when))
+                    })
+                    .unwrap_or(self.lines.len());
+                (at, index)
+            }
+            None => (written, self.lines.len()),
+        };
+        let line = DeskTurnLine::Tool { at, call: line };
+        self.bytes += line.bytes();
+        std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
         self.trim();
         true
     }
@@ -383,6 +567,36 @@ impl Conversation {
             self.dropped += cut as u64;
         }
         self.trim_lines();
+    }
+
+    /// Where background work started or ended, read from the agent's record
+    /// after the turn that owns it ended, placed among the lines of the
+    /// reply `id` it left as [`TurnLines::background`] places it in a
+    /// running turn, by when the turn's pieces of words began (`words`).
+    /// Answers whether anything changed.
+    pub(crate) fn background(
+        &mut self,
+        id: u64,
+        words: std::collections::VecDeque<(u64, usize)>,
+        line: serde_json::Value,
+    ) -> bool {
+        let Some(DeskItem::Reply {
+            lines,
+            lines_cut,
+            text,
+            ..
+        }) = self.items.iter_mut().find(|item| item.id() == id)
+        else {
+            return false;
+        };
+        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut, words);
+        let changed = turn.background(line, text.len());
+        *lines = std::sync::Arc::unwrap_or_clone(turn.lines);
+        *lines_cut = turn.cut;
+        if changed {
+            self.trim_lines();
+        }
+        changed
     }
 
     /// Keeps the replies' lines within the turn's caps and the record's
@@ -1511,6 +1725,165 @@ mod tests {
         conversation.push(user(3, &"y".repeat(MAX_TEXT_BYTES + 1)));
         assert_eq!(conversation.items.len(), 1);
         assert_eq!(conversation.items[0].id(), 3);
+    }
+
+    /// A subagent's answer past the cap is cut and says so, its facts kept
+    /// and nothing else of the reader's update; a call that is no mark is
+    /// not kept as one.
+    #[test]
+    fn a_background_end_keeps_its_facts_and_a_subagent_s_answer_within_the_cap() {
+        let answer = "끝났어요 ".repeat(MAX_BACKGROUND_OUTPUT_BYTES / 4);
+        let end = serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a1", "title": "",
+            "kind": "think", "status": "completed", "rawOutput": "dropped",
+            "content": [{"type": "content", "content": {"type": "text", "text": answer}}],
+            "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended", "kind": "subagent",
+                "duration_ms": 1200, "tool_uses": 3, "description": "Review", "call": "toolu_9"}}}});
+        let kept = kept_background(&end).unwrap();
+        assert_eq!(kept["_meta"], end["_meta"]);
+        assert_eq!(kept.get("rawOutput"), None);
+        let block = &kept["content"][0]["content"];
+        assert_eq!(block["_meta"]["hide"]["truncated"], true);
+        let text = block["text"].as_str().unwrap();
+        assert!(answer.starts_with(text.trim_end_matches('…')));
+        let line = DeskTurnLine::Tool { at: 0, call: kept };
+        assert!(line.bytes() <= MAX_LINE_BYTES);
+        assert_eq!(kept_background(&call(1)), None);
+    }
+
+    /// Where background work ended stands where the turn stood when the
+    /// record wrote it: before the call Desk saw later, after the words
+    /// begun before it and never inside a sentence; one newer than every
+    /// piece, or with no time, at the words' end; once only.
+    #[test]
+    fn a_background_mark_stands_where_the_turn_stood_when_the_record_wrote_it_once() {
+        let mark = |task: &str, at_ms: Option<u64>| {
+            let mut hide = serde_json::json!({"background_end": {"result": "ended"}});
+            if let Some(at_ms) = at_ms {
+                hide["at_ms"] = at_ms.into();
+            }
+            kept_background(&serde_json::json!({"sessionUpdate": "tool_call",
+                "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}}))
+            .unwrap()
+        };
+        let call_at = |id: usize, at_ms: u64| {
+            kept_call(
+                &serde_json::json!({"toolCallId": format!("c{id}"), "title": "Bash", "kind": "execute",
+                    "status": "completed"}),
+                at_ms,
+            )
+        };
+        let mut turn = TurnLines::default();
+        turn.words(100, 0, false);
+        turn.call(10, call_at(1, 150));
+        turn.words(200, 10, false);
+        // The same sentence going on begins no piece.
+        turn.words(210, 30, false);
+        turn.words(300, 50, true);
+        turn.call(80, call_at(2, 400));
+        assert!(turn.background(mark("a", Some(120)), 90));
+        assert!(turn.background(mark("b", Some(250)), 90));
+        assert!(turn.background(mark("e", Some(205)), 90));
+        assert!(turn.background(mark("c", Some(500)), 90));
+        assert!(turn.background(mark("d", None), 90));
+        assert!(!turn.background(mark("a", Some(120)), 95));
+        let read: Vec<(usize, &str)> = turn
+            .lines
+            .iter()
+            .map(|line| match line {
+                DeskTurnLine::Tool { at, call } => (*at, call["toolCallId"].as_str().unwrap()),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (10, "bg:a"),
+                (10, "c1"),
+                (50, "bg:e"),
+                (50, "bg:b"),
+                (80, "c2"),
+                (90, "bg:c"),
+                (90, "bg:d")
+            ]
+        );
+    }
+
+    /// Past [`MAX_WORD_STARTS`] the oldest piece goes, and a mark older
+    /// than every piece kept stands before the oldest kept.
+    #[test]
+    fn a_turn_remembers_its_newest_word_starts_only() {
+        let mut turn = TurnLines::default();
+        for piece in 0..=MAX_WORD_STARTS {
+            turn.words(10 + 10 * piece as u64, piece, true);
+        }
+        assert_eq!(turn.word_starts().len(), MAX_WORD_STARTS);
+        let mark = kept_background(
+            &serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a",
+            "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended"}}}}),
+        )
+        .unwrap();
+        assert!(turn.background(mark, 300));
+        assert_eq!(turn.lines[0].at(), 1);
+    }
+
+    /// What Desk keeps of the reader's own output for a real Claude Code
+    /// record (hide-session's sample, cut from real records): each mark
+    /// with every fact the reader wrote, its time and a subagent's answer,
+    /// and nothing of any other update; a fact the reader adds or renames
+    /// fails here before Desk alone draws it blank.
+    #[test]
+    fn desk_keeps_every_fact_the_reader_writes_for_a_real_claude_code_record() {
+        let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+        let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../hide-session/tests/fixtures/thread/background-end/claude-2.1.332/projects/-work-app/{id}.jsonl"
+        ));
+        let home = tempfile::tempdir().unwrap();
+        let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
+        let cwd = root.join("app");
+        std::fs::create_dir(&cwd).unwrap();
+        let path = root.join(format!(".claude/projects/-work-app/{id}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            std::fs::read_to_string(sample)
+                .unwrap()
+                .replace("/work/app", cwd.to_str().unwrap()),
+        )
+        .unwrap();
+        let page = hide_session::thread::read_thread(
+            &hide_session::Accounts::new(&root),
+            hide_session::Agent::Claude,
+            Some(&path),
+            &hide_session::SessionReadScope {
+                id: id.into(),
+                cwd: cwd.to_str().unwrap().into(),
+            },
+            None,
+        )
+        .unwrap();
+        let mut ends = 0;
+        for update in &page.updates {
+            let update = serde_json::to_value(update).unwrap();
+            let hide = &update["_meta"]["hide"];
+            let mark = ["background_end", "background_start"]
+                .into_iter()
+                .find(|mark| hide.get(*mark).is_some());
+            let kept = kept_background(&update);
+            let Some(mark) = mark else {
+                assert_eq!(kept, None, "{update}");
+                continue;
+            };
+            let kept = kept.unwrap();
+            assert_eq!(kept["_meta"]["hide"][mark], hide[mark], "{update}");
+            assert_eq!(kept["_meta"]["hide"]["at_ms"], hide["at_ms"]);
+            assert_eq!(kept["toolCallId"], update["toolCallId"]);
+            assert_eq!(
+                kept.pointer("/content/0/content/text"),
+                update.pointer("/content/0/content/text")
+            );
+            ends += usize::from(mark == "background_end");
+        }
+        assert_eq!(ends, 5);
     }
 
     fn call(id: usize) -> serde_json::Value {

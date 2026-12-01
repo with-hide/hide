@@ -169,8 +169,8 @@ mod sys {
         }
         // A junction leads to the absolute form of what it was made with.
         match (
-            canonical(&absolute(&destination, link)),
-            canonical(&absolute(target, link)),
+            canonical(absolute(&destination, link)),
+            canonical(absolute(target, link)),
         ) {
             (Ok(found), Ok(wanted)) => found == wanted,
             _ => false,

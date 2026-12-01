@@ -52,7 +52,7 @@ pub(super) struct Machine {
 impl Machine {
     pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         let bin = root.join("bin");
         std::fs::create_dir_all(&home).unwrap();

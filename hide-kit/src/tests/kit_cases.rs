@@ -2276,7 +2276,7 @@ fn exercise_external_state_override(key: &str) {
             "system alias through account link",
         ] {
             let outside = tempfile::tempdir().unwrap();
-            let root = std::fs::canonicalize(outside.path()).unwrap();
+            let root = hide_platform::fs::identity::canonical(outside.path()).unwrap();
             let parent = root.join("state-parent");
             let leaf = if key == "HIDE_STATE_DIR" {
                 "state"

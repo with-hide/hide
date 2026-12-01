@@ -1960,7 +1960,7 @@ mod tests {
                 NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
             ));
             std::fs::create_dir_all(root.join("main")).unwrap();
-            let root = std::fs::canonicalize(root).unwrap();
+            let root = hide_platform::fs::identity::canonical(root).unwrap();
             let main = root.join("main");
             git(&main, &["init", "-b", "main"]).unwrap();
             std::fs::write(main.join("tracked"), "keep").unwrap();

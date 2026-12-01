@@ -8,11 +8,15 @@
 //! their Settings pages' events use (`settings_copy_apply`), so each keeps
 //! its own checks. The profiles go first, through the node as `hide agent
 //! profile` changes them and off the lock, since the models and Hide AI name
-//! profiles by name. What is left to do here is read again before each
+//! profiles by name. The store of skills and MCP servers is asked for once
+//! it is chosen, off the lock (`CoreLink::store`), and taken in by this
+//! machine's own kit worker as one pass; its row, and the copy, end when
+//! that pass answers. What is left to do here is read again before each
 //! publish from what this machine already knows.
 //!
-//! On the machine copied from (A): its core hands [`Settings`] only to a
-//! machine it holds an active grant to open (`access::settings_admit`).
+//! On the machine copied from (A): its core hands [`Settings`] and its
+//! store only to a machine it holds an active grant to open
+//! (`access::settings_admit`).
 
 use std::time::Duration;
 
@@ -24,13 +28,20 @@ use super::appearance::AppearanceSet;
 use super::look::LookScreen;
 use crate::agent_profiles::ProfileCommand;
 use crate::settings_copy::{
-    AgentOn, AiItem, Appearance, CopyRow, CopyState, FollowUp, HideAi, IssueLink, Item, Labs,
-    Mission, Model, Outcome, Profile, Settings, SettingsCopy, SleepAfter,
+    AgentOn, AiItem, Appearance, Applying, CopyRow, CopyState, FollowUp, HideAi, IssueLink, Item,
+    Labs, Mission, Model, NotCopied, Outcome, Profile, RowFailure, Settings, SettingsCopy,
+    SleepAfter, StoreItem,
 };
 
 /// How long the other machine's core has to hand its settings: a read
 /// crossing two machines (`peer_core::READ_WITHIN`).
 const ASK_WITHIN: Duration = Duration::from_secs(15);
+
+/// How long the other machine has to read its store and hand it over: its
+/// kit worker reads it after any work it has (a store pass may fetch for
+/// three minutes, `kit::STORE_TIMEOUT`), and up to the 30 MiB one copy
+/// carries crosses after.
+const STORE_WITHIN: Duration = Duration::from_secs(6 * 60);
 
 /// `settings_copy_ask`: a view asks for its machine's settings. It names
 /// nothing: the machine is the view's own, which hided says.
@@ -173,9 +184,35 @@ impl Runtime {
                 closes_instruction: ui.issue_settings.closes_instruction,
             }),
             labs: self.desk_enabled().map(|desk| Labs { desk }),
+            skills: self.copyable_store(),
             agents,
             profiles,
         }
+    }
+
+    /// This machine's store of skills and MCP servers as its last report
+    /// lists it; nothing while it was not read.
+    fn copyable_store(&self) -> Option<Vec<StoreItem>> {
+        let report = self
+            .kit_states
+            .get(self.node.as_str())?
+            .store
+            .as_ref()
+            .filter(|report| report.refused.is_none())?;
+        Some(
+            report
+                .items
+                .iter()
+                .map(|item| StoreItem {
+                    kind: item.kind,
+                    name: item.name.clone(),
+                    source: item.source.carried(),
+                    on: item.on,
+                    off_for: item.off_for.clone(),
+                    digest: item.digest.clone(),
+                })
+                .collect(),
+        )
     }
 
     /// A folder written so it names the same place on another machine:
@@ -246,6 +283,7 @@ impl Runtime {
                 from: None,
                 rows: Vec::new(),
                 follow_ups: Vec::new(),
+                applying: None,
             },
         );
         let (Some(link), Some(context)) = (self.core_link(), self.worker_context.clone()) else {
@@ -316,10 +354,13 @@ impl Runtime {
                             same: same(item, &from, &here),
                             outcome: None,
                             not_installed: not_installed(item, &from, own),
+                            not_copied: Vec::new(),
+                            failure: None,
                         })
                         .collect(),
                     from: Some(from),
                     follow_ups: Vec::new(),
+                    applying: None,
                 }
             }
             Err(code) => {
@@ -329,6 +370,7 @@ impl Runtime {
                     from: None,
                     rows: Vec::new(),
                     follow_ups: Vec::new(),
+                    applying: None,
                 }
             }
         };
@@ -368,17 +410,31 @@ impl Runtime {
             .filter(|row| chosen.contains(&row.item))
         {
             row.outcome = None;
+            row.not_copied.clear();
+            row.failure = None;
         }
+        copy.applying = Some(Applying {
+            chosen: chosen.clone(),
+            ..Applying::default()
+        });
         let profiles = match chosen.contains(&Item::Profiles) {
             true => self.profile_commands(from.profiles.as_deref().unwrap_or_default()),
             false => Vec::new(),
         };
-        let Some(context) = self.worker_context.clone().filter(|_| !profiles.is_empty()) else {
+        let store = chosen.contains(&Item::Skills);
+        if profiles.is_empty() && !store {
+            self.finish_settings_copy(&key, &chosen, Vec::new(), None);
+            return true;
+        }
+        let link = self.core_link();
+        let Some(context) = self.worker_context.clone() else {
+            let unavailable = "runtime_unavailable".to_owned();
             let refused = match profiles.is_empty() {
                 true => Vec::new(),
-                false => vec!["runtime_unavailable".to_owned()],
+                false => vec![unavailable.clone()],
             };
-            self.finish_settings_copy(&key, &chosen, refused);
+            let store = store.then_some(Err(unavailable));
+            self.finish_settings_copy(&key, &chosen, refused, store);
             return true;
         };
         let node = self.node.as_str().to_owned();
@@ -405,19 +461,40 @@ impl Runtime {
                         refused.push(code);
                     }
                 }
+                // The other machine's store, read there, handed over a
+                // stream of its own and read here as its export once, off
+                // the lock.
+                let store = store.then(|| {
+                    let bytes = match &link {
+                        Some(link) => link.store(&applying, STORE_WITHIN),
+                        None => Err("machine_unavailable".to_owned()),
+                    }?;
+                    serde_json::from_slice::<hide_kit::store::StoreExport>(&bytes)
+                        .map_err(|_| "invalid_response".to_owned())
+                });
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
                 };
                 let changed = runtime
                     .lock()
-                    .map(|mut runtime| runtime.finish_settings_copy(&applying, &items, refused))
+                    .map(|mut runtime| {
+                        runtime.finish_settings_copy(&applying, &items, refused, store)
+                    })
                     .unwrap_or(false);
                 if changed {
                     context.notifier.notify();
                 }
             });
         if let Err(error) = spawned {
-            self.finish_settings_copy(&key, &chosen, vec![error.to_string()]);
+            log(
+                "settings_copy.not_started",
+                &key,
+                json!({"reason": error.to_string()}),
+            );
+            let store = chosen
+                .contains(&Item::Skills)
+                .then(|| Err("thread_unavailable".to_owned()));
+            self.finish_settings_copy(&key, &chosen, vec![error.to_string()], store);
         }
         true
     }
@@ -476,12 +553,15 @@ impl Runtime {
 
     /// Writes the chosen items other than the profiles, which went first,
     /// and says how each ended: it now reads as the other machine's, or it
-    /// failed, and why is logged.
+    /// failed, and why is logged. The other machine's store, when it was
+    /// chosen and came, is queued for this machine's kit worker, and the
+    /// copy ends when that pass answers ([`Runtime::settings_copy_store_ended`]).
     pub(super) fn finish_settings_copy(
         &mut self,
         key: &str,
         chosen: &[Item],
         refused: Vec<String>,
+        store: Option<Result<hide_kit::store::StoreExport, String>>,
     ) -> bool {
         let Some(from) = self
             .snapshot
@@ -497,14 +577,17 @@ impl Runtime {
         if !refused.is_empty() {
             failed.push((Item::Profiles, refused.join(",")));
         }
-        for item in chosen.iter().filter(|item| **item != Item::Profiles) {
+        for item in chosen
+            .iter()
+            .filter(|item| !matches!(item, Item::Profiles | Item::Skills))
+        {
             if let Err(code) = self.write_item(*item, &from) {
                 failed.push((*item, code));
             }
         }
+        let skills = store.map(|store| self.take_in_store(key, store));
         let here = self.copyable_settings();
         let own = self.own_kit_agents().to_vec();
-        let (mut copied, mut not_copied) = (0, 0);
         let Some(copy) = self.snapshot.status.settings_copy.get_mut(key) else {
             return true;
         };
@@ -514,16 +597,19 @@ impl Runtime {
             if !chosen.contains(&row.item) {
                 continue;
             }
+            if row.item == Item::Skills {
+                // Its store pass answers it, unless it ended here.
+                if let Some(Some(ended)) = &skills {
+                    settle_skills(row, ended.clone());
+                }
+                continue;
+            }
             let refused = failed.iter().any(|(item, _)| *item == row.item);
             // The kit's switch is queued, and its row says when it is done.
             let written = !refused && (row.item == Item::Agents || row.same);
             row.outcome = Some(match written {
-                true => {
-                    copied += 1;
-                    Outcome::Copied
-                }
+                true => Outcome::Copied,
                 false => {
-                    not_copied += 1;
                     if !refused {
                         failed.push((row.item, "differs_after_write".to_owned()));
                     }
@@ -531,7 +617,6 @@ impl Runtime {
                 }
             });
         }
-        copy.state = CopyState::Applied;
         if !failed.is_empty() {
             let failed: Vec<Value> = failed
                 .iter()
@@ -539,16 +624,175 @@ impl Runtime {
                 .collect();
             log("settings_copy.items_failed", key, json!(failed));
         }
+        if !matches!(skills, Some(None)) {
+            self.close_settings_copy(key);
+        }
+        true
+    }
+
+    /// The other machine's store as it came: queued for this machine's kit
+    /// worker as one pass (`None`, the row waits for it), or how the row
+    /// ends now: every item the other machine left out failing alone, or
+    /// the whole row with why.
+    fn take_in_store(
+        &mut self,
+        key: &str,
+        store: Result<hide_kit::store::StoreExport, String>,
+    ) -> Option<Result<Vec<NotCopied>, RowFailure>> {
+        let export = match store {
+            Ok(export) => export,
+            Err(code) => {
+                log("settings_copy.store_not_handed", key, json!({"code": code}));
+                // A link that dropped, a wait that ran out or a machine that
+                // no longer lets this one in says the copy did not get
+                // through; anything else (no kit there, a store past what
+                // one copy carries, one this build cannot read, no room)
+                // says it failed, since trying the link again changes
+                // nothing.
+                let failure = match code.as_str() {
+                    "machine_unavailable"
+                    | "delivery_timeout"
+                    | "store_timeout"
+                    | "store_unavailable"
+                    | "machine_not_permitted" => RowFailure::ConnectionEnded,
+                    _ => RowFailure::Failed,
+                };
+                return Some(Err(failure));
+            }
+        };
+        if let Some(refusal) = export.refused {
+            log(
+                "settings_copy.store_refused",
+                key,
+                json!({"cause": refusal.cause, "reason": refusal.reason}),
+            );
+            return Some(Err(RowFailure::Failed));
+        }
+        let left_out: Vec<NotCopied> = export
+            .left_out
+            .into_iter()
+            .map(|left| NotCopied {
+                kind: left.kind,
+                name: left.name,
+                cause: left.refusal.cause,
+            })
+            .collect();
+        if export.items.is_empty() {
+            return Some(Ok(left_out));
+        }
+        let request = format!(
+            "settings-copy-{}-{}",
+            key.get(..16).unwrap_or(key),
+            super::kit_store::kit_store_now_ms()
+        );
+        if let Err(code) = self.receive_store(&request, export.items) {
+            log("settings_copy.store_not_queued", key, json!({"code": code}));
+            return Some(Err(RowFailure::Failed));
+        }
+        if let Some(applying) = self
+            .snapshot
+            .status
+            .settings_copy
+            .get_mut(key)
+            .and_then(|copy| copy.applying.as_mut())
+        {
+            applying.store_request = Some(request);
+            applying.left_out = left_out;
+        }
+        None
+    }
+
+    /// A store pass reached its end: when it is the one a copy waits on,
+    /// its row says what did not arrive, and the copy ends.
+    pub(super) fn settings_copy_store_ended(&mut self, answer: &crate::model::StoreAnswer) {
+        let Some((key, left_out)) =
+            self.snapshot
+                .status
+                .settings_copy
+                .iter()
+                .find_map(|(key, copy)| {
+                    let applying = copy.applying.as_ref()?;
+                    (applying.store_request.as_deref() == Some(answer.request_id.as_str()))
+                        .then(|| (key.clone(), applying.left_out.clone()))
+                })
+        else {
+            return;
+        };
+        let ended = match (&answer.refused, answer.state) {
+            (Some(refusal), _) => {
+                log(
+                    "settings_copy.store_pass_refused",
+                    &key,
+                    json!({"cause": refusal.cause, "reason": refusal.reason}),
+                );
+                Err(RowFailure::Failed)
+            }
+            (None, _) => {
+                let mut not_copied = left_out;
+                for outcome in &answer.outcomes {
+                    if let (hide_kit::store::StoreChange::Receive { item }, Some(refusal)) =
+                        (&outcome.change, &outcome.refused)
+                    {
+                        not_copied.push(NotCopied {
+                            kind: item.kind,
+                            name: item.name.clone(),
+                            cause: refusal.cause,
+                        });
+                    }
+                }
+                Ok(not_copied)
+            }
+        };
+        if let Some(row) = self
+            .snapshot
+            .status
+            .settings_copy
+            .get_mut(&key)
+            .and_then(|copy| copy.rows.iter_mut().find(|row| row.item == Item::Skills))
+        {
+            settle_skills(row, ended);
+        }
+        self.close_settings_copy(&key);
+    }
+
+    /// Every chosen row has ended: the copy is applied, counted once, and
+    /// what is left to do here is read.
+    fn close_settings_copy(&mut self, key: &str) {
+        let Some(copy) = self.snapshot.status.settings_copy.get_mut(key) else {
+            return;
+        };
+        let chosen = copy
+            .applying
+            .take()
+            .map(|applying| applying.chosen)
+            .unwrap_or_default();
+        copy.state = CopyState::Applied;
+        let ended = |outcome: Outcome| {
+            copy.rows
+                .iter()
+                .filter(|row| chosen.contains(&row.item) && row.outcome == Some(outcome))
+                .count()
+        };
+        let (copied, not_copied) = (ended(Outcome::Copied), ended(Outcome::Failed));
+        let not_arrived: Vec<Value> = copy
+            .rows
+            .iter()
+            .flat_map(|row| &row.not_copied)
+            .map(|item| json!({"kind": item.kind, "name": item.name, "cause": item.cause}))
+            .collect();
+        if !not_arrived.is_empty() {
+            log("settings_copy.store_items_failed", key, json!(not_arrived));
+        }
         if let Some(sink) = &self.product_analytics {
+            // Ten items at most, so a count always fits.
             sink.capture(crate::product_analytics::Event::SettingsCopied {
-                copied,
-                failed: not_copied,
+                copied: u8::try_from(copied).unwrap_or(u8::MAX),
+                failed: u8::try_from(not_copied).unwrap_or(u8::MAX),
             });
         }
         // The sign-ins the follow-ups read are asked again now.
         self.ask_ai_catalog_read();
         self.refresh_settings_copy();
-        true
     }
 
     /// Writes one item by the method its Settings page's event uses. An
@@ -659,7 +903,8 @@ impl Runtime {
                 }
                 Ok(())
             }
-            Item::Profiles => Ok(()),
+            // Written first and last, off the lock.
+            Item::Profiles | Item::Skills => Ok(()),
         }
     }
 
@@ -812,6 +1057,30 @@ impl Runtime {
             }
         }
 
+        // A key of an MCP server the copy brought that holds no value here.
+        let store = self.kit_states.get(node).and_then(|kit| kit.store.as_ref());
+        let brought = copy
+            .rows
+            .iter()
+            .any(|row| row.item == Item::Skills && row.outcome.is_some());
+        if brought && let Some(store) = store {
+            for wanted in from.skills.iter().flatten() {
+                if wanted.kind != hide_kit::store::ItemKind::Mcp {
+                    continue;
+                }
+                let have = store
+                    .items
+                    .iter()
+                    .find(|have| have.kind == wanted.kind && have.name == wanted.name);
+                for key in have.iter().flat_map(|have| &have.empty_keys) {
+                    push(FollowUp::McpKey {
+                        server: wanted.name.clone(),
+                        key: key.clone(),
+                    });
+                }
+            }
+        }
+
         // A code host a checkout of this machine reads as signed out.
         let checkouts = self
             .snapshot
@@ -849,6 +1118,18 @@ fn same(item: Item, from: &Settings, here: &Settings) -> bool {
         Item::SleepAfter => from.sleep_after == here.sleep_after,
         Item::IssueLink => from.issue_link == here.issue_link,
         Item::Labs => from.labs == here.labs,
+        // Each item of the other machine's store is here as a copy would
+        // leave it: the same content, switches and source.
+        Item::Skills => from.skills.iter().flatten().all(|wanted| {
+            here.skills.iter().flatten().any(|have| {
+                have.kind == wanted.kind
+                    && have.name == wanted.name
+                    && have.digest == wanted.digest
+                    && have.on == wanted.on
+                    && have.off_for == wanted.off_for
+                    && have.source == wanted.source.received()
+            })
+        }),
         // Each agent installed on both is on or off as there.
         Item::Agents => from.agents.iter().flatten().all(|wanted| {
             here.agents
@@ -895,4 +1176,18 @@ fn not_installed(
         })
         .map(|wanted| wanted.agent.clone())
         .collect()
+}
+
+/// The `skills` row as its store copy ended: copied when every item
+/// arrived, else failed with each item that did not, or with why it failed
+/// whole.
+fn settle_skills(row: &mut CopyRow, ended: Result<Vec<NotCopied>, RowFailure>) {
+    let (outcome, not_copied, failure) = match ended {
+        Ok(not_copied) if not_copied.is_empty() => (Outcome::Copied, not_copied, None),
+        Ok(not_copied) => (Outcome::Failed, not_copied, None),
+        Err(failure) => (Outcome::Failed, Vec::new(), Some(failure)),
+    };
+    row.outcome = Some(outcome);
+    row.not_copied = not_copied;
+    row.failure = failure;
 }

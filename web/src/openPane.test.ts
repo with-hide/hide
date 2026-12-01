@@ -61,7 +61,7 @@ describe.each(Object.entries(ways))("opening a pane from %s", (_way, make) => {
   });
 });
 
-it("asks again as a new request after a failed answer, still bringing the device forward", () => {
+it("asks again as a new request from the failure's Retry, still bringing the device forward", () => {
   useShellStore.setState({ rest: world("local") });
   const sent: Sent[] = [];
   const actions = createActions((event) => { sent.push(event as Sent); return true; });
@@ -70,7 +70,9 @@ it("asks again as a new request after a failed answer, still bringing the device
   const answered = world("local");
   answered.status = { ...answered.status, pane_focus_request: { request_id: first.requestId, target_pane_id: MINI_PANE, phase: "failed", message: "refused", retryable: true } } as never;
   useShellStore.setState({ rest: answered });
-  actions.retryRelation();
+  // The corner's Retry asks what the failed focus asked (`NoticeToasts`).
+  const retry = useUiStore.getState().notices.find((notice) => notice.retryFocus)!.retryFocus!;
+  actions.followRelation(retry.sourcePaneId, retry.targetPaneId, retry.label);
   expect(sent).toHaveLength(2);
   expect(sent[1]!.payload).toMatchObject({ target_id: "mini", action: "focus_pane", pane_id: MINI_PANE, focus_device: true });
   expect(sent[1]!.payload.request_id).not.toBe(first.requestId);

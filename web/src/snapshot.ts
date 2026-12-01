@@ -2613,6 +2613,10 @@ export type StoreItem = {
   /** A skill's own description, when its SKILL.md gives one. */
   description?: string | null;
   server?: McpServer | null;
+  /** The MCP server's keys that hold no value on this machine, as a copy from another machine leaves them until they are typed. */
+  empty_keys?: string[];
+  /** What another machine compares its own item with: a skill's files or an MCP server's spec, never a key value. */
+  digest?: string;
   /** The columns the operator switched off while the item is on. */
   off_for?: string[];
   cells: StoreCell[];

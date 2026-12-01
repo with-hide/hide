@@ -1760,7 +1760,7 @@ mod tests {
         let tree = |name: &str| home.path().join(name);
         let wire = |name: &str| hide_platform::path::to_wire(&tree(name)).unwrap();
         let resolved = |name: &str| {
-            hide_platform::fs::identity::canonical(&tree(name))
+            hide_platform::fs::identity::canonical(tree(name))
                 .unwrap()
                 .to_str()
                 .unwrap()

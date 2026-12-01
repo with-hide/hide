@@ -490,7 +490,7 @@ impl ReportSink for UplinkReports {
 /// The uplink this process's diagnostics go up, once a link started one.
 static DIAGNOSTICS: OnceLock<Mutex<Weak<Uplink>>> = OnceLock::new();
 
-/// A diagnostic sink for a device's node process ([`crate::diagnostics::install`]):
+/// A diagnostic sink for a device's node process (`hide_platform::diagnostic::install`):
 /// a record goes up the link that started the terminal service, since a
 /// device's own stderr reaches no log, and to stderr when there is none.
 pub fn forward_diagnostic(record: serde_json::Value) {
@@ -499,7 +499,7 @@ pub fn forward_diagnostic(record: serde_json::Value) {
         .and_then(|current| lock(current).upgrade());
     match uplink {
         Some(uplink) => uplink.push_diagnostic(record),
-        None => eprintln!("{record}"),
+        None => hide_platform::diagnostic::to_stderr(&record),
     }
 }
 

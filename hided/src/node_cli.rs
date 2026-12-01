@@ -32,7 +32,7 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
         ["serve"] => {
             // The link that started this node is where its records are read:
             // a device's own stderr reaches no log.
-            hide_node::diagnostics::install(hide_node::terminal::device::forward_diagnostic);
+            hide_platform::diagnostic::install(hide_node::terminal::device::forward_diagnostic);
             ask_for_the_helpers_folder();
             // The node's terminals ride the same link (PRD
             // core-host-node-terminal D-18).

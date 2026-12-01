@@ -240,13 +240,11 @@ pub fn list(accounts: &Accounts, agent: Agent, since_ms: u64) -> Result<Candidat
                 match entry {
                     // agy keeps tool output and artifacts beside each
                     // transcript; only the transcript is a candidate.
-                    Ok(entry) if agent == Agent::Antigravity && depth == 0 => pending.push((
-                        crate::antigravity::transcript(
-                            accounts.home(),
-                            &entry.file_name().to_string_lossy(),
-                        ),
-                        depth + 1,
-                    )),
+                    Ok(entry) if agent == Agent::Antigravity && depth == 0 => {
+                        if let Some(transcript) = crate::antigravity::listed(&entry.path()) {
+                            pending.push((transcript, depth + 1));
+                        }
+                    }
                     Ok(entry) => pending.push((entry.path(), depth + 1)),
                     Err(_) => out.skipped += 1,
                 }

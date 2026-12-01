@@ -86,7 +86,8 @@ impl KitPump {
                             (job, locked.retirement_projects(node.as_str()), profiles)
                         });
                         // The store's work runs once no kit job waits, and a
-                        // copy to a device once no store work does.
+                        // copy another machine asked for once no store work
+                        // does.
                         let store = job
                             .is_none()
                             .then(|| locked.take_local_store_job())
@@ -105,9 +106,9 @@ impl KitPump {
                     drop(core);
                     let stored =
                         store.map(|store| call_store(link.as_ref(), &store, LOCAL_CLI_DIR));
-                    let exported = export.map(|device| {
+                    let exported = export.map(|key| {
                         let read = export_store(link.as_ref());
-                        (device, read)
+                        (key, read)
                     });
                     let mut applied = false;
                     let mut profiles_due = false;
@@ -153,8 +154,8 @@ impl KitPump {
                             Some(answered) => locked.ingest_store_answer(node.as_str(), answered),
                             None => false,
                         };
-                        if let Some((device, read)) = exported {
-                            changed |= locked.ingest_store_export(&device, read);
+                        if let Some((key, read)) = exported {
+                            locked.ingest_store_export(&key, read);
                         }
                         changed |= match &report {
                             Some(Ok(report)) => locked.ingest_kit_report(node.as_str(), report),
@@ -427,9 +428,9 @@ fn call_store(link: &dyn NodeLink, job: &StoreJob, cli_dir: &str) -> crate::runt
     }
 }
 
-/// Reads this Mac's store for a copy to a device (B28), with the runtime
-/// lock released. The answer holds files and key values: it is handed on as
-/// it is and never logged.
+/// Reads this machine's store for a copy another machine asked for (B28,
+/// mission-121), with the runtime lock released. The answer holds files: it
+/// is handed on as it is and never logged.
 fn export_store(link: &dyn NodeLink) -> Result<hide_kit::store::StoreExport, String> {
     let kit = hide_node_link::protocol::Call::Kit {
         action: hide_node_link::protocol::KitAction::StoreExport,

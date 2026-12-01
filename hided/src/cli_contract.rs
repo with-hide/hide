@@ -1299,6 +1299,7 @@ pub const COMMANDS: &[Spec] = &[
             "brief_not_submitted",
             "spawn_incomplete",
             "mission_brief_missing",
+            "mission_spawn_parent_required",
             "mission_node_held",
             "mission_gate_before_start",
             "mission_machine_node_refused",

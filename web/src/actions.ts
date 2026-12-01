@@ -35,7 +35,8 @@ import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agen
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
 import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
-import { RELATION_ANSWER_TIMEOUT_MS, relationState } from "./lineage";
+import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
+import { failRelation, RELATION_NOTICE } from "./relationAnswer";
 import { frontDeviceId, localDeviceId, railShown } from "./devices";
 import { machineName, windowDeviceId } from "./screenMachine";
 import { allAgents, boardProjects } from "./navigation";
@@ -100,7 +101,7 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -467,14 +468,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const followRelation = (sourcePaneId: string, targetPaneId: string, label: string) => {
     // This computer's work on a paired machine opens in that machine's tile, as every open of it does (D-55).
     if (showOwnWorkThere(targetPaneId)) return;
-    const current = ui().relation;
-    if (current?.targetPaneId === targetPaneId && relationState(current, rest()?.status?.pane_focus_request, translate)?.phase === "pending") return;
+    if (ui().relation?.targetPaneId === targetPaneId) return;
     const requestId = remoteRequestId();
+    // A new ask makes an earlier one's failure in the corner moot.
+    ui().dismissNotices((notice) => notice.key === RELATION_NOTICE);
     ui().setRelation({ requestId, sourcePaneId, targetPaneId, label });
     setTimeout(() => {
       const asked = ui().relation;
-      if (asked?.requestId !== requestId || relationState(asked, rest()?.status?.pane_focus_request, translate)?.phase !== "pending") return;
-      ui().setRelation({ ...asked, timedOut: true });
+      if (asked?.requestId === requestId) failRelation(asked, translate("agents.relation.timeout", { name: label }), true);
     }, RELATION_ANSWER_TIMEOUT_MS);
     ui().setScreen({ kind: "workspace" });
     dispatch(openPaneEvent(targetPaneId, { requestId, report: true }).event);
@@ -1938,11 +1939,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "kit_store", payload: { device_id: deviceId, request_id: requestId, changes } });
     },
 
-    /** [이 Mac에서 복사] for a device (B28): this Mac's store goes to that device's; the answer lands under `requestId`. */
-    copyStore(deviceId: string, requestId: string) {
-      dispatch({ schema_version: 2, kind: "kit_store_copy", payload: { device_id: deviceId, request_id: requestId } });
-    },
-
     /**
      * The operator's answer to an install or update an agent asked for (B32):
      * `confirm` false declines it; an MCP's key values typed on the confirm
@@ -2160,16 +2156,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     followRelation,
-
-    /** Asks for the failed relationship focus again, as a new request. */
-    retryRelation() {
-      const relation = ui().relation;
-      if (relation) followRelation(relation.sourcePaneId, relation.targetPaneId, relation.label);
-    },
-
-    dismissRelation() {
-      ui().setRelation(null);
-    },
 
     dismissOpening() {
       ui().setOpening(null);
@@ -2460,6 +2446,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "automation_run_result_open", payload: { id, run, key } });
     },
     /** The detail shows the run's terminal (`on`), or no longer does: while it does, the core keeps that terminal open (B15). */
+    /** A pane's terminal this window shows outside its tab, the session's beside Desk, or no longer (`terminalViewing.ts`). */
+    paneViewing(paneId: string, on: boolean) {
+      dispatch({ schema_version: 2, kind: "pane_viewing", payload: { pane_id: paneId, on } });
+    },
+
     automationRunViewing(id: string, run: number, on: boolean, restore: string | null = null) {
       dispatch({ schema_version: 2, kind: "automation_run_viewing", payload: { id, run, on, ...(restore ? { restore } : {}) } });
     },
@@ -2926,15 +2917,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       else this.focusPane(paneId);
     },
 
-    /** The shared chord opens Desk's adjacent terminal, or toggles the focused pane in place. */
+    /**
+     * The shared chord toggles a session's conversation and its terminal in place: the session panel beside Desk
+     * (its terminal drawn there, `deskRoom.terminal`), or the focused pane.
+     */
     deskTerminal() {
       const state = ui();
       if (state.screen?.kind === "desk") {
         const pane = state.deskRoom.session;
         if (!pane) return;
-        useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
-        state.setDeskReturn(pane);
-        return this.openAgent(pane);
+        if (!state.deskRoom.terminal) useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
+        state.setDeskRoom(toggleDeskTerminal);
+        return;
       }
       const owner = keyboardOwner();
       const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;

@@ -1196,14 +1196,11 @@ fn new_id(file: &File, kind: &str, name: &str) -> ProfileId {
 }
 
 fn log(kind: &str, reason: &str) {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "profiles",
-            "kind": kind,
-            "reason": reason,
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "profiles",
+        "kind": kind,
+        "reason": reason,
+    }));
 }
 
 #[cfg(test)]

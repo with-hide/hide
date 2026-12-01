@@ -71,7 +71,7 @@ fn native_png_render_scale_profile() {
                 }
             }
             samples.sort_unstable();
-            eprintln!("native PNG panes={count} forwarding={forwarding} median_us={} p95_us={} png_bytes={}", samples[30], samples[57], png.len());
+            println!("native PNG panes={count} forwarding={forwarding} median_us={} p95_us={} png_bytes={}", samples[30], samples[57], png.len());
         }
     }
 }

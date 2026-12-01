@@ -869,15 +869,12 @@ fn kept_file(folder: &Path, root: &Path) -> PathBuf {
 
 /// One record of the memo's file for `root` on the node's error stream.
 fn kept_record(kind: &str, root: &Path, reason: &str) {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "worktrees",
-            "kind": kind,
-            "root": root,
-            "reason": reason,
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "worktrees",
+        "kind": kind,
+        "root": root,
+        "reason": reason,
+    }));
 }
 
 /// What `root`'s file keeps: nothing when there is none, and nothing with
@@ -2445,16 +2442,13 @@ fn forget_agent_trust(checkout: &Path) {
             stop: &stop,
         };
         if let Err(failure) = folder_trust::forget(agent, &home, checkout, tools) {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "worktree_removal",
-                    "kind": "agent_trust_kept",
-                    "agent": agent.label(),
-                    "checkout": checkout,
-                    "reason": failure.message(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "worktree_removal",
+                "kind": "agent_trust_kept",
+                "agent": agent.label(),
+                "checkout": checkout,
+                "reason": failure.message(),
+            }));
         }
     }
 }
@@ -2522,17 +2516,14 @@ fn set_aside(root: &Path, common: &Path, checkout: &Path, force: bool) -> Option
         let attempt = entry
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
-        eprintln!(
-            "{}",
-            serde_json::json!({
-                "component": "worktree_removal",
-                "kind": "set_aside_refused",
-                "checkout": checkout,
-                "attempt": attempt,
-                "os_error": error.raw_os_error(),
-                "message": error.to_string(),
-            })
-        );
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "worktree_removal",
+            "kind": "set_aside_refused",
+            "checkout": checkout,
+            "attempt": attempt,
+            "os_error": error.raw_os_error(),
+            "message": error.to_string(),
+        }));
         #[cfg(windows)]
         record_holders(checkout, attempt);
         return None;
@@ -2608,7 +2599,7 @@ fn holders_line(checkout: &Path, attempt: &Option<String>, detail: serde_json::V
     if let (Some(record), Some(detail)) = (record.as_object_mut(), detail.as_object()) {
         record.extend(detail.clone());
     }
-    eprintln!("{record}");
+    hide_platform::diagnostic!(record);
 }
 
 /// Records who holds the folder a rename was refused for, as a line of its own
@@ -2781,15 +2772,12 @@ pub fn sweep_trash(trash: &Path) {
                     if let Err(error) = result
                         && error.kind() != std::io::ErrorKind::NotFound
                     {
-                        eprintln!(
-                            "{}",
-                            serde_json::json!({
-                                "component": "worktree_trash",
-                                "kind": "delete_failed",
-                                "entry": path,
-                                "message": error.to_string(),
-                            })
-                        );
+                        hide_platform::diagnostic!(serde_json::json!({
+                            "component": "worktree_trash",
+                            "kind": "delete_failed",
+                            "entry": path,
+                            "message": error.to_string(),
+                        }));
                     }
                 }
             });
@@ -3292,7 +3280,9 @@ mod measure_tests {
     impl Fixture {
         fn new(linked: &[&str]) -> Self {
             let folder = tempfile::tempdir().unwrap();
-            let root = std::fs::canonicalize(folder.path()).unwrap().join("repo");
+            let root = hide_platform::fs::identity::canonical(folder.path())
+                .unwrap()
+                .join("repo");
             std::fs::create_dir_all(&root).unwrap();
             run(&root, &["init", "-q", "-b", "main"]);
             run(&root, &["commit", "-q", "--allow-empty", "-m", "initial"]);

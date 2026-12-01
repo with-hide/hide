@@ -28,7 +28,7 @@ pub(super) fn device_home() -> (tempfile::TempDir, PathBuf) {
     let outer = tempfile::tempdir().unwrap();
     let home = outer.path().join("home");
     std::fs::create_dir_all(home.join("projects")).unwrap();
-    let home = home.canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(&home).unwrap();
     (outer, home)
 }
 

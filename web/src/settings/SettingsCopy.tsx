@@ -19,6 +19,7 @@ import {
   copyGroups,
   copyingPeer,
   copyOutcome,
+  failedWords,
   firstChoice,
   followUpLines,
   itemLabel,
@@ -32,6 +33,7 @@ import {
   type SettingsCopyRow,
 } from "../settingsCopy";
 import { useShellStore } from "../store";
+import type { FollowUpTarget } from "../ui";
 import { FixCommand } from "./FixCommand";
 import { SignInCommand } from "./SignInCommand";
 import { useAgentsDemand } from "./useAgentsDemand";
@@ -42,7 +44,7 @@ import { useAgentsDemand } from "./useAgentsDemand";
  * when either side runs a build without the copy. `server` is the computer
  * this screen is, as the window names it.
  */
-export function SettingsCopyButton({ actions, server, onOpenProfile }: { actions: Actions; server: string; onOpenProfile: (agent: string, name: string) => void }) {
+export function SettingsCopyButton({ actions, server, onOpenFollowUp }: { actions: Actions; server: string; onOpenFollowUp: (target: FollowUpTarget) => void }) {
   const { t } = useInterfaceTranslation();
   const peer = useShellStore((s) => copyingPeer(s.rest?.navigator?.peers, s.viewerKey));
   const copy = useShellStore((s) => (s.viewerKey ? (s.rest?.status?.settings_copy?.[s.viewerKey] ?? null) : null));
@@ -62,7 +64,7 @@ export function SettingsCopyButton({ actions, server, onOpenProfile }: { actions
         <Dialog open onOpenChange={(next) => !next && setOpen(null)}>
           <DialogContent data-settings-copy={open} data-settings-copy-state={copy?.state ?? "asking"}>
             {open === "result" && copy?.from ? (
-              <CopyResult copy={copy} server={server} actions={actions} onClose={() => setOpen(null)} onOpenProfile={(agent, name) => { setOpen(null); onOpenProfile(agent, name); }} />
+              <CopyResult copy={copy} server={server} actions={actions} onClose={() => setOpen(null)} onOpenFollowUp={(target) => { setOpen(null); onOpenFollowUp(target); }} />
             ) : (
               <CopyPreview
                 copy={copy}
@@ -190,16 +192,16 @@ function PreviewRow({ row, from, server, checked, onToggle }: { row: SettingsCop
 }
 
 /**
- * After the copy: one line for what was copied, each failed item with Retry,
- * and what is left to do on the server, each with what to run there or the
- * profile to open.
+ * After the copy: one line for what was copied, each failed item with Retry
+ * and why it failed, and what is left to do on the server, each with what to
+ * run there or the profile or MCP server to open.
  */
 function SignInDemand({ actions }: { actions: Actions }) {
   useAgentsDemand(actions, false);
   return null;
 }
 
-function CopyResult({ copy, server, actions, onClose, onOpenProfile }: { copy: Copy; server: string; actions: Actions; onClose: () => void; onOpenProfile: (agent: string, name: string) => void }) {
+function CopyResult({ copy, server, actions, onClose, onOpenFollowUp }: { copy: Copy; server: string; actions: Actions; onClose: () => void; onOpenFollowUp: (target: FollowUpTarget) => void }) {
   const { t } = useInterfaceTranslation();
   const { copied, failed } = copyOutcome(copy.rows);
   const applying = copy.state === "applying";
@@ -224,7 +226,11 @@ function CopyResult({ copy, server, actions, onClose, onOpenProfile }: { copy: C
             <div key={item} className="flex items-center gap-sm" data-settings-copy-failed-item={item}>
               <span className="flex min-w-0 flex-1 flex-col gap-xxs">
                 <Status tone="error">{itemLabel(item, t)}</Status>
-                <span className="pl-lg text-caption text-muted-foreground">{t("settingsCopy.itemFailed")}</span>
+                <span className="flex flex-col break-keep pl-lg text-caption text-muted-foreground" data-settings-copy-failed-why={item}>
+                  {failedWords(copy.rows.find((row) => row.item === item)!, copy.from, server, t).map((line) => (
+                    <span key={line}>{line}</span>
+                  ))}
+                </span>
               </span>
               <Button variant="secondary" size="sm" disabled={applying} onClick={() => actions.applySettingsCopy([item])} data-settings-copy-retry={item}>
                 {t("common.retry")}
@@ -260,13 +266,26 @@ function CopyResult({ copy, server, actions, onClose, onOpenProfile }: { copy: C
                   </div>
                 );
               }
+              if (line.kind === "mcp") {
+                return (
+                  <div key={`mcp-${line.server}`} className="flex items-center gap-sm" data-settings-copy-todo="mcp_key" data-mcp={line.server}>
+                    <span className="flex min-w-0 flex-1 flex-col gap-xxs">
+                      <Status tone="warn">{t("settingsCopy.todo.mcpKeys", { server: line.server })}</Status>
+                      <code className="break-all pl-lg font-mono text-caption text-muted-foreground">{line.keys.join(", ")}</code>
+                    </span>
+                    <Button variant="secondary" size="sm" onClick={() => onOpenFollowUp({ kind: "mcp", server: line.server })} data-settings-copy-open-mcp={line.server}>
+                      {t("settingsCopy.todo.openMcp")}
+                    </Button>
+                  </div>
+                );
+              }
               return (
                 <div key={`profile-${line.agent}-${line.profile}`} className="flex items-center gap-sm" data-settings-copy-todo="profile_variable" data-profile={line.profile}>
                   <span className="flex min-w-0 flex-1 flex-col gap-xxs">
                     <Status tone="warn">{t("settingsCopy.todo.profileKeys", { profile: line.profile })}</Status>
                     <code className="break-all pl-lg font-mono text-caption text-muted-foreground">{line.variables.join(", ")}</code>
                   </span>
-                  <Button variant="secondary" size="sm" onClick={() => onOpenProfile(line.agent, line.profile)} data-settings-copy-open-profile={line.profile}>
+                  <Button variant="secondary" size="sm" onClick={() => onOpenFollowUp({ kind: "profile", agent: line.agent, name: line.profile })} data-settings-copy-open-profile={line.profile}>
                     {t("settingsCopy.todo.openProfile")}
                   </Button>
                 </div>

@@ -37,7 +37,7 @@ export function PartialChip({ agent }: { agent: KitAgent }) {
           <Badge variant="outline">{t("agents.partial")}</Badge>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-(--radix-popover-content-available-height) overflow-y-auto" data-agent-partial-popover={agent.id}>
+      <PopoverContent align="end" data-agent-partial-popover={agent.id}>
         <p className="font-semibold text-foreground">{t("agents.partialTitle", { agent: agent.label })}</p>
         {GROUPS.map((group) => (
           <section key={group.id} aria-labelledby={`${headingId}-${group.id}`} data-agent-feature-group={group.id} className="mt-sm">

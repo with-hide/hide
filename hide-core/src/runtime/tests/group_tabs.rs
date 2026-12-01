@@ -1645,7 +1645,7 @@ fn restored_group_without_saved_focus(draft: bool) {
     fs::create_dir(&path).unwrap();
     let path = path.to_string_lossy().into_owned();
     let mut stored = WorkspaceViewStore::open(state.clone(), (false, RightPanelSection::Changes)).0;
-    let saved_path = fs::canonicalize(&path)
+    let saved_path = hide_platform::fs::identity::canonical(&path)
         .unwrap()
         .to_string_lossy()
         .into_owned();

@@ -16,7 +16,7 @@ fn wire(path: &Path) -> String {
 #[test]
 fn a_folder_inside_home_is_registered_as_its_project() {
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let folder = home.join("notes");
     std::fs::create_dir(&folder).unwrap();
     let repository = home.join("repo");
@@ -60,7 +60,7 @@ fn a_folder_outside_home_a_file_and_a_missing_folder_are_refused_or_asked_about(
 #[test]
 fn a_folder_in_a_repository_holding_home_is_refused_as_that_repository() {
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let init = |path: &Path| {
         assert!(
             Command::new("git")
@@ -105,7 +105,7 @@ fn a_folder_in_a_repository_holding_home_is_refused_as_that_repository() {
 #[test]
 fn home_itself_is_asked_about_once_and_registered_only_when_confirmed() {
     let parent = tempfile::tempdir().unwrap();
-    let parent = parent.path().canonicalize().unwrap();
+    let parent = hide_platform::fs::identity::canonical(parent.path()).unwrap();
     let home = parent.join("me");
     std::fs::create_dir_all(home.join("projects")).unwrap();
 
@@ -146,7 +146,7 @@ fn home_itself_is_asked_about_once_and_registered_only_when_confirmed() {
 #[test]
 fn a_link_to_home_is_home() {
     let parent = tempfile::tempdir().unwrap();
-    let parent = parent.path().canonicalize().unwrap();
+    let parent = hide_platform::fs::identity::canonical(parent.path()).unwrap();
     let home = parent.join("me");
     std::fs::create_dir(&home).unwrap();
     let link = parent.join("shortcut");

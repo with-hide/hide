@@ -194,6 +194,8 @@ export const liveTheme = EditorView.theme({
   ".cm-line.cm-md-code-first, .cm-line.cm-md-code-only": { paddingTop: "var(--spacing-sm)" },
   ".cm-line.cm-md-code-last, .cm-line.cm-md-code-only": { borderBottom: "var(--size-hairline) solid var(--hairline)", borderEndStartRadius: "var(--radius-sm)", borderEndEndRadius: "var(--radius-sm)", paddingBottom: "var(--spacing-sm)" },
   ".cm-md-link": { textDecoration: "underline" },
+  // A read-only text opens a link on a plain click; an editor's click places the caret, so its pointer stays the text's.
+  ".cm-md-link-opens": { cursor: "pointer" },
   ".cm-md-hidden-line": { display: "none" },
   ".cm-md-quote": {
     borderLeft: "var(--size-editor-quote-rule) solid var(--border)",

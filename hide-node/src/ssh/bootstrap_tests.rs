@@ -616,7 +616,7 @@ fn the_helper_starts_on_the_same_pipes_with_the_chosen_homes() {
     .unwrap();
     start(&mut pipe, &installed.helper_relative, None).unwrap();
     assert_eq!(pipe.line(soon()).unwrap(), b"args:node serve");
-    let home = std::fs::canonicalize(device.home()).unwrap();
+    let home = hide_platform::fs::identity::canonical(device.home()).unwrap();
     assert_eq!(
         String::from_utf8(pipe.line(soon()).unwrap()).unwrap(),
         format!("home:{} pwd:{}", facts.home, home.display())
@@ -911,7 +911,7 @@ fn the_carry_step_hands_its_stdio_to_the_program() {
     let mut pipe = device.connect("");
     probe(&mut pipe, soon()).unwrap();
     carry(&mut pipe, &words(&[spelled, "device", "carry", "--ssh"])).unwrap();
-    let home = device.home().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(device.home()).unwrap();
     assert_eq!(
         String::from_utf8(pipe.line(soon()).unwrap()).unwrap(),
         format!("args:device carry --ssh in:{}", home.display())

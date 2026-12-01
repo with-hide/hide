@@ -257,7 +257,7 @@ fn same(file: &Path, path: &Path) -> bool {
     }
     let folder = |path: &Path| {
         path.parent()
-            .and_then(|folder| std::fs::canonicalize(folder).ok())
+            .and_then(|folder| hide_platform::fs::identity::canonical(folder).ok())
             .map(|folder| lower(&folder))
     };
     folder(file).is_some_and(|folder_of_file| Some(folder_of_file) == folder(path))

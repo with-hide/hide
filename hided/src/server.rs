@@ -618,8 +618,8 @@ fn confined_file(root: &std::path::Path, relative: &str) -> Option<std::path::Pa
     } else {
         root.join(relative)
     };
-    let root = root.canonicalize().ok()?;
-    let file = candidate.canonicalize().ok()?;
+    let root = hide_platform::fs::identity::canonical(root).ok()?;
+    let file = hide_platform::fs::identity::canonical(&candidate).ok()?;
     file.starts_with(&root).then_some(file)
 }
 
@@ -1816,6 +1816,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "mission_cap_reached" => {
             "The mission's workers are at its cap; wait for one to finish and end it with hide agent end <id> (a start that has not registered by its spawn id), then run the same command again with the same intent"
+        }
+        "mission_spawn_parent_required" => {
+            "A mission's worker or checker is your own child: spawn again with --parent here and the same intent"
         }
         "mission_brief_missing" => {
             "A mission node's worker starts on its brief: spawn again with --brief-file <path> (or --brief <text>) holding what the node is to do"
@@ -7868,7 +7871,7 @@ mod tests {
                 path: checkout.clone(),
             },
         ]);
-        let native = checkout.join("manual.html").canonicalize().unwrap();
+        let native = hide_platform::fs::identity::canonical(checkout.join("manual.html")).unwrap();
         let native_url = hide_platform::path::to_file_url(&native.display().to_string(), "#loaded");
         let checked_url = hide_platform::path::to_file_url(
             &checkout.join("manual.html").display().to_string(),
@@ -7934,7 +7937,7 @@ mod tests {
         let projects = home.path().join("projects");
         std::fs::create_dir_all(projects.join("taken")).unwrap();
         let boundary = Boundary::new(home.path()).unwrap();
-        let real = projects.canonicalize().unwrap();
+        let real = hide_platform::fs::identity::canonical(&projects).unwrap();
 
         let mut event = json!({"schema_version": 2, "kind": "clone_repository", "payload": {
             "url": "https://example.com/org/fresh.git", "parent": "~/projects/", "name": "fresh"
@@ -8119,10 +8122,7 @@ mod tests {
         assert_eq!(apply_boundary(&boundary, &mut event), None);
         assert_eq!(
             event["payload"]["path"],
-            outside
-                .path()
-                .join("app")
-                .canonicalize()
+            hide_platform::fs::identity::canonical(outside.path().join("app"))
                 .unwrap()
                 .display()
                 .to_string()

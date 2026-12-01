@@ -433,7 +433,8 @@ use crate::error::HostError;
 /// 100: the kit carries the store of skills and MCP items (PRD
 /// skill-mcp-manager): a kit report carries the store's, the `store` pass
 /// and the `follow_store` check answer the store's report alone, and
-/// `store_export` reads a store for a copy to a device; a helper on 99 knows
+/// `store_export` reads a store for a copy (to a device then, as the settings
+/// copy's Skills & MCP item since mission-121); a helper on 99 knows
 /// none of these calls, so it is refused at Hello and upgraded with its
 /// core.
 /// 101: the core's own node runs `glab` (`Glab`, `crate::glab::allowed`) to
@@ -1728,11 +1729,12 @@ pub enum KitAction {
     /// (`hide_kit::follow_store`): a pass when a followed folder changed,
     /// answered with its report, else `null`.
     FollowStore,
-    /// This machine's store as a copy to a device carries it
-    /// (`hide_kit::export_store`, PRD skill-mcp-manager B28), answered with a
-    /// `hide_kit::store::StoreExport` that holds each skill's files and each
-    /// MCP server's key values: the core keeps it in memory and hands each
-    /// item to the device as a `receive` change, and logs none of it.
+    /// This machine's store as the settings copy carries it to another
+    /// machine (`hide_kit::export_store`, mission-121), answered with a
+    /// `hide_kit::store::StoreExport`: each folder skill's files, each git
+    /// skill by its source and each MCP server without its key values. The
+    /// core hands it to the machine that asked on a `store` stream and logs
+    /// none of it.
     StoreExport,
     Status,
     /// The device is being removed from Hide: Hide's parts come off, then

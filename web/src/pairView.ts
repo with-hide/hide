@@ -56,6 +56,21 @@ export function deskOnScreen(view: WorkspaceView | null | undefined): boolean {
   return drawnPair(view) ? pairBesideDesk(view) !== null : view.open && view.tray.shown;
 }
 
+/**
+ * The tabs a View area's strip draws, in its order (D-60): in focus mode the
+ * core folds every desk tab the left pane does not own into `다른 것 N`, all
+ * but the one in front. ⌃⇥ and the tab beside walk only these, so neither
+ * reaches another pane's file.
+ */
+export function stripDisplays<I extends { id: string }>(pair: PairView | null, area: { active: string | null; displays: I[] }): I[] {
+  return area.displays.filter((display) => display.id === area.active || !pairFolds(pair, display.id));
+}
+
+/** Whether focus mode folds this desk tab under `다른 것 N`; the core names them (`folded`), the web only reads it. */
+export function pairFolds(pair: PairView | null, displayId: string): boolean {
+  return pair?.folded?.includes(displayId) === true;
+}
+
 /** Whether the window's pair view mode is on (D-45). */
 export function pairModeOn(view: WorkspaceView | null | undefined): boolean {
   return view?.pair_mode?.on === true;

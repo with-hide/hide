@@ -373,9 +373,7 @@ fn durable_dormant_journey(kind: &'static str, interference: &'static str) {
         })
         .tempdir()
         .unwrap();
-    let cwd = folder
-        .path()
-        .canonicalize()
+    let cwd = hide_platform::fs::identity::canonical(folder.path())
         .unwrap()
         .to_str()
         .unwrap()

@@ -20,6 +20,17 @@ import { emptyScope } from "../test/legacyAgentScope";
 import type { DispatchFn } from "./ws";
 import { layOutConversation } from "./components/desk/thread-test-layout";
 
+// xterm asks jsdom for a canvas it lacks; what these read is where the session's terminal stands, not its drawing.
+const shownTerminals = vi.hoisted(() => [] as string[]);
+vi.mock("./terminals", async (load) => ({
+  ...(await load<typeof import("./terminals")>()),
+  attachTerminal: (paneId: string) => {
+    shownTerminals.push(paneId);
+    return () => void shownTerminals.splice(shownTerminals.indexOf(paneId), 1);
+  },
+  focusTerminal: () => undefined,
+}));
+
 const NO_GLANCE = { sessions: [], files: [], files_more: 0 };
 
 const browserCanvas = vi.hoisted(() => {
@@ -1130,9 +1141,17 @@ describe("Desk's room", () => {
     // The room itself moved, so the panel's terminal reaches the live pane, not the gone one.
     expect(useUiStore.getState().deskRoom.session).toBe("w1:p20");
     stubTabStripTokens();
+    // `터미널 ⌘J` (operator decision 2026-12-01): the live pane's terminal stands in the panel, Desk staying in front, and
+    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go.
     await press("[data-desk-session-terminal]");
-    expect(useUiStore.getState().deskReturn).toBe("w1:p20");
-    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(shownTerminals).toEqual(["w1:p20"]);
+    expect(sent("pane_viewing").at(-1)).toEqual({ pane_id: "w1:p20", on: true });
+    await press("[data-desk-session-terminal]");
+    expect(shownTerminals).toEqual([]);
+    expect(sent("pane_viewing").at(-1)).toEqual({ pane_id: "w1:p20", on: false });
+    expect(document.body.querySelector('[data-desk-thread-panel="w1:p20"]')).not.toBeNull();
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, session: null })));
     await act(async () => chip!.click());
     expect(useUiStore.getState().deskRoom.session).toBe("w1:p20");
