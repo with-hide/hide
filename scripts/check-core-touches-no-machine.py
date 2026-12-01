@@ -109,11 +109,19 @@ STORES = {
         "and committed shelf eviction also deletes its owned history",
     ),
     "hide-core/src/latest_file.rs": (
-        7,
+        8,
         "the write and read of a core store that keeps only its latest value "
         "(the saved GitHub answers, the panes held as a draft, the automations), "
         "the one copy a store keeps of the file a schema conversion read, "
-        "and the file a store could not read set aside beside it",
+        "the file a store could not read set aside beside it, "
+        "and the file a store of many files removes after what was handed before it",
+    ),
+    "hide-core/src/desk/thread_store.rs": (
+        5,
+        "Hide Bot's thread store (ADR 0066): its folder and the one owner-only "
+        "copy of desk.json the move to thread 1 keeps, each thread file written "
+        "through the store's one writer, and at start the thread files no index "
+        "line names, listed and removed",
     ),
     "hide-core/src/diagnostics.rs": (7, "the core's own log file"),
     "hide-core/src/engine/own/store.rs": (
