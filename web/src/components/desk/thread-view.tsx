@@ -291,7 +291,7 @@ const PRESSABLE = "a, button, input, textarea, select, label, [role='button'], [
  * The press stops above the editor, so the surface is marked for the open layers, as the terminal's is
  * (`useOutsidePressSurface`); a press on something a message draws to be pressed, and a ⌘- or Ctrl-press that opens a
  * link, still reaches it, and a plain click on a link reaches the message's click, which opens it when the press
- * selected nothing (`markdownLive`). A copy of a
+ * stayed put (`markdownLive`). A copy of a
  * selection that runs past one message is the browser's too, which copies every message it covers; the browser
  * hands a copy to the message the selection starts in, which would copy only its own part. A selection inside one
  * message is still copied by that message, as its Markdown.

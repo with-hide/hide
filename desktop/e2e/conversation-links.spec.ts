@@ -60,6 +60,12 @@ test("a conversation's links open in the browser on a plain click, and a drag-se
     await page.mouse.move(bare.x + bare.width - 2, bare.y + bare.height / 2, { steps: 6 });
     await page.mouse.up();
     expect(await page.evaluate(() => document.getSelection()?.toString() ?? "")).toContain("mail.naver.com");
+    // A drag that starts on a link inside words already selected opens nothing either, even where the release lands on
+    // the same link and the browser lets the selection go: it moved.
+    await page.mouse.move(bare.x + bare.width / 3, bare.y + bare.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(bare.x + (bare.width * 2) / 3, bare.y + bare.height / 2);
+    await page.mouse.up();
 
     // A press beside a link's words, on its row, opens nothing: past its end, and just above and below its letters.
     for (const [x, y] of [[bare.x + bare.width + 24, bare.y + bare.height / 2], [bare.x + bare.width / 2, bare.y - 2], [bare.x + bare.width / 2, bare.y + bare.height + 2]] as const) {

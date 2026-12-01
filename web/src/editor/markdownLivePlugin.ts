@@ -491,19 +491,18 @@ const presses = new WeakMap<EditorView, { x: number; y: number }>();
 /**
  * Whether a click opens the link under it in a read-only text: the primary
  * button's single click with no modifier (a modifier-press opened it already)
- * that did not drag words into a selection, so a drag that selects words, the
- * second click of a double-click and a click that extends a selection open
- * nothing. A press that stayed put is a click even inside words still
- * selected, which the browser lets go only after the click; one that moved is
- * a click only when it selected nothing. A click the keyboard makes (detail
- * 0) opens too.
+ * whose press stayed put, so a drag, wherever it began and whatever the
+ * selection did on its release, the second click of a double-click and a
+ * click that extends a selection open nothing. A press that stayed put is a
+ * click even inside words still selected, which the browser lets go only
+ * after the click. A click the keyboard makes (detail 0) has no press and
+ * opens.
  */
 function clickOpens(event: MouseEvent, view: EditorView): boolean {
   if (event.button !== 0 || event.detail > 1 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  if (event.detail === 0) return true;
   const press = presses.get(view);
-  const still = press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
-  const page = view.dom.ownerDocument.getSelection();
-  return still || !page || page.isCollapsed;
+  return press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
 }
 
 /** A click on a drawn link (an HTML block's or a table cell's): it never navigates the page, and a read-only text opens it (`clickOpens`). */
@@ -688,8 +687,8 @@ export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS,
       if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false;
       return open(view, view.posAtCoords({ x: event.clientX, y: event.clientY }));
     },
-    // A read-only text opens it on a plain click too, once the press has ended
-    // without selecting anything (`clickOpens`), and only on the words drawn
+    // A read-only text opens it on a plain click too, when the press stayed
+    // put (`clickOpens`), and only on the words drawn
     // as a link: the link is read from what was clicked, never from where.
     click(event, view) {
       if (!drawing.plainClick || !clickOpens(event, view)) return false;

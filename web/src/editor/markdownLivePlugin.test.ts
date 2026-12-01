@@ -85,6 +85,11 @@ describe("markdown live links", () => {
     (on ?? (type === "click" ? view.contentDOM.querySelector(".cm-md-link") : null) ?? view.contentDOM.querySelector(".cm-line")!).dispatchEvent(event);
     return event;
   };
+  /** A click as the mouse makes it: a press and its release at the same point, on `on` as `press` picks it. */
+  const click = (view: EditorView, init: MouseEventInit = {}, on?: Element) => {
+    press(view, "pointerdown", init, on ?? view.contentDOM.querySelector(".cm-md-link") ?? undefined);
+    return press(view, "click", init, on);
+  };
   const words = (view: EditorView) => Array.from(view.contentDOM.querySelectorAll(".cm-md-link"));
 
   it("opens every form of link on a plain click in a read-only text, through its one opener, and keeps a link's words", () => {
@@ -92,7 +97,7 @@ describe("markdown live links", () => {
       const { view, opened } = text(doc, true);
       press(view, "mousedown");
       expect(opened).toEqual([]);
-      expect(press(view, "click").defaultPrevented).toBe(true);
+      expect(click(view).defaultPrevented).toBe(true);
       expect(opened).toEqual([address]);
       expect(view.contentDOM.querySelector(".cm-md-link")?.textContent).toBe(address);
     }
@@ -101,7 +106,7 @@ describe("markdown live links", () => {
   it("opens the link's own target when its words hold another address, emphasized or between brackets", () => {
     for (const shown of ["https://mail.naver.com/a", "**https://mail.naver.com/a**", "<https://mail.naver.com/a>"]) {
       const { view, opened } = text(`[${shown}](https://example.com/b)`, true);
-      for (const link of words(view)) press(view, "click", {}, link);
+      for (const link of words(view)) click(view, {}, link);
       expect(opened.length).toBeGreaterThan(0);
       expect(new Set(opened)).toEqual(new Set(["https://example.com/b"]));
     }
@@ -110,7 +115,7 @@ describe("markdown live links", () => {
   it("draws and opens a www address over https and an e-mail address as mailto", () => {
     const { view, opened } = text("보기: www.example.com/a 또는 mail.naver@example.com", true);
     expect(words(view).map((link) => link.textContent)).toEqual(["www.example.com/a", "mail.naver@example.com"]);
-    for (const link of words(view)) press(view, "click", {}, link);
+    for (const link of words(view)) click(view, {}, link);
     expect(opened).toEqual(["https://www.example.com/a", "mailto:mail.naver@example.com"]);
   });
 
@@ -125,24 +130,27 @@ describe("markdown live links", () => {
   it("opens a reference link at its definition's address, and leaves the definition's own address no link", () => {
     const { view, opened } = text("[문서][r]\n\n[r]: https://example.com/ref", true);
     expect(words(view).map((link) => link.textContent)).toEqual(["문서"]);
-    press(view, "click");
+    click(view);
     expect(opened).toEqual(["https://example.com/ref"]);
-    press(view, "click", {}, view.contentDOM.querySelectorAll(".cm-line")[2]!);
+    click(view, {}, view.contentDOM.querySelectorAll(".cm-line")[2]!);
     expect(opened).toEqual(["https://example.com/ref"]);
   });
 
   it("opens nothing on a click beside a link's words, even where the press's point lands on the link", () => {
     const { view, opened } = text(forms.bare, true);
-    press(view, "click", {}, view.contentDOM.querySelector(".cm-line")!);
+    click(view, {}, view.contentDOM.querySelector(".cm-line")!);
     expect(opened).toEqual([]);
   });
 
-  it("opens nothing on a click that ends a drag-select, on a double-click's second click, or on a shift-click", () => {
+  it("opens nothing on a click that ends a drag, on a double-click's second click, or on a shift-click", () => {
     const { view, opened } = text(forms.bare, true);
     press(view, "pointerdown", { clientX: 10, clientY: 10 });
     document.getSelection()!.selectAllChildren(view.contentDOM);
     press(view, "click", { clientX: 60, clientY: 10 });
+    // A drag that began inside words already selected: the browser lets the selection go on the release.
+    press(view, "pointerdown", { clientX: 10, clientY: 10 });
     document.getSelection()!.removeAllRanges();
+    press(view, "click", { clientX: 60, clientY: 10 });
     press(view, "click", { detail: 2 });
     press(view, "click", { shiftKey: true });
     expect(opened).toEqual([]);
@@ -159,14 +167,14 @@ describe("markdown live links", () => {
   it("opens a link once on a modifier-click: on the press, not again on the click", () => {
     const { view, opened } = text(forms.words, true);
     press(view, "mousedown", { metaKey: true });
-    press(view, "click", { metaKey: true });
+    click(view, { metaKey: true });
     expect(opened).toEqual([address]);
   });
 
   it("keeps the editor's rule: a plain click opens nothing, a modifier-press opens every form, a bare address too", () => {
     for (const doc of Object.values(forms)) {
       const { view, opened } = text(doc, false);
-      press(view, "click");
+      click(view);
       expect(opened).toEqual([]);
       press(view, "mousedown", { ctrlKey: true });
       expect(opened).toEqual([address]);
@@ -230,6 +238,7 @@ describe("markdown live tables", () => {
     const opened: string[] = [];
     const view = open(doc, { reveal: false, files: { base: () => null, openUrl: (url) => opened.push(url), openPath: () => {} } });
     const link = (await drawn(view)).querySelector("a")!;
+    link.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
     const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 });
     link.dispatchEvent(click);
     expect(opened).toEqual(["https://example.com/now"]);
