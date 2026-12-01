@@ -8,6 +8,7 @@
 // `copy=<state>` draws mockup v3 of mission-121's settings copy on the PC's
 // screen: the window's MacBook Pro copying its settings there, in one of the
 // copy's states (asking, offered, failed, applying, applied).
+import { ACCENT_STORED_HEX } from "../generated/accents";
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
@@ -39,7 +40,7 @@ function mockCopy(state: SettingsCopy["state"]): SettingsCopy {
       state === "asking" || state === "failed"
         ? null
         : {
-            appearance: { color_theme: "hide", theme: "dark", accent_hex: "#b9ff66", font_size: 13, terminal_font_size: 14, terminal_font_family: "JetBrains Mono", rail_counts_shown: true },
+            appearance: { color_theme: "hide", theme: "dark", accent_hex: ACCENT_STORED_HEX.lime, font_size: 13, terminal_font_size: 14, terminal_font_family: "JetBrains Mono", rail_counts_shown: true },
             mission: { concurrency: 4, default_scope: "merge", clean_merged: true, default_strength: "thorough" },
             models: [{ agent: "claude-code", model: "opus", purpose: "" }, { agent: "codex", model: "gpt-6", purpose: "" }, { agent: "claude-code", profile: "work", purpose: "" }],
             hide_ai: { enabled: true, runs_on: { agent: "claude", model: "sonnet" }, fallback: [{ agent: "codex", model: "" }] },

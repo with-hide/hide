@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ACCENT_STORED_HEX } from "../generated/accents";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
@@ -20,7 +21,7 @@ const KEY = "ab".repeat(32);
 const offered: SettingsCopy = {
   state: "offered",
   from: {
-    appearance: { color_theme: "hide", theme: "dark", accent_hex: "#b9ff66", font_size: 13, terminal_font_size: 14, terminal_font_family: "JetBrains Mono", rail_counts_shown: true },
+    appearance: { color_theme: "hide", theme: "dark", accent_hex: ACCENT_STORED_HEX.lime, font_size: 13, terminal_font_size: 14, terminal_font_family: "JetBrains Mono", rail_counts_shown: true },
     mission: { concurrency: 4, default_scope: "merge", clean_merged: true, default_strength: "thorough" },
     sleep_after: { hours: 12 },
     labs: { desk: true },
