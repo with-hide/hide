@@ -174,8 +174,8 @@ pub(crate) fn with_read<T>(
 
 /// The read of the database at `path` that `source` admitted, ended by the
 /// fence's second edge. A step that fails asks the fence first: a provider
-/// that removed or replaced a file the read admitted, as agy and OpenCode
-/// remove their WAL when they quit, leaves SQLite unable to open what was
+/// that removed or replaced a file the read admitted, as agy removes its
+/// WAL when it quits, leaves SQLite unable to open what was
 /// admitted, and that read met the writer as one whose files changed by its
 /// end did.
 fn read_admitted<T>(
@@ -223,7 +223,7 @@ fn read_admitted<T>(
 }
 
 /// Gives `connection` a fresh cap of `steps` SQL work units.
-pub(crate) fn work_budget(connection: &Connection, steps: usize) {
+fn work_budget(connection: &Connection, steps: usize) {
     let mut sql_steps = 0;
     connection.progress_handler(
         1_000,
@@ -438,9 +438,12 @@ pub(crate) fn read_uri(path: &Path, wal: bool) -> Result<String, &'static str> {
 mod tests {
     use super::*;
 
+    /// Where the test database sits below its home.
+    const FOLDER: &str = "provider";
+
     fn checkpointed() -> (tempfile::TempDir, std::path::PathBuf) {
         let home = tempfile::tempdir().unwrap();
-        let path = home.path().join(".local/share/opencode/opencode.db");
+        let path = home.path().join(FOLDER).join("store.db");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let writer = Connection::open(&path).unwrap();
         writer.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE sample(value); INSERT INTO sample VALUES (1);").unwrap();
@@ -475,6 +478,12 @@ mod tests {
         work: "work",
     };
 
+    /// One bounded read of the test database in `home`.
+    fn guarded<T>(home: &Path, read: impl FnOnce(&Connection) -> T) -> Result<T, ReadRefusal> {
+        let path = home.join(FOLDER).join("store.db");
+        with_read(home, Path::new(FOLDER), &path, &REASONS, 1_000_000, read)
+    }
+
     /// A file the fence admits and SQLite cannot read, which no writer moved,
     /// keeps SQLite's own refusal: a read a moment later would not answer it
     /// either, and the session's proof goes with it (ADR 0017).
@@ -488,8 +497,8 @@ mod tests {
         assert_eq!(result, Err(ReadRefusal::Refused("unreadable".into())));
     }
 
-    /// agy and OpenCode remove their WAL and its index as they quit, so a
-    /// read that admitted them finds SQLite unable to open what it admitted:
+    /// agy removes its WAL and its index as it quits, so a read that
+    /// admitted them finds SQLite unable to open what it admitted:
     /// that read met the writer, as one whose files changed by its end did,
     /// and a read a moment later answers (with-hide/hide#3262).
     #[test]
@@ -503,7 +512,7 @@ mod tests {
         assert!(!source.checkpointed_wal, "the writer's WAL is live");
         // The last connection checkpoints and removes the WAL and its index.
         drop(writer);
-        assert!(!path.with_file_name("opencode.db-wal").exists());
+        assert!(!path.with_file_name("store.db-wal").exists());
         let result = read_admitted(source, &path, &REASONS, 1_000_000, |db| {
             db.query_row("SELECT count(*) FROM sample", [], |row| {
                 row.get::<_, i64>(0)
@@ -515,17 +524,16 @@ mod tests {
     #[test]
     fn a_checkpointed_read_discards_output_if_a_writer_changes_its_source() {
         let (home, path) = checkpointed();
-        let result =
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |db| {
-                let value: i64 = db
-                    .query_row("SELECT value FROM sample", [], |row| row.get(0))
-                    .unwrap();
-                let writer = Connection::open(&path).unwrap();
-                writer.execute("UPDATE sample SET value=2", []).unwrap();
-                drop(writer);
-                value
-            });
-        assert_eq!(result, Err(ReadRefusal::InMotion("opencode_db_changed")));
+        let result = guarded(home.path(), |db| {
+            let value: i64 = db
+                .query_row("SELECT value FROM sample", [], |row| row.get(0))
+                .unwrap();
+            let writer = Connection::open(&path).unwrap();
+            writer.execute("UPDATE sample SET value=2", []).unwrap();
+            drop(writer);
+            value
+        });
+        assert_eq!(result, Err(ReadRefusal::InMotion("changed")));
     }
 
     /// Only a change of the admitted files is the writer's: a source that
@@ -542,35 +550,28 @@ mod tests {
         }
         let (home, path) = checkpointed();
         let mode = |bits| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(bits));
-        let result =
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |_| {
-                mode(0o000).unwrap()
-            });
+        let result = guarded(home.path(), |_| mode(0o000).unwrap());
         mode(0o600).unwrap();
-        assert_eq!(
-            result,
-            Err(ReadRefusal::Refused("opencode_db_unreadable".into()))
-        );
+        assert_eq!(result, Err(ReadRefusal::Refused("unreadable".into())));
     }
 
     #[test]
     fn a_checkpointed_read_keeps_empty_sidecars_and_refuses_a_journal() {
         let (home, path) = checkpointed();
-        let wal = path.with_file_name("opencode.db-wal");
-        let shm = path.with_file_name("opencode.db-shm");
+        let wal = path.with_file_name("store.db-wal");
+        let shm = path.with_file_name("store.db-shm");
         std::fs::write(&wal, []).unwrap();
         std::fs::write(&shm, [0; 32768]).unwrap();
-        let result =
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |db| {
-                db.query_row("SELECT value FROM sample", [], |row| row.get::<_, i64>(0))
-            });
+        let result = guarded(home.path(), |db| {
+            db.query_row("SELECT value FROM sample", [], |row| row.get::<_, i64>(0))
+        });
         assert_eq!(result.unwrap().unwrap(), 1);
         assert_eq!(std::fs::read(&wal).unwrap(), Vec::<u8>::new());
         assert_eq!(std::fs::read(&shm).unwrap(), vec![0; 32768]);
-        let journal = path.with_file_name("opencode.db-journal");
+        let journal = path.with_file_name("store.db-journal");
         std::fs::write(&journal, b"unfinished native transaction").unwrap();
         assert!(
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |_| panic!(
+            guarded(home.path(), |_| panic!(
                 "journal must be refused before reading"
             ))
             .is_err()
@@ -588,61 +589,39 @@ mod tests {
         let read_value = |db: &Connection| {
             db.query_row("SELECT value FROM sample", [], |row| row.get::<_, i64>(0))
         };
-        let result =
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |db| {
-                std::thread::scope(|scope| {
-                    let competing = scope.spawn(|| {
-                        crate::opencode::with_unchecked_read(
-                            &crate::Accounts::new(home.path()),
-                            |_| panic!("a competing connection must not open"),
-                        )
-                    });
-                    assert_eq!(
-                        competing.join().unwrap(),
-                        Err(ReadRefusal::InMotion("opencode_db_busy"))
-                    );
-                    assert_eq!(
-                        crate::opencode::with_unchecked_read(
-                            &crate::Accounts::new(other.path()),
-                            read_value
-                        )
-                        .unwrap()
-                        .unwrap(),
-                        1
-                    );
+        let result = guarded(home.path(), |db| {
+            std::thread::scope(|scope| {
+                let competing = scope.spawn(|| {
+                    guarded(home.path(), |_| {
+                        panic!("a competing connection must not open")
+                    })
                 });
-                assert_eq!(read_value(db).unwrap(), 1);
-                db.execute_batch("SELECT absent_column FROM sample")
+                assert_eq!(
+                    competing.join().unwrap(),
+                    Err(ReadRefusal::InMotion("busy"))
+                );
+                assert_eq!(guarded(other.path(), read_value).unwrap().unwrap(), 1);
             });
+            assert_eq!(read_value(db).unwrap(), 1);
+            db.execute_batch("SELECT absent_column FROM sample")
+        });
         assert!(result.unwrap().is_err());
-        assert_eq!(
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), read_value)
-                .unwrap()
-                .unwrap(),
-            1
-        );
+        assert_eq!(guarded(home.path(), read_value).unwrap().unwrap(), 1);
     }
 
     #[test]
     fn replacing_the_database_keeps_its_guard_until_the_previous_read_ends() {
         let (home, path) = checkpointed();
-        let result =
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |_| {
-                let previous = path.with_file_name("previous.db");
-                std::fs::rename(&path, &previous).unwrap();
-                std::fs::copy(&previous, &path).unwrap();
-                assert_eq!(
-                    crate::opencode::with_unchecked_read(
-                        &crate::Accounts::new(home.path()),
-                        |_| panic!("replacement bypassed gate")
-                    ),
-                    Err(ReadRefusal::InMotion("opencode_db_busy"))
-                );
-            });
-        assert_eq!(result, Err(ReadRefusal::InMotion("opencode_db_changed")));
-        assert!(
-            crate::opencode::with_unchecked_read(&crate::Accounts::new(home.path()), |_| ())
-                .is_ok()
-        );
+        let result = guarded(home.path(), |_| {
+            let previous = path.with_file_name("previous.db");
+            std::fs::rename(&path, &previous).unwrap();
+            std::fs::copy(&previous, &path).unwrap();
+            assert_eq!(
+                guarded(home.path(), |_| panic!("replacement bypassed gate")),
+                Err(ReadRefusal::InMotion("busy"))
+            );
+        });
+        assert_eq!(result, Err(ReadRefusal::InMotion("changed")));
+        assert!(guarded(home.path(), |_| ()).is_ok());
     }
 }

@@ -3864,8 +3864,8 @@ fn a_script_names_the_npm_package_it_belongs_to_on_every_system() {
             Some("@earendil-works/pi-coding-agent"),
         ),
         (
-            "/opt/homebrew/lib/node_modules/opencode-ai/bin/opencode",
-            Some("opencode-ai"),
+            "/opt/homebrew/lib/node_modules/agent-cli/bin/agent",
+            Some("agent-cli"),
         ),
         (
             r"C:\npm\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js",

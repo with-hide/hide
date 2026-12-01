@@ -28,12 +28,9 @@ fn reading_root(accounts: &Accounts, agent: Agent) -> std::result::Result<Root, 
             anchor: accounts.home().to_path_buf(),
             place: accounts.home().join(crate::cursor::SESSIONS),
         }),
-        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity => accounts
-            .root(agent)
-            .ok()
-            .flatten()
-            .cloned()
-            .ok_or(RootRefusal::Outside),
+        Agent::Grok | Agent::Pi | Agent::Omp | Agent::Antigravity => {
+            accounts.root(agent).cloned().ok_or(RootRefusal::Outside)
+        }
         _ => unreachable!("native-file policy requires a native-file format"),
     }
 }

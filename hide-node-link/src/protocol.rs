@@ -166,9 +166,9 @@ use crate::error::HostError;
 /// is refused at Hello and upgraded.
 /// 43: `opencode_fork` forks an OpenCode session for a pane to open: by
 /// OpenCode 1.x's own `--fork`, or through OpenCode 2.x's server, whose
-/// interactive command has no `--fork` (docs/ARCHITECTURE.md, OpenCode). A
-/// helper on 42 would refuse the call, so no OpenCode session on that device
-/// could be forked; it is refused at Hello and upgraded.
+/// interactive command has no `--fork`. A helper on 42 would refuse the
+/// call, so no OpenCode session on that device could be forked; it is
+/// refused at Hello and upgraded. The call is gone in 112.
 /// 44: a Hide AI request carries the effort it asks of each provider
 /// (`provider_efforts`), and the device's Codex backend honours a
 /// `PlainJson` request by naming the schema in its instructions instead of
@@ -498,7 +498,11 @@ use crate::error::HostError;
 /// `link_closed` events are gone with the queue they fed. A node on 110
 /// keeps writing lines after its answer, so it is refused at Hello and
 /// upgraded with its core, and an older core refuses 111.
-pub const PROTOCOL_VERSION: u32 = 111;
+/// 112: OpenCode is no longer an agent, `opencode_fork` is gone and no
+/// session, reader or report names `opencode`; a node on 111 could still
+/// report an OpenCode session the core no longer reads, so it is refused at
+/// Hello and upgraded with its core.
+pub const PROTOCOL_VERSION: u32 = 112;
 
 /// The longest text a prompt file holds ([`Call::PromptFile`]): a start's
 /// first input, `hide-core`'s 64 KiB with room to spare.
@@ -565,28 +569,6 @@ pub struct AntigravityForkMark {
     /// How many steps the source conversation had.
     pub steps: i64,
 }
-
-/// How an OpenCode session is forked ([`Call::OpenCodeFork`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "route", rename_all = "snake_case")]
-pub enum OpenCodeFork {
-    /// OpenCode 1.x: the pane forks it itself, `opencode -s <source> --fork`.
-    Flag,
-    /// OpenCode 2.x: its server made the session `id`, which the pane opens
-    /// with `opencode -s <id>`.
-    Forked { id: String },
-}
-
-/// How long a core waits for a node's OpenCode fork ([`Call::OpenCodeFork`]).
-pub const OPENCODE_FORK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// How long a node gives OpenCode 2.x's server to make the fork, the
-/// `opencode` CLI's own start included. It is short of
-/// [`OPENCODE_FORK_TIMEOUT`], so a fork that runs out is the node's answer
-/// while its core still waits, rather than a call the core gave up on.
-pub const OPENCODE_FORK_TIME: std::time::Duration = std::time::Duration::from_secs(20);
-
-const _: () = assert!(OPENCODE_FORK_TIME.as_secs() + 10 <= OPENCODE_FORK_TIMEOUT.as_secs());
 
 /// What confirms readiness of the owning node's shell recipe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1260,20 +1242,6 @@ pub enum Call {
         cwd: String,
         mark: AntigravityForkMark,
     },
-    /// Forks the OpenCode root session `source` in `cwd` for a pane to open,
-    /// an [`OpenCodeFork`]: decided by the schema of the database holding it
-    /// (`hide_session::opencode::fork_route`), and for OpenCode 2.x made by its
-    /// server before the answer, within the node's own bound.
-    /// `profile` is the profile the fork's agent starts with, as its
-    /// machine answered it ([`Call::ProfileLaunch`]): OpenCode runs with its
-    /// variables and program, as the agent will (PRD agent-profiles D-26).
-    #[serde(rename = "opencode_fork")]
-    OpenCodeFork {
-        source: String,
-        cwd: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile: Option<crate::profiles::ProfileStart>,
-    },
     /// Records (`trusted`) or takes out an agent's trust of a worktree Hide
     /// made, in the agent's settings of the account the start runs in
     /// (`hide_agent_hooks::folder_trust`): the account of `profile` when the
@@ -1662,7 +1630,6 @@ impl Call {
             | Self::PromptFileRemove { .. }
             | Self::AntigravityForkMark { .. }
             | Self::AntigravityFork { .. }
-            | Self::OpenCodeFork { .. }
             | Self::AgentTrust { .. }
             | Self::ShellIntegration
             | Self::ProcessStarts { .. }

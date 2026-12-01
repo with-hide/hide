@@ -481,15 +481,9 @@ fn a_retained_protocol24_node_keeps_legacy_readers_then_upgrades_normally() {
         &device.home.join(".claude"),
     );
     copy_fixture(&fixtures.join("codex-0.160.0"), &device.home.join(".codex"));
-    let opencode = device.home.join(".local/share/opencode");
-    fs::create_dir_all(&opencode).unwrap();
-    run(Command::new("sqlite3")
-        .arg(opencode.join("opencode.db"))
-        .stdin(fs::File::open(fixtures.join("opencode-1.18.30/opencode.sql")).unwrap()));
     for (agent, id) in [
         (Agent::Claude, "a1b2c3d4-0000-4000-8000-000000000001"),
         (Agent::Codex, "0199a000-0000-7000-8000-000000000002"),
-        (Agent::OpenCode, "ses_0a1b2c3d4e5f60718293a4b5c6"),
     ] {
         let transcript: LabelTranscript = call_as(
             device.link.as_ref(),
@@ -518,21 +512,11 @@ fn a_retained_protocol24_node_keeps_legacy_readers_then_upgrades_normally() {
             agent.as_str()
         );
         assert!(transcript.title.is_some());
-        if agent == Agent::OpenCode {
-            assert!(
-                !device
-                    .link
-                    .reader_features()
-                    .unwrap()
-                    .supports("opencode", ReaderFeature::Conversation)
-            );
-            assert!(transcript.turns.is_none());
-        }
     }
     let listing =
         hide_node_link::readers::link_files(device.link.as_ref(), 0, None, TIMEOUT).unwrap();
     assert_eq!(listing.refused, 0);
-    for agent in [Agent::Claude, Agent::Codex, Agent::OpenCode] {
+    for agent in [Agent::Claude, Agent::Codex] {
         let candidate = listing
             .rows
             .iter()
@@ -550,32 +534,30 @@ fn a_retained_protocol24_node_keeps_legacy_readers_then_upgrades_normally() {
         .unwrap();
         assert!(batch.refused.is_empty());
         assert!(batch.answers[0].facts.session_id.is_some());
-        if agent.has_session_file() {
-            let stat: hide_node_link::sessions::SessionStat = hide_node_link::link::call_as_reader(
-                device.link.as_ref(),
-                agent,
-                ReaderFeature::Memory,
-                Call::SessionStat {
-                    scope: None,
-                    path: candidate.path.clone(),
-                },
-                TIMEOUT,
-            )
-            .unwrap();
-            assert!(stat.size > 0);
-            let text: String = hide_node_link::link::call_as_reader(
-                device.link.as_ref(),
-                agent,
-                ReaderFeature::Conversation,
-                Call::SessionText {
-                    scope: None,
-                    path: candidate.path.clone(),
-                },
-                TIMEOUT,
-            )
-            .unwrap();
-            assert!(text.contains("요청 보기를 만들어줘"));
-        }
+        let stat: hide_node_link::sessions::SessionStat = hide_node_link::link::call_as_reader(
+            device.link.as_ref(),
+            agent,
+            ReaderFeature::Memory,
+            Call::SessionStat {
+                scope: None,
+                path: candidate.path.clone(),
+            },
+            TIMEOUT,
+        )
+        .unwrap();
+        assert!(stat.size > 0);
+        let text: String = hide_node_link::link::call_as_reader(
+            device.link.as_ref(),
+            agent,
+            ReaderFeature::Conversation,
+            Call::SessionText {
+                scope: None,
+                path: candidate.path.clone(),
+            },
+            TIMEOUT,
+        )
+        .unwrap();
+        assert!(text.contains("요청 보기를 만들어줘"));
     }
     for provider in ["pi", "omp", "grok", "cursor"] {
         assert!(

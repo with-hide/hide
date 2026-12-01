@@ -39,7 +39,7 @@ pub enum ImportApp {
 }
 
 /// Where a node found a project: an agent's sessions (by the session
-/// format's name, `claude`, `codex`, `opencode` ...), or an app's list. It
+/// format's name, `claude`, `codex`, `pi` ...), or an app's list. It
 /// is one string on the wire.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]

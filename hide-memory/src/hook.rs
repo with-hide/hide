@@ -95,7 +95,7 @@ pub enum HookOutcome {
 /// What one hook asks for.
 pub struct HookRequest<'a> {
     /// The provider id Memory keys sessions and receipts by: `claude`,
-    /// `codex`, `opencode`, `pi` or `omp`.
+    /// `codex`, `pi` or `omp`.
     pub runtime_id: &'a str,
     pub event: HookEvent,
     pub session_id: &'a str,

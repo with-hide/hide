@@ -411,7 +411,7 @@ mod tests {
     fn a_store_the_node_could_not_read_is_reported_beside_the_sessions_it_did_list() {
         let peer = Peer::new(r#"[
             {"id":"native-working","agent":"claude","locator":"session.jsonl","checkout_path":"/work/app","first_human_request":null,"started_at_unix_ms":1,"updated_at_unix_ms":2,"title":null,"event_count":1,"availability":"available"},
-            {"agent":"opencode","store_refused":"opencode_db_unreadable"}
+            {"agent":"antigravity","store_refused":"antigravity_db_unreadable"}
         ]"#.to_owned());
         let page = project_sessions(
             &peer,
@@ -431,8 +431,8 @@ mod tests {
         assert_eq!(
             page.store_refusals,
             [hide_session::SessionStoreRefusal {
-                agent: hide_session::Agent::OpenCode,
-                reason: "opencode_db_unreadable".to_owned(),
+                agent: hide_session::Agent::Antigravity,
+                reason: "antigravity_db_unreadable".to_owned(),
             }]
         );
     }
