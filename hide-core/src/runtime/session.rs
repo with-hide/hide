@@ -3813,7 +3813,11 @@ impl Runtime {
             }));
             self.send_pane_focus(&kept, None);
         }
-        if previous_focus != self.snapshot.focused.pane_id {
+        // The catalog this update built names each tab by the engine's focused
+        // pane; where Hide's pane differs, the tab is named by Hide's again.
+        if previous_focus != self.snapshot.focused.pane_id
+            || self.snapshot.focused.pane_id.as_deref() != Some(layout.focused_pane_id.as_str())
+        {
             sync_pane_status(
                 &mut self.snapshot.navigator.workspaces,
                 &self.snapshot.navigator.agents,

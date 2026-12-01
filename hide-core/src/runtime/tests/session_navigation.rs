@@ -2580,10 +2580,10 @@ fn unknown_pane_focus_ends_the_automatic_burst_without_claiming_success() {
         "pane.focus_unknown"
     );
 
-    // Ending the wait cannot cancel the old mutation. A later external move
-    // is followed, and an explicit new selection begins a new burst.
+    // Ending the wait cannot cancel the old mutation. A later engine move
+    // keeps the core's pane, and an explicit new selection begins a new burst.
     runtime.ingest_session(Ok(finished_tab_payload(&panes, "w1:p2")));
-    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p2"));
+    assert_eq!(runtime.snapshot().focused.pane_id.as_deref(), Some("w1:p1"));
     runtime.dispatch_json(&correlated_pane_focus_event("w1:p1", "retry"));
     assert_eq!(
         runtime.pane_focus_in_flight.as_ref().unwrap().target_id,
@@ -4619,12 +4619,14 @@ fn tab_name_follows_core_focus_before_the_engine_and_on_refusal() {
     let mut external = payload.clone();
     external.focused_pane_id = Some("w-order:p2".into());
     external.layouts[0].focused_pane_id = "w-order:p2".into();
+    // The engine focusing another pane on its own moves neither the keyboard
+    // nor the name: the core owns the keyboard pane.
     runtime.ingest_session(Ok(external));
     assert_eq!(
         runtime.snapshot.focused.pane_id.as_deref(),
-        Some("w-order:p2")
+        Some("w-order:t1:p")
     );
-    assert_eq!(runtime.snapshot.tab.label.as_deref(), Some("cargo"));
+    assert_eq!(runtime.snapshot.tab.label.as_deref(), Some("zsh"));
     runtime.ingest_session(Ok(payload));
     assert_eq!(runtime.snapshot.tab.label.as_deref(), Some("zsh"));
     runtime.dispatch_json(&correlated_pane_focus_event("w-order:p2", "label-focus"));
