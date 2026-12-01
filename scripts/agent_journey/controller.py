@@ -20,9 +20,18 @@ from agent_live_check.protection import private_directory, write_private
 from agent_live_check.runtime import clean_env
 from agent_live_check.system import WINDOWS, exe, home_env, remove_pane_files, temp_env
 
-# The local CLI may bootstrap (10s), exchange a spawn (30s), then claim (2s).
-# Its supervisor must outlive that protocol, rather than cut it off at 20s.
-COMMAND_SECONDS = 10 + 30 + 2
+# The longest exchange the local CLI waits is a spawn's
+# (hided/src/workspace_cli.rs, `request_delivery`): an ordinary command's
+# answer (`TIMEOUT`, 10 s), the spawn's own answer (hide-core
+# `SPAWN_ANSWER_WAIT`, 45 s) and the kit pass before it (`HOOK_PASS_WAIT`,
+# 30 s); scripts/tests/test_agent_journey_controller.py reads the three.
+SPAWN_EXCHANGE_SECONDS = 10 + 45 + 30
+# The local CLI may bootstrap (10 s), exchange a spawn, then claim (2 s).
+# Its supervisor must outlive that protocol rather than cut off a spawn the
+# product still answers in time: at 42 s it failed the first start of four
+# agents in the daily real-login run of 2026-12-01, whose spawns took longer
+# than that before their panes opened.
+COMMAND_SECONDS = 10 + SPAWN_EXCHANGE_SECONDS + 2
 SUPERVISOR_CLEANUP_SECONDS = 20
 COMPLETION_SECONDS = COMMAND_SECONDS + SUPERVISOR_CLEANUP_SECONDS + 5
 OUTPUT_BYTES = 1024 * 1024

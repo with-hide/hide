@@ -45,9 +45,9 @@ from agent_live_check.protection import private_directory, write_private
 from . import account
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
 from .local import agy_login_refusal
+from .runner_python import LABEL
 
 CHECKOUT = Path(__file__).resolve().parents[2]
-LABEL = "dev.withhide.agent-journey"
 # The one place the morning check and a release read (docs/VERIFICATION.md,
 # The daily real-login journey, for its fields).
 RECORD = "record.json"
