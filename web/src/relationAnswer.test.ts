@@ -58,7 +58,7 @@ it("says a failure in the corner with Retry when the core says it can be retried
   ask();
   publish(receipt("r1", "failed", "Pane child is no longer available.", true));
   expect(useUiStore.getState().relation).toBeNull();
-  expect(corner()).toEqual([{ level: "important", text: "Pane child is no longer available.", retryFocus: { requestId: "r1", sourcePaneId: "parent", targetPaneId: "child", label: "child task" } }]);
+  expect(corner()).toEqual([{ level: "info", text: "Pane child is no longer available.", retryFocus: { requestId: "r1", sourcePaneId: "parent", targetPaneId: "child", label: "child task" } }]);
   // The next focus replacing the receipt leaves the failure as it was said.
   publish(receipt("r2", "succeeded"));
   expect(corner()).toHaveLength(1);
@@ -80,7 +80,7 @@ it("says a move with no answer in time as a failure that can be retried, and a n
   const asked = useUiStore.getState().relation!.requestId;
   vi.advanceTimersByTime(15_000);
   expect(useUiStore.getState().relation).toBeNull();
-  expect(corner()).toEqual([{ level: "important", text: "child task did not open: Hide did not answer in time.", retryFocus: { requestId: asked, sourcePaneId: "parent", targetPaneId: "child", label: "child task" } }]);
+  expect(corner()).toEqual([{ level: "info", text: "child task did not open: Hide did not answer in time.", retryFocus: { requestId: asked, sourcePaneId: "parent", targetPaneId: "child", label: "child task" } }]);
   actions.followRelation("parent", "child", "child task");
   expect(sent).toHaveLength(2);
   expect(corner()).toEqual([]);

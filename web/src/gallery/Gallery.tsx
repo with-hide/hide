@@ -349,7 +349,7 @@ const renderers: Renderers = {
       </GalleryToast>
     ),
     "Move Retry": () => (
-      <GalleryToast level="important" actions={<Button variant="text" size="inline">다시 시도</Button>}>
+      <GalleryToast level="info" actions={<Button variant="text" size="inline">다시 시도</Button>}>
         상단 pane PR 연결 누락 수정 구현 에이전트를 열지 못했어요. 시간 안에 응답이 없었어요.
       </GalleryToast>
     ),

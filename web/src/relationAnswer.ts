@@ -19,8 +19,9 @@ export function failRelation(relation: Relation, message: string, retryable: boo
   const ui = useUiStore.getState();
   ui.setRelation(null);
   ui.showNotice({
-    // A notice that carries an action waits for the operator; one that only tells leaves on its own.
-    level: retryable ? "important" : "info",
+    // It tells what already happened and leaves on its own, Retry or not:
+    // the control that asked can ask again (operator decision 2026-12-01).
+    level: "info",
     key: RELATION_NOTICE,
     text: message,
     refreshable: false,
