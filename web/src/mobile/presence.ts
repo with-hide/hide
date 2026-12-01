@@ -10,7 +10,7 @@ export type Presence = {
   lastSeen: number | null;
   protocolMismatch?: number;
   revoked?: boolean;
-  /** Its last list's 내 차례 and 읽을 것 for the gathered view (`gather.ts`); absent until a list arrived and once the socket closed. */
+  /** Its last list's groups for the gathered view (`gather.ts`); absent until a list arrived and once the socket closed. */
   gathered?: AgentGroup[];
   /** The agents its last list left out to fit one relay message, which the gathered view says it does not show. */
   omitted?: number;

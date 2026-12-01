@@ -80,12 +80,20 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect([...container.querySelectorAll("[data-phone-computer-choice]")].map((item) => item.textContent)).toEqual(["모두", "MacBook", "맥미니", "Windows PC", "build-box"].map((name) => (name === "모두" ? expect.any(String) : name)));
   expect(container.querySelector("[data-phone-computers]")!.getAttribute("data-phone-computers")).toBe("all");
   // Before any other computer answers, this computer's rows are there and each other one is connecting: nobody waits for all.
-  expect(rows().map(chip)).toEqual(["MacBook"]);
+  expect(rows().map(chip)).toEqual(["MacBook", "MacBook"]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
-  // 작업 중 is this computer's list alone.
-  expect(container.querySelector('[data-phone-agent="mac|mac-work"]')).toBeNull();
+  // Every group, including 작업 중, is gathered in 모두.
+  expect(container.querySelector('[data-phone-group="working"] [data-phone-agent="mac|mac-work"]')).not.toBeNull();
 
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }, { group: "done", count: 1, rows: [agent("mini", "mini-done", 50, { group: "done", mark: "done" })] }] });
+  await tell(MINI.room, {
+    online: true,
+    lastSeen: 1,
+    gathered: [
+      { group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] },
+      { group: "done", count: 1, rows: [agent("mini", "mini-done", 50, { group: "done", mark: "done" })] },
+      { group: "working", count: 1, rows: [agent("mini", "mini-work", 400, { group: "working", mark: "quiet" })] },
+    ],
+  });
   await tell(BOX.room, { online: false, lastSeen: null });
   await tell(PC.room, { online: false, lastSeen: null, protocolMismatch: 6 });
 
@@ -94,6 +102,10 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect([...needs.querySelectorAll<HTMLElement>("[data-phone-gathered]")].map((row) => [row.querySelector("[data-phone-agent]")!.getAttribute("data-phone-agent"), chip(row)]))
     .toEqual([["mini|mini-ask", "맥미니"], ["mac|mac-ask", "MacBook"]]);
   expect(container.querySelector('[data-phone-group="done"] [data-phone-agent="mini|mini-done"]')).not.toBeNull();
+  const working = container.querySelector('[data-phone-group="working"]')!;
+  expect(working.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
+  expect([...working.querySelectorAll<HTMLElement>("[data-phone-gathered]")].map((row) => [row.querySelector("[data-phone-agent]")!.getAttribute("data-phone-agent"), chip(row)]))
+    .toEqual([["mini|mini-work", "맥미니"], ["mac|mac-work", "MacBook"]]);
   expect(line(MINI.room)).toBeNull();
   expect(line(BOX.room)!.getAttribute("data-phone-host-line")).toBe("offline");
   expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("update");
@@ -105,8 +117,19 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
 
   // A computer that goes away takes its rows with it (D-50) and says so.
   await tell(MINI.room, { online: false, lastSeen: 2 });
-  expect(rows().map(chip)).toEqual(["MacBook"]);
+  expect(rows().map(chip)).toEqual(["MacBook", "MacBook"]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("offline");
+});
+
+it("shows working and seen agents in 모두 even when no computer has 내 차례 or 읽을 것", async () => {
+  pair(MAC, MINI);
+  patch({ groups: [{ group: "working", count: 1, rows: [agent("mac", "mac-work", 300, { group: "working", mark: "quiet" })] }] });
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "seen", count: 1, rows: [agent("mini", "mini-seen", 100, { group: "seen", mark: "quiet" })] }] });
+  expect(container.querySelector("[data-phone-gathered-empty]")).toBeNull();
+  expect(container.querySelector('[data-phone-group="working"] [data-phone-agent="mac|mac-work"]')).not.toBeNull();
+  expect(container.querySelector('[data-phone-group="seen"] [data-phone-agent="mini|mini-seen"]')).not.toBeNull();
 });
 
 // B62: other computers are attached only while the gathered view is on screen.
