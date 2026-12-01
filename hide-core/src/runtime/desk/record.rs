@@ -168,7 +168,10 @@ impl Record {
                 }
                 continue;
             }
-            let owner = match hide.and_then(|hide| hide.get("at_ms")).and_then(Value::as_u64) {
+            let owner = match hide
+                .and_then(|hide| hide.get("at_ms"))
+                .and_then(Value::as_u64)
+            {
                 Some(at) => self
                     .turns
                     .iter()
@@ -279,11 +282,19 @@ mod tests {
     fn each_end_belongs_to_the_turn_it_was_written_in_after_the_call_before_it() {
         let mut record = record();
         record.turn(7, 100);
-        let first = record.marks([call("toolu_old"), end("old", Some(90)), call("toolu_1")], false);
+        let first = record.marks(
+            [call("toolu_old"), end("old", Some(90)), call("toolu_1")],
+            false,
+        );
         assert_eq!(first, []);
         record.turn(8, 200);
         let next = record.marks(
-            [end("b1", Some(150)), call("toolu_2"), end("b2", Some(210)), end("b3", None)],
+            [
+                end("b1", Some(150)),
+                call("toolu_2"),
+                end("b2", Some(210)),
+                end("b3", None),
+            ],
             true,
         );
         let owned: Vec<(u64, Option<&str>, &str)> = next

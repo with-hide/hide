@@ -1885,7 +1885,10 @@ mod tests {
                 panic!("Desk's record read asks only for the session's thread");
             };
             assert_eq!(
-                (request.reference_kind.as_str(), request.reference_value.as_str()),
+                (
+                    request.reference_kind.as_str(),
+                    request.reference_value.as_str()
+                ),
                 ("id", "s1")
             );
             let mut reads = self.reads.lock().unwrap();
@@ -1918,9 +1921,11 @@ mod tests {
         let call = |id: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Bash", "kind": "execute", "status": "completed"});
         let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:b1",
             "_meta": {"hide": {"at_ms": 2_000, "background_start": {"kind": "command", "call": "toolu_1"}}}});
-        let end = |task: &str, at: u64| json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"), "title": "", "kind": "execute", "status": "failed",
+        let end = |task: &str, at: u64| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"), "title": "", "kind": "execute", "status": "failed",
             "_meta": {"hide": {"at_ms": at, "background_end": {"result": "failed", "kind": "command", "exit_code": 3,
-                "description": "Build the candidate", "call": "toolu_1"}}}});
+                "description": "Build the candidate", "call": "toolu_1"}}}})
+        };
         let (read, reads_done) = mpsc::channel();
         let node = Arc::new(RecordNode {
             pages: Mutex::new(
@@ -1949,9 +1954,13 @@ mod tests {
         running.since_ms = 1_000;
         // Waits for the record's next read and hands the worker what it found.
         let settle = |worker: &mut Worker, marks: usize| {
-            reads_done.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            reads_done
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
             for _ in 0..marks {
-                let order = ordered.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                let order = ordered
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
                 assert!(matches!(order, Order::Background { .. }));
                 worker.handle(order);
             }
@@ -1979,7 +1988,15 @@ mod tests {
                 result: Ok(json!({"stopReason": "end_turn"})),
             },
         );
-        assert!(runtime.lock().unwrap().desk.turn.as_ref().is_none_or(|turn| turn.tag != tag));
+        assert!(
+            runtime
+                .lock()
+                .unwrap()
+                .desk
+                .turn
+                .as_ref()
+                .is_none_or(|turn| turn.tag != tag)
+        );
         settle(&mut worker, 1);
         let reads = node.reads.lock().unwrap().clone();
         assert!(
@@ -1994,8 +2011,9 @@ mod tests {
             "{reads:?}"
         );
         let items = items(&runtime.lock().unwrap());
-        let Some(DeskItem::Reply { text, lines, .. }) =
-            items.iter().find(|item| matches!(item, DeskItem::Reply { .. }))
+        let Some(DeskItem::Reply { text, lines, .. }) = items
+            .iter()
+            .find(|item| matches!(item, DeskItem::Reply { .. }))
         else {
             panic!("the turn left no reply: {items:?}");
         };

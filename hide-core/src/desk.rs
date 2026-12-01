@@ -285,7 +285,10 @@ pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::
     kept_hide.insert(mark.into(), Value::Object(kept_facts));
     let mut kept = Map::new();
     for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
-        if let Some(value) = update.get(key).and_then(|value| word(value, MAX_CALL_WORD_BYTES)) {
+        if let Some(value) = update
+            .get(key)
+            .and_then(|value| word(value, MAX_CALL_WORD_BYTES))
+        {
             kept.insert(key.into(), value);
         }
     }
@@ -301,11 +304,15 @@ pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::
     if let Some((text, item)) = answer {
         let cut = text.len() > MAX_BACKGROUND_OUTPUT_BYTES
             || item.pointer("/content/_meta/hide/truncated") == Some(&json!(true));
-        let mut block = json!({"type": "text", "text": cut_text(text, MAX_BACKGROUND_OUTPUT_BYTES)});
+        let mut block =
+            json!({"type": "text", "text": cut_text(text, MAX_BACKGROUND_OUTPUT_BYTES)});
         if cut {
             block["_meta"] = json!({"hide": {"truncated": true}});
         }
-        kept.insert("content".into(), json!([{"type": "content", "content": block}]));
+        kept.insert(
+            "content".into(),
+            json!([{"type": "content", "content": block}]),
+        );
     }
     kept.insert("_meta".into(), json!({"hide": Value::Object(kept_hide)}));
     Some(Value::Object(kept))
@@ -1588,8 +1595,10 @@ mod tests {
     #[test]
     fn a_background_mark_stands_after_the_call_before_it_once() {
         let mark = |update: &str, task: &str| {
-            kept_background(&serde_json::json!({"sessionUpdate": update, "toolCallId": format!("bg:{task}"),
-                "_meta": {"hide": {"background_end": {"result": "ended"}}}}))
+            kept_background(
+                &serde_json::json!({"sessionUpdate": update, "toolCallId": format!("bg:{task}"),
+                "_meta": {"hide": {"background_end": {"result": "ended"}}}}),
+            )
             .unwrap()
         };
         let mut turn = TurnLines::default();
@@ -1610,7 +1619,14 @@ mod tests {
             .collect();
         assert_eq!(
             read,
-            [(0, "bg:c"), (0, "bg:d"), (3, "c1"), (3, "bg:a"), (3, "bg:b"), (7, "c2")]
+            [
+                (0, "bg:c"),
+                (0, "bg:d"),
+                (3, "c1"),
+                (3, "bg:a"),
+                (3, "bg:b"),
+                (7, "c2")
+            ]
         );
     }
 
