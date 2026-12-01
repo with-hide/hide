@@ -188,8 +188,8 @@ async function splitShell(page: Page, flow: Flow): Promise<string> {
   const created = (await paneIds()).filter((id) => !before.includes(id));
   expect(created).toHaveLength(1);
   const shellPaneId = created[0];
-  // The core publishes that pane's layout first and follows the engine's focus onto
-  // it in the update after, so wait for exactly that pane to hold the focus.
+  // The core gives that pane the keyboard at the split's answer, which can land
+  // before or after its layout, so wait for exactly that pane to hold the focus.
   await expect.poll(focusedPane).toBe(shellPaneId);
   const shellPane = page.locator(`[data-pane-view="${shellPaneId}"]`);
   await expect(shellPane).toHaveAttribute("data-transport", /connected|controlling|idle/, { timeout: 15_000 });

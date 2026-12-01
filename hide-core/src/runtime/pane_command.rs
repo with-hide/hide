@@ -9,6 +9,19 @@ use crate::workspace_control::{Caller, Context};
 use super::Runtime;
 
 impl Runtime {
+    /// `hide pane open --focus`: the keyboard goes to the pane the command
+    /// opened through Hide's own focus, which tells the engine, since Hide
+    /// is the one owner of where the keyboard is and keeps its pane against
+    /// an engine focus it did not ask for.
+    pub(crate) fn focus_opened_pane(&mut self, pane: &str) {
+        self.focus_pane(
+            pane.to_owned(),
+            super::events::PaneFocusOrigin::Restore,
+            None,
+        );
+        self.request_republish();
+    }
+
     /// Admits `command` for the pane-bound `caller` on `device` whose
     /// checkout is `expected`, and resolves what it acts on. A bare pane id
     /// is a pane of the caller's own machine, as the engine numbered it there.
