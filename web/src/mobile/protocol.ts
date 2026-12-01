@@ -574,8 +574,8 @@ type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusa
 /** The other input, refusal, row and start sentences carry no value. */
 type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
-/** The waiting line's refusals and ■'s, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
-type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported";
+/** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
+type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused";
 
 /** A sentence the phone shows, kept as its catalog key so it follows a language change. */
 export type Notice = { key: PlainKey } | { key: LimitKey; limit: number };
@@ -719,6 +719,9 @@ export function inputFailure(reason: string | null, lines = false): Notice {
       return { key: "mobile.input.stale" };
     case "screen_differs":
       return { key: "mobile.input.screenDiffers" };
+    // Until the strip that names the words arrives, a moment later.
+    case "terminal_holds":
+      return { key: "desk.leftover.refused" };
     case "ask_not_shown":
       return { key: "mobile.input.askNotShown" };
     case "answers_full":

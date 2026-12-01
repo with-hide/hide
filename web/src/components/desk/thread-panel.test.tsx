@@ -374,6 +374,14 @@ it("keeps the box's words when the terminal holds words, shows those in the stri
   await act(async () => completeInput(section({ input: { request_id: events[1]!.payload.request_id as string, state: "sent" }, leftover: null })));
   expect(strip()).toBeNull();
   expect(box().value).toBe("회원가입도 봐줘");
+
+  // A connection that drops before `그대로 보내기` is answered ends its wait as any send's: the box says so and frees.
+  await act(async () => useShellStore.setState({ sessionThread: section({ leftover: { text: "로그인 버그 고쳐줘", refused: false } }) }));
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-leftover-send]")!.click());
+  expect(container.querySelector<HTMLButtonElement>("[data-leftover-send]")!.disabled).toBe(true);
+  await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).not.toBe("");
+  expect(box().value).toBe("회원가입도 봐줘");
 });
 
 it("gets its words back when the core answers them as closed on another pane's thread", async () => {

@@ -157,8 +157,8 @@ it("keeps send and draws no line on a computer whose hello does not hold the wai
 });
 
 // Words left in the terminal's input (docs/delivery.md, Words left in the terminal's input): a computer that reads them sends
-// the open detail's `leftover`, which the strip over the reply shows; a reply held back for them stays in the field with no line
-// repeating the strip, `그대로 보내기` sends the strip's words as `leftover`, and `터미널에서 고치기` opens the terminal. A
+// the open detail's `leftover`, which the strip over the reply shows; a reply held back for them stays in the field, a line
+// saying why until the strip comes and none repeating it after, `그대로 보내기` sends the strip's words as `leftover`, and `터미널에서 고치기` opens the terminal. A
 // computer before the strip sends none, and the bar stays as it was.
 it("shows the words left in the terminal over the reply, keeps a reply held back for them, and sends them as they are", async () => {
   const { container, serve, type, send, inputs, field, unmount } = await openDetail({ answer: true, queue: true });
@@ -169,6 +169,8 @@ it("shows the words left in the terminal over the reply, keeps a reply held back
   await act(async () => send().click());
   const [reply] = inputs();
   await serve({ type: "input_result", request_id: reply!.request_id as string, ok: false, reason: "terminal_holds" });
+  // Until the strip comes with the detail's next read, the line says why the reply stayed.
+  expect(container.querySelector("[data-phone-input-error]")?.textContent).toContain("Not sent: words are left in the terminal input");
   await serve({ type: "leftover", device_id: "local", pane_id: "w1:p1", leftover: { text: "로그인 버그 고쳐줘", refused: true } });
   expect(field().value).toBe("회원가입도 봐줘");
   expect(container.querySelector("[data-phone-input-error]")).toBeNull();

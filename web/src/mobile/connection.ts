@@ -894,8 +894,9 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   const { pendingInput: pending } = usePhone.getState();
   // A result for a reply or key no longer waited on (its detail closed) is not this one's.
   if (!pending || pending.kind === "choice" || (requestId !== undefined && pending.requestId !== requestId)) return;
-  // Words left in the terminal's input, which the strip over the reply says itself: no line repeats them.
-  const strip = reason === "terminal_holds" || reason === "terminal_empty";
+  // Words left in the terminal's input, which the strip over the reply says itself: no line repeats it once the
+  // strip stands, and until it does (the detail's next read, a moment later) the line says why the reply stayed.
+  const strip = reason === "terminal_empty" || (reason === "terminal_holds" && usePhone.getState().detail?.leftover != null);
   patch({ pendingInput: null, inputError: ok || strip ? null : inputFailure(reason, usePhone.getState().answer) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;

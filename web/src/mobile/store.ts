@@ -417,7 +417,8 @@ export function applyFrame(frame: ServerFrame): void {
       if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, queue: frame.queue } });
       return;
     case "leftover":
-      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, leftover: frame.leftover } });
+      // The strip says what the line said until it came.
+      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, leftover: frame.leftover }, ...(frame.leftover && state.inputError?.key === "desk.leftover.refused" ? { inputError: null } : {}) });
       return;
     case "meta":
       patch({ otherPhones: frame.other_phones, otherMachines: frame.machines ?? [] });

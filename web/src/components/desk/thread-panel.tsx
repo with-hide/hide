@@ -265,6 +265,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     const request = submitThreadLeftover(thread.generation, thread.pane_id, leftover.text);
     if (request) {
       holdSent({ request, tiles: [] });
+      // Held beside the pane's draft as the switch and ■ are, so a dropped connection ends the wait (`sessionDraftSends.ts`).
+      useUiStore.getState().sendSessionDraft(paneId, remoteTargetOfPane(useShellStore.getState().rest, paneId), request, "", true);
       setNotice(null);
     } else {
       setNotice(words("forward_failed"));
