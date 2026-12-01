@@ -16,6 +16,7 @@ import type { DeskDraft } from "./ui";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
+export type MentionThread = NonNullable<DeskMentions["threads"]>[number];
 /** A file of the session's project the `@` menu of a session's box lists: its path in the checkout. */
 export type MentionFile = { relative_path: string };
 
@@ -59,8 +60,8 @@ export function pickCommand(draft: DeskDraft, at: { query: string }, command: De
  */
 export type MentionRow = { session: MentionSession; depth: number; children: number; open: boolean; crumb: string | null };
 
-/** The `@` menu for what follows `@`: the session rows, the `하위 세션` group a search makes, and the projects. */
-export type MentionTree = { rows: MentionRow[]; found: MentionRow[]; projects: MentionProject[] };
+/** The `@` menu for what follows `@`: the session rows, the `하위 세션` group a search makes, Hide Bot's threads and the projects. */
+export type MentionTree = { rows: MentionRow[]; found: MentionRow[]; threads: MentionThread[]; projects: MentionProject[] };
 
 /**
  * The `@` menu's sessions as a tree (D-84, B48): parents only, each child
@@ -106,7 +107,15 @@ export function mentionTree(section: DeskMentions, query: string, folds: Readonl
       .filter((session) => session.parent !== null && !shown.has(session.id) && hit(session.name))
       .map((session) => ({ session, depth: 0, children: 0, open: false, crumb: byId.get(session.parent!)?.name ?? null }))
     : [];
-  return { rows, found, projects: section.projects.filter((project) => hit(project.name)) };
+  // A thread is found by its title or its number, `12` and `#12` alike (PRD hide-bot-threads D-14, B19).
+  const number = needle.replace(/^#/u, "");
+  const threads = (section.threads ?? []).filter((thread) => hit(thread.title) || (number !== "" && String(thread.number).startsWith(number)));
+  return { rows, found, threads, projects: section.projects.filter((project) => hit(project.name)) };
+}
+
+/** A title as a chip carries it in `@thread(<n> <title>)`: no brackets and no line breaks, so the token stays whole (D-14, B20). */
+export function chipTitle(title: string): string {
+  return title.replace(/[()\[\]{}]/gu, "").replace(/\s+/gu, " ").trim();
 }
 
 /** A mention picked into the box, where its token stands in the text. */
@@ -244,22 +253,64 @@ export type ComposerTray = {
   clear: () => void;
 };
 
+/** A kept tray's files and read bytes, by its key. */
+type KeptTray = { files: TrayFile[]; bytes: Map<string, { bytes: Uint8Array; type: string }> };
+
+/**
+ * The trays of Hide Bot's thread boxes, by thread (PRD hide-bot-threads D-15,
+ * B16): a file attached in one thread stays there while the operator looks
+ * at another tab or thread and comes back. At most `TRAYS_KEPT`, the one left
+ * longest ago let go first with its files' thumbnails.
+ */
+const TRAYS_KEPT = 16;
+const keptTrays = new Map<string, KeptTray>();
+
+function keepTray(key: string, tray: KeptTray) {
+  keptTrays.delete(key);
+  keptTrays.set(key, tray);
+  while (keptTrays.size > TRAYS_KEPT) {
+    const [oldest, gone] = keptTrays.entries().next().value!;
+    keptTrays.delete(oldest);
+    gone.files.forEach((file) => file.preview && URL.revokeObjectURL(file.preview));
+  }
+}
+
 /**
  * A composer's tray. Each image gets a thumbnail URL the tray owns and lets
  * go when the file leaves; each file under the cap is read in once, in
  * chunks, so its tile shows the progress; a file removed while it reads is
- * read no further.
+ * read no further. With `keep`, the tray outlives the box that shows it,
+ * under that key (`keptTrays`), and a file still reading when the box goes
+ * finishes into it.
  */
-export function useComposerTray(): ComposerTray {
-  const [files, setFiles] = useState<TrayFile[]>([]);
-  const bytes = useRef(new Map<string, { bytes: Uint8Array; type: string }>());
+export function useComposerTray(keep: string | null = null): ComposerTray {
+  const kept = keep === null ? null : (keptTrays.get(keep) ?? { files: [], bytes: new Map() });
+  const [files, setState] = useState<TrayFile[]>(() => kept?.files ?? []);
+  const bytes = useRef(kept?.bytes ?? new Map<string, { bytes: Uint8Array; type: string }>());
   const live = useRef(files);
   live.current = files;
+  const mounted = useRef(true);
+  // Every change lands in the kept tray too, so one made after the box went is there when it comes back.
+  const setFiles = (change: (current: TrayFile[]) => TrayFile[]) => {
+    const source = keep === null ? live.current : (keptTrays.get(keep)?.files ?? live.current);
+    const next = change(source);
+    live.current = next;
+    if (keep !== null) keepTray(keep, { files: next, bytes: bytes.current });
+    if (mounted.current) setState(next);
+  };
   const release = (file: TrayFile) => {
     bytes.current.delete(file.id);
     if (file.preview) URL.revokeObjectURL(file.preview);
   };
-  useEffect(() => () => live.current.forEach(release), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (keep === null) live.current.forEach(release);
+    };
+    // The key is fixed for a box's life: a box of another thread is another mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const update = (id: string, change: Partial<TrayFile>) => setFiles((current) => current.map((file) => (file.id === id ? { ...file, ...change } : file)));
   const read = async (id: string, file: File) => {
     const parts: Uint8Array[] = [];
@@ -300,8 +351,7 @@ export function useComposerTray(): ComposerTray {
         const file = picked[index]!;
         return { file, entry: entry.state === "reading" && file.type.startsWith("image/") ? { ...entry, preview: URL.createObjectURL(file) } : entry };
       });
-      // A second drop before the next render counts the first.
-      live.current = [...live.current, ...entries.map(({ entry }) => entry)];
+      // A second drop before the next render counts the first: `setFiles` moves `live` at once.
       setFiles((current) => [...current, ...entries.map(({ entry }) => entry)]);
       for (const { file, entry } of entries) if (entry.state === "reading") void read(entry.id, file);
     },
@@ -316,7 +366,7 @@ export function useComposerTray(): ComposerTray {
     },
     clear: () => {
       live.current.forEach(release);
-      setFiles([]);
+      setFiles(() => []);
     },
   };
 }

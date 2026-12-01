@@ -22,7 +22,8 @@ import { MissionChip } from "./components/mission-chip";
 import { SidebarMissionRow, useEveryDeviceMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useEveryDeviceAutomationAsks, useEveryDeviceAutomationLooks } from "./components/sidebar-automation-row";
-import { automationOwnAsks, automationRests, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { automationOwnAsks, automationRests, deskOwnAsks, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { SidebarDeskAskRow, useEveryDeviceDeskAsks } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
 import { StatusMark } from "./components/status-mark";
@@ -130,7 +131,9 @@ export function TaskLens({ actions }: { actions: Actions }) {
   // A once automation whose run ended stands there after them (mission-104 S-4).
   const everyAutomation = useEveryDeviceAutomationAsks(deviceId);
   const everyLook = useEveryDeviceAutomationLooks(deviceId);
-  const asks = useMemo(() => (filter ? missionOwnAsks(ownAsks) : [...missionOwnAsks(everyAsk), ...automationOwnAsks(everyAutomation, everyLook)]), [filter, ownAsks, everyAsk, everyAutomation, everyLook]);
+  // A Hide Bot thread that asks stands there too (PRD hide-bot-threads D-29, B54); it is no project's either.
+  const everyDesk = useEveryDeviceDeskAsks(deviceId);
+  const asks = useMemo(() => (filter ? missionOwnAsks(ownAsks) : [...missionOwnAsks(everyAsk), ...automationOwnAsks(everyAutomation, everyLook), ...deskOwnAsks(everyDesk)]), [filter, ownAsks, everyAsk, everyAutomation, everyLook, everyDesk]);
   // An automation's run looked at after it came to 내 차례 rests in 쉬는 중 on the machine that runs it, whose core keeps
   // the automations this window reads; it is no project's, so a project filter leaves it out.
   const section = useShellStore((s) => s.automations);
@@ -328,7 +331,9 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
     ? <SidebarMissionRow key={ownAskKey(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} place={showProject} data-task-focus="row" />
     : own.kind === "automation"
       ? <SidebarAutomationRow key={ownAskKey(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
-      : <SidebarAutomationLookRow key={ownAskKey(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
+      : own.kind === "desk"
+        ? <SidebarDeskAskRow key={ownAskKey(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+        : <SidebarAutomationLookRow key={ownAskKey(own)} look={own.ask} rest={own.kind === "automation_rest"} inset={MISSION_INSET} actions={actions} data-task-focus="row" />);
   const drawRows = (drawnRows: DrawnRow[]) => drawnRows.map((row) => (row.kind === "item" ? item(row.own) : rows([row.tree])[0]));
   // In 상태별 a section draws no box of its own, so its head sticks beside the
   // heads of the groups above it rather than leaving with its rows: each head

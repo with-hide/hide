@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DeskMention } from "../../desk";
-import { commandAt, commandRows, mentionAt, mentionTree, type MentionFile, type MentionProject, type MentionSession } from "../../deskComposer";
+import { chipTitle, commandAt, commandRows, mentionAt, mentionTree, type MentionFile, type MentionProject, type MentionSession, type MentionThread } from "../../deskComposer";
 import { composingKey } from "../../keys";
 import type { DeskCommand, DeskCommandsUnread, DeskMentions } from "../../snapshot";
 import { DeskCommandMenu, type DeskCommandPanel } from "./desk-command-menu";
@@ -27,6 +27,8 @@ export type ComposerMenuSource = {
   mentions: DeskMentions | null;
   /** Desk's `@` lists the projects and enters one with ⇥; a session's lists its project's files instead. */
   projects: boolean;
+  /** Hide Bot's two boxes list its threads too (PRD hide-bot-threads D-14, B19); a session's box does not. */
+  threads?: boolean;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
   files?: readonly MentionFile[];
   onCommand: (at: { query: string }, command: DeskCommand) => void;
@@ -62,13 +64,13 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const at = mentionAt(text, caret);
   const entered = source.projects && menu.entered !== null ? mentions?.projects.find((project) => project.id === menu.entered) ?? null : null;
   const found = at && mentions ? mentionTree(mentions, at.query, menu.folds) : null;
-  const tree = found && !source.projects ? { ...found, projects: [] } : found;
+  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: source.threads ? found.threads : [] } : found;
   const shownFiles = at && !source.projects ? files : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
   const values = entered
     ? [`new:${entered.id}`, ...enteredSessions.map((session) => `session:${session.id}`)]
     : tree
-      ? [...shownFiles.map((file) => `file:${file.relative_path}`), ...[...tree.rows, ...tree.found].map((row) => `session:${row.session.id}`), ...tree.projects.map((project) => `project:${project.id}`)]
+      ? [...shownFiles.map((file) => `file:${file.relative_path}`), ...[...tree.rows, ...tree.found].map((row) => `session:${row.session.id}`), ...tree.threads.map((thread) => `thread:${thread.number}`), ...tree.projects.map((project) => `project:${project.id}`)]
       : [];
 
   // The `/` menu: open while the box starts with a `/` word the caret is in. It lists the agent's commands that match;
@@ -113,6 +115,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   };
   const pickSession = (session: MentionSession) => pick({ kind: "session", id: session.id, name: session.name, mark: session.mark, agent_kind: session.agent_kind });
   const pickProject = (project: MentionProject) => pick({ kind: "project", id: project.id, name: project.name });
+  // A thread's chip name is its title without brackets or line breaks, so the `@thread(<n> <title>)` token holds (D-14, B20).
+  const pickThread = (thread: MentionThread) => pick({ kind: "thread", id: String(thread.number), name: chipTitle(thread.title) });
   const pickFile = (file: MentionFile) => {
     if (!at) return;
     setMenu(NO_PLACE);
@@ -124,6 +128,9 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
     if (kind === "session") {
       const session = mentions?.sessions.find((one) => one.id === id);
       if (session) pickSession(session);
+    } else if (kind === "thread") {
+      const thread = tree?.threads.find((one) => String(one.number) === id);
+      if (thread) pickThread(thread);
     } else if (kind === "file") {
       const file = shownFiles.find((one) => one.relative_path === id);
       if (file) pickFile(file);
@@ -215,6 +222,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
       onActive={(value) => setMenu({ ...menu, active: value })}
       onSession={pickSession}
       onProject={pickProject}
+      onThread={pickThread}
       onFile={pickFile}
       onFold={fold}
       onBack={() => setMenu({ ...menu, entered: null, active: "" })}

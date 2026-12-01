@@ -1,5 +1,6 @@
 import { ArrowLeftRightIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { HideBotFace } from "../../AgentMark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
 import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
@@ -54,12 +55,24 @@ export function MentionText({ text, mentions, token = namedMention, onMention }:
  */
 export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; onPress?: () => void }) {
   const { t } = useInterfaceTranslation();
+  const gone = useContext(GoneThreads);
+  if (mention.kind === "thread") {
+    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, its number and title; one the core no longer keeps is dimmed and opens nothing.
+    const lead = <HideBotFace className="size-(--size-icon-sm)" />;
+    const name = `${mention.id} ${mention.name}`;
+    return onPress && !gone.has(Number(mention.id))
+      ? <MentionChip kind="thread" name={name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
+      : <span className={cn(gone.has(Number(mention.id)) && "opacity-(--opacity-secondary)")} title={gone.has(Number(mention.id)) ? t("desk.mention.threadGone") : undefined} data-desk-thread-chip-gone={gone.has(Number(mention.id)) ? "true" : undefined}><MentionChip kind="thread" name={name} lead={lead} /></span>;
+  }
   if (mention.kind === "session") return <SessionChip session={{ name: mention.name, mark: mention.mark ?? null, agent_kind: mention.agent_kind ?? null, pane_id: mention.id }} onPress={onPress} />;
   const lead = <HouseIcon aria-hidden="true" className="size-(--size-icon-sm)" />;
   return onPress
     ? <MentionChip kind="project" name={mention.name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
     : <MentionChip kind="project" name={mention.name} lead={lead} />;
 }
+
+/** The threads a page names that the core no longer keeps (`DeskThreadPage.gone_threads`), whose chips are dimmed and open nothing (B20). */
+export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
 
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
 export function DeskUserMessage({ text, mentions, attachments = [], onMention }: { text: string; mentions: readonly DeskMention[]; attachments?: readonly DeskAttachment[]; onMention?: (mention: DeskMention) => void }) {

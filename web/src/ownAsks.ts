@@ -2,7 +2,8 @@
 // In Needs You it is what waits on the operator: a mission's (PRD
 // mission-node-simple D-19, B14), an automation stopped for a person to fix
 // (PRD automations D-12, B23), or a once automation whose run ended and waits
-// to be opened (mission-104 S-4). The device's scope names those and counts
+// to be opened (mission-104 S-4), or a Hide Bot thread that asks (PRD
+// hide-bot-threads D-29, B54). The device's scope names those and counts
 // them in its Needs You number, so each list that draws the number draws
 // these rows with its agents. In the 태스크 list's 쉬는 중 it is an
 // automation's run the operator looked at after it came to Needs You
@@ -10,7 +11,7 @@
 
 import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, SnapshotRest } from "./snapshot";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskThreadAsk, DeskThreadsSection, SnapshotRest } from "./snapshot";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
 export type AutomationAsk = { automation: Automation; reason: AutomationPauseReason; since_unix_ms: number; device_id: string };
@@ -18,7 +19,15 @@ export type AutomationAsk = { automation: Automation; reason: AutomationPauseRea
 /** A once automation whose run ended (S-4): the run (`look_run`), with the agent's answer, when it ended, and the machine that runs it. */
 export type AutomationLook = { automation: Automation; run: Extract<AutomationRecord, { kind: "run" }> | null; since_unix_ms: number; device_id: string };
 
-export type OwnAsk = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look"; ask: AutomationLook } | { kind: "automation_rest"; ask: AutomationLook };
+/** A Hide Bot thread that asks (D-29): its first post as the title, what it asks, since when, and the machine that runs Hide Bot. */
+export type DeskAsk = DeskThreadAsk & { device_id: string };
+
+export type OwnAsk =
+  | { kind: "mission"; ask: MissionAsk }
+  | { kind: "automation"; ask: AutomationAsk }
+  | { kind: "automation_look"; ask: AutomationLook }
+  | { kind: "automation_rest"; ask: AutomationLook }
+  | { kind: "desk"; ask: DeskAsk };
 
 export function missionOwnAsks(asks: readonly MissionAsk[]): OwnAsk[] {
   return asks.map((ask) => ({ kind: "mission", ask }));
@@ -26,6 +35,10 @@ export function missionOwnAsks(asks: readonly MissionAsk[]): OwnAsk[] {
 
 export function automationOwnAsks(asks: readonly AutomationAsk[], looks: readonly AutomationLook[] = []): OwnAsk[] {
   return [...asks.map((ask): OwnAsk => ({ kind: "automation", ask })), ...looks.map((ask): OwnAsk => ({ kind: "automation_look", ask }))];
+}
+
+export function deskOwnAsks(asks: readonly DeskAsk[]): OwnAsk[] {
+  return asks.map((ask) => ({ kind: "desk", ask }));
 }
 
 /** When it began to wait, which orders it among the unread asks. */
@@ -37,13 +50,14 @@ export function ownAskDevice(own: OwnAsk): string {
   return own.kind === "mission" ? own.ask.mission.device_id : own.ask.device_id;
 }
 
-/** The project it stands under in 프로젝트별: a mission's; an automation's none, since it is the machine's own work. */
+/** The project it stands under in 프로젝트별: a mission's; an automation's or Hide Bot's none, since it is the machine's own work. */
 export function ownAskProject(own: OwnAsk): string | null {
   return own.kind === "mission" ? own.ask.mission.workspace_id : null;
 }
 
 export function ownAskKey(own: OwnAsk): string {
   if (own.kind === "mission") return `mission:${own.ask.mission.id}`;
+  if (own.kind === "desk") return `desk:${own.ask.thread}`;
   return `${own.kind}:${own.ask.automation.id}`;
 }
 
@@ -60,6 +74,20 @@ export function automationAsks(section: AutomationsSection | null, ids: readonly
     const paused = automation?.paused;
     if (!automation || !paused || paused.reason === "operator") return [];
     return [{ automation, reason: paused.reason, since_unix_ms: paused.at_unix_ms, device_id: deviceId }];
+  });
+}
+
+/**
+ * The Hide Bot threads `ids` names (a scope's `desk_asks`) on `deviceId`, in
+ * its order, with the words `desk_threads.asks` holds for each; one this
+ * window's section no longer carries is left out.
+ */
+export function deskAsks(section: DeskThreadsSection | null, ids: readonly number[], deviceId: string): DeskAsk[] {
+  if (!section || ids.length === 0) return [];
+  const byThread = new Map(section.asks.map((ask) => [ask.thread, ask]));
+  return ids.flatMap((id): DeskAsk[] => {
+    const ask = byThread.get(id);
+    return ask ? [{ ...ask, device_id: deviceId }] : [];
   });
 }
 

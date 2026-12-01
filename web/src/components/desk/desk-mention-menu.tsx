@@ -1,8 +1,9 @@
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HouseIcon, PlusIcon } from "lucide-react";
-import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionTree } from "../../deskComposer";
+import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
+import { THREAD_STATE } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
-import { AgentMark } from "../../AgentMark";
+import { AgentMark, HideBotFace } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Elapsed } from "../elapsed";
@@ -22,17 +23,18 @@ const INDENT = ["", "pl-xl", "pl-xxl", "pl-xxxl"] as const;
  * The `@` menu (D-70, D-84, B18, B48), in the panel Desk's composer menus
  * share (`desk-menu.tsx`, feedback 1 frame P 가): the sessions as a tree of two-line
  * rows, parents first with their children folded under `▸ 하위 n`, then the
- * projects, all filtered by what follows `@`; a search adds a `하위 세션`
+ * Hide Bot's threads in its own boxes (`스레드`, PRD hide-bot-threads B19: the face,
+ * number, title and state), then the projects, all filtered by what follows `@`; a search adds a `하위 세션`
  * group of the children it found, each with its parent's name. `↵` on a
  * session hands the task to it, on a project starts a new thread there, and
  * `⇥` on a project enters it: then the menu lists its running sessions under
  * `＋ 새 스레드`, and `⇧⇥` or Esc goes back. `active` is the highlighted
- * row's value, `session:<pane>`, `project:<path>` or `file:<path>`; the
+ * row's value, `session:<pane>`, `thread:<n>`, `project:<path>` or `file:<path>`; the
  * composer moves it and folds a row with → and ←, and pressing `하위 n`
  * folds it here. A session's box lists its project's files that match above
  * the sessions (`files`, mission-106), each its mark, its name and its folder.
  */
-export function DeskMentionMenu({ tree, files = [], searching = false, entered = null, active, onActive, onSession, onProject, onFile, onFold, onBack }: {
+export function DeskMentionMenu({ tree, files = [], searching = false, entered = null, active, onActive, onSession, onProject, onThread, onFile, onFold, onBack }: {
   tree: MentionTree;
   files?: readonly MentionFile[];
   /** Words follow `@`: the session group is the search's. */
@@ -43,6 +45,7 @@ export function DeskMentionMenu({ tree, files = [], searching = false, entered =
   onActive: (value: string) => void;
   onSession: (session: MentionSession) => void;
   onProject: (project: MentionProject) => void;
+  onThread?: (thread: MentionThread) => void;
   onFile?: (file: MentionFile) => void;
   onFold: (session: MentionSession, open: boolean) => void;
   onBack: () => void;
@@ -126,8 +129,20 @@ export function DeskMentionMenu({ tree, files = [], searching = false, entered =
             {files.length && (tree.rows.length || tree.found.length) ? <CommandSeparator /> : null}
             {tree.rows.length ? <CommandGroup heading={t(searching ? "desk.mention.matched" : "desk.mention.sessions")} data-desk-mention-group="sessions">{tree.rows.map(session)}</CommandGroup> : null}
             {tree.found.length ? <CommandGroup heading={t("desk.mention.childSessions")} data-desk-mention-group="children">{tree.found.map(session)}</CommandGroup> : null}
-            {files.length + tree.rows.length + tree.found.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
-            {(tree.rows.length || tree.found.length) && tree.projects.length ? <CommandSeparator /> : null}
+            {tree.threads.length ? (
+              <CommandGroup heading={t("desk.mention.threads")} data-desk-mention-group="threads">
+                {tree.threads.map((thread) => (
+                  <CommandItem key={thread.number} value={`thread:${thread.number}`} onSelect={() => onThread?.(thread)} data-desk-mention-thread={thread.number}>
+                    <HideBotFace className="size-(--size-icon-sm)" />
+                    <span className="shrink-0 font-mono text-micro text-muted-foreground">{thread.number}</span>
+                    <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                    <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{t(THREAD_STATE[thread.state].word, { place: 1 })}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
+            {files.length + tree.rows.length + tree.found.length + tree.threads.length + tree.projects.length === 0 ? <p className="px-sm py-md text-caption text-muted-foreground" data-desk-mention-empty="true">{t("desk.mention.none")}</p> : null}
+            {(tree.rows.length || tree.found.length || tree.threads.length) && tree.projects.length ? <CommandSeparator /> : null}
             {tree.projects.length ? (
               <CommandGroup heading={t("desk.mention.projects")} data-desk-mention-group="projects">
                 {tree.projects.map((project) => (

@@ -354,6 +354,9 @@ type UiStore = {
   setSharing: (sharing: boolean) => void;
   deskDraft: DeskDraft;
   setDeskDraft: (draft: DeskDraft) => void;
+  /** What the operator is writing in each Hide Bot thread's box, by thread (PRD hide-bot-threads B16): kept while they look at another tab or thread. */
+  deskThreadDrafts: Readonly<Record<number, DeskDraft>>;
+  setDeskThreadDraft: (thread: number, draft: DeskDraft) => void;
   /** What each session's input beside Desk holds, kept across opening another session and leaving Desk (`sessionDrafts.ts`). */
   sessionDrafts: SessionDrafts;
   /** Keeps `pane`'s words unless the edit makes them longer past one send (`sessionDraftTakes`); false when it did not take them. */
@@ -636,6 +639,13 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setSharing: (sharing) => set({ sharing }),
   deskDraft: { text: "", mentions: [] },
   setDeskDraft: (deskDraft) => set({ deskDraft }),
+  deskThreadDrafts: {},
+  setDeskThreadDraft: (thread, draft) => set((state) => {
+    const next = { ...state.deskThreadDrafts };
+    if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
+    else next[thread] = draft;
+    return { deskThreadDrafts: next };
+  }),
   sessionDrafts: NO_SESSION_DRAFTS,
   setSessionDraft: (pane, device, text) => {
     if (!sessionDraftTakes(get().sessionDrafts, pane, text)) return false;

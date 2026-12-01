@@ -8,7 +8,7 @@ import { RowButton } from "./ui/row-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Hint } from "./ui/tooltip";
 import { StatusMark } from "./status-mark";
-import { DeskMark } from "./desk/desk-entry";
+import { HideBotFace } from "../AgentMark";
 
 
 /** A device the hidden rail's menu lists. */
@@ -75,11 +75,12 @@ export function SidebarHeader({
   /** The Overview's row: no number, since the device rail, a project's chip and the 태스크 list's 내 차례 band carry the one 내 차례 count. */
   overview?: { selected: boolean; chord: string | null; onOpen: () => void };
   /**
-   * Desk's row (PRD desk-2-ui D-32, B46; feedback 1 D2), drawn only while Settings › Labs › Desk has it on: its warning mark the
-   * sessions Desk started that ask the operator. While Desk is in front the row is selected and marked `켜짐`, a ✕ shows on hover,
-   * and a press leaves Desk for `leaveTo`, the tab in front before it.
+   * Hide Bot's row (PRD hide-bot-threads D-01, D-16, B1, B10; desk-2-ui D-32), drawn only while Settings › Labs › Hide Bot has it on:
+   * the Hide face, the name and, while a thread holds a reply no window has read, one dot; a thread that asks goes to 내 차례 instead.
+   * While Hide Bot is in front the row is selected and marked `켜짐`, a ✕ shows on hover, and a press leaves for `leaveTo`, the tab
+   * in front before it.
    */
-  desk?: { selected: boolean; asking: number; chord: string | null; leaveTo?: string | null; onOpen: () => void };
+  desk?: { selected: boolean; unread: boolean; chord: string | null; leaveTo?: string | null; onOpen: () => void };
   /** The mission screen's row (B1): selected while the screen shows, with no number of its own. */
   missions?: { selected: boolean; chord: string | null; onOpen: () => void };
   /** The automation screen's row (PRD automations B1): selected while the screen shows, its count the runs not looked at. */
@@ -117,14 +118,14 @@ export function SidebarHeader({
         <Hint
           label={desk.selected
             ? [t("desk.leave.hint"), desk.leaveTo ? t("desk.leave.to", { place: desk.leaveTo }) : null].filter(Boolean).join(" · ")
-            : desk.asking > 0 ? `${t("desk.name")} · ${t("desk.lane.threadsCount", { count: desk.asking })}` : t("desk.name")}
+            : desk.unread ? `${t("desk.name")} · ${t("desk.list.unread")}` : t("desk.name")}
           shortcut={desk.chord}
         >
           <RowButton aria-current={desk.selected ? "page" : undefined} aria-label={desk.selected ? `${t("desk.name")} · ${t("desk.sidebar.on")} · ${t("desk.leave")}` : undefined} data-sidebar-desk="true" data-desk-sidebar-row="true" data-desk-sidebar-on={desk.selected ? "true" : undefined} onClick={desk.onOpen}
             className={cn("group/desk h-(--size-tab-strip) shrink-0 gap-sm rounded-none px-md py-0 text-body", desk.selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-            <DeskMark size="md" />
+            <HideBotFace />
             <span className="min-w-0 flex-1 truncate text-left">{t("desk.name")}</span>
-            {desk.asking > 0 ? <StatusMark mark="turn" data-desk-sidebar-asking={desk.asking} /> : null}
+            {desk.unread ? <StatusMark mark="unread" className="text-agent-working" data-desk-sidebar-unread="true" /> : null}
             {desk.selected ? <Badge variant="success" data-desk-sidebar-on-mark="true">{t("desk.sidebar.on")}</Badge> : null}
             {desk.selected ? <XIcon aria-hidden="true" className="hidden size-(--size-icon-sm) shrink-0 text-muted-foreground group-hover/desk:block group-focus-visible/desk:block" data-desk-sidebar-leave="true" /> : null}
           </RowButton>

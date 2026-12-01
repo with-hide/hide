@@ -123,7 +123,9 @@ export function SentAttachments({ files, onOpen }: { files: readonly SentAttachm
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
  * it is a plain text box.
  */
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+const NO_KEPT: readonly { name: string; size: number | null; onRemove: () => void }[] = [];
+
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, stopHint, escapeStops = false, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -134,6 +136,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   placeholder: string;
   /** The files attached so far; without it the box takes none. */
   tray?: ComposerTray;
+  /** Files a cancelled post gave back, which Hide holds for the box (PRD hide-bot-threads B24): drawn before the tray's, each with its `✕`. */
+  kept?: readonly { name: string; size: number | null; onRemove: () => void }[];
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
   /** What stop's hint says it stops; Desk's answer when not given. */
@@ -167,7 +171,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const { t } = useInterfaceTranslation();
   const picker = useRef<HTMLInputElement>(null);
   const files = tray?.files ?? [];
-  const empty = value.trim() === "" && files.length === 0;
+  const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);
@@ -208,9 +212,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
             onFocus={() => setInside(true)}
             onBlur={(event) => setInside(event.currentTarget.contains(event.relatedTarget))}
           >
-            {files.length > 0 ? (
+            {files.length + kept.length > 0 ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
-              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length}>
+              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length + kept.length}>
+                {kept.map((file) => <AttachmentTile key={`kept:${file.name}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
@@ -318,9 +323,11 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * only the agent menu shows; before its first session the model and effort
  * read as the agent's default. `open` opens one menu, for review.
  */
-export function DeskAgentBar({ agents, selection, open = null, onAgent, onModel, onEffort, onAgentSettings }: {
+export function DeskAgentBar({ agents, selection, open = null, fixed = false, onAgent, onModel, onEffort, onAgentSettings }: {
   agents: readonly DeskAgent[];
   selection: DeskSelection;
+  /** A Hide Bot thread's box (PRD hide-bot-threads D-10, B30): the thread keeps its agent, so only its model and effort change. */
+  fixed?: boolean;
   open?: "agent" | "model" | "effort" | null;
   onAgent: (agent: DeskAgentId) => void;
   onModel: (model: string) => void;
@@ -337,6 +344,7 @@ export function DeskAgentBar({ agents, selection, open = null, onAgent, onModel,
   return (
     <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="true">
       {chosenWord && chosenWord !== "signed_in" ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
+      {fixed && agent ? <BarValue name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true"><AgentMark kind={agent.id} />{agent.label}</BarValue> : (
       <BarMenu name={t("desk.bar.agent")} value={agent ? <><AgentMark kind={agent.id} />{agent.label}</> : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} data-desk-bar="agent">
         <DropdownMenuLabel className={cn("flex items-center justify-between gap-sm", DESK_MENU_HEADING)}>
           <span>{t("desk.bar.agent")}</span>
@@ -363,6 +371,7 @@ export function DeskAgentBar({ agents, selection, open = null, onAgent, onModel,
           <DropdownMenuItem onSelect={onAgentSettings} className="text-caption text-subtle-foreground" data-desk-agent-settings="true">{t("desk.bar.agentSettings")}</DropdownMenuItem>
         </div>
       </BarMenu>
+      )}
       {agent ? (
         <>
           <BarMenu name={t("desk.bar.model")} value={choice(agent.models, selection.model)} open={open === "model" ? true : undefined} data-desk-bar="model">

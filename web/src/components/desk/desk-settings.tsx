@@ -8,13 +8,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "../ui/switch";
 
 const LOCATIONS = ["desk", "worktree", "checkout"] as const;
-/** The cap's choices (D-23): 8 by default. */
-const CAP_CHOICES = [1, 2, 4, 6, 8, 12, 16];
+/** Each cap's choices, 1..8 and 8 by default (desk-2-ui D-23; hide-bot-threads D-07): the sessions Hide Bot runs, and the threads it answers. */
+const CAP_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /**
  * Settings › Labs › Desk (D-20, D-23, D-76, B4, B19, B21, B41): the switch that
  * shows Desk, off by default, then the agent Desk starts with, where its
- * tasks run (Desk decides, by default) and how many run at once. An agent
+ * tasks run (Desk decides, by default), how many sessions run at once and,
+ * beside it, how many threads it answers at once (hide-bot-threads B27). An agent
  * switched off in Settings › Agents is not offered. How Desk answers its
  * agent's requests is chosen under Desk's box, not here (D-92).
  */
@@ -63,6 +64,14 @@ export function DeskSettingsTab({ settings, agents, onChange }: { settings: Desk
           <Row label={t("desk.settings.cap")} detail={<span className="text-caption text-muted-foreground">{t("desk.settings.capDetail")}</span>}>
             <Select value={String(settings.cap)} onValueChange={(value) => onChange({ ...settings, cap: Number(value) })}>
               <SelectTrigger size="sm" aria-label={t("desk.settings.cap")} className="w-auto" data-desk-settings-cap={settings.cap}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {CAP_CHOICES.map((cap) => <SelectItem key={cap} value={String(cap)}>{cap}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </Row>
+          <Row label={t("desk.settings.threadsCap")} detail={<span className="text-caption text-muted-foreground">{t("desk.settings.threadsCapDetail")}</span>}>
+            <Select value={String(settings.threads_cap)} onValueChange={(value) => onChange({ ...settings, threads_cap: Number(value) })}>
+              <SelectTrigger size="sm" aria-label={t("desk.settings.threadsCap")} className="w-auto" data-desk-settings-threads-cap={settings.threads_cap}><SelectValue /></SelectTrigger>
               <SelectContent>
                 {CAP_CHOICES.map((cap) => <SelectItem key={cap} value={String(cap)}>{cap}</SelectItem>)}
               </SelectContent>

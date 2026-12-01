@@ -44,7 +44,7 @@ import { StatusMark } from "../status-mark";
  * terminal, files or menu; its second line names its machine and its pull
  * requests, which no shelf lists for it.
  */
-export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, explorerOpen, terminalOpen = false, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: {
+export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, variant = "panel", explorerOpen, terminalOpen = false, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: {
   paneId: string;
   /** The session's work name, kept by the panel when its row and card are gone. */
   title: string;
@@ -58,6 +58,8 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
   sleeping: boolean;
   /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
   ended?: { pulls: readonly DeskPullRequest[] } | null;
+  /** `tab`: the session is a Hide Bot thread's session tab (PRD hide-bot-threads B13, Doop ②), whose tab already shows its mark, agent and name, so the head leaves them out. */
+  variant?: "panel" | "tab";
   explorerOpen: boolean;
   /** The panel shows the session's terminal in place of its conversation (`터미널 ⌘J`). */
   terminalOpen?: boolean;
@@ -87,12 +89,14 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
   return (
     <header className="flex shrink-0 flex-col gap-xxs border-b border-border px-md py-xs text-caption" data-desk-session-head={ended ? "ended" : sleeping ? "sleeping" : (job?.state ?? "pending")}>
       <div className="flex h-(--size-control-sm) min-w-0 items-center gap-xs">
-        {sleeping ? <MoonIcon aria-label={t("desk.job.sleeping")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-desk-session-asleep="true" /> : lead}
+        {variant === "tab" ? null : sleeping ? <MoonIcon aria-label={t("desk.job.sleeping")} className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-desk-session-asleep="true" /> : lead}
         <nav className="flex min-w-0 flex-1 items-center gap-xxs text-subtle-foreground" aria-label={t("desk.thread.path")}>
           {pane ? <AncestorPath pane={pane} actions={deskActions} names="always" /> : null}
-          <Hint label={title} reveals>
-            <span className="min-w-0 truncate text-body font-semibold text-foreground" aria-current="page" data-desk-session-title="true">{title}</span>
-          </Hint>
+          {variant === "tab" ? null : (
+            <Hint label={title} reveals>
+              <span className="min-w-0 truncate text-body font-semibold text-foreground" aria-current="page" data-desk-session-title="true">{title}</span>
+            </Hint>
+          )}
           {ended ? <span className="ml-xs shrink-0 text-muted-foreground" data-desk-session-ended="true">{t("desk.job.done")}</span> : null}
         </nav>
         {sleeping || !live ? null : <PaneHeadChildren paneId={paneId} actions={deskActions} />}
@@ -115,7 +119,7 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
         {pane && !sleeping ? <SessionPaneMenu pane={pane} title={title} actions={deskActions} /> : null}
       </div>
       {known ? (
-        <div className="flex min-w-0 items-center gap-xs pl-(--size-control-sm) text-caption text-muted-foreground" data-desk-session-meta="true">
+        <div className={cn("flex min-w-0 items-center gap-xs text-caption text-muted-foreground", variant === "panel" && "pl-(--size-control-sm)")} data-desk-session-meta="true">
           {machine ? <DeviceChip label={machine} variant="inline" className="shrink-0" /> : null}
           {disconnected ? <span className="shrink-0 text-warning" data-desk-session-disconnected="true">{t("desk.room.disconnected")}</span> : null}
           {conducts ? (
