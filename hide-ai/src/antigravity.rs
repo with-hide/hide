@@ -15,13 +15,25 @@
 //! as Hide wrote them, and an answer whose stream shows a tool step that
 //! finished is refused too.
 //!
+//! A signed-out agy in print mode (`-p`) starts its interactive Google
+//! sign-in: it opens the operator's browser on the sign-in page and waits for
+//! a code nobody will paste, since Hide's child is ended at its deadline.
+//! agy 1.5.20 has no switch that keeps print mode from it (no flag in
+//! `--help`; `NO_BROWSER`, `AGY_CLI_NONINTERACTIVE_HEADLESS`,
+//! `AGY_CLI_INTERACTIVE_HEADLESS`, `CI` and no controlling terminal all still
+//! start it, measured 2026-12-01), while `agy models` answers a signed-out
+//! agy with "Please sign in" and starts nothing. So `agy models` is the one
+//! read of agy's sign-in ([`AntigravityCliBackend::signed_in`]), and Hide
+//! starts agy in print mode only after it listed a model: the `/usage` read
+//! asks it first, and a request runs only on the router's `Ready`, which is
+//! the same read.
+//!
 //! Every agy child runs with the login environment and a `PATH` naming a
-//! folder that does not exist: a signed-out agy opens the operator's browser
-//! to sign in through a program it finds on `PATH` (B32), and every hook,
-//! the operator's included, then fails to start its shell, which agy also
-//! reads as a refused tool. agy's own update check is off, and its log goes
-//! to one file of Hide's per kind of child, emptied before each start: agy
-//! otherwise keeps a file per process and never removes one.
+//! folder that does not exist, so every hook, the operator's included, fails
+//! to start its shell, which agy reads as a refused tool. agy's own update
+//! check is off, and its log goes to one file of Hide's per kind of child,
+//! emptied before each start: agy otherwise keeps a file per process and
+//! never removes one.
 //!
 //! The prompt goes on stdin as agy's one `stream-json` input message; plain
 //! `-p` ignores stdin. `--json-schema` is not used: agy ends such a turn
@@ -54,6 +66,10 @@ pub const READ_ONLY_HOOKS: &str = r#"{"hide-ai":{"PreToolUse":[{"matcher":".*","
 
 /// The most of agy's settings file read to find the trusted folders.
 const SETTINGS_LIMIT: u64 = 1024 * 1024;
+/// What agy 1.5.18 and 1.5.20 print when `agy models` finds no sign-in:
+/// "Error: Please sign in to view available models. Launch the CLI without
+/// arguments to sign in." The shared words do not cover it.
+const SIGNED_OUT_ANSWER: &str = "please sign in";
 /// `agy models` and `/usage` read the account and run no model turn.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The folder that keeps the log of the last agy child of each kind Hide
@@ -88,7 +104,7 @@ fn settings_path(home: &Path) -> PathBuf {
         .place_in(home, hide_agent_adapter::AccountPath::FolderTrust)
 }
 
-/// A `PATH` that finds nothing: no browser opener and no shell for a hook.
+/// A `PATH` that finds nothing: no shell for a hook.
 fn no_programs(workspace: &Path) -> String {
     workspace
         .join(".agents")
@@ -297,16 +313,18 @@ impl AntigravityCliBackend {
         Ok(path)
     }
 
-    fn list_models(&self, binary: &Program) -> Result<ModelsOutcome, String> {
-        let run = self
-            .probe(
-                binary,
-                &["models".to_owned()],
-                MODELS_LOG,
-                &CancelToken::new(),
-            )
-            .map_err(|error| error.diagnostic("antigravity_models"))?;
+    /// agy's own answer to whether it is signed in, from `agy models`, which
+    /// lists the account's models and, signed out, says so and starts no
+    /// sign-in. Every other check of agy reads this before it starts agy in
+    /// print mode, which a signed-out agy answers by starting one.
+    fn signed_in(&self, binary: &Program, cancel: &CancelToken) -> Result<ModelsOutcome, Failed> {
+        let run = self.probe(binary, &["models".to_owned()], MODELS_LOG, cancel)?;
         Ok(parse_models(&run))
+    }
+
+    fn list_models(&self, binary: &Program) -> Result<ModelsOutcome, String> {
+        self.signed_in(binary, &CancelToken::new())
+            .map_err(|error| error.diagnostic("antigravity_models"))
     }
 
     /// agy's `/usage` answer, the whole JSON frame the core's parser reads.
@@ -318,13 +336,28 @@ impl AntigravityCliBackend {
         if !self.signed_in_before() {
             return Err(UsageError::NotAuthenticated);
         }
-        let run = self
-            .probe(&binary, &Self::usage_arguments(), USAGE_LOG, cancel)
-            .map_err(|error| match error {
+        let failed = |stage: &'static str| {
+            move |error: Failed| match error {
                 Failed::Run(runner::RunError::Deadline) => UsageError::Timeout,
                 Failed::Run(runner::RunError::Cancelled) => UsageError::Cancelled,
-                other => UsageError::Failed(other.diagnostic("antigravity_usage")),
-            })?;
+                other => UsageError::Failed(other.diagnostic(stage)),
+            }
+        };
+        // `/usage` runs in print mode, which a signed-out agy answers by
+        // starting its sign-in, so it runs only once agy has listed a model.
+        match self
+            .signed_in(&binary, cancel)
+            .map_err(failed("antigravity_models"))?
+        {
+            ModelsOutcome::Models(_) => {}
+            ModelsOutcome::NotAuthenticated => return Err(UsageError::NotAuthenticated),
+            ModelsOutcome::Unreadable => {
+                return Err(UsageError::Failed("antigravity_models_unreadable".to_owned()));
+            }
+        }
+        let run = self
+            .probe(&binary, &Self::usage_arguments(), USAGE_LOG, cancel)
+            .map_err(failed("antigravity_usage"))?;
         let frame = serde_json::from_str::<Value>(run.stdout.trim()).ok();
         let status = frame
             .as_ref()
@@ -384,11 +417,11 @@ fn parse_models(run: &runner::Run) -> ModelsOutcome {
     if run.succeeded() && !models.is_empty() {
         return ModelsOutcome::Models(models);
     }
-    match classify_failure(
-        "antigravity",
-        run.code,
-        &format!("{}\n{}", run.stdout, run.stderr),
-    ) {
+    let said = format!("{}\n{}", run.stdout, run.stderr);
+    if said.to_lowercase().contains(SIGNED_OUT_ANSWER) {
+        return ModelsOutcome::NotAuthenticated;
+    }
+    match classify_failure("antigravity", run.code, &said) {
         AiError::NotAuthenticated => ModelsOutcome::NotAuthenticated,
         _ => ModelsOutcome::Unreadable,
     }
@@ -652,6 +685,15 @@ mod tests {
         );
         assert_eq!(
             parse_models(&run(1, "", "Error: authentication failed")),
+            ModelsOutcome::NotAuthenticated
+        );
+        // agy 1.5.20's own answer, signed out.
+        assert_eq!(
+            parse_models(&run(
+                1,
+                "",
+                "Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.\n"
+            )),
             ModelsOutcome::NotAuthenticated
         );
         assert_eq!(
