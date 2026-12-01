@@ -729,12 +729,13 @@ mod tests {
         std::fs::remove_dir_all(home).expect("the temporary home is removable");
     }
 
-    /// B38/D-15: a retired Gemini choice uses the same policy as any unknown
-    /// provider, without silently enabling requests on the internal default.
+    /// B38/D-15: a retired Gemini or OpenCode (1.3.0) choice uses the same
+    /// policy as any unknown provider, without silently enabling requests on
+    /// the internal default.
     #[test]
-    fn retired_gemini_choices_cannot_run_or_fall_back_and_keep_their_model_data() {
-        for retired in ["gemini-cli", "gemini"] {
-            let home = home("retired-gemini");
+    fn retired_choices_cannot_run_or_fall_back_and_keep_their_model_data() {
+        for retired in ["gemini-cli", "gemini", "opencode"] {
+            let home = home(&format!("retired-{retired}"));
             write_settings(
                 &home,
                 &serde_json::json!({

@@ -3026,9 +3026,9 @@ mod tests {
             })],
         );
         let unsupported = Scripted::with_availability(
-            ProviderId::OPENCODE,
+            ProviderId::OMP,
             Availability::Unsupported {
-                reason: "cannot_guarantee_read_only".to_owned(),
+                reason: "model_not_offered:gpt-4".to_owned(),
             },
         );
         let signed_out = Scripted::with_availability(ProviderId::GROK, Availability::NeedsLogin);
@@ -3058,11 +3058,11 @@ mod tests {
             "out of usage is not a reason to hide it"
         );
         assert!(by(ProviderId::CODEX).parked_for.is_some());
-        assert!(!by(ProviderId::OPENCODE).selectable);
+        assert!(!by(ProviderId::OMP).selectable);
         assert_eq!(
-            by(ProviderId::OPENCODE).availability,
+            by(ProviderId::OMP).availability,
             Availability::Unsupported {
-                reason: "cannot_guarantee_read_only".to_owned()
+                reason: "model_not_offered:gpt-4".to_owned()
             }
         );
         assert!(!by(ProviderId::GROK).selectable);
