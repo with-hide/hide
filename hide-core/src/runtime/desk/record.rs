@@ -36,15 +36,15 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// from where this read ended.
 const MAX_PAGES: usize = 8;
 /// The turns a mark may belong to: the running one and the one before it,
-/// whose end a read taken as it closed may still be bringing in.
-const TURNS: usize = 2;
+/// whose end a read taken as it closed, or the next turn's read after the
+/// agent rested, may still be bringing in.
+pub(super) const TURNS: usize = 2;
 
 /// Where background work started or ended, for turn `tag`: the reader's
-/// update, and the newest call the record wrote before it.
+/// update, dated by the record (`_meta.hide.at_ms`).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Mark {
     pub tag: u64,
-    pub after: Option<String>,
     pub update: Value,
 }
 
@@ -54,8 +54,6 @@ pub(super) struct Record {
     /// Where the last read ended; `None` before the first read, or after
     /// the file was replaced.
     cursor: Option<ThreadCursor>,
-    /// The newest call the record wrote, across reads.
-    last_call: Option<String>,
     /// The newest turns, oldest first, each with when its prompt went out.
     turns: VecDeque<(u64, u64)>,
     /// A refused read was logged; the next is logged only after one
@@ -82,7 +80,6 @@ impl Record {
                 read: ThreadRead::Newest,
             },
             cursor: None,
-            last_call: None,
             turns: VecDeque::new(),
             refused: false,
         })
@@ -150,9 +147,8 @@ impl Record {
 
     /// The marks among `updates`, read in record order, each with the turn
     /// it belongs to: the newest whose prompt went out before the record
-    /// wrote it. Each other call moves the newest call. A mark with no time
-    /// is the newest turn's only when read forward, where everything came
-    /// after the last read.
+    /// wrote it. A mark with no time is the newest turn's only when read
+    /// forward, where everything came after the last read.
     fn marks(&mut self, updates: impl IntoIterator<Item = Value>, forward: bool) -> Vec<Mark> {
         let mut marks = Vec::new();
         for update in updates {
@@ -161,11 +157,6 @@ impl Record {
                 hide.get("background_end").is_some() || hide.get("background_start").is_some()
             });
             if !is_mark {
-                if update.get("sessionUpdate").and_then(Value::as_str) == Some("tool_call")
-                    && let Some(id) = update.get("toolCallId").and_then(Value::as_str)
-                {
-                    self.last_call = Some(id.to_owned());
-                }
                 continue;
             }
             let owner = match hide
@@ -181,11 +172,7 @@ impl Record {
                 None => self.turns.back().filter(|_| forward).map(|(tag, _)| *tag),
             };
             if let Some(tag) = owner {
-                marks.push(Mark {
-                    tag,
-                    after: self.last_call.clone(),
-                    update,
-                });
+                marks.push(Mark { tag, update });
             }
         }
         marks
@@ -243,7 +230,6 @@ fn follow(mut record: Record, asks: &Receiver<Ask>, orders: &Sender<Order>) {
             };
             let sent = orders.send(Order::Background {
                 tag: mark.tag,
-                after: mark.after,
                 line,
             });
             if sent.is_err() {
@@ -273,13 +259,12 @@ mod tests {
         json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"), "title": "", "_meta": {"hide": hide}})
     }
 
-    /// An end stands after the newest call the record wrote before it, a
-    /// call of an earlier read included, and belongs to the turn whose
-    /// prompt went out last before the record wrote it; one written before
-    /// the turns Desk follows, as a resumed session's newest page holds, is
-    /// no turn's.
+    /// An end belongs to the turn whose prompt went out last before the
+    /// record wrote it; one written before the turns Desk follows, as a
+    /// resumed session's newest page holds, is no turn's, and one with no
+    /// time is the newest turn's only when read forward.
     #[test]
-    fn each_end_belongs_to_the_turn_it_was_written_in_after_the_call_before_it() {
+    fn each_end_belongs_to_the_turn_it_was_written_in() {
         let mut record = record();
         record.turn(7, 100);
         let first = record.marks(
@@ -297,24 +282,11 @@ mod tests {
             ],
             true,
         );
-        let owned: Vec<(u64, Option<&str>, &str)> = next
+        let owned: Vec<(u64, &str)> = next
             .iter()
-            .map(|mark| {
-                (
-                    mark.tag,
-                    mark.after.as_deref(),
-                    mark.update["toolCallId"].as_str().unwrap(),
-                )
-            })
+            .map(|mark| (mark.tag, mark.update["toolCallId"].as_str().unwrap()))
             .collect();
-        assert_eq!(
-            owned,
-            [
-                (7, Some("toolu_1"), "bg:b1"),
-                (8, Some("toolu_2"), "bg:b2"),
-                (8, Some("toolu_2"), "bg:b3"),
-            ]
-        );
+        assert_eq!(owned, [(7, "bg:b1"), (8, "bg:b2"), (8, "bg:b3")]);
         // A newest page read again after a replaced file takes no end it
         // cannot place in time.
         assert_eq!(record.marks([end("b4", None)], false), []);

@@ -103,7 +103,6 @@ pub(super) enum Order {
     /// session's record read found for turn `tag` ([`super::record`]).
     Background {
         tag: u64,
-        after: Option<String>,
         line: Value,
     },
     /// The runtime is gone: end the process and the worker.
@@ -179,11 +178,9 @@ pub(super) enum Report {
     },
     /// Where the agent's background work started or ended, as its own
     /// record says (`super::record`), kept as a line
-    /// (`crate::desk::kept_background`): the record wrote it after the call
-    /// `after`.
+    /// (`crate::desk::kept_background`), dated by the record.
     Background {
         tag: u64,
-        after: Option<String>,
         line: Value,
     },
     TurnEnded {
@@ -454,9 +451,7 @@ impl Worker {
                 self.queued.fetch_sub(1, Ordering::SeqCst);
                 self.incoming(number, incoming);
             }
-            Order::Background { tag, after, line } => {
-                self.report(Report::Background { tag, after, line });
-            }
+            Order::Background { tag, line } => self.report(Report::Background { tag, line }),
             Order::Installed(adapter, result) => {
                 self.installing.retain(|installing| *installing != adapter);
                 if let Err(InstallError::Stopped) = result {
@@ -1912,21 +1907,23 @@ mod tests {
 
     /// Claude Code's ACP adapter tells nothing when background work ends
     /// (seen in a real Desk turn, node bg-end-line); the record does, and
-    /// its reader's line reaches the turn right after the call the record
-    /// wrote before it, above the words that followed, even when the read
-    /// that finds it lands after the turn closed. The record is read on a
-    /// thread of its own, forward from where the last read ended, so an end
-    /// is never taken twice, and an end it wrote before the prompt is no
-    /// turn's.
+    /// its reader's line reaches the turn where it stood when the record
+    /// wrote it, after the calls Desk saw before then and above the words
+    /// that followed, even when the read that finds it lands after the turn
+    /// closed. The record is read on a thread of its own, forward from
+    /// where the last read ended, so an end is never taken twice, and an
+    /// end it wrote before the prompt is no turn's.
     #[test]
-    fn a_background_end_the_record_holds_reaches_the_turn_after_the_call_before_it() {
+    fn a_background_end_the_record_holds_reaches_the_turn_where_it_stood_then() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
         let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
         // The reader's lines, in the shape `hide_session::thread` makes them.
         let call = |id: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Bash", "kind": "execute", "status": "completed"});
-        let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:b1",
-            "_meta": {"hide": {"at_ms": 2_000, "background_start": {"kind": "command", "call": "toolu_1"}}}});
+        let start = |at: u64| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:b1",
+            "_meta": {"hide": {"at_ms": at, "background_start": {"kind": "command", "call": "toolu_1"}}}})
+        };
         let end = |task: &str, at: u64| {
             json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"), "title": "", "kind": "execute", "status": "failed",
             "_meta": {"hide": {"at_ms": at, "background_end": {"result": "failed", "kind": "command", "exit_code": 3,
@@ -1936,10 +1933,9 @@ mod tests {
         let node = Arc::new(RecordNode {
             pages: Mutex::new(
                 [
-                    json!([end("old", 500), call("toolu_1"), start]),
-                    // The record had not written the end yet.
+                    json!([end("old", 500), call("toolu_1")]),
+                    // The record had not written the work yet.
                     json!([]),
-                    json!([end("b1", 3_000), call("toolu_2")]),
                 ]
                 .into(),
             ),
@@ -1983,9 +1979,28 @@ mod tests {
         let said = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
         update(&mut worker, 100, said("Starting."));
         update(&mut worker, 101, call("toolu_1"));
-        settle(&mut worker, 1);
+        settle(&mut worker, 0);
         update(&mut worker, 102, call("toolu_2"));
         settle(&mut worker, 0);
+        // The record writes the work after both calls and before the words
+        // that follow, on the same clock: each waits for the clock to move.
+        let tick = || {
+            let from = crate::links::now_ms();
+            loop {
+                let now = crate::links::now_ms();
+                if now > from {
+                    return now;
+                }
+                std::hint::spin_loop();
+            }
+        };
+        let then = tick();
+        node.pages.lock().unwrap().push_back(json!([
+            start(then),
+            end("b1", then),
+            call("toolu_3")
+        ]));
+        tick();
         update(&mut worker, 103, said("It failed."));
         worker.incoming(
             104,
@@ -2003,7 +2018,7 @@ mod tests {
                 .as_ref()
                 .is_none_or(|turn| turn.tag != tag)
         );
-        settle(&mut worker, 1);
+        settle(&mut worker, 2);
         let reads = node.reads.lock().unwrap().clone();
         assert!(
             matches!(
@@ -2041,12 +2056,12 @@ mod tests {
             read,
             [
                 (9, "tool_call", "toolu_1"),
+                (9, "tool_call", "toolu_2"),
                 (9, "tool_call_update", "bg:b1"),
                 (9, "tool_call", "bg:b1"),
-                (9, "tool_call", "toolu_2"),
             ]
         );
-        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[2] else {
+        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[3] else {
             unreachable!()
         };
         assert_eq!(

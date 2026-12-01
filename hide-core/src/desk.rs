@@ -318,12 +318,18 @@ pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::
     Some(Value::Object(kept))
 }
 
-/// Whether a turn's line is where background work started or ended
-/// ([`kept_background`]).
-fn is_background(line: &DeskTurnLine) -> bool {
-    matches!(line, DeskTurnLine::Tool { call, .. }
-        if call.pointer("/_meta/hide/background_end").is_some()
-            || call.pointer("/_meta/hide/background_start").is_some())
+/// When a kept call or mark was seen (`_meta.hide.at_ms`).
+fn seen_at(call: &serde_json::Value) -> Option<u64> {
+    call.pointer("/_meta/hide/at_ms")
+        .and_then(serde_json::Value::as_u64)
+}
+
+/// When a turn's line was seen, for a call or a mark.
+fn seen_at_line(line: &DeskTurnLine) -> Option<u64> {
+    match line {
+        DeskTurnLine::Tool { call, .. } => seen_at(call),
+        DeskTurnLine::Thought { .. } | DeskTurnLine::Item { .. } => None,
+    }
 }
 
 /// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
@@ -334,17 +340,57 @@ pub(crate) struct TurnLines {
     pub lines: std::sync::Arc<Vec<DeskTurnLine>>,
     pub cut: u32,
     bytes: usize,
+    /// When each piece of the words began, with where in them: kept only
+    /// while the turn runs (and for the read that lands as it ends), so a
+    /// mark the agent's record dates is placed where the words stood then;
+    /// the newest [`MAX_WORD_STARTS`].
+    words: std::collections::VecDeque<(u64, usize)>,
 }
+
+/// Starts of the words' pieces a turn remembers ([`TurnLines::words`]); past
+/// it the oldest goes, and a mark older than every one kept stands before
+/// the oldest piece kept.
+const MAX_WORD_STARTS: usize = 256;
 
 impl TurnLines {
     /// The lines a finished turn left, to place one more among them.
-    fn of(lines: Vec<DeskTurnLine>, cut: u32) -> Self {
+    fn of(
+        lines: Vec<DeskTurnLine>,
+        cut: u32,
+        words: std::collections::VecDeque<(u64, usize)>,
+    ) -> Self {
         let bytes = lines.iter().map(DeskTurnLine::bytes).sum();
         Self {
             lines: std::sync::Arc::new(lines),
             cut,
             bytes,
+            words,
         }
+    }
+
+    /// Words came at `at_ms`, from `offset` bytes into them: they begin a
+    /// piece when they are the first, open a paragraph (`paragraph`), or
+    /// follow a line placed since the last piece began, so a mark never
+    /// splits a sentence.
+    pub(crate) fn words(&mut self, at_ms: u64, offset: usize, paragraph: bool) {
+        let begins = match self.words.back() {
+            None => true,
+            Some(&(_, last)) if last == offset => false,
+            Some(&(_, last)) => paragraph || self.lines.last().is_some_and(|line| line.at() > last),
+        };
+        if !begins {
+            return;
+        }
+        if self.words.len() == MAX_WORD_STARTS {
+            self.words.pop_front();
+        }
+        self.words.push_back((at_ms, offset));
+    }
+
+    /// When each piece of the words began, for the read that lands after the
+    /// turn ended.
+    pub(crate) fn word_starts(&self) -> std::collections::VecDeque<(u64, usize)> {
+        self.words.clone()
     }
 
     /// The call `call` (already [`kept_call`]) the turn made or moved, at
@@ -377,15 +423,15 @@ impl TurnLines {
     }
 
     /// Where background work started or ended, `line` (already
-    /// [`kept_background`]), which the agent's record wrote after the call
-    /// `after`, the newest it wrote before it: it stands right behind that
-    /// call and the marks already behind it, at the call's place in the
-    /// words, so it reads above the words the agent wrote after it, whenever
-    /// the record was read. With no such call among the turn's lines (the
-    /// work ended before the turn's first call, or the call is no longer
-    /// kept), it stands at the turn's start. A mark the turn holds already
-    /// changes nothing. Answers whether anything changed.
-    pub(crate) fn background(&mut self, after: Option<&str>, line: serde_json::Value) -> bool {
+    /// [`kept_background`]), placed where the turn stood when the agent's
+    /// record wrote it (`_meta.hide.at_ms`, the agent's clock, which is this
+    /// machine's, since Desk's agent runs beside its core): after the words
+    /// begun before then and the calls Desk saw before then, so it reads
+    /// above the words the agent wrote after it, however late the record was
+    /// read. `written` is how far the words reach now, where a mark with no
+    /// time, or one newer than every piece, stands. A mark the turn holds
+    /// already changes nothing. Answers whether anything changed.
+    pub(crate) fn background(&mut self, line: serde_json::Value, written: usize) -> bool {
         let same = |held: &DeskTurnLine| {
             matches!(held, DeskTurnLine::Tool { call, .. }
                 if call.get("toolCallId") == line.get("toolCallId")
@@ -394,23 +440,26 @@ impl TurnLines {
         if self.lines.iter().any(same) {
             return false;
         }
-        let behind = after.and_then(|after| {
-            self.lines.iter().position(|held| {
-                matches!(held, DeskTurnLine::Tool { call, .. }
-                    if !is_background(held) && call.get("toolCallId").and_then(serde_json::Value::as_str) == Some(after))
-            })
-        });
-        let (mut index, at) = match behind {
-            Some(call) => (call + 1, self.lines[call].at()),
-            None => (0, 0),
+        let (at, index) = match seen_at(&line) {
+            Some(when) => {
+                let at = self
+                    .words
+                    .iter()
+                    .find(|(began, _)| *began > when)
+                    .map_or(written, |(_, offset)| *offset);
+                let index = self
+                    .lines
+                    .iter()
+                    .position(|held| {
+                        held.at() > at
+                            || (held.at() == at
+                                && seen_at_line(held).is_some_and(|seen| seen > when))
+                    })
+                    .unwrap_or(self.lines.len());
+                (at, index)
+            }
+            None => (written, self.lines.len()),
         };
-        while self
-            .lines
-            .get(index)
-            .is_some_and(|held| is_background(held) && held.at() == at)
-        {
-            index += 1;
-        }
         let line = DeskTurnLine::Tool { at, call: line };
         self.bytes += line.bytes();
         std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
@@ -519,21 +568,25 @@ impl Conversation {
     /// Where background work started or ended, read from the agent's record
     /// after the turn that owns it ended, placed among the lines of the
     /// reply `id` it left as [`TurnLines::background`] places it in a
-    /// running turn. Answers whether anything changed.
+    /// running turn, by when the turn's pieces of words began (`words`).
+    /// Answers whether anything changed.
     pub(crate) fn background(
         &mut self,
         id: u64,
-        after: Option<&str>,
+        words: std::collections::VecDeque<(u64, usize)>,
         line: serde_json::Value,
     ) -> bool {
         let Some(DeskItem::Reply {
-            lines, lines_cut, ..
+            lines,
+            lines_cut,
+            text,
+            ..
         }) = self.items.iter_mut().find(|item| item.id() == id)
         else {
             return false;
         };
-        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut);
-        let changed = turn.background(after, line);
+        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut, words);
+        let changed = turn.background(line, text.len());
         *lines = std::sync::Arc::unwrap_or_clone(turn.lines);
         *lines_cut = turn.cut;
         if changed {
@@ -1589,26 +1642,42 @@ mod tests {
         assert_eq!(kept_background(&call(1)), None);
     }
 
-    /// Where background work ended stands right after the call the record
-    /// wrote before it, behind any mark already there, at that call's place
-    /// in the words; with no such call, at the turn's start; once only.
+    /// Where background work ended stands where the turn stood when the
+    /// record wrote it: before the call Desk saw later, after the words
+    /// begun before it and never inside a sentence; one newer than every
+    /// piece, or with no time, at the words' end; once only.
     #[test]
-    fn a_background_mark_stands_after_the_call_before_it_once() {
-        let mark = |update: &str, task: &str| {
-            kept_background(
-                &serde_json::json!({"sessionUpdate": update, "toolCallId": format!("bg:{task}"),
-                "_meta": {"hide": {"background_end": {"result": "ended"}}}}),
-            )
+    fn a_background_mark_stands_where_the_turn_stood_when_the_record_wrote_it_once() {
+        let mark = |task: &str, at_ms: Option<u64>| {
+            let mut hide = serde_json::json!({"background_end": {"result": "ended"}});
+            if let Some(at_ms) = at_ms {
+                hide["at_ms"] = at_ms.into();
+            }
+            kept_background(&serde_json::json!({"sessionUpdate": "tool_call",
+                "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}}))
             .unwrap()
         };
+        let call_at = |id: usize, at_ms: u64| {
+            kept_call(
+                &serde_json::json!({"toolCallId": format!("c{id}"), "title": "Bash", "kind": "execute",
+                    "status": "completed"}),
+                at_ms,
+            )
+        };
         let mut turn = TurnLines::default();
-        turn.call(3, call(1));
-        turn.call(7, call(2));
-        assert!(turn.background(Some("c1"), mark("tool_call", "a")));
-        assert!(turn.background(Some("c1"), mark("tool_call", "b")));
-        assert!(turn.background(None, mark("tool_call", "c")));
-        assert!(turn.background(Some("gone"), mark("tool_call", "d")));
-        assert!(!turn.background(Some("c2"), mark("tool_call", "a")));
+        turn.words(100, 0, false);
+        turn.call(10, call_at(1, 150));
+        turn.words(200, 10, false);
+        // The same sentence going on begins no piece.
+        turn.words(210, 30, false);
+        turn.words(300, 50, true);
+        turn.call(80, call_at(2, 400));
+        assert!(turn.background(mark("a", Some(120)), 90));
+        assert!(turn.background(mark("b", Some(250)), 90));
+        assert!(turn.background(mark("e", Some(205)), 90));
+        assert!(turn.background(mark("c", Some(500)), 90));
+        assert!(turn.background(mark("d", None), 90));
+        assert!(!turn.background(mark("a", Some(120)), 95));
         let read: Vec<(usize, &str)> = turn
             .lines
             .iter()
@@ -1620,12 +1689,13 @@ mod tests {
         assert_eq!(
             read,
             [
-                (0, "bg:c"),
-                (0, "bg:d"),
-                (3, "c1"),
-                (3, "bg:a"),
-                (3, "bg:b"),
-                (7, "c2")
+                (10, "bg:a"),
+                (10, "c1"),
+                (50, "bg:e"),
+                (50, "bg:b"),
+                (80, "c2"),
+                (90, "bg:c"),
+                (90, "bg:d")
             ]
         );
     }
