@@ -5,7 +5,8 @@
 
 ## Agent journey
 
-The journey's controller must outlive the local CLI protocol it measures: its 42-second command budget covers the 10-second bootstrap, 30-second spawn exchange and two-second claim.
+The journey's controller must outlive the local CLI protocol it measures: its 97-second command budget covers the 10-second bootstrap, the 85-second spawn exchange (the CLI's 10-second answer, the spawn's own 45 seconds and the 30-second kit pass before it, `hided/src/workspace_cli.rs`, `request_delivery`) and the two-second claim.
+At 42 seconds, a budget the spawn exchange had outgrown on 2026-11-07, it failed the first `start` of Codex, Grok, OpenCode and omp in the daily real-login run of 2026-12-01 as `controller_command_failed` (supervisor deadline), each spawn having spent 20 to 40 seconds before its pane opened; `scripts/tests/test_agent_journey_controller.py` reads the three waits from the Rust source so the budget cannot fall behind them again.
 The observer allows the supervisor's separate 20-second cleanup bound and five seconds to publish completion; none of those reserves authorizes another command after an unsettled result.
 A result is unsettled when no completion arrives or the supervisor's outcome for that command does not confirm that every process of it ended; no later command runs then, and each cell that would have run one reads not measured, naming the unsettled command, since only the cell that ran it failed.
 The controller requires matching command identities, ordinary child completion and confirmed cleanup before accepting a JSON answer, including one written before a later watchdog timeout.
