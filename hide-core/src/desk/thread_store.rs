@@ -29,10 +29,11 @@ use crate::model::{
 };
 
 const SCHEMA_VERSION: u32 = 1;
-/// The index's cap: a thousand lines of 64 spawned sessions each, with room.
+/// The index's cap: a thousand lines of 64 spawned sessions each, with room;
+/// the writer never writes past it ([`encode`]).
 const INDEX_READ_CAP: u64 = 16 * 1024 * 1024;
 /// A body's cap: the conversation's text and lines caps and eight waiting
-/// messages, with room for their framing.
+/// messages, with room for their framing; the writer never writes past it.
 const BODY_READ_CAP: u64 = 8 * 1024 * 1024;
 /// The threads kept (D-18): past it the oldest with no work left go.
 pub(crate) const MAX_THREADS: usize = 1000;
@@ -124,6 +125,10 @@ pub(crate) struct ThreadLine {
     /// How many of its messages wait.
     #[serde(default)]
     pub queued: u32,
+    /// How many of them go ahead of its stopped line, alone
+    /// (`DeskQueuedMessage::once`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub once: u32,
     /// Its waiting messages are stopped with ■ (PRD desk-queue D-10).
     #[serde(default)]
     pub paused: bool,
@@ -159,6 +164,7 @@ impl ThreadLine {
             verdict: None,
             line_since_ms: None,
             queued: 0,
+            once: 0,
             paused: false,
             stopped: None,
         }
@@ -192,9 +198,30 @@ impl ThreadLine {
         });
     }
 
-    /// Whether the thread's body must stay in memory: something of its own
-    /// is to go to its agent or answers `다시 시작`.
-    pub(crate) fn needs_body(&self) -> bool {
+    /// Whether a message of the thread can go to its agent once a seat is
+    /// its: nothing holds its line (a stop only the operator answers), and
+    /// either the line runs or a message goes ahead of it. Dispatch's
+    /// wanting list, the seat a thread keeps and the waiting state all read
+    /// this one rule.
+    pub(crate) fn can_go(&self) -> bool {
+        !self.held() && ((self.queued > 0 && !self.paused) || self.once > 0)
+    }
+
+    /// Whether its waiting messages are held until the operator acts: its
+    /// process stopped under it or its agent refused it for the sign-in
+    /// (`다시 시작`, a reply to it or a session that opens answers that).
+    pub(crate) fn held(&self) -> bool {
+        matches!(
+            self.stopped,
+            Some(ThreadStopped::Process | ThreadStopped::SignIn)
+        )
+    }
+
+    /// What the line alone says is still to do: a message to go to its
+    /// agent, a stop `다시 시작` answers, a wait for a seat. The runtime's
+    /// `has_work` adds what its seat and sessions hold; at a start, before
+    /// any seat, this is the whole rule.
+    pub(crate) fn has_own_work(&self) -> bool {
         self.queued > 0 || self.stopped.is_some() || self.line_since_ms.is_some()
     }
 
@@ -216,6 +243,7 @@ impl ThreadLine {
         self.last_reply = last.map(|at| items[at].id());
         self.preview = last.and_then(|at| preview(&items[at], items));
         self.queued = body.queued.len() as u32;
+        self.once = body.queued.iter().filter(|message| message.once).count() as u32;
         if body.queued.is_empty() {
             self.paused = false;
         }
@@ -352,18 +380,33 @@ pub(crate) enum ThreadFile {
     Body(Box<ThreadBody>),
 }
 
+/// A file's bytes, never past the cap its read takes (review m9): one the
+/// read would refuse is not written, and the file before it stays.
 fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
-    let bytes = match file {
-        ThreadFile::Index(index) => serde_json::to_vec(&File {
-            schema_version: SCHEMA_VERSION,
-            value: index,
-        }),
-        ThreadFile::Body(body) => serde_json::to_vec(&File {
-            schema_version: SCHEMA_VERSION,
-            value: body,
-        }),
+    let (bytes, cap) = match file {
+        ThreadFile::Index(index) => (
+            serde_json::to_vec(&File {
+                schema_version: SCHEMA_VERSION,
+                value: index,
+            }),
+            INDEX_READ_CAP,
+        ),
+        ThreadFile::Body(body) => (
+            serde_json::to_vec(&File {
+                schema_version: SCHEMA_VERSION,
+                value: body,
+            }),
+            BODY_READ_CAP,
+        ),
     };
-    bytes.map_err(|error| format!("could not be encoded: {error}"))
+    let bytes = bytes.map_err(|error| format!("could not be encoded: {error}"))?;
+    if bytes.len() as u64 > cap {
+        return Err(format!(
+            "is {} bytes, past the {cap} a read takes",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
@@ -426,14 +469,62 @@ impl ThreadStore {
 }
 
 /// Reads thread `number`'s file from `dir`, off the lock.
-pub(crate) fn read_body(dir: &Path, number: u64) -> Result<ThreadBody, String> {
+/// Thread `number`'s body, none when its file is not there.
+pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
     let path = hide_kit::layout::desk_thread_file(dir, number);
-    let bytes = read_capped(&path, BODY_READ_CAP)?.ok_or("is missing")?;
+    let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
+        return Ok(None);
+    };
     let body: ThreadBody = decode(&bytes)?;
     if body.number != number {
         return Err(format!("holds thread {} instead", body.number));
     }
-    Ok(body)
+    Ok(Some(body))
+}
+
+impl ThreadBody {
+    /// Whether a reply to `line` finds room: on a paused line it goes ahead
+    /// of the line alone (`once`), and each kind of waiting reply has its
+    /// own cap ([`crate::model::DESK_QUEUED_MAX`]), so a full paused line
+    /// never refuses the one reply that would go (review S1).
+    pub(crate) fn reply_room(&self, line: &ThreadLine) -> bool {
+        self.queued
+            .iter()
+            .filter(|message| message.once == line.paused)
+            .count()
+            < crate::model::DESK_QUEUED_MAX
+    }
+
+    /// The body of a thread whose file is gone (the process ended between
+    /// the index's write and its body's, or the file was removed): its
+    /// first post as the line keeps it, no conversation and nothing
+    /// waiting, so the thread reads and takes replies again rather than
+    /// answering `thread_not_found` with work it can never do.
+    pub(crate) fn lost(line: &mut ThreadLine) -> Self {
+        let lost = line.queued;
+        line.queued = 0;
+        line.paused = false;
+        line.once = 0;
+        line.line_since_ms = None;
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_body_lost",
+            "thread": line.number,
+            "queued": lost,
+        }));
+        Self {
+            number: line.number,
+            head: ThreadHead {
+                item: 0,
+                text: line.text.clone(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: line.at_ms,
+            },
+            conversation: Conversation::default(),
+            queued: Vec::new(),
+        }
+    }
 }
 
 /// What the folder held at the core's start.
@@ -444,6 +535,10 @@ pub(crate) struct ThreadsRestored {
     /// Why the index could not be read: the threads are left for the build
     /// that can, and no post is taken.
     pub unreadable: Option<String>,
+    /// The threads whose body was gone and was made again empty
+    /// ([`ThreadBody::lost`]): their body and line are saved once the
+    /// store is in place.
+    pub rebuilt: Vec<u64>,
 }
 
 /// Reads the folder before the lock, moving `stored`'s conversation into a
@@ -471,6 +566,7 @@ pub(crate) fn restore(
                 index: ThreadIndex::default(),
                 bodies: BTreeMap::new(),
                 unreadable: Some(reason),
+                rebuilt: Vec::new(),
             };
         }
     };
@@ -485,10 +581,15 @@ pub(crate) fn restore(
     }
     sweep_orphans(dir, &index);
     let mut bodies = BTreeMap::new();
-    for line in index.lines.iter().filter(|line| line.needs_body()) {
+    let mut rebuilt = Vec::new();
+    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
         match read_body(dir, line.number) {
-            Ok(body) => {
+            Ok(Some(body)) => {
                 bodies.insert(line.number, body);
+            }
+            Ok(None) => {
+                bodies.insert(line.number, ThreadBody::lost(line));
+                rebuilt.push(line.number);
             }
             Err(reason) => crate::diagnostic!(serde_json::json!({
                 "component": "desk",
@@ -502,6 +603,7 @@ pub(crate) fn restore(
         index,
         bodies,
         unreadable: None,
+        rebuilt,
     }
 }
 
@@ -641,6 +743,10 @@ fn earlier_thread(number: u64, stored: &Stored) -> (ThreadLine, ThreadBody) {
     line.summarize(&body);
     line.seen = line.last_reply.unwrap_or(0);
     (line, body)
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// The newest [`MAX_SPAWNED`] of a thread's sessions.

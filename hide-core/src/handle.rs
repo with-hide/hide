@@ -237,8 +237,13 @@ impl PreparedChanges {
     }
 }
 
-/// The thread a `desk_*` event names, read without the lock.
+/// The thread a `desk_*` event that works on a thread's body names, read
+/// without the lock. Only an event that names a Hide Bot kind is parsed
+/// here, and `desk_thread_seen` moves the line alone.
 fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
+    if !bytes.windows(6).any(|window| window == b"\"desk_") {
+        return None;
+    }
     #[derive(serde::Deserialize)]
     struct Event {
         kind: String,
@@ -251,7 +256,7 @@ fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
         thread: Option<u64>,
     }
     let event: Event = serde_json::from_slice(bytes).ok()?;
-    if !event.kind.starts_with("desk_") {
+    if !event.kind.starts_with("desk_") || event.kind == "desk_thread_seen" {
         return None;
     }
     event.payload?.thread
@@ -838,12 +843,11 @@ impl Core {
             return false;
         }
         // A Hide Bot event naming a thread whose body is not in memory
-        // reads it off the lock first (`desk_thread_load`).
-        if let Some(thread) = desk_event_thread(bytes) {
-            self.desk_thread_load(Some(thread));
-        }
+        // reads it off the lock first, and the event's hold takes it in.
+        let read = desk_event_thread(bytes).and_then(|thread| self.desk_thread_read(Some(thread)));
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
+            runtime.desk_thread_read_in(read);
             let changed = match screen {
                 Some(screen) => runtime.dispatch_json_from(bytes, screen),
                 None => runtime.dispatch_json(bytes),
@@ -1033,8 +1037,14 @@ impl Core {
             return Err("desk_thread_unavailable".into());
         }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
-        self.desk_thread_load(thread);
-        let (answer, changed) = lock_recover(&self.runtime).desk_thread_call(call)?;
+        let read = self.desk_thread_read(thread);
+        let (answer, changed) = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_call(call);
+            runtime.desk_thread_let_go(loaded);
+            answered?
+        };
         if changed {
             notify_change(self);
         }
@@ -1050,26 +1060,25 @@ impl Core {
         if !check_owner_thread(self, "desk.thread_command") {
             return Err("desk_thread_unavailable".into());
         }
-        self.desk_thread_load(crate::runtime::Runtime::desk_thread_command_target(command));
-        lock_recover(&self.runtime).desk_thread_command(command)
+        let read =
+            self.desk_thread_read(crate::runtime::Runtime::desk_thread_command_target(command));
+        let mut runtime = lock_recover(&self.runtime);
+        let loaded = runtime.desk_thread_read_in(read);
+        let answer = runtime.desk_thread_command(command);
+        runtime.desk_thread_let_go(loaded);
+        answer
     }
 
     /// Reads thread `thread`'s body off the lock when memory does not hold
-    /// it, and gives it to the runtime; the core's calls run one at a time
-    /// on its owner thread, so nothing changes the thread in between.
-    fn desk_thread_load(&self, thread: Option<u64>) {
-        let Some((thread, dir)) = lock_recover(&self.runtime).desk_thread_to_load(thread) else {
-            return;
-        };
-        match crate::desk::thread_store::read_body(&dir, thread) {
-            Ok(body) => lock_recover(&self.runtime).desk_thread_loaded(body),
-            Err(error) => crate::diagnostic!(serde_json::json!({
-                "component": "desk",
-                "kind": "desk.thread_unreadable",
-                "thread": thread,
-                "error": error,
-            })),
-        }
+    /// it. The caller hands it to the runtime in the same hold that uses
+    /// it (`Runtime::desk_thread_read_in`), so no report applied in between
+    /// can let it go first.
+    fn desk_thread_read(&self, thread: Option<u64>) -> Option<crate::runtime::DeskBodyRead> {
+        let (thread, dir) = lock_recover(&self.runtime).desk_thread_to_load(thread)?;
+        Some(crate::runtime::DeskBodyRead {
+            thread,
+            body: crate::desk::thread_store::read_body(&dir, thread),
+        })
     }
 
     pub fn mission_command(
@@ -1586,6 +1595,16 @@ impl Core {
             return Vec::new();
         }
         lock_recover(&self.runtime).registered_paths(device_id)
+    }
+
+    /// Holds the files of a send the core refused after hided committed
+    /// them, so the box sends them again by path as a taken-back post's
+    /// (review O5).
+    pub fn desk_hold_files(&self, files: Vec<crate::model::DeskAttachment>) {
+        if !check_owner_thread(self, "desk_hold_files") {
+            return;
+        }
+        lock_recover(&self.runtime).desk_hold_files(files);
     }
 
     /// The paths of the files Desk's waiting messages and its turn under way

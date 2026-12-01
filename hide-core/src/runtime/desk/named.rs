@@ -83,6 +83,23 @@ impl Runtime {
         })
     }
 
+    /// The session `row` runs, as a chip or a thread's tab keeps it: its
+    /// pane, its identity, its agent and where its thread is read.
+    pub(super) fn desk_named_session(
+        &self,
+        row: &crate::model::SidebarAgentSnapshot,
+    ) -> Option<NamedSession> {
+        Some(NamedSession {
+            pane_id: row.pane_id.clone(),
+            session: self.row_session(row)?,
+            agent_kind: row.agent_kind.clone(),
+            thread: self
+                .delivery_observations
+                .get(&row.pane_id)
+                .and_then(|observation| observation.thread.clone()),
+        })
+    }
+
     /// Keeps the session each chipped pane runs now, as its row and its
     /// delivery observation say it; whether the store changed, for a save.
     pub(super) fn desk_keep_named(&mut self) -> bool {
@@ -93,20 +110,24 @@ impl Runtime {
         let found: Vec<NamedSession> = self
             .desk_chip_panes()
             .into_iter()
-            .filter_map(|pane| {
-                let row = rows.get(pane)?;
-                Some(NamedSession {
-                    pane_id: pane.to_owned(),
-                    session: self.row_session(row)?,
-                    agent_kind: row.agent_kind.clone(),
-                    thread: self
-                        .delivery_observations
-                        .get(pane)
-                        .and_then(|observation| observation.thread.clone()),
-                })
-            })
+            .filter_map(|pane| self.desk_named_session(rows.get(pane)?))
             .collect();
         self.desk.stored.keep_named(found)
+    }
+
+    /// The row each running session is in, by its identity: the same
+    /// session in two rows (a resume that raced a wake) is the first row in
+    /// the sidebar's order, so the answer never flips.
+    pub(super) fn desk_sessions_running(
+        &self,
+    ) -> HashMap<SessionIdentity, &crate::model::SidebarAgentSnapshot> {
+        let mut running = HashMap::new();
+        for row in self.agent_rows() {
+            if let Some(session) = self.row_session(row) {
+                running.entry(session).or_insert(row);
+            }
+        }
+        running
     }
 
     /// The chipped panes that are gone whose session runs now in another
@@ -136,15 +157,7 @@ impl Runtime {
         if gone.is_empty() {
             return Vec::new();
         }
-        // The same session in two rows (a resume that raced a wake) is the
-        // first row in the sidebar's order, so the answer never flips.
-        let mut running: HashMap<SessionIdentity, &crate::model::SidebarAgentSnapshot> =
-            HashMap::new();
-        for row in self.agent_rows() {
-            if let Some(session) = self.row_session(row) {
-                running.entry(session).or_insert(row);
-            }
-        }
+        let running = self.desk_sessions_running();
         gone.into_iter()
             .filter_map(|(pane, session)| {
                 Some((pane.to_owned(), running.get(session)?.pane_id.clone()))

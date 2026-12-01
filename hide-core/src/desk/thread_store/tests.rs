@@ -34,6 +34,7 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         at_ms: 500,
         mentions: Vec::new(),
         attachments: Vec::new(),
+        once: false,
     }
 }
 
@@ -134,7 +135,7 @@ fn an_earlier_conversation_becomes_thread_1_with_one_owner_only_copy_and_its_mar
     let ids: Vec<u64> = body.conversation.items.iter().map(DeskItem::id).collect();
     assert_eq!(ids, [1, 2, 3, 4, 5], "the agent switch is read and dropped");
     assert_eq!(body.queued.len(), 1);
-    assert_eq!(read_body(&threads, 1).unwrap(), *body);
+    assert_eq!(read_body(&threads, 1).unwrap().as_ref(), Some(body));
 
     // desk.json keeps its settings and loses only what moved.
     assert!(stored.conversation.items.is_empty() && stored.queued.is_empty());
@@ -209,7 +210,7 @@ fn what_an_older_hide_wrote_after_a_downgrade_becomes_one_more_thread() {
         "thread 1 stays one, the new words are thread 2"
     );
     assert_eq!(upgraded.index.next_number, 3);
-    let body = read_body(&threads, 2).unwrap();
+    let body = read_body(&threads, 2).unwrap().unwrap();
     assert_eq!(body.conversation.items.len(), 1);
     assert!(stored.conversation.items.is_empty());
     let (again, _) = start(&threads, &file);
@@ -282,4 +283,60 @@ fn a_new_folder_with_no_conversation_is_empty_and_writes_nothing() {
     let restored = restore(&threads, &file, &backup_of(&file), &mut stored);
     assert_eq!(restored.index, ThreadIndex::default());
     assert!(!threads.exists() && !file.exists());
+}
+
+/// Review O6, D-28: a thread keeps at most [`MAX_SPAWNED`] sessions; past
+/// it the oldest that holds no place leaves, and while every one still
+/// holds one none does.
+#[test]
+fn past_the_spawned_cap_the_oldest_session_without_a_place_leaves() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", 0);
+    for at in 0..MAX_SPAWNED as u64 {
+        line.add_spawned(&format!("i{at}"), at, |_| true);
+    }
+    line.add_spawned("i0", 99, |_| false);
+    assert_eq!(line.spawned.len(), MAX_SPAWNED, "a session joins once");
+
+    line.add_spawned("busy", 100, |_| true);
+    assert_eq!(
+        line.spawned.len(),
+        MAX_SPAWNED + 1,
+        "every one holds a place"
+    );
+
+    line.add_spawned("next", 101, |intent| intent != "i1");
+    assert_eq!(line.spawned.len(), MAX_SPAWNED + 1);
+    let intents: Vec<&str> = line
+        .spawned
+        .iter()
+        .map(|spawned| spawned.intent.as_str())
+        .collect();
+    assert_eq!(
+        &intents[..2],
+        ["i0", "i2"],
+        "the oldest without a place left"
+    );
+    assert_eq!(intents.last(), Some(&"next"));
+}
+
+/// Review m9: a file past the cap its read takes is never written, so the
+/// index on disk is always one the next start reads.
+#[test]
+fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    let index = |text: String| {
+        let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", 0);
+        line.text = text;
+        ThreadFile::Index(ThreadIndex {
+            next_number: 2,
+            migrated: None,
+            lines: vec![line],
+        })
+    };
+    write(&path, &index("글".into())).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let past = "x".repeat(INDEX_READ_CAP as usize);
+    assert!(write(&path, &index(past)).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }

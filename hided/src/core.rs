@@ -259,6 +259,10 @@ enum Command {
     DeskFilesInUse {
         reply: Sender<Vec<String>>,
     },
+    DeskHoldFiles {
+        files: Vec<hide_core::DeskAttachment>,
+        reply: Sender<()>,
+    },
     InputFilesInUse {
         reply: Sender<Vec<String>>,
     },
@@ -1423,6 +1427,18 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped desk-files reply".to_owned())
     }
 
+    /// Holds the files of a send the core refused after they were
+    /// committed; see `Core::desk_hold_files`. Answered once held, so the
+    /// window's next call finds them.
+    pub fn desk_hold_files(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::DeskHoldFiles { files, reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped desk-hold reply".to_owned())
+    }
+
     /// The files the operator's waiting words name; see
     /// `Core::input_files_in_use`.
     pub fn input_files_in_use(&self) -> Result<Vec<String>, String> {
@@ -2433,6 +2449,10 @@ fn owner_loop(
             }
             Command::DeskFilesInUse { reply } => {
                 let _ = reply.send(core.desk_files_in_use());
+            }
+            Command::DeskHoldFiles { files, reply } => {
+                core.desk_hold_files(files);
+                let _ = reply.send(());
             }
             Command::InputFilesInUse { reply } => {
                 let _ = reply.send(core.input_files_in_use());

@@ -2956,6 +2956,7 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            once: false,
         };
         let mut stored = Stored::default();
         stored
@@ -2987,6 +2988,7 @@ mod restart_tests {
             at_ms: 5,
             mentions: Vec::new(),
             attachments: vec![file("shot.png"), file("install.log")],
+            once: false,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -2994,6 +2996,7 @@ mod restart_tests {
             at_ms: 6,
             mentions: Vec::new(),
             attachments: vec![file("only.png")],
+            once: false,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

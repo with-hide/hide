@@ -4,7 +4,7 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
+import type { DeskAttachment, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back. */
@@ -28,6 +28,11 @@ const calls = windowCalls("desk_thread_call", "desk_thread_unavailable");
 
 /** Sets where calls go and returns where they went before. */
 export const configureDeskThreadCalls = calls.configure;
+
+/** The files a send refused after hided committed them, held for the box and sent again as `kept` paths; none for any other refusal. */
+export function keptOnRefusal(answer: CallAnswer<unknown>): DeskAttachment[] {
+  return !answer.ok && Array.isArray(answer.kept) ? (answer.kept as DeskAttachment[]) : [];
+}
 
 export function callDeskThreads<C extends DeskThreadCall>(call: C): Promise<CallAnswer<Answer<C>>> {
   return calls.call<Answer<C>>(call);

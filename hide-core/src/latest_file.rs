@@ -228,11 +228,11 @@ fn write_latest<T>(
 }
 
 /// [`LatestFile`] for many files of one owner: one save thread writes each
-/// path's newest value, in the order the paths were first handed, and
+/// path's newest value, in the order those newest values were handed, and
 /// removes a path handed for removal after every write handed before it.
 /// So an owner that hands a file before the index naming it, and the
 /// index without a line before that line's file goes, finds the disk in
-/// the same order (the thread store, ADR 0066).
+/// the same order, whatever waited before (the thread store, ADR 0066).
 pub(crate) struct LatestFiles<T: Send + 'static> {
     thread: &'static str,
     component: &'static str,
@@ -248,6 +248,16 @@ struct Keyed<T> {
     /// The path being written now.
     writing: Option<PathBuf>,
     active: bool,
+}
+
+impl<T> Keyed<T> {
+    /// `path`'s newest value, or its removal, goes last: what waited for the
+    /// same path is dropped, so a file handed after an index waiting to be
+    /// written never reaches the disk after it.
+    fn enqueue(&mut self, path: PathBuf, value: Option<T>) {
+        self.queue.retain(|(queued, _)| *queued != path);
+        self.queue.push_back((path, value));
+    }
 }
 
 impl<T: Send + 'static> LatestFiles<T> {
@@ -272,7 +282,8 @@ impl<T: Send + 'static> LatestFiles<T> {
     }
 
     /// Queues `value` to replace `path`: a value of the same path still
-    /// waiting is replaced where it stands.
+    /// waiting is dropped, and this one goes after everything handed before
+    /// it.
     pub(crate) fn save(&self, path: PathBuf, value: T) {
         self.hand(path, Some(value));
     }
@@ -292,18 +303,7 @@ impl<T: Send + 'static> LatestFiles<T> {
 
     fn hand(&self, path: PathBuf, value: Option<T>) {
         let mut keyed = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-        let waiting = keyed.queue.iter().position(|(queued, _)| *queued == path);
-        match (waiting, value) {
-            (Some(at), Some(value)) if keyed.queue[at].1.is_some() => {
-                keyed.queue[at].1 = Some(value);
-            }
-            (waiting, value) => {
-                if let Some(at) = waiting {
-                    keyed.queue.remove(at);
-                }
-                keyed.queue.push_back((path, value));
-            }
-        }
+        keyed.enqueue(path, value);
         if keyed.active {
             return;
         }
@@ -497,6 +497,37 @@ mod tests {
         drop(files);
         assert!(!body.exists());
         assert_eq!(std::fs::read_to_string(&index).unwrap(), "index without 1");
+    }
+
+    /// Review O1: an index saved again while it waits goes after a body
+    /// handed after it, so a crash between the two never leaves an index
+    /// naming a body that was not written.
+    #[test]
+    fn a_value_handed_again_goes_after_what_was_handed_in_between() {
+        let mut keyed = Keyed {
+            queue: std::collections::VecDeque::new(),
+            writing: None,
+            active: false,
+        };
+        let path = |name: &str| PathBuf::from(name);
+        keyed.enqueue(path("1.json"), Some("body 1"));
+        keyed.enqueue(path("index.json"), Some("index naming 1"));
+        keyed.enqueue(path("2.json"), Some("body 2"));
+        keyed.enqueue(path("index.json"), Some("index naming 2"));
+        keyed.enqueue(path("1.json"), None);
+        let order: Vec<(&str, Option<&str>)> = keyed
+            .queue
+            .iter()
+            .map(|(path, value)| (path.to_str().unwrap(), *value))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("2.json", Some("body 2")),
+                ("index.json", Some("index naming 2")),
+                ("1.json", None),
+            ]
+        );
     }
 
     #[test]
