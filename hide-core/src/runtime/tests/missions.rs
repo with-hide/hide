@@ -988,7 +988,7 @@ fn a_new_conversation_in_the_conductors_pane_takes_its_mission_over() {
 /// pane, a take's or a first start's (`Command::RegisterSelf`), is that one.
 #[test]
 fn a_conductors_conversation_resumed_in_a_pane_with_no_registration_takes_its_workers() {
-    for (kind, before) in [("codex", false), ("codex", true), ("opencode", false)] {
+    for (kind, before) in [("codex", false), ("codex", true), ("agy", false)] {
         let resumed = Resumed::new(kind, before);
         let logged = resumed.seen(true, None);
         assert_eq!(
@@ -3382,9 +3382,6 @@ fn the_catalog_asks_for_one_model_read_and_names_the_default_when_it_times_out()
         hide_ai::ProviderId::CLAUDE.default_model(),
         "the measured CLI default stands in while the list is unread"
     );
-    let opencode = item(&catalog, "opencode");
-    assert_eq!(opencode["takes_model"], false);
-    assert!(opencode["cli_default_model"].is_null());
 
     // The caller's wait is over: an unread list says so, beside the default.
     let late = runtime.agent_catalog(node, None, true).unwrap();
@@ -3480,14 +3477,6 @@ fn a_plan_names_the_model_of_every_worker_that_takes_one() {
     )
     .unwrap();
     assert_eq!(planned["mission"]["nodes"][0]["worker"]["model"], "opus");
-    // OpenCode takes no model: it keeps null.
-    let (planned, _) = command(
-        &mut runtime,
-        "sender",
-        plan_with(json!({"agent": "opencode"}), "research"),
-    )
-    .unwrap();
-    assert!(planned["mission"]["nodes"][0]["worker"]["model"].is_null());
     // A node with no worker yet is still planned.
     command(&mut runtime, "sender", plan()).unwrap();
 }
@@ -4575,6 +4564,52 @@ fn the_open_missions_published_events_share_the_cores_list() {
     );
 }
 
+/// 1.3.0 stops supporting OpenCode: a mission saved while OpenCode ran its
+/// Conductor and a node's worker reads back whole, its Conductor taking no
+/// banner answer as any agent the doorbell does not ring, and its node's
+/// worker kept as written for the Conductor to replan.
+#[test]
+fn a_mission_saved_with_an_agent_hide_no_longer_supports_reads_back() {
+    let fixture = conducting();
+    let mut guard = fixture.runtime.lock().unwrap();
+    running(&mut guard);
+    command(
+        &mut guard,
+        "sender",
+        json!({"op": "decide", "line": "Which base?", "options": ["main", "#1503"]}),
+    )
+    .unwrap();
+    let encoded = crate::missions::encode_mission(&guard.missions.book.missions[0]).unwrap();
+    let mut written: Value = serde_json::from_slice(&encoded).unwrap();
+    written["missions"][0]["conductor"]["actor"]["kind"] = json!("opencode");
+    written["missions"][0]["nodes"][0]["worker"]["agent"] = json!("opencode");
+    let saved = fixture._root.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    std::fs::write(
+        saved.join("missions.json"),
+        serde_json::to_vec(&written).unwrap(),
+    )
+    .unwrap();
+    let store = crate::mission_store::MissionStore::new(&saved);
+    let restored = store.restore();
+    assert!(matches!(
+        restored,
+        crate::mission_store::Restored::Moving(_)
+    ));
+    guard.install_mission_store(store, restored);
+    let mission = &guard.missions.book.missions[0];
+    assert_eq!(mission.conductor.actor.kind, "opencode");
+    assert_eq!(mission.nodes[0].worker.as_ref().unwrap().agent, "opencode");
+    guard.refresh_missions();
+    assert!(!guard.snapshot.missions.items[0].conductor.takes_answers);
+    assert_eq!(
+        guard
+            .answer_mission("mission-1", 1, Some(1), None, false)
+            .unwrap_err(),
+        "mission_answer_unsupported"
+    );
+}
+
 #[test]
 fn a_conductor_whose_agent_the_doorbell_does_not_ring_takes_no_banner_answer() {
     let fixture = conducting();
@@ -4588,7 +4623,7 @@ fn a_conductor_whose_agent_the_doorbell_does_not_ring_takes_no_banner_answer() {
     .unwrap();
     runtime.refresh_missions();
     assert!(runtime.snapshot.missions.items[0].conductor.takes_answers);
-    runtime.missions.book.missions[0].conductor.actor.kind = "opencode".into();
+    runtime.missions.book.missions[0].conductor.actor.kind = "pi".into();
     runtime.missions.book_edit += 1;
     runtime.refresh_missions();
     assert!(!runtime.snapshot.missions.items[0].conductor.takes_answers);
@@ -21181,7 +21216,7 @@ fn a_tool_use_hands_a_waiting_mission_cell_to_an_agent_that_takes_letters_there(
     let observed: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
         {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"sender-session"},
         {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"working","state_change_seq":1,"lineage_session":"recipient-session"},
-        {"id":"reviewer","pane_id":"reviewer","agent":"opencode","agent_status":"working","state_change_seq":2,"lineage_session":"reviewer-session"},
+        {"id":"reviewer","pane_id":"reviewer","agent":"pi","agent_status":"working","state_change_seq":2,"lineage_session":"reviewer-session"},
     ]}))
     .unwrap();
     runtime.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);

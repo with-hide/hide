@@ -2003,10 +2003,10 @@ mod tests {
         assert!(!missing.installed);
 
         let unsupported = project(
-            ProviderId::OPENCODE,
+            ProviderId::ANTIGRAVITY,
             Some(&status(
                 Availability::Unsupported {
-                    reason: "cannot_guarantee_read_only".to_owned(),
+                    reason: "antigravity_read_only_missing".to_owned(),
                 },
                 false,
             )),
@@ -2018,7 +2018,7 @@ mod tests {
         assert_eq!(unsupported.state, "unsupported");
         assert_eq!(
             unsupported.message.as_deref(),
-            Some("cannot_guarantee_read_only"),
+            Some("antigravity_read_only_missing"),
             "the provider layer's own reason code reaches the screen"
         );
         assert!(unsupported.installed && !unsupported.selectable);
@@ -2031,13 +2031,13 @@ mod tests {
     fn an_unsupported_agent_is_not_installed_when_the_kit_did_not_find_it() {
         let unsupported = status(
             Availability::Unsupported {
-                reason: "cannot_guarantee_read_only".to_owned(),
+                reason: "antigravity_read_only_missing".to_owned(),
             },
             false,
         );
         let row = |found: Option<&BTreeSet<ProviderId>>| {
             project(
-                ProviderId::OPENCODE,
+                ProviderId::ANTIGRAVITY,
                 Some(&unsupported),
                 None,
                 &models(),
@@ -2045,7 +2045,7 @@ mod tests {
                 found,
             )
         };
-        let found: BTreeSet<ProviderId> = [ProviderId::OPENCODE].into();
+        let found: BTreeSet<ProviderId> = [ProviderId::ANTIGRAVITY].into();
         let missing: BTreeSet<ProviderId> = [ProviderId::CODEX].into();
 
         let on_this_mac = row(Some(&found));

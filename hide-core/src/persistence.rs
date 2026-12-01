@@ -2193,7 +2193,6 @@ mod tests {
                 "claude-code",
                 "codex",
                 "grok",
-                "opencode",
                 "omp",
                 "antigravity",
                 "pi",

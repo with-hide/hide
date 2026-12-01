@@ -206,19 +206,15 @@ fn run_agent_fork_with_registration(
     };
     check()?;
     // The arguments are settled before any pane exists, so a choice the agent
-    // does not take never leaves a pane to close. The choice is checked before
-    // the fork is made, so a refused one never leaves a session an OpenCode 2
-    // server made either.
+    // does not take never leaves a pane to close.
     let choice = crate::runtime::agent_choice::launch_arguments(
         request.agent.kind(),
         &request.launch,
         &request.permission,
     )?;
     // The profile the fork runs with is answered before anything happens
-    // outside Hide: a profile that is gone or refused ends the fork before
-    // OpenCode's server makes a session, and the OpenCode that makes it runs
-    // with the profile the fork's agent starts with (PRD agent-profiles
-    // D-26, D-27).
+    // outside Hide: a profile that is gone or refused ends the fork before a
+    // pane exists (PRD agent-profiles D-26, D-27).
     let agent = crate::launch::resolve(
         Some(node),
         &(grants.profile)(
@@ -227,14 +223,10 @@ fn run_agent_fork_with_registration(
         )?,
     )
     .map_err(String::from)?;
-    let (mut args, made) = fork_arguments(node, request, &agent)?;
+    let mut args = request.agent.resume_arguments(&request.session_id);
     args.extend(choice);
-    // Everything after an OpenCode 2 fork can still fail (the parent's tab,
-    // the new tab, the agent's start, or the parent closed meanwhile), and the
-    // session OpenCode's server made stays in OpenCode's list: it is named in
-    // the reason and a diagnostic for the operator to find, never deleted.
     let mut made_pane = None;
-    let opened = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
         // A split takes no command, so only a fork in its own tab runs the
         // integration's launch.
         let launch = matches!(request.placement, ForkPlacement::Tab)
@@ -376,75 +368,7 @@ fn run_agent_fork_with_registration(
             }
         }
         Err("fork worker panicked".into())
-    });
-    opened.map_err(|error| match made {
-        Some(session) => opencode_fork_left(request, &session, error),
-        None => error,
     })
-}
-
-/// The reason a fork whose OpenCode 2 session was made did not open, naming
-/// that session, and its diagnostic.
-fn opencode_fork_left(request: &ForkRequest, session: &str, error: String) -> String {
-    crate::diagnostic!(serde_json::json!({
-        "component": "fork",
-        "kind": "opencode_fork_left",
-        "parent_pane_id": request.parent_pane_id,
-        "session_id": session,
-        "message": error,
-    }));
-    format!(
-        "{error}; OpenCode made the fork's session {session}, which stays in OpenCode's session list"
-    )
-}
-
-/// The agent's arguments that open the fork. Every agent but OpenCode spells
-/// its own fork ([`crate::fork::ForkableAgent::resume_arguments`]). OpenCode's
-/// depends on the version holding the session, which its node reads from the
-/// database (`hide_session::opencode::fork_route`): 1.x forks with its own
-/// flag, and 2.x's server makes the fork here, once, before the fork's pane
-/// exists, so every later step of this fork, a retried start included, opens
-/// that one session; the session it made comes back beside the arguments. A
-/// node that cannot fork it ends the fork with its reason before any pane is
-/// made, and one whose answer never came says a fork may exist.
-fn fork_arguments(
-    node: &dyn crate::node_access::NodeLink,
-    request: &ForkRequest,
-    launch: &crate::launch::Launch,
-) -> Result<(Vec<String>, Option<String>), String> {
-    if request.agent != crate::fork::ForkableAgent::OpenCode {
-        return Ok((request.agent.resume_arguments(&request.session_id), None));
-    }
-    let cwd = request
-        .cwd
-        .as_deref()
-        .ok_or("Session fork has no confirmed checkout")?;
-    // Busy answers only a route read that met OpenCode writing its
-    // database, before the node forked anything, so it is asked again.
-    let fork: hide_node_link::protocol::OpenCodeFork = read_past_writes(
-        node,
-        || hide_node_link::protocol::Call::OpenCodeFork {
-            source: request.session_id.clone(),
-            cwd: cwd.to_owned(),
-            profile: launch.start().cloned(),
-        },
-        hide_node_link::protocol::OPENCODE_FORK_TIMEOUT,
-        Instant::now() + Duration::from_secs(10),
-    )
-    .map_err(|error| match error {
-        crate::node_access::LinkError::Unknown(_) => format!(
-            "OpenCode could not confirm the fork: {error}; a fork may exist in OpenCode's session list"
-        ),
-        error => format!("OpenCode could not fork the session: {error}"),
-    })?;
-    match fork {
-        hide_node_link::protocol::OpenCodeFork::Flag => {
-            Ok((request.agent.resume_arguments(&request.session_id), None))
-        }
-        hide_node_link::protocol::OpenCodeFork::Forked { id } => {
-            Ok((crate::fork::opencode_forked_arguments(&id)?, Some(id)))
-        }
-    }
 }
 
 /// How long agy gets to come up in the fork's pane, and then to write the
@@ -905,457 +829,6 @@ mod tests {
     }
 
     #[test]
-    fn an_opencode_fork_proves_its_root_session_and_checkout_before_and_after_its_tab() {
-        for case in [
-            "success",
-            "refused",
-            "other-checkout",
-            "child-session",
-            "removed-after",
-            "execution-after",
-        ] {
-            let home = tempfile::tempdir().unwrap();
-            let cwd = hide_platform::fs::identity::canonical(home.path()).unwrap();
-            let checkout = cwd.display().to_string();
-            let directory = if case == "other-checkout" {
-                "/elsewhere/app".to_owned()
-            } else {
-                checkout.clone()
-            };
-            crate::fixture::opencode_database(
-                home.path(),
-                &[
-                    ("ses_root", None, directory.as_str()),
-                    ("ses_child", Some("ses_root"), directory.as_str()),
-                ],
-            );
-            let source = if case == "child-session" {
-                "ses_child"
-            } else {
-                "ses_root"
-            };
-            let database = home.path().join(".local/share/opencode/opencode.db");
-            let changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let observed_changed = Arc::clone(&changed);
-            // The fork's tab runs this account's integrated shell and
-            // waits for its prompt token, independently of installed shells.
-            let shell = crate::fixture::integrated_shell(home.path());
-            let expected_shell = shell.shell.clone().unwrap();
-            let node = hide_node::Local::new(Some(home.path().to_path_buf())).with_shell(shell);
-            let expected_cwd = checkout.clone();
-            let fake = FakeEngine::start(move |method, params| {
-                match method {
-                    "session" => reply(session(json!({"type": "session_snapshot", "snapshot": {
-                                                "workspaces": [], "tabs": [], "panes": [], "agents": [],
-                        "layouts": [{"workspace_id": "w1", "tab_id": "w1:t1", "zoomed": false,
-                            "area": {"x":0,"y":0,"width":80,"height":24},
-                            "focused_pane_id": "parent-pane",
-                            "panes": [{"pane_id":"parent-pane", "focused":true,
-                                "rect":{"x":0,"y":0,"width":80,"height":24}}], "splits": []}]
-                    }}))),
-                    "launch_tab" => {
-                        if case == "removed-after" {
-                            rusqlite::Connection::open(&database)
-                                .unwrap()
-                                .execute("DELETE FROM session WHERE id = 'ses_root'", [])
-                                .unwrap();
-                        }
-                        if case == "execution-after" {
-                            observed_changed.store(true, std::sync::atomic::Ordering::SeqCst);
-                        }
-                        assert_eq!(params["cwd"], expected_cwd);
-                        assert_eq!(params["focus"], false);
-                        // The fork's tab runs the node's shell with the
-                        // integration's launch.
-                        assert_eq!(params["command"][0], expected_shell);
-                        reply(("w1:t2".to_owned(), "child-pane".to_owned()))
-                    }
-                    "pane_processes" => reply(processes(
-                        &json!({"type":"pane_process_info","process_info":{
-                        "pane_id":"child-pane","shell_pid":42,"foreground_process_group_id":42,
-                        "foreground_processes":[{"pid":42,"name":"zsh"}]}}),
-                    )),
-                    "pane_token" => {
-                        assert_eq!(params["pane"], "child-pane");
-                        reply(Some("1".to_owned()))
-                    }
-                    "start_agent" => {
-                        assert_eq!(params["kind"], "opencode");
-                        assert_eq!(
-                            params["args"],
-                            json!(["-s", "ses_root", "--fork", "--auto"])
-                        );
-                        if case == "refused" {
-                            return refused("start_refused", "fixture refused");
-                        }
-                        started()
-                    }
-                    "close_pane" => {
-                        assert_eq!(params["pane"], "child-pane");
-                        reply(())
-                    }
-                    other => panic!("unexpected {other}"),
-                }
-            });
-            let request = ForkRequest {
-                source_reference: Some(crate::sidebar::SessionAgentSessionPayload {
-                    kind: "id".into(),
-                    value: source.into(),
-                }),
-                connection_generation: 0,
-                codex_daemon: Default::default(),
-                parent_pane_id: "parent-pane".into(),
-                agent: crate::fork::ForkableAgent::OpenCode,
-                session_id: source.into(),
-                cwd: Some(checkout.clone()),
-                name: "fork-opencode-1".into(),
-                tab_label: Some("Tab 2".into()),
-                placement: ForkPlacement::Tab,
-                launch: Default::default(),
-                permission: Default::default(),
-                profile: None,
-            };
-            let result = run_agent_fork_with_registration(
-                fake.engine().as_ref(),
-                &node,
-                &request,
-                ForkGrants {
-                    profile: &Ok,
-                    turn: &|| Ok(crate::runtime::BesideTurn::detached()),
-                },
-                &|| {
-                    if changed.load(std::sync::atomic::Ordering::SeqCst) {
-                        Err("session_fork_execution_changed".into())
-                    } else {
-                        Ok(())
-                    }
-                },
-                |_, _, _| {},
-                |_, _| Ok(()),
-            );
-            assert_eq!(result.is_err(), case != "success", "{case}");
-            let expected: &[&str] = match case {
-                "success" => &[
-                    "session",
-                    "launch_tab",
-                    "pane_processes",
-                    "pane_token",
-                    "start_agent",
-                ],
-                "refused" => &[
-                    "session",
-                    "launch_tab",
-                    "pane_processes",
-                    "pane_token",
-                    "start_agent",
-                    "close_pane",
-                ],
-                "other-checkout" | "child-session" => &[],
-                "removed-after" => &[
-                    "session",
-                    "launch_tab",
-                    "pane_processes",
-                    "pane_token",
-                    "close_pane",
-                ],
-                _ => &["session", "launch_tab", "close_pane"],
-            };
-            assert_eq!(fake.methods(), expected, "{case}");
-        }
-    }
-
-    /// A node that forks OpenCode sessions as `answer` says and records each
-    /// ask in `log`, beside the engine requests the test records there.
-    struct OpenCodeForking {
-        inner: hide_node::Local,
-        answer: Result<hide_node_link::protocol::OpenCodeFork, &'static str>,
-        /// How the node answers a profile's start; the node's own
-        /// profiles when `None`.
-        profile: Option<hide_node_link::profiles::ProfileLaunch>,
-        log: Arc<Mutex<Vec<String>>>,
-    }
-
-    impl crate::node_access::NodeLink for OpenCodeForking {
-        fn call(
-            &self,
-            call: hide_node_link::protocol::Call,
-            timeout: Duration,
-        ) -> Result<crate::node_access::LinkAnswer, crate::node_access::LinkError> {
-            if let (hide_node_link::protocol::Call::ProfileLaunch { .. }, Some(answer)) =
-                (&call, &self.profile)
-            {
-                return Ok(serde_json::to_value(answer).unwrap().into());
-            }
-            let hide_node_link::protocol::Call::OpenCodeFork {
-                source,
-                cwd,
-                profile,
-            } = &call
-            else {
-                return self.inner.call(call, timeout);
-            };
-            let profile = profile
-                .as_ref()
-                .map(|profile| format!(" with {}", profile.name))
-                .unwrap_or_default();
-            self.log
-                .lock()
-                .unwrap()
-                .push(format!("opencode_fork {source} {cwd}{profile}"));
-            match &self.answer {
-                Ok(fork) => Ok(serde_json::to_value(fork).unwrap().into()),
-                Err(reason) => Err(crate::node_access::LinkError::Refused(
-                    hide_node_link::HostError::new(hide_node_link::ErrorCode::Io, *reason),
-                )),
-            }
-        }
-
-        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
-            self.inner.reader_features()
-        }
-
-        fn in_process(&self) -> bool {
-            self.inner.in_process()
-        }
-    }
-
-    /// OpenCode 2.0.29's interactive command has no `--fork`: the node's
-    /// server forks the session once, before the fork's tab exists, and the
-    /// tab opens the session it made; a node that cannot fork it ends the fork
-    /// with its reason and no tab, and a fork whose start then fails names the
-    /// session OpenCode made, which stays in OpenCode's list.
-    #[test]
-    fn an_opencode_2_fork_is_made_by_its_server_before_its_tab_and_the_tab_opens_it() {
-        for case in ["forked", "refused", "start_failed"] {
-            let home = tempfile::tempdir().unwrap();
-            let cwd = hide_platform::fs::identity::canonical(home.path()).unwrap();
-            let checkout = cwd.display().to_string();
-            crate::fixture::opencode_2_database(
-                home.path(),
-                &[("ses_root", None, checkout.as_str())],
-            );
-            let log = Arc::new(Mutex::new(Vec::new()));
-            let node = OpenCodeForking {
-                inner: hide_node::Local::new(Some(home.path().to_path_buf()))
-                    .with_shell(crate::fixture::integrated_shell(home.path())),
-                answer: if case == "refused" {
-                    Err("opencode_fork_timed_out")
-                } else {
-                    Ok(hide_node_link::protocol::OpenCodeFork::Forked {
-                        id: "ses_fork".into(),
-                    })
-                },
-                profile: None,
-                log: Arc::clone(&log),
-            };
-            let engine_log = Arc::clone(&log);
-            let fake = FakeEngine::start(move |method, params| {
-                engine_log.lock().unwrap().push(method.to_owned());
-                match method {
-                    "session" => reply(session(json!({"type": "session_snapshot", "snapshot": {
-                                                    "workspaces": [], "tabs": [], "panes": [], "agents": [],
-                        "layouts": [{"workspace_id": "w1", "tab_id": "w1:t1", "zoomed": false,
-                            "area": {"x":0,"y":0,"width":80,"height":24},
-                            "focused_pane_id": "parent-pane",
-                            "panes": [{"pane_id":"parent-pane", "focused":true,
-                                "rect":{"x":0,"y":0,"width":80,"height":24}}], "splits": []}]
-                    }}))),
-                    "launch_tab" => reply(("w1:t2".to_owned(), "child-pane".to_owned())),
-                    "pane_processes" => reply(processes(
-                        &json!({"type":"pane_process_info","process_info":{
-                        "pane_id":"child-pane","shell_pid":42,"foreground_process_group_id":42,
-                        "foreground_processes":[{"pid":42,"name":"zsh"}]}}),
-                    )),
-                    "pane_token" => reply(Some("1".to_owned())),
-                    "start_agent" => {
-                        assert_eq!(params["kind"], "opencode");
-                        assert_eq!(params["args"], json!(["-s", "ses_fork", "--auto"]));
-                        if case == "start_failed" {
-                            return refused("start_refused", "fixture refused");
-                        }
-                        started()
-                    }
-                    "close_pane" => {
-                        assert_eq!(params["pane"], "child-pane");
-                        reply(())
-                    }
-                    other => panic!("unexpected {other}"),
-                }
-            });
-            let request = ForkRequest {
-                source_reference: Some(crate::sidebar::SessionAgentSessionPayload {
-                    kind: "id".into(),
-                    value: "ses_root".into(),
-                }),
-                connection_generation: 0,
-                codex_daemon: Default::default(),
-                parent_pane_id: "parent-pane".into(),
-                agent: crate::fork::ForkableAgent::OpenCode,
-                session_id: "ses_root".into(),
-                cwd: Some(checkout.clone()),
-                name: "fork-opencode-2".into(),
-                tab_label: Some("Tab 2".into()),
-                placement: ForkPlacement::Tab,
-                launch: Default::default(),
-                permission: Default::default(),
-                profile: None,
-            };
-            let result = run_agent_fork_with_registration(
-                fake.engine().as_ref(),
-                &node,
-                &request,
-                ForkGrants {
-                    profile: &Ok,
-                    turn: &|| Ok(crate::runtime::BesideTurn::detached()),
-                },
-                &|| Ok(()),
-                |_, _, _| {},
-                |_, _| Ok(()),
-            );
-            let fork = format!("opencode_fork ses_root {checkout}");
-            let opened = [
-                fork.as_str(),
-                "session",
-                "launch_tab",
-                "pane_processes",
-                "pane_token",
-                "start_agent",
-            ];
-            match case {
-                "forked" => {
-                    assert_eq!(result.unwrap(), "child-pane");
-                    assert_eq!(*log.lock().unwrap(), opened);
-                }
-                "refused" => {
-                    let error = result.unwrap_err();
-                    assert!(error.contains("opencode_fork_timed_out"), "{error}");
-                    assert_eq!(*log.lock().unwrap(), [fork.as_str()]);
-                }
-                _ => {
-                    let error = result.unwrap_err();
-                    assert!(
-                        error.ends_with(
-                            "OpenCode made the fork's session ses_fork, which stays in OpenCode's session list"
-                        ),
-                        "{error}"
-                    );
-                    let mut closed = opened.to_vec();
-                    closed.push("close_pane");
-                    assert_eq!(*log.lock().unwrap(), closed);
-                }
-            }
-        }
-    }
-
-    /// A fork's profile is answered before OpenCode's server makes anything:
-    /// one that is gone ends the fork with no session made and no tab, and
-    /// the OpenCode that makes the session runs with the profile the fork's
-    /// agent starts with (PRD agent-profiles D-26, D-27).
-    #[test]
-    fn an_opencode_fork_answers_its_profile_before_its_server_forks() {
-        for gone in [true, false] {
-            let home = tempfile::tempdir().unwrap();
-            let cwd = hide_platform::fs::identity::canonical(home.path()).unwrap();
-            let checkout = cwd.display().to_string();
-            crate::fixture::opencode_2_database(
-                home.path(),
-                &[("ses_root", None, checkout.as_str())],
-            );
-            let log = Arc::new(Mutex::new(Vec::new()));
-            let node = OpenCodeForking {
-                inner: hide_node::Local::new(Some(home.path().to_path_buf()))
-                    .with_shell(crate::fixture::integrated_shell(home.path())),
-                answer: Ok(hide_node_link::protocol::OpenCodeFork::Forked {
-                    id: "ses_fork".into(),
-                }),
-                profile: Some(if gone {
-                    hide_node_link::profiles::ProfileLaunch::Gone
-                } else {
-                    hide_node_link::profiles::ProfileLaunch::Ready(
-                        hide_node_link::profiles::ProfileStart {
-                            name: "gw".into(),
-                            account: hide_agent_adapter::AccountKey::Default,
-                            version: 1,
-                            env: vec![("OPENCODE_SERVER".into(), "http://gw".into())],
-                            program: None,
-                            exec: "/opt/hide/hide".into(),
-                        },
-                    )
-                }),
-                log: Arc::clone(&log),
-            };
-            let engine_log = Arc::clone(&log);
-            let fake = FakeEngine::start(move |method, _| {
-                engine_log.lock().unwrap().push(method.to_owned());
-                match method {
-                    "session" => reply(session(json!({"type": "session_snapshot", "snapshot": {
-                        "workspaces": [], "tabs": [], "panes": [], "agents": [],
-                        "layouts": [{"workspace_id": "w1", "tab_id": "w1:t1", "zoomed": false,
-                            "area": {"x":0,"y":0,"width":80,"height":24},
-                            "focused_pane_id": "parent-pane",
-                            "panes": [{"pane_id":"parent-pane", "focused":true,
-                                "rect":{"x":0,"y":0,"width":80,"height":24}}], "splits": []}]
-                    }}))),
-                    "launch_tab" => reply(("w1:t2".to_owned(), "child-pane".to_owned())),
-                    "pane_processes" => reply(processes(
-                        &json!({"type":"pane_process_info","process_info":{
-                        "pane_id":"child-pane","shell_pid":42,"foreground_process_group_id":42,
-                        "foreground_processes":[{"pid":42,"name":"zsh"}]}}),
-                    )),
-                    "pane_token" => reply(Some("1".to_owned())),
-                    "start_agent" => started(),
-                    other => panic!("unexpected {other}"),
-                }
-            });
-            let request = ForkRequest {
-                source_reference: Some(crate::sidebar::SessionAgentSessionPayload {
-                    kind: "id".into(),
-                    value: "ses_root".into(),
-                }),
-                connection_generation: 0,
-                codex_daemon: Default::default(),
-                parent_pane_id: "parent-pane".into(),
-                agent: crate::fork::ForkableAgent::OpenCode,
-                session_id: "ses_root".into(),
-                cwd: Some(checkout.clone()),
-                name: "fork-opencode-gw".into(),
-                tab_label: Some("Tab 2".into()),
-                placement: ForkPlacement::Tab,
-                launch: Default::default(),
-                permission: Default::default(),
-                profile: Some(crate::launch::LaunchProfile {
-                    id: hide_agent_adapter::ProfileId("p-gw".into()),
-                    name: "gw".into(),
-                    account: hide_agent_adapter::AccountKey::Default,
-                }),
-            };
-            let result = run_agent_fork_with_registration(
-                fake.engine().as_ref(),
-                &node,
-                &request,
-                ForkGrants {
-                    profile: &Ok,
-                    turn: &|| Ok(crate::runtime::BesideTurn::detached()),
-                },
-                &|| Ok(()),
-                |_, _, _| {},
-                |_, _| Ok(()),
-            );
-            if gone {
-                let error = result.unwrap_err();
-                assert!(error.starts_with("profile_gone: "), "{error}");
-                assert!(log.lock().unwrap().is_empty(), "nothing was forked or made");
-            } else {
-                assert_eq!(result.unwrap(), "child-pane");
-                assert_eq!(
-                    log.lock().unwrap()[0],
-                    format!("opencode_fork ses_root {checkout} with gw")
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_grok_fork_resumes_its_proven_session_as_a_new_one_in_its_own_tab() {
         let id = "0199b000-0000-7000-8000-0000000000f0";
         for case in [
@@ -1744,108 +1217,53 @@ mod tests {
     }
 
     /// The route Fork, Sleep's wake and resume prove before they start an
-    /// agent that keeps its records in a database, agy's index or
-    /// OpenCode's database (Windows run 39104633599 refused an OpenCode
-    /// wake this way): a proof that meets the agent writing is read again,
-    /// and one that cannot read the database is refused at its first read.
+    /// agent that keeps its records in a database, agy's index: a proof that
+    /// meets the agent writing is read again, and one that cannot read the
+    /// database is refused at its first read.
     #[test]
     fn a_database_route_proof_is_read_again_only_while_it_meets_the_agent_writing() {
-        for agent in ["agy", "opencode"] {
-            for (left, code, proven) in [
-                (3, hide_node_link::ErrorCode::Busy, true),
-                (1, hide_node_link::ErrorCode::Io, false),
-            ] {
-                let home = tempfile::tempdir().unwrap();
-                let cwd = hide_platform::fs::identity::canonical(home.path()).unwrap();
-                let (id, reasons) = if agent == "agy" {
-                    let id = "a9c0e2f4-0000-4000-8000-000000000001";
-                    crate::fixture::antigravity_conversation(home.path(), &cwd, id, 4, None);
-                    let transcript = hide_session::antigravity::transcript(home.path(), id);
-                    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
-                    std::fs::write(
-                        &transcript,
-                        include_str!(
-                            "../../../hide-session/tests/fixtures/adapters/antigravity-1.3.6/transcript_full.jsonl"
-                        ),
-                    )
-                    .unwrap();
-                    (id, ("antigravity_db_busy", "antigravity_db_unreadable"))
-                } else {
-                    let id = "ses_root";
-                    crate::fixture::opencode_database(
-                        home.path(),
-                        &[(id, None, cwd.to_str().unwrap())],
-                    );
-                    (id, ("opencode_db_busy", "opencode_db_unreadable"))
-                };
-                let node = DatabaseInMotion {
-                    inner: hide_node::Local::new(Some(home.path().to_path_buf())),
-                    left: std::sync::atomic::AtomicUsize::new(left),
-                    refusal: (code, if proven { reasons.0 } else { reasons.1 }),
-                };
-                let reference = crate::sidebar::SessionAgentSessionPayload {
-                    kind: "id".into(),
-                    value: id.into(),
-                };
-                let result = confirm_session_launch(
-                    &node,
-                    agent,
-                    &Default::default(),
-                    id,
-                    cwd.to_str(),
-                    Some(&reference),
-                );
-                assert_eq!(result.is_ok(), proven, "{agent} {code:?}: {result:?}");
-                assert_eq!(
-                    node.left.load(std::sync::atomic::Ordering::SeqCst),
-                    0,
-                    "{agent} {code:?}"
-                );
-            }
-        }
-    }
-
-    /// An OpenCode fork whose route read met OpenCode writing its database
-    /// forked nothing, so it is asked again; one that cannot read the
-    /// database is refused at its first ask.
-    #[test]
-    fn an_opencode_fork_is_asked_again_only_while_its_route_meets_opencode_writing() {
-        for (left, code, forked) in [
+        for (left, code, proven) in [
             (3, hide_node_link::ErrorCode::Busy, true),
             (1, hide_node_link::ErrorCode::Io, false),
         ] {
             let home = tempfile::tempdir().unwrap();
-            let checkout = hide_platform::fs::identity::canonical(home.path())
-                .unwrap()
-                .display()
-                .to_string();
-            crate::fixture::opencode_database(home.path(), &[("ses_root", None, &checkout)]);
+            let cwd = hide_platform::fs::identity::canonical(home.path()).unwrap();
+            let id = "a9c0e2f4-0000-4000-8000-000000000001";
+            crate::fixture::antigravity_conversation(home.path(), &cwd, id, 4, None);
+            let transcript = hide_session::antigravity::transcript(home.path(), id);
+            std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            std::fs::write(
+                &transcript,
+                include_str!(
+                    "../../../hide-session/tests/fixtures/adapters/antigravity-1.3.6/transcript_full.jsonl"
+                ),
+            )
+            .unwrap();
             let node = DatabaseInMotion {
                 inner: hide_node::Local::new(Some(home.path().to_path_buf())),
                 left: std::sync::atomic::AtomicUsize::new(left),
-                refusal: (code, "opencode_db_busy"),
+                refusal: (
+                    code,
+                    if proven {
+                        "antigravity_db_busy"
+                    } else {
+                        "antigravity_db_unreadable"
+                    },
+                ),
             };
-            let request = ForkRequest {
-                source_reference: None,
-                connection_generation: 0,
-                codex_daemon: Default::default(),
-                parent_pane_id: "parent-pane".into(),
-                agent: crate::fork::ForkableAgent::OpenCode,
-                session_id: "ses_root".into(),
-                cwd: Some(checkout),
-                name: "fork-opencode-1".into(),
-                tab_label: None,
-                placement: ForkPlacement::Tab,
-                launch: Default::default(),
-                profile: None,
-                permission: Default::default(),
+            let reference = crate::sidebar::SessionAgentSessionPayload {
+                kind: "id".into(),
+                value: id.into(),
             };
-            let result = fork_arguments(
+            let result = confirm_session_launch(
                 &node,
-                &request,
-                &crate::launch::Launch::default_of("opencode"),
+                "agy",
+                &Default::default(),
+                id,
+                cwd.to_str(),
+                Some(&reference),
             );
-            assert_eq!(result.is_ok(), forked, "{code:?}: {result:?}");
+            assert_eq!(result.is_ok(), proven, "{code:?}: {result:?}");
             assert_eq!(
                 node.left.load(std::sync::atomic::Ordering::SeqCst),
                 0,
@@ -1877,7 +1295,6 @@ mod tests {
                 hide_node_link::protocol::Call::AntigravityForkMark { .. }
                     | hide_node_link::protocol::Call::AntigravityFork { .. }
                     | hide_node_link::protocol::Call::SessionActivity { .. }
-                    | hide_node_link::protocol::Call::OpenCodeFork { .. }
             ) && self
                 .left
                 .try_update(

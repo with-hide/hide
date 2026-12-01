@@ -660,7 +660,6 @@ fn the_snapshot_carries_the_choice_the_providers_and_their_models() {
             "claude",
             "codex",
             "grok",
-            "opencode",
             "pi",
             "omp",
             "antigravity"
@@ -768,11 +767,11 @@ fn an_agent_that_cannot_be_chosen_is_refused_as_runs_on_and_as_a_fallback() {
 
     for (payload, expected) in [
         (
-            serde_json::json!({"provider": "opencode"}),
+            serde_json::json!({"provider": "pi"}),
             "ai_settings.provider_not_selectable",
         ),
         (
-            serde_json::json!({"fallback_add": "opencode"}),
+            serde_json::json!({"fallback_add": "pi"}),
             "ai_settings.provider_not_selectable",
         ),
         (
@@ -1047,11 +1046,11 @@ fn use_hide_ai_off_stops_every_model_use_and_keeps_the_choice() {
 fn the_first_signed_in_agent_that_is_switched_on_is_chosen_by_itself() {
     let mut runtime = runtime();
     runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
-    switch_on(&mut runtime, &["codex", "opencode"]);
+    switch_on(&mut runtime, &["codex", "pi"]);
     let asked = runtime.ai_request();
     assert_eq!(
         asked.selecting.iter().copied().collect::<Vec<_>>(),
-        vec![hide_ai::ProviderId::CODEX, hide_ai::ProviderId::OPENCODE],
+        vec![hide_ai::ProviderId::CODEX, hide_ai::ProviderId::PI],
         "only agents that are on are asked, while nobody has chosen"
     );
 
@@ -1061,7 +1060,7 @@ fn the_first_signed_in_agent_that_is_switched_on_is_chosen_by_itself() {
     assert!(runtime.take_ai_settings_save().is_none());
 
     // Login is noticed later with no setting touched (B47).
-    assert!(runtime.ingest_background_ai(ready_read(&["codex", "opencode"])));
+    assert!(runtime.ingest_background_ai(ready_read(&["codex", "pi"])));
     assert_eq!(
         runtime.snapshot.status.background_ai.provider.as_deref(),
         Some("codex"),

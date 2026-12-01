@@ -684,10 +684,16 @@ impl Store {
         let mut rows = query.query([DAILY_LIMIT + 1]).map_err(failed)?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().map_err(failed)? {
+            let agent: String = row.get(1).map_err(failed)?;
+            // An agent Hide stopped counting (OpenCode, before 1.3.0) left
+            // days this build does not show; they go with their days.
+            if !super::query::counted_agent(&agent) {
+                continue;
+            }
             let text: String = row.get(4).map_err(failed)?;
             out.push(Daily {
                 device: row.get(0).map_err(failed)?,
-                agent: row.get(1).map_err(failed)?,
+                agent,
                 day: row.get(2).map_err(failed)?,
                 model: row.get(3).map_err(failed)?,
                 totals: decode(&text)?,

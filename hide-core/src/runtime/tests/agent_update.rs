@@ -45,14 +45,14 @@ fn a_pane_of_an_agent_too_old_says_to_update_it_whatever_the_agent() {
     set_row(&mut runtime, "claude-code", |row| {
         row.update = Some(update("claude update"))
     });
-    set_row(&mut runtime, "opencode", |row| {
-        row.update = Some(update("opencode upgrade"))
+    set_row(&mut runtime, "pi", |row| {
+        row.update = Some(update("pi update"))
     });
     feed(
         &mut runtime,
         &[
             ("w1:p1", "claude", false),
-            ("w1:p2", "opencode", false),
+            ("w1:p2", "pi", false),
             ("w1:p3", "codex", true),
         ],
     );
@@ -66,7 +66,7 @@ fn a_pane_of_an_agent_too_old_says_to_update_it_whatever_the_agent() {
     assert_eq!(claude.update, Some(update("claude update")));
     assert_eq!(
         connection_of(&runtime, "w1:p2").and_then(|connection| connection.update),
-        Some(update("opencode upgrade"))
+        Some(update("pi update"))
     );
     assert_eq!(
         connection_of(&runtime, "w1:p3").map(|connection| connection.connected),
@@ -74,7 +74,7 @@ fn a_pane_of_an_agent_too_old_says_to_update_it_whatever_the_agent() {
     );
 
     // An agent switched off is the operator's choice; its pane says nothing.
-    set_row(&mut runtime, "opencode", |row| row.enabled = false);
+    set_row(&mut runtime, "pi", |row| row.enabled = false);
     assert_eq!(connection_of(&runtime, "w1:p2"), None);
 }
 
@@ -83,19 +83,19 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
     let mut runtime = runtime();
     kit_rows(&mut runtime, None);
     runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
-    set_row(&mut runtime, "opencode", |row| {
-        row.update = Some(update("opencode upgrade"))
+    set_row(&mut runtime, "pi", |row| {
+        row.update = Some(update("pi update"))
     });
     feed(
         &mut runtime,
-        &[("w1:p1", "opencode", false), ("w1:p2", "opencode", false)],
+        &[("w1:p1", "pi", false), ("w1:p2", "pi", false)],
     );
     assert_eq!(
         reason(&runtime, "w1:p1"),
         Some(PaneConnectionReason::UpdateAgent)
     );
 
-    // The update lands and the next pass puts Hide's plugin in: the running
+    // The update lands and the next pass puts Hide's extension in: the running
     // session predates it, and no other agent than Claude Code and Codex is
     // reopened by Hide, so it says to restart it.
     let plugin = crate::model::KitPieceSnapshot {
@@ -104,7 +104,7 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
         location: None,
         repairs: false,
     };
-    set_row(&mut runtime, "opencode", |row| {
+    set_row(&mut runtime, "pi", |row| {
         row.update = None;
         row.hook = Some(plugin);
     });
@@ -118,7 +118,7 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
     // Restarted, it connects, and the badge is forgotten with the session.
     feed(
         &mut runtime,
-        &[("w1:p1", "opencode", true), ("w1:p2", "opencode", false)],
+        &[("w1:p1", "pi", true), ("w1:p2", "pi", false)],
     );
     assert_eq!(
         connection_of(&runtime, "w1:p1").map(|connection| connection.connected),
@@ -128,8 +128,8 @@ fn the_session_that_wore_the_badge_reads_restart_once_after_the_update() {
         reason(&runtime, "w1:p2"),
         Some(PaneConnectionReason::StartedBeforeHide)
     );
-    // A session that never wore the badge keeps OpenCode's rule: no chip.
-    feed(&mut runtime, &[("w1:p3", "opencode", false)]);
+    // A session that never wore the badge keeps Pi's rule: no chip.
+    feed(&mut runtime, &[("w1:p3", "pi", false)]);
     assert_eq!(connection_of(&runtime, "w1:p3"), None);
 }
 

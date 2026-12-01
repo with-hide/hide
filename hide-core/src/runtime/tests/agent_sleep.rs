@@ -323,49 +323,9 @@ fn a_retired_cursor_sleep_record_is_preserved_but_cannot_wake() {
     assert!(runtime.close_operations.is_empty());
 }
 
-/// OpenCode's proof reads its database row: a session moved to another
-/// checkout or gone refuses every later effect, and nothing is written there.
-#[test]
-#[cfg(unix)]
-fn an_opencode_dormant_journey_refuses_a_changed_route_before_close_wake_or_start() {
-    for phase in [
-        "none",
-        "before-close",
-        "before-wake",
-        "before-start",
-        "missing-source-before-close",
-        "missing-source-before-wake",
-        "missing-source-before-start",
-    ] {
-        durable_dormant_journey("opencode", phase);
-    }
-}
-
-/// The same proof over OpenCode 2.0's tables: the engine reports the session's id,
-/// and Hide proves it from `session_v2`, so sleep is not refused for want of
-/// a conversation.
-#[test]
-#[cfg(unix)]
-fn an_opencode_2_dormant_journey_refuses_a_changed_route_before_close_wake_or_start() {
-    for phase in [
-        "none",
-        "before-close",
-        "before-wake",
-        "before-start",
-        "missing-source-before-close",
-        "missing-source-before-wake",
-        "missing-source-before-start",
-    ] {
-        durable_dormant_journey_in("opencode", phase, true);
-    }
-}
-
 /// What a journey's interference does to the native record its proof reads.
 #[cfg(unix)]
 struct NativeRecord {
-    kind: &'static str,
-    /// OpenCode's 2.x tables hold the session, not its 1.x ones.
-    opencode_2: bool,
     path: std::path::PathBuf,
     folder: std::path::PathBuf,
     before: Vec<u8>,
@@ -374,65 +334,18 @@ struct NativeRecord {
 
 #[cfg(unix)]
 impl NativeRecord {
-    /// Another session where this one was (a native file), or this session moved to
-    /// another checkout (OpenCode).
+    /// Another session where this one was.
     fn duplicate(&self) {
-        if self.kind == "opencode" {
-            self.database()
-                .execute(
-                    &format!(
-                        "UPDATE {} SET directory = '/elsewhere/app'",
-                        if self.opencode_2 {
-                            "session_v2"
-                        } else {
-                            "session"
-                        }
-                    ),
-                    [],
-                )
-                .unwrap();
-        } else {
-            std::fs::copy(&self.path, self.folder.join("duplicate.jsonl")).unwrap();
-        }
+        std::fs::copy(&self.path, self.folder.join("duplicate.jsonl")).unwrap();
     }
 
     fn remove(&self) {
-        if self.kind == "opencode" {
-            self.database()
-                .execute_batch(if self.opencode_2 {
-                    "DELETE FROM session_message; DELETE FROM session_v2;"
-                } else {
-                    "DELETE FROM part; DELETE FROM message; DELETE FROM session;"
-                })
-                .unwrap();
-        } else {
-            std::fs::write(self.folder.join("other.jsonl"), &self.other).unwrap();
-            std::fs::remove_file(&self.path).unwrap();
-        }
-    }
-
-    fn database(&self) -> rusqlite::Connection {
-        rusqlite::Connection::open(&self.path).unwrap()
+        std::fs::write(self.folder.join("other.jsonl"), &self.other).unwrap();
+        std::fs::remove_file(&self.path).unwrap();
     }
 
     /// The conversation as the journey left it: never rewritten by Hide.
     fn assert_untouched(&self, interference: &str) {
-        if self.kind == "opencode" {
-            let rows: i64 = self
-                .database()
-                .query_row(
-                    if self.opencode_2 {
-                        "SELECT count(*) FROM session_message"
-                    } else {
-                        "SELECT count(*) FROM message"
-                    },
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(rows, i64::from(!interference.starts_with("missing-source")));
-            return;
-        }
         assert_eq!(
             std::fs::read(if self.path.exists() {
                 self.path.clone()
@@ -451,12 +364,6 @@ impl NativeRecord {
 
 #[cfg(unix)]
 fn durable_dormant_journey(kind: &'static str, interference: &'static str) {
-    durable_dormant_journey_in(kind, interference, false);
-}
-
-/// The journey of `kind`; `opencode_2` puts an OpenCode session in the 2.x tables.
-#[cfg(unix)]
-fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, opencode_2: bool) {
     use crate::agent_sleep::DormantPhase;
     let folder = tempfile::Builder::new()
         .prefix(if interference == "hashed-before-close" {
@@ -476,23 +383,7 @@ fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, op
     let (mut runtime, _) = live_tab_order_runtime(&cwd);
     let home = tempfile::tempdir().unwrap();
     let native_id = "11111111-2222-3333-4444-555555555555";
-    let native = if kind == "opencode" {
-        let sessions = [(native_id, None, cwd.as_str())];
-        if opencode_2 {
-            crate::fixture::opencode_2_database(home.path(), &sessions);
-        } else {
-            crate::fixture::opencode_database(home.path(), &sessions);
-        }
-        let path = home.path().join(".local/share/opencode/opencode.db");
-        NativeRecord {
-            kind,
-            opencode_2,
-            folder: path.parent().unwrap().to_path_buf(),
-            before: Vec::new(),
-            other: Vec::new(),
-            path,
-        }
-    } else {
+    let native = {
         let native_path = {
             let folder = crate::fixture::native_session_folder(
                 home.path(),
@@ -515,8 +406,6 @@ fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, op
         let native_before = std::fs::read(&native_path).unwrap();
         let other_before = [native_before.as_slice(), b"{\"type\":\"message\",\"id\":\"other-message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"different history\"}]}}\n"].concat();
         NativeRecord {
-            kind,
-            opencode_2: false,
             path: native_path,
             folder: native_folder,
             before: native_before,
@@ -541,23 +430,16 @@ fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, op
     initial.agents[0].agent = Some(kind.into());
     initial.agents[0].facts = Some(crate::request_view::RowFacts {
         native_session_id: Some(native_id.into()),
-        native_reference: Some(if kind == "opencode" {
-            crate::sidebar::SessionAgentSessionPayload {
-                kind: "id".into(),
-                value: native_id.into(),
-            }
-        } else {
-            crate::sidebar::SessionAgentSessionPayload {
-                kind: "path".into(),
-                value: native.path.display().to_string(),
-            }
+        native_reference: Some(crate::sidebar::SessionAgentSessionPayload {
+            kind: "path".into(),
+            value: native.path.display().to_string(),
         }),
         ..Default::default()
     });
     runtime.ingest_session(Ok(initial));
     let id = dormant_intent(&mut runtime);
     // The choice the agent was started with, and the words each CLI takes it
-    // by after its resume arguments; OpenCode takes no model.
+    // by after its resume arguments.
     let (launch, launch_words): (hide_agent_adapter::LaunchChoice, &[&str]) = match kind {
         "claude" => (
             hide_agent_adapter::LaunchChoice {
@@ -566,7 +448,6 @@ fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, op
             },
             &["--model", "sonnet", "--effort", "high"],
         ),
-        "opencode" => (Default::default(), &[]),
         _ => (
             hide_agent_adapter::LaunchChoice {
                 model: Some("fixture-model".into()),
@@ -718,7 +599,6 @@ fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, op
             let resume = [
                 match kind {
                     "pi" => "--session",
-                    "opencode" => "-s",
                     _ => "--resume",
                 },
                 "11111111-2222-3333-4444-555555555555",
@@ -728,7 +608,6 @@ fn durable_dormant_journey_in(kind: &'static str, interference: &'static str, op
             let access: &[&str] = match kind {
                 "claude" => &crate::agent_permission::CLAUDE_FULL_ACCESS,
                 "codex" => &crate::agent_permission::CODEX_FULL_ACCESS,
-                "opencode" => &["--auto"],
                 "omp" => &["--auto-approve"],
                 "grok" => &["--always-approve"],
                 "agy" => &["--dangerously-skip-permissions"],
@@ -2005,7 +1884,7 @@ fn running_in_t1(kind: &str, conversation: &str) -> SessionSnapshotPayload {
 /// to that pane, and the sleep ends, leaving the sleeping pane its shell.
 #[test]
 fn a_visit_to_a_sleeper_whose_conversation_runs_elsewhere_goes_there_instead() {
-    for kind in ["claude", "codex", "opencode"] {
+    for kind in ["claude", "codex", "agy"] {
         let (mut runtime, checkout_id) = asleep();
         runtime
             .snapshot
@@ -2088,12 +1967,12 @@ fn a_sleeping_session_whose_conversation_runs_elsewhere_is_not_woken() {
     for (kind, conversation, woken) in [
         ("claude", CONVERSATION, false),
         ("codex", CONVERSATION, false),
-        ("opencode", CONVERSATION, false),
+        ("agy", CONVERSATION, false),
         ("claude", "99999999-2222-3333-4444-555555555555", true),
     ] {
         let mut runtime = close_pane_runtime(kind);
-        if kind == "opencode" {
-            // OpenCode's proof is its session id, not a file.
+        if kind == "agy" {
+            // agy's proof is its conversation id, not a file.
             let facts = runtime
                 .snapshot
                 .navigator

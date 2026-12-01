@@ -1435,11 +1435,11 @@ fn start_task_agent(
 
 /// Starts the agent with its first prompt (PRD home-device-rail D-26).
 ///
-/// The prompt goes as the CLI's declared argument (`--prompt` for OpenCode,
-/// positional after `--` for the other launch dialects), held through startup questions (folder trust, sign-in)
-/// and send it once those are answered. Nothing is ever typed into the pane,
-/// because the engine reports an agent on such a question as idle and ready, and a
-/// typed prompt would answer the question. A prompt that cannot be passed,
+/// The prompt goes as the CLI's declared argument (after `--`, or agy's
+/// `-i`), held through startup questions (folder trust, sign-in) and sent
+/// once those are answered. Nothing is ever typed into the pane, because the
+/// engine reports an agent on such a question as idle and ready, and a typed
+/// prompt would answer the question. A prompt that cannot be passed,
 /// or a start the engine refuses, fails the start with the reason; the surface
 /// that sent it keeps the text.
 #[cfg(test)]
@@ -4675,47 +4675,29 @@ mod tests {
     /// The installed CLI help fixes these expectations independently of the
     /// adapter. A first prompt rides the start, after `--` so one that starts
     /// with `-` is never read as an option, only for an agent that declares
-    /// the launch prompt; OpenCode's, Pi's and agy's is typed once the agent
-    /// takes input, with the same start otherwise.
+    /// the launch prompt; Pi's and agy's is typed once the agent takes input,
+    /// with the same start otherwise.
     #[test]
     fn a_first_prompt_rides_the_start_only_where_the_agent_declares_it() {
-        // OpenCode takes no model, so its start names none; Pi asks no
-        // permission question, so full access adds nothing to it.
-        for (kind, prompt, model, full_access) in [
+        let model = Some("fixture-model");
+        // Pi asks no permission question, so full access adds nothing to it.
+        for (kind, prompt, full_access) in [
             (
                 "claude",
                 &["--", "-fix the tests"][..],
-                Some("fixture-model"),
                 &crate::agent_permission::CLAUDE_FULL_ACCESS[..],
             ),
             (
                 "codex",
                 &["--", "-fix the tests"][..],
-                Some("fixture-model"),
                 &crate::agent_permission::CODEX_FULL_ACCESS[..],
             ),
-            (
-                "grok",
-                &["--", "-fix the tests"][..],
-                Some("fixture-model"),
-                &["--always-approve"],
-            ),
-            ("opencode", &[][..], None, &["--auto"]),
-            ("pi", &[][..], Some("fixture-model"), &[]),
+            ("grok", &["--", "-fix the tests"][..], &["--always-approve"]),
+            ("pi", &[][..], &[]),
             // agy runs `-i` behind its folder trust question, so its first
             // prompt is typed after that question like any other.
-            (
-                "agy",
-                &[][..],
-                Some("fixture-model"),
-                &["--dangerously-skip-permissions"],
-            ),
-            (
-                "omp",
-                &["--", "-fix the tests"][..],
-                Some("fixture-model"),
-                &["--auto-approve"],
-            ),
+            ("agy", &[][..], &["--dangerously-skip-permissions"]),
+            ("omp", &["--", "-fix the tests"][..], &["--auto-approve"]),
         ] {
             // No Windows journey cell proves a launch, so there every first
             // prompt is typed.

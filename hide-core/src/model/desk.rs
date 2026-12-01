@@ -642,15 +642,6 @@ pub enum DeskCommandsUnread {
     DeskOff,
 }
 
-/// A compaction the agent told outside its reply (OpenCode's), shown as the
-/// reply's one line: done, or failed with the agent's own reason.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DeskCompaction {
-    pub done: bool,
-    #[serde(default)]
-    pub reason: Option<String>,
-}
-
 /// The `desk_mentions` section, the `@` menu: recent sessions, then
 /// projects (B18).
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -857,10 +848,6 @@ pub enum DeskItem {
         /// the app's mission chip.
         #[serde(default)]
         missions: Vec<DeskMissionMention>,
-        /// The compaction the turn did, when the agent told it outside its
-        /// reply, which may then be empty.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        compaction: Option<DeskCompaction>,
     },
     /// The operator switched agents; `carried` says how much of the
     /// conversation went with the switch.
@@ -985,21 +972,12 @@ impl DeskItem {
                         .map(|file| file.name.len() + file.path.len())
                         .sum::<usize>()
             }
-            Self::Reply {
-                text,
-                mentions,
-                compaction,
-                ..
-            } => {
+            Self::Reply { text, mentions, .. } => {
                 text.len()
                     + mentions
                         .iter()
                         .map(|chip| chip.pane_id.len() + chip.name.len())
                         .sum::<usize>()
-                    + compaction
-                        .as_ref()
-                        .and_then(|compaction| compaction.reason.as_ref())
-                        .map_or(0, String::len)
             }
             Self::Approval {
                 command,

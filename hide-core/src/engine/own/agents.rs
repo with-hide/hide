@@ -230,19 +230,9 @@ pub(super) fn resume_argv(definition: &Definition, session: Option<&str>) -> Opt
 /// registration was refused (`identity_changed`, journey 871294628), and
 /// such a session waits for the agent's own report. Resumed by that file's
 /// path (Pi's `--session <path>`), the path is the session it reports.
-/// Nor for a wake of OpenCode, which takes keys only once it has loaded the
-/// session its plugin then reports (`AgentLaunch::wakes`); a spawn that
-/// resumes OpenCode is known by its resume at once.
-pub(super) fn started_session(
-    definition: &Definition,
-    argv: &[String],
-    wakes: bool,
-) -> Option<String> {
+pub(super) fn started_session(definition: &Definition, argv: &[String]) -> Option<String> {
     let session = resumed_in(definition, argv)?;
     let format = hide_agent_adapter::adapter(&definition.id).and_then(|adapter| adapter.session);
-    if wakes && format.is_some_and(hide_agent_adapter::SessionFormat::reports_session_once_loaded) {
-        return None;
-    }
     let reports_path = format.is_some_and(hide_agent_adapter::SessionFormat::reports_session_path);
     // A Windows device's path comes in its own spelling.
     let names_path = hide_platform::path::is_wire_absolute(&session.replace('\\', "/"));
@@ -357,11 +347,10 @@ pub(super) struct Live {
     /// pending to its 120 s deadline (journey 871294628).
     pub(super) rest_unread: bool,
     /// Whether this start's program has shown the screen its definition
-    /// names ready for a first input (`Definition::start_ready`). OpenCode
-    /// 2.0.29 reads keys and draws its composer before its model loads, and
-    /// refuses the Enter that submits a line until then, which its model
-    /// line under the composer shows: a brief typed at the settle on Windows
-    /// was refused (journey-win).
+    /// names ready for a first input (`Definition::start_ready`): an agent
+    /// that reads keys and draws its composer before it can take a line
+    /// refuses the Enter that submits one until then, so a brief typed at
+    /// the settle would be refused.
     pub(super) ready: StartReady,
     /// What the screen rule its screen last matched asks, as its definition
     /// says (`[[rules]] asks`): the agent's folder trust question or its
@@ -819,8 +808,8 @@ pub(super) fn apply(
         if facts.line_editing != current.live.line_editing {
             // The program taking the terminal's keys restarts its start's
             // settle, as an answered question does: it draws its input screen
-            // after, and OpenCode 2.0.29 dropped what was typed up to a
-            // second after it took the keys. Never the deadline: a program
+            // after, and an agent can drop what was typed up to a second
+            // after it took the keys. Never the deadline: a program
             // that took and gave back the keys every second held its start
             // pending for good.
             if current.live.line_editing == Some(true)
@@ -981,7 +970,6 @@ mod tests {
             ("@anthropic-ai/claude-code", "claude"),
             ("@openai/codex", "codex"),
             ("@xai-official/grok", "grok"),
-            ("opencode-ai", "opencode"),
             ("@earendil-works/pi-coding-agent", "pi"),
             ("@oh-my-pi/pi-coding-agent", "omp"),
             ("@moonshot-ai/kimi-code", "kimi"),
@@ -1662,21 +1650,19 @@ mod tests {
         assert_eq!(asks(&pane), None);
     }
 
-    /// OpenCode 2.0.29 reads keys and draws its composer before its model
-    /// loads, and refuses the Enter of a line typed before its model line
-    /// shows under the composer: its start waits for the screen rule its
-    /// definition names ready as well, once shown whatever the screen reads
-    /// next.
+    /// An agent whose definition names a ready screen (Claude Code's prompt
+    /// box) waits for it as well as for its settle, once shown whatever the
+    /// screen reads next.
     #[test]
     fn a_start_whose_definition_names_a_ready_screen_waits_for_it() {
         let ready = catalog()
             .definitions
             .iter()
-            .find(|definition| definition.id == "opencode")
+            .find(|definition| definition.id == "claude-code")
             .and_then(|definition| definition.start_ready.clone())
-            .expect("OpenCode names its ready screen");
+            .expect("Claude Code names its ready screen");
         let at = |rule: Option<&str>| PaneFacts {
-            foreground: program("opencode"),
+            foreground: program("claude"),
             screen: ScreenRead::Read {
                 state: if rule.is_some() {
                     ScreenState::Idle
@@ -1689,7 +1675,7 @@ mod tests {
             ..PaneFacts::default()
         };
         let mut pane = Pane::new();
-        pane.agent = Some(PaneAgent::started("opencode", Some("worker"), None));
+        pane.agent = Some(PaneAgent::started("claude-code", Some("worker"), None));
         pane.facts(at(None));
         pane.agent
             .as_mut()
@@ -1700,7 +1686,7 @@ mod tests {
         assert!(agent.interactive());
         assert!(
             agent.launch_pending(Instant::now()),
-            "it reads keys and rests past the settle, but its model has not loaded"
+            "it reads keys and rests past the settle, but its prompt box has not shown"
         );
         let applied = pane.facts(at(Some(&ready)));
         assert!(applied.changed, "the start's readiness moved");
@@ -1718,11 +1704,11 @@ mod tests {
             "a ready screen once shown stays shown"
         );
 
-        // A woken OpenCode's pane still shows the last run's model line
-        // when its program shows: taken as ready only until the program
-        // draws something else, then waited for again.
+        // A woken agent's pane still shows the last run's ready screen when
+        // its program shows: taken as ready only until the program draws
+        // something else, then waited for again.
         let mut pane = Pane::new();
-        pane.agent = Some(PaneAgent::started("opencode", Some("worker"), None));
+        pane.agent = Some(PaneAgent::started("claude-code", Some("worker"), None));
         pane.facts(at(Some(&ready)));
         let agent = pane.agent.as_mut().unwrap();
         assert!(agent.launch_pending(Instant::now()), "within its settle");
@@ -1732,7 +1718,7 @@ mod tests {
             "a screen that read ready from the first reads ready"
         );
         let mut pane = Pane::new();
-        pane.agent = Some(PaneAgent::started("opencode", Some("worker"), None));
+        pane.agent = Some(PaneAgent::started("claude-code", Some("worker"), None));
         pane.facts(at(Some(&ready)));
         pane.facts(at(None));
         pane.agent
@@ -1930,29 +1916,20 @@ mod tests {
         let omp = definition(&catalog, "omp").unwrap();
         let argv = words(&["omp", "--resume", "01a1a635-dc01-749e-b762-b4aa840d457c"]);
         assert!(resumed_in(omp, &argv).is_some());
-        assert_eq!(started_session(omp, &argv, false), None);
+        assert_eq!(started_session(omp, &argv), None);
         let pi = definition(&catalog, "pi").unwrap();
         for path in ["/home/me/.pi/s.jsonl", "C:\\Users\\me\\.pi\\s.jsonl"] {
             let argv = words(&["pi", "--session", path]);
-            assert_eq!(started_session(pi, &argv, false).as_deref(), Some(path));
+            assert_eq!(started_session(pi, &argv).as_deref(), Some(path));
         }
         let agy = definition(&catalog, "agy").unwrap();
         let argv = words(&["agy", "--conversation", "c-1"]);
         assert_eq!(resumed_in(agy, &argv).as_deref(), Some("c-1"));
-        assert_eq!(started_session(agy, &argv, false).as_deref(), Some("c-1"));
-        // A woken OpenCode takes keys only once it has loaded the session
-        // its plugin then reports; a spawn that resumes it is known at once.
-        let opencode = definition(&catalog, "opencode").unwrap();
-        let argv = words(&["opencode", "-s", "ses_e584ebfb9ffeITTA6qYHnKhdkZ"]);
-        assert_eq!(started_session(opencode, &argv, true), None);
-        assert_eq!(
-            started_session(opencode, &argv, false).as_deref(),
-            Some("ses_e584ebfb9ffeITTA6qYHnKhdkZ")
-        );
+        assert_eq!(started_session(agy, &argv).as_deref(), Some("c-1"));
         let claude = definition(&catalog, "claude").unwrap();
         let argv = words(&["claude", "--resume", "0b8f1f3e-5c2a-4a8e-9a54-2d4c1f6b7e90"]);
         assert_eq!(
-            started_session(claude, &argv, false).as_deref(),
+            started_session(claude, &argv).as_deref(),
             Some("0b8f1f3e-5c2a-4a8e-9a54-2d4c1f6b7e90")
         );
     }

@@ -2434,7 +2434,6 @@ mod tests {
         for name in [
             "claude",
             "codex",
-            "opencode",
             "pi",
             "omp",
             "grok",
@@ -3737,13 +3736,13 @@ mod tests {
         );
     }
 
-    /// An agent whose model is changed only in a menu of its own (OpenCode)
-    /// is refused before anything is typed.
+    /// An agent whose definition writes no `[switch]` line (one whose model
+    /// is changed only in a menu of its own) is refused before anything is
+    /// typed.
     #[test]
     fn an_agent_with_no_switch_line_types_nothing() {
-        let opencode = hide_agent_adapter::definition::builtin("opencode").unwrap();
         assert_eq!(
-            opencode.switch.line(
+            hide_agent_adapter::definition::Switch::default().line(
                 hide_agent_adapter::definition::SwitchTo::Model("gpt"),
                 &hide_agent_adapter::LaunchChoice::default()
             ),

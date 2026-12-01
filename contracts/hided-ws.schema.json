@@ -69,7 +69,7 @@
         "type": { "const": "memory_hook" },
         "request_id": { "$ref": "#/$defs/workspaceRequestId" },
         "event": { "enum": ["SessionStart", "UserPromptSubmit"] },
-        "runtime": { "enum": ["claude", "codex", "opencode", "pi", "omp", "antigravity"] },
+        "runtime": { "enum": ["claude", "codex", "pi", "omp", "antigravity"] },
         "session": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "prompt": { "type": "string", "maxLength": 8192 }
       }
@@ -1259,7 +1259,7 @@
       }
     },
     "importableProjectsResult": {
-      "description": "Payload of an importable_projects frame: the machine asked (device_id), and either the projects or the reason (`nodeAskReason`, `disconnected` when the machine cannot be asked). Each project names the root a registration adds in the wire spelling (path), the same root as `~` spells it (label), its folder name (name), every source that named it (an agent's session format such as `claude`, `codex` or `opencode`, or `paseo`, `herdr`), and its newest activity in Unix milliseconds.",
+      "description": "Payload of an importable_projects frame: the machine asked (device_id), and either the projects or the reason (`nodeAskReason`, `disconnected` when the machine cannot be asked). Each project names the root a registration adds in the wire spelling (path), the same root as `~` spells it (label), its folder name (name), every source that named it (an agent's session format such as `claude`, `codex` or `pi`, or `paseo`, `herdr`), and its newest activity in Unix milliseconds.",
       "type": "object",
       "additionalProperties": false,
       "required": ["device_id", "projects", "reason"],

@@ -556,7 +556,7 @@ fn memory_is_answered_for_this_machine_and_a_linked_node_only() {
     // both connection directions reach the same core store.
     let receipt = |session: &str| crate::labels::worker::SightedMemoryReceipt {
         context_reset: false,
-        provider: "opencode",
+        provider: "pi",
         session_id: session.to_owned(),
         cwd: "/work/project".to_owned(),
         offset: 0,

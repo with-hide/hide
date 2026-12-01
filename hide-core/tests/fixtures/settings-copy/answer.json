@@ -52,7 +52,7 @@
       "on": true
     },
     {
-      "agent": "opencode",
+      "agent": "grok",
       "on": false
     }
   ],

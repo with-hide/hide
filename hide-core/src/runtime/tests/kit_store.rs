@@ -48,7 +48,7 @@ pub(super) fn store_report(
             ItemKind::Skill,
             vec![
                 column("claude", &["claude"]),
-                column("agents", &["codex", "grok", "opencode", "pi", "omp"]),
+                column("agents", &["codex", "grok", "pi", "omp"]),
                 column("antigravity", &["antigravity"]),
             ],
         )]
@@ -186,7 +186,7 @@ fn a_store_request_reaches_the_device_and_its_row_carries_items_cells_version_an
     );
     assert_eq!(
         store.columns[&ItemKind::Skill][1].agents,
-        ["codex", "grok", "opencode", "pi", "omp"],
+        ["codex", "grok", "pi", "omp"],
         "a column names the agents it covers, which the screen joins with the agent rows"
     );
     assert!(

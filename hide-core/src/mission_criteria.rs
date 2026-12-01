@@ -1274,7 +1274,7 @@ mod tests {
         let input = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::Majority,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(
             &[],
@@ -1319,7 +1319,7 @@ mod tests {
         let input = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::All,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(&[], &["works".into()], &[input], false, true);
         let mut review = lines[1].clone();
@@ -1400,7 +1400,7 @@ mod tests {
         let input = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::All,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(&[], &["works".into()], &[input], false, true);
         let mut review = lines[1].clone();
@@ -1440,7 +1440,7 @@ mod tests {
         let two_of_three = CheckInput {
             kind: CheckKind::Review,
             rule: Rule::All,
-            by: vec![worker("codex"), worker("claude"), worker("opencode")],
+            by: vec![worker("codex"), worker("claude"), worker("pi")],
         };
         let lines = plan_lines(&[], &["works".into()], &[two_of_three], false, true);
         let mut review = lines[1].clone();
@@ -1689,8 +1689,8 @@ mod tests {
         assert_eq!(review.state, CriterionState::Open);
         // Another agent's ended slot is not this agent's to take.
         assert_eq!(
-            review.bind("agent-14", "opencode", |_| true),
-            Err("mission_checker_unknown\u{1f}the line names no opencode checker".into())
+            review.bind("agent-14", "pi", |_| true),
+            Err("mission_checker_unknown\u{1f}the line names no pi checker".into())
         );
     }
 

@@ -191,14 +191,14 @@ fn a_first_run_prefers_an_agent_signed_in_on_this_machine() {
     let (shared, release) = connected();
     let mut runtime = shared.lock().unwrap();
     runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
-    kit_on(&mut runtime, crate::node::TEST_NODE, &["codex", "opencode"]);
+    kit_on(&mut runtime, crate::node::TEST_NODE, &["codex", "pi"]);
     kit_on(&mut runtime, DEVICE, &["codex"]);
     runtime.ingest_background_ai(joined(
-        read(None, &["opencode"], &["codex"]),
+        read(None, &["pi"], &["codex"]),
         read(Some(DEVICE), &["codex"], &[]),
     ));
     let section = &runtime.snapshot.status.background_ai;
-    assert_eq!(section.provider.as_deref(), Some("opencode"));
+    assert_eq!(section.provider.as_deref(), Some("pi"));
     assert_eq!(section.device, None, "the agent here is preferred");
     drop(runtime);
     drop(release);
@@ -214,7 +214,7 @@ fn a_chosen_device_that_is_not_connected_is_unavailable_and_answers_again_once_b
         let mut runtime = shared.lock().unwrap();
         runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
         runtime.ingest_background_ai(joined(
-            read(None, &["opencode"], &[]),
+            read(None, &["pi"], &[]),
             read(Some(DEVICE), &["codex"], &[]),
         ));
         assert!(runtime.dispatch_json(&ai_event(
@@ -247,7 +247,7 @@ fn a_chosen_device_that_is_not_connected_is_unavailable_and_answers_again_once_b
             runtime.ai_request().devices.is_empty(),
             "a device that is not connected is not asked"
         );
-        assert!(runtime.dispatch_json(&ai_event(serde_json::json!({"provider": "opencode"}))));
+        assert!(runtime.dispatch_json(&ai_event(serde_json::json!({"provider": "pi"}))));
         assert_eq!(runtime.snapshot.status.background_ai.device, None);
         runtime.dispatch_json(&ai_event(
             serde_json::json!({"provider": "codex", "device": DEVICE}),
@@ -329,7 +329,7 @@ fn a_device_agent_chosen_before_a_restart_is_chosen_after_it() {
         let mut runtime = shared.lock().unwrap();
         runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
         runtime.ingest_background_ai(joined(
-            read(None, &["opencode"], &[]),
+            read(None, &["pi"], &[]),
             read(Some(DEVICE), &["codex"], &[]),
         ));
         assert!(runtime.dispatch_json(&ai_event(
@@ -356,7 +356,7 @@ fn a_device_agent_chosen_before_a_restart_is_chosen_after_it() {
         "Runs on shows the chosen agent on its device before it answers"
     );
     runtime.ingest_background_ai(joined(
-        read(None, &["opencode"], &[]),
+        read(None, &["pi"], &[]),
         read(Some(DEVICE), &["codex"], &[]),
     ));
     assert!(row(&runtime, "codex", Some(DEVICE)).is_some_and(|row| row.selectable));
@@ -390,7 +390,7 @@ fn hide_ai_work_never_starts_the_link_of_a_chosen_device_that_is_down() {
         let mut runtime = shared.lock().unwrap();
         runtime.ingest_ai_settings(hide_ai::AiSettings::default(), None);
         runtime.ingest_background_ai(joined(
-            read(None, &["opencode"], &[]),
+            read(None, &["pi"], &[]),
             read(Some(ssh), &["codex"], &[]),
         ));
         assert!(runtime.dispatch_json(&ai_event(

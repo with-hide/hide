@@ -965,9 +965,61 @@ fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
     .map_err(|error| format!("could not be encoded: {error}"))
 }
 
+/// Leaves out of a stored Desk, read as JSON, what names an agent this build
+/// does not speak with (one Hide stopped supporting, as OpenCode in 1.3.0,
+/// or one a newer build added), so the rest of the store reads as it was: the
+/// selection and the default agent fall back to none, that agent's last
+/// session and choices go, and so do the conversation's items that name it.
+/// Answers how many values it left out.
+fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
+    use serde_json::Value;
+    let unknown =
+        |value: Option<&Value>| value.and_then(Value::as_str).is_some_and(|id| AdapterId::parse(id).is_none());
+    let mut left_out = 0;
+    for (section, key) in [("selection", "agent"), ("settings", "default_agent")] {
+        if let Some(section) = file.get_mut(section).and_then(Value::as_object_mut)
+            && unknown(section.get(key))
+        {
+            section.insert(key.to_owned(), Value::Null);
+            left_out += 1;
+        }
+    }
+    for list in ["sessions", "choices"] {
+        if let Some(entries) = file.get_mut(list).and_then(Value::as_array_mut) {
+            let before = entries.len();
+            entries.retain(|entry| !unknown(entry.get(0)));
+            left_out += before - entries.len();
+        }
+    }
+    if let Some(items) = file
+        .get_mut("conversation")
+        .and_then(|conversation| conversation.get_mut("items"))
+        .and_then(Value::as_array_mut)
+    {
+        let before = items.len();
+        items.retain(|item| {
+            !["agent", "from", "to"]
+                .into_iter()
+                .any(|key| unknown(item.get(key)))
+        });
+        left_out += before - items.len();
+    }
+    left_out
+}
+
 fn decode(bytes: &[u8]) -> Result<Stored, String> {
-    let file: File =
+    let mut file: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
+    let left_out = leave_out_unknown_agents(&mut file);
+    if left_out > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk_store.unknown_agent_left_out",
+            "values": left_out,
+        }));
+    }
+    let file: File =
+        serde_json::from_value(file).map_err(|error| format!("could not be decoded: {error}"))?;
     if file.schema_version != SCHEMA_VERSION {
         return Err(format!(
             "has schema version {}, expected {SCHEMA_VERSION}",
@@ -1139,6 +1191,50 @@ mod tests {
             vec!["/p/a.md".to_owned()],
             "a file with no checkout and a diff go"
         );
+    }
+
+    /// 1.3.0 stops supporting OpenCode: a store an earlier build wrote while
+    /// OpenCode was Desk's agent reads, with what names OpenCode left out
+    /// (the selection, the default agent, its session and choices, its
+    /// replies and the switch to it) and everything else kept, where a
+    /// whole store that failed to read would start Desk empty.
+    #[test]
+    fn a_store_naming_an_agent_desk_no_longer_speaks_with_reads_without_it() {
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        stored.conversation.push(reply(2, Vec::new()));
+        stored.sessions.push((AdapterId::CLAUDE, "claude-session".into()));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["selection"]["agent"] = "opencode".into();
+        value["settings"]["default_agent"] = "opencode".into();
+        value["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["opencode", "ses_1"]));
+        value["choices"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["opencode", {}]));
+        let items = value["conversation"]["items"].as_array_mut().unwrap();
+        let mut theirs = items[1].clone();
+        theirs["agent"] = "opencode".into();
+        theirs["compaction"] = serde_json::json!({"done": true});
+        items.push(theirs);
+        items.push(serde_json::json!({
+            "kind": "switch", "id": 4, "from": "claude", "to": "opencode", "carried": "none"
+        }));
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
+
+        assert_eq!(read.selection.agent, None);
+        assert_eq!(read.settings.default_agent, None);
+        assert_eq!(
+            read.sessions,
+            [(AdapterId::CLAUDE, "claude-session".to_owned())]
+        );
+        assert!(read.choices.is_empty());
+        assert_eq!(read.conversation.items, [user(1, "kept"), reply(2, Vec::new())]);
     }
 
     /// PRD desk-own-desk B28, D-10: a saved tree past the 32 Views closes the
@@ -1430,7 +1526,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         }
     }
 
@@ -1653,7 +1748,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -1689,7 +1783,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -1725,7 +1818,6 @@ mod tests {
             steps: crate::model::OldSteps,
             mentions: Vec::new(),
             missions: Vec::new(),
-            compaction: None,
         });
         let carried = conversation.carried().unwrap();
         assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
