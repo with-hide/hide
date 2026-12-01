@@ -470,6 +470,36 @@ class ComposerCheck(unittest.TestCase):
         self.assertEqual(cells.composer_check([missed, passed, other], "codex"), passed)
 
 
+class UnansweredTurn(unittest.TestCase):
+    """A turn the agent never answered, the one failure a provider's refusal
+    explains, is told from one answered in other words by where the agent
+    was asked, not by where the reader started."""
+
+    def events(self, *texts):
+        return [{"role": role, "text": text} for role, text in texts]
+
+    def test_a_prompt_after_a_conversation_copied_or_continued_with_no_answer_is_unanswered(self):
+        # A fork's session starts with the conversation it copied.
+        events = self.events(("user", "Reply with exactly JOURNEY-1"), ("assistant", "JOURNEY-1"),
+                             ("user", "Reply with exactly JOURNEY-2"))
+        reply = cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2")
+        turn = cells.turn_verdict([], events, "JOURNEY-2")
+        for verdict in (reply, turn):
+            self.assertEqual((verdict[0], cells.kind(verdict)), (cells.FAIL, cells.NO_ANSWER))
+
+    def test_an_answer_in_other_words_after_the_prompt_is_not_unanswered(self):
+        events = self.events(("user", "Reply with exactly JOURNEY-2"), ("assistant", "something else"))
+        for verdict in (cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2"),
+                        cells.turn_verdict([], events, "JOURNEY-2")):
+            self.assertEqual((verdict[0], cells.kind(verdict)), (cells.FAIL, None))
+
+    def test_a_letter_its_bell_line_names_counts_from_where_the_reader_started(self):
+        events = self.events(("assistant", "JOURNEY-1"), ("user", "🦉 a letter · hide inbox"))
+        self.assertEqual(cells.kind(cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2", 1)),
+                         cells.NO_ANSWER)
+        self.assertIsNone(cells.kind(cells.reply_verdict({"session": "s", "events": events}, "s", "JOURNEY-2")))
+
+
 class BusyAndMenuLetters(unittest.TestCase):
     def read(self, *texts):
         return {"session": "s", "events": [{"role": role, "text": text} for role, text in texts]}
@@ -549,6 +579,20 @@ class BusyAndMenuLetters(unittest.TestCase):
                        dict(stops=[{"error": "observer_failed"}])):
             with self.subTest(defect=defect):
                 self.assertEqual(self.busy(**{**args, **defect})[0], cells.FAIL)
+
+    def test_a_letter_answered_by_nothing_past_the_held_answer_is_a_turn_never_answered(self):
+        # Grok 1.0.52 on 2026-12-02: the held turn answered, the hook handed
+        # the letter over, and the provider refused the turn that followed.
+        held = (("user", "Reply with exactly JOURNEY-00000001 (journey-hold)"), ("assistant", "JOURNEY-00000001"))
+        earlier = (("user", "brief"), ("assistant", "JOURNEY-0000000A"))
+        for texts in (earlier + held, earlier + held[:1]):
+            with self.subTest(texts=texts):
+                verdict = self.busy(texts=texts)
+                self.assertEqual(verdict[0], cells.FAIL)
+                self.assertEqual(cells.kind(verdict), cells.NO_ANSWER)
+        # Words past the held answer that do not carry the letter's token are an answer.
+        verdict = self.busy(texts=earlier + held + (("assistant", "done"),))
+        self.assertEqual((verdict[0], cells.kind(verdict)), (cells.FAIL, None))
 
     def test_another_session_or_human_echo_is_not_an_answer(self):
         self.assertEqual(self.busy(session="other")[0], cells.FAIL)

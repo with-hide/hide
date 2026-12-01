@@ -42,7 +42,7 @@ import time
 from agent_live_check.processes import Limits, OwnedProcesses, ProcessError
 from agent_live_check.protection import private_directory, write_private
 
-from . import account
+from . import account, provider_limit
 from .cells import EXCLUDED_AGENTS, FAIL, NOT_MEASURED, PASS
 from .local import agy_login_refusal
 from .runner_python import LABEL
@@ -113,9 +113,10 @@ SIGN_IN_READ = {"agy": (["models"], agy_login_refusal)}
 # What an agent that could not answer outside Hide said, by kind, read on
 # the machine only: the record keeps the kind, never the words. The first
 # that matches wins, so a usage limit that says "upgrade" reads as a limit.
+# A usage limit is read in the same words the journey reads on an agent's
+# screen inside Hide (provider_limit.USAGE_LIMIT).
 AGENT_STATES = [
-    ("usage limit", re.compile(r"usage limit|rate.?limit|\b429\b|quota|too many requests|limit reached|"
-                               r"out of credits|insufficient (?:credit|balance|funds)", re.I)),
+    ("usage limit", provider_limit.USAGE_LIMIT),
     # Only a refusal of the sign-in itself: an unknown failure that names a
     # login on the way is an agent error, not a sign-in for a person to make.
     ("login needed", re.compile(r"not (?:logged|signed) in|logged out|(?:log|sign) ?in (?:again|required)|"
@@ -369,6 +370,10 @@ def summarize(report):
         failed = sorted(name for name, cell in cells.items() if cell["status"] == FAIL)
         version = re.search(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", row.get("version") or "")
         entry = {"id": key, "cli": version.group(0) if version else None, "cells": counts, "failed": failed}
+        if row.get("provider_limit"):
+            # The cell at which the agent's provider refused it, which left
+            # it and the agent's later cells not measured: its name only.
+            entry["limit"] = row["provider_limit"]["cell"]
         if row.get("excluded"):
             entry["result"] = "excluded"
         elif failed:

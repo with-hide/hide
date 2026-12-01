@@ -192,6 +192,16 @@ class Summary(unittest.TestCase):
         self.assertEqual(rows["pi"]["result"], "login in use")
         self.assertEqual(rows["omp"]["result"], "not measured")
 
+    def test_an_agent_its_provider_refused_inside_the_run_names_the_cell_and_no_reason(self):
+        report = {"agents": [{"id": "grok", "version": "grok 1.0.52", "provider_limit": {
+                      "cell": "letter_busy", "reason": "provider usage limit: the agent's screen shows its usage limit",
+                      "failure": "no assistant message carries JOURNEY-1"}}],
+                  "table": {"grok": cells(start="pass", letter_busy="not measured", resume="not measured")}}
+        grok = daily.summarize(report)[0]
+        self.assertEqual((grok["result"], grok["failed"], grok["limit"]), ("pass", [], "letter_busy"))
+        self.assertNotIn("usage", json.dumps(grok))
+        self.assertNotIn("limit", daily.summarize(REPORT)[1])
+
     def test_an_agents_own_state_goes_beside_hides_failure_never_over_it(self):
         # A resume Hide broke stays failed when the agent's login expires
         # afterwards: the reader sees both.
