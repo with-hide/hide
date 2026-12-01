@@ -63,8 +63,31 @@ describe("renderMarkdown", () => {
     }
   });
 
+  it("draws an address inside a link's words, emphasized or between brackets, as words of that one link", () => {
+    for (const shown of ["**https://a.example**", "<https://a.example>"]) {
+      const out = html(`[${shown}](https://b.example/)`);
+      expect(out.match(/<a /g)).toHaveLength(1);
+      expect(out).toMatch(/<a href="https:\/\/b.example\/"[^>]*>.*https:\/\/a.example.*<\/a>/);
+    }
+  });
+
+  it("opens a www address over https everywhere, and an e-mail address as mailto on the browser page but not in the apps", () => {
+    const text = "www.example.com/a mail.naver@example.com";
+    const page = html(text);
+    expect(page).toMatch(/<a href="https:\/\/www.example.com\/a"[^>]*>www.example.com\/a<\/a>/);
+    expect(page).toMatch(/<a href="mailto:mail.naver@example.com"[^>]*>mail.naver@example.com<\/a>/);
+    app.inside = true;
+    try {
+      const inApp = html(text);
+      expect(inApp).toMatch(/<a href="https:\/\/www.example.com\/a"/);
+      expect(inApp).toContain('<span data-markdown-url="true">mail.naver@example.com</span>');
+    } finally {
+      app.inside = false;
+    }
+  });
+
   it("keeps an address that is no web page as its text", () => {
-    const out = html("[스크립트](javascript:alert(1)) [파일](notes.md) <mailto:a@example.com>");
+    const out = html("[스크립트](javascript:alert(1)) [파일](notes.md)");
     expect(out).not.toContain("<a");
     expect(out).toContain("<span>스크립트</span>");
     expect(out).toContain("<span>파일</span>");

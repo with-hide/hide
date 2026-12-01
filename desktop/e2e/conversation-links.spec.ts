@@ -1,5 +1,5 @@
 // A link in a session's conversation opens in the system's browser on a plain click, by the window's one way out
-// (`window.open`, which the host hands to the system's browser), and a drag that selects it or a copy opens nothing.
+// (`window.open`, which the host hands to the system's browser), and a drag that selects it opens nothing.
 // Only the native shell proves the press reaches the host through the conversation's own handling of a press.
 import { expect, type ElectronApplication } from "@playwright/test";
 import fs from "node:fs";
@@ -24,14 +24,14 @@ function appendTurn(fixture: FixtureRoot, sessionId: string, ask: string, answer
   fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }
 
-test("a conversation's links open in the browser on a plain click, and a drag-select or a copy opens none", async () => {
+test("a conversation's links open in the browser on a plain click, and a drag-select opens none", async () => {
   const stack = await startStack("conversation-links");
   let app: ElectronApplication | undefined;
   const failures: unknown[] = [];
   try {
     const { fixture, run, daemon } = stack;
     const paneId = fixture.panes[0]!;
-    appendTurn(fixture, "fixture-one", "메일 링크 보여줘", ["메일 세 통을 찾았습니다.", "", `- 주소만: ${ADDRESS}?bare`, `- 꺾쇠: <${ADDRESS}?angle>`, `- 글: [${ADDRESS}?words](${ADDRESS}?words)`].join("\n"));
+    appendTurn(fixture, "fixture-one", "메일 링크 보여줘", ["메일 세 통을 찾았습니다.", "", `- 주소만: ${ADDRESS}?bare`, `- 꺾쇠: <${ADDRESS}?angle>`, `- 글: [${ADDRESS}?words](${ADDRESS}?words)`, `- 굵게: [**${ADDRESS}?shown**](${ADDRESS}?target)`, "- 참조: [보낸 메일][sent]", "- www: www.example.com/w", "- 메일: mail.naver@example.com", "", `[sent]: ${ADDRESS}?reference`].join("\n"));
     await withControl(daemon, (control) => control.until((rest) => agentIn(rest, paneId)?.session_id === "fixture-one" || undefined, "a ready thread reader"));
     const shell = await launchShell(run.env);
     app = shell.app;
@@ -52,21 +52,35 @@ test("a conversation's links open in the browser on a plain click, and a drag-se
     // `[address](address)` keeps its words.
     await expect(link("words")).toHaveText(`${ADDRESS}?words`);
 
-    // A drag over a link selects its words and a copy takes them; neither opens it.
+    // A drag over a link selects its words and opens nothing.
     const bare = (await link("bare").boundingBox())!;
     await page.mouse.move(bare.x + 2, bare.y + bare.height / 2);
     await page.mouse.down();
     await page.mouse.move(bare.x + bare.width - 2, bare.y + bare.height / 2, { steps: 6 });
     await page.mouse.up();
     expect(await page.evaluate(() => document.getSelection()?.toString() ?? "")).toContain("mail.naver.com");
-    await page.keyboard.press("ControlOrMeta+c");
 
-    // A plain click on each form opens it once, in order: an open from the drag or the copy would stand first.
+    // A press beside a link's words, on its row, opens nothing: past its end, and just above and below its letters.
+    for (const [x, y] of [[bare.x + bare.width + 24, bare.y + bare.height / 2], [bare.x + bare.width / 2, bare.y - 2], [bare.x + bare.width / 2, bare.y + bare.height + 2]] as const) {
+      await page.mouse.click(x, y);
+    }
+
+    // A plain click on each form opens what it names once, in order: an open from the drag or a press beside would stand first.
+    const forms: [string, string][] = [
+      [`${ADDRESS}?bare`, `${ADDRESS}?bare`],
+      [`${ADDRESS}?angle`, `${ADDRESS}?angle`],
+      [`${ADDRESS}?words`, `${ADDRESS}?words`],
+      [`${ADDRESS}?shown`, `${ADDRESS}?target`],
+      ["보낸 메일", `${ADDRESS}?reference`],
+      ["www.example.com/w", "https://www.example.com/w"],
+      ["mail.naver@example.com", "mailto:mail.naver@example.com"],
+    ];
     const want: string[] = [];
-    for (const form of ["bare", "angle", "words"]) {
-      expect(await link(form).evaluate((element) => getComputedStyle(element).cursor)).toBe("pointer");
-      await link(form).click();
-      want.push(`${ADDRESS}?${form}`);
+    for (const [shown, address] of forms) {
+      const words = cover.locator(".cm-md-link", { hasText: shown }).first();
+      expect(await words.evaluate((element) => getComputedStyle(element).cursor)).toBe("pointer");
+      await words.click();
+      want.push(address);
       await expect.poll(opened).toEqual(want);
     }
 

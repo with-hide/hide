@@ -287,9 +287,9 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
         return;
       }
 
-      if (name === "URL" && parent !== "Link") {
+      if (name === "URL" && enclosingLink(node)?.name !== "Link") {
         // A bare address, or the one between an autolink's `<` and `>`: a link
-        // whose words are its address.
+        // whose words are its address. One inside a link's words is words.
         ranges.push({ from: node.from, to: node.to, kind: "link" });
         return;
       }
@@ -393,8 +393,26 @@ function referenceLabel(node: SyntaxNode, doc: Text): string {
 }
 
 /**
+ * The link a node of the parse stands in, the one rule the plan, a click and
+ * the phone share: the link around it when there is one (an address inside a
+ * link's words, at any depth, is words of that link), else the autolink or
+ * bare address it is; null inside a definition or an image, and outside any
+ * link.
+ */
+export function enclosingLink(node: SyntaxNode): SyntaxNode | null {
+  for (let up: SyntaxNode | null = node; up; up = up.parent) {
+    if (up.name === "Link") return up;
+    if (up.name === "LinkReference" || up.name === "Image") return null;
+  }
+  for (let up: SyntaxNode | null = node; up; up = up.parent) {
+    if (up.name === "Autolink" || up.name === "URL") return up;
+  }
+  return null;
+}
+
+/**
  * The address a link opens, as its node in the parse: a link's target after
- * its words (never a bare address inside the words), an autolink's address
+ * its words (never an address inside the words), an autolink's address
  * between `<` and `>`, or a bare address itself; null for a link with no
  * address (a reference) and for any other node.
  */
@@ -407,6 +425,37 @@ export function linkAddress(node: SyntaxNode): SyntaxNode | null {
     if (child.name === "URL" && (!text || child.from >= text.to)) return child;
   }
   return null;
+}
+
+/** A bare address as the link it opens: a `www.` address over https, an e-mail address as `mailto:`, any other as written. */
+export function bareAddress(raw: string): string {
+  if (/^www\./i.test(raw)) return `https://${raw}`;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw) && raw.includes("@")) return `mailto:${raw}`;
+  return raw;
+}
+
+/**
+ * What a link (`enclosingLink`) opens: a link's target, or its definition's
+ * when it names a label; an autolink's or a bare address as the web reads it
+ * (`bareAddress`); null when it has none.
+ */
+export function linkHref(link: SyntaxNode, doc: Text, tree: Tree): string | null {
+  const target = linkAddress(link);
+  if (link.name !== "Link") return target ? bareAddress(doc.sliceString(target.from, target.to)) : null;
+  if (target) return doc.sliceString(target.from, target.to);
+  const label = referenceLabel(link, doc);
+  let href: string | null = null;
+  tree.iterate({
+    enter: (ref) => {
+      if (href !== null) return false;
+      if (ref.name !== "LinkReference") return;
+      const own = ref.node.getChild("LinkLabel");
+      const url = ref.node.getChild("URL");
+      if (own && url && normalLabel(doc.sliceString(own.from, own.to)) === label) href = doc.sliceString(url.from, url.to);
+      return false;
+    },
+  });
+  return href;
 }
 
 /** The link's visible text: the range between `[` and `]`, the first two of

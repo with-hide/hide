@@ -8,7 +8,6 @@
 // only from state.
 
 import { syntaxTree } from "@codemirror/language";
-import type { SyntaxNode } from "@lezer/common";
 import { StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from "@codemirror/view";
 import { createElement, Fragment, useLayoutEffect, type ReactElement, type ReactNode } from "react";
@@ -18,7 +17,7 @@ import { translate } from "../i18n/client";
 import { useShellStore } from "../store";
 import { hasVisibleHtml, imageTarget, liveLinkAddress, resolveInCheckout, sanitizeHtml, type ImageBase } from "./liveHtml";
 import { LiveImages, readImageFile } from "./liveImages";
-import { linkAddress, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
+import { enclosingLink, linkHref, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
 import { drawMermaid, showMermaidSvg, watchPalette } from "../markdownMermaid";
 import { renderMarkdown, type InlinePart } from "../mobile/markdown";
 import { CodeBlockHead, INLINE_CODE } from "../components/code-block";
@@ -53,10 +52,7 @@ const IMAGE_TIMEOUT_MS = 8_000;
  * What a widget draws with: the view's image cache, the files it may name, the parts its words carry, the clipboard a
  * code block's `복사` writes to, and whether a plain click opens a link (a read-only text, `clickOpens`).
  */
-type Drawing = { images: LiveImages; files: LiveFiles; parts: readonly InlinePart[]; copy: CopyText | undefined; plainClick: boolean; press: Press };
-
-/** Where the last press in the text went down (`clickOpens`). */
-type Press = { x: number; y: number } | null;
+type Drawing = { images: LiveImages; files: LiveFiles; parts: readonly InlinePart[]; copy: CopyText | undefined; plainClick: boolean };
 
 class BulletWidget extends WidgetType {
   toDOM(): HTMLElement {
@@ -168,6 +164,14 @@ function drawImage(img: HTMLImageElement, src: string, drawing: Drawing, view: E
   });
 }
 
+/** Whether `openLink` reaches something for `href`: a web or mail address, or a file inside the checkout a text has. */
+function opens(href: string | null, files: LiveFiles): boolean {
+  if (href === null || href === "" || href.startsWith("#")) return false;
+  if (/^(?:https?|mailto):/i.test(href)) return true;
+  const base = files.base();
+  return base !== null && resolveInCheckout(href, base) !== null;
+}
+
 /** A link's target: http(s) and mailto in the browser, a relative file inside the checkout as a tab, anything else a diagnostic. An editor opens it on a modifier-click, a plain click placing the caret; a read-only text on a plain click too (`clickOpens`). */
 function openLink(href: string, files: LiveFiles): void {
   if (href === "" || href.startsWith("#")) return;
@@ -221,9 +225,7 @@ class HtmlWidget extends WidgetType {
     for (const type of ["click", "auxclick"]) {
       root.addEventListener(type, (event) => {
         const anchor = anchorOf(event);
-        if (!anchor) return;
-        event.preventDefault();
-        if (this.drawing.plainClick && clickOpens(event as MouseEvent, this.drawing.press)) openLink(anchor.getAttribute("href") ?? "", this.drawing.files);
+        if (anchor) anchorClick(event as MouseEvent, anchor, this.drawing, view);
       });
     }
     return root;
@@ -347,20 +349,18 @@ function Drawn({ drawn, children }: { drawn: () => void; children: ReactNode }):
 class TableWidget extends WidgetType {
   constructor(
     readonly source: string,
-    private readonly files: LiveFiles,
-    private readonly parts: readonly InlinePart[],
-    private readonly live: Drawing,
+    private readonly drawing: Drawing,
   ) {
     super();
   }
   eq(other: TableWidget): boolean {
-    return other.source === this.source && other.parts === this.parts;
+    return other.source === this.source && other.drawing.parts === this.drawing.parts;
   }
   toDOM(view: EditorView): HTMLElement {
     const root = document.createElement("div");
     root.className = "cm-md-table";
     const react = createRoot(root);
-    react.render(this.drawing(view));
+    react.render(this.content(view));
     tableRoots.set(root, react);
     // A picture in a cell changes the table's height when it arrives or gives up.
     for (const type of ["load", "error"]) root.addEventListener(type, () => view.requestMeasure(), true);
@@ -370,7 +370,7 @@ class TableWidget extends WidgetType {
       event.preventDefault();
       const anchor = anchorOf(event);
       if (anchor && (event.metaKey || event.ctrlKey)) {
-        openLink(anchor.getAttribute("href") ?? "", this.files);
+        openLink(anchor.getAttribute("href") ?? "", this.drawing.files);
         return;
       }
       view.dispatch({ selection: { anchor: view.posAtDOM(root) }, userEvent: "select.pointer" });
@@ -379,9 +379,7 @@ class TableWidget extends WidgetType {
     for (const type of ["click", "auxclick"]) {
       root.addEventListener(type, (event) => {
         const anchor = anchorOf(event);
-        if (!anchor) return;
-        event.preventDefault();
-        if (this.live.plainClick && clickOpens(event as MouseEvent, this.live.press)) openLink(anchor.getAttribute("href") ?? "", this.files);
+        if (anchor) anchorClick(event as MouseEvent, anchor, this.drawing, view);
       });
     }
     return root;
@@ -389,11 +387,16 @@ class TableWidget extends WidgetType {
   updateDOM(dom: HTMLElement, view: EditorView): boolean {
     const react = tableRoots.get(dom);
     if (!react) return false;
-    react.render(this.drawing(view));
+    react.render(this.content(view));
     return true;
   }
-  private drawing(view: EditorView): ReactElement {
-    return createElement(Drawn, { drawn: () => view.requestMeasure(), children: renderMarkdown(this.source, { html: true, link: liveLinkAddress, parts: this.parts }) });
+  private content(view: EditorView): ReactElement {
+    return createElement(Drawn, { drawn: () => view.requestMeasure(), children: renderMarkdown(this.source, { html: true, link: (raw) => this.address(raw), parts: this.drawing.parts }) });
+  }
+  /** A cell's link keeps Live's address, a relative file among them; a read-only text keeps only one it can open (`opens`). */
+  private address(raw: string): string | null {
+    const href = liveLinkAddress(raw);
+    return href !== null && (!this.drawing.plainClick || opens(href, this.drawing.files)) ? href : null;
   }
   destroy(dom: HTMLElement): void {
     const react = tableRoots.get(dom);
@@ -472,9 +475,18 @@ const engaged = StateField.define<boolean>({
 /** A link's words; in a read-only text a plain click opens it, so the pointer over it is a hand. */
 const LINK = Decoration.mark({ class: "cm-md-link" });
 const OPENING_LINK = Decoration.mark({ class: "cm-md-link cm-md-link-opens" });
+/** Words in brackets that are no link, or a link a read-only text has nothing to open for: its line's colour. */
+const PLAIN = Decoration.mark({ class: "cm-md-plain" });
 
 /** How far a press may move before its release, in CSS pixels, and still be a click rather than a drag. */
 const CLICK_SLOP_PX = 4;
+
+/**
+ * Where the last press in each view went down (`clickOpens`), kept by the
+ * view rather than by a drawing, so a widget an earlier configuration drew
+ * reads the same press.
+ */
+const presses = new WeakMap<EditorView, { x: number; y: number }>();
 
 /**
  * Whether a click opens the link under it in a read-only text: the primary
@@ -486,23 +498,24 @@ const CLICK_SLOP_PX = 4;
  * a click only when it selected nothing. A click the keyboard makes (detail
  * 0) opens too.
  */
-function clickOpens(event: MouseEvent, press: Press): boolean {
+function clickOpens(event: MouseEvent, view: EditorView): boolean {
   if (event.button !== 0 || event.detail > 1 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-  const still = press !== null && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
-  const page = (event.target instanceof Node ? event.target.ownerDocument : null)?.getSelection();
+  const press = presses.get(view);
+  const still = press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
+  const page = view.dom.ownerDocument.getSelection();
   return still || !page || page.isCollapsed;
 }
 
-/** The address of the link at `pos`, from the parse: a link's target, an autolink's or a bare address; null where no link stands. */
+/** A click on a drawn link (an HTML block's or a table cell's): it never navigates the page, and a read-only text opens it (`clickOpens`). */
+function anchorClick(event: MouseEvent, anchor: Element, drawing: Drawing, view: EditorView): void {
+  event.preventDefault();
+  if (drawing.plainClick && clickOpens(event, view)) openLink(anchor.getAttribute("href") ?? "", drawing.files);
+}
+
+/** What the link at `pos` opens (`enclosingLink`, `linkHref`); null where no link stands. */
 function addressAt(state: EditorState, pos: number): string | null {
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
-    if (node.name !== "Link" && node.name !== "Autolink" && node.name !== "URL") continue;
-    // A bare address inside a link's words opens the link's own target.
-    if (node.name === "URL" && node.parent?.name === "Link") continue;
-    const url = linkAddress(node);
-    return url ? state.sliceDoc(url.from, url.to) : null;
-  }
-  return null;
+  const link = enclosingLink(syntaxTree(state).resolveInner(pos, 1));
+  return link ? linkHref(link, state.doc, syntaxTree(state)) : null;
 }
 
 /** No selection anywhere in the document, so no mark is revealed. */
@@ -561,11 +574,15 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
       case "quote":
         ranges.push(Decoration.line({ class: "cm-md-quote" }).range(range.from));
         break;
-      case "link":
-        ranges.push((reveal ? LINK : OPENING_LINK).range(range.from, range.to));
+      case "link": {
+        // A read-only text draws a link only where a click opens something; the editor draws every one, its source a press away.
+        const link = reveal ? null : enclosingLink(syntaxTree(state).resolveInner(range.from, 1));
+        const opening = reveal || (link !== null && opens(linkHref(link, doc, syntaxTree(state)), drawing.files));
+        ranges.push((reveal ? LINK : opening ? OPENING_LINK : PLAIN).range(range.from, range.to));
         break;
+      }
       case "plain":
-        ranges.push(Decoration.mark({ class: "cm-md-plain" }).range(range.from, range.to));
+        ranges.push(PLAIN.range(range.from, range.to));
         break;
       case "codeInline":
         ranges.push(Decoration.mark({ class: `cm-md-code-inline ${INLINE_CODE}` }).range(range.from, range.to));
@@ -583,7 +600,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         ranges.push(Decoration.replace({ widget: new MermaidWidget(range.source ?? ""), block: true }).range(range.from, range.to));
         break;
       case "table":
-        ranges.push(Decoration.replace({ widget: new TableWidget(range.source ?? "", drawing.files, drawing.parts, drawing), block: true }).range(range.from, range.to));
+        ranges.push(Decoration.replace({ widget: new TableWidget(range.source ?? "", drawing), block: true }).range(range.from, range.to));
         break;
       case "image":
         ranges.push(
@@ -612,7 +629,7 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
  * an edit outside an HTML block neither redraws it nor reads its images again.
  */
 export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS, copy }: { reveal?: boolean; files?: LiveFiles; parts?: readonly InlinePart[]; copy?: CopyText } = {}): Extension {
-  const drawing: Drawing = { images: new LiveImages(readImageFile, (message) => useShellStore.getState().noteDiagnostic(message)), files, parts, copy, plainClick: !reveal, press: null };
+  const drawing: Drawing = { images: new LiveImages(readImageFile, (message) => useShellStore.getState().noteDiagnostic(message)), files, parts, copy, plainClick: !reveal };
   const field = StateField.define<DecorationSet>({
     create: (state) => build(state, reveal, drawing),
     update(value, tr) {
@@ -652,8 +669,7 @@ export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS,
       },
     };
   });
-  const open = (event: MouseEvent, view: EditorView): boolean => {
-    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+  const open = (view: EditorView, pos: number | null): boolean => {
     const href = pos === null ? null : addressAt(view.state, pos);
     if (href === null) return false;
     openLink(href, drawing.files);
@@ -662,20 +678,23 @@ export function markdownLive({ reveal = true, files = OUTSIDE, parts = NO_PARTS,
   const links = EditorView.domEventHandlers({
     // A conversation leaves a press on its words to the browser and stops its
     // mousedown (`useBrowserSelection`); its pointerdown still arrives here.
-    pointerdown(event) {
-      drawing.press = { x: event.clientX, y: event.clientY };
+    pointerdown(event, view) {
+      presses.set(view, { x: event.clientX, y: event.clientY });
       return false;
     },
     // A link opens on a modifier-press, before the editor places a caret or a
     // second selection range for it; a plain press places the caret.
     mousedown(event, view) {
       if (!(event.metaKey || event.ctrlKey) || event.button !== 0) return false;
-      return open(event, view);
+      return open(view, view.posAtCoords({ x: event.clientX, y: event.clientY }));
     },
     // A read-only text opens it on a plain click too, once the press has ended
-    // without selecting anything (`clickOpens`).
+    // without selecting anything (`clickOpens`), and only on the words drawn
+    // as a link: the link is read from what was clicked, never from where.
     click(event, view) {
-      return drawing.plainClick && clickOpens(event, drawing.press) && open(event, view);
+      if (!drawing.plainClick || !clickOpens(event, view)) return false;
+      const words = event.target instanceof Element ? event.target.closest(".cm-md-link") : null;
+      return words !== null && view.contentDOM.contains(words) && open(view, view.posAtDOM(words));
     },
   });
   return [engaged, field, owner, links];

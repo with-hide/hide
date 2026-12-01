@@ -30,7 +30,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { GFM, parser } from "@lezer/markdown";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { CodeBlock, INLINE_CODE } from "../components/code-block";
-import { fenceLanguage, linkAddress } from "../editor/markdownLive";
+import { bareAddress, enclosingLink, fenceLanguage, linkAddress } from "../editor/markdownLive";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { drawMermaid, isMermaidInfo, showMermaidSvg, watchPalette, type MermaidDrawing } from "../markdownMermaid";
 import { appHost } from "./appHost";
@@ -362,8 +362,9 @@ function span(node: SyntaxNode, source: Source, key: number): ReactNode {
     case "Autolink":
       return <span key={key}>{inline(node, source)}</span>;
     case "URL": {
-      // A bare address, or an autolink's between its `<` and `>`, which a table cell lets break anywhere.
-      const href = source.link(text.slice(node.from, node.to));
+      // A bare address, or an autolink's between its `<` and `>`, which a table cell lets break anywhere; inside a
+      // link's words (`enclosingLink`) it is words of that link, never a link inside a link.
+      const href = enclosingLink(node) === node || enclosingLink(node)?.name === "Autolink" ? source.link(bareAddress(text.slice(node.from, node.to))) : null;
       if (href) return <WebLink key={key} href={href}>{text.slice(node.from, node.to)}</WebLink>;
       return (
         <span key={key} data-markdown-url="true">
@@ -427,12 +428,13 @@ function parsedAddress(raw: string): URL | null {
 }
 
 /**
- * The page an address names, when it is an http or https one; never a script, a file or a relative path. The iOS app
- * hands only https addresses to the system, so there an http link is no link rather than one that does nothing.
+ * The page an address names, when it is an https one, or an http page or a `mailto:` address outside the apps; never a
+ * script, a file or a relative path. The apps hand only https addresses to the system, so there any other link is no
+ * link rather than one that does nothing.
  */
 function webAddress(raw: string): string | null {
   const url = parsedAddress(raw);
-  return url && (url.protocol === "https:" || (url.protocol === "http:" && !appHost())) ? url.href : null;
+  return url && (url.protocol === "https:" || ((url.protocol === "http:" || url.protocol === "mailto:") && !appHost())) ? url.href : null;
 }
 
 /**
