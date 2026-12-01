@@ -12,7 +12,6 @@ import { Hint } from "./components/ui/tooltip";
 import { BotIcon, ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
 import { FindBar } from "./Overlays";
 import { PaneCanvas } from "./PaneGrid";
-import { RelationStatus } from "./PaneRelations";
 import { commandLabel } from "./shortcutLabels";
 import { localDeviceId, type Checkout } from "./snapshot";
 import { useShellStore } from "./store";
@@ -39,9 +38,7 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
   // A ⌘ hold numbers the tabs ⌘n selects, the Agent area in use only (`numbering.ts`).
   const numberedHold = useUiStore((s) => s.hint === "tabs");
   const entries = agentEntries(checkout);
-  const paneLayouts = useShellStore((s) => s.rest?.pane_layouts);
   const operations = useShellStore(s => s.rest?.status?.async_operations);
-  const remoteSessions = useShellStore((s) => s.rest?.status?.remote);
   const node = useShellStore((s) => localDeviceId(s.rest));
   const device = deviceId ?? node;
   const remote = device !== node;
@@ -55,15 +52,6 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
   const single = remote && !saved;
   const layout = single ? remoteLayout : saved;
   if (!layout) return <AreaEmpty state="agent-layout-missing" text={t("panes.agent.waiting")} />;
-  const visiblePaneIds = areasOf(layout.root).flatMap(area => {
-    const tabId = layout.canvases[area.id] ?? area.active;
-    const geometry = remote
-      ? remoteSessions?.find(row => row.target_id === device)?.session?.pane_layouts.find(row => row.tab_id === tabId)
-      : paneLayouts?.find(row => row.tab_id === tabId);
-    if (!geometry) return [];
-    if (geometry.zoomed) return [geometry.focused_pane_id];
-    return checkout.tabs.find(tab => tab.id === tabId)?.panes.map(pane => pane.id) ?? [];
-  });
   const workspace = { device_id: device, path: checkout.path };
   const tabNumbers = numberedHold ? numberedTabs(layout) : null;
   const tabNumber = (id: string) => tabNumbers ? numberOf(tabNumbers, id) : null;
@@ -98,7 +86,7 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     // receipt says; the start's progress and failure are the start notice's
     // and the tab's status (`WorkspaceNotices`), never a form over the terminal.
     body: (item, area) => isDraft(item.id) ? startForm(item.id, area.id) : <div className="relative flex min-h-0 flex-1 flex-col">
-      {area.id === layout.active_area ? <><RelationStatus actions={actions} visiblePaneIds={visiblePaneIds} /><FindBar actions={actions} /></> : null}
+      {area.id === layout.active_area ? <FindBar actions={actions} /> : null}
       <PaneMovePreview areaId={area.id} />
       {remote ? remoteBody?.(single ? null : item.id) : <PaneCanvas key={item.id} tab={checkout.tabs.find((tab) => tab.id === item.id) ?? null} actions={actions} />}
     </div>,

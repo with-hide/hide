@@ -215,6 +215,8 @@ export type Notice = {
   dontSave?: { workspace: ViewWorkspace; displayId: string };
   /** The id of a skill or MCP ask this notice stands for; its press opens that ask's confirm (`openStoreAsk`). */
   storeAsk?: string;
+  /** A relationship focus that failed and can be asked again; its Retry asks it as a new request (`relationAnswer.ts`). */
+  retryFocus?: { sourcePaneId: string; targetPaneId: string; label: string };
   key?: string;
 };
 
