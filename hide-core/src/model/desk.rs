@@ -816,9 +816,15 @@ pub struct DeskQueuedMessage {
     /// The files sent with it, which reach the agent as paths when it goes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<DeskAttachment>,
+    /// It goes ahead of its stopped line, alone (a reply written while the
+    /// line is stopped, or `보내기` on one of its messages), while the rest
+    /// stay stopped (PRD desk-queue B16).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub once: bool,
 }
 
-/// Messages that wait at once; one more is refused `desk_queued_full`.
+/// Messages that wait at once, and messages marked to go ahead of a
+/// stopped line at once, each; one more is refused `desk_queued_full`.
 pub const DESK_QUEUED_MAX: usize = 8;
 
 /// One line of the conversation, kept in Desk's store as it is sent.
@@ -1401,6 +1407,15 @@ pub enum DeskThreadOpener {
     Operator,
 }
 
+impl DeskThreadOpener {
+    /// Its name as `hide thread` prints it (D-20).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Operator => "operator",
+        }
+    }
+}
+
 /// What a thread's row shows under its post (B7): the last reply's first
 /// line, or for a reply with no words its session card or handed letter.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1599,6 +1614,9 @@ pub struct DeskThreadSent {
 /// The first post, whole.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskThreadHeadSnapshot {
+    /// Its item id, which `다시 시도` names as `again` when the first
+    /// post's turn failed, since `items` leaves the head out.
+    pub item: u64,
     pub text: String,
     pub mentions: Vec<DeskMention>,
     pub attachments: Vec<DeskAttachment>,

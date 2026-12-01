@@ -11,6 +11,7 @@
 
 use super::super::Runtime;
 use super::{DESK_QUEUED_MAX, DeskLiveTurn, SelectPayload, SendPayload, refused};
+use crate::desk::thread_store::ThreadLine;
 use crate::model::{DeskConversationSnapshot, DeskHostSnapshot, DeskHostState};
 
 impl Runtime {
@@ -103,7 +104,7 @@ impl Runtime {
             dropped: body.map_or(0, |body| body.conversation.dropped),
             queued_max: DESK_QUEUED_MAX,
             queued_full: queued.len() >= DESK_QUEUED_MAX,
-            queued_held: line.is_some_and(super::threads::held) && !queued.is_empty(),
+            queued_held: line.is_some_and(ThreadLine::held) && !queued.is_empty(),
             queued_paused: line.is_some_and(|line| line.paused) && !queued.is_empty(),
             queued_cleared: cleared.map(|cleared| crate::model::InputQueueCleared {
                 count: cleared.messages.len(),
@@ -143,8 +144,15 @@ pub(crate) fn desk_transition_restore(
         return;
     }
     match crate::desk::thread_store::read_body(dir, newest) {
-        Ok(body) => {
+        Ok(Some(body)) => {
             restored.bodies.insert(newest, body);
+        }
+        Ok(None) => {
+            if let Some(line) = restored.index.lines.last_mut() {
+                let body = crate::desk::thread_store::ThreadBody::lost(line);
+                restored.bodies.insert(newest, body);
+                restored.rebuilt.push(newest);
+            }
         }
         Err(error) => crate::diagnostic!(serde_json::json!({
             "component": "desk",

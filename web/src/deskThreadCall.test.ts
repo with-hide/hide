@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { callDeskThreads, configureDeskThreadCalls, receiveDeskThreadResult } from "./deskThreadCall";
+import { callDeskThreads, configureDeskThreadCalls, keptOnRefusal, receiveDeskThreadResult } from "./deskThreadCall";
 import type { DeskThreadBlocked, DeskThreadState } from "./snapshot";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as {
@@ -38,6 +38,25 @@ describe("Hide Bot's threads on the wire", () => {
       receiveDeskThreadResult({ request_id: requestOf(0), ok: true, value: { thread: 4 } });
       await expect(posted).resolves.toEqual({ ok: true, value: { thread: 4 } });
       await expect(refused).resolves.toEqual({ ok: false, code: "desk_thread_taken" });
+      expect(keptOnRefusal(await refused)).toEqual([]);
+    } finally {
+      configureDeskThreadCalls(before);
+    }
+  });
+
+  it("hands back the files a send refused after hided committed them", async () => {
+    const sent: { kind: string; payload: Record<string, unknown> }[] = [];
+    const before = configureDeskThreadCalls((event) => {
+      sent.push(event);
+      return true;
+    });
+    try {
+      const posted = callDeskThreads({ send: { text: "하나 더", mentions: [], stages: ["s1"] } });
+      const file = { name: "a.png", bytes: 1, path: "/desk/a.png" };
+      receiveDeskThreadResult({ request_id: String(sent[0]?.payload.request_id), ok: false, code: "desk_posts_full", kept: [file] });
+      const answer = await posted;
+      expect(answer).toEqual({ ok: false, code: "desk_posts_full", kept: [file] });
+      expect(keptOnRefusal(answer)).toEqual([file]);
     } finally {
       configureDeskThreadCalls(before);
     }

@@ -148,25 +148,32 @@ impl Runtime {
         if let Some(code) = Self::desk_message_refusal(text, &[], mentions) {
             return Err(code);
         }
-        let agent = match thread {
-            Some(thread) => {
-                let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
-                let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
-                if body.queued.len() >= DESK_QUEUED_MAX {
-                    return Err("desk_queued_full");
-                }
-                line.agent.or(self.desk.stored.selection.agent)
-            }
-            None => self.desk.stored.selection.agent,
+        let parts = match thread {
+            Some(thread) => Some((
+                self.desk.threads.line(thread).ok_or("thread_not_found")?,
+                self.desk.threads.body(thread).ok_or("thread_not_found")?,
+            )),
+            None => None,
         };
-        let agent = agent.ok_or("no_agent")?;
+        let agent = parts
+            .and_then(|(line, _)| line.agent)
+            .or(self.desk.stored.selection.agent)
+            .ok_or("no_agent")?;
         if self.desk_agent_state(agent) != crate::model::DeskAgentState::Ready {
             return Err("agent_not_ready");
         }
+        let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
+            == hide_desk::commands::Kind::LeftOut;
+        // The reply's own rule ([`ThreadBody::reply_room`]), as it is
+        // admitted for real: a command kept from the agent never waits.
+        if let Some((line, body)) = parts
+            && !left_out
+            && !body.reply_room(line)
+        {
+            return Err("desk_queued_full");
+        }
         if thread.is_none() {
-            if hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
-                == hide_desk::commands::Kind::LeftOut
-            {
+            if left_out {
                 return Err("desk_command_left_out");
             }
             let waiting = self
@@ -223,15 +230,19 @@ impl Runtime {
             .flat_map(|kept| kept.files.iter())
     }
 
-    /// The thread whose line holds the session a pane runs (B15).
+    /// The thread whose line holds the session a pane runs (B15), the
+    /// session found as its tab finds it, however old its spawn.
     pub(super) fn desk_pane_thread(&self, pane: &str) -> Option<u64> {
         let index = self.desk_card_index();
-        let intent = self
-            .desk_cards(&index)
-            .into_iter()
-            .find(|card| card.pane_id.as_deref() == Some(pane))?
-            .id;
-        self.desk_intent_thread(&intent)
+        let cards = self.desk_thread_cards(
+            &index,
+            self.desk.threads.lines().flat_map(|line| &line.spawned),
+        );
+        let (intent, _) = cards.iter().find(|(_, found)| {
+            found.card.pane_id.as_deref() == Some(pane)
+                || found.row.is_some_and(|row| row.pane_id == pane)
+        })?;
+        index.threads.get(intent.as_str()).copied()
     }
 
     /// The thread `hide thread read` names, so its body is read off the
@@ -326,12 +337,12 @@ impl Runtime {
             .collect();
         self.desk_fill_chips(&mut page_items, None);
         let index = self.desk_card_index();
-        let cards = self.desk_cards(&index);
+        let mut cards = self.desk_thread_cards(&index, &line.spawned);
         let spawned = line
             .spawned
             .iter()
             .map(|spawned| {
-                let card = cards.iter().find(|card| card.id == spawned.intent).cloned();
+                let card = cards.remove(&spawned.intent).map(|found| found.card);
                 DeskThreadSpawnedSnapshot {
                     job_id: spawned.intent.clone(),
                     pane_id: card.as_ref().and_then(|card| card.pane_id.clone()),
@@ -379,6 +390,7 @@ impl Runtime {
             model: line.model.clone(),
             effort: line.effort.clone(),
             head: DeskThreadHeadSnapshot {
+                item: body.head.item,
                 text: body.head.text.clone(),
                 mentions: body.head.mentions.clone(),
                 attachments: body.head.attachments.clone(),
@@ -394,7 +406,7 @@ impl Runtime {
                 .collect(),
             queued_max: DESK_QUEUED_MAX,
             queued_paused: line.paused && !body.queued.is_empty(),
-            queued_held: threads::held(line) && !body.queued.is_empty(),
+            queued_held: line.held() && !body.queued.is_empty(),
             queued_cleared: cleared.map(|cleared: &DeskCleared| crate::model::InputQueueCleared {
                 count: cleared.messages.len(),
                 until_unix_ms: cleared.until,
@@ -427,6 +439,22 @@ impl Runtime {
         }
     }
 
+    /// Files held for the box's next message once (B24): a taken-back
+    /// post's, or a send's that hided committed and the core then refused
+    /// (review O5); past [`DESK_KEPT_MAX`] holds the oldest goes.
+    pub(crate) fn desk_hold_files(&mut self, files: Vec<DeskAttachment>) {
+        if files.is_empty() {
+            return;
+        }
+        if self.desk.kept.len() >= DESK_KEPT_MAX {
+            self.desk.kept.pop_front();
+        }
+        self.desk.kept.push_back(Kept {
+            until: crate::links::now_ms() + DESK_KEPT_MS,
+            files,
+        });
+    }
+
     /// A post that waits for a seat, taken back whole (B24): its thread
     /// leaves, and its files are held for the box.
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
@@ -447,15 +475,7 @@ impl Runtime {
         }
         let body = self.desk.threads.remove(thread).ok_or("thread_not_found")?;
         let head = body.head;
-        if !head.attachments.is_empty() {
-            if self.desk.kept.len() >= DESK_KEPT_MAX {
-                self.desk.kept.pop_front();
-            }
-            self.desk.kept.push_back(Kept {
-                until: crate::links::now_ms() + DESK_KEPT_MS,
-                files: head.attachments.clone(),
-            });
-        }
+        self.desk_hold_files(head.attachments.clone());
         self.desk.cleared.remove(&thread);
         self.compose_desk();
         Ok(DeskThreadCancelled {
@@ -477,7 +497,7 @@ mod tests {
     use super::super::worker::{Order, Report, TurnOutcome};
     use crate::desk::thread_store::{self, ThreadStore};
     use crate::desk::{AdapterId, DeskStore};
-    use crate::model::DeskThreadCommand;
+    use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
     use crate::runtime::Runtime;
     use hide_kit::layout;
 
@@ -544,6 +564,14 @@ mod tests {
 
         let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
         assert_eq!(page["head"]["text"], "첫 글\n둘째 줄");
+        let head = page["head"]["item"].as_u64().expect("the head's item");
+        assert!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["id"] != head)
+        );
         // The first post is the head, never one of the items.
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["kind"], "reply");
@@ -680,5 +708,219 @@ mod tests {
             runtime.desk_thread_command(&most).unwrap()["threads"][0]["number"],
             1
         );
+    }
+
+    fn no_send(received: &Receiver<Order>) {
+        assert!(
+            !received
+                .try_iter()
+                .any(|order| matches!(order, Order::Send(_))),
+            "a message went"
+        );
+    }
+
+    fn page(runtime: &mut Runtime, thread: u64) -> Value {
+        call(runtime, json!({"read": {"thread": thread}})).unwrap()
+    }
+
+    /// Review S1, PRD desk-queue B16: while another thread holds the one
+    /// seat, a reply in a stopped thread, or `보내기` on one of its stopped
+    /// messages, goes ahead of its line alone once the seat is free; a full
+    /// stopped line refuses neither, the check admits what the send does,
+    /// and the rest stay stopped.
+    #[test]
+    fn a_stopped_thread_without_the_seat_sends_one_message_ahead_of_its_line() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        let a = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        for at in 0..DESK_QUEUED_MAX {
+            let reply = json!({"send": {"thread": 1, "text": format!("a{at}")}});
+            call(&mut runtime, reply).unwrap();
+        }
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"thread": 1, "text": "more"}})),
+            Err("desk_queued_full".into())
+        );
+        assert!(event(&mut runtime, "desk_stop", json!({"thread": 1})));
+        runtime.desk_report(Report::TurnEnded {
+            tag: a.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        no_send(&received);
+
+        call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
+        let b = sent(&received);
+        assert_eq!(b.thread, 2, "the second post took the seat");
+
+        // a) A reply in A waits for the seat, ahead of A's stopped line.
+        let check = json!({"send": {"thread": 1, "text": "now", "check": true}});
+        assert_eq!(call(&mut runtime, check), Ok(json!({"thread": 1})));
+        let reply = json!({"send": {"thread": 1, "text": "now"}});
+        assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 1})));
+        no_send(&received);
+        assert_eq!(page(&mut runtime, 1)["row"]["state"], "waiting");
+        runtime.desk_report(Report::TurnEnded {
+            tag: b.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let now = sent(&received);
+        assert_eq!((now.thread, now.text.as_str()), (1, "now"));
+        runtime.desk_report(Report::TurnEnded {
+            tag: now.tag,
+            outcome: TurnOutcome::Done,
+        });
+        no_send(&received);
+        let stopped = page(&mut runtime, 1);
+        assert_eq!(stopped["queued"].as_array().unwrap().len(), DESK_QUEUED_MAX);
+        assert_eq!(stopped["queued_paused"], true);
+        assert_eq!(stopped["row"]["state"], "stopped");
+
+        // b) `보내기` on one stopped message while B holds the seat again.
+        call(
+            &mut runtime,
+            json!({"send": {"thread": 2, "text": "B again"}}),
+        )
+        .unwrap();
+        let again = sent(&received);
+        assert_eq!(again.thread, 2);
+        let second = stopped["queued"][1]["id"].as_u64().unwrap();
+        assert!(event(
+            &mut runtime,
+            "desk_queued_send",
+            json!({"thread": 1, "id": second})
+        ));
+        no_send(&received);
+        runtime.desk_report(Report::TurnEnded {
+            tag: again.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let one = sent(&received);
+        assert_eq!((one.thread, one.text.as_str()), (1, "a1"));
+        runtime.desk_report(Report::TurnEnded {
+            tag: one.tag,
+            outcome: TurnOutcome::Done,
+        });
+        no_send(&received);
+        let left = page(&mut runtime, 1);
+        assert_eq!(
+            left["queued"].as_array().unwrap().len(),
+            DESK_QUEUED_MAX - 1
+        );
+        assert_eq!(left["row"]["state"], "stopped");
+    }
+
+    /// Review O6, B23: past eight new posts waiting for the one seat the
+    /// next is refused `desk_posts_full`, by the check as by the send; a
+    /// reply to a waiting thread is no new post.
+    #[test]
+    fn past_eight_posts_waiting_for_the_seat_the_next_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "runs"}})).unwrap();
+        sent(&received);
+        for at in 0..super::threads::POSTS_WAITING_MAX as u64 {
+            let post = json!({"send": {"text": format!("p{at}")}});
+            assert_eq!(call(&mut runtime, post), Ok(json!({"thread": at + 2})));
+        }
+        for check in [true, false] {
+            let post = json!({"send": {"text": "one more", "check": check}});
+            assert_eq!(call(&mut runtime, post), Err("desk_posts_full".into()));
+        }
+        assert_eq!(rows(&runtime).len(), super::threads::POSTS_WAITING_MAX + 1);
+        let reply = json!({"send": {"thread": 2, "text": "and this"}});
+        assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 2})));
+    }
+
+    /// Review O6, B24: the box holds the files of at most eight taken-back
+    /// posts; the next lets the oldest go.
+    #[test]
+    fn the_box_holds_the_files_of_at_most_eight_taken_back_posts() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "runs"}})).unwrap();
+        sent(&received);
+        for at in 0..=DESK_KEPT_MAX {
+            let file =
+                json!({"name": format!("{at}.png"), "bytes": 1, "path": format!("/desk/{at}.png")});
+            let post = json!({"send": {"text": "글", "files": [file]}});
+            let thread = call(&mut runtime, post).unwrap()["thread"].clone();
+            call(&mut runtime, json!({"cancel": {"thread": thread}})).unwrap();
+        }
+        let held: Vec<String> = runtime
+            .desk_kept_in_use()
+            .map(|file| file.path.clone())
+            .collect();
+        assert_eq!(held.len(), DESK_KEPT_MAX);
+        assert!(!held.contains(&"/desk/0.png".to_owned()), "{held:?}");
+        assert!(held.contains(&format!("/desk/{DESK_KEPT_MAX}.png")));
+    }
+
+    /// Review O6, D-16: past the newest rows, at most [`DESK_LIVE_ROWS`]
+    /// older rows ride along; past them the oldest that only read unread
+    /// leave first and are counted, and a row with work never leaves.
+    #[test]
+    fn past_the_live_rows_cap_the_oldest_unread_rows_leave_and_one_with_work_stays() {
+        use crate::desk::Conversation;
+        use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
+        use crate::model::{DESK_LIVE_ROWS, DESK_THREAD_ROWS};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let past = 3;
+        for _ in 0..DESK_THREAD_ROWS + DESK_LIVE_ROWS + past {
+            let body = ThreadBody {
+                number: 0,
+                head: ThreadHead {
+                    item: 1,
+                    text: "글".into(),
+                    mentions: Vec::new(),
+                    attachments: Vec::new(),
+                    at_ms: 0,
+                },
+                conversation: Conversation::default(),
+                queued: Vec::new(),
+            };
+            let number = runtime
+                .desk
+                .threads
+                .create(ThreadLine::new(0, Some(AdapterId::CLAUDE), "글", 0), body);
+            let line = runtime.desk.threads.line_mut(number).unwrap();
+            line.last_reply = Some(2);
+            if number == 1 {
+                line.stopped = Some(ThreadStopped::Failed);
+            }
+        }
+        runtime.compose_desk_threads();
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        assert_eq!(section.rows.len(), DESK_THREAD_ROWS);
+        assert_eq!(section.live_rows.len(), DESK_LIVE_ROWS);
+        assert_eq!(section.live_more, past as u32);
+        let live: Vec<u64> = section.live_rows.iter().map(|row| row.number).collect();
+        assert_eq!(live[0], 1, "the oldest has work and stays");
+        assert_eq!(live[1], 2 + past as u64, "the oldest unread ones left");
+    }
+
+    /// Review O1: a thread whose file is gone (the process ended between
+    /// the index's write and its body's) reads again at the next start with
+    /// its first post and nothing waiting, rather than `thread_not_found`.
+    #[test]
+    fn a_thread_whose_file_is_gone_reads_again_with_its_first_post_at_a_start() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        sent(&received);
+        call(&mut runtime, json!({"send": {"text": "다음"}})).unwrap();
+        drop((runtime, received));
+        let dir = layout::desk_threads_dir(&root.path().join("state"));
+        std::fs::remove_file(layout::desk_thread_file(&dir, 2)).unwrap();
+
+        let (mut runtime, _received) = started(root.path());
+        let lost = page(&mut runtime, 2);
+        assert_eq!(lost["head"]["text"], "다음");
+        assert_eq!(lost["queued"], json!([]));
+        assert_eq!(lost["row"]["state"], "done");
+        let reply = json!({"send": {"thread": 2, "text": "다시"}});
+        assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 2})));
     }
 }

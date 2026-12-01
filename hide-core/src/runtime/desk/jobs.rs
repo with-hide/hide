@@ -200,7 +200,7 @@ impl Runtime {
             } => {
                 let spawn = spawn.clone();
                 return Some(Box::new(move |result: &mut Result<Value, String>| {
-                    handle.apply(|runtime| runtime.desk_spawn_answered(spawn, result));
+                    handle.apply(|runtime| runtime.desk_spawn_answered(spawn, thread, result));
                 }));
             }
             Command::Send {
@@ -258,6 +258,7 @@ impl Runtime {
     fn desk_spawn_answered(
         &mut self,
         spawn: AgentCommand,
+        asked: Option<u64>,
         result: &mut Result<Value, String>,
     ) -> bool {
         let AgentCommand::Spawn { intent, .. } = &spawn else {
@@ -310,9 +311,10 @@ impl Runtime {
             }
         }
         // Admission put it on its thread's line; a spawn that skipped it
-        // belongs to the thread that asks now.
+        // belongs to the thread that asked, read before the command ran,
+        // never at its answer (review m6).
         let thread = self.desk_intent_thread(&intent).or_else(|| {
-            let thread = self.desk_caller_thread(None)?;
+            let thread = asked?;
             self.desk_thread_spawned(thread, &intent);
             Some(thread)
         });
@@ -738,6 +740,9 @@ pub(super) struct CardIndex<'a> {
         super::super::workspace_view::WorkspaceKey,
         &'a crate::view_layout::Display,
     )>,
+    /// The thread whose line holds each session a thread started (D-28),
+    /// read once a pass rather than once a card.
+    pub(super) threads: HashMap<&'a str, u64>,
 }
 
 impl Runtime {
@@ -784,6 +789,18 @@ impl Runtime {
                 .every_view()
                 .filter(|(_, display)| super::super::view_sessions::is_output(display))
                 .collect(),
+            // The newest line holding an intent names it, as
+            // [`Self::desk_intent_thread`] reads it.
+            threads: self
+                .desk
+                .threads
+                .lines()
+                .flat_map(|line| {
+                    line.spawned
+                        .iter()
+                        .map(move |spawned| (spawned.intent.as_str(), line.number))
+                })
+                .collect(),
         }
     }
 
@@ -797,8 +814,37 @@ impl Runtime {
     /// Desk's jobs as cards, newest first: the queue's, then the newest
     /// [`MAX_CARDS`] of the ledger's, before the section's cap.
     pub(super) fn desk_cards(&self, index: &CardIndex<'_>) -> Vec<crate::model::DeskJobSnapshot> {
-        use crate::model::{DeskJobFailure, DeskJobReason, DeskJobSnapshot};
-        let mut cards: Vec<DeskJobSnapshot> = Vec::new();
+        self.desk_cards_of(index, None)
+    }
+
+    /// The cards of the jobs `wanted` names, however old, in one pass over
+    /// the queue and the ledger's spawns; with none, the section's cards.
+    /// A thread reads its sessions here by intent (D-28), never through the
+    /// section's [`MAX_CARDS`].
+    pub(super) fn desk_cards_of(
+        &self,
+        index: &CardIndex<'_>,
+        wanted: Option<&HashSet<&str>>,
+    ) -> Vec<crate::model::DeskJobSnapshot> {
+        self.desk_cards_read(index, wanted)
+            .into_iter()
+            .map(|(card, _)| card)
+            .collect()
+    }
+
+    /// [`Self::desk_cards_of`], each card with the sidebar row it read, if
+    /// it read one.
+    pub(super) fn desk_cards_read<'a>(
+        &'a self,
+        index: &CardIndex<'a>,
+        wanted: Option<&HashSet<&str>>,
+    ) -> Vec<(
+        crate::model::DeskJobSnapshot,
+        Option<&'a SidebarAgentSnapshot>,
+    )> {
+        use crate::model::{DeskJobFailure, DeskJobReason};
+        let named = |intent: &str| wanted.is_none_or(|wanted| wanted.contains(intent));
+        let mut cards = Vec::new();
         let ledger = self.delivery_state().ok();
         let spawns = self.desk_spawns();
         // A spawn whose start failed keeps an unfinished ledger record that
@@ -819,7 +865,12 @@ impl Runtime {
             .iter()
             .rev()
             .filter(|spawn| spawn.completed || !queued(&spawn.intent))
-            .take(MAX_CARDS)
+            .take(if wanted.is_some() {
+                usize::MAX
+            } else {
+                MAX_CARDS
+            })
+            .filter(|spawn| named(&spawn.intent))
         {
             // The agent at the job's work now: the one it started, or the
             // agent that took its pane over (`coordination::succeed`).
@@ -846,18 +897,20 @@ impl Runtime {
                 .filter(|spawn| spawn.machine.is_none())
                 .and_then(|spawn| spawn.pane.as_deref())
                 .filter(|pane| !self.desk_pane_closed(pane));
-            let activity = opened
-                .and_then(|pane| index.rows.get(pane))
-                .map(|row| DeskJobActivity::of(row));
+            let row = opened.and_then(|pane| index.rows.get(pane).copied());
+            let activity = row.map(DeskJobActivity::of);
             let following = matches!(
                 activity,
                 Some(DeskJobActivity::Working | DeskJobActivity::Asking)
             );
+            if job.state == QueuedState::Waiting {
+                position += 1;
+            }
+            if !named(&job.intent) {
+                continue;
+            }
             let (state, reason) = match job.state {
-                QueuedState::Waiting => {
-                    position += 1;
-                    (DeskJobState::Queued, None)
-                }
+                QueuedState::Waiting => (DeskJobState::Queued, None),
                 QueuedState::Starting => (DeskJobState::Starting, None),
                 QueuedState::Cancelled => (DeskJobState::Cancelled, None),
                 QueuedState::Failed
@@ -897,6 +950,7 @@ impl Runtime {
                 path.as_deref(),
                 machine.as_deref(),
                 job.queued_at_ms,
+                index,
             );
             card.state = state;
             card.activity = activity;
@@ -906,7 +960,7 @@ impl Runtime {
                 .flatten();
             card.pane_id = opened.map(str::to_owned);
             card.queue_position = (state == DeskJobState::Queued).then_some(position);
-            cards.insert(0, card);
+            cards.insert(0, (card, row));
         }
         cards
     }
@@ -922,6 +976,7 @@ impl Runtime {
         path: Option<&str>,
         machine: Option<&str>,
         at: u64,
+        index: &CardIndex<'_>,
     ) -> crate::model::DeskJobSnapshot {
         use crate::model::{DeskJobLocation, DeskJobLocationKind, DeskJobProject, DeskJobSnapshot};
         let device = machine.unwrap_or(self.node.as_str());
@@ -945,7 +1000,7 @@ impl Runtime {
         let mark = self.desk_mark(intent);
         DeskJobSnapshot {
             id: intent.to_owned(),
-            thread: self.desk_intent_thread(intent),
+            thread: index.threads.get(intent).copied(),
             agent_id: None,
             pane_id: None,
             title: name.to_owned(),
@@ -993,12 +1048,15 @@ impl Runtime {
     }
 
     /// One ledger spawn's card, from its row as the sidebar shows it.
-    fn desk_card(
+    fn desk_card<'a>(
         &self,
         spawn: &crate::coordination::SpawnRecord,
         registration: Option<&crate::coordination::AgentRecord>,
-        index: &CardIndex<'_>,
-    ) -> crate::model::DeskJobSnapshot {
+        index: &CardIndex<'a>,
+    ) -> (
+        crate::model::DeskJobSnapshot,
+        Option<&'a SidebarAgentSnapshot>,
+    ) {
         use crate::model::DeskJobReason;
         let mut card = self.desk_blank_card(
             &spawn.intent,
@@ -1009,6 +1067,7 @@ impl Runtime {
             spawn.path.as_deref(),
             spawn.machine.as_deref(),
             spawn.reserved_at_unix_ms,
+            index,
         );
         card.agent_id = spawn.child.clone();
         card.pane_id = spawn.pane.clone();
@@ -1060,7 +1119,7 @@ impl Runtime {
         if let Some(pane) = &pane {
             desk_card_from_pane(&mut card, pane, index);
         }
-        card
+        (card, row)
     }
 
     /// What a card reads from its session's sidebar row: its name, its mark,
@@ -1267,6 +1326,7 @@ impl Runtime {
             None,
             machine,
             row.changed_at_unix_ms.unwrap_or_default(),
+            index,
         );
         card.project = place.map_or_else(
             || DeskJobProject {
@@ -1716,6 +1776,9 @@ impl Runtime {
             &moved,
         );
         let glance = self.desk_glance(&[&cards, &workers, &named], &index);
+        // The threads' sessions read from the same index, past the cards'
+        // cap (review S2, S3).
+        let thread_sessions = self.desk_thread_sessions_read(&index);
         let records = self.desk_records(&moved);
         self.publish_desk_jobs(
             cards,
@@ -1725,6 +1788,7 @@ impl Runtime {
             moved_snapshot(&moved),
             glance,
         );
+        self.desk_take_thread_sessions(thread_sessions);
         self.compose_desk_mentions();
         if letters_read || self.desk_chips_moved(&moved) {
             self.compose_desk_moved(Some(&moved));
@@ -1793,7 +1857,7 @@ impl Runtime {
                     .child
                     .as_ref()
                     .and_then(|child| ledger.agents.iter().find(|agent| &agent.id == child));
-                self.desk_card(spawn, registration, index)
+                self.desk_card(spawn, registration, index).0
             })
             .collect()
     }
@@ -2111,7 +2175,8 @@ impl Runtime {
     /// A start of Desk's that answered `code`, as its spawn's answer comes
     /// back to Desk.
     pub(in crate::runtime) fn fail_test_desk_start(&mut self, spawn: AgentCommand, code: &str) {
-        self.desk_spawn_answered(spawn, &mut Err(code.into()));
+        let asked = self.desk_caller_thread(None);
+        self.desk_spawn_answered(spawn, asked, &mut Err(code.into()));
     }
 }
 
@@ -2429,7 +2494,11 @@ mod tests {
         runtime.start_test_desk();
         assert_eq!(admit(&mut runtime, "b"), None);
         let mut answer = Err(SPAWN_BUSY.into());
-        runtime.desk_spawn_answered(spawn_command("b", None), &mut answer);
+        runtime.desk_spawn_answered(
+            spawn_command("b", None),
+            runtime.desk_caller_thread(None),
+            &mut answer,
+        );
         let answer = answer.expect("a busy spawn the queue took reads as queued");
         assert_eq!(
             (answer["queued"].as_bool(), answer["position"].as_u64()),
@@ -2500,9 +2569,14 @@ mod tests {
         let mut runtime = desk(root.path(), 2, &["a"]);
         runtime.desk_spawn_answered(
             spawn_command("b", Some("mini")),
+            runtime.desk_caller_thread(None),
             &mut Err("machine_unavailable".into()),
         );
-        runtime.desk_spawn_answered(spawn_command("c", None), &mut Err("spawn_refused".into()));
+        runtime.desk_spawn_answered(
+            spawn_command("c", None),
+            runtime.desk_caller_thread(None),
+            &mut Err("spawn_refused".into()),
+        );
         let b = card(&runtime, "b");
         assert_eq!(
             (b.state, b.reason),
@@ -3035,13 +3109,18 @@ mod tests {
             tag,
             call: call.clone(),
         });
-        runtime.desk_spawn_answered(spawn_command("a", None), &mut Ok(json!({"id": "agent-1"})));
+        runtime.desk_spawn_answered(
+            spawn_command("a", None),
+            runtime.desk_caller_thread(None),
+            &mut Ok(json!({"id": "agent-1"})),
+        );
         runtime.desk_report(Report::Text {
             tag,
             text: "one started".into(),
         });
         runtime.desk_spawn_answered(
             spawn_command("b", None),
+            runtime.desk_caller_thread(None),
             &mut Err("parent_unavailable".into()),
         );
         runtime.desk_report(Report::TurnEnded {
@@ -3076,6 +3155,115 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A row of session `session` in `pane`, asking or working or at rest.
+    fn session_row(pane: &str, session: &str, asking: bool, working: bool) -> SidebarAgentSnapshot {
+        let mut row = row(pane, "working");
+        row.session_id = Some(session.into());
+        row.state.asking = asking;
+        row.state.working = working;
+        row
+    }
+
+    fn thread_row(runtime: &Runtime, thread: u64) -> crate::model::DeskThreadRow {
+        let section = runtime.snapshot.desk_threads.as_deref().expect("threads");
+        section
+            .rows
+            .iter()
+            .find(|row| row.number == thread)
+            .cloned()
+            .expect("its row")
+    }
+
+    /// Review S2, S3 (D-28): a thread reads the sessions it started by
+    /// intent, past the newest cards Desk's section keeps, and its row and
+    /// the counts follow one as it works, asks and comes to rest, the row's
+    /// `rev` moving each time so a window holding the thread reads its tabs
+    /// again, and not when nothing moved.
+    #[test]
+    fn a_thread_s_row_follows_a_session_it_started_past_the_cards_cap() {
+        use crate::model::DeskThreadState;
+        let root = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..MAX_CARDS + 6).map(|at| format!("b{at}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut runtime = desk(root.path(), 4, &names);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        let read = |runtime: &Runtime| {
+            let row = thread_row(runtime, thread);
+            let counts = runtime.snapshot.desk_threads.as_deref().unwrap().counts;
+            (row.state, counts.asking, counts.active, row.rev)
+        };
+
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, true)];
+        runtime.refresh_desk_jobs();
+        assert!(
+            !runtime
+                .desk_jobs()
+                .iter()
+                .any(|card| card.id == "intent-b0"),
+            "the section's cards leave it out"
+        );
+        let (state, asking, active, working) = read(&runtime);
+        assert_eq!((state, asking, active), (DeskThreadState::Working, 0, 1));
+
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", true, false)];
+        runtime.refresh_desk_jobs();
+        let (state, asking, active, asked) = read(&runtime);
+        assert_eq!((state, asking, active), (DeskThreadState::Asking, 1, 0));
+        assert!(asked > working);
+        runtime.refresh_desk_jobs();
+        assert_eq!(read(&runtime).3, asked, "nothing moved");
+
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
+        runtime.refresh_desk_jobs();
+        let (state, asking, active, rested) = read(&runtime);
+        assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
+        assert!(rested > asked);
+    }
+
+    /// Review S3 (D-28, B13, B15): a thread keeps the session it started
+    /// once its row was seen, so after the ledger let the spawn go and the
+    /// session woke in another pane, its row, its tab and `read {pane}`
+    /// find it there by the session's identity, not by the pane it ran in.
+    #[test]
+    fn a_thread_finds_its_session_by_identity_after_the_ledger_let_its_spawn_go() {
+        use crate::model::{DESK_THREAD_PAGE_BYTES, DeskThreadState};
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), 2, &["a"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-a");
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-a", false, true)];
+        runtime.refresh_desk_jobs();
+        let kept = |runtime: &Runtime| {
+            let line = runtime.desk.threads.line(thread).unwrap();
+            let named = line.spawned[0]
+                .session
+                .clone()
+                .expect("its session is kept");
+            (named.pane_id, named.session.session_id)
+        };
+        assert_eq!(kept(&runtime), ("p0".to_owned(), "s-a".to_owned()));
+
+        runtime.delivery_ledger = Ok(Arc::new(Ledger::default()));
+        runtime.snapshot.navigator.agents = vec![
+            session_row("p0", "s-other", false, false),
+            session_row("p7", "s-a", true, false),
+        ];
+        runtime.refresh_desk_jobs();
+        assert_eq!(thread_row(&runtime, thread).state, DeskThreadState::Asking);
+        assert_eq!(runtime.desk_pane_thread("p7"), Some(thread));
+        assert_eq!(runtime.desk_pane_thread("p0"), None);
+        let read = serde_json::from_value(json!({"thread": thread})).unwrap();
+        let page = runtime
+            .desk_thread_page(&read, DESK_THREAD_PAGE_BYTES)
+            .unwrap();
+        assert_eq!(page.spawned[0].job_id, "intent-a");
+        assert_eq!(page.spawned[0].pane_id.as_deref(), Some("p7"));
+        assert_eq!(kept(&runtime), ("p7".to_owned(), "s-a".to_owned()));
     }
 
     #[test]

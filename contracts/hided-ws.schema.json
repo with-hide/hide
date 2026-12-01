@@ -1445,7 +1445,7 @@
       }
     },
     "deskThreadResult": {
-      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, ...), which the window words; on a refusal the box keeps its words and files.",
+      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1453,7 +1453,8 @@
         "request_id": { "type": "string" },
         "ok": { "type": "boolean" },
         "value": {},
-        "code": { "type": "string" }
+        "code": { "type": "string" },
+        "kept": { "type": "array", "items": { "type": "object", "required": ["name", "bytes", "path"], "properties": { "name": { "type": "string" }, "bytes": { "type": "integer", "minimum": 0 }, "path": { "type": "string" } } } }
       }
     },
     "accessCall": {

@@ -7,7 +7,8 @@
 
 use std::fmt::Write as _;
 
-use hide_core::DeskThreadCommand;
+use hide_core::{DeskThreadCommand, DeskThreadOpener};
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 use crate::env::Env;
@@ -123,6 +124,14 @@ pub fn next_action(code: &str) -> &'static str {
     }
 }
 
+/// Who opened a thread, read through the core's own type so the printed
+/// name follows its wire (review O4).
+fn opener(row: &Value) -> Option<&'static str> {
+    DeskThreadOpener::deserialize(&row["opener"])
+        .ok()
+        .map(DeskThreadOpener::name)
+}
+
 /// The newest threads first, one line each.
 fn draw_list(value: &Value, now: u64) -> String {
     let threads = value["threads"].as_array().cloned().unwrap_or_default();
@@ -137,7 +146,7 @@ fn draw_list(value: &Value, now: u64) -> String {
             "#{} {} · {} · {} · {} replies · {} sessions · {}  {}",
             row["number"],
             row["state"].as_str().unwrap_or("-"),
-            row["opener"].as_str().unwrap_or("-"),
+            opener(row).unwrap_or("-"),
             row["agent"].as_str().unwrap_or("no agent yet"),
             row["replies"],
             row["sessions"],
@@ -172,7 +181,7 @@ fn draw_read(page: &Value, thread: u64, now: u64) -> String {
     let _ = writeln!(
         text,
         "\n{} · {}",
-        row["opener"].as_str().unwrap_or("operator"),
+        opener(&row).unwrap_or("operator"),
         age(now, &head["at_unix_ms"])
     );
     words(
@@ -290,6 +299,11 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
 mod tests {
     use super::*;
 
+    /// The opener as the core writes it on a row.
+    fn operator() -> Value {
+        serde_json::to_value(DeskThreadOpener::Operator).unwrap()
+    }
+
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
     }
@@ -333,7 +347,7 @@ mod tests {
     #[test]
     fn a_read_shows_the_first_post_then_the_replies_and_says_what_it_left_out() {
         let page = json!({
-            "row": {"title": "로그인 폴더\n정리", "agent": "claude", "state": "done", "opener": "operator"},
+            "row": {"title": "로그인 폴더\n정리", "agent": "claude", "state": "done", "opener": operator()},
             "head": {"text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
                 "mentions": [{"kind": "session", "id": "w1:p2", "name": "fix login"}],
                 "attachments": [{"name": "a.png", "bytes": 1, "path": "/desk/a.png"}]},
@@ -359,7 +373,7 @@ mod tests {
     #[test]
     fn a_list_is_one_line_a_thread_and_says_when_older_ones_were_left_out() {
         let value = one_line(&json!({
-            "threads": [{"number": 3, "state": "asking", "opener": "operator", "agent": "codex",
+            "threads": [{"number": 3, "state": "asking", "opener": operator(), "agent": "codex",
                 "replies": 2, "sessions": 1, "last_at_unix_ms": 0, "title": "a\nforged line"}],
             "more": true,
         }));

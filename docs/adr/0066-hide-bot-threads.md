@@ -17,9 +17,11 @@ This record holds the core side: the store, the seat a thread runs in, the one p
 
 A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with to its end (D-10).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
-`index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28).
+`index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.
 `<n>.json` holds a thread's body and is read only while the thread has work or a window or the command line asks for it.
-One save thread (`LatestFiles`) writes them off the lock, each body before the index that names it and each removal after the index that dropped its line.
+One save thread (`LatestFiles`) writes them off the lock in the order they were handed, a file handed again going after what was handed between, so each body lands before the index that names it and each removal after the index that dropped its line.
+No file is written past the cap its read takes (16 MiB for the index, 8 MiB for a body), so the file before it stays and a start never meets one it refuses.
+A line whose file is gone at a start or a read gets its body made again with its first post and nothing waiting (`desk.thread_body_lost`).
 Numbers only grow and a removed number is never used again (D-17).
 At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, so the folder may hold more until one ends (D-18).
 A thread's conversation keeps ADR 0032's caps: 500 items and 2 MiB of text, the oldest dropped first.
@@ -43,14 +45,20 @@ Hide Bot has one identity on the ledger (`hide:desk`), so what it started is cou
 ### One place decides what goes next
 
 `desk_dispatch` runs after every event and every report and is the only start path (D-09).
-For each thread with waiting messages, oldest in the seat line first, the first message goes once nothing stands before it: no turn or refusal in its seat, its line not stopped or paused, its agent ready and Hide Bot on.
-A thread in a seat starts it there; one without takes a free or quiet seat, or stands in the line, where it reads `대기 중 · n번째`.
-A new post waits with at most eight others, a ninth refused (`desk_posts_full`) with its words and files left in the box, and a waiting post can be taken back with its files held ten minutes for the next message (`DESK_KEPT_MS`).
+A refusal due to its agent goes first, in its own seat; then for each thread that can go (`ThreadLine::can_go`, the one predicate the wanting list, a seat's keep and the waiting state read), oldest in the seat line first, its next message goes once nothing stands before it: no turn or refusal in its seat, its agent ready and Hide Bot on.
+A thread can go while it is not held (a `Process` or `SignIn` stop) and has a message marked `once`, or waiting messages on a line that is not paused.
+A reply to a paused thread, and `보내기` on one of its stopped messages, mark that message `once`: it goes ahead of the line alone, in a seat it has or the next one free, and the rest stay stopped; `보내기` is refused while the thread's own turn runs (PRD desk-queue B16).
+Each kind has its own cap of eight, so a full stopped line never refuses the reply that would go, and the check hided makes before committing files reads the same rule.
+A thread in a seat starts it there; one without takes a free or quiet seat, or stands in the line, where it reads `대기 중 · n번째`, and leaves the line once it can no longer go.
+A new post waits with at most eight others, a ninth refused (`desk_posts_full`) with its words and files left in the box, and a waiting post can be taken back with its files held ten minutes for the next message (`DESK_KEPT_MS`), at most eight such holds.
+A send refused after hided committed its staged files (another window filled the line between the check and the send) holds those files the same way and names them in the refusal (`kept`).
 
 ### A thread's state
 
 The core decides one state per thread, read by every window and `hide thread list` alike (D-11), in this order: asking (a waiting card, a reply Hide AI read as a question, or a question of a session the thread started), thinking (its seat starts or writes), waiting in line, stopped, working (a session it started is working, starting, waiting, or open on a device that is not connected), done.
 Hide AI reads whether the last reply ends on a question on the label worker's path, asked off the lock: the turn's end queues one ask per thread, the worker submits it after it dropped the lock, and the answer is kept only while no turn runs in that thread and the reply is still its last; the next turn's start clears it.
+What the sessions a thread started do is read once a pass, when the rows move (`refresh_desk_jobs`), by intent through one card index and never from Desk's newest 64 cards; past the ledger's marks, or once its pane let it go, a session is found by its saved identity in whatever row runs it now.
+When that read moves for a thread, its row's `rev` moves and the section is composed again, so its state, the counts and a window's tabs follow; every other read takes the last pass's facts.
 Unread is the last reply against the one the operator last read in a thread's reply tab, kept in the index, so it is the same in every window and after a restart (D-16).
 A thread that asks the operator is one Needs You line (`agent_scope.desk_asks`, counted like `automation_asks`, never sent to the phone): a waiting card until it is answered or closes, else a question until its reply is read; a session's own question stays on the session's line and is not counted again (D-29).
 

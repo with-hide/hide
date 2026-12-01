@@ -231,6 +231,16 @@ struct Refusal {
     /// How much of the turn's reply had been written when the operator
     /// refused: a plain refusal is sent only if nothing was written after.
     said: usize,
+    /// Its turn ended and it is to be told: `desk_dispatch` starts it next
+    /// in its seat, before any waiting message.
+    due: bool,
+}
+
+/// A thread's body read off the lock (`Core::desk_thread_read`), handed to
+/// the runtime in the hold that uses it: none when its file is gone.
+pub(crate) struct DeskBodyRead {
+    pub(crate) thread: u64,
+    pub(crate) body: Result<Option<ThreadBody>, String>,
 }
 
 /// What the shell asked (`desk_*`).
@@ -669,9 +679,47 @@ impl Runtime {
         Some((thread, self.desk.threads.dir()?))
     }
 
-    /// A body read off the lock joins its thread.
-    pub(crate) fn desk_thread_loaded(&mut self, body: ThreadBody) {
-        self.desk.threads.install_body(body);
+    /// What thread `thread` has besides its line, read for it alone.
+    fn desk_thread_facts(&self, thread: u64) -> threads::Facts {
+        self.desk_all_thread_facts()
+            .remove(&thread)
+            .unwrap_or_default()
+    }
+
+    /// A body read off the lock joins its thread, in the hold that uses
+    /// it; a file that was gone is made again empty
+    /// (`ThreadBody::lost`). Whether this read brought the body into
+    /// memory, for `desk_thread_let_go`.
+    pub(crate) fn desk_thread_read_in(&mut self, read: Option<DeskBodyRead>) -> Option<u64> {
+        let DeskBodyRead { thread, body } = read?;
+        match body {
+            Ok(Some(body)) => self.desk.threads.install_body(body),
+            Ok(None) => self.desk.threads.rebuild_lost(thread),
+            Err(error) => {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.thread_unreadable",
+                    "thread": thread,
+                    "error": error,
+                }));
+                return None;
+            }
+        }
+        Some(thread)
+    }
+
+    /// A body a read brought into memory leaves again once the read is
+    /// answered, unless the thread has work now.
+    pub(crate) fn desk_thread_let_go(&mut self, loaded: Option<u64>) {
+        let Some(thread) = loaded else {
+            return;
+        };
+        let facts = self.desk_thread_facts(thread);
+        if let Some(line) = self.desk.threads.line(thread)
+            && !threads::has_work(line, &facts)
+        {
+            self.desk.threads.drop_body(thread);
+        }
     }
 
     /// `seen` of a thread moves forward to `through` (D-16): its unread dot
@@ -835,6 +883,7 @@ impl Runtime {
             at_ms,
             mentions,
             attachments: files,
+            once: false,
         });
         let line = ThreadLine {
             model: selection.model,
@@ -881,24 +930,26 @@ impl Runtime {
             return Err(code);
         }
         // Thread 1 moved from a `desk.json` that named no agent takes the
-        // box's on its first reply, and keeps it.
-        let agent = match line.agent {
-            Some(agent) => agent,
-            None => *line.agent.insert(selected.ok_or("no_agent")?),
-        };
+        // box's on its first reply once the reply is admitted, and keeps it.
+        let agent = line.agent.or(selected).ok_or("no_agent")?;
         if self.desk_agent_state(agent) != DeskAgentState::Ready {
             return Err("agent_not_ready");
         }
         let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut;
-        let seat = self.desk.seats.of(thread);
-        let free = seat
-            .and_then(|seat| self.desk.seats.get(seat))
-            .is_some_and(|seat| !seat.busy());
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
-        if threads::held(line) {
+        // A reply to a stopped line goes ahead of it, alone, and the rest
+        // stay stopped (PRD desk-queue B16).
+        let once = line.paused;
+        if !left_out && !body.reply_room(line) {
+            return Err("desk_queued_full");
+        }
+        line.agent = Some(agent);
+        // A reply answers a stop only the operator answers; the whole line
+        // then goes in its order.
+        if line.held() {
             line.stopped = None;
         }
         // A command Hide Bot keeps from this agent never goes: the message
@@ -915,27 +966,18 @@ impl Runtime {
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
             return Ok(());
         }
-        let waits = !body.queued.is_empty() && !line.paused;
+        // It waits in its thread's line; `desk_dispatch`, the one place a
+        // turn starts, sends it as soon as nothing stands before it.
         let id = body.conversation.next_id();
-        let message = DeskQueuedMessage {
+        body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
             at_ms: crate::links::now_ms(),
             mentions,
             attachments: files,
-        };
-        match seat {
-            Some(seat) if free && !waits => {
-                self.desk_start_turn(seat, thread, agent, Some(message), None);
-            }
-            _ => {
-                if body.queued.len() >= DESK_QUEUED_MAX {
-                    return Err("desk_queued_full");
-                }
-                body.queued.push(message);
-                self.desk.threads.changed(thread);
-            }
-        }
+            once,
+        });
+        self.desk.threads.changed(thread);
         Ok(())
     }
 
@@ -994,9 +1036,11 @@ impl Runtime {
         else {
             return;
         };
-        let Some(body) = self.desk.threads.body_mut(thread) else {
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
+        // A message that went ahead of its stopped line goes back marked so.
+        let once = line.paused;
         let Some(DeskItem::User {
             text,
             at_ms,
@@ -1026,6 +1070,7 @@ impl Runtime {
                 at_ms,
                 mentions,
                 attachments,
+                once,
             },
         );
     }
@@ -1077,44 +1122,39 @@ impl Runtime {
             .collect()
     }
 
-    /// `보내기` on a message of a thread's stopped line: it goes alone,
-    /// now, while nothing else is being written in its seat and the agent
-    /// is ready; the rest stay stopped (PRD desk-queue B16).
+    /// `보내기` on a message of a thread's stopped line: it goes alone, as
+    /// soon as `desk_dispatch` finds its thread a seat with nothing else
+    /// being written; the rest stay stopped (PRD desk-queue B16).
     fn desk_queued_send(&mut self, thread: u64, id: u64) -> bool {
-        let Some(seat) = self.desk.seats.of(thread) else {
-            return false;
-        };
+        // Refused while the thread's own turn is under way (B16); a thread
+        // another holds the seat for waits for it (review S1).
         if self
             .desk
             .seats
-            .get(seat)
-            .is_none_or(|seat| seat.busy() || seat.host.state == Some(DeskHostState::Stopped))
+            .of(thread)
+            .and_then(|seat| self.desk.seats.get(seat))
+            .is_some_and(|seat| seat.turn.is_some())
         {
-            return false;
-        }
-        let Some(line) = self.desk.threads.line(thread) else {
-            return false;
-        };
-        if !line.paused {
-            return false;
-        }
-        let Some(agent) = line.agent else {
-            return false;
-        };
-        if self.desk_agent_state(agent) != DeskAgentState::Ready {
             return false;
         }
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return false;
         };
-        let Some(index) = body.queued.iter().position(|message| message.id == id) else {
+        if !line.paused {
+            return false;
+        }
+        let Some(message) = body
+            .queued
+            .iter_mut()
+            .find(|message| message.id == id && !message.once)
+        else {
             return false;
         };
-        let message = body.queued.remove(index);
-        if threads::held(line) {
+        message.once = true;
+        if line.held() {
             line.stopped = None;
         }
-        self.desk_start_turn(seat, thread, agent, Some(message), None);
+        self.desk.threads.changed(thread);
         true
     }
 
@@ -1422,6 +1462,7 @@ impl Runtime {
                     kind: approval.kind,
                     text: text.clone(),
                     said,
+                    due: false,
                 });
             }
             if text.is_some() {
@@ -2118,7 +2159,7 @@ impl Runtime {
                     .desk
                     .threads
                     .lines()
-                    .filter(|line| threads::held(line) && line.agent == Some(adapter))
+                    .filter(|line| line.held() && line.agent == Some(adapter))
                     .map(|line| line.number)
                     .collect();
                 for number in freed {
@@ -2328,11 +2369,11 @@ impl Runtime {
                 let Some(held) = self.desk.seats.get(seat) else {
                     return false;
                 };
-                let Some((thread, agent)) = held
+                let Some(thread) = held
                     .turn
                     .as_ref()
                     .filter(|turn| turn.tag == tag)
-                    .map(|turn| (turn.thread, turn.agent))
+                    .map(|turn| turn.thread)
                 else {
                     return false;
                 };
@@ -2364,23 +2405,15 @@ impl Runtime {
                 let Some(held) = self.desk.seats.get_mut(seat) else {
                     return false;
                 };
-                if let Some(refusal) = held.refusal.take()
-                    && (refusal.text.is_some() || (silent && !queued))
-                {
-                    let sent = hide_desk::refusal_message(
-                        refusal.kind,
-                        &refusal.command,
-                        refusal.text.as_deref(),
-                    );
-                    let message = refusal.text.map(|text| DeskQueuedMessage {
-                        id: 0,
-                        text,
-                        at_ms: crate::links::now_ms(),
-                        mentions: Vec::new(),
-                        attachments: Vec::new(),
+                // Told next by `desk_dispatch`, or dropped.
+                held.refusal = held
+                    .refusal
+                    .take()
+                    .filter(|refusal| refusal.text.is_some() || (silent && !queued))
+                    .map(|refusal| Refusal {
+                        due: true,
+                        ..refusal
                     });
-                    self.desk_start_turn(seat, thread, agent, message, Some(sent));
-                }
             }
             Report::Permission {
                 rpc_id,
@@ -3749,6 +3782,37 @@ mod tests {
         assert_eq!(sent(&received).text, "clean only dist");
     }
 
+    /// Review S1: a refusal with the operator's line is told to the agent
+    /// before a message they queued during the turn, which goes after it.
+    #[test]
+    fn a_refusal_s_line_is_told_before_a_message_queued_during_the_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let id = ask(&mut runtime);
+        assert!(event(
+            &mut runtime,
+            "desk_send",
+            json!({"text": "clean only dist"})
+        ));
+        assert!(event(
+            &mut runtime,
+            "desk_approval",
+            json!({"id": id, "option": "reject-once", "text": "keep tmp"})
+        ));
+        runtime.desk_report(Report::TurnEnded {
+            tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        let told = sent(&received);
+        assert!(told.text.ends_with("keep tmp"), "{}", told.text);
+        no_send(&received);
+        runtime.desk_report(Report::TurnEnded {
+            tag: told.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(sent(&received).text, "clean only dist");
+    }
+
     /// A line the operator refused with is not replaced by a plain refusal
     /// of a card that waited beside it.
     #[test]
@@ -4880,6 +4944,7 @@ mod tests {
                 at_ms: 0,
                 mentions: Vec::new(),
                 attachments: Vec::new(),
+                once: false,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {

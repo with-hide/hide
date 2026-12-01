@@ -139,7 +139,8 @@ pub use model::{
     LinkOrigin, SCHEMA_VERSION, Snapshot, SnapshotDeltaPayload,
 };
 pub use model::{
-    DESK_THREAD_LIST_MAX, DeskMention, DeskThreadCall, DeskThreadCommand, DeskThreadSend,
+    DESK_THREAD_LIST_MAX, DeskAttachment, DeskMention, DeskThreadCall, DeskThreadCommand,
+    DeskThreadOpener, DeskThreadSend,
 };
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;

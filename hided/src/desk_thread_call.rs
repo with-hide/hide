@@ -44,16 +44,44 @@ pub fn spawn(
                 "component": "desk", "kind": "desk.thread_call_failed",
                 "request_id": request_id, "reason": error.to_string(),
             }));
-            result(&request_id, Err("desk_thread_unavailable".to_owned()))
+            result(
+                &request_id,
+                Err("desk_thread_unavailable".to_owned().into()),
+            )
         });
         let _ = frames.send(frame.to_string()).await;
     });
 }
 
-/// What a call needs of hided: the core, and the commit of staged files.
+/// What a call needs of hided: the core, the commit of staged files, and
+/// the hold of committed files the core then refused.
 trait Calls {
     fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String>;
-    fn commit(&self, stages: &[String]) -> Result<Value, String>;
+    fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String>;
+    fn hold(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String>;
+}
+
+/// A call refused: its code, and the files a send committed before the core
+/// refused it, now held for the box to send again by path (review O5).
+#[derive(Debug)]
+struct Refused {
+    code: String,
+    kept: Vec<hide_core::DeskAttachment>,
+}
+
+impl From<String> for Refused {
+    fn from(code: String) -> Self {
+        Self {
+            code,
+            kept: Vec::new(),
+        }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(code: &str) -> Self {
+        code.to_owned().into()
+    }
 }
 
 struct Committer<'a> {
@@ -68,13 +96,19 @@ impl Calls for Committer<'_> {
 
     /// The staged files, committed into Desk's folder beside the files it
     /// still has to send, which its cap never removes.
-    fn commit(&self, stages: &[String]) -> Result<Value, String> {
+    fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String> {
         let in_use = self.core.desk_files_in_use()?;
         let files = self
             .attachments
             .commit_named(stages, &in_use)
             .map_err(str::to_owned)?;
-        serde_json::to_value(files).map_err(|_| "attachments".to_owned())
+        serde_json::to_value(files)
+            .and_then(serde_json::from_value)
+            .map_err(|_| "attachments".to_owned())
+    }
+
+    fn hold(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        self.core.desk_hold_files(files)
     }
 }
 
@@ -92,20 +126,20 @@ fn request_id(event: &Value) -> String {
 fn answer(event: &Value, calls: &impl Calls) -> Value {
     let request_id = request_id(event);
     if request_id.is_empty() {
-        return result(&request_id, Err(INVALID.to_owned()));
+        return result(&request_id, Err(INVALID.into()));
     }
     let Some(call) = event.pointer("/payload/call").cloned() else {
-        return result(&request_id, Err(INVALID.to_owned()));
+        return result(&request_id, Err(INVALID.into()));
     };
     result(&request_id, run(call, calls))
 }
 
 const INVALID: &str = "desk_thread_call_invalid";
 
-fn run(call: Value, calls: &impl Calls) -> Result<Value, String> {
+fn run(call: Value, calls: &impl Calls) -> Result<Value, Refused> {
     let Some(send) = call.get("send") else {
-        let call = serde_json::from_value(call).map_err(|_| INVALID.to_owned())?;
-        return calls.call(call);
+        let call = serde_json::from_value(call).map_err(|_| Refused::from(INVALID))?;
+        return Ok(calls.call(call)?);
     };
     let mut send = send.as_object().cloned().ok_or(INVALID)?;
     // A window never writes a path an agent receives, nor checks for hided.
@@ -113,31 +147,49 @@ fn run(call: Value, calls: &impl Calls) -> Result<Value, String> {
         .iter()
         .any(|key| send.contains_key(*key))
     {
-        return Err(INVALID.to_owned());
+        return Err(INVALID.into());
     }
     let stages: Vec<String> = match send.remove("stages") {
-        Some(stages) => serde_json::from_value(stages).map_err(|_| INVALID.to_owned())?,
+        Some(stages) => serde_json::from_value(stages).map_err(|_| Refused::from(INVALID))?,
         None => Vec::new(),
     };
-    let parse = |send: serde_json::Map<String, Value>| {
-        serde_json::from_value::<hide_core::DeskThreadSend>(Value::Object(send))
-            .map_err(|_| INVALID.to_owned())
-    };
+    let mut send = serde_json::from_value::<hide_core::DeskThreadSend>(Value::Object(send))
+        .map_err(|_| Refused::from(INVALID))?;
     if stages.is_empty() {
-        return calls.call(hide_core::DeskThreadCall::Send(parse(send)?));
+        return Ok(calls.call(hide_core::DeskThreadCall::Send(send))?);
     }
-    let mut check = parse(send.clone())?;
+    let mut check = send.clone();
     check.check = true;
     check.staged = stages.len();
     calls.call(hide_core::DeskThreadCall::Send(check))?;
-    send.insert("files".into(), calls.commit(&stages)?);
-    calls.call(hide_core::DeskThreadCall::Send(parse(send)?))
+    let files = calls.commit(&stages)?;
+    send.files.clone_from(&files);
+    // Another window's message can fill the line between the check and the
+    // send: the files already left the box's stage, so they are held for
+    // it and named in the refusal, as a taken-back post's are.
+    calls
+        .call(hide_core::DeskThreadCall::Send(send))
+        .map_err(|code| match calls.hold(files.clone()) {
+            Ok(()) => Refused { code, kept: files },
+            Err(reason) => {
+                hide_core::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.thread_files_not_held",
+                    "code": code, "reason": reason,
+                }));
+                code.into()
+            }
+        })
 }
 
-fn result(request_id: &str, answer: Result<Value, String>) -> Value {
+fn result(request_id: &str, answer: Result<Value, Refused>) -> Value {
     let payload = match answer {
         Ok(value) => json!({"request_id": request_id, "ok": true, "value": value}),
-        Err(code) => json!({"request_id": request_id, "ok": false, "code": code}),
+        Err(Refused { code, kept }) if kept.is_empty() => {
+            json!({"request_id": request_id, "ok": false, "code": code})
+        }
+        Err(Refused { code, kept }) => {
+            json!({"request_id": request_id, "ok": false, "code": code, "kept": kept})
+        }
     };
     json!({"type": "desk_thread_result", "payload": payload})
 }
@@ -154,6 +206,8 @@ mod tests {
     struct Recorded {
         calls: Mutex<Vec<Value>>,
         refuse_check: Option<&'static str>,
+        refuse_send: Option<&'static str>,
+        held: Mutex<Vec<hide_core::DeskAttachment>>,
     }
 
     impl Calls for Recorded {
@@ -167,19 +221,31 @@ mod tests {
                 "staged": send.staged,
                 "files": send.files.iter().map(|file| file.path.clone()).collect::<Vec<_>>(),
             }));
-            match self.refuse_check.filter(|_| send.check) {
+            let refused = if send.check {
+                self.refuse_check
+            } else {
+                self.refuse_send
+            };
+            match refused {
                 Some(code) => Err(code.to_owned()),
                 None => Ok(json!({"thread": 4})),
             }
         }
 
-        fn commit(&self, stages: &[String]) -> Result<Value, String> {
-            Ok(Value::Array(
-                stages
-                    .iter()
-                    .map(|stage| json!({"name": stage, "bytes": 1, "path": format!("/desk/{stage}")}))
-                    .collect(),
-            ))
+        fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String> {
+            Ok(stages
+                .iter()
+                .map(|stage| hide_core::DeskAttachment {
+                    name: stage.clone(),
+                    bytes: 1,
+                    path: format!("/desk/{stage}"),
+                })
+                .collect())
+        }
+
+        fn hold(&self, files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+            self.held.lock().unwrap().extend(files);
+            Ok(())
         }
     }
 
@@ -225,6 +291,34 @@ mod tests {
         assert_eq!(core.calls.lock().unwrap().len(), 1, "no send after it");
     }
 
+    /// Review O5: a send the core refuses after its files were committed
+    /// (another window filled the line between the check and the send)
+    /// leaves the files held for the box and names them in the refusal.
+    #[test]
+    fn a_send_refused_after_its_files_were_committed_holds_them_for_the_box() {
+        let core = Recorded {
+            refuse_send: Some("desk_posts_full"),
+            ..Recorded::default()
+        };
+        let frame = answer(
+            &event(json!({"send": {"text": "하나 더", "stages": ["a.png"]}})),
+            &core,
+        );
+        let file = json!({"name": "a.png", "bytes": 1, "path": "/desk/a.png"});
+        assert_eq!(
+            frame["payload"],
+            json!({"request_id": "r1", "ok": false, "code": "desk_posts_full", "kept": [file]})
+        );
+        let held: Vec<String> = core
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        assert_eq!(held, ["/desk/a.png"]);
+    }
+
     #[test]
     fn a_window_that_writes_hided_s_own_fields_or_no_call_is_refused_before_the_core() {
         for call in [
@@ -264,7 +358,15 @@ mod tests {
             keys
         };
         let payload = keys(&schema["$defs"]["deskThreadResult"]["properties"]);
-        for answer in [Ok(json!({})), Err("thread_not_found".to_owned())] {
+        let held = Refused {
+            code: "desk_posts_full".into(),
+            kept: vec![hide_core::DeskAttachment {
+                name: "a.png".into(),
+                bytes: 1,
+                path: "/desk/a.png".into(),
+            }],
+        };
+        for answer in [Ok(json!({})), Err("thread_not_found".into()), Err(held)] {
             for key in keys(&result("r1", answer)["payload"]) {
                 assert!(payload.contains(&key), "{key}");
             }
