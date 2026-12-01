@@ -807,7 +807,7 @@ async fn conversation_step(
 /// Where the sessions a page names run, for a phone that reads the thread:
 /// the core places them as it places the desktop's (`Core::thread_sessions`).
 fn sessions_of(mobile: &Mobile, page: &conversation::Page, form: Form) -> Value {
-    if form != Form::Thread {
+    if form == Form::Messages {
         return Value::Null;
     }
     let (letters, parts) = conversation::named_sessions(page);
@@ -1268,10 +1268,11 @@ async fn handle(
             open.look = None;
             // A bundle that draws the thread with the desktop's rows says so;
             // an older one is sent the words alone.
-            let form = if message.get("thread").and_then(Value::as_bool) == Some(true) {
-                Form::Thread
-            } else {
-                Form::Messages
+            let says = |key: &str| message.get(key).and_then(Value::as_bool) == Some(true);
+            let form = match (says("thread"), says("background_end")) {
+                (true, true) => Form::ThreadEnds,
+                (true, false) => Form::Thread,
+                (false, _) => Form::Messages,
             };
             let task = spawn_detail(
                 Arc::clone(mobile),

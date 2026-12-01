@@ -208,9 +208,69 @@ pub(crate) struct Step {
     pub status: PlanEntryStatus,
 }
 
+/// What kind of background work ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundKind {
+    /// A shell command run in the background, or moved there.
+    Command,
+    Subagent,
+    /// A watch on a command's output that wakes the agent on what it reads.
+    Monitor,
+}
+
+/// How background work ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackgroundResult {
+    /// It ended by itself and did not fail.
+    Ended,
+    Failed,
+    /// It was stopped or killed before it ended by itself.
+    Stopped,
+}
+
+/// Where an agent's background work ended, as its record states it: each
+/// value only when the record carries it (`Thread::background_end`).
+#[derive(Debug)]
+pub(crate) struct BackgroundEnd {
+    /// The agent's own id of the task, unique in its session.
+    pub task: String,
+    pub kind: BackgroundKind,
+    pub result: BackgroundResult,
+    pub exit_code: Option<i64>,
+    pub duration_ms: Option<u64>,
+    /// What the agent called the work: its description, else its command.
+    pub description: Option<String>,
+    /// The call that started it.
+    pub call: Option<String>,
+    /// How many tools a subagent called.
+    pub tool_uses: Option<u64>,
+    /// What a subagent handed back.
+    pub output: Option<String>,
+}
+
+impl BackgroundEnd {
+    pub fn new(task: impl Into<String>, kind: BackgroundKind, result: BackgroundResult) -> Self {
+        Self {
+            task: task.into(),
+            kind,
+            result,
+            exit_code: None,
+            duration_ms: None,
+            description: None,
+            call: None,
+            tool_uses: None,
+            output: None,
+        }
+    }
+}
+
 /// The updates of one page, in record order, and what the page passed over.
 #[derive(Debug, Default)]
 pub(crate) struct Thread {
+    /// Whether the agent's definition file says its records state where its
+    /// background work ended (`[session] background_ends`): only then does
+    /// `background_end` draw its line.
+    background_ends: bool,
     updates: Vec<SessionUpdate>,
     skipped: BTreeMap<&'static str, usize>,
     /// One turn's calls whose results name no call, and the results that
@@ -227,6 +287,10 @@ pub(crate) struct Thread {
     /// The questions this page's question calls asked, so their answers are
     /// laid out one per question, in the order they were asked.
     asked: BTreeMap<String, Vec<Question>>,
+    /// The turns this page's records say ended, for a format whose record of
+    /// a command is written when the command ends: one that ends after its
+    /// turn did ran on in the background (Codex's).
+    ended_turns: BTreeSet<String>,
     /// Whether a record that should hold conversation could not be read.
     unreadable: bool,
     /// When the record being read was written, in Unix milliseconds: a
@@ -236,6 +300,15 @@ pub(crate) struct Thread {
 }
 
 impl Thread {
+    /// The thread of an agent whose definition file says whether its records
+    /// state where its background work ended.
+    pub fn new(background_ends: bool) -> Self {
+        Self {
+            background_ends,
+            ..Self::default()
+        }
+    }
+
     pub fn into_parts(self) -> (Vec<SessionUpdate>, BTreeMap<&'static str, usize>) {
         (self.updates, self.skipped)
     }
@@ -247,6 +320,16 @@ impl Thread {
 
     pub fn at_ms(&self) -> Option<u64> {
         self.at_ms
+    }
+
+    /// A turn the record says ended.
+    pub fn turn_ended(&mut self, turn: &str) {
+        self.ended_turns.insert(turn.to_owned());
+    }
+
+    /// Whether this page saw turn `turn` end.
+    pub fn has_turn_ended(&self, turn: &str) -> bool {
+        self.ended_turns.contains(turn)
     }
 
     /// How many questions call `id` asked, when this page saw it ask.
@@ -589,6 +672,75 @@ impl Thread {
         laid.iter()
             .any(Option::is_some)
             .then(|| ("answers", json!(laid)))
+    }
+
+    /// Where the agent's background work ended: one tool call of its own,
+    /// `bg:<task>`, at the record that says it ended, its facts in
+    /// `_meta.hide.background_end` (`kind`, `result`, and `exit_code`,
+    /// `duration_ms`, `description`, `call`, `tool_uses` only when the record
+    /// carries them) and a subagent's answer as its content. Every screen
+    /// draws it as its own line, never a call of the run beside it. An agent
+    /// whose definition file does not declare `background_ends` draws none.
+    pub fn background_end(&mut self, end: BackgroundEnd) {
+        if !self.background_ends {
+            return;
+        }
+        let kind = match end.kind {
+            BackgroundKind::Command => "command",
+            BackgroundKind::Subagent => "subagent",
+            BackgroundKind::Monitor => "monitor",
+        };
+        let result = match end.result {
+            BackgroundResult::Ended => "ended",
+            BackgroundResult::Failed => "failed",
+            BackgroundResult::Stopped => "stopped",
+        };
+        let description = end
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| capped(text).0);
+        let mut mark = serde_json::Map::new();
+        mark.insert("kind".to_owned(), json!(kind));
+        mark.insert("result".to_owned(), json!(result));
+        let facts = [
+            ("exit_code", end.exit_code.map(|code| json!(code))),
+            ("duration_ms", end.duration_ms.map(|ms| json!(ms))),
+            ("description", description.as_ref().map(|text| json!(text))),
+            ("call", end.call.map(|call| json!(call))),
+            ("tool_uses", end.tool_uses.map(|count| json!(count))),
+        ];
+        for (key, value) in facts {
+            if let Some(value) = value {
+                mark.insert(key.to_owned(), value);
+            }
+        }
+        let marks = self
+            .at_ms
+            .map(|at| ("at_ms", json!(at)))
+            .into_iter()
+            .chain([("background_end", Value::Object(mark))]);
+        let content = end
+            .output
+            .filter(|output| !output.trim().is_empty())
+            .map(|output| ToolCallContent::Content(Content::new(text_block(&output, None))))
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.updates.push(SessionUpdate::ToolCall(
+            ToolCall::new(format!("bg:{}", end.task), description.unwrap_or_default())
+                .kind(match end.kind {
+                    BackgroundKind::Subagent => ToolKind::Think,
+                    BackgroundKind::Command | BackgroundKind::Monitor => ToolKind::Execute,
+                })
+                .status(if end.result == BackgroundResult::Failed {
+                    ToolCallStatus::Failed
+                } else {
+                    ToolCallStatus::Completed
+                })
+                .content(content)
+                .meta(hide_meta(marks)),
+        ));
     }
 
     pub fn plan(&mut self, steps: impl IntoIterator<Item = Step>) {
@@ -1017,5 +1169,31 @@ mod tests {
             assert!(ids.is_empty(), "{results} results");
             assert_eq!(skipped.get("result_order_mismatch"), Some(&1));
         }
+    }
+
+    /// The line is drawn only for an agent whose definition file declares
+    /// `background_ends`, and a value the record lacks stays out of it.
+    #[test]
+    fn a_background_end_is_drawn_only_when_declared_and_carries_what_the_record_says() {
+        let end = || {
+            let mut end =
+                BackgroundEnd::new("t1", BackgroundKind::Command, BackgroundResult::Failed);
+            end.exit_code = Some(2);
+            end
+        };
+        let mut undeclared = Thread::default();
+        undeclared.background_end(end());
+        assert!(values(undeclared).is_empty());
+        let mut declared = Thread::new(true);
+        declared.at(Some(5));
+        declared.background_end(end());
+        let updates = values(declared);
+        assert_eq!(updates[0]["toolCallId"], json!("bg:t1"));
+        assert_eq!(updates[0]["status"], json!("failed"));
+        assert_eq!(updates[0]["title"], json!(""));
+        assert_eq!(
+            updates[0]["_meta"]["hide"],
+            json!({"at_ms": 5, "background_end": {"kind": "command", "result": "failed", "exit_code": 2}})
+        );
     }
 }

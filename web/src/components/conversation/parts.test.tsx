@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { LetterBand } from "./letter-band";
 import { QuestionLineView } from "./question-line";
-import { conversationTurns, type Letter, type QuestionLine, type ToolRun } from "./rows";
-import { ToolRunLine } from "./tool-lines";
+import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
+import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 
@@ -104,4 +104,40 @@ it("draws each question with its answer under it, or that it waits while asked a
   expect(await answer("completed", "새 폴더")).toBe("새 폴더");
   expect(await answer("pending", null)).toBe("Waiting for an answer");
   expect(await answer("completed", null)).toBe("Not answered");
+});
+
+const background = (end: BackgroundLine["end"], extra: Partial<BackgroundLine> = {}): BackgroundLine => ({ kind: "background", id: "bg:t1", at: "u3", end, command: null, durationMs: null, output: null, ...extra });
+
+it("says where a background command ended in one gray line, a failure's word alone in red, and opens to its command and exit code", async () => {
+  const toggle = vi.fn();
+  const line = background({ kind: "command", result: "failed", exit_code: 1, description: "Build the candidate", call: "c1" }, { command: "pnpm build\npnpm test", durationMs: 121_000 });
+  const folded = await render(<BackgroundEndLine line={line} open={false} onToggle={toggle} />);
+  const head = folded.querySelector<HTMLElement>("[data-conversation-background-line]")!;
+  expect(head.textContent).toBe("Background command failed· Build the candidate· 2m 1s");
+  expect(folded.querySelector("[data-background-result]")?.className).toContain("text-destructive");
+  expect(folded.querySelector("[data-background-mark]")?.getAttribute("data-background-mark")).toBe("command");
+  expect(head.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => head.click());
+  expect(toggle).toHaveBeenCalledTimes(1);
+  const opened = await render(<BackgroundEndLine line={line} open onToggle={toggle} />);
+  expect(opened.querySelector("[data-background-body]")?.textContent).toBe("pnpm buildExit code 1");
+});
+
+it("says a subagent's end with its tool calls and opens to what it handed back; a stopped end is quiet", async () => {
+  const line = background({ kind: "subagent", result: "ended", description: "Review", tool_uses: 53 }, { durationMs: 616_000, output: "No blocking findings." });
+  const host = await render(<BackgroundEndLine line={line} open onToggle={vi.fn()} />);
+  expect(host.querySelector("[data-conversation-background-line]")?.textContent).toBe("Subagent ended· Review· 10m 16s · 53 tool calls");
+  expect(host.querySelector("[data-background-mark]")?.getAttribute("data-background-mark")).toBe("subagent");
+  expect(host.querySelector("[data-background-body]")?.textContent).toBe("No blocking findings.");
+  const stopped = await render(<BackgroundEndLine line={background({ kind: "monitor", result: "stopped" })} open={false} onToggle={vi.fn()} />);
+  expect(stopped.querySelector("[data-background-result]")?.className).not.toContain("text-destructive");
+  // With nothing to open it is no button.
+  expect(stopped.querySelector("[data-conversation-background-line]")?.getAttribute("data-conversation-background-line")).toBe("still");
+});
+
+it("is the phone's failure line by its kind and result alone, with no chevron", async () => {
+  const host = await render(<BackgroundEndLine line={background({ kind: "command", result: "failed" })} open={false} />);
+  const line = host.querySelector("[data-conversation-background-line]")!;
+  expect(line.getAttribute("data-conversation-background-line")).toBe("still");
+  expect(line.textContent).toBe("Background command failed");
 });

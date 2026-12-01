@@ -120,15 +120,72 @@ fn attachment(item: &Value, marks: &mut Vec<WakeMark>) {
 /// `running` status, or a notification with none, is an event of a task that
 /// goes on.
 fn notifications(text: &str, marks: &mut Vec<WakeMark>) {
-    for part in text.split(NOTIFICATION).skip(1) {
-        let part = part.split("</task-notification>").next().unwrap_or(part);
-        let (Some(id), Some(status)) = (tag(part, "task-id"), tag(part, "status")) else {
-            continue;
-        };
-        if matches!(status.trim(), "completed" | "failed" | "killed" | "stopped") {
-            push(marks, id_of(id.trim()).map(|id| WakeMark::Ended { id }));
-        }
+    for end in task_ends(text) {
+        push(marks, id_of(end.id).map(|id| WakeMark::Ended { id }));
     }
+}
+
+/// How a task a `<task-notification>` names ended, by its `status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskStatus {
+    Completed,
+    Failed,
+    /// `killed` or `stopped`: ended by Claude, the operator or a process that
+    /// went away, not by itself.
+    Stopped,
+}
+
+/// One `<task-notification>` that says a task ended, in Claude Code's own
+/// tags: the one reading both the wait (`WakeMark::Ended`) and the
+/// conversation's line where the work ended (`thread::claude`) take, so the
+/// two never say different things.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TaskEnd<'a> {
+    pub id: &'a str,
+    pub status: TaskStatus,
+    /// The call that started the task (`tool-use-id`).
+    pub call: Option<&'a str>,
+    /// Claude Code's one line about it: `Background command "<what>"
+    /// completed (exit code 0)`, `Agent "<what>" finished`, `Monitor
+    /// "<what>" stream ended`.
+    pub summary: Option<&'a str>,
+    /// What a subagent handed back.
+    pub result: Option<&'a str>,
+    /// A subagent's `<usage>`: its `tool_uses` and `duration_ms` tags.
+    pub usage: Option<&'a str>,
+}
+
+/// The tasks `text`'s notifications say ended, in order; an event of a task
+/// that goes on (a monitor's, with no status or `running`) is none.
+pub(crate) fn task_ends(text: &str) -> impl Iterator<Item = TaskEnd<'_>> {
+    text.split(NOTIFICATION).skip(1).filter_map(|part| {
+        let part = part.split("</task-notification>").next().unwrap_or(part);
+        let status = match tag(part, "status")?.trim() {
+            "completed" => TaskStatus::Completed,
+            "failed" => TaskStatus::Failed,
+            "killed" | "stopped" => TaskStatus::Stopped,
+            _ => return None,
+        };
+        // A subagent's text comes last and may hold anything, so it is read
+        // from its own tags only after the fixed ones.
+        let result = part.find("<result>").and_then(|start| {
+            let body = &part[start + "<result>".len()..];
+            Some(&body[..body.rfind("</result>")?])
+        });
+        Some(TaskEnd {
+            id: tag(part, "task-id")?.trim(),
+            status,
+            call: tag(part, "tool-use-id").map(str::trim),
+            summary: tag(part, "summary").map(str::trim),
+            result,
+            usage: tag(part, "usage"),
+        })
+    })
+}
+
+/// The number in `usage`'s `<name>` tag.
+pub(crate) fn usage_number(usage: &str, name: &str) -> Option<u64> {
+    tag(usage, name)?.trim().parse().ok()
 }
 
 fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {

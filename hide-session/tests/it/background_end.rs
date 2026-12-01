@@ -1,0 +1,172 @@
+//! Where an agent's background work ended, drawn as one line of its
+//! conversation (`_meta.hide.background_end`). Each agent's sample is cut
+//! from real session records of that agent, its paths and words redacted
+//! (`tests/fixtures/thread/background-end/README.md`); the expected values
+//! are what those records say, read by eye, never the reader's output.
+
+use std::path::{Path, PathBuf};
+
+use hide_agent_adapter::ADAPTERS;
+use hide_session::thread::read_thread;
+use hide_session::{Accounts, Agent, SessionReadScope};
+use serde_json::{Value, json};
+
+/// The fixtures' checkout, replaced by a real folder when a sample is laid out.
+const CHECKOUT: &str = "/work/app";
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/thread/background-end")
+}
+
+/// One agent's sample, laid out in a home of its own.
+struct Placed {
+    _home: tempfile::TempDir,
+    home: PathBuf,
+    path: PathBuf,
+    scope: SessionReadScope,
+}
+
+impl Placed {
+    /// The sample at `fixture`, put at `at` (relative to the home), for the
+    /// session `id`.
+    fn new(fixture: &str, at: &str, id: &str) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let cwd = root.join("app");
+        std::fs::create_dir(&cwd).unwrap();
+        let text = std::fs::read_to_string(fixtures().join(fixture)).unwrap();
+        let native = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
+        let path = root.join(at);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text.replace(CHECKOUT, &native[1..native.len() - 1])).unwrap();
+        Self {
+            _home: home,
+            home: root,
+            path,
+            scope: SessionReadScope {
+                id: id.to_owned(),
+                cwd: cwd.to_str().unwrap().to_owned(),
+            },
+        }
+    }
+
+    /// The session's every update as JSON, read as `agent`'s.
+    fn updates(&self, agent: Agent) -> Vec<Value> {
+        let page = read_thread(
+            &Accounts::new(&self.home),
+            agent,
+            Some(&self.path),
+            &self.scope,
+            None,
+        )
+        .unwrap();
+        assert!(page.before.is_none(), "the sample is one page");
+        page.updates
+            .iter()
+            .map(|update| serde_json::to_value(update).unwrap())
+            .collect()
+    }
+}
+
+/// Each end line as `[id, status, background_end, at_ms, content]`, and
+/// what follows it in the thread.
+fn ends(updates: &[Value]) -> Vec<(Value, Option<&Value>)> {
+    updates
+        .iter()
+        .enumerate()
+        .filter(|(_, update)| update["_meta"]["hide"].get("background_end").is_some())
+        .map(|(at, update)| {
+            let line = json!([
+                update["toolCallId"],
+                update["status"],
+                update["_meta"]["hide"]["background_end"],
+                update["_meta"]["hide"]["at_ms"],
+                update["content"][0]["content"]["text"],
+            ]);
+            (line, updates.get(at + 1))
+        })
+        .collect()
+}
+
+fn claude() -> Placed {
+    let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+    Placed::new(
+        &format!("claude-2.1.332/projects/-work-app/{id}.jsonl"),
+        &format!(".claude/projects/-work-app/{id}.jsonl"),
+        id,
+    )
+}
+
+/// Claude Code 2.1.332: a command that failed while the agent worked, one
+/// a new process found unfinished, a subagent, a monitor and a command that
+/// ended while the agent rested. Each line stands where Claude Code handed
+/// the end to the agent, right above the words it then wrote, never at the
+/// queue's `enqueue` record; a stopped one says so with no exit code, and
+/// the subagent carries what it handed back.
+#[test]
+fn claude_code_draws_each_end_where_it_hands_it_to_the_agent() {
+    let updates = claude().updates(Agent::Claude);
+    let ends = ends(&updates);
+    let lines = ends
+        .iter()
+        .map(|(line, _)| line.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        [
+            json!(["bg:b0wlj5i7x", "failed", {"kind": "command", "result": "failed", "exit_code": 255,
+                "description": "Wait for the mini build to finish", "call": "toolu_01Be27ihxeDNCRUsopdxvFiT"},
+                1795657893390_u64 /* 2026-11-26T01:51:33.390Z */, null]),
+            json!(["bg:bnuhsj785", "completed", {"kind": "command", "result": "stopped",
+                "call": "toolu_01NnsUbKS584ck8diLy4PCah"}, 1796009952136_u64 /* 2026-11-30T03:39:12.136Z */, null]),
+            json!(["bg:a05394b7a69580966", "completed", {"kind": "subagent", "result": "ended",
+                "description": "Verify external issue states", "call": "toolu_0149wngV9v7gX7WkfG4vX5u6",
+                "duration_ms": 369_651, "tool_uses": 71}, 1796047315729_u64 /* 2026-11-30T14:01:55.729Z */,
+                "All 23 issues read. 4 are fixed on main and 2 need a reply; the rest are open with no change."]),
+            json!(["bg:buchay083", "completed", {"kind": "monitor", "result": "ended",
+                "description": "live notice check: notices, stop steps, failures",
+                "call": "toolu_01Wa6ka8X2TLbA9pyYmy3V5F"}, 1796048685843_u64 /* 2026-11-30T14:24:45.843Z */, null]),
+            json!(["bg:b1xhbocol", "completed", {"kind": "command", "result": "ended", "exit_code": 0,
+                "description": "Run doc checks, the scripts test suite and actionlint",
+                "call": "toolu_01TgxeUg9VcgdPRUt5LFPxiK"}, 1796049975366_u64 /* 2026-11-30T14:46:15.366Z */, null]),
+        ]
+    );
+    // Every end the agent went on from is right above its next words.
+    for (line, next) in &ends {
+        if line[0] == "bg:bnuhsj785" {
+            continue;
+        }
+        assert_eq!(
+            next.map(|next| &next["sessionUpdate"]),
+            Some(&json!("agent_message_chunk")),
+            "{line}"
+        );
+    }
+    // The notification is never drawn as the operator's words.
+    assert!(
+        updates
+            .iter()
+            .all(|update| update["sessionUpdate"] != "user_message_chunk"),
+        "{updates:#?}"
+    );
+}
+
+/// The definition files say which agents draw the line, and every agent
+/// that proves its devices (the wait on them) proves their ends too.
+#[test]
+fn the_definition_files_say_which_agents_draw_the_line() {
+    let declared = ADAPTERS
+        .iter()
+        .filter_map(|adapter| adapter.session)
+        .filter(|format| format.reports_background_ends())
+        .collect::<Vec<_>>();
+    assert!(declared.contains(&hide_agent_adapter::SessionFormat::Claude));
+    // Every agent that proves its devices proves their ends.
+    for adapter in ADAPTERS {
+        if let Some(format) = adapter.session
+            && format.reports_wake_devices()
+        {
+            assert!(format.reports_background_ends(), "{}", adapter.id);
+        }
+    }
+}

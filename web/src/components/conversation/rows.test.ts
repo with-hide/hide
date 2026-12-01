@@ -26,6 +26,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `question:${row.line.questions.map((question) => `${question.text}=${question.answer ?? "?"}`).join("|")}`;
       case "foot":
         return `foot:${row.live?.id ?? "-"}`;
+      case "background":
+        return `background:${row.line.end.kind}:${row.line.end.result}${row.open ? ":open" : ""}`;
       default:
         return row.kind;
     }
@@ -192,5 +194,33 @@ describe("answers on a later page", () => {
     const one: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "g1", title: "ask_user_question", kind: "other", status: "pending", _meta: { hide: { question: [{ text: "배포 대상을 골라주세요", choices: ["미리보기", "운영"] }] } } };
     const grok = rowsOf([say("user_message_chunk", "배포해 줘"), one, { sessionUpdate: "tool_call_update", toolCallId: "g1", status: "completed", _meta: { hide: { answered: [{ only: true, answer: "미리보기" }] } } }]);
     expect(shape(grok)).toEqual(["user:배포해 줘", "question:배포 대상을 골라주세요=미리보기"]);
+  });
+});
+
+describe("where background work ended (the background end mockup, option A)", () => {
+  // Before, Claude Code's notice that a background command ended was dropped as injected text, and the agent's next
+  // words followed with nothing to say why it woke; now the reader's end stands as its own row at that place.
+  const started: AcpSessionUpdate = { sessionUpdate: "tool_call", toolCallId: "c1", title: "pnpm build", kind: "execute", status: "completed", rawInput: { command: "pnpm build", run_in_background: true }, _meta: { hide: { at_ms: 1_000 } } };
+  const ended = (hide: Record<string, unknown>, at = 185_000): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: "bg:t1", title: "Build", kind: "execute", status: "failed", _meta: { hide: { at_ms: at, background_end: { kind: "command", result: "failed", ...hide } as never } } });
+
+  it("draws the end as its own row right above the agent's next words, never counted in the run beside it", () => {
+    const rows = rowsOf([say("user_message_chunk", "빌드해 줘"), started, say("agent_message_chunk", "기다릴게요."), ended({ exit_code: 1, description: "Build", call: "c1" }), say("agent_message_chunk", "빌드가 실패했어요.")]);
+    expect(shape(rows)).toEqual(["user:빌드해 줘", "run:c1", "text:기다릴게요.", "background:command:failed", "text:빌드가 실패했어요."]);
+    const run = rows.find((row) => row.kind === "run");
+    expect(run?.kind === "run" && run.run.counts).toMatchObject({ commands: 1, failed: 0 });
+  });
+
+  it("names the starting call's command and how long it ran, from the record's own time when it has one", () => {
+    const line = (updates: AcpSessionUpdate[]) => threadLines(updates).find((one) => one.kind === "background");
+    expect(line([started, ended({ call: "c1" })])).toMatchObject({ command: "pnpm build", durationMs: 184_000 });
+    expect(line([started, ended({ call: "c1", duration_ms: 5_000 })])).toMatchObject({ durationMs: 5_000 });
+    // A start the thread does not hold (an older page, or none at all) leaves both unsaid, never guessed.
+    expect(line([ended({ call: "c1" })])).toMatchObject({ command: null, durationMs: null });
+  });
+
+  it("opens in place by its own key, which the next page's records do not move", () => {
+    const updates = [started, ended({ call: "c1" }), say("agent_message_chunk", "다음")];
+    const key = rowsOf(updates).find((row) => row.kind === "background")!.key;
+    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))).toContain("background:command:failed:open");
   });
 });

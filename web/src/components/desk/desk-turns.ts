@@ -95,7 +95,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
         if (!read) return;
         // The call's key in the conversation is its place in Desk's record, the reply's key and the call's id.
         const id = `${source.key}~${read.id}`;
-        segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" ? { ...read, id, at: id } : { ...read, id });
+        segment.push(read.kind === "tool" || read.kind === "hide" || read.kind === "question" || read.kind === "background" ? { ...read, id, at: id } : { ...read, id });
         return;
       }
       case "thought":

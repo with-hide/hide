@@ -32,7 +32,7 @@ import { LetterBand } from "../conversation/letter-band";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { useSentPictures } from "../../sentPictures";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
-import { LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView, ToolRunLine } from "../conversation/tool-lines";
 import { deskRows, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 
 /**
@@ -509,6 +509,8 @@ function TurnRow({ row, segment, context }: { row: ConversationRow; segment: Des
       const item = row.letter.peer ? context.items.get(row.letter.peer) : undefined;
       return item?.kind === "handed" ? <DeskLetter item={item} letter={row.letter} open={row.open} onToggle={() => context.onToggle(row.letter.key)} onOpen={actions.onHanded} /> : null;
     }
+    case "background":
+      return <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} />;
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">

@@ -43,6 +43,7 @@ pub(super) fn read(
     accounts: &Accounts,
     scope: &SessionReadScope,
     read: &ThreadRead,
+    ends: bool,
 ) -> Result<ThreadPage, ReadRefusal> {
     with_read(accounts, |connection, schema| {
         let proven = prove(
@@ -83,7 +84,7 @@ pub(super) fn read(
             }
         };
         let end = start + messages.len() as u64;
-        let mut thread = Thread::default();
+        let mut thread = Thread::new(ends);
         for message in &messages {
             draw(message, schema, &mut thread);
         }

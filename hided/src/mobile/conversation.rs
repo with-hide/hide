@@ -147,6 +147,11 @@ pub enum Form {
     /// A bundle that draws the thread with the desktop's rows: its updates,
     /// stripped (its `open` says `thread`).
     Thread,
+    /// A thread bundle that also draws where background work failed (its
+    /// `open` says `background_end` too): a failed end is sent as its kind
+    /// and result alone. Another bundle is sent no end, which it would count
+    /// as one of the run's calls.
+    ThreadEnds,
 }
 
 /// One update of the thread as it was read, by the name the phone keeps it
@@ -395,14 +400,15 @@ impl Sent {
     /// `update` as the phone is sent it: the one place an item is measured,
     /// so a page, a catch-up and a frame count the same bytes. Past
     /// [`ITEM_BYTES`] it leaves as its cut mark.
-    fn of(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Self> {
+    /// A bundle that draws no background end (`ends` false) is sent none.
+    fn of(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Option<Self> {
         let part = (update["sessionUpdate"] == "tool_call")
             .then(|| update["toolCallId"].as_str())
             .flatten()
             .and_then(|id| parts.get(id).map(|part| (wire_id(id), redact_part(part))));
         Some(
             Self {
-                update: redact(update, parts)?,
+                update: redact(update, parts, ends)?,
                 part,
             }
             .fit(),
@@ -462,9 +468,10 @@ impl Sent {
 
 /// The bytes an update takes in a frame of the thread, with the part its
 /// call made: an older phone's words take no more than the thread's pieces
-/// of them, so the same count bounds its frame.
+/// of them, and a bundle sent no background end takes no more than one sent
+/// it, so the same count bounds its frame.
 fn sent_len(update: &Value, parts: &BTreeMap<String, HideCall>) -> usize {
-    Sent::of(update, parts).map_or(0, |sent| sent.len())
+    Sent::of(update, parts, true).map_or(0, |sent| sent.len())
 }
 
 /// The bytes `entries` and their parts take in a frame of the thread.
@@ -554,7 +561,7 @@ impl Transcript {
         }
         match self.form {
             Form::Messages => self.poll_on(),
-            Form::Thread => self.poll_live(),
+            Form::Thread | Form::ThreadEnds => self.poll_live(),
         }
     }
 
@@ -1162,8 +1169,31 @@ fn redact_block(block: &Value) -> Option<Value> {
 }
 
 /// An update as a phone that reads the thread is sent it; `None` for one it
-/// has no use for.
-fn redact(update: &Value, parts: &BTreeMap<String, HideCall>) -> Option<Value> {
+/// has no use for. Where background work ended reaches a bundle that draws it
+/// (`ends`) only when it failed, as its kind and result: the phone shows the
+/// agent's words and what the operator answers, never what a tool did, and a
+/// failure is the one end the operator may act on (operator decision 12-01).
+fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Option<Value> {
+    let end = &update["_meta"]["hide"]["background_end"];
+    if !end.is_null() {
+        if !ends || end["result"] != "failed" || update["sessionUpdate"] != "tool_call" {
+            return None;
+        }
+        let mut hide = json!({"background_end": {
+            "kind": cut(end["kind"].as_str()?, NAME_CHARS),
+            "result": "failed",
+        }});
+        if let Some(at) = update["_meta"]["hide"]["at_ms"].as_u64() {
+            hide["at_ms"] = json!(at);
+        }
+        return Some(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": wire_id(update["toolCallId"].as_str()?),
+            "title": "",
+            "status": "failed",
+            "_meta": {"hide": hide},
+        }));
+    }
     match update["sessionUpdate"].as_str()? {
         kind @ ("user_message_chunk" | "agent_message_chunk") => {
             let mut out =
@@ -1270,7 +1300,7 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
         Form::Messages => {
             fields.insert("messages".to_owned(), json!(messages(&page.entries)));
         }
-        Form::Thread => {
+        Form::Thread | Form::ThreadEnds => {
             // Each update with the part it carries, as `sent_len` counted
             // them: a part goes with the call that made it.
             let mut parts = Map::new();
@@ -1278,7 +1308,7 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
                 .entries
                 .iter()
                 .filter_map(|entry| {
-                    let sent = Sent::of(&entry.update, &page.parts)?;
+                    let sent = Sent::of(&entry.update, &page.parts, form == Form::ThreadEnds)?;
                     parts.extend(sent.part);
                     Some(json!({"id": entry.id, "update": sent.update}))
                 })
@@ -2544,7 +2574,7 @@ mod tests {
                     }
                 };
                 update["_meta"]["hide"]["unknown"] = json!(wide(next(MESSAGE_CHARS)));
-                let sent = Sent::of(&update, &parts).unwrap();
+                let sent = Sent::of(&update, &parts, true).unwrap();
                 assert!(sent.len() <= ITEM_BYTES, "{} bytes", sent.len());
                 // Whatever an item holds, what leaves of it fits.
                 let raw = Sent {
@@ -2707,5 +2737,81 @@ mod tests {
         let letter = &fields["updates"][0]["update"];
         assert_eq!(letter["_meta"]["hide"]["origin"], "letter");
         assert_eq!(letter["_meta"]["hide"]["from"], "m110-mini-journey");
+    }
+
+    /// Where background work ended reaches a phone only when it failed, as
+    /// its kind and result: never its description, command, exit code or
+    /// what a subagent handed back, never a success, and nothing at all to a
+    /// bundle that would count it as one of the run's calls.
+    #[test]
+    fn a_background_end_reaches_a_phone_that_draws_it_only_as_a_failures_kind_and_result() {
+        let end = |result: &str| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": "bg:b0wlj5i7x", "title": "Wait for the build",
+                "kind": "execute", "status": if result == "failed" { "failed" } else { "completed" },
+                "content": [{"type": "content", "content": {"type": "text", "text": "secret output"}}],
+                "_meta": {"hide": {"at_ms": 7, "background_end": {"kind": "command", "result": result,
+                    "exit_code": 255, "description": "Wait for the build", "call": "toolu_1"}}}})
+        };
+        let parts = BTreeMap::new();
+        assert_eq!(
+            redact(&end("failed"), &parts, true),
+            Some(
+                json!({"sessionUpdate": "tool_call", "toolCallId": wire_id("bg:b0wlj5i7x"), "title": "",
+                "status": "failed", "_meta": {"hide": {"at_ms": 7, "background_end": {"kind": "command", "result": "failed"}}}})
+            )
+        );
+        assert_eq!(redact(&end("ended"), &parts, true), None);
+        assert_eq!(redact(&end("stopped"), &parts, true), None);
+        assert_eq!(redact(&end("failed"), &parts, false), None);
+    }
+
+    /// A Claude Code session's background end, read from its own record,
+    /// reaches the frame of a phone that says it draws one, and no other.
+    #[test]
+    fn a_claude_code_background_failure_reaches_only_a_phone_that_draws_it() {
+        let session = Session::new(&[]);
+        let notice = |status: &str, summary: &str, id: &str| {
+            format!(
+                "<task-notification>\n<task-id>{id}</task-id>\n<tool-use-id>toolu_{id}</tool-use-id>\n<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>"
+            )
+        };
+        session.append(&[
+            session.record(
+                "user",
+                json!(notice(
+                    "failed",
+                    "Background command \"Build\" failed with exit code 1",
+                    "b1"
+                )),
+                1,
+            ),
+            session.record(
+                "user",
+                json!(notice(
+                    "completed",
+                    "Background command \"Lint\" completed (exit code 0)",
+                    "b2"
+                )),
+                2,
+            ),
+        ]);
+        let ends = |form: Form| {
+            let (_, page) = session.open(form);
+            fields(&page, form, json!({}))["updates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|entry| {
+                    entry["update"]["_meta"]["hide"]
+                        .get("background_end")
+                        .cloned()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ends(Form::ThreadEnds),
+            [json!({"kind": "command", "result": "failed"})]
+        );
+        assert!(ends(Form::Thread).is_empty());
     }
 }

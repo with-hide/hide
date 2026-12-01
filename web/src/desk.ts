@@ -324,8 +324,25 @@ export type AcpMeta = {
     question?: { text: string; choices: string[]; id?: string }[];
     answers?: (string | null)[];
     answered?: { id?: string; text?: string; index?: number; only?: true; answer: string }[];
+    background_end?: BackgroundEnd;
   };
 } | null;
+
+/**
+ * Where an agent's background work ended, as its reader read it from the agent's own record
+ * (`hide_session::thread::build::Thread::background_end`): what ended and how, and each other value only when the
+ * record carries it. The phone is sent a failure's kind and result alone.
+ */
+export type BackgroundEnd = {
+  kind: "command" | "subagent" | "monitor";
+  result: "ended" | "failed" | "stopped";
+  exit_code?: number;
+  duration_ms?: number;
+  description?: string;
+  /** The call that started the work. */
+  call?: string;
+  tool_uses?: number;
+};
 
 /** A letter's kind, as `hide letter send --kind` types it and its envelope or doorbell line names it. */
 export const LETTER_KINDS = ["request", "reply", "report", "progress", "block", "watch"] as const;
@@ -422,7 +439,14 @@ export type ThreadLine =
    */
   | { kind: "question"; id: string; at: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }
   /** `command` is what the session typed, when the call carries it; `at` is the call's lasting place, as a tool line's. */
-  | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null };
+  | { kind: "hide"; id: string; at: string; part: ThreadHidePart; command: string | null }
+  /**
+   * Where background work the session started ended (`BackgroundEnd`), at the place its record says, standing on its
+   * own between the runs. `command` is the starting call's command and `durationMs` how long it ran: the record's own
+   * time, else from the starting call's time to the end's, when the thread holds that call. `output` is what a
+   * subagent handed back.
+   */
+  | { kind: "background"; id: string; at: string; end: BackgroundEnd; command: string | null; durationMs: number | null; output: string | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -561,6 +585,16 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         return;
       }
       case "tool_call": {
+        const end = update._meta?.hide?.background_end;
+        if (end) {
+          const call = end.call === undefined ? undefined : calls.get(end.call);
+          const endedAt = update._meta?.hide?.at_ms;
+          const startedAt = call?.startedAtMs;
+          const durationMs = end.duration_ms ?? (endedAt != null && startedAt != null && endedAt >= startedAt ? endedAt - startedAt : null);
+          const output = (update.content ?? []).flatMap((item) => (item.type === "content" ? [textOf(item.content)] : [])).join("\n");
+          lines.push({ kind: "background", id: update.toolCallId, at: id, end, command: call?.input ?? null, durationMs, output: output || null });
+          return;
+        }
         const part = parts[update.toolCallId];
         if (part) {
           // Every reader titles a shell call by its command, whatever input it keeps (Codex's `cmd`, Antigravity's `CommandLine`, none at all).

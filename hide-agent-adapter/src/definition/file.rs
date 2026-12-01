@@ -88,6 +88,13 @@ pub struct Session {
     /// no record when a command ends.
     #[serde(default)]
     pub wake_devices: bool,
+    /// The session records say where background work the agent started
+    /// ended (a command, a subagent, a monitor), so its conversation draws
+    /// one line there (`hide_session::thread`, `_meta.hide.background_end`).
+    /// An agent whose records prove its devices proves their ends too, so
+    /// `wake_devices` needs this.
+    #[serde(default)]
+    pub background_ends: bool,
 }
 
 /// The keys that interrupt a turn the agent is working on (`[interrupt]`),
@@ -716,6 +723,14 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if origin == Origin::User && file.session.is_some() {
         return Err(format!("{name}: session is for the built-in agents' files"));
+    }
+    if file
+        .session
+        .is_some_and(|session| session.wake_devices && !session.background_ends)
+    {
+        return Err(format!(
+            "{name}: session.wake_devices proves the ends it waits on, so it needs session.background_ends"
+        ));
     }
     if let Some(display) = &file.name
         && (display.trim().is_empty()
