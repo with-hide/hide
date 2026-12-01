@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
 use super::{GUEST, Socket, StopOnDrop, Terminal, WITHIN, Window, host_env, pair_by_link};
 
 /// The guest daemon's port and token, as its state file says.
-fn daemon_of(terminal: &Terminal) -> (u16, String) {
+pub(super) fn daemon_of(terminal: &Terminal) -> (u16, String) {
     let state = hided::state_file::read_state(&terminal.state)
         .unwrap()
         .expect("the guest daemon is running");
@@ -43,7 +43,7 @@ async fn get(port: u16, path: &str, token: Option<&str>) -> (u16, String) {
 }
 
 /// The key the guest lists its one paired machine under.
-fn host_key(guest: &Terminal) -> String {
+pub(super) fn host_key(guest: &Terminal) -> String {
     let peers = guest.peers();
     let [peer] = peers.as_slice() else {
         panic!("one paired machine: {peers:?}")
@@ -71,7 +71,7 @@ async fn view_socket(port: u16, token: &str, host: &str, key: &str) -> Result<So
 
 /// The desktop's view socket on the guest daemon, its handshake sent as a
 /// page that holds no token of the host sends it.
-async fn open_view(port: u16, token: &str, host: &str, key: &str) -> Socket {
+pub(super) async fn open_view(port: u16, token: &str, host: &str, key: &str) -> Socket {
     open_view_saying(port, token, host, key, json!({})).await
 }
 
@@ -126,7 +126,7 @@ async fn counted_becomes(running: &hided::RunningDaemon, count: &str, wanted: u6
     }
 }
 
-async fn send(socket: &mut Socket, kind: &str, payload: Value) {
+pub(super) async fn send(socket: &mut Socket, kind: &str, payload: Value) {
     socket
         .send(Message::Text(
             json!({"schema_version": hide_core::SCHEMA_VERSION, "kind": kind, "payload": payload})
@@ -138,7 +138,11 @@ async fn send(socket: &mut Socket, kind: &str, payload: Value) {
 }
 
 /// The frames the view is sent until `wanted` takes one.
-async fn until(socket: &mut Socket, what: &str, wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+pub(super) async fn until(
+    socket: &mut Socket,
+    what: &str,
+    wanted: impl Fn(&Value) -> bool,
+) -> Vec<Value> {
     let deadline = Instant::now() + WITHIN;
     let mut seen = Vec::new();
     loop {
