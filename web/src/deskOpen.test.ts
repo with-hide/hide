@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createActions } from "./actions";
 import { deskOpenSend, type DeskOpen } from "./deskDesk";
+import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "./deskThreadCall";
 import { DESK_ROOM_CLOSED, deskShown, panelPlace } from "./deskRoom";
 import type { Checkout, DeskOutput, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
@@ -144,10 +145,35 @@ describe("what Desk opens on its own desk", () => {
     expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
   });
 
-  it("opens a sidebar row's session beside Desk while Desk is in front, and its tab on a ⌘-click or from any other caller (B3, B5, review O1)", () => {
+  it("opens a sidebar row's session beside Desk while Desk is in front, and its tab on a ⌘-click or from any other caller (B3, B5, review O1)", async () => {
+    // No card names the session, so the core answers which thread started it (hide-bot-threads B15, review round 1 O3).
+    const reads: unknown[] = [];
+    configureDeskThreadCalls((event) => {
+      const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
+      reads.push(call);
+      queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value: { row: { number: 7 } } }));
+      return true;
+    });
     actions.openSidebarRow("p-session");
-    expect(useUiStore.getState().deskRoom.session).toBe("p-session");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    configureDeskThreadCalls(null);
+    expect(reads).toEqual([{ read: { pane: "p-session" } }]);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "p-session", thread: 7 });
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    // A thread opened while the core answered stays: the late answer opens nothing.
+    actions.deskCloseSession();
+    let answer: () => void = () => undefined;
+    configureDeskThreadCalls((event) => {
+      const { request_id } = (event as unknown as { payload: { request_id: string } }).payload;
+      answer = () => receiveDeskThreadResult({ request_id, ok: true, value: { row: { number: 7 } } });
+      return true;
+    });
+    actions.openSidebarRow("p-session");
+    actions.openDeskThread(3);
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    configureDeskThreadCalls(null);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ session: null, thread: 3 });
     // ⌥ number, a notification or another computer open the agent's tab, never beside Desk.
     actions.deskCloseSession();
     actions.openListedAgent("p-session");

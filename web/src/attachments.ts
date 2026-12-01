@@ -89,7 +89,7 @@ function rememberComposer(requestId: string): void {
 /**
  * Desk's composer (PRD desk-2-ui B41): stages the files of one message to
  * Desk's agent as a thread input's are, `<request>-<index>` each, and answers
- * the request and stages its `desk_send` names; `refused` when a cap refuses
+ * the request and stages its Hide Bot post or reply names; `refused` when a cap refuses
  * the files before a byte leaves the page, null when there is no connection.
  * hided's own refusal reaches the composer as `composerRefusal` under the
  * request.

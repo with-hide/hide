@@ -783,7 +783,6 @@ impl Runtime {
                 .threads
                 .line(number)
                 .is_some_and(|line| has_work(line, fact(number)))
-                || self.desk_transition_keeps(number)
         };
         let kept: Vec<u64> = self
             .desk

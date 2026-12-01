@@ -341,7 +341,7 @@ it("keeps the words and says why when the pane refused them, and holds send whil
   expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe("The session is asleep: wake it to send");
 
   await act(async () => useShellStore.setState({ sessionThread: section({ pane: "changed" }) }));
-  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe("This pane runs another session now: this thread sends nothing there");
+  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe("This terminal runs another session now: nothing is sent there from here");
   expect(container.querySelector<HTMLButtonElement>('[data-desk-composer-send="true"]')?.disabled).toBe(true);
   await enter();
   expect(events).toHaveLength(1);
@@ -399,7 +399,7 @@ it("gets its words back when the core answers them as closed on another pane's t
   // Another window opened another pane's thread before the core took the words.
   await act(async () => completeInput(section({ generation: 5, pane_id: "w1:p9", input: { request_id: request, state: "refused", reason: "closed" } })));
   expect(box().value).toBe("계속");
-  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe("This thread is not open");
+  expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe("This session is not open");
 });
 
 it("asks for the page before once per state the core shows, a failed read included", async () => {

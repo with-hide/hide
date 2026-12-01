@@ -573,7 +573,6 @@ mod tests {
         // The same session resumed in p5.
         runtime.snapshot.navigator.agents = vec![row("p5", SESSION)];
         runtime.refresh_desk_jobs();
-        runtime.compose_desk();
         let jobs = runtime.snapshot.desk_jobs.as_ref().unwrap();
         assert!(
             jobs.records.is_empty(),
@@ -593,8 +592,8 @@ mod tests {
                 .any(|card| card.pane_id.as_deref() == Some("p5")),
             "its hover card is the live row's"
         );
-        let desk = runtime.snapshot.desk.as_ref().unwrap();
-        let Some(DeskItem::Reply { mentions, .. }) = desk.conversation.items.last() else {
+        let items = super::super::tests::items(&runtime);
+        let Some(DeskItem::Reply { mentions, .. }) = items.last() else {
             panic!("no reply");
         };
         let live = row("p5", SESSION);

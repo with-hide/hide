@@ -1484,7 +1484,7 @@ mod tests {
     use crate::desk::DeskPlaces;
     use crate::model::DeskHostState;
     use crate::model::{DeskItem, DeskNotice};
-    use crate::runtime::desk::tests::{event, items, opened, runtime, sends, sent};
+    use crate::runtime::desk::tests::{event, items, opened, runtime, say, sends, sent};
 
     /// The variable that puts this test binary in a waiting process's role.
     const IDLE: &str = "HIDE_CORE_DESK_IDLE_PROCESS";
@@ -1591,10 +1591,10 @@ mod tests {
             "desk_select",
             json!({"agent": adapter.as_str()}),
         );
-        event(&mut runtime, "desk_send", json!({"text": "one"}));
+        say(&mut runtime, json!({"text": "one"}));
         let one = sent(&received);
         opened(&mut runtime, adapter);
-        event(&mut runtime, "desk_send", json!({"text": "two"}));
+        say(&mut runtime, json!({"text": "two"}));
         (Arc::new(Mutex::new(runtime)), received, one.tag)
     }
 
@@ -1780,7 +1780,7 @@ mod tests {
                 .snapshot
                 .desk_live
                 .as_ref()
-                .and_then(|live| live.step)
+                .and_then(|live| live.threads.get(&1).and_then(|turn| turn.step))
         };
         use crate::model::DeskStepKind;
 
@@ -1897,6 +1897,7 @@ mod tests {
             .desk_live
             .as_ref()
             .unwrap()
+            .threads[&1]
             .lines
             .clone();
         let [

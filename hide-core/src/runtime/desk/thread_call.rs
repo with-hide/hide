@@ -57,6 +57,10 @@ impl Runtime {
         match call {
             DeskThreadCall::Send(send) => {
                 let check = send.check;
+                // Only a window's box sends one, after hided's check.
+                if !check {
+                    self.note_operator_active(crate::product_analytics::ActiveSurface::Desktop);
+                }
                 let thread = send.thread;
                 let sent = self.desk_thread_send(send).map_err(|code| {
                     match thread {
@@ -355,7 +359,7 @@ impl Runtime {
             .iter()
             .map(|item| (*item).clone())
             .collect();
-        self.desk_fill_chips(&mut page_items, None);
+        self.desk_fill_chips(&mut page_items);
         let index = self.desk_card_index();
         let mut cards = self.desk_thread_cards(&index, &line.spawned);
         let spawned = line
@@ -560,13 +564,12 @@ mod tests {
         let mut stored = desk.restore();
         stored.settings.enabled = true;
         let dir = layout::desk_threads_dir(&state);
-        let mut restored = thread_store::restore(
+        let restored = thread_store::restore(
             &dir,
             &layout::desk_store(&state),
             &layout::desk_store_backup(&state),
             &mut stored,
         );
-        crate::runtime::desk_transition_restore(&dir, &mut restored);
         runtime.install_desk_store(desk, stored, ThreadStore::new(dir), restored);
         // A later start reads the choice the first one kept.
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));

@@ -1,5 +1,6 @@
-import { ArrowLeftRightIcon, ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { HideBotFace } from "../../AgentMark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine } from "../../desk";
 import { approvalButtons, chipMention, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
@@ -54,6 +55,15 @@ export function MentionText({ text, mentions, token = namedMention, onMention }:
  */
 export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; onPress?: () => void }) {
   const { t } = useInterfaceTranslation();
+  const gone = useContext(GoneThreads);
+  if (mention.kind === "thread") {
+    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, its number and title; one the core no longer keeps is dimmed and opens nothing.
+    const lead = <HideBotFace className="size-(--size-icon-sm)" />;
+    const name = `${mention.id} ${mention.name}`;
+    return onPress && !gone.has(Number(mention.id))
+      ? <MentionChip kind="thread" name={name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
+      : <span className={cn(gone.has(Number(mention.id)) && "opacity-(--opacity-secondary)")} title={gone.has(Number(mention.id)) ? t("desk.mention.threadGone") : undefined} data-desk-thread-chip-gone={gone.has(Number(mention.id)) ? "true" : undefined}><MentionChip kind="thread" name={name} lead={lead} /></span>;
+  }
   if (mention.kind === "session") return <SessionChip session={{ name: mention.name, mark: mention.mark ?? null, agent_kind: mention.agent_kind ?? null, pane_id: mention.id }} onPress={onPress} />;
   const lead = <HouseIcon aria-hidden="true" className="size-(--size-icon-sm)" />;
   return onPress
@@ -61,8 +71,19 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
     : <MentionChip kind="project" name={mention.name} lead={lead} />;
 }
 
+/** The threads a page names that the core no longer keeps (`DeskThreadPage.gone_threads`), whose chips are dimmed and open nothing (B20). */
+export const GoneThreads = createContext<ReadonlySet<number>>(new Set());
+
 /** The operator's own words, the one thing drawn as a bubble (B7, D-75), its files above it; a message offers no `복사` for now (operator decision 2026-11-27). */
-export function DeskUserMessage({ text, mentions, attachments = [], onMention }: { text: string; mentions: readonly DeskMention[]; attachments?: readonly DeskAttachment[]; onMention?: (mention: DeskMention) => void }) {
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention }: {
+  text: string;
+  mentions: readonly DeskMention[];
+  attachments?: readonly DeskAttachment[];
+  /** A reply waiting for the turn before it (Doop YouBubble `queued`, frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
+  queued?: { onCancel: () => void };
+  onMention?: (mention: DeskMention) => void;
+}) {
+  const { t } = useInterfaceTranslation();
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
   // Desk's files are kept on this machine; a picture this window holds no thumbnail of is read back from there.
   const files = useSentPictures(sent, null);
@@ -74,9 +95,18 @@ export function DeskUserMessage({ text, mentions, attachments = [], onMention }:
     </p>
   ) : null;
   return (
-    <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user">
-      <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
-      {bubble}
+    <div className="flex min-w-0 flex-col items-end gap-xs" data-desk-item="user" data-desk-thread-queued={queued ? "true" : undefined}>
+      <div className={cn("flex min-w-0 flex-col items-end gap-xs", queued && "opacity-(--opacity-secondary)")}>
+        <SentAttachments files={files} onOpen={openPicture ? (index) => { const at = pictures.files[index]; if (at != null) openPicture(pictures.images, at); } : undefined} />
+        {bubble}
+      </div>
+      {queued ? (
+        <p className="flex items-center gap-xs text-caption text-muted-foreground">
+          <StatusMark mark="quiet" read />
+          {t("desk.panel.queuedBubble")}
+          <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button>
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -192,12 +222,6 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
   retry: "desk.action.retry",
   restart: "desk.action.restart",
   reinstall: "desk.action.reinstall",
-};
-
-const SWITCH_WORDS: Record<Extract<DeskItem, { kind: "switch" }>["carried"], MessageKey> = {
-  all: "desk.switch.carried",
-  trimmed: "desk.switch.trimmed",
-  none: "desk.switch.none",
 };
 
 /**
@@ -560,8 +584,6 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     switch (item.kind) {
       case "user":
         return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} />;
-      case "switch":
-        return <MarkerLine icon={<ArrowLeftRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="switch">{item.from === null ? t("desk.switch.start", { to: agentProductName(item.to) }) : t(SWITCH_WORDS[item.carried], { from: agentProductName(item.from), to: agentProductName(item.to) })}</MarkerLine>;
       case "model":
         return <MarkerLine icon={<SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />} data-desk-item="model">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</MarkerLine>;
       case "approval":
@@ -603,9 +625,9 @@ const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
 /**
- * The empty Desk (D-68, B2, D-75): what Desk does in a line, three examples
- * as plain rows a press sends, and while threads run their real marks and
- * counts with the way to them. ◆ stays in the sidebar (D-38).
+ * Hide Bot with no thread yet (D-68, B2, D-75; hide-bot-threads B5): what it
+ * does in a line, three examples as plain rows a press posts, and while
+ * sessions run their real marks and counts with the way to them.
  */
 export function DeskEmpty({ working, asking, onExample }: { working: number; asking: number; onExample: (text: string) => void }) {
   const { t } = useInterfaceTranslation();

@@ -12431,18 +12431,6 @@ mod wire_enum_tests {
         checked.insert("desk_agent_state");
         assert_wire(
             &contract,
-            "desk_host_state",
-            &[
-                DeskHostState::Idle,
-                DeskHostState::Starting,
-                DeskHostState::Ready,
-                DeskHostState::Thinking,
-                DeskHostState::Stopped,
-            ],
-        );
-        checked.insert("desk_host_state");
-        assert_wire(
-            &contract,
             "desk_reply_state",
             &[DeskReplyState::Done, DeskReplyState::Stopped],
         );

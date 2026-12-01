@@ -397,7 +397,7 @@ describe("recent place cycle: missions, automations and Desk", () => {
     expect(rows["mission:m-here"]).toMatchObject({ title: "payments refactor", kind: "mission", detail: { kind: "mission", project: "fixture", status: "running" }, chip: null, target: { kind: "mission", missionId: "m-here" } });
     expect(rows["mission:m-mini"]).toMatchObject({ title: "remote release", detail: { kind: "mission", project: "api", status: "merge_wait" }, chip: { label: "mini", local: false } });
     expect(rows["automation:auto-1"]).toMatchObject({ title: "morning issues", kind: "automation", detail: { kind: "automation", unseen: 2 }, chip: null, target: { kind: "automation", automationId: "auto-1" } });
-    expect(rows["desk"]).toMatchObject({ kind: "desk", detail: { kind: "desk", asking: 0 }, target: { kind: "desk" } });
+    expect(rows["desk"]).toMatchObject({ kind: "desk", detail: { kind: "desk", unread: false }, target: { kind: "desk" } });
     // A mission or automation the core no longer lists, and Desk switched off, are no rows.
     rest.missions = { items: rest.missions!.items.filter((row) => row.id !== "m-mini") } as never;
     useShellStore.setState({ automations: { items: [], unseen: 0 } as never, desk: { settings: { enabled: false } } as never });

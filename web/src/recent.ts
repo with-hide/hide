@@ -21,7 +21,7 @@
 // screen it shows, but the core keeps the order (`ui_state.recent_places`)
 // and saves it, so the cycle survives a reload and a restart.
 
-import { askingCount, deskOn } from "./desk";
+import { deskOn } from "./desk";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
 import { cardTitle } from "./cardTitle";
@@ -430,7 +430,7 @@ export type CycleDetail =
   /** The automation kind's word, then how many of its runs were not looked at. */
   | { kind: "automation"; unseen: number }
   /** How many of Desk's sessions ask the operator. */
-  | { kind: "desk"; asking: number }
+  | { kind: "desk"; unread: boolean }
   | { kind: "text"; text: string };
 
 /** What a switcher row draws and what committing it names. */
@@ -541,7 +541,7 @@ export function placeItem(rest: SnapshotRest | null, place: RecentPlace): CycleI
     case "desk": {
       const state = useShellStore.getState();
       if (!deskOn(state.desk)) return null;
-      return { key, title: "", detail: { kind: "desk", asking: askingCount(state.deskJobs?.jobs ?? []) }, kind: "desk", chip: null, agent: null, target: { kind: "desk" } };
+      return { key, title: "", detail: { kind: "desk", unread: state.deskThreads?.unread ?? false }, kind: "desk", chip: null, agent: null, target: { kind: "desk" } };
     }
   }
 }

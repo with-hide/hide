@@ -130,7 +130,7 @@ function SceneSidebar({ jobs, selected }: { jobs: readonly DeskJob[]; selected: 
   const projects = [...new Set(jobs.map((job) => job.project.label))];
   return (
     <aside className="flex w-(--size-sidebar-ideal) shrink-0 flex-col gap-xs border-r border-sidebar-border bg-sidebar px-xs py-sm text-sidebar-foreground" data-desk-scene-sidebar="true">
-      <SidebarHeader desk={{ selected: selected === null, asking: askingCount(jobs), chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
+      <SidebarHeader desk={{ selected: selected === null, unread: false, chord: null, onOpen: noop }} searchChord={null} onSearch={noop} />
       {projects.map((project) => {
         const rows = jobs.filter((job) => job.project.label === project && job.state !== "moved_out");
         return (

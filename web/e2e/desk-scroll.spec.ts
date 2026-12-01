@@ -19,7 +19,7 @@ import { enterWorkspace } from "./wire";
 const PAIRS = 24;
 const words = (n: number) => Array.from({ length: 4 }, (_, line) => `${n}번째 답의 ${line + 1}번째 줄: 지금 돌고 있는 세션과 미션을 정리해서 알려 드려요.`).join("\n\n");
 
-/** Desk's store with a conversation long enough to scroll, Desk switched on. */
+/** An older Desk's store with a conversation long enough to scroll, switched on: Hide Bot reads it as thread 1. */
 function deskStore(): string {
   const items = Array.from({ length: PAIRS }, (_, n) => [
     { kind: "user", id: 2 * n + 1, text: `${n + 1}번째 질문`, at_ms: 1_000 + n, mentions: [] },
@@ -74,7 +74,7 @@ async function wheel(page: Page, box: Locator, delta: number) {
   await expect.poll(() => box.evaluate((element) => element.scrollTop)).not.toBe(before);
 }
 
-/** Leaves Desk for the place before it with the recent-place chord, then comes back to Desk with it. */
+/** Leaves Hide Bot for the place before it with the recent-place chord, then comes back to Hide Bot with it. */
 async function awayAndBack(page: Page) {
   await page.keyboard.press(chord("recent_area_tab"));
   await expect(page.locator("[data-desk-screen]")).toHaveCount(0);
@@ -82,7 +82,7 @@ async function awayAndBack(page: Page) {
   await expect(page.locator("[data-desk-screen]")).toBeVisible();
 }
 
-test("Desk's conversation comes back to the answer the operator was reading after ⌃⇥ away and back, and to its foot when they read there", async ({ page }) => {
+test("a Hide Bot thread's replies come back to the answer the operator was reading after ⌃⇥ away and back, and to their foot when they read there", async ({ page }) => {
   test.setTimeout(120_000);
   const engine = await startFixture();
   const first = await startHided(engine, "desk-scroll-desk");
@@ -99,9 +99,11 @@ test("Desk's conversation comes back to the answer the operator was reading afte
     const places = () => (JSON.parse(fs.readFileSync(path.join(daemon.stateDir, "core-state.json"), "utf8")) as { recent_places?: unknown[] }).recent_places;
     await expect.poll(() => places()?.[0]).toEqual({ kind: "pane", pane_id: engine.panes[0] });
     await page.locator("[data-desk-sidebar-row]").click();
-    const box = page.locator("[data-desk-chat-scroll]");
+    // The older conversation is thread 1, its first post the thread's head and the rest its replies.
+    await page.locator('[data-desk-thread-open="1"]').click();
+    const box = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]');
     await expect(box.locator(`[data-scroll-anchor="${2 * PAIRS}"]`)).toBeVisible();
-    // Desk opens at its foot; the operator scrolls up to read an older answer.
+    // The replies open at their foot; the operator scrolls up to read an older answer.
     await expect.poll(() => footDistance(box)).toBeLessThan(48);
     await wheel(page, box, -2_400);
     const reading = await placeIn(box);
@@ -122,7 +124,7 @@ test("Desk's conversation comes back to the answer the operator was reading afte
   }
 });
 
-test("the session beside Desk comes back to the turn the operator was reading after ⌃⇥ away and back", async ({ page }) => {
+test("the session beside Hide Bot comes back to the turn the operator was reading after ⌃⇥ away and back", async ({ page }) => {
   // Pi's stand-in reports its session for a Unix shell, as desk-room.spec.ts's Pi tests, so no Windows lane runs this.
   test.setTimeout(150_000);
   const engine = await startFixture({ agents: false });

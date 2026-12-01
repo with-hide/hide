@@ -7,14 +7,20 @@
 // Change mode, Disconnect, and how many agents and missions it started. Every
 // value is the core's `access` section, every press one `access_*` event or,
 // for a code, one `access_call` (`accessCall.ts`); a request reaches the
-// operator here only, never as a turn, a badge or a notice (D-24).
+// operator here only, never as a turn, a badge or a notice (D-24). Above
+// them stands Hide Bot, the bot built into Hide (PRD hide-bot-threads D-24,
+// B49): on or off as Labs has it, never counted in the bots' cap, and a press
+// goes to Settings › Labs.
 
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { callAccess, type MadeBot } from "../accessCall";
 import type { Actions } from "../actions";
 import { BOT_MODES, type BotModeKind } from "../bots";
 import { BotFace } from "../components/bot-mark";
+import { HideBotFace } from "../AgentMark";
+import { deskOn } from "../desk";
+import { RowButton } from "../components/ui/row-button";
 import { useMinuteClock, useRemaining } from "../components/elapsed";
 import { Group, Note } from "../components/settings-rows";
 import { Badge } from "../components/ui/badge";
@@ -59,6 +65,7 @@ export function ExternalToolsTab({ actions }: { actions: Actions }) {
   if (!access) return <Note tone="pending">{t("externalTools.connecting")}</Note>;
   return (
     <div data-external-tools="true">
+      <HideBotRow machine={machine} actions={actions} />
       {own && invites.length > 0 ? (
         <Group title={t("externalTools.invites.title")} caption={String(invites.length)} data-access-invite-count={String(invites.length)}>
           {invites.map((invite) => <InviteRow key={invite.id} invite={invite} machine={sentenceMachine} actions={actions} onShow={show} />)}
@@ -87,6 +94,34 @@ export function ExternalToolsTab({ actions }: { actions: Actions }) {
       {creating ? <CreateDialog onClose={() => setCreating(false)} onMade={(made) => { setCreating(false); show(made); }} /> : null}
       {shown ? <SentenceDialog bot={shown.bot} machine={sentenceMachine} actions={actions} onClose={() => setShown(null)} /> : null}
     </div>
+  );
+}
+
+/** Hide Bot's own row (D-24, B49): its face, `내장`, on or off, where it runs and the threads in progress; a press opens Labs. */
+function HideBotRow({ machine, actions }: { machine: string; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const on = useShellStore((s) => deskOn(s.desk));
+  const active = useShellStore((s) => s.deskThreads?.counts.active ?? 0);
+  const line = [t(on ? "desk.bots.on" : "desk.bots.off"), t("desk.bots.runs", { machine }), on && active > 0 ? t("desk.bots.active", { count: active }) : null].filter(Boolean);
+  return (
+    <Group data-access-hide-bot={on ? "on" : "off"}>
+      <RowButton className="flex flex-wrap items-center gap-x-md gap-y-xs rounded-none px-md py-sm text-left" onClick={() => actions.openSettings("labs")} data-access-hide-bot-open="true">
+        <span className="flex size-(--size-icon-button-standard) shrink-0 items-center justify-center rounded-md bg-secondary"><HideBotFace /></span>
+        <span className="flex min-w-0 flex-1 flex-col gap-xxs">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs">
+            <span className="text-subhead font-medium text-foreground">{t("desk.name")}</span>
+            <Badge variant="secondary">{t("desk.bots.builtIn")}</Badge>
+          </span>
+          <span className="break-words text-body text-muted-foreground" data-access-hide-bot-line="true">
+            {line.map((piece, index) => <span key={index}>{index > 0 ? " · " : ""}<span className="whitespace-nowrap">{piece}</span></span>)}
+          </span>
+        </span>
+        <span className="ml-auto inline-flex items-center gap-xxs text-caption text-subtle-foreground">
+          {t("desk.bots.labs")}
+          <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+        </span>
+      </RowButton>
+    </Group>
   );
 }
 

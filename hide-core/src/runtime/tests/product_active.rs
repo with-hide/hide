@@ -21,6 +21,13 @@ fn dispatch(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bo
     )
 }
 
+/// A post in Hide Bot's box, as a window's call sends it once hided checked it.
+fn post(runtime: &mut Runtime, text: &str) {
+    runtime.start_test_desk();
+    let call = serde_json::from_value(json!({"send": {"text": text}})).unwrap();
+    let _ = runtime.desk_thread_call(call);
+}
+
 /// A runtime started again on the state file at `path`.
 fn restarted(path: &std::path::Path) -> Runtime {
     Runtime::new(
@@ -68,7 +75,7 @@ fn the_first_operator_action_of_a_utc_day_counts_once_per_surface() {
     typed_into(&mut runtime, "w1:p1", false);
     assert_eq!(statistics.take(), [active(ActiveSurface::Desktop)]);
     typed_into(&mut runtime, "w1:p1", true);
-    dispatch(&mut runtime, "desk_send", json!({"text": "what runs now?"}));
+    post(&mut runtime, "what runs now?");
     assert_eq!(statistics.take(), []);
 
     runtime.note_operator_active(ActiveSurface::Phone);
@@ -95,7 +102,7 @@ fn the_first_operator_action_of_a_utc_day_counts_once_per_surface() {
     std::fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
     let mut runtime = restarted(&path);
     runtime.install_product_analytics(statistics.clone());
-    dispatch(&mut runtime, "desk_send", json!({"text": "what runs now?"}));
+    post(&mut runtime, "what runs now?");
     typed_into(&mut runtime, "w1:p1", false);
     runtime.note_operator_active(ActiveSurface::Phone);
     assert_eq!(
