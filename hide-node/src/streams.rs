@@ -424,6 +424,17 @@ pub struct NodeOutput {
     started: Arc<Mutex<Option<Pipe>>>,
 }
 
+/// A write after the link's lines stopped being written to the carrier (the
+/// answer to the core's `Hello` could not start the link's streams): the
+/// writer says so, as a write on any ended link does, and never unwinds the
+/// thread that logs to it.
+fn carrier_gone() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::BrokenPipe,
+        "the link's lines are no longer written to the carrier",
+    )
+}
+
 enum Writing {
     Lines(Option<Box<dyn Write + Send>>),
     Streams(BlockingWriter<PipeSend>),
@@ -440,10 +451,10 @@ impl Write for NodeOutput {
 
     fn flush(&mut self) -> io::Result<()> {
         let flushed = match &mut self.to {
-            Writing::Lines(lines) => lines
-                .as_mut()
-                .expect("lines are written to the carrier")
-                .flush(),
+            Writing::Lines(lines) => match lines.as_mut() {
+                Some(lines) => lines.flush(),
+                None => Err(carrier_gone()),
+            },
             Writing::Streams(lines) => lines.flush(),
         };
         if flushed.is_err() {
@@ -478,7 +489,10 @@ impl NodeOutput {
     fn write_on(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let lines = match &mut self.to {
             Writing::Streams(lines) => return lines.write_all(bytes).map(|()| bytes.len()),
-            Writing::Lines(lines) => lines.as_mut().expect("lines are written to the carrier"),
+            Writing::Lines(lines) => match lines.as_mut() {
+                Some(lines) => lines,
+                None => return Err(carrier_gone()),
+            },
         };
         // Whole lines are looked at only while the core's `Hello` waits for
         // its answer: before it nothing decides, and after it nothing can.
