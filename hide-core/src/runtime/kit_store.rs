@@ -350,9 +350,9 @@ impl Runtime {
     ) -> Result<std::sync::mpsc::Receiver<Result<hide_kit::store::StoreExport, String>>, String>
     {
         let machine = self.peer_keyed(key)?;
-        crate::access::settings_admit(machine)?;
-        if let Some(cause) = self.kit_view(self.node.as_str()).unavailable {
-            return Err(format!("kit_unavailable:{}", cause.as_str()));
+        crate::access::settings_admit(machine).map_err(str::to_owned)?;
+        if self.kit_view(self.node.as_str()).unavailable.is_some() {
+            return Err("kit_unavailable".to_owned());
         }
         let (answer, answered) = std::sync::mpsc::sync_channel(1);
         self.stores.exports.insert(key.to_owned(), answer);

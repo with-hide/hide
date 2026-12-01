@@ -67,7 +67,7 @@ impl CoreLink for Wire {
 
     /// The other core's store, read by its kit worker, which the test
     /// stands in for with the export it set (`Wire::exports`).
-    fn store(&self, _: &str, within: Duration) -> Result<Value, String> {
+    fn store(&self, _: &str, within: Duration) -> Result<Vec<u8>, String> {
         self.stores_asked.fetch_add(1, Ordering::SeqCst);
         let there = self.there.upgrade().ok_or("machine_unavailable")?;
         let answered = there.lock().unwrap().ask_store_export(&self.here)?;
@@ -82,7 +82,7 @@ impl CoreLink for Wire {
         let export = answered
             .recv_timeout(within)
             .map_err(|_| "store_timeout")??;
-        Ok(serde_json::to_value(export).unwrap())
+        Ok(serde_json::to_vec(&export).unwrap())
     }
 
     fn outbox_moved(&self) {

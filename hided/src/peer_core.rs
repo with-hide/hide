@@ -342,7 +342,24 @@ struct Waiting {
     key: PeerKey,
     /// A store's call, which its `store` stream answers.
     store: bool,
-    answer: std::sync::mpsc::SyncSender<Result<Value, String>>,
+    answer: std::sync::mpsc::SyncSender<Result<Answered, String>>,
+}
+
+/// What answered a call: the other core's answer, or, for a store's call,
+/// the bytes its `store` stream carried, which the asking core reads once
+/// as the export they are.
+enum Answered {
+    Value(Value),
+    Store(Vec<u8>),
+}
+
+impl Answered {
+    fn value(self) -> Result<Value, String> {
+        match self {
+            Self::Value(value) => Ok(value),
+            Self::Store(_) => Err("invalid_response".to_owned()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -967,6 +984,9 @@ impl PeerCore {
                     let _place = place;
                     if ask == Ask::Store {
                         if let Err(code) = hand_store(core, link, key, call).await {
+                            // Every code a store is refused with passes
+                            // here, the refusing side's one record of it.
+                            record("peer_core.store_refused", &key, json!({"code": code}));
                             let _ = out
                                 .send(CoreMessage::CallAnswer {
                                     call,
@@ -1039,7 +1059,7 @@ impl PeerCore {
                 if let Some(waiting) = waiting {
                     let result = match (answer, refused) {
                         (_, Some(code)) => Err(code),
-                        (Some(answer), None) => Ok(answer),
+                        (Some(answer), None) => Ok(Answered::Value(answer)),
                         (None, None) => Err("invalid_response".to_owned()),
                     };
                     let _ = waiting.answer.try_send(result);
@@ -1280,13 +1300,13 @@ impl PeerCore {
         if let Err(code) = &result {
             record("peer_core.store_unread", &key, json!({"reason": code}));
         }
-        let _ = waiting.answer.try_send(result);
+        let _ = waiting.answer.try_send(result.map(Answered::Store));
     }
 }
 
 /// The store's bytes after its head: at most what one copy carries, each
-/// part within [`STORE_STALL_WITHIN`], read as the JSON they are.
-async fn read_store<R>(recv: &mut R, bytes: u64) -> Result<Value, String>
+/// part within [`STORE_STALL_WITHIN`]; the asking core reads them.
+async fn read_store<R>(recv: &mut R, bytes: u64) -> Result<Vec<u8>, String>
 where
     R: tokio::io::AsyncRead + Unpin,
 {
@@ -1308,7 +1328,7 @@ where
         }
         read += got;
     }
-    serde_json::from_slice(&body).map_err(|_| "invalid_response".to_owned())
+    Ok(body)
 }
 
 /// Hands this machine's store to machine `key`, which asked for it with
@@ -1407,17 +1427,22 @@ impl CoreLink for PeerCore {
             ),
         };
         let command = command.map_err(|_| "invalid_request".to_owned())?;
-        self.ask(key, Some(party_out(from)), ask, command, within)
+        self.ask(key, Some(party_out(from)), ask, command, within)?
+            .value()
     }
 
     fn settings(&self, key: &str, within: Duration) -> Result<Value, String> {
         let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
-        self.ask(key, None, Ask::Settings, json!({}), within)
+        self.ask(key, None, Ask::Settings, json!({}), within)?
+            .value()
     }
 
-    fn store(&self, key: &str, within: Duration) -> Result<Value, String> {
+    fn store(&self, key: &str, within: Duration) -> Result<Vec<u8>, String> {
         let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
-        self.ask(key, None, Ask::Store, json!({}), within)
+        match self.ask(key, None, Ask::Store, json!({}), within)? {
+            Answered::Store(bytes) => Ok(bytes),
+            Answered::Value(_) => Err("invalid_response".to_owned()),
+        }
     }
 
     fn outbox_moved(&self) {
@@ -1435,7 +1460,7 @@ impl PeerCore {
         ask: Ask,
         command: Value,
         within: Duration,
-    ) -> Result<Value, String> {
+    ) -> Result<Answered, String> {
         let out = self.out(&key).ok_or("machine_unavailable")?;
         let call = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = std::sync::mpsc::sync_channel(1);
@@ -2539,7 +2564,10 @@ mod tests {
             let (service, to) = (Arc::clone(&pair.pc_service), pair.mac_key.clone());
             tokio::task::spawn_blocking(move || service.store(&to, Duration::from_secs(30)))
         };
-        assert_eq!(ask().await.unwrap(), Ok(store));
+        assert_eq!(
+            ask().await.unwrap(),
+            Ok(serde_json::to_vec(&store).unwrap())
+        );
         assert_eq!(
             *lock(&pair.mac_core.stores_asked),
             std::slice::from_ref(&pair.pc_key)

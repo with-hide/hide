@@ -114,7 +114,7 @@ pub trait CoreLink: Send + Sync {
     /// `within`: the `hide_kit::store::StoreExport` it handed, or the
     /// refusal's code. Asked only of a machine whose settings listed its
     /// store. Called off the core's lock.
-    fn store(&self, key: &str, within: Duration) -> Result<Value, String>;
+    fn store(&self, key: &str, within: Duration) -> Result<Vec<u8>, String>;
 
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.

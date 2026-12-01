@@ -461,11 +461,16 @@ impl Runtime {
                         refused.push(code);
                     }
                 }
-                // The other machine's store, read there and handed over a
-                // stream of its own, off the lock.
-                let store = store.then(|| match &link {
-                    Some(link) => link.store(&applying, STORE_WITHIN),
-                    None => Err("machine_unavailable".to_owned()),
+                // The other machine's store, read there, handed over a
+                // stream of its own and read here as its export once, off
+                // the lock.
+                let store = store.then(|| {
+                    let bytes = match &link {
+                        Some(link) => link.store(&applying, STORE_WITHIN),
+                        None => Err("machine_unavailable".to_owned()),
+                    }?;
+                    serde_json::from_slice::<hide_kit::store::StoreExport>(&bytes)
+                        .map_err(|_| "invalid_response".to_owned())
                 });
                 let Some(runtime) = context.runtime.upgrade() else {
                     return;
@@ -481,7 +486,15 @@ impl Runtime {
                 }
             });
         if let Err(error) = spawned {
-            self.finish_settings_copy(&key, &chosen, vec![error.to_string()], None);
+            log(
+                "settings_copy.not_started",
+                &key,
+                json!({"reason": error.to_string()}),
+            );
+            let store = chosen
+                .contains(&Item::Skills)
+                .then(|| Err("thread_unavailable".to_owned()));
+            self.finish_settings_copy(&key, &chosen, vec![error.to_string()], store);
         }
         true
     }
@@ -548,7 +561,7 @@ impl Runtime {
         key: &str,
         chosen: &[Item],
         refused: Vec<String>,
-        store: Option<Result<Value, String>>,
+        store: Option<Result<hide_kit::store::StoreExport, String>>,
     ) -> bool {
         let Some(from) = self
             .snapshot
@@ -624,18 +637,24 @@ impl Runtime {
     fn take_in_store(
         &mut self,
         key: &str,
-        store: Result<Value, String>,
+        store: Result<hide_kit::store::StoreExport, String>,
     ) -> Option<Result<Vec<NotCopied>, RowFailure>> {
-        let export = store.and_then(|value| {
-            serde_json::from_value::<hide_kit::store::StoreExport>(value)
-                .map_err(|_| "invalid_response".to_owned())
-        });
-        let export = match export {
+        let export = match store {
             Ok(export) => export,
             Err(code) => {
                 log("settings_copy.store_not_handed", key, json!({"code": code}));
+                // A link that dropped, a wait that ran out or a machine that
+                // no longer lets this one in says the copy did not get
+                // through; anything else (no kit there, a store past what
+                // one copy carries, one this build cannot read, no room)
+                // says it failed, since trying the link again changes
+                // nothing.
                 let failure = match code.as_str() {
-                    "machine_unavailable" | "delivery_timeout" => RowFailure::ConnectionEnded,
+                    "machine_unavailable"
+                    | "delivery_timeout"
+                    | "store_timeout"
+                    | "store_unavailable"
+                    | "machine_not_permitted" => RowFailure::ConnectionEnded,
                     _ => RowFailure::Failed,
                 };
                 return Some(Err(failure));
