@@ -251,7 +251,7 @@ impl HomeFolder {
             Ok(folder) => {
                 // The handle refused every way out of home, so the folder's
                 // real path is home's or one below it.
-                let real = identity::canonical(&home_real.join(&relative))
+                let real = identity::canonical(home_real.join(&relative))
                     .map_err(|error| HostError::io(&error, format!("{written} cannot be read")))?;
                 (folder, real, relative)
             }
@@ -260,8 +260,7 @@ impl HomeFolder {
             // path is followed as the real path it resolves to, opened through
             // the same handle, and any other answer is outside home.
             Err(error) if error.code == ErrorCode::OutsideRoot => {
-                let real =
-                    identity::canonical(&home_real.join(&relative)).map_err(|_| outside())?;
+                let real = identity::canonical(home_real.join(&relative)).map_err(|_| outside())?;
                 let inside = real
                     .strip_prefix(&home_real)
                     .map_err(|_| outside())?

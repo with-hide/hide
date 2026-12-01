@@ -327,8 +327,7 @@ impl Staging {
     ) -> Result<String, String> {
         let mut open = lock(&self.open);
         let Some(partial) = open.requests.get_mut(request) else {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.request_lost","request_id":request})
             );
             return Err("The attachment's request was lost while it was written.".to_owned());
@@ -427,8 +426,7 @@ impl Staging {
     /// Removes a dropped request's files, with no caller left to tell.
     fn cleanup(&self, request: &str) {
         if let Err(reason) = self.remove_files(request) {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.cleanup_failed","request_id":request,"reason":reason})
             );
         }
@@ -453,8 +451,7 @@ impl Staging {
             _ => Ok(()),
         };
         if let Err(reason) = swept {
-            eprintln!(
-                "{}",
+            hide_platform::diagnostic!(
                 serde_json::json!({"component":"node","kind":"terminal.attachment.legacy_kept","reason":reason})
             );
         }

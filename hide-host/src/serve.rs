@@ -213,14 +213,11 @@ impl OpenedRoots {
         }
         drop(roots);
         if !self.full.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "opened_roots.full",
-                    "cap": Self::CAP,
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "opened_roots.full",
+                "cap": Self::CAP,
+            }));
         }
     }
 }
@@ -553,14 +550,11 @@ fn watch_link(
             std::process::exit(1);
         }
         LinkEnd::Shut(shut) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "link.gone",
-                    "reason": gone.error("the core").to_string(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "link.gone",
+                "reason": gone.error("the core").to_string(),
+            }));
             shut();
         }
     });
@@ -593,14 +587,11 @@ pub fn windows_drives() -> Option<String> {
             None
         }
         Err(error) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "windows_drives.unreadable",
-                    "error": error.to_string(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "windows_drives.unreadable",
+                "error": error.to_string(),
+            }));
             None
         }
     }
@@ -1795,14 +1786,11 @@ pub fn handle_with_progress(
                         // trust" included, stays as it is; the start goes on
                         // as it would without Hide.
                         if added == folder_trust::Added::Present {
-                            eprintln!(
-                                "{}",
-                                serde_json::json!({
-                                    "component": "node",
-                                    "kind": "agent_trust.operator_decides",
-                                    "agent": kind,
-                                })
-                            );
+                            hide_platform::diagnostic!(serde_json::json!({
+                                "component": "node",
+                                "kind": "agent_trust.operator_decides",
+                                "agent": kind,
+                            }));
                         }
                     },
                 )
@@ -2317,7 +2305,7 @@ fn agent_start_form(name: &Path) -> Option<crate::protocol::StartForm> {
                     leading: words,
                 },
                 Err(_) => {
-                    eprintln!("agent.start_form_not_text");
+                    hide_platform::diagnostic!(serde_json::json!({"component": "node", "kind": "agent.start_form_not_text"}));
                     StartForm::Batch
                 }
             }
@@ -2589,7 +2577,8 @@ mod tests {
                 ),
             ),
             hide_session::Agent::Omp => {
-                let temporary = std::env::temp_dir().canonicalize().unwrap();
+                let temporary =
+                    hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
                 let relative = cwd.strip_prefix(temporary).unwrap();
                 (
                     ".omp/agent/sessions",

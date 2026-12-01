@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn a_write_to_a_watched_session_file_is_reported_by_its_name() {
         let folder = tempfile::tempdir().unwrap();
-        let folder = folder.path().canonicalize().unwrap();
+        let folder = hide_platform::fs::identity::canonical(folder.path()).unwrap();
         let file = folder.join("session.jsonl");
         std::fs::write(&file, "{}\n").unwrap();
         let other = folder.join("other.jsonl");

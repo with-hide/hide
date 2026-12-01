@@ -121,12 +121,13 @@ fn agent_name(agent: hide_session::Agent) -> String {
 /// followed; `None` when nothing is there. A pipe or a device at the path
 /// is refused at once rather than waited on.
 fn read_capped(path: &Path, cap: u64) -> Result<Option<String>, String> {
-    let file =
-        match std::fs::canonicalize(path).and_then(|real| hide_platform::fs::open_regular(&real)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(format!("it could not be opened: {error}")),
-        };
+    let file = match hide_platform::fs::identity::canonical(path)
+        .and_then(|real| hide_platform::fs::open_regular(&real))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("it could not be opened: {error}")),
+    };
     let mut text = String::new();
     file.take(cap + 1)
         .read_to_string(&mut text)
