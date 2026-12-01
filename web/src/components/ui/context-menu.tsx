@@ -167,7 +167,7 @@ function ContextMenuContent({ className, onCloseAutoFocus, ...props }: Component
         align="start"
         side="bottom"
         sideOffset={0}
-        className={cn(menuContent, useFloatingSurface(), className)}
+        className={cn(menuContent, "max-h-(--radix-dropdown-menu-content-available-height)", useFloatingSurface(), className)}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
           if (event.defaultPrevented) return;

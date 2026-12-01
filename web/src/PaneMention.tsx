@@ -40,7 +40,7 @@ export function PaneMention({ paneId, actions, open, setOpen, anchor }: { paneId
       <PopoverAnchor asChild><span ref={anchorBox} className="flex shrink-0">{anchor}</span></PopoverAnchor>
       <PopoverContent
         align="end"
-        className="w-(--size-pr-popover) p-none"
+        className="flex flex-col p-none"
         data-pane-mention-list={paneId}
         onCloseAutoFocus={returnFocus}
       >

@@ -28,7 +28,7 @@ function PopoverContent({ className, align = "center", sideOffset = 4, ...props 
         data-slot="popover-content"
         align={align}
         sideOffset={sideOffset}
-        className={cn("z-50 w-(--size-pr-popover) max-w-(--radix-popover-content-available-width) rounded-md bg-popover p-sm text-body text-popover-foreground shadow-overlay outline-none", useFloatingSurface(), className)}
+        className={cn("z-50 max-h-(--radix-popover-content-available-height) w-(--size-pr-popover) max-w-(--radix-popover-content-available-width) overflow-y-auto overflow-x-hidden rounded-md bg-popover p-sm text-body text-popover-foreground shadow-overlay outline-none", useFloatingSurface(), className)}
         {...props}
       />
     </PopoverPrimitive.Portal>

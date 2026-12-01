@@ -19,7 +19,7 @@ function DropdownMenuTrigger(props: ComponentProps<typeof DropdownMenuPrimitive.
 function DropdownMenuContent({ className, sideOffset = 4, ...props }: ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
     <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content data-slot="dropdown-menu-content" sideOffset={sideOffset} className={cn(menuContent, useFloatingSurface(), className)} {...props} />
+      <DropdownMenuPrimitive.Content data-slot="dropdown-menu-content" sideOffset={sideOffset} className={cn(menuContent, "max-h-(--radix-dropdown-menu-content-available-height)", useFloatingSurface(), className)} {...props} />
     </DropdownMenuPrimitive.Portal>
   );
 }
@@ -94,7 +94,7 @@ function DropdownMenuSubTrigger({ className, inset, children, ...props }: Compon
 }
 
 function DropdownMenuSubContent({ className, ...props }: ComponentProps<typeof DropdownMenuPrimitive.SubContent>) {
-  return <DropdownMenuPrimitive.SubContent data-slot="dropdown-menu-sub-content" className={cn(menuContent, useFloatingSurface(), className)} {...props} />;
+  return <DropdownMenuPrimitive.SubContent data-slot="dropdown-menu-sub-content" className={cn(menuContent, "max-h-(--radix-dropdown-menu-content-available-height)", useFloatingSurface(), className)} {...props} />;
 }
 
 export {
