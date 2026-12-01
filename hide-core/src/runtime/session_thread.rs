@@ -3544,6 +3544,7 @@ mod tests {
             device_id: crate::node::TEST_NODE.to_owned(),
             kind: "claude".to_owned(),
             seq: runtime.delivery_observations["w1:p1"].state_change_seq,
+            input_generation: runtime.delivery_observations["w1:p1"].input_generation,
         };
         runtime.note_leftover_read(&due, Ok(Some("로그인 버그 고쳐줘".to_owned())));
         assert_eq!(

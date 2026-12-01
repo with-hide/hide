@@ -38,6 +38,9 @@ pub(crate) struct Due {
     pub device_id: String,
     pub kind: String,
     pub seq: Option<u64>,
+    /// The pane's input generation when the read was asked: a key typed
+    /// while the screen was read makes the read stale.
+    pub input_generation: u64,
 }
 
 /// Each pane's last read, bounded by the observed panes: one whose
@@ -125,20 +128,24 @@ impl Runtime {
                     device_id: observation.actor.device_id.clone(),
                     kind: self.composer_trusted(pane).ok()?,
                     seq: observation.state_change_seq,
+                    input_generation: observation.input_generation,
                 })
             })
             .collect()
     }
 
     /// The read `due` asked for came back: kept only while the pane is still
-    /// at the state it was read for. A failed read keeps nothing to show and
+    /// at the state and the input generation it was read for. A failed read keeps nothing to show and
     /// is not made again for that state. The read's verdict is logged, never
     /// its words, so a live run tells a read that found nothing from none.
     pub(crate) fn note_leftover_read(&mut self, due: &Due, words: Result<Option<String>, &str>) {
         if self
             .delivery_observations
             .get(&due.pane_id)
-            .is_none_or(|observation| observation.state_change_seq != due.seq)
+            .is_none_or(|observation| {
+                observation.state_change_seq != due.seq
+                    || observation.input_generation != due.input_generation
+            })
         {
             return;
         }

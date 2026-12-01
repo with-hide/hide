@@ -607,10 +607,10 @@ impl Runtime {
                 crate::operator_input::Typed::Interrupt(&keys),
                 &|| still().map(|()| engine.clone()),
             );
-            let pressed = written
-                .as_ref()
-                .map(|()| ())
-                .map_err(crate::operator_input::Unwritten::reason);
+            let pressed = match &written {
+                Ok(()) => Ok(()),
+                Err(unwritten) => Err(unwritten.reason()),
+            };
             (written, pressed)
         };
         let pane_id = payload.pane_id.clone();

@@ -796,6 +796,44 @@ fn a_stopped_turn_at_rest_is_read_once_for_the_words_left_and_a_key_lets_them_go
     assert!(runtime.leftover_reads_due().is_empty(), "a finished turn");
 }
 
+/// Review round 2 (words-back R2-3): a phone reply the write refused tells
+/// the core what the terminal's input held (`pane_input_unsent` with
+/// `held`): its words make the strip, refused; an empty string, which
+/// `그대로 보내기` meeting an empty input sends, lets it go; a refusal that
+/// says nothing of the input leaves it as it was.
+#[test]
+fn a_phone_reply_refused_for_words_left_sets_the_strip_and_an_empty_input_lets_it_go() {
+    let witnesses = Witnesses {
+        kind: "claude",
+        engine_status: "idle",
+        hook: Some(HookTurn::Done),
+        session: &[Read::Finished],
+    };
+    let (mut runtime, _) = synced(&witnesses);
+    let unsent = |runtime: &mut Runtime, held: serde_json::Value| {
+        runtime.dispatch_json(
+            &serde_json::to_vec(&serde_json::json!({"schema_version": SCHEMA_VERSION,
+                "kind": "pane_input_unsent", "payload": {"pane_id": PANE, "held": held}}))
+            .unwrap(),
+        )
+    };
+    unsent(&mut runtime, serde_json::json!("로그인 버그 고쳐줘"));
+    assert_eq!(
+        runtime.leftover_snapshot(PANE),
+        Some(crate::model::ThreadLeftover {
+            text: "로그인 버그 고쳐줘".to_owned(),
+            refused: true,
+        })
+    );
+    unsent(&mut runtime, serde_json::Value::Null);
+    assert!(
+        runtime.leftover_snapshot(PANE).is_some(),
+        "said nothing of the input"
+    );
+    unsent(&mut runtime, serde_json::json!(""));
+    assert_eq!(runtime.leftover_snapshot(PANE), None);
+}
+
 /// A send refused for words the terminal's input holds shows them refused
 /// until the agent's state moves, which a submission does.
 #[test]

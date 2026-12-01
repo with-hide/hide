@@ -349,11 +349,15 @@ pub fn write(
 /// declaration of `agent`'s kind, the one letters are held by
 /// (`crate::delivery::composer`). Words the terminal's input holds refuse
 /// the write with them ([`Unwritten::Holds`]), and nothing is typed or
-/// erased. Only that positive verdict refuses: a kind with no declaration,
-/// a screen with no composer where it is declared, or a read that failed
-/// says nothing the operator could act on, so the words go as they did,
-/// and the read is logged.
+/// erased. Only that positive verdict refuses: a screen with no composer
+/// where it is declared, or a read that failed, says nothing the operator
+/// could act on, so the words go as they did, and the read is logged. The
+/// empty kind is the caller's "not read" (no declaration, or a version
+/// whose check has not passed, which the caller logged): nothing is read.
 fn left(engine: &EngineHandle, raw_pane: &str, agent: &str) -> Result<(), Unwritten> {
+    if agent.is_empty() {
+        return Ok(());
+    }
     match crate::delivery::composer::left(engine.shared().as_ref(), raw_pane, agent) {
         Ok(None) => Ok(()),
         Ok(Some(words)) => Err(Unwritten::Holds(words)),
