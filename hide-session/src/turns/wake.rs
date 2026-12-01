@@ -198,6 +198,43 @@ fn id_of(id: &str) -> Option<String> {
     (!id.is_empty() && id.len() <= NATIVE_ID_LIMIT_BYTES).then(|| id.to_owned())
 }
 
+/// Background work a tool result's own message says its call started.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TaskStart<'a> {
+    /// A shell command, run there at once or moved there after it timed out.
+    Command(&'a str),
+    /// A monitor, with the text after its id, which may say when it expires.
+    Monitor {
+        id: &'a str,
+        rest: &'a str,
+    },
+    Subagent(&'a str),
+}
+
+/// What `text`, a tool result's text, says its call started in the
+/// background: the one reading of a start, which the wait and the thread's
+/// start mark both take.
+pub(crate) fn task_start(text: &str) -> Option<TaskStart<'_>> {
+    let timed_out = opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
+    if let Some(id) = opening(text, BACKGROUND_STARTED)
+        .or(timed_out)
+        .and_then(token)
+    {
+        return Some(TaskStart::Command(id));
+    }
+    if let Some(rest) = opening(text, MONITOR_STARTED)
+        && let Some(id) = token(rest)
+    {
+        return Some(TaskStart::Monitor { id, rest });
+    }
+    if text.trim_start().starts_with(AGENT_LAUNCHED)
+        && let Some(id) = after(text, "agentId: ").and_then(token)
+    {
+        return Some(TaskStart::Subagent(id));
+    }
+    None
+}
+
 /// The task id that begins at the start of `text`.
 fn token(text: &str) -> Option<&str> {
     let end = text
@@ -252,53 +289,38 @@ fn user(item: &Value, marks: &mut Vec<WakeMark>) {
             _ => continue,
         };
         for text in texts {
-            let timed_out =
-                opening(text, TIMED_OUT).and_then(|rest| after(rest, MOVED_TO_BACKGROUND));
-            if let Some(id) = opening(text, BACKGROUND_STARTED)
-                .or(timed_out)
-                .and_then(token)
-            {
-                push(
-                    marks,
-                    id_of(id).map(|id| WakeMark::Started {
-                        id,
-                        expires_at_unix_ms: None,
-                        subagent: false,
-                    }),
-                );
-            } else if let Some(rest) = opening(text, MONITOR_STARTED)
-                && let Some(id) = token(rest)
-            {
-                // A monitor that announces an expiry but has no time to count
-                // it from cannot be proven alive.
-                let expires = match after(rest, "expires in ").and_then(duration_ms) {
-                    Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
-                    None => Some(None),
-                };
-                let Some(expires) = expires else {
-                    push(marks, None);
-                    continue;
-                };
-                push(
-                    marks,
-                    id_of(id).map(|id| WakeMark::Started {
-                        id,
-                        expires_at_unix_ms: expires,
-                        subagent: false,
-                    }),
-                );
-            } else if text.trim_start().starts_with(AGENT_LAUNCHED)
-                && let Some(id) = after(text, "agentId: ").and_then(token)
-            {
-                push(
-                    marks,
-                    id_of(id).map(|id| WakeMark::Started {
-                        id,
-                        expires_at_unix_ms: None,
-                        subagent: true,
-                    }),
-                );
-            }
+            let Some(start) = task_start(text) else {
+                continue;
+            };
+            let (id, subagent, rest) = match start {
+                TaskStart::Command(id) => (id, false, None),
+                TaskStart::Subagent(id) => (id, true, None),
+                TaskStart::Monitor { id, rest } => (id, false, Some(rest)),
+            };
+            let expires = match rest {
+                None => None,
+                Some(rest) => {
+                    // A monitor that announces an expiry but has no time to
+                    // count it from cannot be proven alive.
+                    let expires = match after(rest, "expires in ").and_then(duration_ms) {
+                        Some(ms) => at().map(|at| Some(at.saturating_add(ms))),
+                        None => Some(None),
+                    };
+                    let Some(expires) = expires else {
+                        push(marks, None);
+                        continue;
+                    };
+                    expires
+                }
+            };
+            push(
+                marks,
+                id_of(id).map(|id| WakeMark::Started {
+                    id,
+                    expires_at_unix_ms: expires,
+                    subagent,
+                }),
+            );
         }
     }
 }

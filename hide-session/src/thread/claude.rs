@@ -8,11 +8,11 @@ use serde_json::Value;
 
 use super::Lines;
 use super::build::{
-    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
-    Part, Step, Thread,
+    AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
+    Origin, Outcome, Part, Step, Thread,
 };
 use crate::claude_attachment::Attachment;
-use crate::turns::wake::{TaskEnd, TaskStatus, task_ends, usage_number};
+use crate::turns::wake::{TaskEnd, TaskStart, TaskStatus, task_ends, task_start, usage_number};
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -88,17 +88,18 @@ fn background_ends(text: &str, thread: &mut Thread) {
 /// `Background command "<description>" completed (exit code 0)`, `…failed
 /// with exit code 1`, `Agent "<description>" finished`, `Monitor
 /// "<description>" stream ended`, `…script failed (exit 1)`. A summary that
-/// names none of these kinds is not one this reader knows, so it draws
-/// nothing rather than a guess, and neither does `Agent "<description>" is
-/// waiting on its own background work`, which Claude Code writes with a
-/// completed status while the subagent has not ended.
+/// names none of these kinds leaves the kind out, how it ended being its
+/// status's, for the screen to take from where the work started; `Agent
+/// "<description>" is waiting on its own background work`, which Claude Code
+/// writes with a completed status while the subagent has not ended, draws
+/// nothing.
 fn background_end(end: &TaskEnd<'_>) -> Option<BackgroundEnd> {
     let summary = end.summary?;
     let opening = summary.split('"').next().unwrap_or(summary).trim_start();
     let kind = if opening.starts_with("Agent") {
-        BackgroundKind::Subagent
+        Some(BackgroundKind::Subagent)
     } else if opening.starts_with("Monitor") {
-        BackgroundKind::Monitor
+        Some(BackgroundKind::Monitor)
     } else if [
         "Background command",
         "Background shell command",
@@ -107,9 +108,13 @@ fn background_end(end: &TaskEnd<'_>) -> Option<BackgroundEnd> {
     .iter()
     .any(|word| opening.starts_with(word))
     {
-        BackgroundKind::Command
+        Some(BackgroundKind::Command)
     } else {
-        return None;
+        // A summary that names no kind, such as `Task "<description>" was
+        // stopped by the user`, which the operator's stop from `/tasks`
+        // writes: the status says how it ended and the screen takes the kind
+        // from where the work started, drawing nothing without it.
+        None
     };
     let result = match end.status {
         TaskStatus::Completed => BackgroundResult::Ended,
@@ -124,7 +129,7 @@ fn background_end(end: &TaskEnd<'_>) -> Option<BackgroundEnd> {
         }
         _ => (None, summary),
     };
-    if kind == BackgroundKind::Subagent && after.trim_start().starts_with("is waiting") {
+    if kind == Some(BackgroundKind::Subagent) && after.trim_start().starts_with("is waiting") {
         return None;
     }
     let mut line = BackgroundEnd::new(end.id, kind, result);
@@ -384,6 +389,20 @@ fn result(record: &Value, block: &Value, thread: &mut Thread) {
         });
     }
     thread.result(id, outcome);
+    // A call that moved work to the background says so in its result, read
+    // as the wait reads it: where it started, for an end that does not say
+    // what it was.
+    if !failed && let Some(start) = texts.iter().find_map(|text| task_start(text)) {
+        let (task, kind) = match start {
+            TaskStart::Command(task) => (task, BackgroundKind::Command),
+            TaskStart::Monitor { id, .. } => (id, BackgroundKind::Monitor),
+            TaskStart::Subagent(task) => (task, BackgroundKind::Subagent),
+        };
+        let mut start = BackgroundStart::new(task);
+        start.kind = Some(kind);
+        start.call = Some(id.to_owned());
+        thread.background_started(start);
+    }
 }
 
 /// A path as a title shows it: relative to the session's checkout when it
@@ -538,25 +557,37 @@ mod tests {
         }
     }
 
-    /// A monitor's event of a watch that goes on, a summary of a kind this
-    /// reader does not know, and the queue's own record draw no line.
+    /// A monitor's event of a watch that goes on, the queue's own record and
+    /// a subagent still waiting on its own work draw no line; a summary that
+    /// names no kind, such as the operator's stop from `/tasks`, leaves the
+    /// kind out and says how it ended by its status.
     #[test]
-    fn an_event_that_ends_nothing_or_names_no_known_kind_draws_no_line() {
+    fn an_event_that_ends_nothing_draws_no_line_and_one_that_names_no_kind_leaves_it_out() {
         let running = json!({"type": "user", "message": {"role": "user", "content":
             "<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor \"m\" event</summary>\n<event>line</event>\n</task-notification>"}});
         assert!(end_of(running).is_none());
-        assert!(end_of(notification("completed", r#"Workflow "w" finished"#)).is_none());
         let queued = json!({"type": "queue-operation", "operation": "enqueue", "content":
             "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n</task-notification>"});
         assert!(end_of(queued).is_none());
-        let mut thread = Thread::new(true);
-        record(
-            &notification("completed", r#"Workflow "w" finished"#),
-            &mut thread,
+        let waiting = notification(
+            "completed",
+            r#"Agent "Review" is waiting on its own background work"#,
         );
+        assert!(end_of(waiting.clone()).is_none());
+        let mut thread = Thread::new(true);
+        record(&waiting, &mut thread);
         assert_eq!(
             thread.into_parts().1.get("claude_background_end_unknown"),
             Some(&1)
+        );
+        let stopped = end_of(notification(
+            "killed",
+            r#"Task "Manual stop target" was stopped by the user"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            stopped,
+            json!({"result": "stopped", "description": "Manual stop target", "call": "toolu_1"})
         );
     }
 }

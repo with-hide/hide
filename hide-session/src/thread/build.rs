@@ -255,10 +255,15 @@ pub(crate) struct BackgroundEnd {
 }
 
 impl BackgroundEnd {
-    pub fn new(task: impl Into<String>, kind: BackgroundKind, result: BackgroundResult) -> Self {
+    /// An end of `task`, of `kind` when its record says it.
+    pub fn new(
+        task: impl Into<String>,
+        kind: impl Into<Option<BackgroundKind>>,
+        result: BackgroundResult,
+    ) -> Self {
         Self {
             task: task.into(),
-            kind: Some(kind),
+            kind: kind.into(),
             result,
             exit_code: None,
             duration_ms: None,

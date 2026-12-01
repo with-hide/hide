@@ -140,10 +140,7 @@ fn background_ends(content: &str, thread: &mut Thread) -> bool {
         };
         // Only a command says how it exited; a canceled task does not say
         // what it was, so the screen takes its kind from its start.
-        let mut end = BackgroundEnd::new(task, BackgroundKind::Command, result);
-        if exit_code.is_none() {
-            end.kind = None;
-        }
+        let mut end = BackgroundEnd::new(task, exit_code.map(|_| BackgroundKind::Command), result);
         end.exit_code = exit_code;
         thread.background_end(end);
     }

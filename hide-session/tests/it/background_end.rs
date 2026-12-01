@@ -297,6 +297,85 @@ fn claude_code_draws_no_end_for_quoted_words_or_a_subagent_still_waiting() {
     );
 }
 
+/// The operator's stop from `/tasks`, as Claude Code 2.1.333 writes it: the
+/// notification's summary, `Task "<description>" was stopped by the user`,
+/// names no kind, so the end leaves it out and the screen takes it from the
+/// start, which the call's result marks (`Command running in background with
+/// ID`, read as the wait reads it). Read from a page after the start, the end
+/// is the same. The records take the sample's shape with the task, call,
+/// status and summary of the verifier's live run on 2.1.333.
+#[test]
+fn claude_code_draws_the_operators_stop_with_its_kind_from_where_it_started() {
+    let id = "0b9d1c3e-5a2f-4c7d-9e11-2b6f8a4d7c35";
+    let placed = Placed::new(
+        &format!("claude-2.1.332/projects/-work-app/{id}.jsonl"),
+        &format!(".claude/projects/-work-app/{id}.jsonl"),
+        id,
+    );
+    let cwd = placed.scope.cwd.clone();
+    let call = "toolu_01M2fSszGiWS8aBtArNoXnug";
+    let base = |uuid: &str, at: &str| {
+        json!({"uuid": uuid, "timestamp": at, "isSidechain": false, "sessionId": id, "cwd": cwd,
+            "version": "2.1.333"})
+    };
+    let with = |mut record: Value, fields: Value| {
+        for (key, value) in fields.as_object().unwrap() {
+            record[key] = value.clone();
+        }
+        record.to_string()
+    };
+    let said = |uuid: &str, at: &str, message: &str, text: &str| {
+        with(
+            base(uuid, at),
+            json!({"type": "assistant", "message": {"id": message, "role": "assistant",
+            "type": "message", "content": [{"type": "text", "text": text}]}}),
+        )
+    };
+    let records = [
+        with(
+            base("r1", "2026-12-01T02:20:00.000Z"),
+            json!({"type": "assistant", "message": {"id": "msg_1",
+            "role": "assistant", "type": "message", "content": [{"type": "tool_use", "id": call, "name": "Bash",
+            "input": {"command": "sleep 900", "description": "Manual stop target", "run_in_background": true}}]}}),
+        ),
+        with(
+            base("r2", "2026-12-01T02:20:01.000Z"),
+            json!({"type": "user", "toolUseResult": {"backgroundTaskId": "b4m2b997t"},
+            "message": {"role": "user", "content": [{"tool_use_id": call, "type": "tool_result", "is_error": false,
+            "content": "Command running in background with ID: b4m2b997t. Output is being written to: /tmp/claude/tasks/b4m2b997t.output."}]}}),
+        ),
+        said("r3", "2026-12-01T02:20:02.000Z", "msg_2", "waiting"),
+        with(
+            base("r4", "2026-12-01T02:21:00.000Z"),
+            json!({"type": "attachment", "attachment": {"type": "queued_command",
+            "prompt": format!("<task-notification>\n<task-id>b4m2b997t</task-id>\n<tool-use-id>{call}</tool-use-id>\n<output-file>/tmp/claude/tasks/b4m2b997t.output</output-file>\n<status>killed</status>\n<summary>Task \"Manual stop target\" was stopped by the user</summary>\n</task-notification>"),
+            "commandMode": "task-notification", "origin": {"kind": "task-notification", "producer": "session-task"}}}),
+        ),
+        said("r5", "2026-12-01T02:21:01.000Z", "msg_3", "hello"),
+    ];
+    std::fs::write(&placed.path, records.join("\n") + "\n").unwrap();
+    let end = json!(["bg:b4m2b997t", "completed", {"result": "stopped", "description": "Manual stop target",
+        "call": call}, 1796091660000_u64 /* 2026-12-01T02:21:00Z */, null]);
+    let updates = placed.updates(Agent::Claude);
+    let ends = ends(&updates);
+    assert_eq!(
+        ends.iter().map(|(line, _)| line).collect::<Vec<_>>(),
+        [&end]
+    );
+    assert_eq!(
+        ends[0].1.map(|next| &next["sessionUpdate"]),
+        Some(&json!("agent_message_chunk"))
+    );
+    assert_eq!(
+        starts(&updates),
+        [json!(["bg:b4m2b997t", {"kind": "command", "call": call},
+            1796091601000_u64 /* 2026-12-01T02:20:01Z */])]
+    );
+    let later = placed.updates_from(Agent::Claude, 2);
+    assert_eq!(lines(&later), std::slice::from_ref(&end));
+    assert!(starts(&later).is_empty());
+}
+
 /// Codex CLI 0.172.0, a paginated rollout: a command started in one turn
 /// that ended, failed, after the agent rested and the next turn ran, and one
 /// from another turn that ended well. Each stands where its `item_completed`
