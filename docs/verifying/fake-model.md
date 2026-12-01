@@ -85,7 +85,7 @@ Only the selected row queries run; a whole-database integrity scan is unnecessar
 Top-level entry enumeration and database row reads use the existing configuration-file count cap.
 
 Claude Code, Codex, Grok, OpenCode, Pi and omp declare these routes.
-Their update policies are respectively `DISABLE_AUTOUPDATER`, `check_for_update_on_startup = false`, `GROK_DISABLE_AUTOUPDATER`, `update: disable`, `PI_OFFLINE` and `startup.checkUpdate: false` (omp checks for a version but does not automatically install it).
+Their update policies are respectively `DISABLE_AUTOUPDATER`, `check_for_update_on_startup = false`, `GROK_DISABLE_AUTOUPDATER`, `update: disable`, `PI_OFFLINE` and `startup.checkUpdate: false` (omp checks for a version but does not automatically install it); `scripts/agent_journey/update_policy.py` applies them, and the signed-in route calls it too ([Local mode](journey-modes.md#local-mode-macos)).
 agy keeps the local exception (no API-key environment is proven for its private HOME), so it runs on its existing local route, the daemon home, with the fake model's key and no keychain link.
 Cursor remains excluded by operator decision.
 A missing key or update declaration keeps an adapter on its existing local fake route (`ROUTES` in `scripts/agent_journey/local.py`) with the run's fake-model key, and the report names the exception.
