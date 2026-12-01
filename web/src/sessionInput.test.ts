@@ -46,6 +46,10 @@ describe("a session's input", () => {
     const listed = agy({ state: "ready", models: ["gemini-4-neon-high", "gemini-pro-orchestrator"], labels: { "gemini-4-neon-high": "Gemini 4 Neon (High)" } });
     expect(listed.missing).toBeNull();
     expect(listed.choices).toEqual([{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }, { id: "gemini-pro-orchestrator", label: "gemini-pro-orchestrator" }]);
+    // agy's settings name the model as agy shows it: the menu checks the listed model of that name.
+    const named = sessionBarSlots("agy", { model: "Gemini 4 Neon (High)" }, { state: "ready", models: ["gemini-4-neon-high", "gemini-4-neon-low"], labels: { "gemini-4-neon-high": "Gemini 4 Neon (High)" } }, false, t).model;
+    expect(named).toMatchObject({ value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" });
+    expect(named.choices.map((one) => one.id)).toEqual(["gemini-4-neon-high", "gemini-4-neon-low"]);
     // A slot the agent changes only in its own menu has no list to miss.
     expect(sessionBarSlots("omp", {}, { state: "loading" }, false, t).model.missing).toBeNull();
   });

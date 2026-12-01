@@ -33,6 +33,15 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
     let paginated = header["payload"]["history_mode"] == "paginated";
     let cwd = header["payload"]["cwd"].as_str().unwrap_or_default();
     match (record["type"].as_str(), payload["type"].as_str()) {
+        // Each turn starts by naming the model and the effort it runs with.
+        (Some("turn_context"), _) => {
+            if let Some(model) = payload["model"].as_str() {
+                thread.named_model(model);
+            }
+            if let Some(effort) = payload["effort"].as_str() {
+                thread.named_effort(effort);
+            }
+        }
         (Some("response_item"), Some("message")) => message(payload, thread),
         (Some("response_item"), Some("reasoning")) => reasoning(payload, thread),
         (Some("event_msg"), Some("item_completed")) => item(payload, paginated, cwd, thread),

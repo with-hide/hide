@@ -1684,3 +1684,138 @@ fn an_opencode_cursor_past_a_reverted_message_is_refused() {
     assert_ne!(anew.end, page.end);
     assert!(json_of(&placed.read_from(&anew.end).unwrap()).is_empty());
 }
+
+fn placed(format: SessionFormat) -> Placed {
+    Placed::new(
+        SAMPLES
+            .iter()
+            .find(|sample| sample.format == format)
+            .unwrap(),
+    )
+}
+
+fn append(path: &Path, records: &[Value]) {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    for record in records {
+        writeln!(file, "{record}").unwrap();
+    }
+}
+
+fn choice(model: Option<&str>, effort: Option<&str>) -> hide_agent_adapter::LaunchChoice {
+    hide_agent_adapter::LaunchChoice {
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+    }
+}
+
+/// Operator request 2026-12-01: a session's bar says `기본` for a session
+/// Hide started without a model, while the agent wrote down which one it
+/// runs. Each shape below is the agent's own, read from its sessions that
+/// day: Claude Code's reply names its model and effort, Codex's turn context
+/// both, Pi's reply its model and thinking level and a change line each.
+#[test]
+fn the_newest_page_names_the_model_and_effort_the_agent_last_wrote_down() {
+    // The Claude sample's own replies, written by claude-sonnet-5-5 at high.
+    let claude = placed(SessionFormat::Claude);
+    assert_eq!(
+        claude.read(None).unwrap().choice,
+        choice(Some("claude-sonnet-5-5"), Some("high"))
+    );
+
+    let codex = placed(SessionFormat::Codex);
+    assert_eq!(codex.read(None).unwrap().choice, choice(None, None));
+    append(
+        &codex.path,
+        &[
+            json!({"timestamp":"2026-12-01T07:00:00.000Z","type":"turn_context","payload":{"turn_id":"t1","cwd":"/work/app","model":"gpt-6.1-sol","effort":"high"}}),
+        ],
+    );
+    let newest = codex.read(None).unwrap();
+    assert_eq!(newest.choice, choice(Some("gpt-6.1-sol"), Some("high")));
+    // A later turn read forward names what the session runs with now.
+    append(
+        &codex.path,
+        &[
+            json!({"timestamp":"2026-12-01T07:05:00.000Z","type":"turn_context","payload":{"turn_id":"t2","cwd":"/work/app","model":"gpt-6.2-sol","effort":"medium"}}),
+        ],
+    );
+    assert_eq!(
+        codex.read_from(&newest.end).unwrap().choice,
+        choice(Some("gpt-6.2-sol"), Some("medium"))
+    );
+
+    // Pi names a model as `provider/model`, the name its `/model` takes.
+    let pi = placed(SessionFormat::Pi);
+    append(
+        &pi.path,
+        &[
+            json!({"type":"model_change","id":"m1","parentId":null,"timestamp":"2026-12-01T07:00:00.000Z","provider":"anthropic","modelId":"claude-haiku-5-5"}),
+            json!({"type":"thinking_level_change","id":"m2","parentId":"m1","timestamp":"2026-12-01T07:00:01.000Z","thinkingLevel":"medium"}),
+        ],
+    );
+    assert_eq!(
+        pi.read(None).unwrap().choice,
+        choice(Some("anthropic/claude-haiku-5-5"), Some("medium"))
+    );
+    append(
+        &pi.path,
+        &[
+            json!({"type":"message","id":"m3","parentId":"m2","timestamp":"2026-12-01T07:01:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"done"}],"provider":"openai","model":"gpt-6.1-sol","thinkingLevel":"high","stopReason":"stop","timestamp":1796109660000u64}}),
+        ],
+    );
+    assert_eq!(
+        pi.read(None).unwrap().choice,
+        choice(Some("openai/gpt-6.1-sol"), Some("high"))
+    );
+}
+
+/// Grok's records and agy's name no model: Grok's session summary and agy's
+/// settings file say what the session runs with, read beside the newest page;
+/// an older page says nothing of now.
+#[test]
+fn an_agent_whose_records_name_no_model_is_read_from_the_file_it_keeps_it_in() {
+    let grok = placed(SessionFormat::Grok);
+    assert_eq!(grok.read(None).unwrap().choice, choice(None, None));
+    let summary = grok.path.with_file_name("summary.json");
+    let mut written: Value = serde_json::from_slice(&std::fs::read(&summary).unwrap()).unwrap();
+    written["current_model_id"] = json!("grok-4.7");
+    written["reasoning_effort"] = json!("high");
+    std::fs::write(&summary, written.to_string()).unwrap();
+    assert_eq!(
+        grok.read(None).unwrap().choice,
+        choice(Some("grok-4.7"), Some("high"))
+    );
+
+    let agy = placed(SessionFormat::Antigravity);
+    let settings = agy.home.join(".gemini/antigravity-cli/settings.json");
+    assert_eq!(agy.read(None).unwrap().choice, choice(None, None));
+    std::fs::write(
+        &settings,
+        r#"{"model":"Gemini 4 Neon (Medium)","trustedWorkspaces":[]}"#,
+    )
+    .unwrap();
+    let newest = agy.read(None).unwrap();
+    assert_eq!(newest.choice, choice(Some("Gemini 4 Neon (Medium)"), None));
+    // Settings agy cannot have written are counted, and the page still reads.
+    std::fs::write(&settings, "{not json").unwrap();
+    let unreadable = agy.read(None).unwrap();
+    assert_eq!(unreadable.choice, choice(None, None));
+    assert_eq!(unreadable.skipped.get("choice_unreadable"), Some(&1));
+    assert_eq!(unreadable.updates.len(), newest.updates.len());
+}
+
+#[test]
+fn an_older_page_names_no_model() {
+    let placed = placed(SessionFormat::Claude);
+    let sample = std::fs::read_to_string(&placed.path).unwrap();
+    let copies = (THREAD_PAGE_BYTES as usize / sample.len()) + 2;
+    std::fs::write(&placed.path, sample.repeat(copies)).unwrap();
+    let newest = placed.read(None).unwrap();
+    assert_eq!(
+        newest.choice,
+        choice(Some("claude-sonnet-5-5"), Some("high"))
+    );
+    let older = placed.read(newest.before.as_ref()).unwrap();
+    assert_eq!(older.choice, choice(None, None));
+}

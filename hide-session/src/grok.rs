@@ -37,6 +37,11 @@ pub(crate) struct Summary {
     /// When this session itself was made: a fork's own time, while the
     /// records it copied keep their parent's.
     pub created_at_unix_ms: Option<u64>,
+    /// The model and the reasoning effort the session runs with now
+    /// (`current_model_id`, `reasoning_effort`), which its conversation
+    /// records do not name; `None` where the summary names none.
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// `urlencoding::encode` of the cwd, which Grok uses as the group name.
@@ -151,6 +156,8 @@ pub(crate) fn summary(path: &Path, read_bytes: &mut u64) -> Result<Summary> {
         cwd,
         title,
         created_at_unix_ms: crate::timestamp_ms(value.get("created_at")).ok(),
+        model: value["current_model_id"].as_str().map(str::to_owned),
+        effort: value["reasoning_effort"].as_str().map(str::to_owned),
     })
 }
 

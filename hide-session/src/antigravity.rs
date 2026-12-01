@@ -19,6 +19,29 @@ use crate::{
     SkipReason,
 };
 
+/// The most of agy's settings file read for its chosen model.
+const SETTINGS_LIMIT_BYTES: u64 = 1024 * 1024;
+
+/// The model agy's settings file says the account runs, by the name agy
+/// shows for it (`"model": "Gemini 4 Neon (Medium)"`); `/model` in any of
+/// its conversations writes it there, and the conversations' own records
+/// name no model. `None` when the file or the key is missing.
+pub(crate) fn chosen_model(settings: &Path) -> Result<Option<String>> {
+    let file = match crate::source::open(settings) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(anyhow!("antigravity_settings_unreadable")),
+    };
+    let bytes = crate::source::window::read_up_to(&file, SETTINGS_LIMIT_BYTES)
+        .map_err(|_| anyhow!("antigravity_settings_unreadable"))?;
+    if bytes.len() as u64 > SETTINGS_LIMIT_BYTES {
+        return Err(anyhow!("antigravity_settings_capacity"));
+    }
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow!("antigravity_settings_unreadable"))?;
+    Ok(value["model"].as_str().map(str::to_owned))
+}
+
 /// A conversation's transcript, below its folder.
 const TRANSCRIPT: [&str; 3] = [".system_generated", "logs", "transcript_full.jsonl"];
 const DATABASE: &str = "conversation_summaries.db";
