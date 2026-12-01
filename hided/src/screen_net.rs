@@ -316,7 +316,11 @@ impl Places {
 /// bytes used pass the budget by at most one chunk per copy direction
 /// reading at that moment (2 x 16 x 64 KiB = 2 MiB for a pair's sixteen
 /// tunnels), and what the other machine sends ahead of the reads crosses
-/// the relay by at most one stream receive window per tunnel more. The day
+/// the relay by at most one stream receive window per tunnel more: the
+/// direct transport's, or [`hide_peer::mux::WINDOW_BYTES`] on a link's
+/// multiplexer (2 MiB, 32 MiB for sixteen tunnels), which a tunnel holds
+/// once it read; one that never read holds a writer's first frames only
+/// ([`hide_peer::mux::FIRST`], 256 KiB). The day
 /// is spent while the bytes used are at the budget or past it, read each
 /// time, and nothing else ends it; a new UTC day starts from zero.
 pub struct RelayBudget {

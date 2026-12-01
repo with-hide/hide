@@ -138,7 +138,7 @@ mod tests {
     use hide_node_link::call_as;
     use hide_node_link::panes::{MAX_BROWSER_STREAMS, MAX_PAGE_STREAMS};
     use hide_node_link::protocol::{Call, Hello, PROTOCOL_VERSION, Request};
-    use hide_peer::mux::{Carrier, MAX_CHUNK, WINDOW};
+    use hide_peer::mux::{Carrier, FIRST, MAX_CHUNK};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use crate::streams::Ends;
@@ -146,9 +146,9 @@ mod tests {
     /// A hang guard, never a measure: every wait below ends on its event.
     const WITHIN: Duration = Duration::from_secs(120);
 
-    /// What one direction of one stream holds for a reader that takes
-    /// nothing: the multiplexer's window.
-    const WINDOW_BYTES: u64 = (WINDOW * MAX_CHUNK) as u64;
+    /// What one direction of one stream holds for a reader that read and
+    /// stopped: the multiplexer's window.
+    const WINDOW_BYTES: u64 = hide_peer::mux::WINDOW_BYTES as u64;
 
     /// What carries the link under test.
     #[derive(Clone, Copy, Debug)]
@@ -231,7 +231,7 @@ mod tests {
         fn nothing_left(&self) {
             self.on(async {
                 while self.held.0.load(Ordering::SeqCst) != 0 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    tokio::task::yield_now().await;
                 }
             });
         }
@@ -440,8 +440,7 @@ mod tests {
                 });
                 assert!(chunk.iter().all(|byte| *byte == 0x5a));
                 received += CHUNK;
-                // The reader's deliberately limited rate is the workload.
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(Duration::from_millis(10)).await; // wait-ok: the workload, a reader limited to one chunk each 10 ms
             }
             assert_eq!(read.read(&mut chunk).await.unwrap(), 0, "a clean end");
             sent.await.unwrap().expect("every byte was taken");
@@ -481,28 +480,36 @@ mod tests {
         (ends, taken, stopped)
     }
 
-    /// A reader that takes nothing holds its writer at one window: the
-    /// link takes that much of the page and no more, the link's calls and
-    /// its other streams go on beside it, and the reader going (its display
-    /// closed, or its route let go) fails the writer and gives the stream's
-    /// place back.
+    /// A page stream of a flooding end whose reader took one byte and
+    /// stopped, once its writer filled the window that read gave it.
+    async fn stopped_reader(link: &RemoteHost, taken: &AtomicU64) -> LinkStream {
+        let before = taken.load(Ordering::SeqCst);
+        let mut page = link.page_proxy_stream().await.expect("a page stream");
+        let mut byte = [0_u8; 1];
+        page.read_exact(&mut byte).await.expect("the page's start");
+        while taken.load(Ordering::SeqCst) - before < WINDOW_BYTES - MAX_CHUNK as u64 {
+            tokio::task::yield_now().await;
+        }
+        page
+    }
+
+    /// A reader that stops holds its writer at one window, and a stream
+    /// nobody read at what every writer starts with: the link takes that
+    /// much of each page and no more, the link's calls and its other
+    /// streams go on beside it, and the reader going (its display closed,
+    /// or its route let go) fails the writer and gives the stream's place
+    /// back.
     #[test]
     fn a_reader_that_stops_holds_one_window_and_frees_it_when_it_goes() {
+        /// What a stream holds before its reader read anything.
+        const UNREAD_BYTES: u64 = (FIRST * MAX_CHUNK) as u64;
         let (ends, taken, stopped) = flood();
         let linked = linked(Form::Local, ends);
         linked.on(async {
-            let stalled = linked
-                .link()
-                .page_proxy_stream()
-                .await
-                .expect("a page stream");
-            // The first byte named the end, so the window is whole again
-            // only once the node read it: the writer stops within one.
-            while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            // Every other place still opens, and each stream takes its own
-            // window and no more, while the first stays where it stopped.
+            let stalled = stopped_reader(linked.link(), &taken).await;
+            // Every other place still opens, and each stream nobody reads
+            // takes what its writer starts with and no more, while the
+            // first stays where it stopped.
             let mut others = Vec::new();
             for _ in 1..MAX_PAGE_STREAMS {
                 others.push(linked.link().page_proxy_stream().await.expect("a place"));
@@ -511,18 +518,19 @@ mod tests {
                 linked.link().page_proxy_stream().await,
                 Err(OpenError::Cap(MAX_PAGE_STREAMS))
             ));
-            let every = MAX_PAGE_STREAMS as u64 * (WINDOW_BYTES - MAX_CHUNK as u64);
+            let unread = MAX_PAGE_STREAMS as u64 - 1;
+            let every = WINDOW_BYTES - MAX_CHUNK as u64 + unread * UNREAD_BYTES;
             while taken.load(Ordering::SeqCst) < every {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
             }
             assert!(
-                taken.load(Ordering::SeqCst) <= MAX_PAGE_STREAMS as u64 * WINDOW_BYTES,
-                "a stream took more than its window"
+                taken.load(Ordering::SeqCst) <= WINDOW_BYTES + unread * UNREAD_BYTES,
+                "a stream took more than its reader gave"
             );
             assert!(!stopped.load(Ordering::SeqCst));
             drop(stalled);
             while !stopped.load(Ordering::SeqCst) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
             }
             // The place it held is free again.
             let _again = linked
@@ -553,14 +561,7 @@ mod tests {
             );
         let linked = linked(Form::Local, ends);
         linked.on(async {
-            let _stalled = linked
-                .link()
-                .page_proxy_stream()
-                .await
-                .expect("a page stream");
-            while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
+            let _stalled = stopped_reader(linked.link(), &taken).await;
             let page = linked
                 .link()
                 .page_proxy_stream()
@@ -597,7 +598,7 @@ mod tests {
                 let mut chunk = vec![0_u8; MAX_CHUNK];
                 page.read_exact(&mut chunk).await.expect("the page began");
                 while taken.load(Ordering::SeqCst) < WINDOW_BYTES {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    tokio::task::yield_now().await;
                 }
                 linked.link().close("the link dropped");
                 loop {
@@ -980,7 +981,7 @@ mod tests {
                     if taken(&mut stream).await {
                         break;
                     }
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    tokio::task::yield_now().await;
                 }
             }
         });
@@ -1013,7 +1014,7 @@ mod tests {
             // One stream holds a place then, the link's lines: the node
             // opened none.
             while streams.pipe.streams() != 1 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
             }
         });
         assert_eq!(reached.load(Ordering::SeqCst), 0);
@@ -1028,14 +1029,7 @@ mod tests {
             // Closed, with a stream open and its reader stopped.
             let (ends, taken, _stopped) = flood();
             let linked = linked(form, ends);
-            let page = linked
-                .on(linked.link().page_proxy_stream())
-                .expect("a stream");
-            linked.on(async {
-                while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            });
+            let page = linked.on(stopped_reader(linked.link(), &taken));
             linked.link().close("closed");
             linked.nothing_left();
             drop(page);
@@ -1043,14 +1037,7 @@ mod tests {
             // Dropped, with a stream open and its reader stopped.
             let (ends, taken, _stopped) = flood();
             let mut linked = self::linked(form, ends);
-            let page = linked
-                .on(linked.link().page_proxy_stream())
-                .expect("a stream");
-            linked.on(async {
-                while taken.load(Ordering::SeqCst) < WINDOW_BYTES - MAX_CHUNK as u64 {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            });
+            let page = linked.on(stopped_reader(linked.link(), &taken));
             linked.let_go();
             linked.nothing_left();
             drop(page);

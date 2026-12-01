@@ -40,7 +40,9 @@
 
 mod streams;
 
-pub use streams::{MAX_CHUNK, PROOF_PRIORITY, Pipe, PipeRecv, PipeSend, WINDOW};
+pub use streams::{
+    FIRST, MAX_CHUNK, PROOF_PRIORITY, Pipe, PipeRecv, PipeSend, WINDOW, WINDOW_BYTES,
+};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufReader, Read, Write};
@@ -65,8 +67,12 @@ pub const MAX_STREAMS: usize = 64;
 const MAX_OUT: usize = 64;
 /// Answers and opens waiting for the connection's input; one past it ends
 /// the connection, since only a peer that asks faster than the connection
-/// carries fills it.
-const MAX_CONTROL: usize = 256;
+/// carries fills it: it is what the streams of a peer connection can have
+/// waiting at once from an end that keeps the contract
+/// ([`streams::MAX_ANSWERS`]), never fewer than the 256 a link form's end
+/// was held to.
+const MAX_CONTROL: usize = streams::MAX_ANSWERS;
+const _: () = assert!(MAX_CONTROL >= 256);
 /// How long the core's end waits for a loopback address to take a
 /// connection.
 const CONNECT_WITHIN: Duration = Duration::from_secs(5);

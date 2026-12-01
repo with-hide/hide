@@ -1434,9 +1434,9 @@ async fn a_relay_tunnel_moving_to_direct_is_not_counted_or_ended() {
 /// `hide-peer-iroh` keeps.
 const DIRECT_STREAM_WINDOW: u64 = 1_250_000;
 
-/// A link's mux window: `WINDOW` frames of at most `MAX_CHUNK` bytes
-/// (`hide-peer/src/mux/streams.rs`, 16 x 16 KiB).
-const MUX_STREAM_WINDOW: u64 = 16 * 16 * 1024;
+/// A link's multiplexer window, the multiplexer's own statement of it: what
+/// a stream whose reader read holds unread.
+const MUX_STREAM_WINDOW: u64 = hide_peer::mux::WINDOW_BYTES as u64;
 
 /// A host's half of `PLACES` streams that writes without end into each:
 /// what each write took, partial writes included, and how many streams
