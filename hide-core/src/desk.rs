@@ -247,6 +247,78 @@ pub(crate) fn kept_call(call: &serde_json::Value, at_ms: u64) -> serde_json::Val
     Value::Object(kept)
 }
 
+/// What a subagent handed back, as a background end's line keeps it; a
+/// longer answer is cut on a character and marked `truncated`, as a session's
+/// thread marks a text it cut.
+const MAX_BACKGROUND_OUTPUT_BYTES: usize = 8 * 1024;
+
+/// Where Desk's agent's background work started or ended, as its own record
+/// says it (`hide_session::thread`, the reader a session's conversation is
+/// read by): the reader's `bg:<task>` update, a `tool_call` with
+/// `_meta.hide.background_end` or a `tool_call_update` with
+/// `_meta.hide.background_start`, kept as a turn's line with each word cut
+/// and a subagent's answer within [`MAX_BACKGROUND_OUTPUT_BYTES`], so one
+/// stays under [`MAX_LINE_BYTES`]. `None` for any other update.
+pub(crate) fn kept_background(update: &serde_json::Value) -> Option<serde_json::Value> {
+    use serde_json::{Map, Value, json};
+    let hide = update.pointer("/_meta/hide")?;
+    let (mark, facts) = ["background_end", "background_start"]
+        .into_iter()
+        .find_map(|mark| Some((mark, hide.get(mark)?.as_object()?)))?;
+    let word = |value: &Value, max| value.as_str().map(|text| json!(cut_text(text, max)));
+    let mut kept_facts = Map::new();
+    for (key, value) in facts {
+        let value = match key.as_str() {
+            "description" => word(value, MAX_CALL_TEXT_BYTES),
+            "kind" | "result" | "call" => word(value, MAX_CALL_WORD_BYTES),
+            "exit_code" | "duration_ms" | "tool_uses" => value.is_number().then(|| value.clone()),
+            _ => None,
+        };
+        if let Some(value) = value {
+            kept_facts.insert(key.clone(), value);
+        }
+    }
+    let mut kept_hide = Map::new();
+    if let Some(at) = hide.get("at_ms").filter(|at| at.is_u64()) {
+        kept_hide.insert("at_ms".into(), at.clone());
+    }
+    kept_hide.insert(mark.into(), Value::Object(kept_facts));
+    let mut kept = Map::new();
+    for key in ["sessionUpdate", "toolCallId", "kind", "status"] {
+        if let Some(value) = update.get(key).and_then(|value| word(value, MAX_CALL_WORD_BYTES)) {
+            kept.insert(key.into(), value);
+        }
+    }
+    if update.get("title").is_some() {
+        kept.insert("title".into(), json!(""));
+    }
+    let answer = update
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|item| Some((item.pointer("/content/text")?.as_str()?, item)));
+    if let Some((text, item)) = answer {
+        let cut = text.len() > MAX_BACKGROUND_OUTPUT_BYTES
+            || item.pointer("/content/_meta/hide/truncated") == Some(&json!(true));
+        let mut block = json!({"type": "text", "text": cut_text(text, MAX_BACKGROUND_OUTPUT_BYTES)});
+        if cut {
+            block["_meta"] = json!({"hide": {"truncated": true}});
+        }
+        kept.insert("content".into(), json!([{"type": "content", "content": block}]));
+    }
+    kept.insert("_meta".into(), json!({"hide": Value::Object(kept_hide)}));
+    Some(Value::Object(kept))
+}
+
+/// Whether a turn's line is where background work started or ended
+/// ([`kept_background`]).
+fn is_background(line: &DeskTurnLine) -> bool {
+    matches!(line, DeskTurnLine::Tool { call, .. }
+        if call.pointer("/_meta/hide/background_end").is_some()
+            || call.pointer("/_meta/hide/background_start").is_some())
+}
+
 /// A turn's lines as it gains them, within [`MAX_TURN_LINES`] and
 /// [`MAX_TURN_LINE_BYTES`]: past either the oldest goes first and is
 /// counted in `cut`.
@@ -258,6 +330,16 @@ pub(crate) struct TurnLines {
 }
 
 impl TurnLines {
+    /// The lines a finished turn left, to place one more among them.
+    fn of(lines: Vec<DeskTurnLine>, cut: u32) -> Self {
+        let bytes = lines.iter().map(DeskTurnLine::bytes).sum();
+        Self {
+            lines: std::sync::Arc::new(lines),
+            cut,
+            bytes,
+        }
+    }
+
     /// The call `call` (already [`kept_call`]) the turn made or moved, at
     /// `at` in its words: a new one joins the end, one it holds is replaced
     /// where it stands. Answers whether anything changed.
@@ -283,6 +365,48 @@ impl TurnLines {
         } else {
             self.push(DeskTurnLine::Tool { at, call });
         }
+        self.trim();
+        true
+    }
+
+    /// Where background work started or ended, `line` (already
+    /// [`kept_background`]), which the agent's record wrote after the call
+    /// `after`, the newest it wrote before it: it stands right behind that
+    /// call and the marks already behind it, at the call's place in the
+    /// words, so it reads above the words the agent wrote after it, whenever
+    /// the record was read. With no such call among the turn's lines (the
+    /// work ended before the turn's first call, or the call is no longer
+    /// kept), it stands at the turn's start. A mark the turn holds already
+    /// changes nothing. Answers whether anything changed.
+    pub(crate) fn background(&mut self, after: Option<&str>, line: serde_json::Value) -> bool {
+        let same = |held: &DeskTurnLine| {
+            matches!(held, DeskTurnLine::Tool { call, .. }
+                if call.get("toolCallId") == line.get("toolCallId")
+                    && call.get("sessionUpdate") == line.get("sessionUpdate"))
+        };
+        if self.lines.iter().any(same) {
+            return false;
+        }
+        let behind = after.and_then(|after| {
+            self.lines.iter().position(|held| {
+                matches!(held, DeskTurnLine::Tool { call, .. }
+                    if !is_background(held) && call.get("toolCallId").and_then(serde_json::Value::as_str) == Some(after))
+            })
+        });
+        let (mut index, at) = match behind {
+            Some(call) => (call + 1, self.lines[call].at()),
+            None => (0, 0),
+        };
+        while self
+            .lines
+            .get(index)
+            .is_some_and(|held| is_background(held) && held.at() == at)
+        {
+            index += 1;
+        }
+        let line = DeskTurnLine::Tool { at, call: line };
+        self.bytes += line.bytes();
+        std::sync::Arc::make_mut(&mut self.lines).insert(index, line);
         self.trim();
         true
     }
@@ -383,6 +507,32 @@ impl Conversation {
             self.dropped += cut as u64;
         }
         self.trim_lines();
+    }
+
+    /// Where background work started or ended, read from the agent's record
+    /// after the turn that owns it ended, placed among the lines of the
+    /// reply `id` it left as [`TurnLines::background`] places it in a
+    /// running turn. Answers whether anything changed.
+    pub(crate) fn background(
+        &mut self,
+        id: u64,
+        after: Option<&str>,
+        line: serde_json::Value,
+    ) -> bool {
+        let Some(DeskItem::Reply {
+            lines, lines_cut, ..
+        }) = self.items.iter_mut().find(|item| item.id() == id)
+        else {
+            return false;
+        };
+        let mut turn = TurnLines::of(std::mem::take(lines), *lines_cut);
+        let changed = turn.background(after, line);
+        *lines = std::sync::Arc::unwrap_or_clone(turn.lines);
+        *lines_cut = turn.cut;
+        if changed {
+            self.trim_lines();
+        }
+        changed
     }
 
     /// Keeps the replies' lines within the turn's caps and the record's
@@ -1407,6 +1557,61 @@ mod tests {
         conversation.push(user(3, &"y".repeat(MAX_TEXT_BYTES + 1)));
         assert_eq!(conversation.items.len(), 1);
         assert_eq!(conversation.items[0].id(), 3);
+    }
+
+    /// A subagent's answer past the cap is cut and says so, its facts kept
+    /// and nothing else of the reader's update; a call that is no mark is
+    /// not kept as one.
+    #[test]
+    fn a_background_end_keeps_its_facts_and_a_subagent_s_answer_within_the_cap() {
+        let answer = "끝났어요 ".repeat(MAX_BACKGROUND_OUTPUT_BYTES / 4);
+        let end = serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "bg:a1", "title": "",
+            "kind": "think", "status": "completed", "rawOutput": "dropped",
+            "content": [{"type": "content", "content": {"type": "text", "text": answer}}],
+            "_meta": {"hide": {"at_ms": 5, "background_end": {"result": "ended", "kind": "subagent",
+                "duration_ms": 1200, "tool_uses": 3, "description": "Review", "call": "toolu_9"}}}});
+        let kept = kept_background(&end).unwrap();
+        assert_eq!(kept["_meta"], end["_meta"]);
+        assert_eq!(kept.get("rawOutput"), None);
+        let block = &kept["content"][0]["content"];
+        assert_eq!(block["_meta"]["hide"]["truncated"], true);
+        let text = block["text"].as_str().unwrap();
+        assert!(answer.starts_with(text.trim_end_matches('…')));
+        let line = DeskTurnLine::Tool { at: 0, call: kept };
+        assert!(line.bytes() <= MAX_LINE_BYTES);
+        assert_eq!(kept_background(&call(1)), None);
+    }
+
+    /// Where background work ended stands right after the call the record
+    /// wrote before it, behind any mark already there, at that call's place
+    /// in the words; with no such call, at the turn's start; once only.
+    #[test]
+    fn a_background_mark_stands_after_the_call_before_it_once() {
+        let mark = |update: &str, task: &str| {
+            kept_background(&serde_json::json!({"sessionUpdate": update, "toolCallId": format!("bg:{task}"),
+                "_meta": {"hide": {"background_end": {"result": "ended"}}}}))
+            .unwrap()
+        };
+        let mut turn = TurnLines::default();
+        turn.call(3, call(1));
+        turn.call(7, call(2));
+        assert!(turn.background(Some("c1"), mark("tool_call", "a")));
+        assert!(turn.background(Some("c1"), mark("tool_call", "b")));
+        assert!(turn.background(None, mark("tool_call", "c")));
+        assert!(turn.background(Some("gone"), mark("tool_call", "d")));
+        assert!(!turn.background(Some("c2"), mark("tool_call", "a")));
+        let read: Vec<(usize, &str)> = turn
+            .lines
+            .iter()
+            .map(|line| match line {
+                DeskTurnLine::Tool { at, call } => (*at, call["toolCallId"].as_str().unwrap()),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [(0, "bg:c"), (0, "bg:d"), (3, "c1"), (3, "bg:a"), (3, "bg:b"), (7, "c2")]
+        );
     }
 
     fn call(id: usize) -> serde_json::Value {

@@ -19,6 +19,7 @@ pub(super) mod jobs;
 mod lists;
 mod named;
 mod opens;
+mod record;
 pub(super) mod thread_cards;
 pub(super) mod views;
 mod worker;
@@ -63,6 +64,10 @@ pub(super) struct Desk {
     host: Host,
     /// The turn under way: its tag and the reply written so far.
     turn: Option<Turn>,
+    /// The last turn that ended, by its tag, and the reply it left, if any:
+    /// a read of the agent's record taken as it closed may still bring
+    /// where its background work ended (`record.rs`); never stored.
+    ended: Option<(u64, Option<u64>)>,
     next_tag: u64,
     approvals: Vec<Approval>,
     /// The operator's last refusal in the turn under way, told to the agent
@@ -1455,6 +1460,7 @@ impl Runtime {
         let Some(turn) = self.desk.turn.take() else {
             return;
         };
+        self.desk.ended = Some((turn.tag, None));
         let finished_command = state == DeskReplyState::Done
             && !turn.cut
             && turn.kind == hide_desk::commands::Kind::Command;
@@ -1466,6 +1472,7 @@ impl Runtime {
             || turn.lines.worked()
         {
             let id = self.desk.stored.conversation.next_id();
+            self.desk.ended = Some((turn.tag, Some(id)));
             // Each chip's token is kept as the chip names it, a quoted name without its quotes.
             let text = turn.answer.text().to_owned();
             let mentions = session_chips(&turn.answer);
@@ -1707,6 +1714,29 @@ impl Runtime {
                 }
                 self.compose_desk_live();
                 return true;
+            }
+            Report::Background { tag, after, line } => {
+                if let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) {
+                    if !turn.lines.background(after.as_deref(), line) {
+                        return false;
+                    }
+                    self.compose_desk_live();
+                    return true;
+                }
+                // A read taken as the turn closed lands in the reply it left.
+                let Some((_, Some(reply))) = self.desk.ended.filter(|(ended, _)| *ended == tag)
+                else {
+                    return false;
+                };
+                if !self
+                    .desk
+                    .stored
+                    .conversation
+                    .background(reply, after.as_deref(), line)
+                {
+                    return false;
+                }
+                self.save_desk();
             }
             Report::Thought { tag, text } => {
                 let Some(turn) = self.desk.turn.as_mut().filter(|turn| turn.tag == tag) else {

@@ -99,6 +99,13 @@ pub(super) enum Order {
             Unread,
         >,
     },
+    /// Where the agent's background work started or ended, which the
+    /// session's record read found for turn `tag` ([`super::record`]).
+    Background {
+        tag: u64,
+        after: Option<String>,
+        line: Value,
+    },
     /// The runtime is gone: end the process and the worker.
     Shutdown,
 }
@@ -167,6 +174,15 @@ pub(super) enum Report {
     Thought {
         tag: u64,
         text: String,
+    },
+    /// Where the agent's background work started or ended, as its own
+    /// record says (`super::record`), kept as a line
+    /// (`crate::desk::kept_background`): the record wrote it after the call
+    /// `after`.
+    Background {
+        tag: u64,
+        after: Option<String>,
+        line: Value,
     },
     TurnEnded {
         tag: u64,
@@ -355,6 +371,14 @@ struct Running {
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
+    /// The thread that reads the session's own record, for an agent whose
+    /// record writes where its background work ended, through `node`, the
+    /// core's own, as the last message carried it.
+    record: Option<super::record::Follow>,
+    node: Option<Arc<dyn crate::node_access::NodeLink>>,
+    /// When the running turn's prompt went out: the record's marks written
+    /// before it are no turn's.
+    since_ms: u64,
     /// The running turn's newest call, by id, and the step last sent for
     /// it as `Report::Step`: an update of an older call never moves it, and
     /// the agent writing forgets it, so the next call is told even when it
@@ -427,6 +451,9 @@ impl Worker {
             Order::Incoming(number, incoming) => {
                 self.queued.fetch_sub(1, Ordering::SeqCst);
                 self.incoming(number, incoming);
+            }
+            Order::Background { tag, after, line } => {
+                self.report(Report::Background { tag, after, line });
             }
             Order::Installed(adapter, result) => {
                 self.installing.retain(|installing| *installing != adapter);
@@ -708,6 +735,8 @@ impl Worker {
             return;
         };
         let text = running.guide.message(send.placement, send.kind, &send.text);
+        running.node = send.node.clone();
+        running.since_ms = crate::links::now_ms();
         let from = self.arrivals.next();
         match session::prompt(
             running.host.connection(),
@@ -797,6 +826,22 @@ impl Worker {
                 merge_choices(&mut choices, answer);
             }
         }
+        let record = super::record::Record::of(
+            adapter,
+            &opened.session_id,
+            &hide_platform::path::to_wire_lossy(&work),
+        )
+        .and_then(|record| {
+            super::record::Follow::start(record, self.orders.clone())
+                .inspect_err(|error| {
+                    crate::diagnostic!(json!({
+                        "component": "desk",
+                        "kind": "desk.record_unfollowed",
+                        "error": error.to_string(),
+                    }));
+                })
+                .ok()
+        });
         Ok((
             Running {
                 host,
@@ -811,6 +856,9 @@ impl Worker {
                     adapter.compaction_mark(),
                 ),
                 guide: hide_desk::Guide::resumed(),
+                record,
+                node: None,
+                since_ms: 0,
                 now: None,
             },
             opened.resume_failed,
@@ -890,6 +938,7 @@ impl Worker {
                 let adapter = running.adapter;
                 match update {
                     Update::Tool { id, call } => {
+                        let first = !running.announced.contains_key(&id);
                         let step = running.note_step(&id, call);
                         // Stamped now: the turn's line keeps the first stamp it got.
                         let line = running
@@ -900,6 +949,7 @@ impl Worker {
                                 let call = running.announced.get(&id)?;
                                 Some((tag, crate::desk::kept_call(call, crate::links::now_ms())))
                             });
+                        let made = line.as_ref().map(|(tag, _)| *tag);
                         if let Some((tag, call)) = line {
                             self.report(Report::Call { tag, call });
                         }
@@ -908,6 +958,12 @@ impl Worker {
                                 tag,
                                 step: Some(step),
                             });
+                        }
+                        // A new call means the agent went on: what its
+                        // record wrote before it is read now, not only at
+                        // the turn's end.
+                        if let Some(tag) = made.filter(|_| first) {
+                            self.read_record(tag);
                         }
                     }
                     Update::Thought { text } => {
@@ -1001,6 +1057,9 @@ impl Worker {
                         TurnOutcome::Failed(reason(&error))
                     }
                 };
+                if current {
+                    self.read_record(tag);
+                }
                 let past_cap = self.past_cap();
                 self.turn_ended(tag, outcome, past_cap);
             }
@@ -1009,6 +1068,18 @@ impl Worker {
                 let detail = if tail.is_empty() { why } else { tail };
                 self.end_process_with(true, Some(detail), None);
             }
+        }
+    }
+
+    /// Asks the record's thread for what the session's record wrote since
+    /// its last read, for turn `tag`: the answer comes back as
+    /// [`Order::Background`], so the turn's ACP messages never wait on it.
+    fn read_record(&self, tag: u64) {
+        let Some(running) = &self.running else {
+            return;
+        };
+        if let (Some(record), Some(node)) = (&running.record, &running.node) {
+            record.read(tag, running.since_ms, Arc::clone(node));
         }
     }
 
@@ -1449,6 +1520,9 @@ mod tests {
                 announced_order: Vec::new(),
                 turn,
                 guide: hide_desk::Guide::resumed(),
+                record: None,
+                node: None,
+                since_ms: 0,
                 now: None,
             }),
             installing: Vec::new(),
@@ -1790,6 +1864,172 @@ mod tests {
             (Some("t1"), Some("failed"))
         );
         assert_eq!(call["rawInput"]["command"], "hide agent list");
+        worker.end_process(false);
+    }
+
+    /// The core's own node as Desk's record read meets it: each read of
+    /// the session's record answers the next page and says it was read.
+    struct RecordNode {
+        pages: Mutex<std::collections::VecDeque<Value>>,
+        reads: Mutex<Vec<hide_session::thread::ThreadRead>>,
+        read: Mutex<Sender<()>>,
+    }
+
+    impl crate::node_access::NodeLink for RecordNode {
+        fn call(
+            &self,
+            call: hide_node_link::protocol::Call,
+            _: std::time::Duration,
+        ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+            let hide_node_link::protocol::Call::SessionThread { request } = call else {
+                panic!("Desk's record read asks only for the session's thread");
+            };
+            assert_eq!(
+                (request.reference_kind.as_str(), request.reference_value.as_str()),
+                ("id", "s1")
+            );
+            let mut reads = self.reads.lock().unwrap();
+            reads.push(request.read);
+            let at = reads.len();
+            let page = self.pages.lock().unwrap().pop_front().unwrap_or(json!([]));
+            let cursor = |at: usize| json!({"position": at, "incarnation": "f"});
+            let _ = self.read.lock().unwrap().send(());
+            Ok(hide_node_link::LinkAnswer::Parsed(json!({
+                "updates": page, "start": cursor(at - 1), "before": null,
+                "end": cursor(at), "more": false, "skipped": {},
+            })))
+        }
+    }
+
+    /// Claude Code's ACP adapter tells nothing when background work ends
+    /// (seen in a real Desk turn, node bg-end-line); the record does, and
+    /// its reader's line reaches the turn right after the call the record
+    /// wrote before it, above the words that followed, even when the read
+    /// that finds it lands after the turn closed. The record is read on a
+    /// thread of its own, forward from where the last read ended, so an end
+    /// is never taken twice, and an end it wrote before the prompt is no
+    /// turn's.
+    #[test]
+    fn a_background_end_the_record_holds_reaches_the_turn_after_the_call_before_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received, tag) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, tag);
+        // The reader's lines, in the shape `hide_session::thread` makes them.
+        let call = |id: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": "Bash", "kind": "execute", "status": "completed"});
+        let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:b1",
+            "_meta": {"hide": {"at_ms": 2_000, "background_start": {"kind": "command", "call": "toolu_1"}}}});
+        let end = |task: &str, at: u64| json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"), "title": "", "kind": "execute", "status": "failed",
+            "_meta": {"hide": {"at_ms": at, "background_end": {"result": "failed", "kind": "command", "exit_code": 3,
+                "description": "Build the candidate", "call": "toolu_1"}}}});
+        let (read, reads_done) = mpsc::channel();
+        let node = Arc::new(RecordNode {
+            pages: Mutex::new(
+                [
+                    json!([end("old", 500), call("toolu_1"), start]),
+                    // The record had not written the end yet.
+                    json!([]),
+                    json!([end("b1", 3_000), call("toolu_2")]),
+                ]
+                .into(),
+            ),
+            reads: Mutex::new(Vec::new()),
+            read: Mutex::new(read),
+        });
+        let (orders, ordered) = mpsc::channel();
+        worker.orders = orders;
+        let running = worker.running.as_mut().unwrap();
+        running.record = Some(
+            super::super::record::Follow::start(
+                super::super::record::Record::of(AdapterId::CLAUDE, "s1", "/desk").unwrap(),
+                worker.orders.clone(),
+            )
+            .unwrap(),
+        );
+        running.node = Some(node.clone());
+        running.since_ms = 1_000;
+        // Waits for the record's next read and hands the worker what it found.
+        let settle = |worker: &mut Worker, marks: usize| {
+            reads_done.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            for _ in 0..marks {
+                let order = ordered.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                assert!(matches!(order, Order::Background { .. }));
+                worker.handle(order);
+            }
+        };
+        let update = |worker: &mut Worker, number: u64, update: Value| {
+            worker.incoming(
+                number,
+                Incoming::Notification {
+                    method: "session/update".into(),
+                    params: json!({"sessionId": "s1", "update": update}),
+                },
+            );
+        };
+        let said = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
+        update(&mut worker, 100, said("Starting."));
+        update(&mut worker, 101, call("toolu_1"));
+        settle(&mut worker, 1);
+        update(&mut worker, 102, call("toolu_2"));
+        settle(&mut worker, 0);
+        update(&mut worker, 103, said("It failed."));
+        worker.incoming(
+            104,
+            Incoming::Reply {
+                tag,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+        );
+        assert!(runtime.lock().unwrap().desk.turn.as_ref().is_none_or(|turn| turn.tag != tag));
+        settle(&mut worker, 1);
+        let reads = node.reads.lock().unwrap().clone();
+        assert!(
+            matches!(
+                reads.as_slice(),
+                [
+                    hide_session::thread::ThreadRead::Newest,
+                    hide_session::thread::ThreadRead::From(_),
+                    hide_session::thread::ThreadRead::From(_)
+                ]
+            ),
+            "{reads:?}"
+        );
+        let items = items(&runtime.lock().unwrap());
+        let Some(DeskItem::Reply { text, lines, .. }) =
+            items.iter().find(|item| matches!(item, DeskItem::Reply { .. }))
+        else {
+            panic!("the turn left no reply: {items:?}");
+        };
+        assert_eq!(text, "Starting.\n\nIt failed.");
+        let read: Vec<(usize, &str, &str)> = lines
+            .iter()
+            .map(|line| {
+                let crate::model::DeskTurnLine::Tool { at, call } = line else {
+                    panic!("only calls: {lines:?}");
+                };
+                (
+                    *at,
+                    call["sessionUpdate"].as_str().unwrap(),
+                    call["toolCallId"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (9, "tool_call", "toolu_1"),
+                (9, "tool_call_update", "bg:b1"),
+                (9, "tool_call", "bg:b1"),
+                (9, "tool_call", "toolu_2"),
+            ]
+        );
+        let crate::model::DeskTurnLine::Tool { call: ended, .. } = &lines[2] else {
+            unreachable!()
+        };
+        assert_eq!(
+            ended["_meta"]["hide"]["background_end"],
+            json!({"result": "failed", "kind": "command", "exit_code": 3,
+                "description": "Build the candidate", "call": "toolu_1"})
+        );
         worker.end_process(false);
     }
 
