@@ -7,6 +7,11 @@
 //! with the reason on stderr: 2 for a wrong call, 1 for an agent that is
 //! unknown or declares no composer, or a screen that cannot be read.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "an example's job is printing to a terminal"
+)]
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [agent, screen] = args.as_slice() else {

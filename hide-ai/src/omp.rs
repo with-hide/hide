@@ -187,7 +187,7 @@ fn is_package(path: &Path) -> bool {
 /// Unix package-manager symlinks and Windows npm's sibling node_modules.
 /// Bounded lookup; never search a home directory or import an arbitrary module.
 fn sdk_beside(binary: &Path) -> Option<PathBuf> {
-    let real = std::fs::canonicalize(binary).ok()?;
+    let real = hide_platform::fs::identity::canonical(binary).ok()?;
     for parent in real.ancestors().skip(1).take(8) {
         for candidate in [
             parent.to_owned(),

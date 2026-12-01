@@ -100,7 +100,7 @@ fn no_programs(workspace: &Path) -> String {
 /// The read-only folder as agy spells it, when its hook file is Hide's and
 /// agy trusts it; otherwise why a request may not run there.
 pub fn read_only_prepared(home: &Path) -> Result<PathBuf, &'static str> {
-    let folder = hide_platform::fs::identity::canonical(&read_only_workspace(home))
+    let folder = hide_platform::fs::identity::canonical(read_only_workspace(home))
         .map_err(|_| "antigravity_read_only_missing")?;
     match std::fs::read(read_only_hooks_file(&folder)) {
         Ok(bytes) if bytes == READ_ONLY_HOOKS.as_bytes() => {}

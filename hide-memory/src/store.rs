@@ -1255,7 +1255,7 @@ unsafe extern "C" fn wait_within_hook_budget(
 
 impl MemoryStore {
     pub fn open(path: &Path) -> Result<Self, MemoryError> {
-        Self::open_with_diagnostic(path, &mut |record| eprintln!("{record}"))
+        Self::open_with_diagnostic(path, &mut hide_platform::diagnostic::emit)
     }
 
     /// A writer can route a one-time migration warning to its diagnostic
