@@ -293,10 +293,29 @@ fn answer_for_itself() -> Option<Answering> {
     }
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a holder started by hand has no report pipe and says so on its standard error, whose writes' results are ignored or handled by the report that writes to it"
-)]
+/// A record of the platform layer, written to the holder's log under its
+/// `kind`; dropped while this thread is writing the log already, since the
+/// write that would take it is the one that sent it.
+fn platform_record(record: serde_json::Value) {
+    let Some(log) = LOG.get() else { return };
+    let kind = record["kind"]
+        .as_str()
+        .unwrap_or("platform.record")
+        .to_owned();
+    let fields: Vec<(String, serde_json::Value)> = match record {
+        serde_json::Value::Object(fields) => fields
+            .into_iter()
+            .filter(|(name, _)| name != "kind")
+            .collect(),
+        _ => Vec::new(),
+    };
+    let fields: Vec<(&str, serde_json::Value)> = fields
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    log.event_now(&kind, &fields);
+}
+
 fn main() -> ExitCode {
     let begun = std::time::Instant::now();
     #[cfg(windows)]
@@ -311,6 +330,10 @@ fn main() -> ExitCode {
     // The pipe the starter reads this holder's start from; a holder started
     // by hand has none and says it on its standard error instead.
     let lent = hide_platform::process::take_lent();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a holder started by hand has no report pipe and says so on its standard error, whose writes' results are ignored or handled by the report that writes to it"
+    )]
     let pipe: Box<dyn Write + Send> = match lent {
         Ok(mut lent) if !lent.is_empty() => Box::new(std::fs::File::from(lent.remove(0))),
         Ok(_) => Box::new(std::io::stderr()),
@@ -338,6 +361,9 @@ fn main() -> ExitCode {
         }
     };
     let _ = LOG.set(log.clone());
+    // The platform layer's records in this holder (a tied child's end, the
+    // login shell's read) go to its own log, as the daemon's go to the core's.
+    hide_platform::diagnostic::install(platform_record);
     match &answering {
         None => {}
         Some(Answering::Itself) => {

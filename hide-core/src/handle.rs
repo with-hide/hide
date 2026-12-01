@@ -343,9 +343,8 @@ impl Core {
         if let Err(error) =
             crate::diagnostics::install(std::path::Path::new(&options.app_state_path))
         {
-            // The log is what failed to open, so the record has nowhere else to go.
-            hide_platform::diagnostic::to_stderr(
-                &serde_json::json!({"kind": "diagnostics.open_failed", "message": error.to_string()}),
+            crate::diagnostic!(
+                serde_json::json!({"kind": "diagnostics.open_failed", "message": error.to_string()})
             );
         }
         // Before the runtime exists, so the read is never made under its lock.
