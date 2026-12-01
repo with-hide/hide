@@ -1372,7 +1372,8 @@
         "pane_id": { "type": "string" },
         "request_id": { "type": "string" },
         "text": { "type": "string" },
-        "stages": { "type": "array", "maxItems": 8, "items": { "type": "string" } }
+        "stages": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
+        "leftover": { "type": "boolean", "description": "`그대로 보내기` on the strip above the box: `text` is the words the strip shows, which the terminal's input holds. They are submitted there with one Enter while the terminal still shows them, with no stages and no words typed; a terminal that shows other words answers `terminal_holds` and the strip shows them, one that shows none `terminal_empty` (`docs/delivery.md`, Words left in the terminal's input)." }
       }
     },
     "attachmentRefused": {

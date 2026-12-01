@@ -24,8 +24,9 @@ import { DetailChildrenChip } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
+import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
 import { PhoneConversationRow, phoneLines } from "./messages";
@@ -192,6 +193,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
         ask={showsConversation ? (detail?.ask ?? null) : null}
         working={agent ? agentWorking(agent) : false}
         onComposing={setComposing}
+        onTerminal={() => setTab("terminal")}
       />
     </main>
   );
@@ -526,7 +528,7 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
  * true on the terminal alone (Doop 05), where the operator sees what a key does; the conversation answers an ask with its card, and
  * 볼 것 with words. Files go up the same way from the conversation and from a View, on a computer that takes them.
  */
-function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void }) {
+function ReplyBar({ disabled, about, keys, ask, working, onComposing, onTerminal }: { disabled: boolean; about: { name: string; kind: LookKind } | null; keys: boolean; ask: PhoneAsk | null; working: boolean; onComposing: (composing: boolean) => void; onTerminal: () => void }) {
   const { t } = useInterfaceTranslation();
   const [text, setText] = useState("");
   const [composing, setComposingHere] = useState(false);
@@ -547,6 +549,8 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabl
   // Replies sent while the agent works wait over the bar, and ■ stops its turn, on a computer that holds them (PRD desk-queue D-11).
   const queues = usePhone((s) => s.queues);
   const queue = usePhone((s) => s.detail?.queue ?? null);
+  // Words left in the terminal's input: the strip over the reply, as over the desktop's box; `터미널에서 고치기` opens the terminal.
+  const leftover = usePhone((s) => s.detail?.leftover ?? null);
   useEffect(
     () =>
       onReplyResult((ok) => {
@@ -580,6 +584,11 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing }: { disabl
       ) : null}
       <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
         {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
+        {leftover ? (
+          <div className="mb-xs">
+            <LeftoverStrip leftover={leftover} touch disabled={blocked} onSend={() => sendLeftover(leftover.text)} onTerminal={keys ? undefined : onTerminal} />
+          </div>
+        ) : null}
         {takesFiles ? (
           <>
             <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />

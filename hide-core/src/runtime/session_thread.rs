@@ -358,12 +358,28 @@ pub(crate) struct ThreadInputPayload {
     /// as it kept them: a line of waiting words is capped by them.
     #[serde(default)]
     pub bytes: u64,
+    /// `그대로 보내기`: `text` is the words the strip shows, which the
+    /// terminal's input holds; they are submitted there with Enter while it
+    /// still shows them, and nothing is typed (`Typed::Left`).
+    #[serde(default)]
+    pub leftover: bool,
 }
 
 /// One nonblocking completion to the requesting connection, independent of
 /// coalesced display snapshots. The input worker owns it until completion.
 pub(crate) type ThreadInputReply =
     Arc<dyn Fn(Result<ThreadInputState, &'static str>) + Send + Sync>;
+
+/// What one operator write into the thread's pane came back with.
+type Written = Result<(), crate::operator_input::Unwritten>;
+
+/// The answer a write gives the connection that asked for it.
+fn answer_of(written: &Written) -> Result<ThreadInputState, &'static str> {
+    written
+        .as_ref()
+        .map(|()| ThreadInputState::Sent)
+        .map_err(crate::operator_input::Unwritten::reason)
+}
 
 /// A change of model or effort for the session a thread shows (`[switch]`
 /// of its agent's definition): exactly one of `model` and `effort`.
@@ -512,6 +528,7 @@ impl Runtime {
         }
         thread.choice = self.session_choice(&payload.pane_id);
         thread.queue = self.input_queue_snapshot(&payload.pane_id);
+        thread.leftover = self.leftover_snapshot(&payload.pane_id);
         self.snapshot.session_thread = Some(Arc::new(thread));
         self.snapshot.session_thread_history = Some(Arc::new(SessionThreadHistorySnapshot {
             generation,
@@ -1007,6 +1024,7 @@ impl Runtime {
                 text: line,
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             },
             Some(after),
             reply,
@@ -1130,7 +1148,10 @@ impl Runtime {
             // answer on.
             return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
         };
+        let left = payload.leftover;
         let refusal = crate::operator_input::problem(&payload.text, payload.paths.len())
+            .or((left && (choice.is_some() || !payload.paths.is_empty()))
+                .then_some("invalid_request"))
             .or(self.thread_input_target(open.generation).err())
             .or(open.inputting.then_some("in_flight"));
         if let Some(reason) = refusal {
@@ -1140,6 +1161,7 @@ impl Runtime {
         // wait already (PRD desk-queue D-01); a switch line is refused there
         // instead (`switch_session_thread`).
         if choice.is_none()
+            && !left
             && self.input_route(&payload.pane_id) == crate::input_queue::Route::Queue
         {
             let queued = self.queue_input(
@@ -1164,6 +1186,11 @@ impl Runtime {
         let device = open.device.clone();
         let raw_pane = open.raw_pane.clone();
         let generation = open.generation;
+        // The composer the words are read against before they are typed
+        // (`operator_input::Typed::Words`), where Hide trusts its read; a
+        // pane with none, or a version not yet checked, takes the words as
+        // it did.
+        let agent = self.composer_kind(&payload.pane_id);
         let Some(engine) = self
             .delivery_engine(&device)
             .map(crate::engine::EngineHandle::new)
@@ -1205,33 +1232,51 @@ impl Runtime {
             });
         });
         let core_pane = payload.pane_id.clone();
-        let write =
-            move |still: &dyn Fn() -> Result<(), &'static str>| -> Result<(), &'static str> {
-                let text = attach.words(&payload.text, &payload.paths, &payload.request_id)?;
-                // The pane may have moved on while the words waited for
-                // staging, their permit or the pane's admission: the write
-                // asks once more, last.
-                crate::operator_input::write(
-                    terminals.as_ref(),
-                    &gate,
-                    &core_pane,
-                    &raw_pane,
-                    if command {
-                        crate::operator_input::Typed::AtRest(&text)
-                    } else {
-                        crate::operator_input::Typed::Words(&text)
-                    },
-                    &|| still().map(|()| engine.clone()),
-                )
-                .map_err(crate::operator_input::Unwritten::reason)
-            };
+        let pane = payload.pane_id.clone();
+        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Written {
+            let text = attach
+                .words(&payload.text, &payload.paths, &payload.request_id)
+                .map_err(crate::operator_input::Unwritten::Unready)?;
+            // The pane may have moved on while the words waited for
+            // staging, their permit or the pane's admission: the write
+            // asks once more, last.
+            crate::operator_input::write(
+                terminals.as_ref(),
+                &gate,
+                &core_pane,
+                &raw_pane,
+                if left {
+                    crate::operator_input::Typed::Left {
+                        words: &text,
+                        agent: &agent,
+                    }
+                } else if command {
+                    crate::operator_input::Typed::AtRest {
+                        text: &text,
+                        agent: &agent,
+                    }
+                } else {
+                    crate::operator_input::Typed::Words {
+                        text: &text,
+                        agent: &agent,
+                    }
+                },
+                &|| still().map(|()| engine.clone()),
+            )
+        };
         let Some(context) = self.worker_context.clone() else {
             // Nothing moves between here and the write without a worker.
             let sent = write(&|| Ok(()));
             if let Some(reply) = reply {
-                reply(sent.map(|()| ThreadInputState::Sent));
+                reply(answer_of(&sent));
             }
-            return self.ingest_thread_input(generation, &request_id, sent, choice.as_ref());
+            return self.ingest_thread_written(
+                &pane,
+                generation,
+                &request_id,
+                sent,
+                choice.as_ref(),
+            );
         };
         let spawned = thread::Builder::new()
             .name("hide-thread-input".to_owned())
@@ -1246,10 +1291,16 @@ impl Runtime {
                     };
                     let sent = write(&still);
                     if let Some(reply) = reply {
-                        reply(sent.map(|()| ThreadInputState::Sent));
+                        reply(answer_of(&sent));
                     }
                     apply_in(&context, move |runtime| {
-                        runtime.ingest_thread_input(generation, &request_id, sent, choice.as_ref())
+                        runtime.ingest_thread_written(
+                            &pane,
+                            generation,
+                            &request_id,
+                            sent,
+                            choice.as_ref(),
+                        )
                     });
                 }
             });
@@ -1260,6 +1311,28 @@ impl Runtime {
             return self.ingest_thread_input(generation, &request_id, Err("unavailable"), None);
         }
         true
+    }
+
+    /// A thread input's write came back: the words the terminal's input was
+    /// read to hold at it go to the strip above the box (`runtime/leftover.rs`),
+    /// a refusal for them saying so, and an input typed lets the strip go;
+    /// then the answer, as every input's.
+    fn ingest_thread_written(
+        &mut self,
+        pane: &str,
+        generation: u64,
+        request_id: &str,
+        written: Written,
+        choice: Option<&Switched>,
+    ) -> bool {
+        use crate::operator_input::{LEFT_GONE, Unwritten};
+        let strip = match &written {
+            Ok(()) | Err(Unwritten::Unready(LEFT_GONE)) => self.note_leftover(pane, None, false),
+            Err(Unwritten::Holds(words)) => self.note_leftover(pane, Some(words.clone()), true),
+            Err(_) => false,
+        };
+        let sent = written.map_err(|unwritten| unwritten.reason());
+        self.ingest_thread_input(generation, request_id, sent, choice) | strip
     }
 
     /// Reads the live page: the newest page first, then forward from where
@@ -3336,6 +3409,160 @@ mod tests {
         assert!(node.asked().is_empty());
     }
 
+    /// mission-115 words-back: words the terminal's input holds are never
+    /// typed over. The box's send types nothing, its words stay unsent, and
+    /// the thread's strip shows the terminal's words as refused; `그대로
+    /// 보내기` with those words is one Enter where they are, and the strip
+    /// goes once it is taken (`docs/delivery.md`, Words left in the
+    /// terminal's input).
+    #[test]
+    fn a_send_over_words_the_terminal_holds_types_nothing_and_send_as_is_is_one_enter() {
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            "prompt_agent" | "send_keys" => crate::engine::fake::reply(()),
+            other => panic!("only a read, words and a key, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        let input = |text: &str, leftover: bool| ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            text: text.to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+            leftover,
+        };
+        runtime.send_session_thread_input(input("회원가입도 봐줘", false));
+        assert!(fake.calls_of("prompt_agent").is_empty(), "nothing typed");
+        assert!(fake.calls_of("send_keys").is_empty(), "nothing erased");
+        assert_eq!(
+            thread(&runtime)
+                .input
+                .map(|input| (input.state, input.reason)),
+            Some((
+                ThreadInputState::Refused,
+                Some(crate::operator_input::HOLDS.to_owned())
+            ))
+        );
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "hello 안녕하세요".to_owned(),
+                refused: true,
+            })
+        );
+
+        node.answer(Ok(page(100, 200, false, vec![said("봤어요")])));
+        runtime.send_session_thread_input(input("hello 안녕하세요", true));
+        assert!(fake.calls_of("prompt_agent").is_empty());
+        assert_eq!(
+            fake.calls_of("send_keys"),
+            [json!({"pane": "w1:p1", "keys": ["enter"]})]
+        );
+        assert_eq!(thread(&runtime).leftover, None);
+    }
+
+    /// Review round 1 (words-back S2): an agent version whose composer
+    /// check has not passed is not read before a send, as letters do not
+    /// trust its read either: a screen that would read as holding words
+    /// takes the operator's words as before, and no strip stands.
+    #[test]
+    fn a_send_to_an_agent_version_not_seen_read_empty_types_as_before() {
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            "prompt_agent" => crate::engine::fake::reply(()),
+            other => panic!("only a read and words, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "idle", 1, "t1", true);
+        runtime.hook_diagnosis = Some(crate::runtime::delivery::tests::claude_at("2.1.0"));
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        // A typed send reads the record again.
+        node.answer(Ok(page(100, 200, false, vec![said("봤어요")])));
+        runtime.send_session_thread_input(ThreadInputPayload {
+            generation,
+            pane_id: "w1:p1".to_owned(),
+            request_id: INPUT.to_owned(),
+            text: "회원가입도 봐줘".to_owned(),
+            paths: Vec::new(),
+            bytes: 0,
+            leftover: false,
+        });
+        assert!(fake.calls_of("read_screen").is_empty(), "not read");
+        assert_eq!(fake.calls_of("prompt_agent").len(), 1, "typed as before");
+        assert_eq!(thread(&runtime).leftover, None);
+    }
+
+    /// Review round 1 (words-back S1): a strip the doorbell's read sets, or a
+    /// key typed into the terminal lets go, changes the open conversation off
+    /// any event, so the core announces it, once each: the shell pulls a
+    /// snapshot only when the notifier announces.
+    #[test]
+    fn a_strip_moved_on_the_doorbells_pass_is_announced_once_each() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
+        open(&mut runtime);
+        let announced = Arc::new(AtomicUsize::new(0));
+        runtime.install_worker_context(
+            std::sync::Weak::new(),
+            crate::handle::ChangeNotifier::announcing({
+                let announced = Arc::clone(&announced);
+                move || {
+                    announced.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+        );
+        let due = crate::runtime::leftover::Due {
+            pane_id: "w1:p1".to_owned(),
+            raw_pane_id: "w1:p1".to_owned(),
+            device_id: crate::node::TEST_NODE.to_owned(),
+            kind: "claude".to_owned(),
+            seq: runtime.delivery_observations["w1:p1"].state_change_seq,
+            input_generation: runtime.delivery_observations["w1:p1"].input_generation,
+        };
+        runtime.note_leftover_read(&due, Ok(Some("로그인 버그 고쳐줘".to_owned())));
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "로그인 버그 고쳐줘".to_owned(),
+                refused: false,
+            })
+        );
+        assert_eq!(announced.load(Ordering::SeqCst), 1);
+        runtime.follow_leftovers();
+        assert_eq!(announced.load(Ordering::SeqCst), 1, "nothing moved");
+        runtime.note_delivery_key_at("w1:p1", unix_milliseconds());
+        runtime.follow_leftovers();
+        assert_eq!(thread(&runtime).leftover, None);
+        assert_eq!(announced.load(Ordering::SeqCst), 2);
+    }
+
     #[test]
     fn input_reaches_the_threads_pane_with_its_files_and_nothing_reaches_a_pane_that_changed() {
         let node = Arc::new(ScriptedNode::default());
@@ -3362,6 +3589,7 @@ mod tests {
             text: "이거 봐줘".to_owned(),
             paths: vec![file.clone()],
             bytes: 0,
+            leftover: false,
         });
         let sent = fake.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -3398,6 +3626,7 @@ mod tests {
             text: "계속".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         assert_eq!(fake.calls_of("prompt_agent").len(), 1);
         assert_eq!(
@@ -3801,6 +4030,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         };
         let refusal = |runtime: &Runtime| {
@@ -3864,6 +4094,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -3920,6 +4151,7 @@ mod tests {
             text: "reply".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         };
         {
             let mut runtime = shared.lock().unwrap();
@@ -3979,6 +4211,7 @@ mod tests {
             text: "계속".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         assert!(fake.calls_of("prompt_agent").is_empty());
         assert_eq!(
@@ -4027,6 +4260,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -4090,6 +4324,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -4182,6 +4417,7 @@ mod tests {
             text: "계속해".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         let sent = device.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -4539,6 +4775,7 @@ mod tests {
             text: text.to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
     }
 
@@ -4598,6 +4835,7 @@ mod tests {
                 text: "one more line".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             },
             Some(Arc::new(move |answer| send_tx.send(answer).unwrap())),
         );
@@ -4687,6 +4925,64 @@ mod tests {
             "the last line gone, the group goes"
         );
         assert!(!runtime.input_queue_waits("w1:p1"));
+    }
+
+    /// Review round 1 (words-back O2): a waiting line that meets words in
+    /// the terminal's input at the agent's rest is typed over nothing: it
+    /// stays first in the pane's line, the line pauses, and the strip says
+    /// why, as a send from the box does (`runtime/leftover.rs`).
+    #[test]
+    fn a_waiting_line_that_meets_words_left_in_the_terminal_stays_and_pauses_the_line() {
+        const TYPED: &str =
+            include_str!("../../../hide-agent-adapter/tests/fixtures/composer/claude-1-typed.ansi");
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        runtime.set_terminals(Arc::new(GrantingTerminals::default()) as _);
+        let fake = crate::engine::fake::FakeEngine::start(|method, _| match method {
+            "read_screen" => crate::engine::fake::reply(crate::engine::PaneText {
+                text: TYPED.to_owned(),
+                truncated: false,
+            }),
+            other => panic!("only a read, got {other}"),
+        });
+        crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
+        observe(&mut runtime, "working", 1, "t1", true);
+        crate::runtime::delivery::tests::trust_claude(&mut runtime, "2.1.0");
+        node.answer(Ok(page(0, 100, false, vec![said("일하는 중")])));
+        open(&mut runtime);
+        let generation = thread(&runtime).generation;
+        send_words(&mut runtime, generation, INPUT, "테스트도 돌려 줘");
+        assert_eq!(waiting(&runtime), ["테스트도 돌려 줘"]);
+
+        moved(&mut runtime, &node, "idle", 2);
+        runtime.send_queued_lines(unix_milliseconds());
+        assert!(
+            fake.calls_of("prompt_agent").is_empty(),
+            "typed over nothing"
+        );
+        assert_eq!(fake.calls_of("read_screen").len(), 1);
+        assert_eq!(
+            waiting(&runtime),
+            ["테스트도 돌려 줘"],
+            "the line stays first"
+        );
+        assert_eq!(
+            thread(&runtime).queue.map(|queue| queue.state),
+            Some(crate::model::InputQueueState::Paused)
+        );
+        assert_eq!(
+            thread(&runtime).leftover,
+            Some(crate::model::ThreadLeftover {
+                text: "hello 안녕하세요".to_owned(),
+                refused: true,
+            })
+        );
+        runtime.send_queued_lines(unix_milliseconds());
+        assert_eq!(
+            fake.calls_of("read_screen").len(),
+            1,
+            "a paused line reads nothing"
+        );
     }
 
     /// mission-115 plain-folder: a task start whose agent took no input
@@ -5346,6 +5642,7 @@ mod tests {
             text: "이 파일도 봐 줘".to_owned(),
             paths: vec!["/held/notes.md".to_owned()],
             bytes: 10,
+            leftover: false,
         });
         assert_eq!(runtime.input_queue_files_in_use(), ["/held/notes.md"]);
         runtime.input_queue_follow_panes(&|pane| pane != "w1:p1");

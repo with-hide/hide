@@ -293,16 +293,8 @@ pub(crate) fn forced_clear(
 /// ([`UNCONFIRMED`]): only the first is the operator's to clear, by
 /// widening the pane or closing what covers its composer.
 pub(crate) fn clear(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(), &'static str> {
-    let composer = hide_agent_adapter::adapter(kind)
-        .and_then(|row| row.composer.supported())
-        .ok_or(UNCONFIRMED)?;
-    let screen = engine
-        .read_screen(Wait::Small(READ_TIMEOUT), pane)
-        .map_err(|_| UNCONFIRMED)?;
-    if screen.truncated {
-        return Err(UNCONFIRMED);
-    }
-    match composer.explain(&screen.text) {
+    let (composer, screen) = read(engine, pane, kind)?;
+    match composer.explain(&screen) {
         Ok(()) => Ok(()),
         Err(miss) if miss.verdict() == Verdict::Holds => Err(NOT_EMPTY),
         Err(_) => Err(UNREADABLE),
@@ -328,6 +320,36 @@ pub(crate) fn shows(
     kind: &str,
     text: &str,
 ) -> Result<Shows, &'static str> {
+    let (composer, screen) = read(engine, pane, kind)?;
+    if composer.holds(&screen, text) {
+        return Ok(Shows::Typed);
+    }
+    match composer.explain(&screen) {
+        Ok(()) => Ok(Shows::Empty),
+        Err(miss) if miss.verdict() == Verdict::Holds => Ok(Shows::Other),
+        Err(_) => Err(UNCONFIRMED),
+    }
+}
+
+/// The words `pane`'s composer holds of the operator's, read and judged as
+/// [`clear`] does (`Composer::shown`): `None` when it reads empty. Hide reads
+/// them only to show them and to keep the operator's words from joining
+/// them; it never erases or moves them (`docs/delivery.md`, Words left in
+/// the terminal's input). A screen with no composer is [`UNREADABLE`], one
+/// that cannot be read or judged [`UNCONFIRMED`].
+pub(crate) fn left(
+    engine: &dyn Engine,
+    pane: &str,
+    kind: &str,
+) -> Result<Option<String>, &'static str> {
+    let (composer, screen) = read(engine, pane, kind)?;
+    composer.shown(&screen).map_err(|_| UNREADABLE)
+}
+
+/// The declaration of `kind`'s composer and `pane`'s visible screen read
+/// with styling, whole: a kind with no declaration, a failed read and a cut
+/// screen are [`UNCONFIRMED`].
+fn read(engine: &dyn Engine, pane: &str, kind: &str) -> Result<(Composer, String), &'static str> {
     let composer = hide_agent_adapter::adapter(kind)
         .and_then(|row| row.composer.supported())
         .ok_or(UNCONFIRMED)?;
@@ -337,14 +359,7 @@ pub(crate) fn shows(
     if screen.truncated {
         return Err(UNCONFIRMED);
     }
-    if composer.holds(&screen.text, text) {
-        return Ok(Shows::Typed);
-    }
-    match composer.explain(&screen.text) {
-        Ok(()) => Ok(Shows::Empty),
-        Err(miss) if miss.verdict() == Verdict::Holds => Ok(Shows::Other),
-        Err(_) => Err(UNCONFIRMED),
-    }
+    Ok((composer, screen.text))
 }
 
 fn judge(engine: &dyn Engine, read: &Read) -> Reading {

@@ -30,6 +30,9 @@ export const DESK_THREAD_SCENES = [
   { state: "held", label: "Thread from the store: its pane runs another session (B29)" },
   { state: "queued", label: "Thread from the store: words sent while the agent works wait over the box, ■ in send's place (PRD desk-queue B1, B10)" },
   { state: "paused", label: "Thread from the store: the waiting line paused, a line Hide could not confirm (PRD desk-queue B14, B23)" },
+  { state: "leftover", label: "Thread from the store: right after ■, the words Claude Code gave back to its terminal input in the strip over the box (operator decision 2026-12-01, words-back option D)" },
+  { state: "leftover-refused", label: "Thread from the store: a send held back for words left in the terminal input, the box keeping its own (operator decision 2026-12-01, words-back option D)" },
+  { state: "leftover-pane", label: "A pane's conversation mode: the same strip over its box after a send held back for words left in the terminal input (words-back option D)" },
   { state: "sleeping", label: "Thread from the store: asleep, dimmed with the sleep card in its middle and no box (operator decision 2026-11-28, A-1)" },
   { state: "waking", label: "Thread from the store: waking, how old the resumed conversation is" },
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
@@ -242,7 +245,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
-    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" ? "done" : (job.mark ?? "going"), job.agent_kind);
+    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
     const rows = [row("w1:1a", "1a Desk 방", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
@@ -258,6 +261,9 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
         { id: 1, text: "테스트도 같이 돌려 줘", files: [], sending: false, failure: "uncertain" },
         { id: 2, text: "끝나면 PR 열어 줘", files: [], sending: false },
       ] } }),
+      leftover: thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: false } }),
+      "leftover-refused": thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: true } }),
+      "leftover-pane": thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: true } }),
       sleeping: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       waking: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
@@ -280,6 +286,8 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     });
     // After the rows, which a conversation shown over a pane is checked against.
     useUiStore.setState(state === "find" ? { overlay: "find", paneConversation: { paneId: job.pane_id!, session: "gallery" } } : { overlay: "none", paneConversation: null });
+    // A send refused for the terminal's words keeps the box's own, unsent.
+    useUiStore.setState({ sessionDrafts: state === "leftover-refused" || state === "leftover-pane" ? [{ pane: job.pane_id!, device: null, text: "테스트도 같이 돌려줘" }] : [] });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
@@ -336,7 +344,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
           {state === "find" ? <FindBar actions={actions} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} startedByDesk={state === "asking"} asks={state === "asking" ? ASKS : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

@@ -462,11 +462,14 @@ fn spawn_detail(
         let mut told_running = Value::Null;
         // The pane's waiting words the phone was last told.
         let mut told_queue: Option<Value> = None;
+        // The words the pane's terminal input holds the phone was last told.
+        let mut told_leftover: Option<Value> = None;
         loop {
             let ask = *asks.borrow_and_update();
             let mut outgoing = Vec::new();
             outgoing.extend(looks_step(&mobile, &key, &mut told_looks).await);
             outgoing.extend(queue_step(&mobile, &key, &mut told_queue).await);
+            outgoing.extend(leftover_step(&mobile, &key, &mut told_leftover).await);
             if ask.view == View::Conversation {
                 let follow = follows_calls(&mobile, &key);
                 let (next, next_calls, frame) =
@@ -641,29 +644,68 @@ async fn queue_step(
     key: &AgentKey,
     told: &mut Option<Value>,
 ) -> Option<Value> {
+    pane_step(
+        mobile,
+        key,
+        told,
+        "queue",
+        crate::core::CoreHandle::input_queue,
+    )
+    .await
+}
+
+/// The words the pane's terminal input holds, which the strip above the
+/// reply shows (`docs/delivery.md`, Words left in the terminal's input),
+/// when they differ from what the phone was last told: a `leftover` frame,
+/// which an older bundle ignores.
+async fn leftover_step(
+    mobile: &Arc<Mobile>,
+    key: &AgentKey,
+    told: &mut Option<Value>,
+) -> Option<Value> {
+    pane_step(
+        mobile,
+        key,
+        told,
+        "leftover",
+        crate::core::CoreHandle::leftover,
+    )
+    .await
+}
+
+/// One of the open pane's values the core keeps, read off the async loop:
+/// a frame of type `kind` carrying it under the same name, only when it
+/// differs from what the phone was last told; null while there is none.
+async fn pane_step(
+    mobile: &Arc<Mobile>,
+    key: &AgentKey,
+    told: &mut Option<Value>,
+    kind: &'static str,
+    read: fn(&crate::core::CoreHandle, &str) -> Result<Option<Value>, String>,
+) -> Option<Value> {
     let (core, pane_id) = (Arc::clone(mobile.core()), key.pane_id.clone());
-    let queue = match tokio::task::spawn_blocking(move || core.input_queue(&pane_id)).await {
-        Ok(Ok(queue)) => queue.unwrap_or(Value::Null),
+    let value = match tokio::task::spawn_blocking(move || read(&core, &pane_id)).await {
+        Ok(Ok(value)) => value.unwrap_or(Value::Null),
         Ok(Err(message)) => {
             hide_core::diagnostic!(json!({
-                "component": "mobile_phone", "kind": "queue.read_failed", "message": message,
+                "component": "mobile_phone", "kind": format!("{kind}.read_failed"), "message": message,
             }));
             return None;
         }
         Err(error) => {
             hide_core::diagnostic!(json!({
-                "component": "mobile_phone", "kind": "queue.read_failed", "message": error.to_string(),
+                "component": "mobile_phone", "kind": format!("{kind}.read_failed"), "message": error.to_string(),
             }));
             return None;
         }
     };
-    if told.as_ref() == Some(&queue) {
+    if told.as_ref() == Some(&value) {
         return None;
     }
-    *told = Some(queue.clone());
-    Some(json!({
-        "type": "queue", "device_id": key.device_id, "pane_id": key.pane_id, "queue": queue,
-    }))
+    *told = Some(value.clone());
+    let mut frame = json!({"type": kind, "device_id": key.device_id, "pane_id": key.pane_id});
+    frame[kind] = value;
+    Some(frame)
 }
 
 fn looks_failed(message: &str) {
@@ -2503,7 +2545,17 @@ async fn input(
     // ■ on the reply bar (PRD desk-queue D-11): the agent's own interrupt
     // keys, which the core names while the agent works.
     let interrupt = message.get("interrupt") == Some(&Value::Bool(true));
+    // `그대로 보내기` on the strip above the reply: the words the strip shows,
+    // submitted where the terminal's input holds them (`Typed::Left`).
+    let leftover = message.get("leftover").and_then(Value::as_str);
     let problem = match (text, engine_key, choice) {
+        _ if leftover.is_some() => (interrupt
+            || text.is_some()
+            || engine_key.is_some()
+            || choice.is_some()
+            || !stages.is_empty()
+            || leftover.is_some_and(|words| words.trim().is_empty()))
+        .then_some("invalid_request"),
         (None, None, None) if interrupt && stages.is_empty() => None,
         _ if interrupt => Some("invalid_request"),
         (Some(text), None, None) => operator_input::problem(text, stages.len()),
@@ -2536,6 +2588,7 @@ async fn input(
     let engine_key = engine_key.and_then(pane::engine_key);
     let choice = choice.map(str::to_owned);
     let asked_key = key.clone();
+    let leftover = leftover.map(str::to_owned);
     // The blocking write owns settlement even if its async caller is cancelled.
     // A panic or a queued closure dropped at shutdown conservatively settles Uncertain.
     struct Settlement {
@@ -2580,9 +2633,23 @@ async fn input(
                 .collect();
             let pressed;
             let words;
+            // The agent kind whose terminal input the write reads first, where
+            // the core trusts its read (`Core::composer_kind`); empty, none.
+            let composer: String;
             let interrupting: Vec<String>;
             let interrupt_keys: Vec<&str>;
             let typed = match (&text, engine_key, &chosen) {
+                (None, None, None) if leftover.is_some() => {
+                    composer = writer
+                        .config
+                        .core
+                        .composer_kind(&core_pane_id)
+                        .map_err(|_| "unavailable")?;
+                    Typed::Left {
+                        words: leftover.as_deref().unwrap_or_default(),
+                        agent: &composer,
+                    }
+                }
                 (None, None, None) if interrupt => {
                     interrupting = writer
                         .config
@@ -2609,7 +2676,15 @@ async fn input(
                 }
                 (Some(text), _, _) => {
                     words = reply_words(&writer, connection, &device_id, text, &stages)?;
-                    Typed::Words(&words)
+                    composer = writer
+                        .config
+                        .core
+                        .composer_kind(&core_pane_id)
+                        .map_err(|_| "unavailable")?;
+                    Typed::Words {
+                        text: &words,
+                        agent: &composer,
+                    }
                 }
                 (None, Some(key), _) => {
                     pressed = [key];
@@ -2623,7 +2698,9 @@ async fn input(
                 },
                 (None, None, None) => unreachable!("validated above"),
             };
-            let reply = matches!(typed, Typed::Words(_));
+            // Words, and the Enter that submits what the terminal holds: either
+            // begins a turn of the operator's.
+            let reply = matches!(typed, Typed::Words { .. } | Typed::Left { .. });
             let stopping = matches!(typed, Typed::Interrupt(_));
             // The one operator write the desktop conversation takes too: the
             // node's permit, then the gate's admission, asked here, at the
@@ -2674,8 +2751,11 @@ async fn input(
             if reply && sent.is_ok() {
                 writer.note_submit(&core_pane_id);
             }
-            if reply && sent.is_err_and(|unwritten| unwritten.certain()) {
-                writer.note_unsent(&core_pane_id);
+            if reply
+                && let Err(unwritten) = &sent
+                && unwritten.certain()
+            {
+                writer.note_unsent(&core_pane_id, unwritten);
             }
             // ■'s answer, as the write came back: the core pauses the pane's
             // waiting words when the keys may have landed, and takes the
@@ -2683,7 +2763,9 @@ async fn input(
             if stopping
                 && let Err(message) = writer.config.core.interrupt(
                     &core_pane_id,
-                    hide_core::InterruptStep::Answered { written: sent },
+                    hide_core::InterruptStep::Answered {
+                        written: sent.clone(),
+                    },
                 )
             {
                 hide_core::diagnostic!(json!({
@@ -2951,6 +3033,47 @@ mod tests {
         )
         .await;
         assert_ne!(reason(&own), Some("stale"));
+    }
+
+    /// words-back: `그대로 보내기` carries the strip's words and nothing else: beside words, a key, a choice, files or
+    /// ■, or with blank words, nothing is reserved or written.
+    #[tokio::test]
+    async fn send_as_is_is_refused_beside_anything_else_or_with_blank_words() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        let listed = asking_projection("question", 5);
+        for (request, fields) in [
+            (
+                "with-text",
+                json!({"leftover": "로그인 버그 고쳐줘", "text": "yes"}),
+            ),
+            (
+                "with-key",
+                json!({"leftover": "로그인 버그 고쳐줘", "key": "enter"}),
+            ),
+            (
+                "with-stop",
+                json!({"leftover": "로그인 버그 고쳐줘", "interrupt": true}),
+            ),
+            (
+                "with-choice",
+                json!({"leftover": "로그인 버그 고쳐줘", "choice": "allow", "turn": "5", "kind": "permission"}),
+            ),
+            ("blank", json!({"leftover": "  "})),
+        ] {
+            let answer = input(
+                &mobile,
+                0,
+                "phone-a",
+                &input_message(request, fields),
+                &listed,
+                None,
+            )
+            .await;
+            assert_eq!(reason(&answer), Some("invalid_request"), "{request}");
+            assert_eq!(mobile.claimed_input("phone-a", request), None, "{request}");
+        }
     }
 
     /// A choice is written only for the ask the phone's open detail showed, named by its turn and kind, and only one
