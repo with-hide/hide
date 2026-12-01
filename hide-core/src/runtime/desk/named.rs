@@ -13,9 +13,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::super::Runtime;
 use super::jobs::FOLLOWED_CHIPS;
+use super::jobs::item_panes;
 use crate::desk::NamedSession;
 use crate::links::ledger::{LedgerAnswer, LedgerCall, SessionIdentity, SessionRecord};
-use crate::model::{DeskItem, DeskPullRequest, DeskRecordSnapshot};
+#[cfg(test)]
+use crate::model::DeskItem;
+use crate::model::{DeskPullRequest, DeskRecordSnapshot};
 
 /// The pull requests a record's chip and card count at most.
 const RECORD_PULLS: usize = 8;
@@ -59,21 +62,8 @@ impl Runtime {
     fn desk_chip_panes(&self) -> Vec<&str> {
         let mut seen = HashSet::new();
         let mut panes = Vec::new();
-        for item in self.desk_newest_items()
-            .take(FOLLOWED_CHIPS)
-        {
-            let named: Vec<&str> = match item {
-                DeskItem::Handed { pane_id, .. } => vec![pane_id.as_str()],
-                DeskItem::Reply { mentions, .. } => {
-                    mentions.iter().map(|chip| chip.pane_id.as_str()).collect()
-                }
-                DeskItem::User { mentions, .. } => mentions
-                    .iter()
-                    .filter(|mention| mention.kind == crate::model::DeskMentionKind::Session)
-                    .map(|mention| mention.id.as_str())
-                    .collect(),
-                _ => continue,
-            };
+        for item in self.desk_newest_items().take(FOLLOWED_CHIPS) {
+            let named = item_panes(item);
             panes.extend(named.into_iter().filter(|pane| seen.insert(*pane)));
         }
         panes

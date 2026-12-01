@@ -4,8 +4,9 @@
 // `socket_closed`, and one the daemon refused for this connection (a
 // `refused` frame names the kind, never the request) is refused that frame's
 // reason. The automations' form (`automationCall.ts`), Settings › Bots' made
-// bots (`accessCall.ts`) and the close of another machine's pane
-// (`guestCloseCall.ts`) each keep one.
+// bots (`accessCall.ts`), the close of another machine's pane
+// (`guestCloseCall.ts`) and Hide Bot's threads (`deskThreadCall.ts`) each
+// keep one.
 
 import type { DispatchFn } from "./ws";
 

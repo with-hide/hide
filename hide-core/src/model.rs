@@ -12521,9 +12521,38 @@ mod wire_enum_tests {
         assert_wire(
             &contract,
             "desk_mention_kind",
-            &[DeskMentionKind::Session, DeskMentionKind::Project],
+            &[
+                DeskMentionKind::Session,
+                DeskMentionKind::Project,
+                DeskMentionKind::Thread,
+            ],
         );
         checked.insert("desk_mention_kind");
+        assert_wire(
+            &contract,
+            "desk_thread_state",
+            &[
+                DeskThreadState::Asking,
+                DeskThreadState::Thinking,
+                DeskThreadState::Waiting,
+                DeskThreadState::Stopped,
+                DeskThreadState::Working,
+                DeskThreadState::Done,
+            ],
+        );
+        checked.insert("desk_thread_state");
+        assert_wire(
+            &contract,
+            "desk_thread_blocked",
+            &[
+                DeskThreadBlocked::AgentOff,
+                DeskThreadBlocked::NotInstalled,
+                DeskThreadBlocked::SignedOut,
+                DeskThreadBlocked::NodeMissing,
+                DeskThreadBlocked::InstallFailed,
+            ],
+        );
+        checked.insert("desk_thread_blocked");
         assert_wire(
             &contract,
             "desk_job_state",

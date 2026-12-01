@@ -1541,3 +1541,146 @@ pub struct DeskLiveTurn {
     pub mentions: Vec<DeskSessionChip>,
     pub missions: Vec<DeskMissionMention>,
 }
+
+/// A call on Hide Bot's threads (`desk_thread_call` from a window, `hide
+/// thread` from an agent): exactly one of its kinds.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum DeskThreadCall {
+    Send(DeskThreadSend),
+    Read(DeskThreadRead),
+    List(DeskThreadListCall),
+    Cancel(DeskThreadCancel),
+}
+
+/// A post, or with `thread` a reply (D-02). `files` and `check` are hided's
+/// alone: it commits a window's staged files and writes their paths here,
+/// after a `check` that sends nothing, so a path a window wrote never
+/// reaches an agent.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadSend {
+    #[serde(default)]
+    pub thread: Option<u64>,
+    pub text: String,
+    #[serde(default)]
+    pub mentions: Vec<DeskMention>,
+    #[serde(default)]
+    pub files: Vec<DeskAttachment>,
+    /// Files a cancelled post gave back to the box, by path (B24).
+    #[serde(default)]
+    pub kept: Vec<String>,
+    /// `다시 시도`: the message whose files go again when none are sent.
+    #[serde(default)]
+    pub again: Option<u64>,
+    #[serde(default)]
+    pub check: bool,
+    /// How many staged files the check stands for, which `files` holds
+    /// once hided committed them.
+    #[serde(default)]
+    pub staged: usize,
+}
+
+/// A page of a thread, by number or by a pane one of its sessions runs in
+/// (B15); `before` an item id reads the page before it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadRead {
+    #[serde(default)]
+    pub thread: Option<u64>,
+    #[serde(default)]
+    pub pane: Option<String>,
+    #[serde(default)]
+    pub before: Option<u64>,
+}
+
+/// The threads older than `before` (D-18, B46).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadListCall {
+    pub before: u64,
+}
+
+/// A post that still waits for a seat, taken back (B24).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadCancel {
+    pub thread: u64,
+}
+
+/// The answer to a send: the thread it is in.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskThreadSent {
+    pub thread: u64,
+}
+
+/// The first post, whole.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskThreadHeadSnapshot {
+    pub text: String,
+    pub mentions: Vec<DeskMention>,
+    pub attachments: Vec<DeskAttachment>,
+    pub at_unix_ms: u64,
+}
+
+/// A session the thread started, with its card while Hide Bot shows one.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskThreadSpawnedSnapshot {
+    pub job_id: String,
+    pub pane_id: Option<String>,
+    pub card: Option<DeskJobSnapshot>,
+}
+
+/// One page of a thread (D-02, D-28): its row, its first post, the newest
+/// items (or those before `before`), what waits, the sessions it started
+/// and the cards of the sessions its items name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskThreadPage {
+    pub row: DeskThreadRow,
+    pub agent: Option<AdapterId>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub head: DeskThreadHeadSnapshot,
+    /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or
+    /// [`DESK_THREAD_PAGE_BYTES`].
+    pub items: Vec<DeskItem>,
+    /// Older items exist before `items`.
+    pub more: bool,
+    pub queued: Vec<DeskQueuedMessage>,
+    pub queued_max: usize,
+    pub queued_paused: bool,
+    pub queued_held: bool,
+    pub queued_cleared: Option<crate::model::InputQueueCleared>,
+    pub spawned: Vec<DeskThreadSpawnedSnapshot>,
+    pub cards: Vec<DeskJobSnapshot>,
+    pub records: Vec<DeskRecordSnapshot>,
+    /// Threads its items name that are gone (B20).
+    pub gone_threads: Vec<u64>,
+}
+
+/// Items a page carries at most.
+pub const DESK_THREAD_PAGE_ITEMS: usize = 100;
+/// Bytes of item text a page carries at most.
+pub const DESK_THREAD_PAGE_BYTES: usize = 256 * 1024;
+
+/// Older threads, oldest first, at most [`DESK_THREAD_ROWS`].
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskThreadListPage {
+    pub rows: Vec<DeskThreadRow>,
+    pub more: bool,
+}
+
+/// A cancelled post, given back to the box.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskThreadCancelled {
+    pub text: String,
+    pub mentions: Vec<DeskMention>,
+    /// Its files, held for [`DESK_KEPT_MS`] so the box can send them again.
+    pub kept: Vec<DeskAttachment>,
+}
+
+/// How long a cancelled post's files are held for the box.
+pub const DESK_KEPT_MS: u64 = 10 * 60 * 1000;
+/// Cancelled posts whose files are held at once; past it the oldest hold
+/// ends.
+pub const DESK_KEPT_MAX: usize = 8;

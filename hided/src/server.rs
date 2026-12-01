@@ -1561,6 +1561,9 @@ async fn screen_loop(
                             Ok(ClientAction::Automation(event)) => {
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
+                            Ok(ClientAction::DeskThread(event)) => {
+                                crate::desk_thread_call::spawn(&state.core, &state.attachments, event, device_frames_tx.clone());
+                            }
                             Ok(ClientAction::Access(event)) => {
                                 crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
                             }
@@ -3010,6 +3013,9 @@ enum ClientAction {
     /// A window's call on the automations that waits for the core's answer
     /// (`automation_screen`).
     Automation(Value),
+    /// A window's call on Hide Bot's threads that waits for the core's
+    /// answer (`desk_thread_call`).
+    DeskThread(Value),
     /// Settings › Bots' call whose answer carries a made bot's code
     /// (`access_screen`), from this machine's own window only.
     Access(Value),
@@ -3108,6 +3114,7 @@ fn handle_client_text(
             return Ok(ClientAction::NodeAsk(event));
         }
         Some(crate::automation_screen::KIND) => return Ok(ClientAction::Automation(event)),
+        Some(crate::desk_thread_call::KIND) => return Ok(ClientAction::DeskThread(event)),
         // A made bot's code lets a program in, so, like a pairing link, it
         // reaches this machine's own window alone: a linked node's screen
         // is a window too, but another machine's.

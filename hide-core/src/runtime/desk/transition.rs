@@ -27,13 +27,9 @@ impl Runtime {
                     .is_some_and(|line| line.agent.is_none() || line.agent == agent)
         });
         let answer = match newest {
-            Some(thread) => self.desk_thread_reply(
-                    thread,
-                    text,
-                    payload.mentions,
-                    payload.files,
-                payload.again,
-            ),
+            Some(thread) => {
+                self.desk_thread_reply(thread, text, payload.mentions, payload.files, payload.again)
+            }
             None => self
                 .desk_thread_post(text, payload.mentions, payload.files)
                 .map(|_| ()),

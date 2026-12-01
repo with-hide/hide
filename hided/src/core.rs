@@ -175,6 +175,10 @@ enum Command {
         call: hide_core::access::Call,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    DeskThreadCall {
+        call: hide_core::DeskThreadCall,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -1029,6 +1033,20 @@ impl CoreHandle {
     /// The automation screen's call, sent from `screen`: a focus it moves,
     /// such as giving the run's pane back, is chosen there, so one made in
     /// another machine's view counts only while that view shows.
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`).
+    pub fn desk_thread_call(
+        &self,
+        call: hide_core::DeskThreadCall,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskThreadCall { call, reply })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
     pub fn automation_from(
         &self,
         call: hide_core::automations::Call,
@@ -2262,6 +2280,9 @@ fn owner_loop(
             }
             Command::Access { call, reply } => {
                 let _ = reply.send(core.access(call));
+            }
+            Command::DeskThreadCall { call, reply } => {
+                let _ = reply.send(core.desk_thread_call(call));
             }
             Command::Automation {
                 call,

@@ -13,13 +13,13 @@ use serde_json::json;
 
 use super::super::Runtime;
 use crate::desk::thread_store::{
-    MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadStopped, ThreadStore,
-    ThreadsMigrated, ThreadsRestored,
+    MAX_THREADS, ThreadBody, ThreadIndex, ThreadLine, ThreadStopped, ThreadStore, ThreadsMigrated,
+    ThreadsRestored,
 };
 use crate::model::{
-    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity,
-    DeskJobState, DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts,
-    DeskThreadRow, DeskThreadState, DeskThreadsSection,
+    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity, DeskJobState,
+    DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadRow,
+    DeskThreadState, DeskThreadsSection,
 };
 
 /// The characters of a thread's title (D-05, D-14).
@@ -198,6 +198,18 @@ impl Threads {
         }
     }
 
+    /// Thread `number` leaves: its index line first, then its file.
+    pub(super) fn remove(&mut self, number: u64) -> Option<ThreadBody> {
+        self.lines.remove(&number)?;
+        self.revs.remove(&number);
+        let body = self.bodies.remove(&number);
+        self.save_index();
+        if let Some(store) = &self.store {
+            store.remove_body(number);
+        }
+        body
+    }
+
     /// Lets go of the bodies `keep` does not hold, once each is on disk, so
     /// a read never meets a stale or missing file.
     pub(super) fn evict(&mut self, keep: impl Fn(u64) -> bool) {
@@ -320,7 +332,9 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
 }
 
 /// The head's counts: asking, and thinking, waiting and working together.
-pub(super) fn desk_thread_counts(states: impl Iterator<Item = DeskThreadState>) -> DeskThreadCounts {
+pub(super) fn desk_thread_counts(
+    states: impl Iterator<Item = DeskThreadState>,
+) -> DeskThreadCounts {
     let mut counts = DeskThreadCounts::default();
     for state in states {
         match state {
@@ -337,7 +351,7 @@ pub(super) fn desk_thread_counts(states: impl Iterator<Item = DeskThreadState>) 
 impl Runtime {
     /// The facts of every thread the runtime holds something of: its seat,
     /// its seat line place, and the sessions it started as their cards say.
-    fn desk_thread_facts(&self) -> BTreeMap<u64, Facts> {
+    pub(super) fn desk_all_thread_facts(&self) -> BTreeMap<u64, Facts> {
         let mut facts: BTreeMap<u64, Facts> = BTreeMap::new();
         for (_, seat) in self.desk.seats.iter() {
             let Some(thread) = seat.thread else {
@@ -345,8 +359,7 @@ impl Runtime {
             };
             let entry = facts.entry(thread).or_default();
             entry.seated = true;
-            entry.turn |= seat.turn.is_some()
-                || seat.host.state == Some(DeskHostState::Starting);
+            entry.turn |= seat.turn.is_some() || seat.host.state == Some(DeskHostState::Starting);
             entry.approval |= !seat.approvals.is_empty();
             entry.owed |= seat.refusal.is_some() || seat.untold.is_some();
         }
@@ -414,11 +427,19 @@ impl Runtime {
         }
     }
 
-    fn desk_thread_row(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
+    /// The facts of thread `thread` alone.
+    pub(super) fn desk_thread_facts_of(&self, thread: u64) -> Facts {
+        self.desk_all_thread_facts()
+            .get(&thread)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
         DeskThreadRow {
             number: line.number,
-            opener: line.opener.clone(),
+            opener: line.opener,
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
             agent: line.agent,
@@ -430,7 +451,9 @@ impl Runtime {
             replies: line.replies,
             sessions: u32::try_from(line.spawned.len()).unwrap_or(u32::MAX),
             state,
-            wait: (state == DeskThreadState::Waiting).then_some(facts.wait).flatten(),
+            wait: (state == DeskThreadState::Waiting)
+                .then_some(facts.wait)
+                .flatten(),
             unread: line.unread(),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
@@ -443,7 +466,7 @@ impl Runtime {
         if self.desk.worker.is_none() {
             return;
         }
-        let facts = self.desk_thread_facts();
+        let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         let fact = |number: u64| facts.get(&number).unwrap_or(&none);
         let threads = &self.desk.threads;
@@ -455,7 +478,7 @@ impl Runtime {
         let mut asks = Vec::new();
         for (at, line) in threads.lines().enumerate() {
             let facts = fact(line.number);
-            let row = self.desk_thread_row(line, facts);
+            let row = self.desk_thread_row_of(line, facts);
             states.push((line.number, row.state));
             if let Some(ask) = self.desk_thread_ask(line, facts) {
                 asks.push(ask);
@@ -489,7 +512,10 @@ impl Runtime {
         };
         let section = DeskThreadsSection {
             more: newest > 0,
-            unread: rows.iter().chain(live.iter().map(|(_, row)| row)).any(|row| row.unread),
+            unread: rows
+                .iter()
+                .chain(live.iter().map(|(_, row)| row))
+                .any(|row| row.unread),
             rows,
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
@@ -587,9 +613,9 @@ impl Runtime {
                 None => {
                     let threads = &self.desk.threads;
                     let keeps = |thread: u64| {
-                        threads.line(thread).is_some_and(|line| {
-                            line.queued > 0 && !line.paused && !held(line)
-                        })
+                        threads
+                            .line(thread)
+                            .is_some_and(|line| line.queued > 0 && !line.paused && !held(line))
                     };
                     match self.desk.seats.free(keeps) {
                         Some(seat) => {
@@ -695,7 +721,7 @@ impl Runtime {
 
     /// Past the cap of threads, the oldest without work leave (D-18).
     pub(super) fn desk_threads_sweep(&mut self) {
-        let facts = self.desk_thread_facts();
+        let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         self.desk
             .threads
@@ -706,7 +732,7 @@ impl Runtime {
     /// [`crate::model::DESK_MENTION_THREADS`], newest first, each with its
     /// title and state.
     pub(super) fn desk_mention_threads(&self) -> Vec<crate::model::DeskMentionThread> {
-        let facts = self.desk_thread_facts();
+        let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         self.desk
             .threads
@@ -787,15 +813,30 @@ mod tests {
             spawned_working: true,
             ..quiet
         };
-        assert_eq!(desk_thread_state(&thread, &working), DeskThreadState::Working);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Working
+        );
         thread.stopped = Some(ThreadStopped::Failed);
-        assert_eq!(desk_thread_state(&thread, &working), DeskThreadState::Stopped);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Stopped
+        );
         thread.queued = 2;
-        assert_eq!(desk_thread_state(&thread, &working), DeskThreadState::Waiting);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Waiting
+        );
         thread.paused = true;
-        assert_eq!(desk_thread_state(&thread, &working), DeskThreadState::Stopped);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Stopped
+        );
         thread.line_since_ms = Some(5);
-        assert_eq!(desk_thread_state(&thread, &working), DeskThreadState::Waiting);
+        assert_eq!(
+            desk_thread_state(&thread, &working),
+            DeskThreadState::Waiting
+        );
         let turn = Facts {
             turn: true,
             ..working
@@ -832,9 +873,18 @@ mod tests {
         });
         assert!(!has_work(&thread, &quiet), "a question alone keeps no body");
         for facts in [
-            Facts { seated: true, ..quiet },
-            Facts { owed: true, ..quiet },
-            Facts { spawned_working: true, ..quiet },
+            Facts {
+                seated: true,
+                ..quiet
+            },
+            Facts {
+                owed: true,
+                ..quiet
+            },
+            Facts {
+                spawned_working: true,
+                ..quiet
+            },
         ] {
             assert!(has_work(&thread, &facts));
         }

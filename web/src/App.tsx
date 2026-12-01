@@ -62,6 +62,7 @@ import { MissionScreen } from "./MissionScreen";
 import { AutomationScreen } from "./AutomationScreen";
 import { configureAccessCalls } from "./accessCall";
 import { configureAutomationCalls } from "./automationCall";
+import { configureDeskThreadCalls } from "./deskThreadCall";
 import { configureGuestCloseCalls } from "./guestCloseCall";
 import { OpeningStatus } from "./OpeningStatus";
 import { connectShell, type DispatchFn } from "./ws";
@@ -129,6 +130,7 @@ export function App() {
     socketOpenRef.current = session.open;
     configureFileBytes(session.dispatch);
     configureAutomationCalls(session.dispatch);
+    configureDeskThreadCalls(session.dispatch);
     configureAccessCalls(session.dispatch);
     configureGuestCloseCalls(session.dispatch);
     configurePlaceVisits(actions.placeVisit);

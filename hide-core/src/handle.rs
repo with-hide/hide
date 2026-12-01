@@ -237,6 +237,26 @@ impl PreparedChanges {
     }
 }
 
+/// The thread a `desk_*` event names, read without the lock.
+fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
+    #[derive(serde::Deserialize)]
+    struct Event {
+        kind: String,
+        #[serde(default)]
+        payload: Option<Payload>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Payload {
+        #[serde(default)]
+        thread: Option<u64>,
+    }
+    let event: Event = serde_json::from_slice(bytes).ok()?;
+    if !event.kind.starts_with("desk_") {
+        return None;
+    }
+    event.payload?.thread
+}
+
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -818,6 +838,11 @@ impl Core {
             notify_change(self);
             return false;
         }
+        // A Hide Bot event naming a thread whose body is not in memory
+        // reads it off the lock first (`desk_thread_load`).
+        if let Some(thread) = desk_event_thread(bytes) {
+            self.desk_thread_load(Some(thread));
+        }
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
             let changed = match screen {
@@ -998,6 +1023,43 @@ impl Core {
     /// Runs a Conductor's `hide mission` command (PRD
     /// software-factory-conductor D-23): one change under the lock, saved
     /// by the mission store's own thread.
+    /// A call on Hide Bot's threads (`desk_thread_call`, `hide thread`):
+    /// the body of the thread it names is read off the lock first, then
+    /// the call is answered under it.
+    pub fn desk_thread_call(
+        &self,
+        call: crate::model::DeskThreadCall,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_call") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
+        self.desk_thread_load(thread);
+        let (answer, changed) = lock_recover(&self.runtime).desk_thread_call(call)?;
+        if changed {
+            notify_change(self);
+        }
+        Ok(answer)
+    }
+
+    /// Reads thread `thread`'s body off the lock when memory does not hold
+    /// it, and gives it to the runtime; the core's calls run one at a time
+    /// on its owner thread, so nothing changes the thread in between.
+    fn desk_thread_load(&self, thread: Option<u64>) {
+        let Some((thread, dir)) = lock_recover(&self.runtime).desk_thread_to_load(thread) else {
+            return;
+        };
+        match crate::desk::thread_store::read_body(&dir, thread) {
+            Ok(body) => lock_recover(&self.runtime).desk_thread_loaded(body),
+            Err(error) => crate::diagnostic!(serde_json::json!({
+                "component": "desk",
+                "kind": "desk.thread_unreadable",
+                "thread": thread,
+                "error": error,
+            })),
+        }
+    }
+
     pub fn mission_command(
         &self,
         device: &str,

@@ -210,7 +210,9 @@ impl ThreadLine {
                 _ => false,
             })
             .count() as u32;
-        let last = items.iter().rposition(|item| matches!(item, DeskItem::Reply { .. }));
+        let last = items
+            .iter()
+            .rposition(|item| matches!(item, DeskItem::Reply { .. }));
         self.last_reply = last.map(|at| items[at].id());
         self.preview = last.and_then(|at| preview(&items[at], items));
         self.queued = body.queued.len() as u32;

@@ -396,9 +396,10 @@ impl Runtime {
             return false;
         };
         if let DeskItem::Job { job_id, .. } = &line {
-            let known = body.conversation.items.iter().any(
-                |item| matches!(item, DeskItem::Job { job_id: known, .. } if known == job_id),
-            );
+            let known =
+                body.conversation.items.iter().any(
+                    |item| matches!(item, DeskItem::Job { job_id: known, .. } if known == job_id),
+                );
             if known {
                 return false;
             }
@@ -699,6 +700,24 @@ impl DeskHandle {
 pub(crate) const MAX_CARDS: usize = 64;
 
 /// The places the cards' jobs hold.
+/// The panes an item's chips name: a letter's, a reply's sessions, the
+/// operator's `@session` mentions.
+pub(super) fn item_panes(item: &crate::model::DeskItem) -> Vec<&str> {
+    use crate::model::DeskItem;
+    match item {
+        DeskItem::Handed { pane_id, .. } => vec![pane_id.as_str()],
+        DeskItem::Reply { mentions, .. } => {
+            mentions.iter().map(|chip| chip.pane_id.as_str()).collect()
+        }
+        DeskItem::User { mentions, .. } => mentions
+            .iter()
+            .filter(|mention| mention.kind == crate::model::DeskMentionKind::Session)
+            .map(|mention| mention.id.as_str())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
     cards.iter().filter(|card| card.holds_place()).count()
 }
@@ -1156,7 +1175,6 @@ impl Runtime {
         index: &CardIndex<'_>,
         moved: &[(String, String)],
     ) -> Vec<crate::model::DeskJobSnapshot> {
-        use crate::model::DeskItem;
         let carded: HashSet<&str> = shown
             .iter()
             .filter_map(|card| card.pane_id.as_deref())
@@ -1168,21 +1186,8 @@ impl Runtime {
             .collect();
         let mut seen: HashSet<&str> = HashSet::new();
         let mut named = Vec::new();
-        for item in self.desk_newest_items()
-            .take(FOLLOWED_CHIPS)
-        {
-            let panes: Vec<&str> = match item {
-                DeskItem::Handed { pane_id, .. } => vec![pane_id.as_str()],
-                DeskItem::Reply { mentions, .. } => {
-                    mentions.iter().map(|chip| chip.pane_id.as_str()).collect()
-                }
-                DeskItem::User { mentions, .. } => mentions
-                    .iter()
-                    .filter(|mention| mention.kind == crate::model::DeskMentionKind::Session)
-                    .map(|mention| mention.id.as_str())
-                    .collect(),
-                _ => continue,
-            };
+        for item in self.desk_newest_items().take(FOLLOWED_CHIPS) {
+            let panes = item_panes(item);
             for pane in panes {
                 let pane = moved.get(pane).copied().unwrap_or(pane);
                 if carded.contains(pane) || !seen.insert(pane) {
@@ -1906,25 +1911,25 @@ impl Runtime {
         };
         let mut changed = Vec::new();
         for body in self.desk.threads.bodies_mut() {
-          for item in body.conversation.items.iter_mut().rev().take(FOLLOWED) {
-            let crate::model::DeskItem::Handed {
-                letter_id: Some(letter_id),
-                read: read @ false,
-                ..
-            } = item
-            else {
-                continue;
-            };
-            let taken = ledger.letters.iter().any(|letter| {
-                &letter.id == letter_id
-                    && (letter.hook_confirmed == Some(true)
-                        || letter.state == crate::delivery::ledger::State::Acknowledged)
-            });
-            if taken {
-                *read = true;
-                changed.push(body.number);
+            for item in body.conversation.items.iter_mut().rev().take(FOLLOWED) {
+                let crate::model::DeskItem::Handed {
+                    letter_id: Some(letter_id),
+                    read: read @ false,
+                    ..
+                } = item
+                else {
+                    continue;
+                };
+                let taken = ledger.letters.iter().any(|letter| {
+                    &letter.id == letter_id
+                        && (letter.hook_confirmed == Some(true)
+                            || letter.state == crate::delivery::ledger::State::Acknowledged)
+                });
+                if taken {
+                    *read = true;
+                    changed.push(body.number);
+                }
             }
-          }
         }
         changed.dedup();
         for thread in &changed {
@@ -2557,20 +2562,23 @@ mod tests {
         )
         .unwrap();
         runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
-        test_line(&mut runtime, DeskItem::Handed {
-            id: 0,
-            agent_id: "agent-9".into(),
-            pane_id: "p9".into(),
-            name: "p9".into(),
-            project: None,
-            letter_kind: "request".into(),
-            line: first_line("check it\nmore"),
-            body: String::new(),
-            letter_id: Some(letter.id.clone()),
-            read: false,
-            agent_kind: None,
-            mark: None,
-        });
+        test_line(
+            &mut runtime,
+            DeskItem::Handed {
+                id: 0,
+                agent_id: "agent-9".into(),
+                pane_id: "p9".into(),
+                name: "p9".into(),
+                project: None,
+                letter_kind: "request".into(),
+                line: first_line("check it\nmore"),
+                body: String::new(),
+                letter_id: Some(letter.id.clone()),
+                read: false,
+                agent_kind: None,
+                mark: None,
+            },
+        );
         let read = |runtime: &Runtime| {
             runtime.desk.test_items().iter().any(
                 |item| matches!(item, DeskItem::Handed { read: true, line, .. } if line == "check it"),
@@ -2605,20 +2613,23 @@ mod tests {
         let mut runtime = desk(root.path(), 2, &[]);
         runtime.start_test_desk();
         runtime.snapshot.navigator.agents = vec![row("p3", "working")];
-        test_line(&mut runtime, DeskItem::Handed {
-            id: 0,
-            agent_id: "agent-3".into(),
-            pane_id: "p3".into(),
-            name: "fixer".into(),
-            project: None,
-            letter_kind: "request".into(),
-            line: "check it".into(),
-            body: String::new(),
-            letter_id: None,
-            read: false,
-            agent_kind: Some("claude".into()),
-            mark: None,
-        });
+        test_line(
+            &mut runtime,
+            DeskItem::Handed {
+                id: 0,
+                agent_id: "agent-3".into(),
+                pane_id: "p3".into(),
+                name: "fixer".into(),
+                project: None,
+                letter_kind: "request".into(),
+                line: "check it".into(),
+                body: String::new(),
+                letter_id: None,
+                read: false,
+                agent_kind: Some("claude".into()),
+                mark: None,
+            },
+        );
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {

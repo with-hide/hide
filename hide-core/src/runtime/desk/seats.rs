@@ -145,7 +145,11 @@ mod tests {
             seat.thread = Some(thread);
             seat.quiet_since_ms = quiet;
         }
-        assert_eq!(seats.free(|_| false), Some(1), "the earliest rest, then the lowest seat");
+        assert_eq!(
+            seats.free(|_| false),
+            Some(1),
+            "the earliest rest, then the lowest seat"
+        );
         assert_eq!(seats.free(|thread| thread != 1), Some(0));
         assert_eq!(seats.free(|_| true), None, "a busy seat is never taken");
     }

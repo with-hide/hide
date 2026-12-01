@@ -50,7 +50,11 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
     stored.settings.cap = 3;
     for item in [
         user(1, "로그인 폴더 정리해줘", 10),
-        reply(2, "세션을 띄웠어요", vec![DeskTurnLine::Item { at: 0, id: 3 }]),
+        reply(
+            2,
+            "세션을 띄웠어요",
+            vec![DeskTurnLine::Item { at: 0, id: 3 }],
+        ),
         DeskItem::Job {
             id: 3,
             job_id: "intent-a".into(),
@@ -111,7 +115,10 @@ fn an_earlier_conversation_becomes_thread_1_with_one_owner_only_copy_and_its_mar
     assert!(!line.unread(), "an upgrade lights no dot");
     assert_eq!((line.queued, line.paused), (1, true));
     assert_eq!(
-        line.spawned.iter().map(|spawned| spawned.intent.as_str()).collect::<Vec<_>>(),
+        line.spawned
+            .iter()
+            .map(|spawned| spawned.intent.as_str())
+            .collect::<Vec<_>>(),
         ["intent-a"],
         "its session card stays a tab"
     );
@@ -167,7 +174,10 @@ fn a_start_that_ended_before_desk_json_was_written_moves_nothing_twice() {
     std::fs::write(&file, &before).unwrap();
     let (second, stored) = start(&threads, &file);
     assert_eq!(second.index, first.index, "no second thread");
-    assert!(stored.conversation.items.is_empty(), "desk.json is written again");
+    assert!(
+        stored.conversation.items.is_empty(),
+        "desk.json is written again"
+    );
     let written = super::super::DeskStore::new(file.clone()).restore();
     assert!(written.conversation.items.is_empty());
 }
@@ -180,13 +190,25 @@ fn what_an_older_hide_wrote_after_a_downgrade_becomes_one_more_thread() {
 
     // An older Hide reads the new desk.json, talks, and saves it again.
     let mut older = super::super::DeskStore::new(file.clone()).restore();
-    older.conversation.items.push(user(1, "옛 Hide에서 한 말", 900));
+    older
+        .conversation
+        .items
+        .push(user(1, "옛 Hide에서 한 말", 900));
     older.conversation.next_id = 1;
     std::fs::write(&file, super::super::encode(&older).unwrap()).unwrap();
 
     let (upgraded, stored) = start(&threads, &file);
-    let numbers: Vec<u64> = upgraded.index.lines.iter().map(|line| line.number).collect();
-    assert_eq!(numbers, [1, 2], "thread 1 stays one, the new words are thread 2");
+    let numbers: Vec<u64> = upgraded
+        .index
+        .lines
+        .iter()
+        .map(|line| line.number)
+        .collect();
+    assert_eq!(
+        numbers,
+        [1, 2],
+        "thread 1 stays one, the new words are thread 2"
+    );
     assert_eq!(upgraded.index.next_number, 3);
     let body = read_body(&threads, 2).unwrap();
     assert_eq!(body.conversation.items.len(), 1);

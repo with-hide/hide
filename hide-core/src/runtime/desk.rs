@@ -24,6 +24,7 @@ mod named;
 mod opens;
 mod record;
 mod seats;
+mod thread_call;
 pub(super) mod thread_cards;
 mod threads;
 mod transition;
@@ -37,12 +38,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::desk::{
     AdapterId, Conversation, DeskPlatform, DeskStore, KnownChoices, MAX_MENTIONS,
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, Stored,
 };
 use crate::handle::ChangeNotifier;
-use crate::desk::thread_store::{ThreadBody, ThreadHead, ThreadLine, ThreadStopped};
 use crate::model::{
     DESK_CAP_MAX, DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
     DeskApprovalState, DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem,
@@ -51,8 +52,8 @@ use crate::model::{
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
-use worker::{Order, Report, TurnEnd, TurnOutcome};
 pub(crate) use transition::desk_transition_restore;
+use worker::{Order, Report, TurnEnd, TurnOutcome};
 
 /// A mention's id or name; a longer one is refused with its message.
 const MAX_MENTION_BYTES: usize = 1024;
@@ -100,6 +101,9 @@ pub(super) struct Desk {
     /// `되돌리기` can bring it back (PRD desk-queue D-17); beside the threads
     /// rather than in a body, so letting a body go keeps it; never stored.
     cleared: BTreeMap<u64, DeskCleared>,
+    /// The files of posts cancelled while they waited, held for the box
+    /// that took them back (B24); never stored.
+    kept: std::collections::VecDeque<thread_call::Kept>,
     /// Agents that refused Desk for their sign-in since their last session
     /// opened: their word reads signed out whatever Hide AI's read of the
     /// login says, since a login file can outlive its sign-in.
@@ -605,7 +609,9 @@ impl Runtime {
             DeskEvent::QueuedRestore(payload) => self
                 .desk_event_thread(payload.thread)
                 .is_some_and(|thread| self.desk_queued_restore(thread)),
-            DeskEvent::ThreadSeen(payload) => self.desk_thread_seen(payload.thread, payload.through),
+            DeskEvent::ThreadSeen(payload) => {
+                self.desk_thread_seen(payload.thread, payload.through)
+            }
             DeskEvent::CommandsCheck(payload) => {
                 // The `/` menu opened on this agent: the reader looks at
                 // what its list depends on and reads it again only when
@@ -643,7 +649,10 @@ impl Runtime {
 
     /// The thread whose body an event needs and memory does not hold, so
     /// the caller reads it off the lock first.
-    pub(crate) fn desk_thread_to_load(&self, thread: Option<u64>) -> Option<(u64, std::path::PathBuf)> {
+    pub(crate) fn desk_thread_to_load(
+        &self,
+        thread: Option<u64>,
+    ) -> Option<(u64, std::path::PathBuf)> {
         let thread = thread.or_else(|| self.desk.threads.newest())?;
         if self.desk.threads.line(thread).is_none() || self.desk.threads.body(thread).is_some() {
             return None;
@@ -1053,6 +1062,7 @@ impl Runtime {
             .map(|message| &message.attachments)
             .chain(turn_files)
             .flatten()
+            .chain(self.desk_kept_in_use())
             .map(|file| file.path.clone())
             .collect()
     }
@@ -3055,11 +3065,7 @@ mod tests {
     ) -> Option<u64> {
         let before = runtime.desk.test_items().len();
         runtime.desk_report(permission_with(line, options));
-        runtime
-            .desk
-            .test_items()
-            .get(before)
-            .map(DeskItem::id)
+        runtime.desk.test_items().get(before).map(DeskItem::id)
     }
 
     fn choose(runtime: &mut Runtime, permission: &str) {
@@ -4871,7 +4877,10 @@ mod tests {
             error: OpenError::Failed("the process did not start".into()),
             turn: Some(a.tag),
         });
-        assert_eq!(runtime.desk.test_seat().turn.as_ref().map(|turn| turn.tag), Some(b.tag));
+        assert_eq!(
+            runtime.desk.test_seat().turn.as_ref().map(|turn| turn.tag),
+            Some(b.tag)
+        );
         assert!(queued(&runtime).is_empty());
         assert!(
             items(&runtime)
@@ -5654,7 +5663,11 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
         // A post of it makes nothing (B32): the box keeps it.
-        assert!(!event(&mut runtime, "desk_send", json!({"text": "/logout"})));
+        assert!(!event(
+            &mut runtime,
+            "desk_send",
+            json!({"text": "/logout"})
+        ));
         assert!(runtime.desk.threads.newest().is_none());
         // A reply of it stays in the thread with the notice.
         event(&mut runtime, "desk_send", json!({"text": "hello"}));

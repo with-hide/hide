@@ -1,0 +1,40 @@
+// Hide Bot's threads read and posted apart from the snapshot (PRD
+// hide-bot-threads D-02, B15, B24, B46): one `desk_thread_call` per call,
+// answered by one `desk_thread_result` frame to this window alone. A row's
+// `rev` in the `desk_threads` section says when a thread the window holds
+// is to be read again; a reply being written comes through `desk_live`.
+
+import type { DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
+import { type CallAnswer, windowCalls } from "./windowCall";
+
+/** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back. */
+export type DeskThreadCall =
+  | { send: { thread?: number; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number } }
+  | { read: { thread: number; before?: number } | { pane: string; before?: number } }
+  | { list: { before: number } }
+  | { cancel: { thread: number } };
+
+type Answer<C> = C extends { send: unknown }
+  ? { thread: number }
+  : C extends { read: unknown }
+    ? DeskThreadPage
+    : C extends { list: unknown }
+      ? DeskThreadListPage
+      : DeskThreadCancelled;
+
+export type { CallAnswer } from "./windowCall";
+
+const calls = windowCalls("desk_thread_call", "desk_thread_unavailable");
+
+/** Sets where calls go and returns where they went before. */
+export const configureDeskThreadCalls = calls.configure;
+
+export function callDeskThreads<C extends DeskThreadCall>(call: C): Promise<CallAnswer<Answer<C>>> {
+  return calls.call<Answer<C>>(call);
+}
+
+/** A `desk_thread_result` frame; one no call waits for (its window reloaded) is dropped. */
+export const receiveDeskThreadResult = calls.receive;
+
+/** The socket closed: no answer comes for a call still waiting. */
+export const refuseWaitingDeskThreadCalls = calls.refuseWaiting;
