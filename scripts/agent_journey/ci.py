@@ -60,8 +60,8 @@ FIXTURE_AGENTS = ("claude-code", "codex")
 FIXTURE_ONLY = "a stand-in imitates Claude Code and Codex only; the fake model lane measures this agent"
 # Cells the C stand-in does not imitate: it draws only fixed empty composers,
 # with no held turn, picker, composer editing, fork, task title or token usage. The keyless lane measures them
-# once it runs the pinned CLIs on a fake model. It does answer from its
-# start's Memory index, as the fake model does, so `guidance_memory` is its.
+# once it runs the pinned CLIs on a fake model. It does answer from the
+# Memory index it was given, as the fake model does, so `guidance_memory` is its.
 FIXTURE_UNIMITATED = {cell: "the C stand-in does not imitate it; the fake model lane measures it"
                       for cell in ("letter_busy", *cells.SCENE_CELLS, "composer", "fork", "title", "usage",
                                    "launch_brief", "profile")}
@@ -71,7 +71,7 @@ FIXTURE_CELLS = tuple(name for name in cells.CELLS
 # What a fixture stand-in cannot show, said in its report (PRD B27).
 FIXTURE_LIMITS = [
     "A stand-in answers with the token its prompt or its hook context carries, or else the one in the Memory "
-    "index its start hook printed, as the fake model does; no model reads the prompt.",
+    "index its start or a later prompt hook printed, as the fake model does; no model reads the prompt.",
     "The engine's integration runs from the hook commands the kit installed, fed the payload the stand-in writes, "
     "so a change in the real CLI's hook payload is not seen.",
     "The working and idle screens and titles and the session file format are the stand-in's copies of the CLI's.",

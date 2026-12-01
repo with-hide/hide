@@ -581,14 +581,15 @@ pub struct Stages {
 /// steps and refusals of [`refusal_cause`], `cli`, `deadline`, `format`,
 /// `confirm`, `stdout` and `session_conflict`), the guards' one (`guard`: the daemon could
 /// not be asked), OpenCode's plugin's one (`plugin`: it skipped or gave up on
-/// a helper call), Memory's three (`crate::memory`: the core could not be
-/// asked, did not answer in time, or the thread asking panicked) and the
+/// a helper call), Memory's four (`crate::memory`: the core could not be
+/// asked, did not answer in time, the thread asking panicked, or what a
+/// session's start owes it could not be kept) and the
 /// guardrails' three (`guardrails`: the policy file could not be read;
 /// `guardrails_words`: a shell call named more words than are checked;
 /// `guardrails_failed`: the hook failed or ran out of time before it judged a
 /// call), the plan record's two, and an owed confirmation's two
 /// (`crate::owed`: its record could not be written, or too many panes owe).
-const CAUSES: [&str; 30] = [
+const CAUSES: [&str; 31] = [
     "session_conflict",
     "cli",
     "deadline",
@@ -612,6 +613,7 @@ const CAUSES: [&str; 30] = [
     "memory_unavailable",
     "memory_deadline",
     "memory_panicked",
+    "memory_owed_record",
     "guardrails",
     "guardrails_words",
     "guardrails_failed",

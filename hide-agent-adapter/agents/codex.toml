@@ -268,6 +268,12 @@ model_resets_effort = true
 [interrupt]
 keys = ["esc"]
 
+# A paginated rollout says where a command that outlived its turn ended: its
+# `item_completed` lands after the turn's `task_complete` or `turn_aborted`.
+# A legacy rollout writes no such end, so it draws nothing.
+[session]
+background_ends = true
+
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
 # copy's follow-up).
 [sign_in]

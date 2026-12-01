@@ -13,7 +13,7 @@ import type { MenuItemConstructorOptions } from "electron";
 import type { TFunction } from "i18next";
 import { commandTitle } from "../../../web/src/commandTitle";
 import { CHECK_UPDATES_COMMAND, SETUP_COMMAND } from "../../../web/src/host";
-import { AREA_COMMANDS, LANE_TOOL_COMMANDS, effectiveRegistry, isCycleCommand, isNumberedCommand, REGISTRY, systemRegistry, type Chord, type Command, type CommandId, type EffectiveRegistry, type KeySystem } from "../../../web/src/shortcuts";
+import { AREA_COMMANDS, LANE_TOOL_COMMANDS, effectiveRegistry, isCycleCommand, isNumberedCommand, readStoredSet, REGISTRY, systemRegistry, type Chord, type Command, type CommandId, type EffectiveRegistry, type KeySystem } from "../../../web/src/shortcuts";
 
 const KEY_NAMES: Record<string, string> = {
   Enter: "Return",
@@ -109,30 +109,18 @@ function commandItem(command: Command, send: (id: CommandId) => void, t: TFuncti
   return { id: command.id, label: commandTitle(command.id, t), accelerator: command.electron && !isCycleCommand(command.id) ? accelerator(command.electron) : undefined, click: () => send(command.id) };
 }
 
-// A reported set is the editable commands the operator rebound; anything past
-// these caps is not one. The core refuses a stored set past the same caps
-// (`BINDINGS_CAP` and `BINDING_TEXT_CAP` in hide-core/src/runtime/events.rs);
-// change them together. The cap holds every editable command with room to
-// spare: `menu.test.ts` fails when a new one would no longer fit.
-export const BINDINGS_CAP = 48;
-const BINDING_TEXT_CAP = 64;
-
 /**
- * The registry the menu shows for a set the page reported, or why the report
- * was refused. The page is the shell hided serves, but what crosses the
- * bridge is checked here all the same: a plain map of short strings, then
- * the shell's own resolution, whose fallback to the defaults the menu shares.
+ * The registry the menu shows for a set the page reported, with that set, or
+ * why the report was refused. The page is the shell hided serves, but what
+ * crosses the bridge is checked here all the same (`readStoredSet`), then
+ * resolved with the shell's own rules, whose fallback to the defaults the
+ * menu shares. The set itself is what another computer's screen in this
+ * window runs (`RemoteScreens`), which resolves it with the same rules.
  */
-export function menuBindings(reported: unknown, system: KeySystem): EffectiveRegistry | { refused: string } {
-  if (typeof reported !== "object" || reported === null || Array.isArray(reported)) return { refused: "not a map" };
-  const entries = Object.entries(reported);
-  if (entries.length > BINDINGS_CAP) return { refused: "too many entries" };
-  const stored: Record<string, string> = {};
-  for (const [key, value] of entries) {
-    if (typeof value !== "string" || key.length > BINDING_TEXT_CAP || value.length > BINDING_TEXT_CAP) return { refused: "not short strings" };
-    stored[key] = value;
-  }
-  return effectiveRegistry(stored, "electron", system);
+export function menuBindings(reported: unknown, system: KeySystem): (EffectiveRegistry & { stored: Readonly<Record<string, string>> }) | { refused: string } {
+  const read = readStoredSet(reported);
+  if ("refused" in read) return read;
+  return { ...effectiveRegistry(read.stored, "electron", system), stored: read.stored };
 }
 
 function items(layout: readonly (CommandId | null)[], send: (id: CommandId) => void, registry: readonly Command[], t: TFunction<"translation">): MenuItemConstructorOptions[] {

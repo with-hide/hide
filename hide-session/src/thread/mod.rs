@@ -308,15 +308,16 @@ fn read_page(
     scope: &SessionReadScope,
     read: &ThreadRead,
 ) -> Result<ThreadPage, ReadRefusal> {
+    let ends = agent.reports_background_ends();
     match reader(agent.format()) {
         Reader::Unsupported => Err(ReadRefusal::from("thread_unsupported")),
-        Reader::OpenCode => opencode::read(accounts, scope, read),
+        Reader::OpenCode => opencode::read(accounts, scope, read, ends),
         Reader::Cursor => {
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
             crate::read_session_file(accounts, agent, path, Some(scope), || {
-                cursor::read(accounts, path, scope, read)
+                cursor::read(accounts, path, scope, read, ends)
             })
             .map_err(ReadRefusal::from)
         }
@@ -325,9 +326,9 @@ fn read_page(
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
             crate::read_session_file(accounts, agent, path, Some(scope), || match read {
-                ThreadRead::Newest => read_lines(path, lines, None),
-                ThreadRead::Before(cursor) => read_lines(path, lines, Some(cursor)),
-                ThreadRead::From(cursor) => read_lines_from(path, lines, cursor),
+                ThreadRead::Newest => read_lines(path, lines, ends, None),
+                ThreadRead::Before(cursor) => read_lines(path, lines, ends, Some(cursor)),
+                ThreadRead::From(cursor) => read_lines_from(path, lines, ends, cursor),
             })
             .map_err(ReadRefusal::from)
         }
@@ -351,6 +352,7 @@ fn open(path: &Path) -> Result<Opened, String> {
 fn read_lines(
     path: &Path,
     lines: Lines,
+    ends: bool,
     before: Option<&ThreadCursor>,
 ) -> Result<ThreadPage, String> {
     let Opened { file, incarnation } = open(path)?;
@@ -364,7 +366,7 @@ fn read_lines(
         THREAD_PAGE_BYTES,
     )
     .map_err(|_| "thread_file_unreadable".to_owned())?;
-    let mut thread = Thread::default();
+    let mut thread = Thread::new(ends);
     if page.contents.is_empty() && page.start_offset < page.end_offset {
         thread.skip("line_capacity");
     }
@@ -434,7 +436,12 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
 /// page ends past [`THREAD_TAIL_BYTES`] at the next record a page may begin
 /// at, or past [`THREAD_PAGE_BYTES`] wherever it is, and never takes a last
 /// line that has no newline yet.
-fn read_lines_from(path: &Path, lines: Lines, from: &ThreadCursor) -> Result<ThreadPage, String> {
+fn read_lines_from(
+    path: &Path,
+    lines: Lines,
+    ends: bool,
+    from: &ThreadCursor,
+) -> Result<ThreadPage, String> {
     let Opened {
         mut file,
         incarnation,
@@ -445,7 +452,7 @@ fn read_lines_from(path: &Path, lines: Lines, from: &ThreadCursor) -> Result<Thr
     let unreadable = |_| "thread_file_unreadable".to_owned();
     file.seek(SeekFrom::Start(from.position))
         .map_err(unreadable)?;
-    let mut thread = Thread::default();
+    let mut thread = Thread::new(ends);
     let mut records = Vec::new();
     let mut forward = Forward::new(&file, THREAD_PAGE_BYTES as usize, from.position)
         .with_block(THREAD_BLOCK_BYTES);

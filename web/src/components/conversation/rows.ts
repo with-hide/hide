@@ -1,9 +1,9 @@
 // The one rule every conversation screen draws its rows by (mockup v3 sections 1, 2, 5): the agent's words always
 // show, each piece led by ●, as a terminal shows them; only the tools between two pieces of words fold, into one gray
-// line per run that counts them by kind; a letter, a new session, an opened View and the agent's own question stand in
-// their place between them. A session beside Desk, the pane conversation mode, Desk's own conversation and the phone
-// all feed this rule `ThreadLine`s and draw its rows with the parts beside it, so the same record reads the same
-// everywhere. Nothing here reads the store, a pane or a Desk job.
+// line per run that counts them by kind; a letter, a new session, an opened View, the agent's own question and where
+// its background work ended stand in their place between them. A session beside Desk, the pane conversation mode,
+// Desk's own conversation and the phone all feed this rule `ThreadLine`s and draw its rows with the parts beside it,
+// so the same record reads the same everywhere. Nothing here reads the store, a pane or a Desk job.
 
 import type { DeskSessionRef, LetterKind, ThreadHidePart, ThreadLine, WorkingPhase } from "../../desk";
 import { diffCounts } from "./diff";
@@ -13,6 +13,7 @@ export type AgentLine = Extract<ThreadLine, { kind: "agent" }>;
 export type ToolLine = Extract<ThreadLine, { kind: "tool" }>;
 export type QuestionLine = Extract<ThreadLine, { kind: "question" }>;
 export type HideLine = Extract<ThreadLine, { kind: "hide" }>;
+export type BackgroundLine = Extract<ThreadLine, { kind: "background" }>;
 /** Views opened one after another, which share one row of tiles. */
 export type ViewLine = HideLine & { part: Extract<ThreadHidePart, { kind: "view" }> };
 
@@ -55,7 +56,9 @@ export type TurnItem =
   /** A new session or a mission the turn reached, drawn once per target where it first reached it. */
   | { kind: "part"; line: HideLine }
   | { kind: "views"; lines: ViewLine[] }
-  | { kind: "question"; line: QuestionLine };
+  | { kind: "question"; line: QuestionLine }
+  /** Where background work ended: its own line, never counted in a run (`BackgroundEndLine`). */
+  | { kind: "background"; line: BackgroundLine };
 
 /**
  * One turn (B25): the message that began it (the operator's words, an interruption, or a letter delivered as a
@@ -134,7 +137,7 @@ function runMark(counts: RunCounts): ToolMark {
  * A line's lasting place in its record: a call's `at`, a message line's `id`. It never names the turn the line stands
  * in, whose start moves when the page before it is read, so a run or a letter keeps its key, and its open state, then.
  */
-const placeOf = (line: ThreadLine) => (line.kind === "tool" || line.kind === "hide" || line.kind === "question" ? line.at : line.id);
+const placeOf = (line: ThreadLine) => (line.kind === "tool" || line.kind === "hide" || line.kind === "question" || line.kind === "background" ? line.at : line.id);
 
 /** A run by its first line's lasting place. */
 function runOf(lines: ThreadLine[]): ToolRun {
@@ -202,6 +205,7 @@ function turnItems(body: readonly ThreadLine[]): TurnItem[] {
     close();
     if (line.kind === "agent") items.push({ kind: "text", line });
     else if (line.kind === "question") items.push({ kind: "question", line });
+    else if (line.kind === "background") items.push({ kind: "background", line });
     else if (isLetter(line)) items.push({ kind: "letter", letter: sentLetter(line) });
     else if (isView(line)) {
       const last = items.at(-1);
@@ -285,6 +289,8 @@ type RowOf =
   | { kind: "part"; line: HideLine }
   | { kind: "views"; lines: ViewLine[] }
   | { kind: "question"; line: QuestionLine }
+  /** Where background work ended, opened in place to its command and exit code or what a subagent handed back. */
+  | { kind: "background"; line: BackgroundLine; open: boolean }
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
   | { kind: "foot"; live: ToolLine | null };
 
@@ -371,6 +377,11 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
         case "views":
           push({ key: `${placeOf(item.lines[0]!)}~views`, kind: "views", lines: item.lines, aliases: item.lines.map((line) => `${placeOf(line)}~views`) });
           return;
+        case "background": {
+          const key = placeOf(item.line);
+          push({ key, kind: "background", line: item.line, open: open.has(key) });
+          return;
+        }
         case "question":
           // Keyed by its place, as a call is; its call id stays one of its keys for what finds a question by it.
           push({ key: placeOf(item.line), kind: "question", line: item.line, aliases: [item.line.id] });
@@ -401,6 +412,8 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 22 + 22 * row.line.questions.length;
     case "foot":
       return gap + 22 + (row.live ? 22 : 0);
+    case "background":
+      return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
     default:
       return gap + 22;
   }

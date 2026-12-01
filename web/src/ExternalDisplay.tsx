@@ -2,7 +2,9 @@
 // host granted this window, drawn read-only in the viewer its kind opens in,
 // the same image, PDF and video viewers a checkout file uses, a page for HTML
 // and a read-only text view for everything else. Another window, which holds
-// no grant, draws the file's name and nothing of it (B19).
+// no grant, draws the file's name and nothing of it (B19), except another
+// machine's screen, which loads an HTML file's page from a route of the
+// machine whose window granted it (docs/BROWSER_DISPLAYS.md, Its outside files).
 
 import { highlightSpecialChars, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -12,12 +14,13 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Actions } from "./actions";
 import { AreaEmpty } from "./AreaEmpty";
 import { ExternalPage } from "./BrowserDisplay";
+import { browserBridge } from "./host";
 import { Button } from "./components/ui/button";
 import { lineOffset, takeLine } from "./editor/lineRequest";
 import { languageLoader } from "./editor/languages";
 import { editorPhrases } from "./editor/phrases";
 import { baseTheme, scaleTheme } from "./editor/theme";
-import { externalLineKey, useExternalBytes, useExternalGrant, type ExternalBytes } from "./externalFiles";
+import { externalLineKey, outsidePageRouted, useExternalBytes, useExternalGrant, type ExternalBytes } from "./externalFiles";
 import { useInterfaceTranslation } from "./i18n/client";
 import type { ViewDisplaySnapshot } from "./snapshot";
 import { useShellStore } from "./store";
@@ -28,7 +31,13 @@ import type { FileBytesState } from "./viewers/useFileBytes";
 export function ExternalDisplay({ display, workspace, actions }: { display: ViewDisplaySnapshot; workspace: ViewWorkspace; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const file = display.external;
-  const held = useExternalGrant(file?.grant ?? "");
+  const routed = outsidePageRouted(file?.kind);
+  const held = useExternalGrant(file?.grant ?? "", !routed);
+  if (file && routed) {
+    // An older app of the screen's own computer draws no page.
+    if (!browserBridge()) return <AreaEmpty state="browser-host" text={t("documents.browserUpdateHere")} />;
+    return <ExternalPage display={display} workspace={workspace} actions={actions} />;
+  }
   if (!file || held === undefined) return <AreaEmpty state="external-opening" text={t("documents.view.openingNamed", { label: display.label })} />;
   if (held === null) return <AreaEmpty state="external-elsewhere" text={t("documents.external.elsewhere", { name: display.label })} />;
   if (file.kind === "html") return <ExternalPage display={display} workspace={workspace} actions={actions} />;

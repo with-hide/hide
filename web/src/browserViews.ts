@@ -17,6 +17,7 @@
 
 import { create } from "zustand";
 import { browserBridge, type BrowserBridge, type BrowserDevicePlacement, type BrowserHostEvent, type BrowserPageState, type BrowserPlacement, type BrowserRect, type BrowserSync } from "./host";
+import { isRemoteView } from "./remoteView";
 import { SHELL_DRAG_ATTRIBUTES, shellDragging } from "./shellDrag";
 import { windowDeviceId } from "./screenMachine";
 import { type SnapshotRest, type ViewLayoutSnapshot } from "./snapshot";
@@ -26,19 +27,47 @@ import { isLocalNetworkHost } from "./loopbackHost";
 
 // --- pure rules ---------------------------------------------------------------
 
-/** A browser display as the host needs it; an outside HTML file names its grant and no address (PRD outside-path-in-hide). */
+/**
+ * A browser display as the host needs it. An outside HTML file names its
+ * grant and no address in a window of its machine (PRD outside-path-in-hide);
+ * in another machine's screen, whose app holds no grant of this one, it
+ * names the address its route serves it at (`outsidePageAddress`).
+ */
 export type BrowserDisplayRow = { id: string; area_id: string; url: string; load: number; grant?: string };
 
-/** Every browser display of a layout, and every outside HTML file, which is a page too, in tree order. */
-export function browserDisplays(layout: ViewLayoutSnapshot | null | undefined): BrowserDisplayRow[] {
+/**
+ * The address another machine's screen knows an outside HTML file's page by,
+ * as the core spells it (`ExternalFile::page_address`): its name alone under
+ * the folder its route serves as the root, since its path stays with the
+ * window that granted it. The screen loads it from that machine's route, as
+ * it loads a checkout's file page (docs/BROWSER_DISPLAYS.md, Its outside files).
+ */
+export function outsidePageAddress(name: string): string {
+  return fileUrl(`/${name}`);
+}
+
+/** Every browser display of a layout, and every outside HTML file, which is a page too, in tree order; `screen` for another machine's view of this one. */
+export function browserDisplays(layout: ViewLayoutSnapshot | null | undefined, screen = false): BrowserDisplayRow[] {
   if (!layout) return [];
   return areasOf(layout.root).flatMap((area) =>
     area.displays.flatMap((display) => {
       if (display.kind === "browser" && display.url) return [{ id: display.id, area_id: area.id, url: display.url, load: display.load ?? 0 }];
-      if (display.kind === "external" && display.external?.kind === "html") return [{ id: display.id, area_id: area.id, url: "", load: display.load ?? 0, grant: display.external.grant }];
+      if (display.kind === "external" && display.external?.kind === "html") {
+        const row = { id: display.id, area_id: area.id, load: display.load ?? 0 };
+        return [screen ? { ...row, url: outsidePageAddress(display.external.name) } : { ...row, url: "", grant: display.external.grant }];
+      }
       return [];
     }),
   );
+}
+
+/**
+ * Whether the core's inventory names display `id` of `workspace` (a host
+ * key) as an outside HTML file, the one kind it holds no address for: its
+ * page's address is the granting window's to know, never the core's.
+ */
+export function outsideInInventory(inventory: NonNullable<SnapshotRest["browser_views"]> | undefined, workspace: string, id: string): boolean {
+  return (inventory ?? []).some((row) => row.view_id === id && workspaceKey(row) === workspace && !row.url);
 }
 
 export function intersects(a: BrowserRect, b: BrowserRect): boolean {
@@ -596,7 +625,7 @@ export function retainedRow(row: NonNullable<SnapshotRest["browser_views"]>[numb
  * shell's first snapshot.
  */
 export function syncBrowserFront(workspace: ViewWorkspace | null, layout: ViewLayoutSnapshot | null | undefined, inventory: NonNullable<SnapshotRest["browser_views"]>, scopes: NonNullable<SnapshotRest["browser_scopes"]> = [], externalGrants: string[] | null = null, inventoried = true): void {
-  syncLoop()?.setFront(workspace ? { workspace: workspaceKey(workspace), rows: browserDisplays(layout) } : null,
+  syncLoop()?.setFront(workspace ? { workspace: workspaceKey(workspace), rows: browserDisplays(layout, isRemoteView()) } : null,
     inventory.map(retainedRow),
     scopes.map((row) => ({ workspace: workspaceKey(row), area_id: row.area_id, incarnation: row.incarnation })),
     externalGrants, inventoried);

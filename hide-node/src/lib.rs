@@ -22,6 +22,7 @@ pub mod opener;
 pub mod pane_proof;
 pub mod runtime;
 pub mod ssh;
+pub mod streams;
 pub mod terminal;
 
 /// Plain calls this node works on at once. A call its caller stopped

@@ -4,12 +4,11 @@
 // would press; the shell beneath answers the same way it answers the operator.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { hostKind, keySystem } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
-import { commandLabel } from "../shortcutLabels";
-import { hostChord, hostRegistry, isCycleCommand, releaseModifier, type CommandId } from "../shortcuts";
+import { commandLabel, screenShortcuts } from "../shortcutLabels";
+import { hostChord, isCycleCommand, releaseModifier, type CommandId } from "../shortcuts";
 import { useShellStore } from "../store";
 import { terminalFor, typeText } from "../terminals";
 import { useUiStore, type Overlay } from "../ui";
@@ -24,8 +23,8 @@ type Point = { x: number; y: number };
 
 /** `id`'s chord on this host with the operator's bindings, or null where the host has none (⌥1 in a browser tab). */
 function chordOf(id: CommandId) {
-  const host = hostKind();
-  const command = hostRegistry(useShellStore.getState().rest?.ui_state, host, keySystem()).registry.find((row) => row.id === id);
+  const { host, registry } = screenShortcuts(useShellStore.getState().rest?.ui_state);
+  const command = registry.find((row) => row.id === id);
   return (command && hostChord(command, host)) ?? null;
 }
 
