@@ -38,7 +38,7 @@ const entry = (version: string, titles: string[]) => ({
   version,
   date: "2026-11-20",
   summary: null as { en: string; ko?: string } | null,
-  highlights: titles.map((title) => ({ drawing: "mission", chapter: null, settings: null, text: { en: { title, line: `${title} line` } } })),
+  highlights: titles.map((title) => ({ drawing: "mission", chapter: null, settings: null, links: [] as { label: { en: string }; url: string }[], text: { en: { title, line: `${title} line` } } })),
   changes: [] as { kind: "change" | "fix"; text: { en: string } }[],
 });
 
@@ -85,13 +85,29 @@ it("records a version with no main features as shown without opening anything (B
 
 it("offers Settings for a feature no chapter teaches, which closes the window and opens that page", async () => {
   const { push, save } = await mount();
-  const skills = { ...entry("1.2.11", ["skills"]), highlights: [{ drawing: "skills", chapter: null, settings: "skills", text: { en: { title: "skills", line: "skills line" } } }] };
+  const skills = { ...entry("1.2.11", ["skills"]), highlights: [{ drawing: "skills", chapter: null, settings: "skills", links: [], text: { en: { title: "skills", line: "skills line" } } }] };
   await push({ feed: { versions: [skills, entry("1.2.10", ["ten"])] } });
   expect(document.querySelector("[data-whats-new-try]")).toBeNull();
   await act(async () => document.querySelector<HTMLButtonElement>('[data-whats-new-settings="skills"]')!.click());
   expect(windows()).toBe(0);
   expect(save).toHaveBeenCalledExactlyOnceWith({ shown: "1.2.11" });
   expect(useUiStore.getState()).toMatchObject({ overlay: "settings", settingsTab: "skills" });
+});
+
+it("draws a feature's links in place of its chapter's button, each opening its address outside the app with the window kept open", async () => {
+  const { push, save } = await mount();
+  const opened: string[] = [];
+  const stores = [{ label: { en: "App Store" }, url: "https://apps.apple.com/app/hide/id1" }, { label: { en: "Google Play" }, url: "https://play.google.com/store/apps/details?id=hide" }];
+  const phone = { ...entry("1.2.11", ["phone"]), highlights: [{ ...entry("1.2.11", ["phone"]).highlights[0]!, chapter: "answer" as never, links: stores }] };
+  await push({ feed: { versions: [phone, entry("1.2.10", ["ten"])] } });
+  vi.spyOn(window, "open").mockImplementation((url) => { opened.push(String(url)); return null; });
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-whats-new-link]")];
+  expect(buttons.map((button) => button.textContent)).toEqual(["App Store", "Google Play"]);
+  expect(document.querySelector("[data-whats-new-try]")).toBeNull();
+  await act(async () => buttons[1]!.click());
+  expect(windows()).toBe(1);
+  expect(save).not.toHaveBeenCalled();
+  expect(opened).toEqual([stores[1]!.url]);
 });
 
 it("draws a version's summary line above its count of changes and fixes, and no line for a version without one", async () => {

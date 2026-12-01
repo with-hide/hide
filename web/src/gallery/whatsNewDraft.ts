@@ -28,8 +28,12 @@ export const DRAFT_ENTRY = {
     },
     {
       drawing: "answer",
-      chapter: "answer",
+      chapter: null,
       settings: null,
+      links: [
+        { label: { en: "App Store", ko: "App Store", "zh-CN": "App Store", ja: "App Store" }, url: "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181" },
+        { label: { en: "Google Play", ko: "Google Play", "zh-CN": "Google Play", ja: "Google Play" }, url: "https://play.google.com/store/apps/details?id=me.grab.hide.android" },
+      ],
       text: {
         en: { title: "Install the Hide app for iOS and Android", line: "Get the Hide app from the App Store or Google Play, and answer your agents' questions and send them photos even while you are away." },
         ko: { title: "iOS와 Android 전용 앱을 설치해서 쓰세요", line: "App Store와 Google Play에서 Hide 앱을 받으면, 자리를 비워도 에이전트의 질문에 답하고 사진을 보낼 수 있어요." },

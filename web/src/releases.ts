@@ -25,8 +25,16 @@ export const RELEASE_DRAWINGS = ["conversation", "automation", "pair", "skills",
 export type ReleaseDrawing = (typeof RELEASE_DRAWINGS)[number];
 
 export type Words<T> = { en: T } & Partial<Record<Exclude<InterfaceLanguage, "en">, T>>;
-/** `settings`: the Settings page that holds a feature no chapter teaches, which its 설정에서 보기 opens (a tab id, `skills`). */
-export type Highlight = { drawing: string; chapter: string | null; settings: string | null; text: Words<{ title: string; line: string }> };
+/** An address a feature points to outside the app (`App Store`), with the words its button says. */
+export type ReleaseLink = { label: Words<string>; url: string };
+/** The most links one feature carries. */
+export const LINK_LIMIT = 2;
+/**
+ * `settings`: the Settings page that holds a feature no chapter teaches, which its 설정에서 보기 opens (a tab id,
+ * `skills`). `links`: the https addresses a feature points to instead of a chapter (the phone apps' stores), each a
+ * button the system browser opens; none for most features.
+ */
+export type Highlight = { drawing: string; chapter: string | null; settings: string | null; links: ReleaseLink[]; text: Words<{ title: string; line: string }> };
 export type Change = { kind: "change" | "fix"; text: Words<string> };
 /**
  * `summary`: one line that sums up a version's changes and fixes (`안정성이 크게
@@ -76,14 +84,33 @@ function words<T>(raw: unknown, read: (value: unknown) => T | null): Words<T> | 
   return out;
 }
 
+/** An https address, whole, of at most 200 characters; any other address is not read. */
+function httpsUrl(value: unknown): string | null {
+  if (!isText(value, 200)) return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function link(raw: unknown): ReleaseLink | null {
+  if (!isObject(raw)) return null;
+  const url = httpsUrl(raw.url);
+  const label = words(raw.label, (value) => (isText(value, 32) ? value : null));
+  return url !== null && label !== null ? { label, url } : null;
+}
+
 function highlight(raw: unknown): Highlight | null {
   if (!isObject(raw) || !isText(raw.drawing, 32)) return null;
   const chapter = raw.chapter === undefined || raw.chapter === null ? null : isText(raw.chapter, 32) ? raw.chapter : undefined;
   if (chapter === undefined) return null;
   const settings = raw.settings === undefined || raw.settings === null ? null : isText(raw.settings, 32) ? raw.settings : undefined;
   if (settings === undefined) return null;
+  const links = raw.links === undefined || raw.links === null ? [] : Array.isArray(raw.links) && raw.links.length <= LINK_LIMIT ? raw.links.map(link) : null;
+  if (links === null || links.some((row) => row === null)) return null;
   const text = words(raw.text, (value) => (isObject(value) && isText(value.title, 80) && isText(value.line, 200) ? { title: value.title, line: value.line } : null));
-  return text ? { drawing: raw.drawing, chapter, settings, text } : null;
+  return text ? { drawing: raw.drawing, chapter, settings, links: links as ReleaseLink[], text } : null;
 }
 
 function change(raw: unknown): Change | null {

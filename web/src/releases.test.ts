@@ -44,6 +44,17 @@ describe("parseReleaseFeed", () => {
     expect(dropped).toEqual([{ version: "1.2.12", reason: "summary" }]);
   });
 
+  it("reads a feature's optional links, https only and at most two, and drops a version whose link is wrong", () => {
+    const store = { label: { en: "App Store", ko: "App Store" }, url: "https://apps.apple.com/app/hide/id1" };
+    const linked = (v: string, links: unknown) => ({ ...version(v, []), highlights: [{ ...version(v, ["a"]).highlights[0]!, links }] });
+    const { feed, dropped } = parseReleaseFeed({
+      schema: 1,
+      versions: [linked("1.3.0", [store]), version("1.2.13", ["plain"]), linked("1.2.12", [{ ...store, url: "http://apps.apple.com/" }]), linked("1.2.11", [store, store, store]), linked("1.2.10", [{ label: { ko: "앱" }, url: store.url }])],
+    });
+    expect(feed.versions.map((row) => [row.version, row.highlights[0]!.links])).toEqual([["1.3.0", [store]], ["1.2.13", []]]);
+    expect(dropped.map((row) => [row.version, row.reason])).toEqual([["1.2.12", "highlights"], ["1.2.11", "highlights"], ["1.2.10", "highlights"]]);
+  });
+
   it("keeps the newest hundred versions", () => {
     const many = Array.from({ length: 105 }, (_, at) => version(`1.0.${at}`, []));
     const { feed } = parseReleaseFeed({ schema: 1, versions: many });
