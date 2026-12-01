@@ -119,6 +119,9 @@ static int journey_hook_count, journey_codex;
 static char journey_id[64], journey_file[4096], journey_cwd[4096];
 /* What the session's start hooks printed: the guidance and its Memory index. */
 static char journey_start[JOURNEY_OUTPUT];
+/* The token of the Memory index the session was given last: at its start, or
+   with the prompt that brought what its start did not give. */
+static char journey_given[64];
 
 static int journey_load(const char *path) {
   FILE *file = fopen(path, "rb");
@@ -393,9 +396,10 @@ static int journey_turn(const char *prompt) {
   struct timespec working = {3, 0};
   nanosleep(&working, NULL);
   char token[64];
+  journey_index_token(output, journey_given, sizeof journey_given);
   journey_strip_memory(output);
   const char *answer = journey_token(output, token, sizeof token) || journey_token(prompt, token, sizeof token)
-    || journey_index_token(journey_start, token, sizeof token) ? token : "no token in this turn";
+    || (journey_given[0] && snprintf(token, sizeof token, "%s", journey_given) > 0) ? token : "no token in this turn";
   if (journey_message("assistant", answer)) return 1;
   if (journey_codex && journey_record("{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}")) return 1;
   if (journey_lifecycle("task_complete")) return 1;
@@ -524,6 +528,7 @@ static int journey(int argc, char **argv) {
   static char payload[16384];
   journey_payload(payload, sizeof payload, "SessionStart", resume ? ",\"source\":\"resume\"" : ",\"source\":\"startup\"");
   journey_hooks("SessionStart", payload, journey_start, sizeof journey_start);
+  journey_index_token(journey_start, journey_given, sizeof journey_given);
   if (prompt && !resume && journey_turn(prompt)) return 2;
   static char line[1 << 16];
   size_t used = 0;
