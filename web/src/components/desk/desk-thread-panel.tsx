@@ -125,6 +125,9 @@ function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
  * width fold into `+n`, and one picked from there comes into the strip (`fitTabs`, B13, B52). An ended session's tab
  * stays, dimmed, and opens its record.
  */
+/** The `+n` fold's button, drawn and measured alike. */
+const MORE_CLASS = "mb-xxs h-(--size-control-compact) gap-xxs px-sm text-caption text-muted-foreground";
+
 export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: { replies: number; tabs: readonly ThreadSessionTab[]; active: string | null; onReplies: () => void; onSession: (tab: ThreadSessionTab) => void }) {
   const { t } = useInterfaceTranslation();
   const strip = useRef<HTMLDivElement>(null);
@@ -135,24 +138,33 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: 
     const box = strip.current;
     const sizes = measure.current;
     if (!box || !sizes) return;
+    // Each width is a real tab's, borders included, with the gap before it; the room is the strip's inside its padding.
     const place = () => {
-      const widths = Array.from(sizes.children).map((child) => (child as HTMLElement).offsetWidth);
-      const [repliesWidth = 0, moreWidth = 0, ...tabWidths] = widths;
-      setFit(fitTabs(tabWidths, box.clientWidth - repliesWidth, moreWidth, chosen === -1 ? null : chosen));
+      const strip = getComputedStyle(box);
+      const list = sizes.querySelector<HTMLElement>("[data-slot='tabs-list']");
+      if (!list) return;
+      const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
+      const [repliesTab, ...sessionTabs] = Array.from(list.children) as HTMLElement[];
+      const more = (sizes.querySelector<HTMLElement>("[data-measure-more]")?.offsetWidth ?? 0) + (parseFloat(strip.columnGap) || 0);
+      const room = box.clientWidth - (parseFloat(strip.paddingLeft) || 0) - (parseFloat(strip.paddingRight) || 0) - (repliesTab?.offsetWidth ?? 0);
+      setFit(fitTabs(sessionTabs.map((tab) => tab.offsetWidth + gap), room, more, chosen === -1 ? null : chosen));
     };
     place();
     const resized = new ResizeObserver(place);
     resized.observe(box);
     return () => resized.disconnect();
   }, [tabs, chosen]);
-  const tabClass = "inline-flex items-center gap-xs whitespace-nowrap px-md text-caption font-medium";
   return (
     <div ref={strip} className="relative flex min-w-0 items-end gap-xxs border-b border-border px-sm" data-desk-thread-tabs={tabs.length}>
       {/* The tabs as they would draw, unseen, so the strip knows each one's width before it folds any. */}
-      <div ref={measure} aria-hidden="true" className="invisible pointer-events-none absolute left-0 top-0 flex">
-        <span className={tabClass}>{t("desk.panel.replies", { count: replies })}</span>
-        <span className={cn(tabClass, "px-sm")}>{t("desk.panel.more", { count: tabs.length })}<ChevronDownIcon className="size-(--size-icon-sm)" /></span>
-        {tabs.map((tab) => <span key={tab.job} className={tabClass}><SessionTabFace tab={tab} /></span>)}
+      <div ref={measure} aria-hidden="true" inert className="invisible pointer-events-none absolute left-0 top-0 flex">
+        <Tabs value="" className="gap-0">
+          <TabsList variant="folder">
+            <TabsTrigger value="replies">{t("desk.panel.replies", { count: replies })}</TabsTrigger>
+            {tabs.map((tab) => <TabsTrigger key={tab.job} value={tab.job}><SessionTabFace tab={tab} /></TabsTrigger>)}
+          </TabsList>
+        </Tabs>
+        <Button variant="ghost" size="sm" className={MORE_CLASS} data-measure-more="true">{t("desk.panel.more", { count: tabs.length })}<ChevronDownIcon className="size-(--size-icon-sm)" /></Button>
       </div>
       <Tabs value={active ?? "replies"} className="min-w-0 gap-0">
         <TabsList variant="folder" aria-label={t("desk.panel.title")}>
@@ -173,7 +185,7 @@ export function ThreadTabStrip({ replies, tabs, active, onReplies, onSession }: 
         <DropdownMenu>
           <Hint label={t("desk.panel.moreHint", { count: fit.folded.length })}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="mb-xxs h-(--size-control-compact) gap-xxs px-sm text-caption text-muted-foreground" data-desk-thread-more={fit.folded.length}>
+              <Button variant="ghost" size="sm" className={MORE_CLASS} data-desk-thread-more={fit.folded.length}>
                 {t("desk.panel.more", { count: fit.folded.length })}
                 <ChevronDownIcon className="size-(--size-icon-sm)" />
               </Button>
