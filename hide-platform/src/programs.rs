@@ -196,7 +196,7 @@ fn asked(home: &Path, login_shell: Option<&Path>, stop: &AtomicBool) -> Option<A
                     Err(why) => {
                         crate::diagnostic!(serde_json::json!({
                             "component": "platform",
-                            "kind": "login_shell_environment_unread",
+                            "kind": "platform.login_shell_environment_unread",
                             "shell": shell.display().to_string(),
                             "why": why.to_string(),
                         }));
@@ -211,7 +211,7 @@ fn asked(home: &Path, login_shell: Option<&Path>, stop: &AtomicBool) -> Option<A
             Err(error) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "platform",
-                    "kind": "login_shell_unread",
+                    "kind": "platform.login_shell_unread",
                     "shell": shell.display().to_string(),
                     "error_kind": format!("{:?}", error.kind()),
                     "elapsed_ms": asked.elapsed().as_millis() as u64,
@@ -298,7 +298,7 @@ pub fn account_environment() -> Option<Environment> {
             Err(error) => {
                 crate::diagnostic!(serde_json::json!({
                     "component": "platform",
-                    "kind": "account_environment_unread",
+                    "kind": "platform.account_environment_unread",
                     "error_kind": format!("{:?}", error.kind()),
                     "error": error.to_string(),
                 }));
@@ -460,7 +460,7 @@ impl Latest {
             });
         if let Err(error) = &started {
             crate::diagnostic!(
-                serde_json::json!({"component": "platform", "kind": "account_search_unstarted", "error_kind": format!("{:?}", error.kind())})
+                serde_json::json!({"component": "platform", "kind": "platform.account_search_unstarted", "error_kind": format!("{:?}", error.kind())})
             );
         }
         state.reading = started.is_ok();
@@ -611,7 +611,7 @@ pub fn start(path: &Path, search: &OsStr) -> Start {
         Err(reason) => {
             // The reason only: the launcher's path names the account.
             crate::diagnostic!(
-                serde_json::json!({"component": "platform", "kind": "launcher_unresolved", "reason": format!("{reason:?}")})
+                serde_json::json!({"component": "platform", "kind": "platform.launcher_unresolved", "reason": format!("{reason:?}")})
             );
             Start::Batch
         }

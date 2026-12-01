@@ -182,6 +182,10 @@ fn an_ancestor_is_flushed_only_to_keep_a_folder_the_account_made() {
     let user = std::env::var("USERNAME").unwrap();
     icacls(&system, &["/setowner", &user]);
     assert!(private::owned_by_current_user(&system).unwrap());
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the entry is named in the system's own spelling, `\\\\?\\C:\\...`, as the flush reports it"
+    )]
     let system = fs::canonicalize(&system).unwrap();
     let established = private::establish_dir_durability(&anchor);
     assert!(

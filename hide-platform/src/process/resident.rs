@@ -526,7 +526,7 @@ mod sys {
         let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
         // The job that ends the child is left; any other keeps it where it
         // is, so the starter's owner ending the starter does not end it.
-        let ends = ends_its_members(own);
+        let ends = super::ends_its_members(own);
         let flags = if ends.is_some() {
             CREATE_BREAKAWAY_FROM_JOB
         } else {

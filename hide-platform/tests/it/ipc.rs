@@ -1480,7 +1480,7 @@ fn the_endpoint_is_private_to_the_account() {
 /// never collected for the end: a killed test prints nothing afterwards.
 #[cfg(windows)]
 fn step(begun: std::time::Instant, what: &str) {
-    eprintln!("[elevated ipc] {what} at {:?}", begun.elapsed());
+    println!("[elevated ipc] {what} at {:?}", begun.elapsed());
 }
 
 /// A program Git Bash starts runs with the same elevated token as a
