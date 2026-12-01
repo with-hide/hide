@@ -440,6 +440,16 @@ pub(super) struct PaneTargetPayload {
     pub(super) pane_id: String,
 }
 
+/// A phone's write that typed nothing; `held` when it read the terminal's
+/// input: the words it held, which the reply would have joined, or empty
+/// when it held none (`runtime/leftover.rs`).
+#[derive(Debug, Deserialize)]
+pub(super) struct PaneInputUnsentPayload {
+    pub(super) pane_id: String,
+    #[serde(default)]
+    pub(super) held: Option<String>,
+}
+
 /// A phone's write about to be made into a pane; `reply` when it types the
 /// operator's words rather than keys.
 #[derive(Debug, Deserialize)]
@@ -1860,7 +1870,7 @@ pub(super) enum Event {
     ArchiveCheck(super::session_archive::ArchiveTargetPayload),
     PaneInputSubmitted(PaneTargetPayload),
     PaneInputSent(PaneInputSentPayload),
-    PaneInputUnsent(PaneTargetPayload),
+    PaneInputUnsent(PaneInputUnsentPayload),
     ResolveSession(PaneTargetPayload),
     RevisitStar(PaneTargetPayload),
     RevisitDone(PaneTargetPayload),
@@ -2190,7 +2200,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "archive_check" => decode!(super::session_archive::ArchiveTargetPayload, ArchiveCheck),
         "pane_input_submitted" => decode!(PaneTargetPayload, PaneInputSubmitted),
         "pane_input_sent" => decode!(PaneInputSentPayload, PaneInputSent),
-        "pane_input_unsent" => decode!(PaneTargetPayload, PaneInputUnsent),
+        "pane_input_unsent" => decode!(PaneInputUnsentPayload, PaneInputUnsent),
         "resolve_session" => decode!(PaneTargetPayload, ResolveSession),
         "revisit_star" => decode!(PaneTargetPayload, RevisitStar),
         "revisit_done" => decode!(PaneTargetPayload, RevisitDone),
@@ -2717,6 +2727,9 @@ impl Runtime {
             Event::PaneInputSubmitted(payload) => {
                 self.note_delivery_reply(&payload.pane_id, "phone_reply");
                 self.record_operator_submit(&payload.pane_id);
+                // Typed only over a terminal input read empty, or submitted
+                // where it held them: the strip has nothing left to show.
+                self.note_leftover(&payload.pane_id, None, false);
                 false
             }
             // A phone key or reply is about to be written to the pane: a draft
@@ -2740,6 +2753,10 @@ impl Runtime {
             }
             Event::PaneInputUnsent(payload) => {
                 self.turns.untyped(&payload.pane_id);
+                if let Some(held) = payload.held {
+                    let words = (!held.is_empty()).then_some(held);
+                    self.note_leftover(&payload.pane_id, words, true);
+                }
                 false
             }
             Event::DeliverLettersNow(payload) => self.deliver_letters_now(&payload.pane_id),

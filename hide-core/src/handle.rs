@@ -1533,6 +1533,18 @@ impl Core {
             .and_then(|snapshot| serde_json::to_value(snapshot).ok())
     }
 
+    /// The words `pane_id`'s terminal input holds, as the strip above a
+    /// phone's reply shows them (`runtime/leftover.rs`); none while it holds
+    /// none or was not read.
+    pub fn leftover(&self, pane_id: &str) -> Option<serde_json::Value> {
+        if !check_owner_thread(self, "leftover") {
+            return None;
+        }
+        lock_recover(&self.runtime)
+            .leftover_snapshot(pane_id)
+            .and_then(|snapshot| serde_json::to_value(snapshot).ok())
+    }
+
     /// Whether the operator's words to `pane_id` wait in its line now rather
     /// than being typed (PRD desk-queue D-01): its agent works, or words wait
     /// ahead of them. A phone's reply asks before it types.

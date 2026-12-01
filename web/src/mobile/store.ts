@@ -7,7 +7,7 @@ import type { ComposerFile, FileNotice } from "./uploads";
 import type { SentReply } from "./sentReplies";
 import { create } from "zustand";
 import type { PressedAnswer } from "../missionAnswer";
-import type { InputQueue } from "../snapshot";
+import type { InputQueue, ThreadLeftover } from "../snapshot";
 import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PairPayload, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, keyTag, listedAgents, mergeConversation, missionsOnWire, sameKey } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
@@ -104,6 +104,8 @@ export type Detail = {
   running: Running | null;
   /** The pane's waiting words, from a computer that holds them (PRD desk-queue D-11); null while none wait. */
   queue: InputQueue | null;
+  /** The words the pane's terminal input holds, which the strip over the reply shows; null while it holds none or the computer sends none. */
+  leftover: ThreadLeftover | null;
 };
 
 /**
@@ -413,6 +415,9 @@ export function applyFrame(frame: ServerFrame): void {
     case "queue":
       // Only the open detail's: a frame for one that closed since is not this one's.
       if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, queue: frame.queue } });
+      return;
+    case "leftover":
+      if (state.detail && sameKey(state.detail.key, frame)) patch({ detail: { ...state.detail, leftover: frame.leftover } });
       return;
     case "meta":
       patch({ otherPhones: frame.other_phones, otherMachines: frame.machines ?? [] });

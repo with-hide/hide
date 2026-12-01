@@ -262,6 +262,10 @@ enum Command {
         pane_id: String,
         reply: Sender<Option<serde_json::Value>>,
     },
+    Leftover {
+        pane_id: String,
+        reply: Sender<Option<serde_json::Value>>,
+    },
     QueueInput {
         pane_id: String,
         text: String,
@@ -1416,6 +1420,19 @@ impl CoreHandle {
             .map_err(|_| "core owner thread dropped input-queue reply".to_owned())
     }
 
+    /// The words `pane_id`'s terminal input holds; see `Core::leftover`.
+    pub fn leftover(&self, pane_id: &str) -> Result<Option<serde_json::Value>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::Leftover {
+                pane_id: pane_id.to_owned(),
+                reply,
+            })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped leftover reply".to_owned())
+    }
+
     /// Holds words in `pane_id`'s line; see `Core::queue_input`.
     pub fn queue_input(
         &self,
@@ -2365,6 +2382,9 @@ fn owner_loop(
             }
             Command::InputQueue { pane_id, reply } => {
                 let _ = reply.send(core.input_queue(&pane_id));
+            }
+            Command::Leftover { pane_id, reply } => {
+                let _ = reply.send(core.leftover(&pane_id));
             }
             Command::QueueInput {
                 pane_id,

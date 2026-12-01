@@ -607,10 +607,11 @@ impl Runtime {
                 crate::operator_input::Typed::Interrupt(&keys),
                 &|| still().map(|()| engine.clone()),
             );
-            (
-                written,
-                written.map_err(crate::operator_input::Unwritten::reason),
-            )
+            let pressed = written
+                .as_ref()
+                .map(|()| ())
+                .map_err(crate::operator_input::Unwritten::reason);
+            (written, pressed)
         };
         let pane_id = payload.pane_id.clone();
         let Some(context) = self.worker_context.clone() else {
@@ -803,7 +804,8 @@ impl Runtime {
         let raw_pane = observation.raw_pane_id.clone();
         let actor = observation.actor.clone();
         let line_id = line.id;
-        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Sent {
+        let kind = actor.kind.clone();
+        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Typing {
             // Off the lock: nothing is typed before the file says the line
             // is on its way; a save that failed types nothing.
             if let Some(saved) = &saved
@@ -813,26 +815,31 @@ impl Runtime {
                     "component": "input_queue", "kind": "input_queue.save_unconfirmed",
                     "line_id": line_id, "reason": reason,
                 }));
-                return Sent::NotNow;
+                return (Sent::NotNow, None);
             }
             let words = match attach.words(&line.text, &line.paths, &line.stage_id) {
                 Ok(words) => words,
-                Err("device_unreachable") => return Sent::Failed(Failure::DeviceUnreachable),
-                Err(_) => return Sent::Failed(Failure::FileMissing),
+                Err("device_unreachable") => {
+                    return (Sent::Failed(Failure::DeviceUnreachable), None);
+                }
+                Err(_) => return (Sent::Failed(Failure::FileMissing), None),
             };
             let written = crate::operator_input::write(
                 terminals.as_ref(),
                 &gate,
                 &pane_id,
                 &raw_pane,
-                crate::operator_input::Typed::AtRest(&words),
+                crate::operator_input::Typed::AtRest {
+                    text: &words,
+                    agent: &kind,
+                },
                 &|| still().map(|()| engine.clone()),
             );
-            sent_of(written)
+            typing_of(written)
         };
         let Some(context) = self.worker_context.clone() else {
-            let sent = write(&|| Ok(()));
-            self.ingest_queued_line(pane, line_id, sent, seq);
+            let typed = write(&|| Ok(()));
+            self.ingest_typed_line(pane, line_id, typed, seq);
             return true;
         };
         let pane_key = pane.to_owned();
@@ -852,9 +859,9 @@ impl Runtime {
                         .map(|_| ())
                         .ok_or("moved")
                 };
-                let sent = write(&still);
+                let typed = write(&still);
                 apply_queue(&context, move |runtime| {
-                    runtime.ingest_queued_line(&pane_key, line_id, sent, seq)
+                    runtime.ingest_typed_line(&pane_key, line_id, typed, seq)
                 });
             });
         if spawned.is_err() {
@@ -863,11 +870,30 @@ impl Runtime {
         true
     }
 
+    /// A line's write came back: the words the terminal's input was read to
+    /// hold go to the strip above the box (`runtime/leftover.rs`), a line
+    /// they held back saying so, and a line taken lets the strip go; then
+    /// the line follows its outcome.
+    fn ingest_typed_line(
+        &mut self,
+        pane: &str,
+        id: u64,
+        (sent, held): Typing,
+        seq: Option<u64>,
+    ) -> bool {
+        match (&sent, held) {
+            (Sent::Taken, _) => self.note_leftover(pane, None, false),
+            (Sent::Held, words @ Some(_)) => self.note_leftover(pane, words, true),
+            _ => {}
+        }
+        self.ingest_queued_line(pane, id, sent, seq)
+    }
+
     /// How the line `id` typed into `pane` under the engine's sequence `seq`
     /// ended.
     fn ingest_queued_line(&mut self, pane: &str, id: u64, sent: Sent, seq: Option<u64>) -> bool {
         let now = unix_milliseconds();
-        if matches!(sent, Sent::NotNow)
+        if matches!(sent, Sent::NotNow | Sent::Held)
             || matches!(sent, Sent::Failed(failure) if failure != Failure::Uncertain)
         {
             self.turns.untyped(pane);
@@ -926,7 +952,7 @@ impl Runtime {
                     .not_before
                     .insert(pane.to_owned(), now + RETRY_MS);
             }
-            Sent::Failed(_) => {}
+            Sent::Held | Sent::Failed(_) => {}
         }
         if !repeated {
             crate::diagnostic!(serde_json::json!({
@@ -935,6 +961,7 @@ impl Runtime {
             "outcome": match sent {
                 Sent::Taken => "taken",
                 Sent::NotNow => "not_now",
+                Sent::Held => crate::operator_input::HOLDS,
                 Sent::Failed(failure) => failure.code(),
             },
             }));
@@ -943,12 +970,18 @@ impl Runtime {
     }
 }
 
+/// A line's write as the line reads it, with the words the terminal's input
+/// held when they kept it back.
+type Typing = (Sent, Option<String>);
+
 /// A line's write as the line reads it: an agent that moved before the
 /// words went leaves the line first in line (D-14, B22); a write whose
-/// landing is not known is never typed again on its own (B23).
-fn sent_of(written: Result<(), crate::operator_input::Unwritten>) -> Sent {
+/// landing is not known is never typed again on its own (B23); words the
+/// terminal's input holds keep it back, paused, as ■ does.
+fn typing_of(written: Result<(), crate::operator_input::Unwritten>) -> Typing {
     use crate::operator_input::Unwritten;
-    match written {
+    let sent = match written {
+        Err(Unwritten::Holds(words)) => return (Sent::Held, Some(words)),
         Ok(()) => Sent::Taken,
         Err(Unwritten::Uncertain) => Sent::Failed(Failure::Uncertain),
         Err(Unwritten::Refused) => Sent::Failed(Failure::Refused),
@@ -959,7 +992,8 @@ fn sent_of(written: Result<(), crate::operator_input::Unwritten>) -> Sent {
             | Unwritten::Gone
             | Unwritten::Unavailable,
         ) => Sent::NotNow,
-    }
+    };
+    (sent, None)
 }
 
 fn apply_queue(context: &RuntimeWorkerContext, change: impl FnOnce(&mut Runtime) -> bool) {

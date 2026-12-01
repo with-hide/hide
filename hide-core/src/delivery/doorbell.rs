@@ -237,6 +237,39 @@ impl Patience {
 /// either was consumed by it, a menu answer for one); and the pane still
 /// hosts the session the letter was written for.
 ///
+/// The words a stopped turn left in its terminal's input, read once per
+/// stop for the strip above the conversation box (`runtime/leftover.rs`):
+/// first what the terminal may no longer hold as read is let go, then each
+/// pane whose stopped turn rests is read off the lock, at most `budget` of
+/// them this pass. Returns the engine calls made.
+fn leftovers(owner: &Mutex<Runtime>, stop: &AtomicBool, budget: usize) -> usize {
+    let Some(due) = owner.lock().ok().map(|mut guard| {
+        guard.follow_leftovers();
+        guard.leftover_reads_due()
+    }) else {
+        return 0;
+    };
+    let mut count = 0;
+    for read in due.iter().take(budget) {
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        let Some(engine) = owner
+            .lock()
+            .ok()
+            .and_then(|guard| guard.delivery_engine(&read.device_id))
+        else {
+            continue;
+        };
+        let words = super::composer::left(engine.as_ref(), &read.raw_pane_id, &read.kind);
+        count += 1;
+        if let Ok(mut guard) = owner.lock() {
+            guard.note_leftover_read(read, words);
+        }
+    }
+    count
+}
+
 /// A forced letter skips the kind's bell declaration, the mid-turn wait, an
 /// unsettled session read, the draft and the quiet period: the doorbell reads
 /// the composer empty right before it types instead. It still waits for a
@@ -800,6 +833,7 @@ impl Doorbell {
             let release = self.composer.release(owner, actor, now);
             count += usize::from(release.read);
         }
+        count += leftovers(owner, stop, WORK_PER_PASS.saturating_sub(count));
         // Whether each pane read for its draft this pass showed no composer.
         let mut drafts = HashMap::<String, bool>::new();
         for &letter in &pending {

@@ -1,0 +1,48 @@
+// The translator alone, which reads no shell state: the phone's strip draws with these words too.
+import { useInterfaceTranslation } from "../../i18n/translator";
+import { cn } from "../../lib/utils";
+import type { ThreadLeftover } from "../../snapshot";
+import { Button } from "../ui/button";
+
+/**
+ * Words left in the terminal's input, standing over the input box of a session's conversation beside Desk, in a
+ * pane's conversation mode and on the phone alike (`docs/delivery.md`, Words left in the terminal's input): one line,
+ * `터미널 입력칸에 남은 말 · <the words>`, or after a send the core refused for them `터미널 입력칸에 남은 말이 있어 안
+ * 보냈어요 · <the words>`, with `그대로 보내기` (one Enter where the terminal holds them) and `터미널에서 고치기` (the
+ * pane's terminal). Hide never erases or moves the words; the strip only says where they are. The words are the
+ * core's, read from the terminal's screen; `disabled` holds `그대로 보내기` while another send is on its way.
+ */
+export function LeftoverStrip({ leftover, disabled = false, dimmed = false, touch = false, onSend, onTerminal }: {
+  leftover: ThreadLeftover;
+  disabled?: boolean;
+  dimmed?: boolean;
+  /** The phone's: each press is a touch target tall. */
+  touch?: boolean;
+  onSend: () => void;
+  onTerminal?: () => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  const head = t(leftover.refused ? "desk.leftover.refused" : "desk.leftover.held");
+  // The terminal draws a wrapped line as two; the strip keeps them on its one line.
+  const words = leftover.text.replace(/\s*\n\s*/g, " ");
+  const press = cn("shrink-0 text-caption", touch && "min-h-(--size-touch-target)");
+  return (
+    <section
+      aria-label={head}
+      className={cn("flex min-w-0 items-center gap-sm rounded-xl bg-secondary px-md py-xs text-caption", dimmed && "opacity-(--opacity-dimmed)")}
+      data-leftover-strip={leftover.refused ? "refused" : "held"}
+    >
+      <span className="min-w-0 flex-1 truncate text-subtle-foreground" title={leftover.text}>
+        {head} · <span className="font-semibold text-foreground" data-leftover-words="true">{words}</span>
+      </span>
+      <Button variant="text" size="inline" className={press} disabled={disabled} onClick={onSend} data-leftover-send="true">
+        {t("desk.leftover.send")}
+      </Button>
+      {onTerminal ? (
+        <Button variant="text" size="inline" className={press} onClick={onTerminal} data-leftover-terminal="true">
+          {t("desk.leftover.terminal")}
+        </Button>
+      ) : null}
+    </section>
+  );
+}

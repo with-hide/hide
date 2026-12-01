@@ -2748,11 +2748,22 @@ impl Mobile {
 
     /// Tells the core the reply's write announced by [`Self::note_input`]
     /// typed nothing, so the next turn is not the operator's.
-    pub fn note_unsent(&self, pane_id: &str) {
+    pub fn note_unsent(&self, pane_id: &str, unwritten: &hide_core::operator_input::Unwritten) {
+        // The words the terminal's input held, which the strip above every
+        // conversation box shows (`docs/delivery.md`, Words left in the
+        // terminal's input).
+        // An empty `held` is a terminal input read empty at `그대로 보내기`.
+        let held = match unwritten {
+            hide_core::operator_input::Unwritten::Holds(words) => Some(words.as_str()),
+            hide_core::operator_input::Unwritten::Unready(hide_core::operator_input::LEFT_GONE) => {
+                Some("")
+            }
+            _ => None,
+        };
         let event = json!({
             "schema_version": 2,
             "kind": "pane_input_unsent",
-            "payload": {"pane_id": pane_id},
+            "payload": {"pane_id": pane_id, "held": held},
         });
         if let Err(message) = self.config.core.dispatch(event.to_string().into_bytes()) {
             hide_core::diagnostic!(json!({

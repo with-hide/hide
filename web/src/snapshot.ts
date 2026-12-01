@@ -4059,6 +4059,8 @@ export type InputQueueCleared = { count: number; until_unix_ms: number; refused?
 export type QueueAction = "remove" | "send" | "resume" | "clear" | "restore";
 /** `stalled`: the line typed last opened no turn the core could see, so the next waits for `▶ 이어 보내기` or the agent's next move. */
 export type InputQueue = { state: "waiting" | "paused"; lines: InputQueueLine[]; max: number; full: boolean; stalled?: boolean; cleared?: InputQueueCleared };
+/** Words left in the pane's terminal input, as the strip above the box shows them; `refused` after a send the core held back for them (`docs/delivery.md`, Words left in the terminal's input). */
+export type ThreadLeftover = { text: string; refused: boolean };
 export type SessionThreadSection = {
   /** Advances with every open; an older page or an input answers only this one. */
   generation: number;
@@ -4080,6 +4082,8 @@ export type SessionThreadSection = {
   input: SessionThreadInput | null;
   /** The pane's waiting line; null while it holds none. */
   queue: InputQueue | null;
+  /** Words the pane's terminal input holds; null while it holds none, absent from a core before the strip. */
+  leftover?: ThreadLeftover | null;
   /** The model and effort the session runs with as Hide knows them: its start's, or the last the session input changed; each absent for the CLI's own. */
   choice: { model?: string; effort?: string };
 };

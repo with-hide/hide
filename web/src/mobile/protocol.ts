@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadPart, ThreadSession } from "../snapshot";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
 import type { AcpSessionUpdate } from "../desk";
 import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionDelivery, MissionNodeBrief, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
@@ -481,6 +481,8 @@ export type ServerFrame =
   | { type: "input_result"; request_id?: string; ok: boolean; reason: string | null; queued?: boolean }
   /** The open detail's waiting words, sent when they change; null once none wait (PRD desk-queue D-11). */
   | { type: "queue"; device_id: string; pane_id: string; queue: InputQueue | null }
+  /** The words the open detail's terminal input holds, sent when they change; null once it holds none. A computer before the strip sends none. */
+  | { type: "leftover"; device_id: string; pane_id: string; leftover: ThreadLeftover | null }
   /** A press on them was handed to the core, or why not; what it did comes back in the next `queue` frame. */
   | { type: "queue_result"; request_id?: string; ok: boolean; reason: string | null }
   /** An upload frame taken (hided/src/mobile/uploads.rs): a chunk on disk (`seq`), every byte in (`done`), or refused with why (`failed`). */
@@ -519,7 +521,8 @@ export type PhoneMessage =
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
   /** A reply's `stages` are the files uploaded for it (`uploads.ts`), typed as their paths before its words. */
   /** `interrupt`: ■, the keys the agent's definition stops its turn with, typed while it works (PRD desk-queue B33). */
-  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { key: QuickKey } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true }))
+  /** `leftover`: `그대로 보내기`, the words the strip shows, submitted with one Enter where the terminal's input still holds them. */
+  | ({ type: "input"; request_id: string; device_id: string; pane_id: string } & ({ text: string; stages?: string[] } | { key: QuickKey } | { turn: string; kind: PhoneAsk["kind"]; choice: string } | { interrupt: true } | { leftover: string }))
   /** ✕ or `보내기` on line `id` of the open detail's waiting words, or `▶ 이어 보내기`, `모두 지우기` and `되돌리기` on all of them; answered by a `queue_result`. */
   | { type: "queue"; request_id: string; device_id: string; pane_id: string; action: QueueAction; id?: number }
   /** A file attached to the reply being written, uploaded one phone message at a time; only to a computer whose hello says `attachments`. */

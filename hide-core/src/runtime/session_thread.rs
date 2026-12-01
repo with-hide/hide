@@ -358,12 +358,28 @@ pub(crate) struct ThreadInputPayload {
     /// as it kept them: a line of waiting words is capped by them.
     #[serde(default)]
     pub bytes: u64,
+    /// `그대로 보내기`: `text` is the words the strip shows, which the
+    /// terminal's input holds; they are submitted there with Enter while it
+    /// still shows them, and nothing is typed (`Typed::Left`).
+    #[serde(default)]
+    pub leftover: bool,
 }
 
 /// One nonblocking completion to the requesting connection, independent of
 /// coalesced display snapshots. The input worker owns it until completion.
 pub(crate) type ThreadInputReply =
     Arc<dyn Fn(Result<ThreadInputState, &'static str>) + Send + Sync>;
+
+/// What one operator write into the thread's pane came back with.
+type Written = Result<(), crate::operator_input::Unwritten>;
+
+/// The answer a write gives the connection that asked for it.
+fn answer_of(written: &Written) -> Result<ThreadInputState, &'static str> {
+    written
+        .as_ref()
+        .map(|()| ThreadInputState::Sent)
+        .map_err(crate::operator_input::Unwritten::reason)
+}
 
 /// A change of model or effort for the session a thread shows (`[switch]`
 /// of its agent's definition): exactly one of `model` and `effort`.
@@ -512,6 +528,7 @@ impl Runtime {
         }
         thread.choice = self.session_choice(&payload.pane_id);
         thread.queue = self.input_queue_snapshot(&payload.pane_id);
+        thread.leftover = self.leftover_snapshot(&payload.pane_id);
         self.snapshot.session_thread = Some(Arc::new(thread));
         self.snapshot.session_thread_history = Some(Arc::new(SessionThreadHistorySnapshot {
             generation,
@@ -1007,6 +1024,7 @@ impl Runtime {
                 text: line,
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             },
             Some(after),
             reply,
@@ -1130,7 +1148,10 @@ impl Runtime {
             // answer on.
             return self.settle_thread_input_answered(&payload.request_id, Err("closed"), reply);
         };
+        let left = payload.leftover;
         let refusal = crate::operator_input::problem(&payload.text, payload.paths.len())
+            .or((left && (choice.is_some() || !payload.paths.is_empty()))
+                .then_some("invalid_request"))
             .or(self.thread_input_target(open.generation).err())
             .or(open.inputting.then_some("in_flight"));
         if let Some(reason) = refusal {
@@ -1140,6 +1161,7 @@ impl Runtime {
         // wait already (PRD desk-queue D-01); a switch line is refused there
         // instead (`switch_session_thread`).
         if choice.is_none()
+            && !left
             && self.input_route(&payload.pane_id) == crate::input_queue::Route::Queue
         {
             let queued = self.queue_input(
@@ -1164,6 +1186,14 @@ impl Runtime {
         let device = open.device.clone();
         let raw_pane = open.raw_pane.clone();
         let generation = open.generation;
+        // The composer the words are read against before they are typed
+        // (`operator_input::Typed::Words`); a pane with no agent seen yet
+        // has none, and the words go as they did.
+        let agent = self
+            .delivery_observations
+            .get(&payload.pane_id)
+            .map(|observation| observation.actor.kind.clone())
+            .unwrap_or_default();
         let Some(engine) = self
             .delivery_engine(&device)
             .map(crate::engine::EngineHandle::new)
@@ -1205,33 +1235,51 @@ impl Runtime {
             });
         });
         let core_pane = payload.pane_id.clone();
-        let write =
-            move |still: &dyn Fn() -> Result<(), &'static str>| -> Result<(), &'static str> {
-                let text = attach.words(&payload.text, &payload.paths, &payload.request_id)?;
-                // The pane may have moved on while the words waited for
-                // staging, their permit or the pane's admission: the write
-                // asks once more, last.
-                crate::operator_input::write(
-                    terminals.as_ref(),
-                    &gate,
-                    &core_pane,
-                    &raw_pane,
-                    if command {
-                        crate::operator_input::Typed::AtRest(&text)
-                    } else {
-                        crate::operator_input::Typed::Words(&text)
-                    },
-                    &|| still().map(|()| engine.clone()),
-                )
-                .map_err(crate::operator_input::Unwritten::reason)
-            };
+        let pane = payload.pane_id.clone();
+        let write = move |still: &dyn Fn() -> Result<(), &'static str>| -> Written {
+            let text = attach
+                .words(&payload.text, &payload.paths, &payload.request_id)
+                .map_err(crate::operator_input::Unwritten::Unready)?;
+            // The pane may have moved on while the words waited for
+            // staging, their permit or the pane's admission: the write
+            // asks once more, last.
+            crate::operator_input::write(
+                terminals.as_ref(),
+                &gate,
+                &core_pane,
+                &raw_pane,
+                if left {
+                    crate::operator_input::Typed::Left {
+                        words: &text,
+                        agent: &agent,
+                    }
+                } else if command {
+                    crate::operator_input::Typed::AtRest {
+                        text: &text,
+                        agent: &agent,
+                    }
+                } else {
+                    crate::operator_input::Typed::Words {
+                        text: &text,
+                        agent: &agent,
+                    }
+                },
+                &|| still().map(|()| engine.clone()),
+            )
+        };
         let Some(context) = self.worker_context.clone() else {
             // Nothing moves between here and the write without a worker.
             let sent = write(&|| Ok(()));
             if let Some(reply) = reply {
-                reply(sent.map(|()| ThreadInputState::Sent));
+                reply(answer_of(&sent));
             }
-            return self.ingest_thread_input(generation, &request_id, sent, choice.as_ref());
+            return self.ingest_thread_written(
+                &pane,
+                generation,
+                &request_id,
+                sent,
+                choice.as_ref(),
+            );
         };
         let spawned = thread::Builder::new()
             .name("hide-thread-input".to_owned())
@@ -1246,10 +1294,16 @@ impl Runtime {
                     };
                     let sent = write(&still);
                     if let Some(reply) = reply {
-                        reply(sent.map(|()| ThreadInputState::Sent));
+                        reply(answer_of(&sent));
                     }
                     apply_in(&context, move |runtime| {
-                        runtime.ingest_thread_input(generation, &request_id, sent, choice.as_ref())
+                        runtime.ingest_thread_written(
+                            &pane,
+                            generation,
+                            &request_id,
+                            sent,
+                            choice.as_ref(),
+                        )
                     });
                 }
             });
@@ -1260,6 +1314,28 @@ impl Runtime {
             return self.ingest_thread_input(generation, &request_id, Err("unavailable"), None);
         }
         true
+    }
+
+    /// A thread input's write came back: the words the terminal's input was
+    /// read to hold at it go to the strip above the box (`runtime/leftover.rs`),
+    /// a refusal for them saying so, and an input typed lets the strip go;
+    /// then the answer, as every input's.
+    fn ingest_thread_written(
+        &mut self,
+        pane: &str,
+        generation: u64,
+        request_id: &str,
+        written: Written,
+        choice: Option<&Switched>,
+    ) -> bool {
+        use crate::operator_input::{LEFT_GONE, Unwritten};
+        match &written {
+            Ok(()) | Err(Unwritten::Unready(LEFT_GONE)) => self.note_leftover(pane, None, false),
+            Err(Unwritten::Holds(words)) => self.note_leftover(pane, Some(words.clone()), true),
+            Err(_) => {}
+        }
+        let sent = written.map_err(|unwritten| unwritten.reason());
+        self.ingest_thread_input(generation, request_id, sent, choice)
     }
 
     /// Reads the live page: the newest page first, then forward from where
@@ -3362,6 +3438,7 @@ mod tests {
             text: "이거 봐줘".to_owned(),
             paths: vec![file.clone()],
             bytes: 0,
+            leftover: false,
         });
         let sent = fake.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -3398,6 +3475,7 @@ mod tests {
             text: "계속".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         assert_eq!(fake.calls_of("prompt_agent").len(), 1);
         assert_eq!(
@@ -3801,6 +3879,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         };
         let refusal = |runtime: &Runtime| {
@@ -3864,6 +3943,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -3920,6 +4000,7 @@ mod tests {
             text: "reply".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         };
         {
             let mut runtime = shared.lock().unwrap();
@@ -3979,6 +4060,7 @@ mod tests {
             text: "계속".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         assert!(fake.calls_of("prompt_agent").is_empty());
         assert_eq!(
@@ -4027,6 +4109,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -4090,6 +4173,7 @@ mod tests {
                 text: "계속".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             });
         }
         crate::runtime::tests::wait_for("the input's permit ask", || {
@@ -4182,6 +4266,7 @@ mod tests {
             text: "계속해".to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
         let sent = device.calls_of("prompt_agent");
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -4539,6 +4624,7 @@ mod tests {
             text: text.to_owned(),
             paths: Vec::new(),
             bytes: 0,
+            leftover: false,
         });
     }
 
@@ -4598,6 +4684,7 @@ mod tests {
                 text: "one more line".to_owned(),
                 paths: Vec::new(),
                 bytes: 0,
+                leftover: false,
             },
             Some(Arc::new(move |answer| send_tx.send(answer).unwrap())),
         );
@@ -5346,6 +5433,7 @@ mod tests {
             text: "이 파일도 봐 줘".to_owned(),
             paths: vec!["/held/notes.md".to_owned()],
             bytes: 10,
+            leftover: false,
         });
         assert_eq!(runtime.input_queue_files_in_use(), ["/held/notes.md"]);
         runtime.input_queue_follow_panes(&|pane| pane != "w1:p1");
