@@ -1731,17 +1731,26 @@ impl Runtime {
                 // Off ends every seat's process and its turn and closes its
                 // cards; the threads, their waiting messages, the seat line
                 // and the sessions they started stay (D-19).
-                let seats: Vec<(usize, bool)> = self
+                let seats: Vec<(usize, Option<u64>, bool)> = self
                     .desk
                     .seats
                     .iter()
-                    .map(|(seat, held)| (seat, held.turn.is_some()))
+                    .map(|(seat, held)| (seat, held.thread, held.turn.is_some()))
                     .collect();
-                for (seat, turn) in seats {
+                for (seat, thread, turn) in seats {
                     if turn {
                         self.order(Order::Cancel);
                     }
                     self.end_desk_process(seat);
+                    if let Some(thread) = thread {
+                        crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.seat_closed",
+                            "seat": seat,
+                            "thread": thread,
+                            "reason": "labs_off",
+                        }));
+                    }
                 }
                 // Desk's desk lets its documents go and keeps its tabs (PRD
                 // desk-own-desk B33).

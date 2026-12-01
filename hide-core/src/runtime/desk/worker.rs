@@ -1216,6 +1216,7 @@ impl Worker {
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.cap_crossed",
+            "seat": SEAT,
             "descendants": measure.descendants,
             "rss_bytes": measure.rss_bytes,
         }));

@@ -57,12 +57,21 @@ impl Runtime {
         match call {
             DeskThreadCall::Send(send) => {
                 let check = send.check;
+                let thread = send.thread;
                 let sent = self.desk_thread_send(send).map_err(|code| {
-                    crate::diagnostic!(json!({
-                        "component": "desk",
-                        "kind": "desk.post_refused",
-                        "code": code,
-                    }));
+                    match thread {
+                        Some(thread) => crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.reply_refused",
+                            "thread": thread,
+                            "code": code,
+                        })),
+                        None => crate::diagnostic!(json!({
+                            "component": "desk",
+                            "kind": "desk.post_refused",
+                            "code": code,
+                        })),
+                    }
                     code.to_owned()
                 })?;
                 Ok((encode(serde_json::to_value(sent))?, !check))
