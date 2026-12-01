@@ -830,7 +830,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
         {!quietLine || cleared ? (
           <QueueGroup
             state={paused ? "paused" : held ? "held" : "waiting"}
-            lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name) }))}
+            lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once }))}
             cleared={cleared}
             sendable={!answering && agent?.state === "ready"}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}

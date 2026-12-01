@@ -1052,6 +1052,10 @@ describe("Hide Bot's room", () => {
       await act(async () => useShellStore.setState({ deskLive: null }));
       expect(document.body.querySelector<HTMLButtonElement>("[data-queue-send='5']")?.disabled).toBe(false);
       await press("[data-queue-send='6']");
+      // The core marked 6 to go ahead of the stopped line alone (`once`): it reads as on its way, with no 보내기 again.
+      await show(desk(), thread([], { queued: [two[0]!, { ...two[1]!, once: true }], paused: true }));
+      expect(document.body.querySelector("[data-queue-line='6']")?.getAttribute("data-queue-line-sending")).toBe("true");
+      expect(document.body.querySelector("[data-queue-send='6']")).toBeNull();
       await press("[data-queue-resume]");
       await press("[data-queue-clear]");
       expect([sent("desk_queued_send"), sent("desk_queued_resume"), sent("desk_queued_clear")]).toEqual([[{ thread: 1, id: 6 }], [{ thread: 1 }], [{ thread: 1 }]]);
