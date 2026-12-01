@@ -109,8 +109,6 @@
     "web/e2e/named-tab-stays.spec.ts": 1,
     "web/e2e/new-pane-typeahead.spec.ts": 2,
     "web/e2e/new-tab.spec.ts": 1,
-    "web/e2e/opencode-host.ts": 2,
-    "web/e2e/opencode-plugin.spec.ts": 6,
     "web/e2e/outside-home-project.spec.ts": 10,
     "web/e2e/overview-device.spec.ts": 8,
     "web/e2e/overview-entry.ts": 2,

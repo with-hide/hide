@@ -672,7 +672,7 @@ function DeskSessionPanel({ paneId, actions, deskActions, room }: { paneId: stri
     const sessions = s.rest?.navigator?.sleeping_sessions;
     return (identity ? sleepingOf(sessions, identity) : null) ?? (record ? sleepingOfRecord(sessions, record) : null);
   });
-  // A session whose sleep closed its pane (Pi, OpenCode, omp) also has the record the core keeps of a gone pane: asleep,
+  // A session whose sleep closed its pane (Grok, Pi, omp) also has the record the core keeps of a gone pane: asleep,
   // it is a sleeping session to wake, not an ended one to resume.
   return record && !asleep
     ? <DeskRecordPanel record={record} actions={actions} deskActions={deskActions} room={room} />

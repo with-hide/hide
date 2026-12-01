@@ -2,14 +2,6 @@
   "retrieved": "2026-10-06",
   "logos": [
     {
-      "id": "opencode",
-      "file": "opencode.svg",
-      "source_url": "https://raw.githubusercontent.com/anomalyco/opencode/dev/packages/identity/mark.svg",
-      "license": "MIT (repository license); the vendor's own identity mark",
-      "modification": "as published",
-      "retrieved": "2026-10-06"
-    },
-    {
       "id": "cursor",
       "history_only": true,
       "note": "Retired from active support; retained for stored Cursor sessions read by hide-session/src/cursor.rs.",

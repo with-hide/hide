@@ -6,7 +6,6 @@
 
 import type { DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
 import { chipMention, handedSession, letterKindOf, threadLines, type AcpSessionUpdate } from "../../desk";
-import type { DeskCompaction } from "../../snapshot";
 import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
@@ -23,7 +22,6 @@ export type DeskTurnSource = {
   missions: readonly DeskMissionMention[];
   live: boolean;
   stopped: boolean;
-  compaction: DeskCompaction | null;
 };
 
 /** What a segment's rows need beyond the rule's: the turn they come from and the items its part and letter rows stand for. */
@@ -32,7 +30,7 @@ export type DeskSegment = {
   rows: ConversationRow[];
   /** The turn's first gray line, which says how long it thought and how many lines were cut. */
   firstRun: string | null;
-  /** The turn's last piece of words, under which a stop or a compaction is said. */
+  /** The turn's last piece of words, under which a stop is said. */
   lastWords: string | null;
 };
 
@@ -41,7 +39,7 @@ export type DeskRow =
   | { key: string; kind: "item"; item: DeskItem; index: number }
   /** A run of a turn's words, calls and the sessions and letters it came with, drawn by the row rule. */
   | { key: string; kind: "segment"; segment: DeskSegment }
-  /** A turn with no words, its stop, compaction or finished command said alone. */
+  /** A turn with no words, its stop or finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
   /** A turn whose lines a cap took all of: its gray line says so with nothing to open. */
   | { key: string; kind: "cut"; source: DeskTurnSource };
@@ -143,7 +141,7 @@ export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed, compaction: item.compaction ?? null });
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, live: false, stopped: item.state === "stopped" && !failed });
   });
   const placed = placedIds([...sources.values(), ...(live ? [live] : [])]);
   const partItems: DeskRowItems = new WeakMap();
@@ -175,7 +173,7 @@ export function deskRows(items: readonly DeskItem[], live: DeskTurnSource | null
       segment.lastWords = lastWords;
     }
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
-    if (lastWords === null && !source.live && (source.stopped || source.compaction || source.lines.length === 0)) rows.push({ key: `${source.key}~end`, kind: "end", source });
+    if (lastWords === null && !source.live && (source.stopped || source.lines.length === 0)) rows.push({ key: `${source.key}~end`, kind: "end", source });
     return start;
   };
   items.forEach((item, index) => {

@@ -14,7 +14,7 @@ You use agent command-line tools, and you want more than one running on your rep
 hide works with the CLIs you already signed in to.
 It asks for no new API key and runs no hosted service, and it never asks you for an agent's credentials.
 
-The agents hide can start are Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity.
+The agents hide can start are Claude Code, Codex, Grok, Pi, omp and Antigravity.
 hide runs on macOS, Windows and Linux.
 
 ## The one-minute picture

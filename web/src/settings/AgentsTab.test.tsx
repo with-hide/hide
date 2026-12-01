@@ -19,7 +19,7 @@ vi.hoisted(() => {
 
 // What the core's `reinstall_repairs` answers for a piece in this state.
 const piece = (state: KitPiece["state"], cause: string | null = null): KitPiece => ({ state, why: cause ? { cause } : null, location: null, repairs: ["outdated", "not_installed", "removed", "failed"].includes(state) && cause !== "update_agent" });
-const LABELS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode", pi: "Pi", omp: "omp", antigravity: "Antigravity" };
+const LABELS: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", grok: "Grok", pi: "Pi", omp: "omp", antigravity: "Antigravity" };
 const FEATURES: KitFeatureId[] = ["skill", "guidance", "letters", "bell", "memory", "sleep", "fork", "start", "titles"];
 
 const agent = (id: string, over: Partial<KitAgent> = {}): KitAgent => ({
@@ -46,18 +46,17 @@ const partial = (id: string, over: Partial<KitAgent> = {}): KitAgent =>
     ...over,
   });
 
-const SEVEN = [
+const SIX = [
   agent("claude-code", { sessions: 2 }),
   agent("codex", { sessions: 0 }),
   partial("grok"),
-  agent("opencode", { enabled: false, sessions: null }),
-  agent("pi", { availability: "not_installed" }),
+  agent("pi", { enabled: false, sessions: null }),
   agent("omp", { availability: "not_installed" }),
   agent("antigravity", { availability: "not_installed" }),
 ];
 
 const kit = (agents: KitAgent[], over: Partial<Kit> = {}): Kit => ({ unavailable: null, busy: false, components: [], agents, offers_reinstall: false, problems: [], shares_account_with: null, ...over });
-const device = (id: string, over: Partial<Device> = {}): Device => ({ agent_scope: emptyScope(), id, label: id === "local" ? "mini" : "Studio", kind: id === "local" ? "local" : "remote", state: id === "local" ? "local" : "ready", message: null, ssh_alias: id === "local" ? null : id, agent_count: 0, test: null, kit: kit(SEVEN), ...over });
+const device = (id: string, over: Partial<Device> = {}): Device => ({ agent_scope: emptyScope(), id, label: id === "local" ? "mini" : "Studio", kind: id === "local" ? "local" : "remote", state: id === "local" ? "local" : "ready", message: null, ssh_alias: id === "local" ? null : id, agent_count: 0, test: null, kit: kit(SIX), ...over });
 
 const state = (devices: Device[]) => ({
   connection: "live" as const,
@@ -106,18 +105,16 @@ it("lists the installed agents in the supported order with a switch each, and fo
     "local:claude-code:on",
     "local:codex:on",
     "local:grok:off",
-    "local:opencode:off",
-    "pi:not-installed",
+    "local:pi:off",
     "omp:not-installed",
     "antigravity:not-installed",
   ]);
   expect(text()).toContain("Installed 4");
-  expect(text()).toContain("Not installed 3");
+  expect(text()).toContain("Not installed 2");
   // Folded until opened; no subtitle on any row.
   expect(q("[data-agents-not-installed]")?.hasAttribute("open")).toBe(false);
   expect(text()).not.toMatch(/Skill and session hook|Skill only/);
   expect(all("[data-agent-install]").map((link) => link.getAttribute("href"))).toEqual([
-    "https://pi.dev/",
     "https://omp.sh/docs/quickstart",
     "https://antigravity.google/docs/install?tab=cli",
   ]);
@@ -125,12 +122,13 @@ it("lists the installed agents in the supported order with a switch each, and fo
   expect(q('[data-agent-docs="codex"]')?.getAttribute("href")).toBe("https://learn.chatgpt.com/docs/build-skills");
   // One machine: no switch at the top.
   expect(q("[data-agents-machines]")).toBeNull();
-  // Gemini CLI is not supported: a row an older helper still reports is not drawn (B1, B9).
+  // Gemini CLI, Cursor and OpenCode are not supported: a row an older helper still reports is not drawn (B1, B9).
   await unmount();
-  const older = await mount(state([device("local", { kit: kit([...SEVEN, partial("gemini-cli", { label: "Gemini CLI" }), partial("cursor", { label: "Cursor" })]) })]));
-  expect(older.all("[data-agent-row]")).toHaveLength(7);
+  const older = await mount(state([device("local", { kit: kit([...SIX, partial("gemini-cli", { label: "Gemini CLI" }), partial("cursor", { label: "Cursor" }), agent("opencode", { label: "OpenCode" })]) })]));
+  expect(older.all("[data-agent-row]")).toHaveLength(6);
   expect(older.text()).not.toContain("Gemini");
   expect(older.text()).not.toContain("Cursor");
+  expect(older.text()).not.toContain("OpenCode");
   await older.unmount();
 });
 
@@ -160,7 +158,7 @@ it("shows any broken piece as one plain line on its own row with Reinstall, nami
   const set = [
     agent("claude-code", { hook: { state: "removed", why: null, location: "/Users/me/.claude/settings.json", repairs: true }, skill: piece("failed", "not_changed") }),
     agent("codex"),
-    agent("opencode", { skill: piece("outdated") }),
+    agent("pi", { skill: piece("outdated") }),
   ];
   const { q, all, click, events, unmount } = await mount(state([device("local", { kit: kit(set) })]));
   const line = q('[data-agent-problem="local:claude-code"]')!;
@@ -170,11 +168,11 @@ it("shows any broken piece as one plain line on its own row with Reinstall, nami
   expect(detail).toContain("Hook: Removed · /Users/me/.claude/settings.json");
   const button = q('[data-hook-reinstall="local:claude-code"]')!;
   expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(detail);
-  // A skill or a plugin breaking reads the same.
-  expect(visible(q('[data-agent-problem="local:opencode"]')!)).toBe("!Disconnected from HideReinstall");
+  // A skill or an extension breaking reads the same.
+  expect(visible(q('[data-agent-problem="local:pi"]')!)).toBe("!Disconnected from HideReinstall");
   expect(all("[data-agent-problem]")).toHaveLength(2);
   // No piece is named anywhere on the page.
-  expect(visible(q("[data-agents-machine-list]")!)).not.toMatch(/Hook|Plugin|Extension|Skill:/);
+  expect(visible(q("[data-agents-machine-list]")!)).not.toMatch(/Hook|Extension|Skill:/);
   await click(q('[data-hook-reinstall="local:claude-code"]'));
   expect(sent(events, "kit_reinstall")[0]?.payload).toEqual({ device_id: "local", components: [], agents: ["claude-code"] });
   await unmount();
@@ -199,7 +197,7 @@ it("turns an agent on or off on the machine the list is for, and not while the m
   expect(sent(events, "kit_agent_set")[0]?.payload).toEqual({ device_id: "local", agent: "grok", enabled: true });
   await unmount();
 
-  const busy = await mount(state([device("local", { kit: kit(SEVEN, { busy: true }) })]));
+  const busy = await mount(state([device("local", { kit: kit(SIX, { busy: true }) })]));
   expect(busy.q('[data-agent-switch="local:grok:off"]')?.hasAttribute("disabled")).toBe(true);
   await busy.unmount();
 });
@@ -209,7 +207,7 @@ it("lists one machine at a time under a switch that appears only with a device, 
   // The core's own machine is named as its system names it.
   const { q, all, click, unmount } = await mount(state([device("local", { host: { platform: "windows x86_64" } as Device["host"] }), studio]));
   expect(all("[data-agents-machine]").map((item) => item.textContent)).toEqual(["This PC", "Studio"]);
-  expect(all("[data-agent-row]")).toHaveLength(7);
+  expect(all("[data-agent-row]")).toHaveLength(6);
   await click(q('[data-agents-machine="studio"]'));
   expect(all("[data-agent-row]").map((row) => row.getAttribute("data-agent-row"))).toEqual(["studio:claude-code:on", "codex:not-installed"]);
   await unmount();
@@ -271,7 +269,7 @@ it("says a machine whose kit answered with no agent could not be read, with Chec
 });
 
 it("Check again asks the kit and shows the kit's own state: under way while it reads, the old list and one reason when it failed (B10)", async () => {
-  const { q, click, events, unmount } = await mount(state([device("local", { kit: kit(SEVEN, { unavailable: "standalone" }) })]));
+  const { q, click, events, unmount } = await mount(state([device("local", { kit: kit(SIX, { unavailable: "standalone" }) })]));
   expect(q("[data-agents-unavailable]")?.textContent).toBe("This Hide is not running from the installed app, so it installs nothing on this device. Open the Hide app to install.");
   expect(q('[data-agent-row="local:claude-code:on"]')).not.toBeNull();
   expect(q("[data-agents-check]")?.getAttribute("data-agents-check")).toBe("idle");
@@ -282,20 +280,20 @@ it("Check again asks the kit and shows the kit's own state: under way while it r
   expect(q("[data-agents-check]")?.getAttribute("data-agents-check")).toBe("idle");
   await unmount();
 
-  const reading = await mount(state([device("local", { kit: kit(SEVEN, { checking: true }) })]));
+  const reading = await mount(state([device("local", { kit: kit(SIX, { checking: true }) })]));
   expect(reading.q("[data-agents-check]")?.getAttribute("data-agents-check")).toBe("checking");
   expect(reading.q("[data-agents-check]")?.hasAttribute("disabled")).toBe(true);
   expect(reading.q("[data-agents-check]")?.getAttribute("aria-busy")).toBe("true");
   await reading.unmount();
 
-  const failed = await mount(state([device("local", { kit: kit(SEVEN, { check_failed: "timed_out" }) })]));
+  const failed = await mount(state([device("local", { kit: kit(SIX, { check_failed: "timed_out" }) })]));
   expect(failed.q("[data-agents-check-failed]")?.textContent).toBe("Couldn't check again: it took too long");
-  expect(failed.all("[data-agent-row]")).toHaveLength(7);
+  expect(failed.all("[data-agent-row]")).toHaveLength(6);
   await failed.unmount();
 });
 
 it("draws no Docs link from a URL a machine reports, whatever its scheme (W7)", async () => {
-  const hostile = [agent("claude-code", { doc_url: "javascript:alert(1)" }), agent("codex", { doc_url: "file:///etc/passwd" }), ...SEVEN.slice(2)];
+  const hostile = [agent("claude-code", { doc_url: "javascript:alert(1)" }), agent("codex", { doc_url: "file:///etc/passwd" }), ...SIX.slice(2)];
   const { all, q, unmount } = await mount(state([device("local", { kit: kit(hostile) })]));
   const hrefs = all("a[href]").map((link) => link.getAttribute("href") ?? "");
   expect(hrefs.filter((href) => !href.startsWith("https://"))).toEqual([]);
@@ -304,14 +302,14 @@ it("draws no Docs link from a URL a machine reports, whatever its scheme (W7)", 
 });
 
 it("lists an agent that is on only by default, with no program, as not installed (B9)", async () => {
-  const set = [agent("claude-code", { availability: "not_installed", enabled: true, chosen: false, sessions: 0 }), agent("codex", { sessions: 0 }), ...SEVEN.slice(2)];
+  const set = [agent("claude-code", { availability: "not_installed", enabled: true, chosen: false, sessions: 0 }), agent("codex", { sessions: 0 }), ...SIX.slice(2)];
   const { all, text, q, unmount } = await mount(state([device("local", { kit: kit(set) })]));
   expect(all("[data-agent-row]").map((row) => row.getAttribute("data-agent-row"))).toContain("claude-code:not-installed");
   expect(q('[data-agent-row="local:claude-code:on"]')).toBeNull();
   expect(text()).toContain("Installed 3");
   await unmount();
   // An agent the operator switched on keeps its row and switch after its program went away.
-  const kept = [agent("claude-code", { availability: "not_installed", enabled: true, chosen: true, sessions: 0 }), ...SEVEN.slice(1)];
+  const kept = [agent("claude-code", { availability: "not_installed", enabled: true, chosen: true, sessions: 0 }), ...SIX.slice(1)];
   const again = await mount(state([device("local", { kit: kit(kept) })]));
   expect(again.q('[data-agent-row="local:claude-code:on"]')).not.toBeNull();
   expect(again.q('[data-agent-row="local:claude-code:on"] [data-agent-status]')).toBeNull();
@@ -336,7 +334,7 @@ it("keeps a recorded-on agent with no program under Installed with its switch, f
         doc_url: `https://docs.example.test/${id}`,
       }),
     );
-  const set = [wire("claude-code", "Claude Code", false), wire("codex", "Codex", true), ...SEVEN.slice(2)];
+  const set = [wire("claude-code", "Claude Code", false), wire("codex", "Codex", true), ...SIX.slice(2)];
   const { all, q, unmount } = await mount(state([device("local", { kit: kit(set) })]));
   const rows = all("[data-agent-row]").map((row) => row.getAttribute("data-agent-row"));
   expect(rows).toContain("local:codex:on");
@@ -373,7 +371,7 @@ it("keeps the Hide skills out of Settings › Agents, where Settings › Skills 
 });
 
 it("puts each installed agent's permission in its row's 권한 column, full access by default, with the command each choice runs in the open menu", async () => {
-  const set = [agent("claude-code"), agent("codex"), agent("opencode"), agent("pi")];
+  const set = [agent("claude-code"), agent("codex"), agent("omp"), agent("pi")];
   const { q, all, text, unmount } = await mount(state([device("local", { kit: kit(set) })]));
   // One line per agent: no command on the row until the menu opens.
   expect(all("[data-agent-permission-command]")).toHaveLength(0);
@@ -384,7 +382,7 @@ it("puts each installed agent's permission in its row's 권한 column, full acce
   await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect((await openMenu(q('[data-agent-permission-select="local:codex"]')!))[0]).toBe("Allow everythingcodex -c approval_policy=never -c sandbox_mode=danger-full-access");
   await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-  expect((await openMenu(q('[data-agent-permission-select="local:opencode"]')!))[0]).toBe("Allow everythingopencode --auto");
+  expect((await openMenu(q('[data-agent-permission-select="local:omp"]')!))[0]).toBe("Allow everythingomp --auto-approve");
   await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   // Pi asks nothing, so its column says so and offers no choice.
   expect(q('[data-agent-permission="local:pi:not-asked"]')?.textContent).toBe("Never asks");
@@ -427,11 +425,11 @@ it("reads each machine's own permission, adds nothing for Ask every time, and sa
 });
 
 it("says why a hook waits in plain words, naming the piece only in its hover (PRD opencode-plugin B14)", async () => {
-  const waiting = { state: "absent" as const, why: { cause: "not_created_yet", value: "~/.config/opencode" }, location: null, repairs: false };
-  const { q, unmount } = await mount(state([device("local", { kit: kit([agent("opencode", { hook: waiting })]) })]));
-  const line = q('[data-agent-hook-wait="local:opencode"]')!;
-  expect(line.textContent).toBe("Hide puts it in once the agent makes this folder: ~/.config/opencode");
-  expect(line.parentElement?.getAttribute("title")).toContain("Plugin");
+  const waiting = { state: "absent" as const, why: { cause: "not_created_yet", value: "~/.pi/agent" }, location: null, repairs: false };
+  const { q, unmount } = await mount(state([device("local", { kit: kit([agent("pi", { hook: waiting })]) })]));
+  const line = q('[data-agent-hook-wait="local:pi"]')!;
+  expect(line.textContent).toBe("Hide puts it in once the agent makes this folder: ~/.pi/agent");
+  expect(line.parentElement?.getAttribute("title")).toContain("Extension");
   expect(q("[data-agent-problem]")).toBeNull();
   await unmount();
 });

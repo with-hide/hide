@@ -362,7 +362,7 @@ it("turns the choices off with a reason when no Conductor or no device can read 
     expect(offline.q("[data-mission-banner-waited]")).toBeNull();
   } finally { await offline.unmount(); }
   // An agent the doorbell does not ring takes its answer in the conversation only.
-  const unsupported = await mount({ items: [asked({ conductor: { ...mission().conductor, agent_kind: "opencode", takes_answers: false } })] });
+  const unsupported = await mount({ items: [asked({ conductor: { ...mission().conductor, agent_kind: "pi", takes_answers: false } })] });
   try {
     expect([...unsupported.container.querySelectorAll<HTMLButtonElement>("[data-mission-option], [data-mission-write]")].every((button) => button.disabled)).toBe(true);
     expect(unsupported.q("[data-mission-conductor-terminal]")).not.toBeNull();

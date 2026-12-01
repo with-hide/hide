@@ -21,7 +21,7 @@ When you uninstall, these pieces stay and do nothing; the [install guide](https:
 
 ## Which agents work with it?
 
-Claude Code, Codex, Grok, OpenCode, Pi, omp and Antigravity.
+Claude Code, Codex, Grok, Pi, omp and Antigravity.
 Install the agent's CLI and sign in to it first; hide starts it, it does not sign in for you.
 Cursor is retired: you can still read its existing conversations, but hide does not start it.
 

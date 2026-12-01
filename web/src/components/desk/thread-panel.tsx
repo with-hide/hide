@@ -70,7 +70,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it no question line is drawn. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
   foot?: ReactNode;
-  /** The sleeping session this one is while its sleep closed its pane (Pi, OpenCode, omp), which wakes in a new pane; read only while the pane has no agent row. */
+  /** The sleeping session this one is while its sleep closed its pane (Grok, Pi, omp), which wakes in a new pane; read only while the pane has no agent row. */
   asleep?: SleepingSession | null;
   /** Its wake was asked for, so the caller can follow the new pane. */
   onSessionWake?: () => void;

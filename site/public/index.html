@@ -75,7 +75,7 @@
         <div class="agents-strip wrap reveal">
           <p class="label bare">Works with the agents your team already signed in to</p>
           <ul aria-label="Supported agents">
-            <li>Claude Code</li><li>Codex</li><li>Antigravity</li><li>OpenCode</li><li>Grok</li><li>Pi</li><li>omp</li>
+            <li>Claude Code</li><li>Codex</li><li>Antigravity</li><li>Grok</li><li>Pi</li><li>omp</li>
           </ul>
         </div>
       </section>
@@ -175,7 +175,7 @@
               <div class="shot switch-shot">
                 <picture class="s-off">
                   <source media="(prefers-color-scheme: light)" srcset="./assets/shots/rows-off-light.webp">
-                  <img src="./assets/shots/rows-off-dark.webp" width="632" height="904" alt="Hide AI off: the Tasks list names most tasks only by their vendor, Codex, Antigravity, OpenCode and Codex again; Revisit holds only the starred task, the release notes sit under Working, and only #437 shows outside the lead's task." loading="lazy" decoding="async">
+                  <img src="./assets/shots/rows-off-dark.webp" width="632" height="904" alt="Hide AI off: the Tasks list names most tasks only by their vendor, Codex, Antigravity, Pi and Codex again; Revisit holds only the starred task, the release notes sit under Working, and only #437 shows outside the lead's task." loading="lazy" decoding="async">
                 </picture>
                 <picture class="s-on">
                   <source media="(prefers-color-scheme: light)" srcset="./assets/shots/rows-on-light.webp">
@@ -256,7 +256,7 @@
             </svg>
             <div class="node laptop" aria-hidden="true"><b>MacBook</b><span class="node-tag"><span class="awake">your laptop</span><span class="lid">lid closed</span></span><span class="agent"><img src="./assets/agents/claude-code.png" width="128" height="128" alt="">Claude Code · lead</span></div>
             <div class="node server" aria-hidden="true"><b>Linux server</b><span class="node-tag">over SSH</span><span class="agent"><img src="./assets/agents/codex.png" width="128" height="128" alt="">Codex · tests</span></div>
-            <div class="node core" aria-hidden="true"><b>Mac mini</b><span class="node-tag">core · always on</span><span class="agent"><img src="./assets/agents/codex.png" width="128" height="128" alt="">Codex · CSV export</span><span class="agent"><img src="./assets/agents/opencode.svg" width="512" height="512" alt="">OpenCode · fix</span></div>
+            <div class="node core" aria-hidden="true"><b>Mac mini</b><span class="node-tag">core · always on</span><span class="agent"><img src="./assets/agents/codex.png" width="128" height="128" alt="">Codex · CSV export</span><span class="agent"><img src="./assets/agents/omp.svg" width="64" height="64" alt="">omp · fix</span></div>
             <div class="node phone" aria-hidden="true">
               <div class="ph-bar"><span>9:41</span><span class="ph-island"></span><span>5G</span></div>
               <div class="ph-push"><img src="./assets/hide-icon.svg" width="22" height="22" alt=""><div><b>hide · Needs You</b><span>Claude Code: Approve #431 and #436?</span></div></div>
@@ -270,7 +270,7 @@
                   <li class="lead"><img src="./assets/agents/claude-code.png" width="128" height="128" alt=""><span>Claude Code<small>lead · MacBook</small></span><i></i></li>
                   <li><img src="./assets/agents/codex.png" width="128" height="128" alt=""><span>Codex<small>tests · Linux server</small></span><i></i></li>
                   <li><img src="./assets/agents/codex.png" width="128" height="128" alt=""><span>Codex<small>CSV export · Mac mini</small></span><i></i></li>
-                  <li><img src="./assets/agents/opencode.svg" width="512" height="512" alt=""><span>OpenCode<small>fix · Mac mini</small></span><i></i></li>
+                  <li><img src="./assets/agents/omp.svg" width="64" height="64" alt=""><span>omp<small>fix · Mac mini</small></span><i></i></li>
                 </ul>
               </div>
               <div class="ph-detail">
@@ -331,7 +331,7 @@
         </div>
         <div class="faq reveal">
           <details open><summary>Is hide a wrapper around my agent?</summary><p>No. hide adds its hooks to each agent's own settings and a skill the agent can call, and the vendor's CLI runs as it does without hide. Your subscription, config, skills and MCP servers stay as they are.</p></details>
-          <details><summary>Which agents work with it?</summary><p>Claude Code, Codex, Antigravity, OpenCode, Grok, Pi and omp, each with its own login. Every one gets the same status, title and place to answer. Grok takes messages only while it works and does not use Project Memory yet.</p></details>
+          <details><summary>Which agents work with it?</summary><p>Claude Code, Codex, Antigravity, Grok, Pi and omp, each with its own login. Every one gets the same status, title and place to answer. Grok takes messages only while it works and does not use Project Memory yet.</p></details>
           <details><summary>How do I connect my phone?</summary><p>On macOS, Windows or Linux, turn on Mobile in Settings and scan the QR with your phone camera. Install the iPhone app from the App Store or the Android app from Google Play, or open app.withhide.dev in the phone's browser, and connect, with no Hide account, payment or Tailscale installation. Keep your computer awake and connected. You can add the phone app to your Home Screen, enable notifications and switch between paired computers. Tailscale remains an advanced direct option where supported.</p></details>
           <details><summary>Can the relay read my conversations?</summary><p>No. Your phone and computer encrypt their messages before sending them through Hide's relay in Tokyo. The relay forwards them and cannot read conversations, commands or phone credentials. It can see connection times, traffic sizes and the routing identifiers that join your devices. Agents, the core and Hide AI still run on machines you own, using the agent CLIs you already signed in to; those CLIs send data to their providers as before.</p></details>
         </div>

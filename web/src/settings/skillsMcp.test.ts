@@ -53,7 +53,7 @@ describe("a store request's answer", () => {
 // The shared skill folder is one column named 공용 while several shown
 // agents read it, and that agent's own column when only one does (layout C).
 describe("the shared skill folder's column", () => {
-  const report = { columns: { skill: [{ id: "claude", agents: ["claude-code"], also: ["grok"] }, { id: "agents", agents: ["codex", "grok", "opencode"] }] } } as unknown as StoreReport;
+  const report = { columns: { skill: [{ id: "claude", agents: ["claude-code"], also: ["grok"] }, { id: "agents", agents: ["codex", "grok", "pi"] }] } } as unknown as StoreReport;
 
   it("is shared while two of its agents are shown", () => {
     expect(shownColumns(report, "skill", new Set(["claude-code", "codex", "grok"]))).toEqual([
