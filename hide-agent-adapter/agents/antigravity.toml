@@ -129,3 +129,8 @@ keys = ["esc"]
 # the command there names its task and command.
 [session]
 background_ends = true
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "agy"

@@ -571,6 +571,13 @@ impl CoreHandle {
         self.on_owner(move |core| core.prepare_core_call(&key, &from, asked))?
     }
 
+    /// This machine's settings for machine `key` to copy
+    /// (`Core::core_settings`).
+    pub fn core_settings(&self, key: &str) -> Result<serde_json::Value, String> {
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_settings(&key))?
+    }
+
     /// A letter a guest's node kept while this core was away, as the
     /// command its sender would have run (`Core::prepare_kept_letter`).
     pub fn prepare_kept_letter(

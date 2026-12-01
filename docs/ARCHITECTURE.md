@@ -46,7 +46,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [0038. WSL distributions as devices](adr/0038-wsl-devices.md) | `hide-node/src/ssh/wsl.rs` |
 | [0039. A core on another machine](adr/0039-core-on-another-machine.md) | `hided/src/placement.rs`, `hided/src/attach.rs`, `hided/src/node_role.rs`, `hided/src/screen_sign_in.rs`, `web/src/coreLink.ts` |
 | [0040. Splitting a moved core's two machines](adr/0040-splitting-a-moved-core.md) | `hided/src/moved_core.rs`, `hided/src/node_role.rs` |
-| [0041. The peer connection](adr/0041-peer-connection.md) | `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/`, `hided/src/peer_host.rs`, `hided/src/peer_dial.rs`, `hided/src/peer_core.rs`, `hided/src/pairing.rs`, `contracts/peer-link.json` |
+| [0041. The peer connection](adr/0041-peer-connection.md) | `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/`, `hided/src/peer_host.rs`, `hided/src/peer_dial.rs`, `hided/src/peer_core.rs`, `hided/src/pairing.rs`, `contracts/peer-link.json`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs` |
 | [0042. Another machine's screen](adr/0042-another-machines-screen.md) | `hided/src/remote_screen.rs`, `hided/src/screen_net.rs`, `desktop/src/main/remoteScreens.ts`, `desktop/src/preload/remote.ts` |
 | [0043. A guest node on the host](adr/0043-guest-node-on-the-host.md) | `hided/src/guest_node/`, `hided/src/guests/`, `hided/src/peer_inbox.rs`, `hide-core/src/guest_panes.rs` |
 | [0044. Whose work is whose between machines](adr/0044-whose-work-between-machines.md) | `hide-core/src/whose_work.rs`, `hide-core/src/peer_work.rs`, `hided/src/work_names.rs`, `hided/src/desktop_notices.rs` |

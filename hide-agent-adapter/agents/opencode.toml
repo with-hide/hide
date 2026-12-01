@@ -118,3 +118,8 @@ keys = ["esc", "esc"]
 # shell command or subagent ends, its metadata saying the job and its state.
 [session]
 background_ends = true
+
+# The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
+# copy's follow-up).
+[sign_in]
+run = "opencode auth login"
