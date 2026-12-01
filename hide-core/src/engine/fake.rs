@@ -39,6 +39,22 @@ pub(crate) fn reply<T: Any + Send>(value: T) -> Reply {
     Ok(Box::new(value))
 }
 
+/// `respond`, with every pane's screen read blank: no agent's input is found
+/// on it, so the operator's words are typed as where Hide cannot read the
+/// terminal's input (`operator_input`, words left in the terminal's input).
+/// For a test of what typed words do, whatever its agent's kind.
+pub(crate) fn blank_screen(
+    mut respond: impl FnMut(&'static str, &Value) -> Reply + Send + 'static,
+) -> impl FnMut(&'static str, &Value) -> Reply + Send + 'static {
+    move |method, params| match method {
+        "read_screen" => reply(PaneText {
+            text: String::new(),
+            truncated: false,
+        }),
+        _ => respond(method, params),
+    }
+}
+
 /// The engine's refusal under `code`.
 pub(crate) fn refused(code: &str, message: &str) -> Reply {
     Err(EngineError::Refused {
