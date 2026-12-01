@@ -243,9 +243,12 @@ fn serve_preserves_kit_protocol_alongside_activity() {
     let answers = serve(
         &helper,
         &home_path,
+        // A link whose first line is its `Hello` carries what follows in
+        // streams (`hide_node::streams`); this one reads the helper's
+        // lines, so its greeting is not its first.
         &[
-            json!({"id":25,"op":"hello"}),
             activity(3, "codex", "path", &codex.to_string_lossy()),
+            json!({"id":25,"op":"hello"}),
             json!({"id":17,"op":"kit", "action":{"kind":"status"}, "cli_dir":"~/bin", "herdr_socket":"~/.hide/fixture.sock"}),
             reinstall_request,
         ],

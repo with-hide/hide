@@ -10,14 +10,20 @@
 //!
 //! Nothing a slow reader leaves unread holds another stream up, and nothing
 //! is dropped for it: a writer sends only what its reader gave it credit
-//! for, [`WINDOW`] frames at the start and more as the reader takes them, so
-//! a stream's bytes wait in its writer, never in the carrier. Frames of a
+//! for, so a stream's bytes wait in its writer, never in the carrier. The
+//! window is the reader's to say, never a number two builds must share: a
+//! writer starts with [`FIRST`] frames, which the reader of every build
+//! holds, a reader that holds more says so in a credit when it first reads
+//! ([`WINDOW`] in all for this build), and more follows as the reader
+//! takes them. A stream nobody accepted or read yet therefore holds
+//! [`FIRST`] frames, against any writer. Frames of a
 //! larger priority are written first, and each priority has its own
 //! [`CLASS_ROOM`] places to wait for the one writer in, so keys typed into a
 //! pane never wait behind a file. What an end keeps for a connection is
 //! therefore bounded by counts: the streams it opened, the other end's up
 //! to [`MAX_THEIRS`], and for each [`WINDOW`] frames of at most
-//! [`super::MAX_FRAME`] bytes for its reader.
+//! [`MAX_CHUNK`] bytes for its reader: a data frame longer than a writer
+//! sends ends the connection, as one past its credit does.
 //!
 //! The first frame each end writes says the version of these frames it
 //! speaks; two ends that differ end the connection. A connection closed on
@@ -38,6 +44,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -75,21 +82,76 @@ pub const MAX_STREAMS: usize = crate::limits::MAX_STREAMS;
 /// refused.
 pub const MAX_THEIRS: usize = 2 * MAX_STREAMS;
 
-/// Frames a stream's reader holds unread, which is the credit its writer
-/// starts with.
-pub const WINDOW: usize = 16;
+/// Frames a stream's reader holds unread, and so the most credit it has
+/// given its writer at once ([`FIRST`] at the start and the rest in its
+/// first credit): 2 MiB of a writer's frames ([`MAX_CHUNK`]). That is the
+/// channel window of the ssh that carries a pipe, so on that carrier the
+/// multiplexer is never the tighter of the two; a smaller window bounds a
+/// stream by its round trips (16 frames carried a 40 MiB answer in 11 s
+/// over 50 ms where a bare pipe took 4 s).
+pub const WINDOW: usize = 128;
 
-/// The most bytes a writer puts in one frame, so a window is at most 256 KiB
-/// and a frame of a larger priority waits behind at most this many bytes.
+/// Frames a reader takes before it gives their credit back in one answer:
+/// what half a window of 16 frames was, so a stream costs no more credit
+/// frames a byte than it did, and its writer hears of room after 128 KiB
+/// read rather than after half a window, which over 150 ms left it idle a
+/// third of the time.
+pub(super) const CREDIT_EVERY: usize = 8;
+/// The frames a writer may send before its reader gave it any credit: what
+/// the reader of every build holds, the window of the first builds that
+/// spoke these frames. A number of the wire, for good: no reader of any
+/// build may hold fewer, a writer of any build starts with exactly this
+/// many, and it changes only with a new [`VERSION`]. A reader that holds
+/// more gives the rest as its stream's first credit when it first reads
+/// ([`first_credit`]), which a build whose window is this one takes none
+/// of: it adds of a credit only what it had used, so against a released
+/// writer the most this build's reader holds unread is twice this many,
+/// and from a released reader no first credit comes. Until a reader has
+/// read, it holds its writer to this many, so a stream that waits to be
+/// accepted costs this end 256 KiB whoever writes it.
+///
+/// It is held by tests that play a released end from raw frames, not by a
+/// contract file (`contracts/peer-link.json` states none of these frames):
+/// `a_writer_keeps_to_what_a_released_reader_holds` fails the moment a
+/// writer of this build starts with more, and
+/// `a_released_writer_floods_a_reader_of_this_build` and
+/// `a_first_credit_for_a_stream_a_released_end_does_not_have_is_dropped`
+/// hold the other direction and the credit such an end never asked for.
+pub const FIRST: usize = 16;
+const _: () = assert!(FIRST <= WINDOW);
+/// What one direction of a stream holds unread at most, once its reader
+/// read: the one statement of the window in bytes, for every bound another
+/// owner derives from it (the relay's day budget, `hided::screen_net`).
+pub const WINDOW_BYTES: usize = WINDOW * MAX_CHUNK;
+
+/// Answers one stream this end holds can have waiting for the carrier at
+/// once: three that go once (its open, its reader's first credit and its
+/// reader's stop; a writer's finish waits behind its data, not here), and
+/// one credit for each [`CREDIT_EVERY`] frames of the one window its
+/// reader can take while nothing is written, since its writer hears of no
+/// room until then.
+const ANSWERS_A_STREAM: usize = 3 + WINDOW / CREDIT_EVERY;
+/// Answers a connection's streams can have waiting at once: every stream
+/// this end may hold, its own and the other end's. Readers that are quick
+/// while this end's carrier is slow stay inside it, which is what makes one
+/// past it a reason to end the connection ([`super::MAX_CONTROL`]). An
+/// other end that lets a stream go needs no word from this end to open the
+/// next, so one that opens and lets go while this end's carrier takes
+/// nothing adds up to two answers for each stream beyond the ones held (a
+/// first credit and a stop, or the stop and finish of a refusal): that is
+/// an end asking faster than the connection carries, and what the cap is
+/// for.
+pub(super) const MAX_ANSWERS: usize = (MAX_STREAMS + MAX_THEIRS) * ANSWERS_A_STREAM;
+
+/// The most bytes a writer puts in one frame, and the most a reader takes
+/// in one (a longer data frame ends the connection), so a window is at
+/// most 2 MiB whoever writes it and a frame of a larger priority waits
+/// behind at most this many bytes.
 pub const MAX_CHUNK: usize = 16 * 1024;
 
 /// Frames of one priority that wait for the connection's one writer; a
 /// stream that would add one past it waits.
 pub(super) const CLASS_ROOM: usize = 16;
-
-/// Streams the other end opened that wait to be accepted; one past it is
-/// refused.
-const BACKLOG: usize = 16;
 
 /// How long a close waits for its last frame to be written before the
 /// carrier is ended without it, and how long an end whose write failed
@@ -110,6 +172,9 @@ pub(super) struct State {
     incoming: Mutex<Option<mpsc::Sender<(PipeSend, PipeRecv)>>>,
     /// The other end said which frames it speaks.
     greeted: AtomicBool,
+    /// The last stream the other end opened found no room to wait in: said
+    /// in the log once, and again only after one was handed over.
+    unaccepted: AtomicBool,
     /// The code the connection closed with, once it has.
     closed: watch::Sender<Option<u32>>,
 }
@@ -120,6 +185,7 @@ impl Default for State {
             streams: Mutex::new(HashMap::new()),
             incoming: Mutex::new(None),
             greeted: AtomicBool::new(false),
+            unaccepted: AtomicBool::new(false),
             closed: watch::channel(None).0,
         }
     }
@@ -145,6 +211,9 @@ struct Entry {
     /// The other end finished its direction, so the reader's end is an end
     /// of stream and not a loss.
     finished: Arc<AtomicBool>,
+    /// This end's reader read, and so gave its first credit: it holds
+    /// [`WINDOW`] frames from then, [`FIRST`] before.
+    reading: Arc<AtomicBool>,
     /// The frames this end's writer may still send.
     credit: Arc<Semaphore>,
     /// The other end stopped reading, or the connection ended: writes fail.
@@ -189,15 +258,28 @@ fn opened_by(id: u32, dialed: bool) -> bool {
     id != 0 && (id % 2 == 1) == dialed
 }
 
+/// Tells the other end's writer of `id` what this end's reader holds past
+/// [`FIRST`], once, when the reader first reads: after this end's open of
+/// the stream, or the open it accepted. An end that has no such stream any
+/// more, or never took it, drops a credit for it.
+fn first_credit(shared: &Shared, id: u32) {
+    let more = (WINDOW - FIRST) as u32;
+    if more > 0 {
+        shared.tell_with(PEER_CREDIT, id, &more.to_be_bytes());
+    }
+}
+
 /// Makes `id`'s two halves and its entry.
 fn halves(shared: &Arc<Shared>, id: u32, priority: i32) -> (Entry, PipeSend, PipeRecv) {
     let (inbound, queued) = mpsc::channel(WINDOW);
     let finished = Arc::new(AtomicBool::new(false));
-    let credit = Arc::new(Semaphore::new(WINDOW));
+    let reading = Arc::new(AtomicBool::new(false));
+    let credit = Arc::new(Semaphore::new(FIRST));
     let stopped = Arc::new(AtomicBool::new(false));
     let entry = Entry {
         inbound: Some(inbound),
         finished: Arc::clone(&finished),
+        reading: Arc::clone(&reading),
         credit: Arc::clone(&credit),
         stopped: Arc::clone(&stopped),
         sending: true,
@@ -220,6 +302,7 @@ fn halves(shared: &Arc<Shared>, id: u32, priority: i32) -> (Entry, PipeSend, Pip
         at: 0,
         owed: 0,
         finished,
+        reading,
         over: false,
     };
     (entry, send, recv)
@@ -279,19 +362,53 @@ pub(super) fn frame_in(
             let (entry, send, recv) = halves(shared, stream, priority);
             streams.insert(stream, entry);
             drop(streams);
-            // Nobody accepts as fast as the other end opens: the halves are
-            // dropped, which ends both directions for it.
-            let _ = incoming.try_send((send, recv));
+            // Nobody accepts: the halves are dropped, which ends both
+            // directions for it. Full only behind an opener that opened and
+            // let go that many streams unaccepted.
+            match incoming.try_send((send, recv)) {
+                Ok(()) => state.unaccepted.store(false, Ordering::SeqCst),
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    // The other end can make every open of its this one, so
+                    // the log hears of the first.
+                    if !state.unaccepted.swap(true, Ordering::SeqCst) {
+                        crate::diagnostic!(json!({
+                            "component": "link_mux",
+                            "kind": "stream.unaccepted",
+                            "stream": stream,
+                            "waiting": MAX_THEIRS,
+                        }));
+                    }
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {}
+            }
         }
         PEER_DATA => {
-            let queue = lock(&state.streams)
-                .get(&stream)
-                .and_then(|entry| entry.inbound.clone());
+            // A writer puts at most `MAX_CHUNK` in a frame, which is what
+            // makes a window of frames a bound in bytes: a longer one is
+            // not this contract's, whatever the carrier's frames may hold.
+            if payload.len() > MAX_CHUNK {
+                return Err(format!(
+                    "a data frame of {} bytes on stream {stream}, past {MAX_CHUNK}",
+                    payload.len()
+                ));
+            }
+            let queue = lock(&state.streams).get(&stream).and_then(|entry| {
+                let reading = entry.reading.load(Ordering::SeqCst);
+                entry.inbound.clone().map(|queue| (queue, reading))
+            });
             // A frame for a direction that already ended crossed its end.
-            if let Some(queue) = queue
-                && let Err(mpsc::error::TrySendError::Full(_)) = queue.try_send(payload)
-            {
-                return Err(format!("stream {stream} sent past its credit"));
+            if let Some((queue, reading)) = queue {
+                // What the reader gave credit for: a window once it read,
+                // and what every writer starts with before.
+                let holds = if reading { WINDOW } else { FIRST };
+                let held = queue.max_capacity() - queue.capacity();
+                if held >= holds
+                    || queue
+                        .try_send(payload)
+                        .is_err_and(|error| matches!(error, mpsc::error::TrySendError::Full(_)))
+                {
+                    return Err(format!("stream {stream} sent past its credit"));
+                }
             }
         }
         PEER_FIN => {
@@ -363,7 +480,10 @@ impl Pipe {
         dialed: bool,
         spawn: super::Spawn<'_>,
     ) -> io::Result<(Self, mpsc::Receiver<(PipeSend, PipeRecv)>)> {
-        let (incoming, accepted) = mpsc::channel(BACKLOG);
+        // Room for every stream the other end may have open: a stream that
+        // waits to be accepted holds a place among them, so an end that
+        // accepts late is still handed each one its opener opened.
+        let (incoming, accepted) = mpsc::channel(MAX_THEIRS);
         let shared = start_with(
             Side::Peer { dialed },
             carrier,
@@ -591,16 +711,18 @@ pub struct PipeRecv {
     /// Frames taken whose credit has not been given back yet.
     owed: u32,
     finished: Arc<AtomicBool>,
+    /// The first read was made, and the first credit given with it.
+    reading: Arc<AtomicBool>,
     /// The direction's end was read.
     over: bool,
 }
 
 impl PipeRecv {
-    /// Gives the writer back the credit of the frames taken, half a window
+    /// Gives the writer back the credit of the frames taken, [`CREDIT_EVERY`]
     /// at a time, so a stream of small frames costs one answer per eight.
     fn took_one(&mut self) {
         self.owed += 1;
-        if self.owed as usize >= WINDOW / 2 {
+        if self.owed as usize >= CREDIT_EVERY {
             self.shared
                 .tell_with(PEER_CREDIT, self.id, &self.owed.to_be_bytes());
             self.owed = 0;
@@ -615,6 +737,11 @@ impl AsyncRead for PipeRecv {
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = &mut *self;
+        // Said before the frames it allows can arrive: the reader holds a
+        // window from here.
+        if !this.reading.swap(true, Ordering::SeqCst) {
+            first_credit(&this.shared, this.id);
+        }
         loop {
             if this.at < this.chunk.len() {
                 let taken = buffer.remaining().min(this.chunk.len() - this.at);
@@ -915,6 +1042,566 @@ mod tests {
         within("its byte", their_recv.read_exact(&mut taken))
             .await
             .unwrap();
+    }
+
+    /// An end that accepts late is handed every stream its opener opened
+    /// meanwhile, each with what was written on it: a stream that waits to
+    /// be accepted is not ended for waiting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn streams_opened_before_any_is_accepted_are_all_handed_over() {
+        let (dialer, _dialer_accepts, acceptor, mut acceptor_accepts) = joined();
+        let mut opened = Vec::new();
+        for number in 0..MAX_STREAMS as u8 {
+            let (mut send, recv) = dialer.open(0).unwrap();
+            send.write_all(&[number]).await.unwrap();
+            opened.push((send, recv));
+        }
+        until("every open to arrive", || acceptor.streams() == MAX_STREAMS).await;
+        let mut numbers = Vec::new();
+        for _ in 0..MAX_STREAMS {
+            let (_send, mut recv) = within("a stream", acceptor_accepts.recv()).await.unwrap();
+            let mut number = [0_u8; 1];
+            within("its byte", recv.read_exact(&mut number))
+                .await
+                .expect("a stream that waited to be accepted was ended");
+            numbers.push(number[0]);
+        }
+        numbers.sort_unstable();
+        assert_eq!(numbers, (0..MAX_STREAMS as u8).collect::<Vec<_>>());
+    }
+
+    /// A data frame is at most [`MAX_CHUNK`], which is what makes a window
+    /// of frames a bound in bytes: one of exactly that length is taken, and
+    /// one a byte longer ends the connection, as a frame past its credit
+    /// does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_data_frame_longer_than_a_writers_ends_the_connection() {
+        use std::io::Write;
+        let (near, mut far) = LocalStream::pair().unwrap();
+        let (acceptor, mut accepts) = Pipe::start(near.into(), false).unwrap();
+        far.write_all(&frame(HELLO, 0, &[VERSION])).unwrap();
+        far.write_all(&frame(PEER_OPEN, 1, &[0; 4])).unwrap();
+        let (_send, mut recv) = within("the stream", accepts.recv()).await.unwrap();
+        far.write_all(&frame(PEER_DATA, 1, &vec![7_u8; MAX_CHUNK]))
+            .unwrap();
+        let mut whole = vec![0_u8; MAX_CHUNK];
+        within("a writer's longest frame", recv.read_exact(&mut whole))
+            .await
+            .unwrap();
+        assert!(acceptor.ended().is_none());
+        far.write_all(&frame(PEER_DATA, 1, &vec![7_u8; MAX_CHUNK + 1]))
+            .unwrap();
+        until("the connection to end", || acceptor.ended().is_some()).await;
+        let mut more = [0_u8; 1];
+        assert!(
+            within("the stream's end", recv.read_exact(&mut more))
+                .await
+                .is_err(),
+            "a byte of the longer frame was taken"
+        );
+    }
+
+    /// The other end of a connection as the first released builds are
+    /// (v1.2.12, v1.2.13), written from their rules rather than from this
+    /// build's constants: its reader holds 16 frames and a 17th unread ends
+    /// the connection, it gives 8 frames' credit back each 8 it takes, its
+    /// writer starts with 16 credits and adds of a credit only what brings
+    /// it back to 16, and a credit for a stream it does not have is
+    /// dropped.
+    struct Released {
+        far: LocalStream,
+        /// Frames of its reader's stream that arrived and were not taken.
+        unread: usize,
+        /// Frames taken whose credit was not given back yet.
+        owed: u32,
+        /// What its writer may still send.
+        credit: usize,
+        /// Bytes its reader took, in order.
+        took: Vec<u8>,
+        /// Whether the other end finished the stream its reader reads.
+        finished: bool,
+    }
+
+    const RELEASED_WINDOW: usize = 16;
+
+    impl Released {
+        fn greeted(mut far: LocalStream) -> Self {
+            use std::io::Write;
+            far.write_all(&frame(HELLO, 0, &[1])).unwrap();
+            let mut end = Self {
+                far,
+                unread: 0,
+                owed: 0,
+                credit: RELEASED_WINDOW,
+                took: Vec::new(),
+                finished: false,
+            };
+            assert_eq!(end.next(None), (HELLO, 0, vec![1]));
+            end
+        }
+
+        fn say(&mut self, kind: u8, stream: u32, payload: &[u8]) {
+            use std::io::Write;
+            self.far.write_all(&frame(kind, stream, payload)).unwrap();
+        }
+
+        /// The next frame, applied as a released end applies it: `has` is
+        /// the stream it has, and any other stream is one it does not
+        /// have, whose frames it drops.
+        fn next(&mut self, has: Option<u32>) -> (u8, u32, Vec<u8>) {
+            use std::io::Read;
+            let mut header = [0_u8; 9];
+            self.far.read_exact(&mut header).unwrap();
+            let stream = u32::from_be_bytes([header[1], header[2], header[3], header[4]]);
+            let length = u32::from_be_bytes([header[5], header[6], header[7], header[8]]);
+            let mut payload = vec![0_u8; length as usize];
+            self.far.read_exact(&mut payload).unwrap();
+            match header[0] {
+                PEER_DATA if has == Some(stream) => {
+                    self.unread += 1;
+                    assert!(
+                        self.unread <= RELEASED_WINDOW,
+                        "a frame past what a released reader holds: it ends the connection here"
+                    );
+                    // Taken at once after it was counted: the reader is
+                    // slow by how late it gives the credit back, below.
+                    self.took.extend_from_slice(&payload);
+                }
+                PEER_FIN if has == Some(stream) => self.finished = true,
+                PEER_CREDIT if has == Some(stream) => {
+                    let more = u32::from_be_bytes(payload.clone().try_into().unwrap()) as usize;
+                    let room = RELEASED_WINDOW - self.credit;
+                    self.credit += room.min(more);
+                }
+                _ => {}
+            }
+            (header[0], stream, payload)
+        }
+
+        /// Takes what arrived: 8 frames' credit back each 8 taken.
+        fn take(&mut self, stream: u32) {
+            while self.unread > 0 {
+                self.unread -= 1;
+                self.owed += 1;
+                if self.owed as usize >= RELEASED_WINDOW / 2 {
+                    let owed = self.owed.to_be_bytes();
+                    self.say(PEER_CREDIT, stream, &owed);
+                    self.owed = 0;
+                }
+            }
+        }
+    }
+
+    fn flood(frames: usize) -> Vec<u8> {
+        (0..frames * MAX_CHUNK).map(|at| (at / 251) as u8).collect()
+    }
+
+    /// A writer of this build floods a reader of a released build, which
+    /// holds 16 frames and ends the whole connection at a 17th: the writer
+    /// keeps to 16 unread because that reader never says it holds more, the
+    /// bytes arrive whole, and the connection goes on. The released end
+    /// accepted the stream here; this build's first credit for it changes
+    /// nothing at an end whose window is 16.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_writer_keeps_to_what_a_released_reader_holds() {
+        let (near, far) = LocalStream::pair().unwrap();
+        let (dialer, _accepts) = Pipe::start(near.into(), true).unwrap();
+        let sent = flood(4 * WINDOW);
+        let (mut send, _recv) = dialer.open(0).unwrap();
+        let writing = {
+            let sent = sent.clone();
+            tokio::spawn(async move {
+                send.write_all(&sent).await.unwrap();
+                send.shutdown().await.unwrap();
+            })
+        };
+        let total = sent.len();
+        let took = tokio::task::spawn_blocking(move || {
+            let mut released = Released::greeted(far);
+            assert_eq!(released.next(None).0, PEER_OPEN);
+            while !released.finished {
+                // Everything it may be sent before it gives any credit back
+                // has arrived, or the stream ended: a 17th frame would be
+                // read here, before this end said anything more.
+                while released.unread < RELEASED_WINDOW
+                    && !released.finished
+                    && released.took.len() < total
+                {
+                    released.next(Some(1));
+                }
+                if released.took.len() == total && !released.finished {
+                    released.next(Some(1));
+                }
+                released.take(1);
+            }
+            released
+        });
+        within("the flood", writing).await.unwrap();
+        // Held to the end: its carrier going would end the connection.
+        let released = within("the released reader", took).await.unwrap();
+        assert!(released.took == sent, "the bytes differ");
+        assert!(dialer.ended().is_none(), "the connection ended");
+    }
+
+    /// The reverse: a writer of a released build floods a reader of this
+    /// build. It starts with 16 credits and takes of this reader's first
+    /// credit only what it had used, so it never holds more than 16; the
+    /// bytes arrive whole and the connection goes on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_released_writer_floods_a_reader_of_this_build() {
+        let (near, far) = LocalStream::pair().unwrap();
+        let (acceptor, mut accepts) = Pipe::start(near.into(), false).unwrap();
+        let sent = flood(4 * WINDOW);
+        let writing = {
+            let sent = sent.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut released = Released::greeted(far);
+                released.say(PEER_OPEN, 1, &[0; 4]);
+                for chunk in sent.chunks(MAX_CHUNK) {
+                    while released.credit == 0 {
+                        released.next(Some(1));
+                    }
+                    released.credit -= 1;
+                    released.say(PEER_DATA, 1, chunk);
+                }
+                released.say(PEER_FIN, 1, &[]);
+                released
+            })
+        };
+        let (_send, mut recv) = within("the stream", accepts.recv()).await.unwrap();
+        let mut took = Vec::new();
+        within("the flood", recv.read_to_end(&mut took))
+            .await
+            .unwrap();
+        let _released = within("the released writer", writing).await.unwrap();
+        assert!(took == sent, "the bytes differ");
+        assert!(acceptor.ended().is_none(), "the connection ended");
+    }
+
+    /// This build's first credit meets a released end that does not have
+    /// the stream, in both orders, and the connection goes on: an acceptor
+    /// that refused the open (it answers a stop and a finish and keeps no
+    /// entry), and an opener that let its stream go before the credit
+    /// arrived. A released end drops a credit for a stream it does not
+    /// have; a stream after each still carries bytes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_first_credit_for_a_stream_a_released_end_does_not_have_is_dropped() {
+        // The released end refuses this build's open.
+        let (near, far) = LocalStream::pair().unwrap();
+        let (dialer, _accepts) = Pipe::start(near.into(), true).unwrap();
+        let (mut refused, mut refused_recv) = dialer.open(0).unwrap();
+        let (mut kept, _kept_recv) = dialer.open(0).unwrap();
+        let released = tokio::task::spawn_blocking(move || {
+            let mut released = Released::greeted(far);
+            assert_eq!(released.next(None), (PEER_OPEN, 1, vec![0; 4]));
+            released.say(PEER_STOP, 1, &[]);
+            released.say(PEER_FIN, 1, &[]);
+            // The credit for the stream it refused, and the second open
+            // with its credit: none is a frame it ends the connection on.
+            let mut heard = Vec::new();
+            while released.took.is_empty() {
+                let (kind, stream, _) = released.next(Some(3));
+                heard.push((kind, stream));
+            }
+            (heard, released)
+        });
+        // This end's reader of the refused stream reads: its first credit
+        // goes to an end that has no such stream.
+        let mut nothing = Vec::new();
+        within(
+            "the refused stream's end",
+            refused_recv.read_to_end(&mut nothing),
+        )
+        .await
+        .unwrap();
+        until("the refusal", || dialer.streams() == 1).await;
+        assert!(refused.write_all(b"no").await.is_err() || refused.flush().await.is_err());
+        kept.write_all(b"yes").await.unwrap();
+        let (heard, released) = within("the released end", released).await.unwrap();
+        assert!(heard.contains(&(PEER_CREDIT, 1)), "{heard:?}");
+        assert_eq!(released.took, b"yes");
+        assert!(dialer.ended().is_none(), "the connection ended");
+
+        // The released end opened a stream and let it go at once.
+        let (near, far) = LocalStream::pair().unwrap();
+        let (acceptor, mut accepts) = Pipe::start(near.into(), false).unwrap();
+        let released = tokio::task::spawn_blocking(move || {
+            let mut released = Released::greeted(far);
+            released.say(PEER_OPEN, 1, &[0; 4]);
+            released.say(PEER_FIN, 1, &[]);
+            released.say(PEER_STOP, 1, &[]);
+            // This build's credit for the stream that is gone.
+            let mut heard = Vec::new();
+            while !heard.contains(&(PEER_CREDIT, 1)) {
+                let (kind, stream, _) = released.next(None);
+                heard.push((kind, stream));
+            }
+            released.say(PEER_OPEN, 3, &[0; 4]);
+            released.say(PEER_DATA, 3, b"yes");
+            released
+        });
+        let (_gone_send, mut gone) = within("the stream let go", accepts.recv()).await.unwrap();
+        let mut nothing = Vec::new();
+        within("its end", gone.read_to_end(&mut nothing))
+            .await
+            .unwrap();
+        assert!(nothing.is_empty());
+        let (_send, mut recv) = within("the next stream", accepts.recv()).await.unwrap();
+        let mut yes = [0_u8; 3];
+        within("its bytes", recv.read_exact(&mut yes))
+            .await
+            .unwrap();
+        assert_eq!(&yes, b"yes");
+        let _released = within("the released end", released).await.unwrap();
+        assert!(acceptor.ended().is_none(), "the connection ended");
+    }
+
+    /// Two ends of this build reach the whole window on a stream either of
+    /// them opens, in both directions: each writer has [`FIRST`] frames
+    /// while nobody read, and [`WINDOW`] once its reader reads, which a
+    /// read that waits before any frame arrived already is. With the
+    /// window a writer sends [`WINDOW`] frames to a reader that takes one
+    /// byte, and has no credit left.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_ends_of_this_build_reach_the_whole_window_on_a_stream_either_opens() {
+        let (dialer, mut dialer_accepts, acceptor, mut acceptor_accepts) = joined();
+        for from_dialer in [true, false] {
+            let (opener, accepts) = match from_dialer {
+                true => (&dialer, &mut acceptor_accepts),
+                false => (&acceptor, &mut dialer_accepts),
+            };
+            let (mut send, mut recv) = opener.open(0).unwrap();
+            let (their_send, mut their_recv) = within("the stream", accepts.recv()).await.unwrap();
+            assert_eq!(send.credit.available_permits(), FIRST);
+            assert_eq!(their_send.credit.available_permits(), FIRST);
+            // Each reader waits for a byte that has not been sent.
+            let reading = tokio::spawn(async move {
+                let mut byte = [0_u8; 1];
+                recv.read_exact(&mut byte).await.map(|_| recv)
+            });
+            let their_reading = tokio::spawn(async move {
+                let mut byte = [0_u8; 1];
+                their_recv.read_exact(&mut byte).await.map(|_| their_recv)
+            });
+            until("each writer's whole window", || {
+                send.credit.available_permits() == WINDOW
+                    && their_send.credit.available_permits() == WINDOW
+            })
+            .await;
+            let chunk = vec![7_u8; MAX_CHUNK];
+            for _ in 0..WINDOW {
+                within("a frame of the window", send.write_all(&chunk))
+                    .await
+                    .unwrap();
+            }
+            within("the window's last frame", send.flush())
+                .await
+                .unwrap();
+            // The reader took one byte of the first frame and gave nothing
+            // back for it: the next frame waits for its reader.
+            let _their_recv = within("the first byte", their_reading)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(send.credit.available_permits(), 0);
+            reading.abort();
+        }
+    }
+
+    /// A stream nobody read holds [`FIRST`] frames against any writer: an
+    /// end that fills every place this end has for its streams, each to
+    /// that many, is carried, and one frame more on a stream nobody read
+    /// ends the connection, as one past a window does on a stream that is
+    /// read. So what waits to be accepted is bounded by a count, 144
+    /// streams of 16 frames, before this end's reader said anything.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_nobody_read_holds_what_every_writer_starts_with() {
+        use std::io::Write;
+        let (near, mut far) = LocalStream::pair().unwrap();
+        let (acceptor, mut accepts) = Pipe::start(near.into(), false).unwrap();
+        let last = 2 * MAX_THEIRS as u32 - 1;
+        let filling = tokio::task::spawn_blocking(move || {
+            far.write_all(&frame(HELLO, 0, &[VERSION])).unwrap();
+            for opened in 0..MAX_THEIRS as u32 {
+                let stream = 2 * opened + 1;
+                far.write_all(&frame(PEER_OPEN, stream, &[0; 4])).unwrap();
+                for _ in 0..FIRST {
+                    far.write_all(&frame(PEER_DATA, stream, &[stream as u8]))
+                        .unwrap();
+                }
+            }
+            far
+        });
+        let mut far = within("the filling end", filling).await.unwrap();
+        // The last stream opened is the last one handed over, with every
+        // frame before it taken: all of them were held.
+        let mut held = Vec::new();
+        for _ in 0..MAX_THEIRS {
+            held.push(within("a stream", accepts.recv()).await.unwrap());
+        }
+        assert_eq!(acceptor.streams(), MAX_THEIRS);
+        let (_send, mut recv) = held.pop().unwrap();
+        let mut bytes = [0_u8; FIRST];
+        within("the last stream's frames", recv.read_exact(&mut bytes))
+            .await
+            .unwrap();
+        assert_eq!(bytes, [last as u8; FIRST]);
+        assert!(acceptor.ended().is_none(), "the connection ended");
+        far.write_all(&frame(PEER_DATA, 1, &[1])).unwrap();
+        until("the connection to end", || acceptor.ended().is_some()).await;
+    }
+
+    /// A carrier's writing side that writes nothing while it is held.
+    struct Gated {
+        to: LocalStream,
+        held: Arc<(Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl io::Write for Gated {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let (held, released) = &*self.held;
+            let mut held = lock(held);
+            while *held {
+                held = released
+                    .wait(held)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            drop(held);
+            io::Write::write(&mut self.to, bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            io::Write::flush(&mut self.to)
+        }
+    }
+
+    /// Readers that each take a whole window while this end's carrier
+    /// writes nothing owe a credit for each [`CREDIT_EVERY`] frames, all
+    /// waiting at once: more streams than the 16 whose credits filled the
+    /// 256 answers an end was once held to. The connection stays, every
+    /// writer has its window back once the carrier writes again, and a new
+    /// stream is carried.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn readers_quicker_than_their_carrier_keep_the_connection() {
+        const STREAMS: usize = 24;
+        const _: () = assert!(STREAMS * (WINDOW / CREDIT_EVERY) > 256);
+        let (near, far) = LocalStream::pair().unwrap();
+        let (dialer, _dialer_accepts) = Pipe::start(near.into(), true).unwrap();
+        let held = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let end = far.shutdown_handle();
+        let carrier = Carrier::new(
+            far.duplicate(),
+            Gated {
+                to: far,
+                held: Arc::clone(&held),
+            },
+            move || end.shutdown(),
+        );
+        let (acceptor, mut accepts) = Pipe::start(carrier, false).unwrap();
+        let chunk = vec![7_u8; MAX_CHUNK];
+        let mut writers = Vec::new();
+        let mut readers = Vec::new();
+        for _ in 0..STREAMS {
+            let (mut send, recv) = dialer.open(0).unwrap();
+            let (their_send, mut their_recv) = within("the stream", accepts.recv()).await.unwrap();
+            // The reader's first read gives the window; the rest of it is
+            // then written with nothing more read.
+            send.write_all(&chunk).await.unwrap();
+            let mut byte = [0_u8; 1];
+            within("the first byte", their_recv.read_exact(&mut byte))
+                .await
+                .unwrap();
+            for _ in 1..WINDOW {
+                within("a frame of the window", send.write_all(&chunk))
+                    .await
+                    .unwrap();
+            }
+            within("the window's last frame", send.flush())
+                .await
+                .unwrap();
+            assert_eq!(send.credit.available_permits(), 0);
+            writers.push((send, recv));
+            readers.push((their_send, their_recv));
+        }
+        *lock(&held.0) = true;
+        let mut rest = vec![0_u8; WINDOW * MAX_CHUNK - 1];
+        for (_, their_recv) in &mut readers {
+            within("a held window", their_recv.read_exact(&mut rest))
+                .await
+                .unwrap();
+        }
+        assert!(acceptor.ended().is_none(), "the connection ended");
+        *lock(&held.0) = false;
+        held.1.notify_all();
+        until("every writer's window", || {
+            writers
+                .iter()
+                .all(|(send, _)| send.credit.available_permits() == WINDOW)
+        })
+        .await;
+        let (mut send, _recv) = dialer.open(0).unwrap();
+        send.write_all(b"after").await.unwrap();
+        let (_their_send, mut their_recv) =
+            within("a stream after it", accepts.recv()).await.unwrap();
+        let mut after = [0_u8; 5];
+        within("its bytes", their_recv.read_exact(&mut after))
+            .await
+            .unwrap();
+        assert_eq!(&after, b"after");
+        assert!(dialer.ended().is_none() && acceptor.ended().is_none());
+    }
+
+    /// The room for streams that wait to be accepted is full only behind an
+    /// end that opened and let go that many unaccepted: the next one it
+    /// opens is refused, both its directions over, the connection goes on,
+    /// the ones that waited are all handed over, and the log is told of the
+    /// first refusal of an episode, not of each.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_past_the_room_to_wait_in_is_refused_and_said_once() {
+        let (near, far) = LocalStream::pair().unwrap();
+        let (acceptor, mut accepts) = Pipe::start(near.into(), false).unwrap();
+        let refused = [2 * MAX_THEIRS as u32 + 1, 2 * MAX_THEIRS as u32 + 3];
+        let opening = tokio::task::spawn_blocking(move || {
+            let mut released = Released::greeted(far);
+            // Opened and let go, so none holds a place among the streams,
+            // and each still waits to be accepted.
+            for opened in 0..MAX_THEIRS as u32 {
+                let stream = 2 * opened + 1;
+                released.say(PEER_OPEN, stream, &[0; 4]);
+                released.say(PEER_FIN, stream, &[]);
+                released.say(PEER_STOP, stream, &[]);
+            }
+            let mut heard = Vec::new();
+            for stream in refused {
+                released.say(PEER_OPEN, stream, &[0; 4]);
+                while !(heard.contains(&(PEER_STOP, stream)) && heard.contains(&(PEER_FIN, stream)))
+                {
+                    let (kind, stream, _) = released.next(None);
+                    heard.push((kind, stream));
+                }
+            }
+            released
+        });
+        let mut released = within("the opening end", opening).await.unwrap();
+        assert!(acceptor.shared.peer.unaccepted.load(Ordering::SeqCst));
+        assert!(acceptor.ended().is_none(), "the connection ended");
+        for _ in 0..MAX_THEIRS {
+            within("a stream that waited", accepts.recv())
+                .await
+                .unwrap();
+        }
+        // Room again: the next open is handed over, and a refusal after it
+        // would be a new episode.
+        let next = 2 * MAX_THEIRS as u32 + 5;
+        released.say(PEER_OPEN, next, &[0; 4]);
+        released.say(PEER_DATA, next, b"yes");
+        let (_send, mut recv) = within("the next stream", accepts.recv()).await.unwrap();
+        let mut yes = [0_u8; 3];
+        within("its bytes", recv.read_exact(&mut yes))
+            .await
+            .unwrap();
+        assert_eq!(&yes, b"yes");
+        assert!(!acceptor.shared.peer.unaccepted.load(Ordering::SeqCst));
     }
 
     /// An end that opens past what this end holds a place for is refused
@@ -1260,7 +1947,12 @@ mod tests {
             offered.load(std::sync::atomic::Ordering::Acquire) == 4
         })
         .await;
-        until("the flood to wait", || waiting(-100) == WINDOW - 1).await;
+        // Its frames wait in the class's places, as many as it has credit
+        // for beside the one the writer holds.
+        until("the flood to wait", || {
+            waiting(-100) == CLASS_ROOM.min(FIRST - 1)
+        })
+        .await;
         keys.write_all(b"k").await.unwrap();
         until("the key to wait", || waiting(100) == 1).await;
         assert_eq!(next(), (PEER_DATA, 1));
