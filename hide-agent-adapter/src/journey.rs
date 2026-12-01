@@ -126,7 +126,7 @@ const fn requests_per_turn(start: super::LaunchDialect) -> u32 {
     match start {
         Grok => 4,
         Omp => 4,
-        Claude | Codex | OpenCode | Pi | Cursor | Antigravity => REQUESTS_PER_TURN,
+        Claude | Codex | Pi | Cursor | Antigravity => REQUESTS_PER_TURN,
     }
 }
 
@@ -427,7 +427,6 @@ pub fn journey_contract() -> impl Iterator<Item = JourneyAdapter> {
                 | super::SessionFormat::Grok
                 | super::SessionFormat::Omp
                 | super::SessionFormat::Cursor
-                | super::SessionFormat::OpenCode
                 | super::SessionFormat::Antigravity => JourneyTitle::Automatic,
             });
         JourneyAdapter {

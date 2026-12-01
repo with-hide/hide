@@ -1,6 +1,6 @@
 //! Agent definition files through the core (PRD engine-bundle-3-core-owns
 //! B1, B21, B24): with the development switch off nothing is read and
-//! `hide agent catalog` and the kinds a spawn starts are the seven agents
+//! `hide agent catalog` and the kinds a spawn starts are the six agents
 //! they were; on, the catalog lists every built-in and operator definition
 //! with its source and screen rules, and each file left out with why.
 
@@ -8,15 +8,7 @@ use super::*;
 use hide_agent_adapter::definition::{Catalog, UserFile, builtins};
 use serde_json::Value;
 
-const SEVEN: [&str; 7] = [
-    "claude-code",
-    "codex",
-    "grok",
-    "opencode",
-    "pi",
-    "omp",
-    "antigravity",
-];
+const SIX: [&str; 6] = ["claude-code", "codex", "grok", "pi", "omp", "antigravity"];
 /// The fields every catalog row carried before definitions existed.
 const ROW_FIELDS: [&str; 17] = [
     "agent",
@@ -57,11 +49,11 @@ fn row<'a>(catalog: &'a Value, id: &str) -> &'a Value {
 }
 
 #[test]
-fn with_the_switch_off_the_catalog_and_spawn_keep_the_seven_agents_and_nothing_is_read() {
+fn with_the_switch_off_the_catalog_and_spawn_keep_the_six_agents_and_nothing_is_read() {
     let mut runtime = runtime();
     let node = crate::node::TEST_NODE;
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
-    assert_eq!(ids(&catalog), SEVEN);
+    assert_eq!(ids(&catalog), SIX);
     for item in catalog["items"].as_array().unwrap() {
         let mut fields: Vec<&str> = item
             .as_object()
@@ -90,13 +82,13 @@ fn with_the_switch_off_the_catalog_and_spawn_keep_the_seven_agents_and_nothing_i
         ]
     );
     // A spawn starts the same kinds; a definition-only agent is not one.
-    for id in SEVEN {
+    for id in SIX {
         assert!(hide_agent_adapter::start_kind(id).is_some(), "{id}");
     }
     for id in builtins().iter().map(|definition| definition.id.as_str()) {
         assert_eq!(
             hide_agent_adapter::start_kind(id).is_some(),
-            SEVEN.contains(&id),
+            SIX.contains(&id),
             "{id}"
         );
     }
@@ -129,11 +121,7 @@ fn with_the_switch_on_the_catalog_lists_every_definition_its_source_and_rules_an
     let catalog = runtime.agent_catalog(node, None, true).unwrap();
     let listed = ids(&catalog);
     assert_eq!(listed.len(), builtins().len() + 1);
-    assert_eq!(
-        &listed[..7],
-        SEVEN,
-        "the seven keep their order and come first"
-    );
+    assert_eq!(&listed[..6], SIX, "the six keep their order and come first");
     assert!(listed.contains(&"gemini".to_owned()) && listed.contains(&"mypi".to_owned()));
 
     let gemini = row(&catalog, "gemini");

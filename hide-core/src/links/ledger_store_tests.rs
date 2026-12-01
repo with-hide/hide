@@ -1203,7 +1203,6 @@ fn record_fallbacks_use_the_sessions_title_for_every_supported_agent() {
         ("claude", "Claude"),
         ("codex", "Codex"),
         ("grok", "grok"),
-        ("opencode", "OpenCode"),
         ("pi", "pi"),
         ("omp", "omp"),
         ("cursor", "cursor"),
@@ -1556,7 +1555,7 @@ fn a_mixed_device_tree_groups_descendant_prs_under_the_direct_child() {
     };
     let grandchild = SessionIdentity {
         device_id: "device-a".into(),
-        agent: "opencode".into(),
+        agent: "pi".into(),
         session_id: "grandchild".into(),
     };
     for (session, parent, at) in [
@@ -1629,7 +1628,7 @@ fn a_mixed_device_tree_groups_descendant_prs_under_the_direct_child() {
             })
             .unwrap();
     }
-    store.connection.execute("INSERT INTO ledger_outputs VALUES('device-a','opencode','grandchild','pr','acme/app',12,'child PR','https://github.com/acme/app/pull/12','open',1200,1200)", []).unwrap();
+    store.connection.execute("INSERT INTO ledger_outputs VALUES('device-a','pi','grandchild','pr','acme/app',12,'child PR','https://github.com/acme/app/pull/12','open',1200,1200)", []).unwrap();
     for state in ["open", "ci_failed", "closed", "merged"] {
         store
             .connection
@@ -2783,7 +2782,7 @@ fn a_goal_command_is_marked_only_in_the_agents_that_have_it() {
         assert!(shown.goal_command, "{agent}");
         assert_eq!(shown.text, "출시 전 검수");
     }
-    let shown = shown_request("opencode", request("/goal 출시 전 검수"));
+    let shown = shown_request("pi", request("/goal 출시 전 검수"));
     assert!(!shown.goal_command);
     assert_eq!(shown.text, "/goal 출시 전 검수");
 }

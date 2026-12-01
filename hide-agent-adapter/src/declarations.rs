@@ -7,12 +7,6 @@ const GROK_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     would_change: "Prove a model-context delivery path on the real agent, implement it and add installed-host and journey fixtures.",
 };
 
-const OPENCODE_AI_ABSENCE: CapabilityAbsence = CapabilityAbsence {
-    reason: "OpenCode's default agent has every tool and its CLI documents no mode that makes a scripted call read-only, so Hide AI lists it and asks it nothing.",
-    evidence: "docs/AI_PROVIDERS.md#the-text-mode-clis",
-    would_change: "Prove a documented read-only mode against the real CLI and write its backend.",
-};
-
 const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
     reason: "Cursor is retired from active support; only historical conversation reading remains.",
     evidence: "docs/agent-hooks.md",
@@ -149,37 +143,6 @@ const GROK_UPDATES: &[UpdateRoute] = &[
     },
 ];
 
-// "`opencode upgrade [target]` ... `--method`: curl, npm, pnpm, bun, brew":
-// OpenCode updates itself for every way it is installed that it knows.
-const OPENCODE_UPGRADE: &str = "https://opencode.ai/docs/cli/#upgrade";
-const OPENCODE_UPDATES: &[UpdateRoute] = &[
-    // "The install script installs OpenCode to `$HOME/.opencode/bin`."
-    UpdateRoute {
-        method: InstallMethod::Installer(&[".opencode/bin/opencode"]),
-        systems: Systems::MacOsAndLinux,
-        command: "opencode upgrade",
-        source: OPENCODE_UPGRADE,
-    },
-    UpdateRoute {
-        method: InstallMethod::Npm("opencode-ai"),
-        systems: Systems::Every,
-        command: "opencode upgrade",
-        source: OPENCODE_UPGRADE,
-    },
-    UpdateRoute {
-        method: InstallMethod::Bun("opencode-ai"),
-        systems: Systems::Every,
-        command: "opencode upgrade",
-        source: OPENCODE_UPGRADE,
-    },
-    UpdateRoute {
-        method: InstallMethod::Homebrew("opencode"),
-        systems: Systems::MacOsAndLinux,
-        command: "opencode upgrade",
-        source: OPENCODE_UPGRADE,
-    },
-];
-
 const PI_UPDATES: &[UpdateRoute] = &[
     // The installer writes its launcher to `~/.pi/agent/bin/pi` and links
     // it from a folder on `PATH`; "The installer pins all dependencies and
@@ -278,10 +241,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         hook: HookInstall::Runtime(HookDialect::ClaudeCode),
         guidance: Support::Supported(ContextRoute::NativeHook(HookDialect::ClaudeCode)),
         engine_kind: "claude",
-        ai: Support::Supported(AiProvider {
-            id: "claude",
-            requests: Support::Supported(()),
-        }),
+        ai: Support::Supported(AiProvider { id: "claude" }),
         default_on: true,
         prompt_hook: Some(PromptHook {
             dialect: HookDialect::ClaudeCode,
@@ -311,7 +271,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
             marker: &["❯"],
-            trailer: 0,
             under: None,
             // A suggestion such as `Try "…"` or the next prompt it predicts,
             // which changes from screen to screen, always dim.
@@ -388,10 +347,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         hook: HookInstall::Runtime(HookDialect::Codex),
         guidance: Support::Supported(ContextRoute::NativeHook(HookDialect::Codex)),
         engine_kind: "codex",
-        ai: Support::Supported(AiProvider {
-            id: "codex",
-            requests: Support::Supported(()),
-        }),
+        ai: Support::Supported(AiProvider { id: "codex" }),
         default_on: true,
         prompt_hook: Some(PromptHook {
             dialect: HookDialect::Codex,
@@ -421,7 +377,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         composer: Support::Supported(Composer {
             region: Region::ToBlank,
             marker: &["›"],
-            trailer: 0,
             under: None,
             empty: &[Placeholder {
                 text: "Ask Codex to do anything",
@@ -488,10 +443,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         hook: HookInstall::Guidance(GuidanceDialect::Grok),
         guidance: Support::Unsupported(GROK_CONTEXT_ABSENCE),
         engine_kind: "grok",
-        ai: Support::Supported(AiProvider {
-            id: "grok",
-            requests: Support::Supported(()),
-        }),
+        ai: Support::Supported(AiProvider { id: "grok" }),
         default_on: false,
         // The prompt hook records submission and recognizes a bell; its
         // output is discarded. Tool and turn-end hooks carry the letters.
@@ -529,7 +481,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
             // `> ` on a console Grok takes for Windows' legacy one, which a
             // pane on Windows is (`glyphs::prompt_arrow`).
             marker: &["❯", ">"],
-            trailer: 0,
             under: None,
             // The next prompt Grok predicts after a turn, drawn as ghost text
             // in an empty composer (`ghost_text_style`, always italic); its
@@ -588,129 +539,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         logo_id: "grok",
     },
     AgentAdapter {
-        key: AgentId::OpenCode,
-        fake_home: journey::FakeHome::Proven {
-            key_env: "JOURNEY_FAKE_KEY",
-            auto_update: journey::AutoUpdate::Config {
-                path: ".config/opencode/opencode.json",
-                key: "update",
-                value: "\"disable\"",
-            },
-            evidence: "https://opencode.ai/v2/docs/config/",
-        },
-        id: defs::OPENCODE.id,
-        label: defs::OPENCODE.name,
-        picker_label: "OpenCode",
-        sidebar_label: Some("OpenCode"),
-        aliases: defs::OPENCODE.aliases,
-        executables: defs::OPENCODE.executables,
-        minimum: Some(MinimumVersion {
-            // Windows loaded the plugin on 1.18.35; 1.18.30's shapes are
-            // proven on macOS and Linux only.
-            version: "1.18.35",
-            evidence: "docs/agent-hooks.md#the-oldest-version-of-each-agent",
-        }),
-        skill_location: SkillLocation::Shared,
-        skill_also_reads: &[],
-        hook: HookInstall::Plugin(PluginDialect::OpenCode),
-        guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
-        engine_kind: "opencode",
-        ai: Support::Supported(AiProvider {
-            id: "opencode",
-            requests: Support::Unsupported(OPENCODE_AI_ABSENCE),
-        }),
-        default_on: false,
-        prompt_hook: Some(PromptHook {
-            dialect: HookDialect::OpenCode,
-            context: true,
-        }),
-        guard: Some(HookDialect::OpenCode),
-        subagent_counts: Some(HookDialect::OpenCode),
-        memory: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::OpenCode)),
-        // A bell's Enter in OpenCode's session picker opens another session
-        // (measured 2026-10-07); letters reach it on its next prompt instead.
-        bell: false,
-        scenes: scene_declarations::OPENCODE,
-        bell_names_inbox: false,
-        bell_echo: None,
-        turn_end_letters: None,
-        tool_letters: Some(HookDialect::OpenCode),
-        session: Some(SessionFormat::OpenCode),
-        sleep: Some(LaunchDialect::OpenCode),
-        fork: Some(LaunchDialect::OpenCode),
-        resume: Some(LaunchDialect::OpenCode),
-        conversation: Some(SessionFormat::OpenCode),
-        titles: Support::Supported(SessionFormat::OpenCode),
-        thread: Support::Supported(ThreadReading {
-            format: SessionFormat::OpenCode,
-            absent: &[],
-        }),
-        // The last line inside the bar is the agent and model, never input.
-        composer: Support::Supported(Composer {
-            region: Region::Bar {
-                side: '┃',
-                close: '╹',
-            },
-            marker: &[],
-            trailer: 1,
-            under: None,
-            empty: &[Placeholder {
-                text: "Ask anything…",
-                style: Style::Rgb(128, 128, 128),
-                cut: false,
-            }],
-            // (`tests/fixtures/composer/opencode-3-pasted.ansi`; a 18-line brief
-            // showed `~18 lines` on Windows, agent journey run 41951563729)
-            pasted: Some(PasteMark {
-                words: "[Pasted ~{count} lines]",
-                count: LineCount::Lines,
-            }),
-        }),
-        // OpenCode 2.0.29 submits a `--prompt=<prompt>` as soon as its model
-        // list arrives, without waiting for the configuration that names the
-        // operator's model, so a start that loses that race sends the prompt
-        // to the first model of the list, its own free hosted one (macOS
-        // agent journey, run 41415065150, 2026-11-02); its brief is typed.
-        input: TYPED_ONLY,
-        start: Some(LaunchDialect::OpenCode),
-        find: None,
-        usage: UsageDeclaration {
-            limits: LimitDeclaration {
-                five_hour: absent(
-                    AbsenceKind::Excluded,
-                    "Reading limits requires credentials outside the supported usage boundary.",
-                    "An official delegated usage reader becomes available.",
-                ),
-                weekly: absent(
-                    AbsenceKind::Excluded,
-                    "Reading limits requires credentials outside the supported usage boundary.",
-                    "An official delegated usage reader becomes available.",
-                ),
-                scoped: absent(
-                    AbsenceKind::Excluded,
-                    "Reading limits requires credentials outside the supported usage boundary.",
-                    "An official delegated usage reader becomes available.",
-                ),
-                monthly: absent(
-                    AbsenceKind::Excluded,
-                    "Reading limits requires credentials outside the supported usage boundary.",
-                    "An official delegated usage reader becomes available.",
-                ),
-            },
-            tokens: Support::Supported(TokenSource::OpenCodeParts),
-            cost: Support::Supported(CostBasis::Recorded),
-            models: Support::Supported(ModelFrom::UsageRecord),
-            attribution: Attribution {
-                session: Support::Supported(AttributionFrom::UsageRecord),
-                project: Support::Supported(AttributionFrom::UsageRecord),
-            },
-        },
-        doc_url: "https://opencode.ai/docs/skills/",
-        install_url: "https://opencode.ai/docs/",
-        updates: OPENCODE_UPDATES,
-        logo_id: "opencode",
-    },
-    AgentAdapter {
         key: AgentId::Pi,
         fake_home: journey::FakeHome::Proven {
             key_env: "JOURNEY_FAKE_KEY",
@@ -735,10 +563,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         hook: HookInstall::Plugin(PluginDialect::Pi),
         guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Pi)),
         engine_kind: "pi",
-        ai: Support::Supported(AiProvider {
-            id: "pi",
-            requests: Support::Supported(()),
-        }),
+        ai: Support::Supported(AiProvider { id: "pi" }),
         default_on: false,
         prompt_hook: Some(PromptHook {
             dialect: HookDialect::Pi,
@@ -771,7 +596,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
             marker: &[],
-            trailer: 0,
             under: None,
             empty: &[],
             // (`tests/fixtures/composer/pi-3-pasted.ansi`)
@@ -848,10 +672,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         hook: HookInstall::Plugin(PluginDialect::Omp),
         guidance: Support::Supported(ContextRoute::PluginPrompt(PluginDialect::Omp)),
         engine_kind: "omp",
-        ai: Support::Supported(AiProvider {
-            id: "omp",
-            requests: Support::Supported(()),
-        }),
+        ai: Support::Supported(AiProvider { id: "omp" }),
         default_on: false,
         prompt_hook: Some(PromptHook {
             dialect: HookDialect::Omp,
@@ -882,7 +703,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         composer: Support::Supported(Composer {
             region: Region::Line,
             marker: &["╰─"],
-            trailer: 0,
             under: None,
             // The next prompt omp 19 predicts after a turn is ghost text in
             // its theme's `dim` colour with no SGR attribute, and a theme may
@@ -965,10 +785,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         hook: HookInstall::Guidance(GuidanceDialect::Antigravity),
         guidance: Support::Supported(ContextRoute::GuidanceHook(GuidanceDialect::Antigravity)),
         engine_kind: "agy",
-        ai: Support::Supported(AiProvider {
-            id: "antigravity",
-            requests: Support::Supported(()),
-        }),
+        ai: Support::Supported(AiProvider { id: "antigravity" }),
         // On by default like Claude Code and Codex: the operator's amendment
         // to PRD antigravity-first-class B1/D-14 (2026-10-16).
         default_on: true,
@@ -1011,7 +828,6 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
             marker: &[">"],
-            trailer: 0,
             // Its status line, `? for shortcuts` and on its right the mode
             // and the model; a picker, the shortcuts list, a question or any
             // other row drawn there is not its empty prompt

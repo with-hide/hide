@@ -17,10 +17,9 @@ from pathlib import Path
 import shutil
 
 from agent_live_check.protection import ProtectionError, private_directory, write_private
-from agent_live_check.runtime import XDG_FOLDERS
 from agent_live_check.system import WINDOWS, home_env, launcher, temp_env
 
-from . import cells, opencode_service
+from . import cells
 from .local import PROFILE_ROOT, QUIET, agy_onboarded
 
 # omp's setup wizard asks its new onboarding steps over the first prompt of a
@@ -44,11 +43,6 @@ AGENT_ENV = {
     "grok": {},
     "pi": {},
     "omp": {},
-    # OpenCode's XDG folders are the probe's, named for every command so a
-    # `service stop` run outside the pane stays in them, and the mark names
-    # the server it starts as the run's (opencode_service.py).
-    "opencode": {**XDG_FOLDERS, "XDG_CONFIG_HOME": str(opencode_service.CONFIG.parent),
-                 opencode_service.MARK: "."},
 }
 
 # A stand-in asks no folder question, so its start anywhere says nothing of one.
@@ -142,7 +136,7 @@ def runs_as_installed(row, fixture_bin):
     the wrapper, a batch file Hide cannot read, would make the start typed.
     Its environment goes to the daemon instead (share_with_daemon), whose
     panes inherit it; the agents typed by declaration keep the wrapper,
-    whose variables (OpenCode's XDG folders) differ from the daemon's."""
+    whose variables may differ from the daemon's."""
     return WINDOWS and not fixture_bin and (row.get("input") or [None])[0] == "launch_prompt"
 
 

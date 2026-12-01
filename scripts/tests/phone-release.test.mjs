@@ -64,7 +64,7 @@ async function fixture(t, protocol = 2) {
     const type = data === state.live ? state.routes.find(route => route.headers?.['Content-Type'] && new RegExp(route.src).test(address.pathname))?.headers['Content-Type'] : undefined;
     return data.has(path) ? new Response(data.get(path), { headers: {
       ...(csp === undefined ? {} : { 'content-security-policy': state.badHeader ? "script-src *" : csp }),
-      ...(type === undefined ? {} : { 'content-type': state.badType ? 'application/octet-stream' : type }),
+      ...(type === undefined ? {} : { 'content-type': state.badType ? 'application/octet-stream' : state.charset ? `${type}; charset=utf-8` : type }),
     } }) : new Response('missing', { status: 404 });
   };
   const stage = resolve(root, 'new-parent/stage');
@@ -285,6 +285,9 @@ test('each association file is served as JSON, says exactly this app and the pai
   for (const path of ['.well-known/apple-app-site-association', '.well-known/assetlinks.json']) {
     assert.deepEqual(config.routes.filter(route => route.headers && new RegExp(route.src).test(`/${path}`)).map(route => route.headers['Content-Type']), ['application/json']);
   }
+  await confirmPhone(f.stage, f.fetcher);
+  // Vercel adds a charset to a `.json` name's type; the media type is what counts.
+  f.state.charset = true;
   await confirmPhone(f.stage, f.fetcher);
   f.state.badType = true;
   await assert.rejects(confirmPhone(f.stage, f.fetcher), /application\/json/);

@@ -9,7 +9,7 @@ sidebar:
 
 - Linux on an x64 machine: Debian or Ubuntu for the `.deb`, Fedora or another rpm system for the `.rpm`.
 - A desktop distribution. hide needs the libraries every Electron app needs (GTK 3, NSS, ALSA), which the package declares and a desktop system already has.
-- Optional: an agent CLI (Claude Code, Codex, Grok, OpenCode, Pi, omp or Antigravity), installed and signed in, if you want hide to start it.
+- Optional: an agent CLI (Claude Code, Codex, Grok, Pi, omp or Antigravity), installed and signed in, if you want hide to start it.
 - Optional: GitHub's CLI `gh` 2.72.0 or later, signed in, if you want pull requests in hide.
 - Optional: GitLab's CLI `glab` 1.78.0 or later, signed in to gitlab.com, if a project of yours is on gitlab.com and you want its merge requests in hide.
 

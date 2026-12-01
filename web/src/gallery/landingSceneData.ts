@@ -23,15 +23,15 @@ type Words = { title: string; kind: string; detail?: string; pull?: [number, str
 const AGENT_WORDS: Record<string, Words> = {
   a3: { title: `Approve ${ref(431)} and ${ref(436)}?`, kind: "codex", detail: "Both checked. Tests pass." },
   q1: { title: `${ref(433)}: CSV or XLSX for the export?`, kind: "antigravity", detail: "A product call the lead won't make for you." },
-  q2: { title: "Fix the test that broke the export", kind: "opencode" },
+  q2: { title: "Fix the test that broke the export", kind: "pi" },
   e1: { title: "Task detail API", kind: "codex" },
   tn1: { title: "Tidy the meeting notes", kind: "claude" },
   a1: { title: "Split the invoice export in three", kind: "claude", pull: [431, "Export invoices as CSV"] },
   a1c1: { title: "Export invoices as CSV", kind: "codex" },
   a1c2: { title: `Check ${ref(431)} and ${ref(436)}`, kind: "claude" },
   a1c3: { title: "Sort the export by date", kind: "codex", pull: [432, "Sort the export by date"] },
-  a1g1: { title: "Find why the test broke", kind: "opencode" },
-  a1g2: { title: "Add a test for sorted output", kind: "opencode" },
+  a1g1: { title: "Find why the test broke", kind: "pi" },
+  a1g2: { title: "Add a test for sorted output", kind: "pi" },
   a1c4: { title: "Pick the CSV column order", kind: "codex", pull: [434, "Pick the CSV column order"] },
   a1c5: { title: "Name the export file", kind: "codex" },
   a1c6: { title: "Add the export button", kind: "codex", pull: [436, "Add the export button"] },
@@ -234,7 +234,7 @@ export function landingSidebar(nowMs: number, expanded: string[], width: number,
 }
 
 /** What each kind of agent is called when nothing better names it: the provider fallback of Task identity. */
-const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" };
+const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", antigravity: "Antigravity" };
 
 /** A native question's first line, as the row shows it without Hide AI (40 characters with the ellipsis). */
 const NATIVE_QUESTIONS: Record<string, string> = {
@@ -507,7 +507,7 @@ const LANDING_TASKS: { id: string; session: string; title: string; agent: string
   { id: "a1", session: "session-a1", title: "Move the payment retry queue", agent: "claude", share: 0.24, hours: 5.2, children: 4, result: { kind: "working" } },
   { id: "a3", session: "session-a3", title: "Fix the invoice PDF render", agent: "codex", share: 0.16, hours: 3.4, children: 1, result: { kind: "pr", number: 431, state: "open" } },
   { id: "q2", session: "session-q2", title: "Tidy the currency labels", agent: "claude", share: 0.11, hours: 2.1, children: 0, result: { kind: "pr", number: 428, state: "merged" } },
-  { id: "e1", session: "session-e1", title: "Try a faster export", agent: "opencode", share: 0.04, hours: 0.8, children: 0, result: { kind: "none" } },
+  { id: "e1", session: "session-e1", title: "Try a faster export", agent: "pi", share: 0.04, hours: 0.8, children: 0, result: { kind: "none" } },
 ];
 
 /** The record's titles of those tasks' sessions, as the core's link summaries carry them, so their rows read by name. */
@@ -539,9 +539,9 @@ export function landingUsage(nowMs: number): NodeUsage {
     node: "local", agents: [], history: null,
     projects: [{
       workspace_id: "hide", micro_usd: total, days,
-      models: [{ agent: "claude", model: "model-a", micro_usd: share(0.58) }, { agent: "codex", model: "model-c", micro_usd: share(0.34) }, { agent: "opencode", model: null, micro_usd: share(0.08) }],
+      models: [{ agent: "claude", model: "model-a", micro_usd: share(0.58) }, { agent: "codex", model: "model-c", micro_usd: share(0.34) }, { agent: "pi", model: null, micro_usd: share(0.08) }],
       tokens: 48_600_000,
-      agents: [{ agent: "claude", micro_usd: share(0.58) }, { agent: "codex", micro_usd: share(0.34) }, { agent: "opencode", micro_usd: share(0.08) }],
+      agents: [{ agent: "claude", micro_usd: share(0.58) }, { agent: "codex", micro_usd: share(0.34) }, { agent: "pi", micro_usd: share(0.08) }],
       unpriced_agents: [], partial: false, waiting: false, stale: false, limited: false,
       tasks: LANDING_TASKS.map((task) => landingTask(task, total, nowMs)), tasks_total: LANDING_TASKS.length,
       week: { merged_prs: 9, open_prs: 4, missions: 1, mission_reopened: 1, merged_by_day: [1, 2, 0, 2, 1, 2, 1], per_pr: { micro_usd: share(0.06), tokens: 3_100_000, elapsed_ms: 172 * MINUTE, worked_ms: 248 * MINUTE, unpriced: false }, no_result_tasks: 2, no_result_micro_usd: share(0.07), no_result_unpriced: false },
@@ -576,7 +576,7 @@ const MAP_WORDS: Record<string, { title: string; now?: string; ask?: string; kin
   "h-a1c2": { title: `Check ${ref(431)} and ${ref(436)}`, kind: "antigravity" },
   "h-a1c3": { title: "Sort the export by date", now: "Running the tests" },
   "h-a1c4": { title: "Pick the CSV column order" },
-  "h-a1g1": { title: "Add a test for sorted output", now: "Writing the test", kind: "opencode" },
+  "h-a1g1": { title: "Add a test for sorted output", now: "Writing the test", kind: "pi" },
   "h-e1": { title: "Task detail API", now: "Wiring the detail route" },
   "h-q2": { title: "Search the invoices", now: "Pull request merged" },
   "h-r1": { title: "Draft the release notes", now: "Draft done" },

@@ -4935,8 +4935,8 @@ impl Runtime {
                 return true;
             }
         };
-        // A natively proven resume names the reference its proof reads:
-        // OpenCode's session id itself, a file reader's source file.
+        // A natively proven resume names the reference its proof reads: agy's
+        // conversation id itself, a file reader's source file.
         let proof = agent_kind
             .as_deref()
             .and_then(hide_session::Agent::from_kind)

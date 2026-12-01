@@ -591,42 +591,6 @@ fn url_group(cwd: &Path) -> String {
         .collect()
 }
 
-/// OpenCode 2.0.29, run for this sample: two shell commands it ran in the
-/// background, one failing, and a subagent it did not wait on. OpenCode
-/// hands each end to the agent as a `synthetic` message whose metadata says
-/// the job, its state and a command's exit code; it writes no length and no
-/// starting call, so the lines carry none.
-#[test]
-fn opencode_draws_each_background_job_where_it_handed_the_end_over() {
-    let id = "ses_dd10d283bffe9fM4AyWyapa3SC";
-    let mut placed = Placed::new("opencode-2.0.29/opencode.sql", "opencode.sql", id);
-    let folder = placed.home.join(".local/share/opencode");
-    std::fs::create_dir_all(&folder).unwrap();
-    let database = folder.join("opencode.db");
-    rusqlite::Connection::open(&database)
-        .unwrap()
-        .execute_batch(&std::fs::read_to_string(&placed.path).unwrap())
-        .unwrap();
-    placed.path = database;
-    let lines = ends(&placed.updates(Agent::OpenCode))
-        .into_iter()
-        .map(|(line, _)| line)
-        .collect::<Vec<_>>();
-    assert_eq!(
-        lines,
-        [
-            json!(["bg:ses_dd10d1decffeoHJP1JGrUZLpU5", "completed", {"kind": "subagent",
-                "result": "ended", "description": "Reply ready"}, 1796084025904_u64, "ready"]),
-            json!(["bg:sh_22ef2e228002b6q3hfu68y0zVd", "completed", {"kind": "command",
-                "result": "ended", "exit_code": 0, "description": "sleep 2; echo ok"},
-                1796084025905_u64, null]),
-            json!(["bg:sh_22ef2e2280011ls7rUGDThI6HO", "failed", {"kind": "command",
-                "result": "failed", "exit_code": 3, "description": "sleep 4; echo built; exit 3"},
-                1796084025905_u64, null]),
-        ]
-    );
-}
-
 /// omp 18.7.0, run for this sample: two commands it ran as background
 /// jobs, one failing, and a subagent job. omp hands the ends over together
 /// in one `async-result` message whose details name each job, its label and
@@ -684,7 +648,7 @@ fn the_definition_files_say_which_agents_draw_the_line() {
         .filter(|format| format.reports_background_ends())
         .map(|format| format!("{format:?}"))
         .collect::<std::collections::BTreeSet<_>>();
-    let sampled = ["Claude", "Codex", "Grok", "OpenCode", "Omp", "Antigravity"];
+    let sampled = ["Claude", "Codex", "Grok", "Omp", "Antigravity"];
     assert_eq!(declared, sampled.map(str::to_owned).into_iter().collect());
     // Every agent that proves its devices proves their ends.
     for adapter in ADAPTERS {

@@ -156,7 +156,7 @@ A refusal resumes nothing: `holder_renewal_pane_closed` when the pane's record i
 The engine logs `engine.holder_renewed`, `engine.holder_current`, `engine.holder_kept` or `engine.holder_renewal_refused`, and the node `pane_holder.renewed`, `pane_holder.renewal_current`, `pane_holder.renewal_kept` or `pane_holder.renewal_refused` with its outcome.
 A renewed shell has just started, so the wake waits for its first prompt as a start into a new tab does.
 A sleep is not begun while a reopen of the pane runs, and a reopen refuses an asleep pane, so the two never change one pane's holder together.
-A shell pane, an agent still at work, and an agent whose operator turned sleep off are never renewed: their holder takes the new build when the pane closes or the machine restarts, since ending it would end what runs there; an agent that closes its pane to sleep (Grok, OpenCode, Pi, omp) wakes in a new pane, which starts from the current folder already.
+A shell pane, an agent still at work, and an agent whose operator turned sleep off are never renewed: their holder takes the new build when the pane closes or the machine restarts, since ending it would end what runs there; an agent that closes its pane to sleep (Grok, Pi, omp) wakes in a new pane, which starts from the current folder already.
 
 What the renewal does not cover, accepted for with-hide/hide-private#646:
 

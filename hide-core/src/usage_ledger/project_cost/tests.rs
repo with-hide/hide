@@ -125,14 +125,7 @@ fn a_project_s_cost_sums_its_checkouts_calls_of_the_last_seven_days() {
             Some(7_000_000),
         ),
         call("claude", "2026-10-23", "s5", None, "opus", Some(7_000_000)),
-        call(
-            "opencode",
-            "2026-10-21",
-            "s6",
-            Some("/work/hide"),
-            "glm",
-            None,
-        ),
+        call("pi", "2026-10-21", "s6", Some("/work/hide"), "glm", None),
     ];
     let costs = prepare(&calls, false, &projects(), None, today(), 0).unwrap();
     let hide = costs.iter().find(|c| c.workspace_id == "hide").unwrap();
@@ -170,7 +163,7 @@ fn a_project_s_cost_sums_its_checkouts_calls_of_the_last_seven_days() {
     assert_eq!(hide.models[0].model.as_deref(), Some("opus"));
     assert_eq!(
         hide.unpriced_agents,
-        ["opencode"],
+        ["pi"],
         "an agent with no price is named apart"
     );
     let nested = costs.iter().find(|c| c.workspace_id == "nested").unwrap();
@@ -202,25 +195,18 @@ fn a_project_without_calls_has_no_cost() {
 fn an_agent_with_priced_and_unpriced_models_stays_named_apart() {
     let calls = vec![
         call(
-            "opencode",
+            "pi",
             "2026-10-23",
             "s1",
             Some("/work/hide"),
             "sonnet",
             Some(2_000_000),
         ),
-        call(
-            "opencode",
-            "2026-10-23",
-            "s1",
-            Some("/work/hide"),
-            "glm",
-            None,
-        ),
+        call("pi", "2026-10-23", "s1", Some("/work/hide"), "glm", None),
     ];
     let costs = prepare(&calls, false, &projects(), None, today(), 0).unwrap();
     let hide = costs.iter().find(|c| c.workspace_id == "hide").unwrap();
     assert_eq!(hide.micro_usd, 2_000_000);
-    assert_eq!(hide.unpriced_agents, ["opencode"]);
+    assert_eq!(hide.unpriced_agents, ["pi"]);
     assert!(hide.partial, "the unpriced calls leave the total short");
 }

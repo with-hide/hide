@@ -137,9 +137,9 @@ describe("the model a start sends", () => {
     expect(modelToSend({ kind: "terminal", model: null })).toBeNull();
   });
 
-  it("is none for an agent whose start takes no model, even one remembered for it", () => {
-    expect(takesModel("opencode")).toBe(false);
-    expect(modelToSend({ kind: "opencode", model: "remembered" })).toBeNull();
+  it("is none for a kind Hide has no adapter for, even with a model remembered for it", () => {
+    expect(takesModel("aider")).toBe(false);
+    expect(modelToSend({ kind: "aider", model: "remembered" })).toBeNull();
     for (const kind of ["claude", "codex", "grok", "pi", "omp", "agy"] as const) expect(takesModel(kind)).toBe(true);
   });
 });

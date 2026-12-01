@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use hide_agent_adapter::{AccountKey, AccountRef, Profile};
-use hide_session::session_account::{self, AMBIGUOUS, SessionAccountRequest};
+use hide_session::session_account::{self, SessionAccountRequest};
 use hide_session::{Accounts, Agent, RootRefusal};
 
 fn profile(kind: &str, folder: &Path) -> Profile {
@@ -284,78 +284,25 @@ fn a_link_below_a_profile_account_leads_nowhere_while_the_default_account_s_link
     );
 }
 
-/// An OpenCode database at `folder`'s profile place holding `ids`.
-fn opencode_account(folder: &Path, ids: &[&str]) {
-    let database = folder.join("data/opencode/opencode.db");
-    std::fs::create_dir_all(database.parent().unwrap()).unwrap();
-    let sql = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/adapters/opencode-1.18.30/opencode.sql"),
-    )
-    .unwrap();
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute_batch(&sql).unwrap();
-    connection.execute("DELETE FROM session", []).unwrap();
-    for id in ids {
-        connection
-            .execute(
-                "INSERT INTO session (id, project_id, slug, directory, title, version, \
-                 time_created, time_updated) VALUES (?1, 'prj_1', 'otter', '/work/app', 't', \
-                 '1.18.30', 1790989200000, 1790989331000)",
-                [id],
-            )
-            .unwrap();
-    }
-}
-
-fn opencode_of(accounts: &Accounts, id: &str) -> Result<AccountKey, String> {
-    session_account::read(
-        accounts,
-        &SessionAccountRequest {
-            agent: Agent::OpenCode,
-            reference_kind: "id".into(),
-            reference_value: id.into(),
-        },
-    )
-    .map_err(String::from)
-}
-
+/// A node's profile file an earlier build wrote can still hold a profile of
+/// OpenCode, which Hide no longer reads: it registers no account, and every
+/// other profile's account is read as before.
 #[test]
-fn an_opencode_session_belongs_to_the_one_account_whose_database_holds_it() {
+fn a_profile_of_an_agent_hide_no_longer_reads_registers_no_account() {
     let root = tempfile::tempdir().unwrap();
     let root = hide_platform::fs::identity::canonical(root.path()).unwrap();
     let home = root.join("home");
-    let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
-    opencode_account(&a, &["ses_only_in_a", "ses_in_both"]);
-    opencode_account(&b, &["ses_in_both"]);
-    std::fs::create_dir_all(c.join("data/opencode")).unwrap();
-    std::fs::write(c.join("data/opencode/opencode.db"), "not a database").unwrap();
-    // `a` spelled twice is two accounts of one database, read once. A
-    // Windows extended path accepts only its native trailing separator.
-    let a_again = PathBuf::from(format!(
-        "{}{sep}",
-        a.display(),
-        sep = std::path::MAIN_SEPARATOR
-    ));
-    let two = Accounts::new(&home).with_profiles([
-        &profile("opencode", &a),
-        &profile("opencode", &a_again),
-        &profile("opencode", &b),
-    ]);
+    let (gone, kept) = (root.join("gone"), root.join("kept"));
+    let accounts = Accounts::new(&home)
+        .with_profiles([&profile("opencode", &gone), &profile("claude-code", &kept)]);
+    let in_kept = file(&kept.join("projects/-w/s.jsonl"));
 
-    assert_eq!(opencode_of(&two, "ses_only_in_a"), Ok(key(&a)));
-    assert_eq!(opencode_of(&two, "ses_in_both"), Err(AMBIGUOUS.to_owned()));
+    assert_eq!(of(&accounts, Agent::Claude, &in_kept), Ok(key(&kept)));
+    assert_eq!(accounts.default_alone(Agent::Claude), Ok(false));
     assert_eq!(
-        opencode_of(&two, "ses_nowhere"),
-        Err(RootRefusal::Missing.reason().to_owned())
-    );
-    let broken =
-        Accounts::new(&home).with_profiles([&profile("opencode", &c), &profile("opencode", &a)]);
-    let refused = opencode_of(&broken, "ses_only_in_a").unwrap_err();
-    assert_ne!(
-        refused,
-        RootRefusal::Missing.reason(),
-        "a database that cannot be read is no answer"
+        accounts.default_alone(Agent::Codex),
+        Ok(true),
+        "a profile Hide cannot read unsettles no agent it reads"
     );
 }
 

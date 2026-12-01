@@ -107,7 +107,6 @@ body:
         - Not agent-related
         - Claude Code
         - Codex
-        - OpenCode
         - Cursor
         - Grok
         - Pi

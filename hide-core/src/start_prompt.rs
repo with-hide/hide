@@ -70,9 +70,9 @@ pub(crate) fn launched(
 
 /// The words a start carries its first input in ([`launched`], or a
 /// launched record's saved words), as the arguments the start adds and the
-/// last word, the input itself (`--prompt=<text>` for OpenCode's form): the
-/// engine reads that word from a file of the pane's machine rather than
-/// typing it into the shell (`AgentLaunch::prompt`).
+/// last word, the input itself: the engine reads that word from a file of
+/// the pane's machine rather than typing it into the shell
+/// (`AgentLaunch::prompt`).
 pub(crate) fn split_carried(mut words: Vec<String>) -> (Vec<String>, Option<String>) {
     let prompt = words.pop();
     (words, prompt)
@@ -283,8 +283,8 @@ mod tests {
             let native: Vec<String> = native.iter().map(|word| (*word).to_owned()).collect();
             launched(kind, &native, prompt, Some(&by_name))
         };
-        // Typed by default: OpenCode, Pi, Cursor and agy declare no launch.
-        for kind in ["opencode", "pi", "cursor", "antigravity"] {
+        // Typed by default: Pi, Cursor and agy declare no launch.
+        for kind in ["pi", "cursor", "antigravity"] {
             assert_eq!(words(kind, &[], "go"), Ok(None), "{kind}");
         }
         assert!(matches!(

@@ -105,8 +105,6 @@ pub enum SuggestionsAi {
     Ready,
     /// Hide AI is off or signed out; Settings › Hide AI is the place.
     NotReady,
-    /// The chosen agent cannot promise to only read (OpenCode, D-39).
-    CannotInvestigate,
 }
 
 /// The GitHub connection the CI and review signals and the pull request

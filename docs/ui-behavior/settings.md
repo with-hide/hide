@@ -110,7 +110,7 @@ A saved old `off` becomes `app_closed`; whether a phone receives notifications b
 ### Usage settings
 
 Usage follows Notifications in the App group, with a gauge mark and the localized Usage title.
-The page walks the shared adapter declaration so all seven agents appear even before a read.
+The page walks the shared adapter declaration so all six agents appear even before a read.
 An agent with limit support has one card: its mark and name with Hide, then a row for each declared account window with its current value and a pin switch.
 A window the account reports as not offered has no row or switch.
 When a fresh reading explicitly marks a window not offered or unreadable, the core removes its saved pin so an invisible row cannot hold a chip slot; loading, failed and retained readings preserve choices.
@@ -118,8 +118,8 @@ The initial choices are the weekly window for Claude and Codex; the core stores 
 At three pins, an unselected switch is disabled with “The sidebar shows at most three chips. Switch one off to pick this one.” beneath that row; removing a pin enables it again.
 Every window switch stays in one right-aligned column beside the first line of its label; a long value wraps below the label, including unavailable and refused-fourth-pin rows.
 Hide folds the card to its header, Hidden and Show, preserves the pins, and removes the agent from chips and the popover.
-The five agents without supported limits appear in No limit reading with a reason from the adapter declaration, without Hide or switches.
-Grok's weekly reader is not built, OpenCode Go would need an API key Hide does not hold, Pi and omp count toward their signed-in account.
+The three agents without supported limits appear in No limit reading with a reason from the adapter declaration, without Hide or switches.
+Grok's weekly reader is not built, Pi and omp count toward their signed-in account.
 The page reuses the settings group, row and switch parts; loading is an ellipsis and a missing reading is Unavailable, never an invented zero.
 
 ### GitHub settings
@@ -171,7 +171,7 @@ A row's purpose is a text field with a menu beside it of the wording Hide sugges
 Skills & MCP is a page of Settings' machine group, after Agents, and shows one machine's store of skills and MCP servers at a time (PRD skill-mcp-manager; layout C, then the visual the operator approved on 2026-11-20).
 Under the page title one muted line says what the page is for (`Add once, for every agent on <machine>`), and at its right stand `n updates` while a check found newer versions, the machine picker when Hide knows more than one machine, and the primary Add; a store reaches another computer only as an item of the settings copy above.
 Each kind is one table, with no other view and no box: its small uppercase title and count head the name column, hairlines separate the rows, and spacing separates the sections.
-Each cell column is headed by its agent's logo alone (`AgentMark`, on its plate where the logo manifest says), named in its hint; a skill row has one cell per skill folder (Claude, Shared, Antigravity), and Shared's head is the overlapped logos of the installed agents that read that folder (Codex, Grok, OpenCode, Pi, omp) with `Shared` under them, whose hint names them and says that Grok and omp read the Claude folder as well; when only one installed agent reads it, the head is that agent's logo alone.
+Each cell column is headed by its agent's logo alone (`AgentMark`, on its plate where the logo manifest says), named in its hint; a skill row has one cell per skill folder (Claude, Shared, Antigravity), and Shared's head is the overlapped logos of the installed agents that read that folder (Codex, Grok, Pi, omp) with `Shared` under them, whose hint names them and says that Grok and omp read the Claude folder as well; when only one installed agent reads it, the head is that agent's logo alone.
 An MCP row has one cell per agent, since each agent keeps its own MCP file.
 Only agents installed and switched on in Settings › Agents have a cell.
 Above the tables, `Hide 스킬` (`Hide skills`) lists the three skills Hide installs for every agent that is on (`hide`, `hide-mission`, `hide-issue`), each with its mark, what it is for and the help it points at; they are the kit's own, come and go with each agent's switch in Settings › Agents, and have no remove or switch here, so the group's note says they cannot be removed.

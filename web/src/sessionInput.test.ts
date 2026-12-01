@@ -24,9 +24,10 @@ describe("a session's input", () => {
     expect(claude.model).toMatchObject({ value: "opus", fixed: null });
     expect(claude.model.choices.map((one) => one.id)).toEqual(["sonnet", "opus"]);
     expect(claude.effort.choices.map((one) => one.id)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    const opencode = sessionBarSlots("opencode", {}, null, false, t);
-    expect(opencode.model.fixed).toBe("desk.bar.modelFixed:OpenCode");
-    expect(opencode.effort.fixed).toBe("desk.bar.effortFixed:OpenCode");
+    // A kind Hide has no adapter for changes neither here.
+    const unknown = sessionBarSlots("aider", {}, null, false, t);
+    expect(unknown.model.fixed).toBe("desk.bar.modelFixed:aider");
+    expect(unknown.effort.fixed).toBe("desk.bar.effortFixed:aider");
     // omp changes its effort by a line, and its model only in its own picker.
     const omp = sessionBarSlots("omp", {}, null, false, t);
     expect([omp.model.fixed !== null, omp.effort.fixed]).toEqual([true, null]);

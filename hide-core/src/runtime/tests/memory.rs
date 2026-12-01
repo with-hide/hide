@@ -11,7 +11,7 @@ fn session(id: &str, provider: &str, request: &str, updated_at_unix_ms: u64) -> 
         provider: provider.to_owned(),
         provider_label: match provider {
             "codex" => "Codex",
-            "opencode" => "OpenCode",
+            "pi" => "Pi",
             _ => "Claude Code",
         }
         .to_owned(),
@@ -154,7 +154,7 @@ fn session_filter_and_query_keep_the_catalogs_existing_order() {
         session("new-codex", "codex", "Alpha decision", 30),
         session("claude", "claude", "Alpha review", 20),
         session("old-codex", "codex", "Beta work", 10),
-        session("open", "opencode", "Alpha port", 5),
+        session("pi", "pi", "Alpha port", 5),
     ];
 
     assert!(runtime.set_sessions_filter("codex", "alpha".to_owned()));
@@ -182,19 +182,19 @@ fn session_filter_and_query_keep_the_catalogs_existing_order() {
             .iter()
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>(),
-        ["new-codex", "claude", "open"]
+        ["new-codex", "claude", "pi"]
     );
 
     // Any agent whose sessions Hide reads filters, not only the first two,
     // and the wire still carries its name.
-    assert!(runtime.set_sessions_filter("opencode", String::new()));
+    assert!(runtime.set_sessions_filter("pi", String::new()));
     assert_eq!(
         runtime.snapshot.sessions.provider_filter,
-        SessionsProviderFilter::Agent(hide_session::Agent::OpenCode)
+        SessionsProviderFilter::Agent(hide_session::Agent::Pi)
     );
     assert_eq!(
         serde_json::to_value(runtime.snapshot.sessions.provider_filter).unwrap(),
-        "opencode"
+        "pi"
     );
     assert_eq!(
         serde_json::to_value(SessionsProviderFilter::All).unwrap(),
@@ -208,7 +208,7 @@ fn session_filter_and_query_keep_the_catalogs_existing_order() {
             .iter()
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>(),
-        ["open"]
+        ["pi"]
     );
 }
 

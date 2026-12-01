@@ -2001,9 +2001,9 @@ impl Runtime {
     }
 
     /// Whether each agent runtime's hook is in on this machine, read once for
-    /// a pass: Claude Code's and Codex's from their files, OpenCode's plugin
-    /// and Grok's and Cursor's from this Mac's kit, the one place that judges
-    /// them, rather than holding the kit across the pass.
+    /// a pass: Claude Code's and Codex's from their files, the others' from
+    /// this Mac's kit, the one place that judges them, rather than holding
+    /// the kit across the pass.
     pub(super) fn local_hook_statuses(&self) -> LocalHookStatuses {
         let local_kit = self.kit_states.get(self.node.as_str());
         LocalHookStatuses {

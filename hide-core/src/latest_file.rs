@@ -232,7 +232,7 @@ fn write_latest<T>(
 /// removes a path handed for removal after every write handed before it.
 /// So an owner that hands a file before the index naming it, and the
 /// index without a line before that line's file goes, finds the disk in
-/// the same order (the thread store, ADR 0065).
+/// the same order (the thread store, ADR 0066).
 pub(crate) struct LatestFiles<T: Send + 'static> {
     thread: &'static str,
     component: &'static str,

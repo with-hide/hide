@@ -509,16 +509,14 @@ describe("Desk's room", () => {
     expect(document.body.querySelector("[data-desk-command-match]")).toBeNull();
   });
 
-  it("shows a compaction the agent told outside its words as the answer's one line, a command that ended without a word as its own, and a left-out command's notice", async () => {
-    const reply = (compaction: { done: boolean; reason: string | null } | undefined, id: number): DeskItem => ({ kind: "reply", id, agent: "opencode", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], compaction });
+  it("shows a command that ended without a word as its own line, and a left-out command's notice", async () => {
+    const reply = (id: number): DeskItem => ({ kind: "reply", id, agent: "claude", text: "", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] });
     await render(desk([
-      reply({ done: false, reason: "Nothing to compact yet" }, 1),
-      reply({ done: true, reason: null }, 2),
       { kind: "notice", id: 3, notice: "command_left_out", agent: "codex", detail: null },
-      reply(undefined, 4),
+      reply(4),
     ]));
-    const lines = Array.from(document.body.querySelectorAll("[data-desk-reply-compaction], [data-desk-reply-command-done]")).map((line) => line.textContent);
-    expect(lines).toEqual(["Couldn't compact the conversation · Nothing to compact yet", "Compacted the conversation", "Command finished"]);
+    const lines = Array.from(document.body.querySelectorAll("[data-desk-reply-command-done]")).map((line) => line.textContent);
+    expect(lines).toEqual(["Command finished"]);
     expect(document.body.querySelector("[data-desk-notice='command_left_out']")?.textContent).toBe("Desk doesn't send this command to Codex");
   });
 
@@ -1311,9 +1309,9 @@ describe("Desk's room", () => {
     expect(sent("pane_ask")).toHaveLength(asks + 1);
   });
 
-  // Review round 1 F1: a session whose sleep closes its pane (Pi, OpenCode, omp) also gets the record the core
+  // Review round 1 F1: a session whose sleep closes its pane (Grok, Pi, omp) also gets the record the core
   // keeps of a gone pane; asleep, it stays a sleeping session to wake beside Desk, not an ended one to resume.
-  it.each(["pi", "opencode", "omp"])("keeps a %s session whose sleep closed its pane asleep beside Desk when its record arrives", async (kind) => {
+  it.each(["grok", "pi", "omp"])("keeps a %s session whose sleep closed its pane asleep beside Desk when its record arrives", async (kind) => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk([]));
     const liveRest = structuredClone(rest);

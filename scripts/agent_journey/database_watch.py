@@ -23,10 +23,6 @@ DATABASES = {
         "auth_credentials": "SELECT id, provider, credential_type, data, disabled_cause, identity_key, "
                             "created_at, updated_at FROM auth_credentials ORDER BY id",
     },
-    ".local/share/opencode/opencode.db": {
-        "credential": "SELECT id, integration_id, label, value, connector_id, method_id, active, "
-                      "time_created, time_updated FROM credential ORDER BY id",
-    },
 }
 
 
@@ -119,7 +115,7 @@ def snapshot(root, scratch, name, copies, markers):
                 method = copy_file(path, before[path], Path(folder) / path.name)
             except FileNotFoundError:
                 raise CopyChanged("operator_watch_database_copy_changed") from None
-            copied.append({"agent": "omp" if name.startswith(".omp/") else "opencode",
+            copied.append({"agent": Path(name).parts[0].lstrip("."),
                            "file": "database" if path == source else "wal",
                            "method": method, "bytes": before[path][2]})
         if metadata(paths, root, MAX_DATABASE_BYTES) != before:

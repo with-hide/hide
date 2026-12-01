@@ -1,6 +1,6 @@
 # Selection, fallback, retries, logging and known gaps
 
-- Code: `hide-ai/src/router.rs`, `hide-ai/src/usage_limit.rs`, `hide-ai/src/log.rs`, `hide-ai/src/unproven.rs`
+- Code: `hide-ai/src/router.rs`, `hide-ai/src/usage_limit.rs`, `hide-ai/src/log.rs`
 - Index: [AI_PROVIDERS.md](../AI_PROVIDERS.md)
 
 ## Selection and fallback
@@ -28,7 +28,7 @@ A completion-unknown outcome (`Timeout`, `Cancelled`, `CompletionUnknown`) means
 The codex backend draws that line at the `turn/start` write: a lost child before it is `ProviderUnavailable`, a lost or unanswered `turn/start` and anything after it is `CompletionUnknown`.
 
 A request moves to the next provider only on `ProviderUnavailable`, `NotAuthenticated`, `UsageLimited` or `Unsupported`, and the move is written to the log as `ai.fallback` with `from` and `to`.
-`Unsupported` is what `opencode` answers, so a fallback list naming it moves on to the next entry.
+`Unsupported` is what agy answers while its read-only folder is not ready, so a fallback list naming it moves on to the next entry.
 A text-mode CLI's failure it cannot classify is `CompletionUnknown` and ends the request: moving it on could ask two agents the same question.
 `Disabled` is neither a refusal nor a completion-unknown outcome; nothing was asked.
 
@@ -105,7 +105,6 @@ A backend's events are produced on the node; the node holds at most 256 of them 
   It has not been seen on a machine where an agent is chosen, since the timer asks nothing then.
   It closes when a `needs_login` answer is asked again only on a sign of a new login (Settings opened, or that agent's own login files changing), which needs each agent's login files measured, and Grok and Pi have not been run on the machine that would measure them.
 - Grok and Pi have not been run live by this repository's checks; see the proof level under [The text-mode CLIs](providers.md#the-text-mode-clis).
-- OpenCode cannot be selected until a read-only one-shot mode is documented for it.
 - Antigravity's read-only rule rests on Hide's own folder and its trust in the operator's agy settings, not on a flag of agy's: if the operator takes that trust out, the provider dims until the kit's next pass puts it back, and a future agy that loads a folder's hooks differently would show as tool steps refused by the second check rather than as a silent tool run.
   Each request also leaves a conversation in agy's history under that folder; this closes when agy offers a print mode without tools or without history.
 - A Claude usage limit has not been observed against the live account.

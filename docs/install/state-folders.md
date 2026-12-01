@@ -43,7 +43,7 @@ Settings > Privacy turns usage statistics off; [product usage statistics](../ARC
 Creating `~/.hide/product-analytics-disabled` before startup prevents the external worker from starting, independently of the saved setting; test fixtures use the same disable-only switch.
 The daemon makes its state folder private each time it starts: a folder of your account that an earlier build left open, as a device's helper left `~/.hide/state` at 0755, is closed and the log records `state.made_private`; a state folder that is a link or belongs to another account is refused, no daemon starts on it, and `hide connect` answers `start_failed` naming the folder.
 
-Outside it stay only what another program reads at a place it chose: each agent's hook entry, plugin, extension and skill stub ([agent-hooks.md](../agent-hooks.md#what-is-written-and-where)), the `hide` link in `~/.local/bin` (`hide.cmd` on Windows), and on Windows the Start menu entry and notification registration.
+Outside it stay only what another program reads at a place it chose: each agent's hook entry, extension and skill stub ([agent-hooks.md](../agent-hooks.md#what-is-written-and-where)), the `hide` link in `~/.local/bin` (`hide.cmd` on Windows), and on Windows the Start menu entry and notification registration.
 macOS's own places (`~/Library/Application Support/hide-desktop`, `~/Library/Application Support/hide` with the AI settings), are not moved.
 
 A build from before this layout kept the same files in `~/.local/state/hide`, `~/.local/share/hide`; the retired coordination folders are handled by the stage above.

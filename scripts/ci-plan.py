@@ -1124,7 +1124,6 @@ NAMED_LANES = (
     ("scripts/agent_journey/fake_private.py", JOURNEY_LANES | HOLDER_RESTART_LANES),
     ("scripts/agent_journey/ci.py", JOURNEY_LANES | HOLDER_RESTART_LANES),
     ("scripts/agent_journey/local.py", JOURNEY_LANES | HOLDER_RESTART_LANES),
-    ("scripts/agent_journey/opencode_service.py", JOURNEY_LANES | HOLDER_RESTART_LANES),
     # The pinned Windows ConPTY runtime a holder runs on: the vt lane's
     # Windows tests, the restart lane's Windows cells and the Windows e2e
     # lane's own-engine job fetch it, and the package carries it beside the

@@ -2,6 +2,562 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.3.0",
+      "date": "2026-12-01",
+      "summary": {
+        "en": "Much more stable · connecting other computers, agent status and typing were reworked",
+        "ko": "안정성이 크게 좋아졌어요 · 다른 컴퓨터 연결, 에이전트 상태, 입력을 손봤어요",
+        "zh-CN": "稳定性大幅提升 · 改进了其他电脑的连接、智能体状态和输入",
+        "ja": "安定性が大きく向上しました · ほかのコンピュータとの接続、エージェントの状態、入力を見直しました"
+      },
+      "highlights": [
+        {
+          "drawing": "conversation",
+          "measure": "hide_feature_used:pane_conversation",
+          "chapter": "conversation",
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Read and answer in a conversation instead of the terminal",
+              "line": "Press the speech bubble in a pane's header (⌘J) to read the agent's words clearly, as a conversation. Tool runs fold away, and you answer right there with pictures and files attached."
+            },
+            "ko": {
+              "title": "터미널 대신 대화로 읽고 답하세요",
+              "line": "패널 머리의 말풍선(⌘J)을 누르면 에이전트의 말이 대화처럼 또렷하게 보여요. 도구 실행은 접히고, 사진과 파일을 붙여 바로 답해요."
+            },
+            "zh-CN": {
+              "title": "用对话代替终端来阅读和回答",
+              "line": "点窗格标题栏的气泡（⌘J），智能体的话会像对话一样清楚地显示。工具运行会折叠起来，还能附上图片和文件直接回复。"
+            },
+            "ja": {
+              "title": "ターミナルの代わりに会話で読んで答えましょう",
+              "line": "ペインの見出しの吹き出し（⌘J）を押すと、エージェントの言葉が会話のようにすっきり読めます。ツールの実行は折りたたまれ、写真やファイルを添えてそのまま返信できます。"
+            }
+          }
+        },
+        {
+          "drawing": "answer",
+          "measure": "hide_feature_used:phone_answer",
+          "chapter": null,
+          "settings": null,
+          "links": [
+            {
+              "label": {
+                "en": "App Store",
+                "ko": "App Store",
+                "zh-CN": "App Store",
+                "ja": "App Store"
+              },
+              "url": "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181"
+            },
+            {
+              "label": {
+                "en": "Google Play",
+                "ko": "Google Play",
+                "zh-CN": "Google Play",
+                "ja": "Google Play"
+              },
+              "url": "https://play.google.com/store/apps/details?id=me.grab.hide.android"
+            }
+          ],
+          "text": {
+            "en": {
+              "title": "Install the Hide app for iOS and Android",
+              "line": "Get the Hide app from the App Store or Google Play, and answer your agents' questions and send them photos even while you are away."
+            },
+            "ko": {
+              "title": "iOS와 Android 전용 앱을 설치해서 쓰세요",
+              "line": "App Store와 Google Play에서 Hide 앱을 받으면, 자리를 비워도 에이전트의 질문에 답하고 사진을 보낼 수 있어요."
+            },
+            "zh-CN": {
+              "title": "安装 iOS 和 Android 专用应用",
+              "line": "从 App Store 或 Google Play 下载 Hide 应用，即使不在电脑前，也能回答智能体的提问、给它发照片。"
+            },
+            "ja": {
+              "title": "iOS と Android の専用アプリを入れて使いましょう",
+              "line": "App Store と Google Play で Hide アプリを入れれば、席を外していてもエージェントの質問に答えたり写真を送ったりできます。"
+            }
+          }
+        },
+        {
+          "drawing": "connect",
+          "measure": "hide_device_connected",
+          "chapter": "connect",
+          "settings": null,
+          "text": {
+            "en": {
+              "title": "Two ways to connect another computer",
+              "line": "Over SSH, this computer's Hide borrows that device's terminals; as a server, Hide runs there too, with its missions and automations. An SSH device can switch to a server in Settings › Devices."
+            },
+            "ko": {
+              "title": "다른 컴퓨터를 붙이는 방식이 두 가지가 됐어요",
+              "line": "SSH 연결은 이 컴퓨터의 Hide가 그 기기의 터미널을 빌려 쓰고, 서버 연결은 그 기기에도 Hide를 둬서 미션과 자동화까지 그 기기에서 돌려요. SSH로 쓰던 기기도 설정 › 기기에서 서버로 바꿀 수 있어요."
+            },
+            "zh-CN": {
+              "title": "连接其他电脑的方式变成了两种",
+              "line": "SSH 连接时，这台电脑的 Hide 借用那台设备的终端；服务器连接时，那台设备上也运行 Hide，任务和自动化都在那台设备上运行。原来用 SSH 的设备，也可以在 设置 › 设备 中改为服务器连接。"
+            },
+            "ja": {
+              "title": "ほかのコンピュータをつなぐ方法が 2 つになりました",
+              "line": "SSH 接続ではこのコンピュータの Hide がそのデバイスのターミナルを借りて使い、サーバー接続ではそのデバイスにも Hide を置いて、ミッションや自動化までそのデバイスで動かします。SSH で使っていたデバイスも 設定 › デバイス でサーバーに切り替えられます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "From a server's Settings, copy this computer's settings in one go: look, missions, models, Hide AI, sleep, issue links, Labs, agents and profiles, skills and MCP servers, picked from a preview. Secrets such as MCP keys stay behind, and the sign-ins left to do there are listed.",
+            "ko": "서버로 연결한 컴퓨터의 설정에서 이 컴퓨터의 설정을 한 번에 복사해요. 모양, 미션, 모델, Hide AI, 잠, 이슈 링크, 실험실, 에이전트와 프로필, 스킬과 MCP까지 미리 보고 골라요. MCP 키 같은 비밀은 넘어가지 않고, 그 컴퓨터에서 할 로그인은 목록으로 알려 줘요.",
+            "zh-CN": "在作为服务器连接的电脑的设置中，可以一次复制这台电脑的设置：外观、任务、模型、Hide AI、休眠、议题链接、实验室、智能体和配置文件、技能和 MCP，先预览再挑选。MCP 密钥之类的机密不会复制过去，需要在那台电脑上完成的登录会列出来。",
+            "ja": "サーバーとして接続したコンピュータの設定から、このコンピュータの設定をまとめてコピーできます。外観、ミッション、モデル、Hide AI、スリープ、Issue リンク、ラボ、エージェントとプロファイル、スキルと MCP まで、プレビューを見て選べます。MCP のキーなどの秘密は渡らず、そのコンピュータで必要なログインは一覧で示します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Add device recommends connecting an SSH computer as a server, so its missions and automations keep running there, and installs Hide on it when it has none. SSH alone stays a choice, with one line saying why when a server is not possible.",
+            "ko": "기기 추가에서 SSH 컴퓨터를 고르면 서버로 연결을 권해요. 미션과 자동화가 그 기기에서 계속 돌고, Hide가 없으면 깔고 연결해요. SSH로만 연결도 고를 수 있고, 서버가 안 되는 기기는 이유를 한 줄로 알려 줘요.",
+            "zh-CN": "在“添加设备”中选择 SSH 电脑时，会推荐作为服务器连接，这样任务和自动化会在那台设备上持续运行；没有 Hide 时会先安装再连接。仍可只用 SSH 连接，无法作为服务器时会用一行说明原因。",
+            "ja": "デバイスの追加で SSH のコンピュータを選ぶと、サーバーとして接続することを勧めます。ミッションや自動化がそのデバイスで動き続け、Hide がなければ入れてから接続します。SSH だけの接続も選べ、サーバーにできないデバイスでは理由を 1 行で示します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "When another computer's screen says this computer or that one must update, it offers the update button right there.",
+            "ko": "다른 컴퓨터 화면이 이 컴퓨터나 그 컴퓨터를 업데이트해야 한다고 알릴 때, 그 자리에 업데이트 버튼이 함께 떠요.",
+            "zh-CN": "其他电脑的画面提示这台或那台电脑需要更新时，会在同一处提供更新按钮。",
+            "ja": "ほかのコンピュータの画面が、このコンピュータかそのコンピュータの更新が必要だと伝えるとき、その場に更新ボタンが出ます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "You can pair a phone with another computer from that computer's screen here, and its QR appears right on that screen.",
+            "ko": "이 창에 보이는 다른 컴퓨터 화면에서도 그 컴퓨터에 휴대폰을 연결할 수 있고, QR이 그 화면에 바로 떠요.",
+            "zh-CN": "在这里显示的其他电脑画面中，也能为那台电脑连接手机，二维码会直接显示在该画面上。",
+            "ja": "ここに表示したほかのコンピュータの画面からも、そのコンピュータにスマホを接続でき、QR がその画面にそのまま出ます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Another computer's screen follows this window's shortcuts, including the ones you changed, and opens an HTML file an agent there opened, such as a mockup in /tmp.",
+            "ko": "다른 컴퓨터 화면도 이 창의 단축키를 따라서, 여기서 바꾼 단축키가 그대로 동작해요. 그 컴퓨터의 에이전트가 연 HTML 파일(예: /tmp의 목업)도 그 화면에서 열려요.",
+            "zh-CN": "其他电脑的画面也遵循本窗口的快捷键，包括你改过的快捷键；那台电脑上的智能体打开的 HTML 文件（例如 /tmp 里的样稿）也会在该画面中打开。",
+            "ja": "ほかのコンピュータの画面もこのウィンドウのショートカットに従い、ここで変えたショートカットもそのまま効きます。そのコンピュータのエージェントが開いた HTML ファイル（/tmp のモックアップなど）もその画面で開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "When a device is missing its agent hooks, the device list offers Reinstall.",
+            "ko": "기기에 에이전트 연결 설정이 빠져 있으면 기기 목록에 다시 설치 버튼이 떠요.",
+            "zh-CN": "设备缺少智能体的钩子设置时，设备列表会出现“重新安装”按钮。",
+            "ja": "デバイスにエージェントのフック設定がないと、デバイスの一覧に「再インストール」ボタンが出ます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "An agent can type into a pane of another computer opened here, and drive the file pages and outside pages it opened.",
+            "ko": "에이전트가 이 컴퓨터에 열린 다른 컴퓨터의 패널에도 입력하고, 자기가 연 파일 페이지와 바깥 페이지를 직접 조작할 수 있어요.",
+            "zh-CN": "智能体可以向在这里打开的其他电脑的窗格输入，也能直接操作自己打开的文件页面和外部页面。",
+            "ja": "エージェントが、ここで開いたほかのコンピュータのペインにも入力でき、自分が開いたファイルのページや外部のページを直接操作できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "In a conversation, every piece of the agent's words shows with only the tool runs between them folded, pictures open large to flip through and zoom, and a sleeping session dims under one sleep card.",
+            "ko": "대화에서 에이전트가 한 말은 모두 보이고 그 사이의 도구 실행만 접혀요. 사진은 눌러서 크게 보고 넘기거나 확대하고, 잠든 세션은 흐려진 채 잠 카드 하나로 보여요.",
+            "zh-CN": "对话中智能体说的话都会显示，只折叠其间的工具运行；图片点开可放大查看、翻页和缩放；休眠的会话会变暗，并显示为一张休眠卡片。",
+            "ja": "会話では、エージェントの言葉はすべて表示され、その間のツールの実行だけが折りたたまれます。写真は押すと大きく開いてめくったり拡大したりでき、スリープ中のセッションは薄く表示され、スリープのカード 1 枚にまとまります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Words you send to an agent that is still working wait in one line and are delivered when it can take them.",
+            "ko": "일하는 중인 에이전트에게 보낸 말은 대기 줄 하나에 모였다가 받을 수 있을 때 전해져요.",
+            "zh-CN": "发给正在工作的智能体的话会集中在一条等待行里，等它能接收时再送达。",
+            "ja": "作業中のエージェントに送った言葉は、待機中の 1 行にまとまり、受け取れるようになったら届きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A conversation send never types over words left in the terminal's input, such as a prompt Claude Code gave back after you stopped it. A strip over the box shows those words, and you send them as they are or fix them in the terminal.",
+            "ko": "대화에서 보낸 말이 터미널 입력칸에 남은 말(멈춘 뒤 Claude Code가 돌려준 프롬프트 같은) 위에 덧붙어 들어가지 않아요. 입력칸 위 띠에 남은 말이 보이고, 그대로 보내거나 터미널에서 고칠 수 있어요.",
+            "zh-CN": "从对话发送的话不会再接在终端输入框里残留的文字（例如停止后 Claude Code 退回的提示）后面。输入框上方的横条会显示这些文字，你可以原样发送，或到终端里修改。",
+            "ja": "会話から送った言葉が、ターミナルの入力欄に残った言葉（止めたあとに Claude Code が戻したプロンプトなど）に続けて入ることはなくなりました。入力欄の上の帯に残った言葉が表示され、そのまま送るか、ターミナルで直せます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Where an agent's background command or subagent ended, its conversation draws one gray line, red when it failed, that opens to the command and its exit code, in Desk too. The turn row above the conversation counts the background tasks still running.",
+            "ko": "에이전트의 백그라운드 명령이나 서브에이전트가 끝난 자리에 회색 줄 하나가 생겨요. 실패하면 빨간 줄이고, 누르면 명령과 종료 코드가 보여요. Desk의 대화에도 생기고, 대화 위의 턴 줄은 아직 안 끝난 백그라운드 작업 수를 알려 줘요.",
+            "zh-CN": "智能体的后台命令或子智能体结束的位置，会出现一条灰色的行，失败时为红色，点开可看到命令和退出码，Desk 中也一样。对话上方的轮次行会显示尚未结束的后台任务数。",
+            "ja": "エージェントのバックグラウンドのコマンドやサブエージェントが終わった位置に、灰色の行が 1 本出ます。失敗したら赤で、押すとコマンドと終了コードが見られます。Desk の会話にも出ます。会話の上のターンの行は、まだ終わっていないバックグラウンドの作業の数を示します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "⌘F in a conversation finds words over the session's whole record, starting from the newest, and Enter moves to earlier ones.",
+            "ko": "대화를 보는 중에 ⌘F를 누르면 그 세션의 대화 전체에서 찾아요. 가장 최근 것부터 짚고, Enter로 더 앞의 것으로 넘어가요.",
+            "zh-CN": "在对话中按 ⌘F，会在该会话的全部记录中查找，从最新的开始，按 Enter 跳到更早的结果。",
+            "ja": "会話を見ているときに ⌘F を押すと、そのセッションの会話全体から探します。最新のものから示し、Enter でさらに前のものへ移ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The model box under a conversation's input shows the model and effort the session actually runs instead of the default, and its menu says why it has no list and names Antigravity's models.",
+            "ko": "입력칸 아래 모델 칸이 '기본' 대신 그 세션이 실제로 쓰는 모델과 노력 수준을 보여 줘요. 모델 메뉴는 목록이 없을 때 이유를 알려 주고, Antigravity 모델도 id가 아닌 이름으로 보여요.",
+            "zh-CN": "输入框下方的模型栏不再显示“默认”，而是显示该会话实际使用的模型和推理强度；模型菜单没有列表时会说明原因，Antigravity 的模型也会显示名称而不是 id。",
+            "ja": "入力欄の下のモデル欄が「既定」ではなく、そのセッションが実際に使っているモデルと推論の強さを表示します。モデルのメニューは一覧がないときに理由を示し、Antigravity のモデルも id ではなく名前で表示します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Desk in Settings › Labs: ⌘J in a session beside it turns into that session's terminal in place, without leaving Desk. Its conversation uses the session's rows, and its reply keys and working or asking marks read right.",
+            "ko": "설정 › 실험실의 Desk: 옆 세션에서 ⌘J를 누르면 Desk를 떠나지 않고 그 자리에서 터미널로 바뀌어요. 대화는 세션과 같은 줄로 그려지고, 답하기 키보드와 작업 중 · 질문 표시도 바로잡았어요.",
+            "zh-CN": "设置 › 实验室 中的 Desk：在它旁边的会话中按 ⌘J，会在原处切换为该会话的终端，不必离开 Desk。对话使用与会话相同的行，回复的键盘操作以及“工作中”“提问”标记也已修正。",
+            "ja": "設定 › ラボ の Desk: 横のセッションで ⌘J を押すと、Desk を離れずにその場でターミナルに切り替わります。会話はセッションと同じ行で描かれ、返信のキーボード操作と作業中・質問の表示も直しました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A mission plan whose steps would change the same code at the same time is refused, a step at its review limit stops for the Conductor's choice, and every checker a Conductor starts folds under it.",
+            "ko": "미션 계획에서 같은 코드를 동시에 바꾸는 단계는 거절돼요. 리뷰 한도에 닿은 단계는 멈추고 Conductor의 결정을 기다리며, Conductor가 띄운 검사 에이전트는 모두 그 아래로 묶여요.",
+            "zh-CN": "任务计划中会同时修改同一段代码的步骤会被拒绝；达到审查上限的步骤会停下，等待 Conductor 决定；Conductor 启动的检查智能体都会归在它下面。",
+            "ja": "ミッションの計画で同じコードを同時に変える手順は拒否されます。レビューの上限に達した手順は止まって Conductor の判断を待ち、Conductor が起動したチェック役のエージェントはすべてその下にまとまります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Project Memory cards join your prompt only when they fit your words, and a session started while Hide is busy still gets the whole Memory list.",
+            "ko": "프롬프트에 붙는 Memory 카드는 내 말과 맞을 때만 붙고, Hide가 바쁠 때 시작한 세션도 Project Memory 목록을 끝까지 받아요.",
+            "zh-CN": "附加到提示中的 Memory 卡片只在与你的话相符时才会附上；Hide 忙碌时启动的会话也能收到完整的 Project Memory 列表。",
+            "ja": "プロンプトに付く Memory カードは、自分の言葉に合うときだけ付きます。Hide が忙しいときに始めたセッションも、Project Memory の一覧を最後まで受け取ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "hide --help is one screen of topics, and each topic has its own help.",
+            "ko": "hide --help가 주제 목록 한 화면이 되고, 주제마다 자기 도움말이 생겼어요.",
+            "zh-CN": "hide --help 现在是一屏主题列表，每个主题都有自己的帮助。",
+            "ja": "hide --help がトピックの一覧 1 画面になり、トピックごとに専用のヘルプができました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "For scripts: every hide answer now comes in one shape, a value or an error (format 2), and renamed commands keep accepting their old names.",
+            "ko": "스크립트를 쓴다면: hide 명령의 답이 값 하나 또는 오류 하나의 모양(format 2)으로 통일됐어요. 이름이 바뀐 명령의 옛 이름도 계속 동작해요.",
+            "zh-CN": "写脚本的用户请注意：hide 命令的回答统一为一个值或一个错误的形式（format 2）；改了名的命令仍接受旧名称。",
+            "ja": "スクリプトを使う方へ: hide コマンドの答えが、値 1 つかエラー 1 つの形（format 2）にそろいました。名前が変わったコマンドも古い名前で動き続けます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "OpenCode is no longer a supported agent. An open opencode pane stays a plain terminal, and the update removes only Hide's own OpenCode plugin files; your opencode.json, plugins and sessions stay as they are.",
+            "ko": "OpenCode는 이제 Hide가 지원하는 에이전트가 아니에요. 열려 있던 opencode 패널은 일반 터미널로 남고, 업데이트는 Hide가 깐 OpenCode 플러그인 파일만 지워요. opencode.json, 내 플러그인, 세션은 그대로예요.",
+            "zh-CN": "OpenCode 不再是 Hide 支持的智能体。已打开的 opencode 窗格会作为普通终端保留，更新只会删除 Hide 自己安装的 OpenCode 插件文件；你的 opencode.json、插件和会话保持不变。",
+            "ja": "OpenCode は Hide が対応するエージェントではなくなりました。開いている opencode のペインは普通のターミナルとして残り、更新で消すのは Hide が入れた OpenCode のプラグインファイルだけです。opencode.json、自分のプラグイン、セッションはそのままです。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Keys typed right after composing Korean arrive in typed order, and the Enter that finishes a syllable in Settings' terminal font and skill fields no longer saves half-typed text.",
+            "ko": "한글처럼 조합해서 입력한 직후에 친 키가 순서대로 들어가요. 설정의 터미널 글꼴과 스킬 추가 칸에서 글자를 끝내는 Enter가 저장까지 해 버리지 않아요.",
+            "zh-CN": "在韩文等组合输入之后紧接着按下的键会按输入顺序到达；在设置的终端字体和技能添加栏中，确认组字的 Enter 不再把没输完的文字保存下来。",
+            "ja": "ハングルのように組み立てて入力した直後に打ったキーが、打った順に入ります。設定のターミナルのフォント欄とスキルの追加欄で、文字を確定する Enter が途中の文字まで保存しなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Keys typed into another computer's pane are no longer lost without a word.",
+            "ko": "다른 컴퓨터의 패널에 친 키가 아무 말 없이 사라지지 않아요.",
+            "zh-CN": "在其他电脑的窗格中输入的按键不会再无声无息地丢失。",
+            "ja": "ほかのコンピュータのペインに打ったキーが、何も言わずに消えることはなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The top row of another computer's screen no longer sits under the window buttons.",
+            "ko": "다른 컴퓨터 화면의 맨 윗줄이 창 버튼과 겹치지 않아요.",
+            "zh-CN": "其他电脑画面的最上面一行不再与窗口按钮重叠。",
+            "ja": "ほかのコンピュータの画面のいちばん上の行が、ウィンドウのボタンと重ならなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Long conversations no longer slow down, and a long automation task scrolls.",
+            "ko": "긴 대화가 점점 느려지지 않고, 긴 자동화 작업도 스크롤돼요.",
+            "zh-CN": "长对话不再越来越慢，长的自动化任务也可以滚动了。",
+            "ja": "長い会話がだんだん重くなることはなくなり、長い自動化の作業もスクロールできます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A link in a conversation opens on a plain click, and a picture you sent still opens after the window reloads.",
+            "ko": "대화 속 링크가 그냥 클릭해도 열리고, 보낸 사진은 창을 다시 열어도 이름만 남지 않고 열려요.",
+            "zh-CN": "对话中的链接直接点按即可打开；你发送的图片在窗口重新加载后仍能打开，而不是只剩下文件名。",
+            "ja": "会話の中のリンクが普通のクリックで開き、送った写真はウィンドウを開き直しても名前だけにならず開けます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Long lists and menus, such as 26 Views, stay inside the window and scroll, so their top rows can be pressed.",
+            "ko": "긴 목록과 메뉴(보기 26개 같은)가 창 밖으로 넘치지 않고 스크롤돼서, 위쪽 줄도 누를 수 있어요.",
+            "zh-CN": "长列表和菜单（例如 26 个视图）会留在窗口内并可滚动，上方的行也能点按。",
+            "ja": "長い一覧やメニュー（表示が 26 個あるときなど）がウィンドウの外にはみ出さずスクロールでき、上の行も押せます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "After you move to a related session, its opening line no longer keeps coming back, and a failed move is told in the corner notice.",
+            "ko": "관련 세션으로 옮겨 간 뒤 '여는 중…' 줄이 계속 다시 뜨지 않고, 옮기지 못하면 구석 알림으로 알려 줘요.",
+            "zh-CN": "跳转到相关会话后，“正在打开…”这一行不再反复出现；跳转失败时会用角落的通知告诉你。",
+            "ja": "関連するセッションに移ったあと、「開いています…」の行が何度も出ることはなくなり、移れなかったときは隅の通知で知らせます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The keyboard stays on the pane you chose when you leave focus mode or close another pane, and Ctrl+Tab in focus mode no longer jumps to another pane's files.",
+            "ko": "집중 모드를 나오거나 다른 패널을 닫아도 키보드가 내가 고른 패널에 남고, 집중 모드의 Ctrl+Tab이 다른 패널의 파일로 넘어가지 않아요.",
+            "zh-CN": "退出专注模式或关闭其他窗格时，键盘会留在你选的窗格上；专注模式下的 Ctrl+Tab 不再跳到其他窗格的文件。",
+            "ja": "集中モードを出たりほかのペインを閉じたりしても、キーボードは自分が選んだペインに残ります。集中モードの Ctrl+Tab がほかのペインのファイルに移ることもなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Connecting another computer updates the Hide there as one of its steps: the first connection after an install takes seconds instead of over a minute, and a Mac mini still running an older core no longer stops at asking you to update it. (#3267)",
+            "ko": "다른 컴퓨터를 연결하면 그쪽 Hide 버전 맞추기가 연결 단계의 하나로 진행돼요. 설치 직후 첫 연결이 1분 넘게 걸리지 않고 몇 초면 되고, 옛 코어가 남은 Mac mini도 업데이트하라는 안내에서 멈추지 않아요. (#3267)",
+            "zh-CN": "连接其他电脑时，更新那边的 Hide 成为连接步骤之一：安装后的首次连接从一分多钟缩短到几秒，仍运行旧核心的 Mac mini 也不会再卡在要求更新的提示上。(#3267)",
+            "ja": "ほかのコンピュータに接続すると、そちらの Hide の更新が接続の手順の 1 つとして進みます。インストール直後の最初の接続は 1 分以上かからず数秒で済み、古いコアが残った Mac mini も更新を求める案内で止まらなくなりました。(#3267)"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Panes on a server such as a Mac mini are no longer slow; a pane opened before the update speeds up once you reopen it.",
+            "ko": "Mac mini 같은 서버의 패널이 느리지 않아요. 업데이트 전에 연 패널은 다시 열면 빨라져요.",
+            "zh-CN": "Mac mini 等服务器上的窗格不再缓慢；更新前打开的窗格重新打开后就会变快。",
+            "ja": "Mac mini などのサーバーのペインが遅くなくなりました。更新前に開いたペインは、開き直すと速くなります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Another computer's name, pages and profiles are read on that computer, not taken from this one.",
+            "ko": "다른 컴퓨터의 이름, 페이지, 프로필을 이 컴퓨터 것으로 읽지 않아요.",
+            "zh-CN": "其他电脑的名称、页面和配置文件会在那台电脑上读取，不再误用这台电脑的。",
+            "ja": "ほかのコンピュータの名前、ページ、プロファイルを、このコンピュータのものとして読まなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "SSH connections no longer forward your SSH agent and X11, and a cancelled or timed-out SSH attempt is cleaned up.",
+            "ko": "SSH 연결이 내 SSH 에이전트와 X11을 함께 넘기지 않고, 취소하거나 시간이 지난 SSH 시도도 정리돼요.",
+            "zh-CN": "SSH 连接不再一并转发你的 SSH agent 和 X11；取消或超时的 SSH 尝试也会被清理。",
+            "ja": "SSH 接続が自分の SSH エージェントや X11 を一緒に転送しなくなり、取り消したりタイムアウトしたりした SSH の試行も片付けられます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A paired computer's device connection is tried again after it fails, and a connection that drops the moment it opens no longer stops the Hide there.",
+            "ko": "짝지은 컴퓨터의 기기 연결이 실패하면 다시 시도하고, 연결이 맺어지는 순간 끊겨도 그 기기 쪽 Hide가 꺼지지 않아요.",
+            "zh-CN": "已配对电脑的设备连接失败后会重新尝试；连接在建立的瞬间断开时，那台设备上的 Hide 也不会再停止。",
+            "ja": "ペアリングしたコンピュータのデバイス接続が失敗したら再試行し、接続した瞬間に切れてもそのデバイスの Hide が止まらなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Work and Views opened between paired computers open on the right computer's screen, and what you look at there counts as seen.",
+            "ko": "짝지은 컴퓨터 사이에서 연 작업과 보기가 엉뚱한 곳이 아니라 맞는 컴퓨터 화면에 열리고, 그 화면에서 본 것은 본 것으로 쳐요.",
+            "zh-CN": "在已配对的电脑之间打开的工作和视图会在正确的电脑画面中打开，在那个画面里看过的内容也会算作已看。",
+            "ja": "ペアリングしたコンピュータの間で開いた作業や表示が、正しいコンピュータの画面に開きます。その画面で見たものは見たものとして扱われます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Installing a Hide build on another computer no longer removes the build it is running.",
+            "ko": "다른 컴퓨터에 Hide 빌드를 설치하다 쓰던 빌드를 지우지 않아요.",
+            "zh-CN": "在其他电脑上安装 Hide 版本时，不会再删除正在使用的版本。",
+            "ja": "ほかのコンピュータに Hide のビルドを入れるときに、使用中のビルドを消さなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A device's local pages load through that device's own network and draw their scripts, and large downloads or videos from a device no longer break off or slow typing in its panes.",
+            "ko": "기기의 로컬 주소 페이지가 그 기기의 네트워크로 열리고, 스크립트로 그리는 페이지도 하얗게 비지 않아요. 큰 다운로드나 영상이 중간에 끊기거나 그동안 그 기기 패널의 입력이 느려지지도 않아요.",
+            "zh-CN": "设备的本地地址页面会通过那台设备自己的网络打开，靠脚本绘制的页面也不再显示为空白；大文件下载或视频不再中途中断，期间那台设备窗格的输入也不会变慢。",
+            "ja": "デバイスのローカルアドレスのページがそのデバイスのネットワークで開き、スクリプトで描くページも真っ白になりません。大きなダウンロードや動画が途中で切れたり、その間そのデバイスのペインの入力が遅くなったりもしなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent that stopped rests at once instead of about three seconds later.",
+            "ko": "멈춘 에이전트가 3초쯤 지나서가 아니라 바로 쉬어요.",
+            "zh-CN": "停下的智能体会立刻进入空闲，而不是大约三秒后。",
+            "ja": "止まったエージェントが、3 秒ほどたってからではなくすぐに休みます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A cancelled turn no longer notifies as finished, a turn notifies once, and a Claude Code turn that ends with background commands still running no longer reads as done (Claude Code 2.1.332 or later).",
+            "ko": "취소된 턴에 완료 알림이 오지 않고, 한 턴에 알림이 한 번만 와요. 백그라운드 명령이 남은 채 끝난 Claude Code 턴도 끝난 것으로 보이지 않아요(Claude Code 2.1.332 이상).",
+            "zh-CN": "取消的轮次不再发送完成通知，一个轮次只通知一次；结束时仍有后台命令在运行的 Claude Code 轮次也不会再显示为已完成（Claude Code 2.1.332 及以上）。",
+            "ja": "取り消したターンで完了の通知が来なくなり、1 つのターンの通知は 1 回だけになりました。バックグラウンドのコマンドが残ったまま終わった Claude Code のターンも、終わったとは表示されません（Claude Code 2.1.332 以降）。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A pane whose conversation Claude Code moved to the background is read from its screen, so it shows as working instead of resting while it works.",
+            "ko": "Claude Code가 대화를 백그라운드로 옮긴 패널은 화면을 보고 읽어서, 일하는 동안 쉬는 중이 아니라 작업 중으로 보여요.",
+            "zh-CN": "Claude Code 把对话移到后台的窗格会根据画面来判断，工作时会显示为工作中，而不是空闲。",
+            "ja": "Claude Code が会話をバックグラウンドに移したペインは画面から読み取るので、作業中に休止中ではなく作業中と表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent waiting quietly for a long time is no longer told as asking you a question.",
+            "ko": "오래 조용히 기다리는 에이전트를 질문한 것으로 알리지 않아요.",
+            "zh-CN": "长时间安静等待的智能体不会再被当作在向你提问。",
+            "ja": "長く静かに待っているエージェントを、質問しているとして知らせなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A child agent's question reaches its parent.",
+            "ko": "자식 에이전트의 질문이 부모에게 전해져요.",
+            "zh-CN": "子智能体的提问会传达给父智能体。",
+            "ja": "子エージェントの質問が親に届くようになりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent that failed to start no longer holds its place in a mission.",
+            "ko": "시작에 실패한 에이전트가 미션 자리를 계속 차지하지 않아요.",
+            "zh-CN": "启动失败的智能体不再一直占着任务中的位置。",
+            "ja": "起動に失敗したエージェントが、ミッションの枠を占め続けなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Claude Code no longer gets its first input before its prompt box is up, and a slow Codex start no longer counts as a failed setup.",
+            "ko": "Claude Code 입력 상자가 뜨기 전에 첫 입력을 치지 않고, Codex가 느리게 시작해도 설정 실패로 세지 않아요.",
+            "zh-CN": "不会在 Claude Code 的输入框出现之前就输入第一条内容；Codex 启动较慢时也不再算作设置失败。",
+            "ja": "Claude Code の入力欄が出る前に最初の入力を打たなくなり、Codex の起動が遅くても設定の失敗と数えなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Antigravity's first prompt is no longer lost under its folder trust question, its questions read as asking, and another conversation no longer attaches to its pane. A Codex question asked only in words reads as asking too.",
+            "ko": "Antigravity의 첫 프롬프트가 폴더 신뢰 질문에 묻히지 않고, 질문이 작업 중이 아닌 질문으로 보이며, 다른 대화가 그 패널에 붙지 않아요. Codex가 글로만 묻는 질문도 질문으로 보여요.",
+            "zh-CN": "Antigravity 的第一条提示不再被文件夹信任提问淹没，它的提问会显示为提问而不是工作中，其他对话也不再挂到它的窗格上。Codex 只用文字提出的问题也会显示为提问。",
+            "ja": "Antigravity の最初のプロンプトがフォルダの信頼の質問に埋もれなくなり、質問が作業中ではなく質問として表示され、ほかの会話がそのペインに付かなくなりました。Codex が文章だけで尋ねる質問も質問として表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A signed-out Antigravity no longer makes Hide's checks open Google's sign-in page every few minutes, the pull request an Antigravity session opens shows in its pane's header, and a pane woken right after its fork closed keeps its conversation.",
+            "ko": "Antigravity가 로그아웃 상태여도 Hide의 점검이 몇 분마다 구글 로그인 페이지를 열지 않아요. Antigravity 세션이 연 PR이 패널 머리에 보이고, 포크 패널을 닫은 직후 깨운 패널도 빈 새 대화로 시작하지 않아요.",
+            "zh-CN": "Antigravity 处于退出登录状态时，Hide 的检查不会再每隔几分钟打开 Google 登录页；Antigravity 会话创建的 PR 会显示在窗格标题栏；关闭分叉窗格后立刻唤醒的窗格也不会以空白的新对话开始。",
+            "ja": "Antigravity がログアウトしていても、Hide の確認が数分おきに Google のログインページを開かなくなりました。Antigravity のセッションが開いた PR がペインの見出しに表示され、フォークのペインを閉じた直後に起こしたペインも空の新しい会話で始まりません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Panes start with your account's PATH, and a Grok session is named at each prompt and turn end, not only at its start.",
+            "ko": "패널이 내 계정의 PATH로 시작하고, Grok 세션 이름이 시작할 때만이 아니라 프롬프트와 턴이 끝날 때마다 붙어요.",
+            "zh-CN": "窗格会以你账户的 PATH 启动；Grok 会话不仅在开始时命名，每次提示和轮次结束时也会命名。",
+            "ja": "ペインが自分のアカウントの PATH で始まります。Grok のセッション名は、開始時だけでなくプロンプトやターンの終わりごとに付きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Opening a page an agent opened no longer reconnects the window each time.",
+            "ko": "에이전트가 연 페이지를 열 때마다 창을 다시 연결하지 않아요.",
+            "zh-CN": "打开智能体打开过的页面时，不会再每次都重新连接窗口。",
+            "ja": "エージェントが開いたページを開くたびに、ウィンドウをつなぎ直さなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Quitting Hide no longer waits, connection backups no longer pile up, and a full disk no longer stops Hide.",
+            "ko": "Hide를 끌 때 기다리지 않고, 연결 기록 백업이 쌓이지 않으며, 디스크가 가득 차도 Hide가 멈추지 않아요.",
+            "zh-CN": "退出 Hide 时不再需要等待，连接记录的备份不再堆积，磁盘满了 Hide 也不会停止。",
+            "ja": "Hide を終了するときに待たなくなり、接続記録のバックアップがたまらず、ディスクがいっぱいでも Hide が止まらなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "macOS lists Hide's login item under Hide instead of its signer's name.",
+            "ko": "macOS 로그인 항목에 서명자 이름 대신 Hide가 보여요.",
+            "zh-CN": "macOS 的登录项中显示为 Hide，而不是签名者的名字。",
+            "ja": "macOS のログイン項目に、署名者の名前ではなく Hide と表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Windows, a Hide started through WMI remote management opens its panes.",
+            "ko": "Windows에서 원격 관리 도구(WMI)로 시작한 Hide도 패널을 열어요.",
+            "zh-CN": "在 Windows 上，通过远程管理工具（WMI）启动的 Hide 也能打开窗格。",
+            "ja": "Windows で、リモート管理ツール（WMI）から起動した Hide もペインを開けます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Scanning a pairing QR with an Android phone's camera opens the Hide app instead of the browser.",
+            "ko": "Android 폰 카메라로 짝짓기 QR을 찍으면 브라우저 대신 Hide 앱이 열려요.",
+            "zh-CN": "用 Android 手机的相机扫描配对二维码时，会打开 Hide 应用而不是浏览器。",
+            "ja": "Android スマホのカメラでペアリングの QR を読み取ると、ブラウザではなく Hide アプリが開きます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.2.13",
       "date": "2026-11-27",
       "highlights": [],

@@ -7,9 +7,8 @@
 //! `NotebookEdit`, `Read` with `file_path` or `notebook_path`), Codex 0.162.1
 //! (`apply_patch` with the patch text in `command`), Cursor 2026.10.14
 //! (`Read` and `Write`, an edit included, with `file_path`), Grok 1.0.52 (`read_file`
-//! with `path`, `search_replace` and `write` with `file_path`), OpenCode
-//! 1.18.30 (`read`, `edit`, `write` with `filePath`, `apply_patch` with
-//! `patchText`), Pi 1.0.4 and omp 18.7.0 (`read`, `edit`, `write` with
+//! with `path`, `search_replace` and `write` with `file_path`), Pi 1.0.4 and
+//! omp 18.7.0 (`read`, `edit`, `write` with
 //! `path`), agy 1.3.6 (`run_command` with `CommandLine` and `Cwd`,
 //! `view_file` with `AbsolutePath`, `write_to_file`, `replace_file_content`
 //! and `multi_replace_file_content` with `TargetFile`). A key another version
@@ -32,14 +31,13 @@ pub struct ToolCall {
 
 /// The shell tools by name, across runtimes; Claude Code's `PowerShell`
 /// carries the `Bash` tool's fields.
-const SHELL_TOOLS: [&str; 7] = [
+const SHELL_TOOLS: [&str; 6] = [
     "Bash",
     "PowerShell",
     "run_terminal_command",
     "Shell",
     "bash",
     "run_command",
-    "shell",
 ];
 
 /// The keys agy's file writes carry their new text under, ahead of the
@@ -51,7 +49,7 @@ const AGY_WRITE_CONTENT_KEYS: [&str; 3] =
 const COMMAND_KEYS: [&str; 2] = ["command", "CommandLine"];
 
 /// The tools that write a file by name, across runtimes.
-const WRITE_TOOLS: [&str; 16] = [
+const WRITE_TOOLS: [&str; 14] = [
     "Edit",
     "Write",
     "MultiEdit",
@@ -63,20 +61,17 @@ const WRITE_TOOLS: [&str; 16] = [
     "StrReplace",
     "Delete",
     "EditNotebook",
-    "multiedit",
     "write_to_file",
     "replace_file_content",
     "multi_replace_file_content",
-    "patch",
 ];
 
 const READ_TOOLS: [&str; 4] = ["Read", "read_file", "read", "view_file"];
 
 /// The keys a tool's input names its file under, across runtimes.
-const PATH_KEYS: [&str; 7] = [
+const PATH_KEYS: [&str; 6] = [
     "file_path",
     "path",
-    "filePath",
     "notebook_path",
     "target_file",
     "TargetFile",
@@ -84,7 +79,7 @@ const PATH_KEYS: [&str; 7] = [
 ];
 
 /// The keys a patch tool's input carries its text under.
-const PATCH_KEYS: [&str; 3] = ["command", "patchText", "patch"];
+const PATCH_KEYS: [&str; 1] = ["command"];
 
 /// The pre-tool payload of a command hook (Claude Code, Codex, Cursor,
 /// Grok, agy). A payload cut at the read limit is
@@ -136,7 +131,7 @@ pub fn read_hook(payload: &[u8], truncated: bool, dialect: HookDialect) -> Optio
 }
 
 /// What `tool` of `dialect`'s runtime with `input` does, for a hook payload
-/// and for the scripts of OpenCode, Pi and omp alike. A shell call carries
+/// and for the scripts of Pi and omp alike. A shell call carries
 /// the syntax its tool runs in, as `hide_session::call_shell::syntax` decides it.
 pub fn action(dialect: HookDialect, tool: &str, input: &Value) -> Option<Action> {
     if SHELL_TOOLS.contains(&tool) {
@@ -175,7 +170,7 @@ fn paths(input: &Value) -> Vec<String> {
 }
 
 /// The files a patch in the `*** Begin Patch` form names (Codex's
-/// `apply_patch`, OpenCode 1.x's `apply_patch` and 2.x's `patch`): added,
+/// `apply_patch`): added,
 /// updated, deleted and moved to.
 pub fn patch_paths(patch: &str) -> Vec<String> {
     patch
@@ -354,8 +349,6 @@ pub(crate) fn every_runtimes_shell_call(command: &str) -> Vec<(&'static str, Act
                 HookDialect::Antigravity,
             ),
         ),
-        ("OpenCode 1", script(HookDialect::OpenCode, "bash")),
-        ("OpenCode 2", script(HookDialect::OpenCode, "shell")),
         ("Pi", script(HookDialect::Pi, "bash")),
         ("omp", script(HookDialect::Omp, "bash")),
     ]

@@ -213,38 +213,6 @@ pub(super) const GROK: SceneDeclaration = SceneDeclaration {
     ),
 };
 
-pub(super) const OPENCODE: SceneDeclaration = SceneDeclaration {
-    rest: has(
-        REST,
-        "Its brief is typed; the `letter` cell proves a letter rides the next prompt, and the bell is off.",
-    ),
-    rest_draft: has(DRAFT, NOT_SURVEYED),
-    working: has(WORKING, NOT_SURVEYED),
-    interrupted: has(INTERRUPTED, DOOR_UNCONFIRMED),
-    session_picker: has(
-        command!("/sessions"),
-        "A bell's Enter in the previous-session picker opened another session (2026-10-07, on the earlier engine with an earlier OpenCode); the own engine is not surveyed, and the command name is unconfirmed.",
-    ),
-    model_picker: has(command!("/models"), DOOR_UNCONFIRMED),
-    popup: has(popup!("/"), DOOR_UNCONFIRMED),
-    tool_approval: has(SHELL, NO_FAKE_TOOLS),
-    question: has(ASK, NO_FAKE_TOOLS),
-    plan_approval: has(
-        PLAN,
-        "OpenCode has a plan agent; whether it asks for an approval is not in the repository.",
-    ),
-    trust_dialog: NO_FOLDER_TRUST,
-    hooks_review: NO_HOOK_REVIEW,
-    first_run: has(
-        EMPTY_ACCOUNT,
-        "A start with no provider configured is not yet scripted.",
-    ),
-    update_notice: has(
-        UPDATE_CHECK,
-        "The journey turns OpenCode's update off; no offline way to show the notice is known.",
-    ),
-};
-
 pub(super) const PI: SceneDeclaration = SceneDeclaration {
     rest: has(
         REST,

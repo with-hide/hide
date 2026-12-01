@@ -9,8 +9,7 @@
 //! Where its CLI is found is not kept here: that is `hide_platform::programs`,
 //! the one search the install kit uses too. Settings, the router and the
 //! core's Settings reader all iterate [`PROVIDERS`], in the declarations'
-//! order (D-06, D-18): Claude Code, Codex, Grok, OpenCode, Pi, omp,
-//! Antigravity.
+//! order (D-06, D-18): Claude Code, Codex, Grok, Pi, omp, Antigravity.
 //!
 //! The id is a string the declaration owns, not a closed enum, so a file
 //! written by a newer Hide that names an agent this build does not know is
@@ -39,7 +38,6 @@ impl ProviderId {
     pub const CLAUDE: Self = Self("claude");
     pub const CODEX: Self = Self("codex");
     pub const GROK: Self = Self("grok");
-    pub const OPENCODE: Self = Self("opencode");
     pub const PI: Self = Self("pi");
     pub const OMP: Self = Self("omp");
     pub const ANTIGRAVITY: Self = Self("antigravity");
@@ -159,8 +157,7 @@ const DECLARED: [ProviderId; provider_count()] = providers();
 /// fallback list, never this one.
 pub const PROVIDERS: &[ProviderId] = &DECLARED;
 
-/// The backend that runs a declared provider whose declaration lets Hide AI
-/// send it requests.
+/// The backend that runs a declared provider.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Backend {
     Claude,
@@ -172,51 +169,44 @@ enum Backend {
 }
 
 /// What only Hide AI decides for one declared provider: the model it is
-/// asked for when nobody chose one, and its backend, `None` exactly when its
-/// declaration refuses requests (`AiProvider::requests`). A provider declared
-/// without its row, or with a backend its declaration does not allow, fails
-/// `every_declared_provider_is_bound_and_nothing_else_is`.
+/// asked for when nobody chose one, and its backend. A provider declared
+/// without its row fails `every_declared_provider_is_bound_and_nothing_else_is`.
 struct Binding {
     provider: ProviderId,
     default_model: &'static str,
-    backend: Option<Backend>,
+    backend: Backend,
 }
 
 const BINDINGS: &[Binding] = &[
     Binding {
         provider: ProviderId::CLAUDE,
         default_model: crate::claude::DEFAULT_MODEL,
-        backend: Some(Backend::Claude),
+        backend: Backend::Claude,
     },
     Binding {
         provider: ProviderId::CODEX,
         default_model: crate::codex::DEFAULT_MODEL,
-        backend: Some(Backend::Codex),
+        backend: Backend::Codex,
     },
     Binding {
         provider: ProviderId::GROK,
         default_model: CLI_DEFAULT_MODEL,
-        backend: Some(Backend::Grok),
-    },
-    Binding {
-        provider: ProviderId::OPENCODE,
-        default_model: CLI_DEFAULT_MODEL,
-        backend: None,
+        backend: Backend::Grok,
     },
     Binding {
         provider: ProviderId::PI,
         default_model: CLI_DEFAULT_MODEL,
-        backend: Some(Backend::Pi),
+        backend: Backend::Pi,
     },
     Binding {
         provider: ProviderId::OMP,
         default_model: crate::omp::DEFAULT_MODEL,
-        backend: Some(Backend::Omp),
+        backend: Backend::Omp,
     },
     Binding {
         provider: ProviderId::ANTIGRAVITY,
         default_model: CLI_DEFAULT_MODEL,
-        backend: Some(Backend::Antigravity),
+        backend: Backend::Antigravity,
     },
 ];
 
@@ -233,17 +223,14 @@ impl ProviderId {
 /// the operator chose for it, running as the agent item `run` describes (its
 /// account's and profile's variables and its wrapper; the default is the
 /// built-in default profile). This is the only place a backend is chosen, by
-/// the provider's binding: a provider whose declaration refuses requests gets
-/// the backend that refuses them with its reason.
+/// the provider's binding.
 pub fn build_backend(
     provider: ProviderId,
     model: &str,
     run: ItemRun,
     sink: Arc<dyn AiLogSink>,
 ) -> Arc<dyn AiBackend> {
-    let Some(backend) = provider.binding().backend else {
-        return Arc::new(crate::UnprovenReadOnlyBackend::new(provider));
-    };
+    let backend = provider.binding().backend;
     let text = |model: &str| crate::TextCliConfig {
         run: run.clone(),
         ..crate::TextCliConfig::new(model)
@@ -289,21 +276,13 @@ mod tests {
         let labels: Vec<_> = PROVIDERS.iter().map(|provider| provider.label()).collect();
         assert_eq!(
             labels,
-            [
-                "Claude Code",
-                "Codex",
-                "Grok",
-                "OpenCode",
-                "Pi",
-                "omp",
-                "Antigravity"
-            ]
+            ["Claude Code", "Codex", "Grok", "Pi", "omp", "Antigravity"]
         );
     }
 
     #[test]
     fn an_unknown_id_is_not_a_provider() {
-        for retired in ["gemini-cli", "gemini", "cursor"] {
+        for retired in ["gemini-cli", "gemini", "cursor", "opencode"] {
             assert_eq!(ProviderId::from_id(retired), None);
             assert_eq!(ProviderId::for_agent(retired), None);
             assert!(serde_json::from_value::<ProviderId>(serde_json::json!(retired)).is_err());
@@ -332,39 +311,6 @@ mod tests {
             };
             assert_eq!(ai.id, provider.as_str());
             assert_eq!(ProviderId::for_agent(provider.agent()), Some(*provider));
-            assert_eq!(
-                provider.binding().backend.is_some(),
-                matches!(ai.requests, Support::Supported(())),
-                "{provider}: a backend exactly when its declaration lets Hide AI send it requests"
-            );
-        }
-    }
-
-    /// What a caller sees of a provider whose declaration refuses requests,
-    /// without starting anything: listed, unsupported with the reason the
-    /// shell has a sentence for, and refusing a request.
-    #[test]
-    fn a_provider_whose_declaration_refuses_requests_is_listed_and_refuses_them() {
-        let refused: Vec<_> = PROVIDERS
-            .iter()
-            .copied()
-            .filter(|provider| provider.binding().backend.is_none())
-            .collect();
-        assert_eq!(refused, [ProviderId::OPENCODE]);
-        for provider in refused {
-            let backend = build_backend(
-                provider,
-                CLI_DEFAULT_MODEL,
-                ItemRun::default(),
-                Arc::new(crate::NoopLogSink),
-            );
-            assert_eq!(backend.id(), provider);
-            assert_eq!(
-                backend.availability(),
-                crate::Availability::Unsupported {
-                    reason: crate::unproven::CANNOT_GUARANTEE_READ_ONLY.to_owned()
-                }
-            );
         }
     }
 

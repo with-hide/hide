@@ -117,7 +117,7 @@ impl Question {
 
 /// How a question call's result names the question an answer is for:
 /// by its words (Claude Code), by the id the agent gave it (Codex), by its
-/// place among the call's questions, from 0 (OpenCode, Antigravity), or as
+/// place among the call's questions, from 0 (Antigravity), or as
 /// the one answer of a call that asked one question (Grok, whose result is
 /// the picked words alone and which a page may read without the call).
 #[derive(Clone, Debug, PartialEq, Eq)]

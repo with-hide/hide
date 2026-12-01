@@ -26,18 +26,16 @@ NAMES_CODEX = 'pub fn codex(home: &Path) -> PathBuf {\n    home.join(".codex")\n
 class CheckAgentFolders(unittest.TestCase):
     def test_a_folder_named_in_a_shared_module_fails_with_its_line(self):
         for literal in ['".codex"', '".claude/projects"', '".pi/agent"', '".omp/agent/sessions"',
-                        '".grok"', '".gemini/config"', '".local/share/opencode"', '"opencode.db"',
-                        '".claude.json"', 'r".config/opencode"']:
+                        '".grok"', '".gemini/config"', '".claude.json"', 'r".grok/sessions"']:
             result = check({"crate/src/lib.rs": f"fn f() {{}}\nconst X: &str = {literal};\n"})
             self.assertEqual(result.returncode, 1, literal)
             self.assertIn("crate/src/lib.rs:2: names an agent's folder", result.stderr)
 
     def test_a_folder_built_from_several_literals_fails(self):
-        for built in ['home.join(".config").join("opencode")',
+        for built in ['home.join(".gemini").join("antigravity-cli")',
                       'home.join(".gemini")\n        .join("config")',
-                      'home.join(".local").join("share").join("opencode")',
                       'home.join(".claude").join("projects")',
-                      '[".config", "opencode"].iter().collect::<PathBuf>()']:
+                      '[".gemini", "config"].iter().collect::<PathBuf>()']:
             result = check({"crate/src/lib.rs": f"fn f(home: &Path) -> PathBuf {{\n    {built}\n}}\n"})
             self.assertEqual(result.returncode, 1, built)
             self.assertIn("crate/src/lib.rs:2: names an agent's folder", result.stderr)
@@ -51,7 +49,7 @@ class CheckAgentFolders(unittest.TestCase):
 
     def test_joined_names_that_are_no_agents_folder_pass(self):
         result = check({"crate/src/lib.rs": 'fn f(home: &Path) -> PathBuf {\n'
-                        '    home.join(".config").join("hide").join("opencode.json")\n}\n'
+                        '    home.join(".config").join("hide").join("codex.json")\n}\n'
                         'const NAMES: [&str; 2] = [".gemini", "settings"];\n'})
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -60,7 +58,7 @@ class CheckAgentFolders(unittest.TestCase):
         result = check({
             "crate/src/codex.rs": NAMES_CODEX,
             "crate/src/pi_extension.rs": 'const P: &str = ".pi/agent";\n',
-            "crate/src/opencode/mod.rs": 'const D: &str = ".local/share/opencode";\n',
+            "crate/src/omp/mod.rs": 'const D: &str = ".omp/agent";\n',
             "crate/src/lib.rs": brace + "// ~/.codex is Codex's\nfn f() {}\n"
             "#[cfg(test)]\nmod tests {\n    const C: &str = \".claude\";\n}\n",
             "crate/src/fixtures_tests.rs": NAMES_CODEX,
@@ -71,6 +69,7 @@ class CheckAgentFolders(unittest.TestCase):
 
     def test_a_retired_agents_folder_and_a_word_alike_pass(self):
         result = check({"crate/src/lib.rs": 'const G: &str = ".gemini";\nconst C: &str = ".cursor";\n'
+                        'const O: &str = ".config/opencode";\n'
                         'const K: &str = "codex";\nconst M: &str = "$HOME/.codex is used";\n'})
         self.assertEqual(result.returncode, 0, result.stderr)
 

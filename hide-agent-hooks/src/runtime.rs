@@ -149,7 +149,7 @@ pub fn session_start_context(
 /// The open sessions as the core gave them while they fit beside the
 /// global instruction, the Memory index and [`START_CONTEXT`] under
 /// [`START_CONTEXT_LIMIT_CHARS`], else [`SESSIONS_LEFT_OUT`]; none when the
-/// core gave none. OpenCode, Pi and omp, whose script puts the start text
+/// core gave none. Pi and omp, whose script puts the start text
 /// and the Workspace note in front of the first prompt's context, keep
 /// their sessions by this rule; those hosts show the model the whole
 /// context, so the note's length is not counted there.
@@ -241,8 +241,10 @@ pub fn hook_stdout_with_context(
 ///   Claude Code hooks it loads does not say whether those get it too (the
 ///   same runner and the `CLAUDE_PROJECT_DIR` alias it documents suggest they
 ///   do).
-/// - OpenCode sets `OPENCODE` and `OPENCODE_PID` in every process it starts,
-///   which is how a bridge plugin runs the hooks (opencode `src/flag`).
+/// - OpenCode, which Hide no longer supports, sets `OPENCODE` and
+///   `OPENCODE_PID` in every process it starts, which is how a bridge plugin
+///   of the operator's runs the hooks (opencode `src/flag`); its session is
+///   a plain terminal's to Hide, never Claude Code's.
 /// - Grok sets `GROK_HOOK_EVENT` and `GROK_SESSION_ID` for every hook it runs
 ///   (docs.x.ai, Hooks).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -267,11 +269,11 @@ impl ForeignOrigin {
     }
 }
 
-/// Whether Hide's own hook for the agent running this one speaks in its
-/// place, so Claude Code's hook says nothing at all: Cursor and Grok have
-/// hooks of their own (PRD grok-cursor-hooks D-05), and OpenCode Hide's
-/// plugin, so a count or a refusal from both would happen twice when they run
-/// Claude Code's hooks too (an OpenCode bridge plugin does).
+/// Whether Claude Code's hook says nothing at all in the agent running this
+/// one: Cursor and Grok have hooks of their own (PRD grok-cursor-hooks D-05),
+/// so a count or a refusal from both would happen twice when they run Claude
+/// Code's hooks too, and OpenCode, which Hide no longer reads, would have its
+/// session counted as Claude Code's through an operator's bridge plugin.
 pub fn silences_claude_hook<V>(variable: impl Fn(&str) -> Option<V>) -> bool {
     ["CURSOR_VERSION", "OPENCODE", "OPENCODE_PID"]
         .iter()
@@ -458,16 +460,15 @@ impl AgentRuntime {
         }
     }
 
-    /// The settings-file runtime that speaks `dialect`. OpenCode's, Pi's and
-    /// omp's dialects are spoken by a script of Hide's in the agent's own
+    /// The settings-file runtime that speaks `dialect`. Pi's and omp's
+    /// dialects are spoken by a script of Hide's in the agent's own
     /// folder (`crate::plugin`), and Grok's, Cursor's and agy's hooks are
     /// written by `crate::guidance`; none has a settings file.
     pub const fn from_dialect(dialect: hide_agent_adapter::HookDialect) -> Option<Self> {
         match dialect {
             hide_agent_adapter::HookDialect::ClaudeCode => Some(Self::ClaudeCode),
             hide_agent_adapter::HookDialect::Codex => Some(Self::Codex),
-            hide_agent_adapter::HookDialect::OpenCode
-            | hide_agent_adapter::HookDialect::Grok
+            hide_agent_adapter::HookDialect::Grok
             | hide_agent_adapter::HookDialect::Cursor
             | hide_agent_adapter::HookDialect::Pi
             | hide_agent_adapter::HookDialect::Omp
@@ -796,7 +797,7 @@ mod tests {
             session_start_context(Some(&global), Some(&memory), None, None),
             format!("{global}\n{memory}\n{START_LEFT_OUT}")
         );
-        // The first-prompt route of OpenCode, Pi and omp keeps its sessions
+        // The first-prompt route of Pi and omp keeps its sessions
         // by the same rule.
         let memory_small = format!("<memory>{}</memory>\n", "m".repeat(1_000));
         assert_eq!(

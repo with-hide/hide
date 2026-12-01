@@ -988,10 +988,7 @@ fn session_refusal(refusal: hide_session::ReadRefusal) -> HostError {
         hide_session::ReadRefusal::Refused(reason) => match reason.as_str() {
             "session_file_missing" => ErrorCode::NotFound,
             hide_session::account::ACCOUNT_UNREGISTERED => ErrorCode::OutsideRoot,
-            "session_kind_unsupported"
-            | "thread_unsupported"
-            | "opencode_db_schema_unknown"
-            | "opencode_data_home_invalid" => ErrorCode::Unsupported,
+            "session_kind_unsupported" | "thread_unsupported" => ErrorCode::Unsupported,
             reason if reason.starts_with("session_capacity:") => ErrorCode::TooLarge,
             _ => ErrorCode::Io,
         },
@@ -1154,8 +1151,8 @@ impl KitPlace {
 
 /// Every variable that moves a folder Hide keeps below the home, or one an
 /// agent keeps there by the home alone, somewhere else: Hide's state, the
-/// XDG base folders (the agents' config, OpenCode's database, the state Hide
-/// falls back to), Claude Code's and Cursor's folders, and zsh's start files
+/// XDG base folders (the agents' config and data, the state Hide falls back
+/// to), Claude Code's and Cursor's folders, and zsh's start files
 /// and history. A helper started with a home of the node's own
 /// (`HIDE_DEV_DEVICE_HOME`) starts with none of them and with each agent's
 /// own home variable set inside that home ([`agent_home_variables`]), so
@@ -1726,20 +1723,6 @@ pub fn handle_with_progress(
                     .map_err(antigravity_fork_refusal)?,
             )
         }
-        Call::OpenCodeFork {
-            source,
-            cwd,
-            profile,
-        } => {
-            let accounts = accounts(env, "opencode_fork_home_unavailable")?;
-            to_value(crate::opencode_fork::fork(
-                &accounts,
-                &source,
-                &absolute(&cwd)?,
-                profile.as_ref(),
-                &env.stop,
-            )?)
-        }
         Call::AgentTrust {
             agent: kind,
             path,
@@ -2090,14 +2073,6 @@ pub fn handle_with_progress(
             scope,
             checkpoint,
         } => {
-            // OpenCode keeps no session file: its database is read by the id
-            // the scope names, proven inside the read, and `path` names nothing.
-            if agent == hide_session::Agent::OpenCode {
-                let accounts = accounts(env, "sessions_home_unavailable")?;
-                let page = hide_session::opencode::read_conversation(&accounts, &scope, checkpoint)
-                    .map_err(session_refusal)?;
-                return to_value(page);
-            }
             let path = session_file(env, &[agent], &path)?;
             let accounts = accounts(env, "sessions_home_unavailable")?;
             let page =
@@ -2320,46 +2295,6 @@ mod tests {
         LinkEnd::Shut(Box::new(move || {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }))
-    }
-
-    /// An OpenCode route proof that meets OpenCode writing its database
-    /// answers busy, which the core reads again (Windows run 39104633599
-    /// refused a wake on it), and answers the session once OpenCode is done.
-    #[test]
-    fn activity_that_meets_opencode_writing_its_database_is_busy_until_it_is_done() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = home.path().join(".local/share/opencode");
-        std::fs::create_dir_all(&folder).unwrap();
-        let database = folder.join("opencode.db");
-        rusqlite::Connection::open(&database)
-            .unwrap()
-            .execute_batch(include_str!(
-                "../../hide-session/tests/fixtures/adapters/opencode-1.18.30/opencode.sql"
-            ))
-            .unwrap();
-        let request = hide_session::session_activity::SessionActivityRequest {
-            account: Default::default(),
-            agent: hide_session::Agent::OpenCode,
-            reference_kind: "id".to_owned(),
-            reference_value: "ses_0a1b2c3d4e5f60718293a4b5c6".to_owned(),
-            cwd: Some("/work/app".to_owned()),
-            exact_route: true,
-            expected_id: Some("ses_0a1b2c3d4e5f60718293a4b5c6".to_owned()),
-        };
-        let writer = rusqlite::Connection::open(&database).unwrap();
-        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        let error =
-            session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap_err();
-        assert_eq!(
-            (error.code, error.message.as_str()),
-            (ErrorCode::Busy, "opencode_db_busy")
-        );
-        drop(writer);
-        assert!(
-            session_activity(&hide_session::Accounts::new(home.path()), &request).unwrap()["bytes"]
-                .as_u64()
-                > Some(0)
-        );
     }
 
     /// A node hands over, once, what its pane's hooks could not confirm,

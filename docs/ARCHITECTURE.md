@@ -70,7 +70,8 @@ The headings after the table keep every section name and anchor this file had, s
 | [0062. Product usage statistics](adr/0062-product-usage-statistics.md) | `hide-core/src/product_analytics.rs`, `hided/src/product_analytics.rs`, `site/public/privacy.html` |
 | [0063. A paired machine's view is the operator](adr/0063-a-paired-view-is-the-operator.md) | `hide-core/src/runtime/look.rs`, `hide-core/src/runtime/unseen_views.rs`, `hide-core/src/runtime/agent_sleep.rs`, `hided/src/remote_screen.rs`, `hided/src/server/event_class.rs`, `desktop/src/main/browser.ts`, `web/src/viewFocus.ts`, `web/src/windowFocus.ts`, `web/src/missionReveal.ts` |
 | [0064. One turn per agent](adr/0064-one-turn-per-agent.md) | `hide-core/src/agent_state/agent_turn.rs`, `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/account_reports.rs`, `hide-core/src/runtime/input_queue.rs` |
-| [0065. Hide Bot threads and seats](adr/0065-hide-bot-threads.md) | `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/transition.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs` |
+| [0065. OpenCode is no longer a supported agent](adr/0065-opencode-support-dropped.md) | `hide-kit/src/retired_agents.rs`, `hide-agent-hooks/src/plugin.rs`, `hide-kit/src/store.rs`, `hide-kit/src/store/mcp.rs`, `hide-agent-hooks/src/runtime.rs`, `hide-ai/src/settings.rs`, `hide-agent-adapter/src/declarations.rs` |
+| [0066. Hide Bot threads and seats](adr/0066-hide-bot-threads.md) | `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/transition.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs` |
 
 ## Product usage statistics
 

@@ -77,7 +77,6 @@ pub struct WebBellEcho {
 #[serde(rename_all = "snake_case")]
 pub enum HookKind {
     Hook,
-    Plugin,
     Extension,
 }
 
@@ -104,7 +103,6 @@ pub fn web_contract() -> impl Iterator<Item = WebAdapter> {
             super::HookInstall::Runtime(_) | super::HookInstall::Guidance(_) => {
                 Some(HookKind::Hook)
             }
-            super::HookInstall::Plugin(super::PluginDialect::OpenCode) => Some(HookKind::Plugin),
             super::HookInstall::Plugin(super::PluginDialect::Pi | super::PluginDialect::Omp) => {
                 Some(HookKind::Extension)
             }

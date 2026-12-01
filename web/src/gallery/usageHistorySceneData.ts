@@ -3,7 +3,7 @@
 import { sumUsageDays } from "../usageHistory";
 import type { NodeUsage, UsageAmount, UsageContribution, UsageDay, UsageHideAiDay, UsageRange, UsageShare } from "../generated/hided-ws";
 
-const NAMES = ["claude", "codex", "opencode", "pi", "omp", "grok"];
+const NAMES = ["claude", "codex", "antigravity", "pi", "omp", "grok"];
 const SHARES = [6000, 2000, 1000, 500, 300, 200];
 /** `heavy` prices a day in the hundreds to thousands of dollars, wide enough to fill the popover's summary column. */
 const amount = (n: number, state: string): UsageAmount => ({

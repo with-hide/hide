@@ -448,8 +448,8 @@ export type ThreadLine =
   | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
-   * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`, OpenCode's
-   * `question`, Antigravity's `ask_question`, any call its reader marked `_meta.hide.question`): each question with its
+   * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
+   * Antigravity's `ask_question`, any call its reader marked `_meta.hide.question`): each question with its
    * choices and, once the operator answered, the answer; `status` is the call's.
    */
   | { kind: "question"; id: string; at: string; questions: ThreadQuestion[]; status: AcpToolCallStatus }

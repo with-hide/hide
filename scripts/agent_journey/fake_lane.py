@@ -13,7 +13,7 @@ from pathlib import Path
 
 from agent_live_check.protection import private_directory, write_private
 
-from . import ci, opencode_service, update_policy
+from . import ci, update_policy
 from .local import PROFILE_ROOT
 from .fake_model import MODEL
 
@@ -150,33 +150,6 @@ def agy(home, url, root, local, key=KEY):
     return {"GEMINI_API_KEY": key, "GOOGLE_GEMINI_BASE_URL": url}
 
 
-def opencode(home, url, root, local, key=KEY):
-    """OpenCode 2.0.29's custom provider and default model in its global
-    `opencode.json` (opencode.ai/v2/docs/providers), its key read from the
-    variable `env` names, and no update check. Every other provider is
-    denied (`provider.use` policies, what its `enabled_providers` key reads
-    as): OpenCode submits a start prompt before it has read this file, and a
-    start that lost that race took its own free hosted model (macOS, run
-    41415065150, 2026-11-02); Hide types OpenCode's brief since, but a first
-    prompt still rides the start, and a run's text must never reach a hosted
-    model."""
-    del root, local
-    opencode_files(home / opencode_service.CONFIG, url)
-    return {"JOURNEY_FAKE_KEY": key}
-
-
-def opencode_files(folder, url):
-    """The fake provider in OpenCode's configuration `folder`."""
-    private_directory(folder)
-    write_private(folder / "opencode.json", json.dumps({
-        "model": f"{PROVIDER}/{MODEL}",
-        "policies": [{"action": "provider.use", "resource": "*", "effect": "deny"},
-                     {"action": "provider.use", "resource": PROVIDER, "effect": "allow"}],
-        "providers": {PROVIDER: {"name": "Journey", "env": ["JOURNEY_FAKE_KEY"],
-                                 "package": "@opencode/ai/providers/openai-compatible",
-                                 "settings": {"baseURL": f"{url}/v1"}, "models": {MODEL: {"name": "Journey"}}}}}).encode())
-
-
 # The account a profile of each agent runs in for the `profile` cell, under
 # the run's HOME: a folder its account variable names, or omp's profile name
 # with the agent folder omp keeps for it (hide-agent-adapter/agents/*.toml,
@@ -196,7 +169,6 @@ PROFILE_ACCOUNTS = {
 # names in the default account, relative to the folder the account names.
 PROFILE_UPDATE_FILES = {
     "codex": "config.toml",
-    "opencode": "config/opencode/opencode.json",
     "omp": "config.yml",
 }
 
@@ -214,16 +186,6 @@ def profile_account(kind, home, url, root, key=KEY):
     account its journey profile runs in, and answers that account: the
     profile file's `account`, the reader's spelling of it, and the folder its
     sessions lie under."""
-    if kind == "opencode":
-        # Its XDG folders under the account; its background server takes a
-        # port of its own there (opencode_service), which the run ends as it
-        # ends the default account's.
-        folder = home / PROFILE_ROOT / "opencode"
-        config = folder / "config/opencode"
-        opencode_files(config, url)
-        opencode_service.configure(config)
-        profile_update(kind, home, folder)
-        return {"account": {"folder": str(folder)}, "reader": "folder:" + str(folder), "folder": str(folder)}
     if kind == "omp":
         folder = home / ".omp/profiles" / PROFILE_NAME / "agent"
         omp_files(folder, url)
@@ -236,7 +198,7 @@ def profile_account(kind, home, url, root, key=KEY):
     return {"account": {"folder": str(folder)}, "reader": "folder:" + str(folder), "folder": str(folder)}
 
 
-PROVIDERS = {"claude": claude, "codex": codex, "grok": grok, "pi": pi, "omp": omp, "agy": agy, "opencode": opencode}
+PROVIDERS = {"claude": claude, "codex": codex, "grok": grok, "pi": pi, "omp": omp, "agy": agy}
 
 
 def fake_home(kind):

@@ -509,7 +509,7 @@ class Runner(unittest.TestCase):
 
     def test_store_measurement_preserves_every_file_even_old_open_sessions(self):
         paths = [self.write(name, 400, 30) for name in (
-            ".codex/auth.json", ".local/share/opencode/opencode.db",
+            ".codex/auth.json", ".gemini/antigravity-cli/conversations/f.pb",
             ".claude/projects/-probe/a.jsonl", ".omp/agent/sessions/-probe/b.jsonl",
             ".omp/agent/sessions/-probe/.b.jsonl.lock.os", ".grok/sessions/probe/c/updates.jsonl",
             ".codex/sessions/2026/11/27/rollout-d.jsonl", ".pi/agent/sessions/probe/e.jsonl")]

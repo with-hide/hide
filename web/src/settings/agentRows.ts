@@ -133,16 +133,15 @@ export function checkFailedReason(code: string): "agents.checkReason.unreachable
 }
 
 /**
- * An agent's piece by name; the hook piece is named by what the contract says it is: OpenCode's is a plugin, Pi's
- * and omp's an extension. The page shows no piece's name: it names one only in a problem's hover detail.
+ * An agent's piece by name; the hook piece is named by what the contract says it is: Pi's and omp's is an
+ * extension. The page shows no piece's name: it names one only in a problem's hover detail.
  */
-export type AgentPart = "skill" | "hook" | "plugin" | "extension";
+export type AgentPart = "skill" | "hook" | "extension";
 
 export type AgentProblem = { part: AgentPart; piece: KitPiece };
 
-export function hookPart(agent: KitAgent): "hook" | "plugin" | "extension" {
-  const kind = agentAdapter(agent.id)?.hook_kind;
-  return kind === "plugin" || kind === "extension" ? kind : "hook";
+export function hookPart(agent: KitAgent): "hook" | "extension" {
+  return agentAdapter(agent.id)?.hook_kind === "extension" ? "extension" : "hook";
 }
 
 /** The pieces of one agent that a Reinstall would repair, the failed ones first (B13, B20). */
@@ -169,9 +168,9 @@ export function agentTooOld(agent: KitAgent): AgentTooOld | null {
 }
 
 /**
- * Why Hide could not put an agent's hook in, for an agent that is on and found (PRD opencode-plugin B14): the
- * agent has not made its configuration folder yet, or a file of that name is not Hide's. It is no repair, so it
- * is a quiet line without Reinstall, and an agent whose program is gone says that elsewhere.
+ * Why Hide could not put an agent's hook in, for an agent that is on and found: the agent has not made its
+ * configuration folder yet, or a file of that name is not Hide's (Pi's and omp's extension). It is no repair, so
+ * it is a quiet line without Reinstall, and an agent whose program is gone says that elsewhere.
  */
 export function agentHookWait(agent: KitAgent): AgentProblem | null {
   if (!agent.enabled || agent.availability !== "available") return null;

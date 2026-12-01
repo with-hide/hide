@@ -26,9 +26,6 @@ pub struct Composer {
     /// them is not the composer; none declared means the region alone
     /// places it.
     pub marker: &'static [&'static str],
-    /// Lines of the agent's own chrome at the end of the region, such as
-    /// OpenCode's agent and model line, which are never content.
-    pub trailer: usize,
     /// The rows that show anything the agent draws under its composer while
     /// nothing is open there, each by the words it begins with while the
     /// composer is empty, such as Antigravity's status line `? for
@@ -63,7 +60,7 @@ pub struct PasteMark {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LineCount {
     /// The lines of text, a last line break ending the last line rather
-    /// than starting another (OpenCode, Pi, Grok, Antigravity).
+    /// than starting another (Pi, Grok, Antigravity).
     Lines,
     /// The line breaks (Claude Code).
     Breaks,
@@ -121,9 +118,6 @@ pub enum Region {
     /// beginning with `open` above it, each stripped of the `side` border on
     /// both ends.
     Box { open: char, close: char, side: char },
-    /// The lines beginning with `side` directly above the last line beginning
-    /// with `close`, each stripped of that border.
-    Bar { side: char, close: char },
     /// From the last line beginning with a marker to the first blank line.
     ToBlank,
     /// The last line beginning with a marker, alone.
@@ -200,12 +194,10 @@ pub enum Miss {
     NoRule,
     /// A bottom rule with no rule, labelled or not, above it.
     NoTopRule,
-    /// No box, bar or marked line where the declaration puts the composer.
+    /// No box or marked line where the declaration puts the composer.
     NoRegion,
     /// The composer's first line does not begin with a declared marker.
     NoMarker,
-    /// The composer has fewer lines than the agent's own chrome under it.
-    NoTrailer,
     /// The rows under the composer are not the ones the agent draws there
     /// at rest: a picker, a list, a question or a notice is open under it.
     OpenUnder,
@@ -216,12 +208,11 @@ pub enum Miss {
 }
 
 impl Miss {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 7] = [
         Self::NoRule,
         Self::NoTopRule,
         Self::NoRegion,
         Self::NoMarker,
-        Self::NoTrailer,
         Self::OpenUnder,
         Self::PlaceholderStyle,
         Self::NotPlaceholder,
@@ -240,7 +231,6 @@ impl Miss {
             Self::NoTopRule => "no_top_rule",
             Self::NoRegion => "no_region",
             Self::NoMarker => "no_marker",
-            Self::NoTrailer => "no_trailer",
             Self::OpenUnder => "open_under",
             Self::PlaceholderStyle => "placeholder_style",
             Self::NotPlaceholder => "not_placeholder",
@@ -384,13 +374,6 @@ impl Composer {
                 .ok_or(Miss::NoMarker)?;
             first.drain(..start + marker.chars().count());
         }
-        for _ in 0..self.trailer {
-            let last = region
-                .iter()
-                .rposition(|line| !blank(line))
-                .ok_or(Miss::NoTrailer)?;
-            region.truncate(last);
-        }
         Ok((region, under))
     }
 
@@ -419,7 +402,6 @@ impl Composer {
             Region::Box { open, close, side } => {
                 boxed(lines, open, close, side).ok_or(Miss::NoRegion)
             }
-            Region::Bar { side, close } => barred(lines, side, close).ok_or(Miss::NoRegion),
             Region::ToBlank => {
                 let top = lines.iter().rposition(marked).ok_or(Miss::NoRegion)?;
                 let end = lines[top + 1..]
@@ -445,23 +427,7 @@ fn boxed(lines: &[Cells], open: char, close: char, side: char) -> Option<(Vec<Ce
         .rposition(|line| starts_with(line, open))?;
     let inner = lines[top + 1..bottom]
         .iter()
-        .map(|line| strip_side(line, side, true))
-        .collect::<Option<_>>()?;
-    Some((inner, bottom + 1))
-}
-
-/// The lines beginning with `side` directly above the last line beginning
-/// with `close`, stripped of that border.
-fn barred(lines: &[Cells], side: char, close: char) -> Option<(Vec<Cells>, usize)> {
-    let bottom = lines.iter().rposition(|line| starts_with(line, close))?;
-    let top = lines[..bottom]
-        .iter()
-        .rposition(|line| !starts_with(line, side))
-        .map_or(0, |index| index + 1);
-    (top < bottom).then_some(())?;
-    let inner = lines[top..bottom]
-        .iter()
-        .map(|line| strip_side(line, side, false))
+        .map(|line| strip_side(line, side))
         .collect::<Option<_>>()?;
     Some((inner, bottom + 1))
 }
@@ -552,13 +518,11 @@ fn labelled_rule(line: &Cells, pen: Pen) -> bool {
 
 /// The line inside a `side` border: everything after the first `side`, and
 /// before the last one when the border closes on the right too.
-fn strip_side(line: &Cells, side: char, closed: bool) -> Option<Cells> {
+fn strip_side(line: &Cells, side: char) -> Option<Cells> {
     let open = line.iter().position(|(c, _)| *c == side)?;
     let mut inner: Cells = line[open + 1..].to_vec();
-    if closed {
-        let close = inner.iter().rposition(|(c, _)| *c == side)?;
-        inner.truncate(close);
-    }
+    let close = inner.iter().rposition(|(c, _)| *c == side)?;
+    inner.truncate(close);
     Some(inner)
 }
 

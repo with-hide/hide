@@ -35,9 +35,8 @@ function agents(state: string): KitAgent[] {
   const broken = state === "broken";
   return [
     agent("claude-code", "Claude Code", { sessions: 12 }),
-    agent("codex", "Codex", { sessions: 3 }),
+    agent("codex", "Codex", { sessions: 3, ...(broken ? { hook: { state: "removed", why: { cause: "taken_out" }, location: "/Users/me/.codex/hooks.json", repairs: true } } : {}) }),
     agent("grok", "Grok", { partial: true, sessions: null, features: FEATURES.map((feature) => ({ id: feature, supported: !["letters", "memory"].includes(feature) })) }),
-    agent("opencode", "OpenCode", broken ? { hook: { state: "removed", why: { cause: "taken_out" }, location: "/Users/me/.config/opencode/plugins/hide.js", repairs: true } } : {}),
     agent("pi", "Pi", broken ? { hook: { state: "failed", why: { cause: "not_changed" }, location: "/Users/me/.pi/agent/extensions/hide.ts", repairs: true } } : {}),
     agent("omp", "omp", { availability: "not_installed", enabled: false, chosen: false }),
     agent("antigravity", "Antigravity", { availability: "not_installed", enabled: false, chosen: false }),

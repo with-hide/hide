@@ -689,13 +689,13 @@ mod tests {
         entry.phase = DormantPhase::Sleeping;
         entry.closed = true;
         assert!(store.dormant_snapshots()[0].wake_available);
-        // Each native proof names the reference its reader takes: OpenCode
-        // the session id, a file reader the session file.
+        // Each native proof names the reference its reader takes: agy the
+        // session id, a file reader the session file.
         for (kind, reference) in [
             ("pi", ("path", "/fixture/native.jsonl")),
             ("omp", ("path", "/fixture/native.jsonl")),
             ("grok", ("path", "/fixture/native.jsonl")),
-            ("opencode", ("id", "native-one")),
+            ("agy", ("id", "native-one")),
         ] {
             let entry = store.dormant.get_mut(&id).unwrap();
             entry.kind = kind.into();
@@ -723,6 +723,25 @@ mod tests {
         store.dormant.get_mut(&id).unwrap().kind = "unknown".into();
         assert!(!store.dormant_snapshots()[0].wake_available);
         assert_eq!(store.dormant.len(), 1);
+    }
+
+    /// 1.3.0 stops supporting OpenCode: an archive an earlier build saved
+    /// with a closed OpenCode session reads, and keeps the record, which
+    /// offers no wake.
+    #[test]
+    fn an_archived_session_of_an_agent_hide_no_longer_supports_reads_without_a_wake() {
+        let mut store = AgentSleepStore::default();
+        let id = store.admit_dormant(record("p1")).unwrap();
+        let entry = store.dormant.get_mut(&id).unwrap();
+        entry.phase = DormantPhase::Sleeping;
+        entry.closed = true;
+        let mut saved = serde_json::to_value(&store).unwrap();
+        saved["dormant"][id.as_str()]["kind"] = "opencode".into();
+        let loaded: AgentSleepStore = serde_json::from_value(saved).unwrap();
+        assert_eq!(loaded.dormant[&id].kind, "opencode");
+        let snapshots = loaded.dormant_snapshots();
+        assert_eq!(snapshots[0].kind, "opencode");
+        assert!(!snapshots[0].wake_available);
     }
 
     #[test]

@@ -37,13 +37,13 @@ Only the daemon's own "this caller is not in a Hide checkout" answers (`checkout
 Any other outcome, a daemon that is not running, a bridge to a device that is gone, an answer that does not come within the guard's 2.5 second budget, an unreadable answer and a reason this build does not know, lets the call run and appends one `daemon.unreachable` line with its cause to the hooks' log, throttled to one per ten minutes through the delivery diagnostics' store (cause `guard`), because a refusal Hide cannot explain would be worse than a result shown outside Hide.
 The line goes to the log only: a hook's standard error reaches nobody the operator or the agent could act on.
 Outside a pane Hide manages (no `HIDE_PANE_ID`) the call runs without asking anything.
-Inside a Grok session Claude Code's hook says nothing at all and Grok's own hook guards in its own answer shape ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)); inside OpenCode it ends silently as well and OpenCode gets the same guard from Hide's own plugin.
+Inside a Grok session Claude Code's hook says nothing at all and Grok's own hook guards in its own answer shape ([Grok's own hooks](native-agent-hooks.md#groks-own-hooks)); inside OpenCode, which Hide no longer supports, it ends silently as well.
 Claude Code and Codex share one deny envelope, `hookSpecificOutput.permissionDecision = "deny"` with `permissionDecisionReason`; every other path prints nothing and exits 0, and the whole entry runs inside `catch_unwind`, so a defect allows the call rather than refusing an ordinary one; a failed owner handshake in the environment ends the outer hook with 0 as well, since exit 2 from a pre-tool hook would refuse the call.
 
 Each refusal appends one `opener.refused` line to the hooks' log, `spawn-guard.log` in the records folder of its daemon ([Where the hooks keep their records](hook-records.md#where-the-hooks-keep-their-records); private, capped at 256 KiB with one rotation, and named for the guard that first wrote it), and echoes it on standard error, with the pane, the runtime, the openers and the kinds of their targets (`html`, `image`, `url` and so on); neither the command nor a path is written, since either can hold a name the operator keeps private.
 The per-call cost is what an ordinary shell call pays: the payload is read within 0.5 seconds, and a call is parsed only when it holds both a word of an opener (`open`, `start`, `saps`, `invoke-item`, `explorer`, `browser`, `wslview`, or `ii` as a word) and a viewable mark (a URL scheme, or a `.` followed by one of the extensions above and no further letter or digit), so any other call costs one process start and the [project guardrails](#project-guardrails)' policy read.
-OpenCode's plugin and Pi's and omp's extension apply the same test in JavaScript before they start the helper.
-`hide-agent-hooks/tests/it/opener_guard.rs` runs the helper for Claude Code, Codex and Grok beside a stand-in `hide`, `tests/it/agy_hooks.rs` for agy and `tests/it/opencode_helper.rs` for the OpenCode, Pi and omp helper, the plugins' host tests check that the call reaches the helper, and `src/opener_guard.rs` holds the reading's table tests.
+Pi's and omp's extension applies the same test in JavaScript before it starts the helper.
+`hide-agent-hooks/tests/it/opener_guard.rs` runs the helper for Claude Code, Codex and Grok beside a stand-in `hide`, `tests/it/agy_hooks.rs` for agy and `tests/it/plugin_helper.rs` for the Pi and omp helper, the extension's host tests check that the call reaches the helper, and `src/opener_guard.rs` holds the reading's table tests.
 
 ## Which shell reads a call
 
@@ -58,7 +58,7 @@ The session readers read a call a session file recorded by the same table: each 
 | Codex | `Bash` | POSIX | PowerShell | `codex-rs/shell-command/src/shell_detect.rs`, `default_user_shell`: PowerShell on every Windows |
 | Grok | `run_terminal_command` | POSIX | PowerShell | Grok's hooks guide and `detect_windows_shell` (above); Git Bash only through `GROK_SHELL` |
 | agy | `run_command` | POSIX | PowerShell, unconfirmed | no capture of a Windows call yet |
-| OpenCode, Pi, omp | `bash`, `shell` | POSIX | POSIX | their bash tool runs a POSIX shell; unconfirmed on Windows |
+| Pi, omp | `bash` | POSIX | POSIX | their bash tool runs a POSIX shell; unconfirmed on Windows |
 
 No payload names its shell beyond the tool: Claude Code's `Bash` and `PowerShell` calls carry the same fields, and no hook variable says which shell a call runs in.
 Claude Code's Windows hook entry has no matcher, so a `PowerShell` tool call reaches the helper as a `Bash` call does, and every guard judges it: the opener guard through `pre_tool::Call`, and the guardrails, the global instruction's guard and the plan record through the same syntax carried in the call they read (`guardrails::Action::Shell`, set by `guardrails::payload::action` from `hide_session::call_shell::syntax`).
@@ -115,12 +115,10 @@ The payload each runtime sends, observed on the versions Hide installs into (`hi
 | Claude Code 2.1.300 | `Read` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` (`file_path`, `notebook_path`) | `Bash`, `PowerShell` |
 | Codex 0.162.1 | no read tool; the shell words only | `apply_patch` (the patch's file lines) | `Bash` |
 | Grok 1.0.52 | `read_file`, `Read` | `search_replace`, `write`, `Edit`, `Write` | `Bash` |
-| OpenCode 1.18.30 | `read` | `edit`, `write`, `apply_patch`, `multiedit` (`filePath`, `patchText`) | `bash` |
-| OpenCode 2.0.29 | `read` | `edit`, `write`, `patch` (`path`, `patchText`) | `shell` |
 | Pi 1.0.4, omp 18.7.0 | `read` | `edit`, `write` (`path`) | `bash` |
 
 A key another version renames reads as no path, and the call runs.
-Claude Code's and Codex's hooks select the file tools from matcher version eight (`hide-subagents@8`) and Grok's from `hide-guidance@5` (from `@6` their entries carry no matcher at all, so every tool call reaches the hook for the letters due while the agent works); OpenCode's plugin (version 2) and the Pi and omp extension (version 4) send a file tool to the helper only while some project of the machine has a protection on, read again when the policy file changes, so a machine with none starts no helper for a file tool (B27); a missing or unreadable policy sends the call in a pane, where the helper records why, and starts nothing outside one.
+Claude Code's and Codex's hooks select the file tools from matcher version eight (`hide-subagents@8`) and Grok's from `hide-guidance@5` (from `@6` their entries carry no matcher at all, so every tool call reaches the hook for the letters due while the agent works); the Pi and omp extension (version 4) sends a file tool to the helper only while some project of the machine has a protection on, read again when the policy file changes, so a machine with none starts no helper for a file tool (B27); a missing or unreadable policy sends the call in a pane, where the helper records why, and starts nothing outside one.
 A session outside a pane, or an agent started in another agent's shell, says so (`guard_only`), and the helper then runs the guardrails alone, whatever pane variables the shell inherited.
 A command hook pays one policy read per call and parses the payload only when some protection is on ([PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#the-guardrails-on-a-pre-tool-call)).
 `hide-agent-hooks/src/guardrails/tests.rs` holds each runtime's payload and each protection's table tests.
@@ -171,5 +169,5 @@ It refuses three things and lets everything else run, reading and searching incl
 - `git push` with `--force`, `--force-with-lease`, a short flag holding `f` or a `+` refspec, and `git rebase` other than `--abort` or `--quit`, by an agent of a mission node, worker or checker, so the commit a node was checked on stays the one checked (`history_rewrite`); outside a mission a rebase or a force push is the operator's call, and only the [project guardrails](#project-guardrails) judge it.
 
 The shell words are read the way the opener guard reads them (`hide_shell::shell_line`), each command of a line on its own, so `cd repo && git commit` is seen; a write a script or `bash -c` makes is not, as the guardrails say of theirs.
-OpenCode's plugin and the Pi and omp extension send a file tool to the helper only while a project guardrail is on, so on those agents the write refusal of a plan under review holds only then; their shell calls reach the helper and are refused the same way ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
+The Pi and omp extension sends a file tool to the helper only while a project guardrail is on, so on those agents the write refusal of a plan under review holds only then; their shell calls reach the helper and are refused the same way ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
 `tests/it/plan_record.rs` runs the compiled hook beside a stand-in `hide` that records every call: the prompt hook's one letter pull writes the record, and the pre-tool hook then refuses a write and a commit and lets `git status` and a read run with no further call.

@@ -30,7 +30,7 @@ export function wakeFailureReason(sleep: AgentSleep, t: TFunction<"translation">
 /** The phases of a session whose sleep closed its pane, by the state its card draws (`SleepingSession.phase`). */
 const SESSION_WAKING = new Set<SleepingSession["phase"]>(["saving_wake", "creating", "saving_start", "starting"]);
 
-/** A session whose sleep closed its pane (Pi, OpenCode, omp), in the words of a pane that sleeps: its phase as a sleep state. */
+/** A session whose sleep closed its pane (Grok, Pi, omp), in the words of a pane that sleeps: its phase as a sleep state. */
 export function sessionSleep(session: Pick<SleepingSession, "phase" | "since_unix_ms" | "reason">): AgentSleep {
   if (session.phase === "failed") return { state: "failed", since_unix_ms: session.since_unix_ms, reason: session.reason };
   return { state: SESSION_WAKING.has(session.phase) ? "waking" : "sleeping", since_unix_ms: session.since_unix_ms };

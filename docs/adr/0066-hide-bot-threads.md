@@ -1,4 +1,4 @@
-# 0065. Hide Bot threads and seats
+# 0066. Hide Bot threads and seats
 
 - Status: Accepted
 - Date: 2026-12-02

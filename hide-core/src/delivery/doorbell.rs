@@ -2420,11 +2420,7 @@ mod tests {
     fn each_missing_condition_alone_holds_the_letter_for_its_own_reason() {
         type Change = fn(&mut Observation);
         let cases: [(&str, Change, Hold); 9] = [
-            (
-                "kind",
-                |pane| pane.actor.kind = "opencode".into(),
-                Hold::Kind,
-            ),
+            ("kind", |pane| pane.actor.kind = "pi".into(), Hold::Kind),
             ("session", |pane| pane.actor.session = None, Hold::Session),
             (
                 "working",
@@ -2577,7 +2573,7 @@ mod tests {
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Working));
         // A kind no bell rings for is never typed into, working or not.
-        let mut pane = at_rest("opencode");
+        let mut pane = at_rest("pi");
         pane.engine("working");
         assert_eq!(judge(&pane, urgent, NOW), Err(Hold::Kind));
     }
@@ -6000,7 +5996,7 @@ mod tests {
         for kind in ["claude", "claude-code", "claude_code", "codex", "grok"] {
             assert!(bell_target(kind), "{kind}");
         }
-        for kind in ["opencode", "pi", "cursor", "gemini", "amp", ""] {
+        for kind in ["opencode", "pi", "omp", "cursor", "gemini", "amp", ""] {
             assert!(!bell_target(kind), "{kind}");
         }
     }
