@@ -368,6 +368,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("pane_reopen", Screen),
     ("pane_text_scale", Screen),
     ("pane_turn_row_mode_set", Screen),
+    ("pane_viewing", Screen),
     ("path_copy", Screen),
     ("path_import", Screen),
     ("path_move", Screen),

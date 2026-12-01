@@ -1185,7 +1185,9 @@ impl Runtime {
     /// reads them. A project no list shows (an automation's own folder) is
     /// drawn by no Workspace, though the keys typed into a run's terminal
     /// leave the focus there: only the automation screen draws its panes,
-    /// and says which (`viewed_panes`, B17).
+    /// and says which (`viewed_panes`, B17). A pane a window shows outside
+    /// its tab, the terminal beside Desk, is on screen on its own machine
+    /// (`panes_on_screen_elsewhere`).
     pub(super) fn agent_sleep_on_screen(&self, device: Option<&str>) -> HashSet<String> {
         let tabs = match device {
             None if self.look.any_shows() && self.device_in_front(self.node.as_str()) => {
@@ -1210,11 +1212,10 @@ impl Runtime {
             .flat_map(|checkout| &checkout.tabs)
             .filter_map(|tab| tab.id.as_deref())
             .collect();
-        let viewed = device
-            .is_none()
-            .then(|| self.viewed_panes().iter().cloned())
-            .into_iter()
-            .flatten();
+        let viewed = self
+            .panes_on_screen_elsewhere()
+            .filter(|pane| crate::address::pane_device(pane) == device)
+            .cloned();
         tabs.iter()
             .filter(|tab_id| !unlisted.contains(tab_id.as_str()))
             .flat_map(|tab_id| self.agent_sleep_tab_panes(tab_id))

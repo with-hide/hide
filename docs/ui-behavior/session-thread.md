@@ -24,7 +24,7 @@ The box comes back once the agent is awake, and a press that asked for it (`답�
 The conversation reads the same session through the sleep and the wake, opened before the sleep or during it, so the pane's `대화` choice stays through both ([ARCHITECTURE.md: Agent sleep](../ARCHITECTURE.md#agent-sleep)).
 `desk_terminal`, named `대화 ⇄ 터미널` (`Conversation ⇄ terminal`), works with Desk on or off: ⌘J on macOS, Ctrl+Shift+J on Windows and Linux, or Alt+Shift+J in a browser.
 In a workspace it toggles the focused ready agent, focusing the composer on entry and the terminal on return; on a shell or a pending or unsupported agent it does nothing.
-In Desk it opens the adjacent session's terminal as before, and in that pane the next press toggles its own conversation rather than returning to Desk.
+In Desk it toggles the session beside Desk between its conversation and its own terminal in place, Desk staying in front ([desk.md](desk.md#desk)); ↗ in the session's head goes to that session's tab, where the same press toggles the pane's conversation.
 The shortcut sheet, Settings and the desktop View menu all expose the same command regardless of Desk's setting.
 
 A core still holds one thread, with a hold per window.

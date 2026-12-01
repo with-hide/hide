@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, followFrom, followMoved, hideDesk, leaveRoom, namesView, newSessionBeside, openSession, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, type DeskRoomWindow, type NewSessionFollow } from "./deskRoom";
+import { closeSession, rightSide, DESK_ROOM_CLOSED, deskOpener, deskShown, endTerminal, followFrom, followMoved, hideDesk, leaveRoom, namesView, newSessionBeside, openSession, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow, type NewSessionFollow } from "./deskRoom";
 import type { DeskItem, DeskJob, DeskMoved, DeskOutput } from "./snapshot";
 
 // Expected answers are PRD desk-2-ui D-05, D-15, B16-B26 and PRD
@@ -58,6 +58,23 @@ describe("Desk's room", () => {
     expect(leaveRoom(room)).toEqual({ ...DESK_ROOM_CLOSED, session: "p1" });
     const bare = openSession(DESK_ROOM_CLOSED, "p1");
     expect(leaveRoom(bare)).toBe(bare);
+  });
+
+  // Operator decision 2026-12-01: `터미널 ⌘J` shows the session's terminal in the panel and goes back to the conversation,
+  // whose box then takes the keyboard; every other session, a 답하기, a close and leaving Desk start from the conversation.
+  it("shows the session's terminal in place of its conversation, and the conversation again for every other way in", () => {
+    const open = openSession(DESK_ROOM_CLOSED, "p1");
+    expect(toggleTerminal(DESK_ROOM_CLOSED)).toBe(DESK_ROOM_CLOSED);
+    const terminal = toggleTerminal(open);
+    expect(terminal).toEqual({ ...open, terminal: true });
+    expect(toggleTerminal(terminal)).toEqual({ ...open, answer: "p1" });
+    expect(openSession(terminal, "p1")).toBe(terminal);
+    expect(openSession(terminal, "p2").terminal).toBe(false);
+    expect(openSession(terminal, "p1", { answer: true })).toEqual({ ...open, answer: "p1" });
+    expect(closeSession(terminal).terminal).toBe(false);
+    expect(leaveRoom(terminal)).toEqual(open);
+    expect(endTerminal(terminal)).toEqual(open);
+    expect(followMoved(terminal, [{ pane_id: "p1", live_pane_id: "p9" }] as DeskMoved[]).terminal).toBe(false);
   });
 
   it("draws the desk only while it shows and holds a tab or the Explorer's column, so its last tab closing closes it (B6)", () => {

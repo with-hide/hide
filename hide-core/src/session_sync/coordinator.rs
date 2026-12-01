@@ -285,6 +285,7 @@ fn run_coordinator(
                                 SessionSyncTarget::Local { .. } => {
                                     guard.tick_agent_sleep(now_unix_ms)
                                         | guard.tick_automations(now_unix_ms)
+                                        | guard.tick_pane_viewing(now_unix_ms)
                                         // Every machine's waits are this
                                         // core's (PRD core-wait D-10).
                                         | guard.tick_waits(now_unix_ms)
