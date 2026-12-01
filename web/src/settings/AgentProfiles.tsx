@@ -26,7 +26,8 @@ import {
 import { InlineProfiles, ProfileDeleteDialog, ProfileFormDialog, ProfilesMachineNote, type ProfileDraft, type ProfileUse, type ProfileView } from "../components/agent-profiles";
 import { Note } from "../components/settings-rows";
 import { agentSignIn } from "../agentAdapters";
-import { windowDeviceId } from "../screenMachine";
+import { signedOutOnCore } from "../hideAi";
+import { isCoreMachine, windowDeviceId } from "../screenMachine";
 import { SignInCommand } from "./SignInCommand";
 import { hostBridge } from "../host";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -74,6 +75,9 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
   const ownUsage = useShellStore((s) => (s.usage?.nodes[0]?.node === device.id ? s.usage : null));
   // The sign-in command runs on this machine: named when it is not the computer this window runs on.
   const here = useShellStore((s) => windowDeviceId(s.rest?.navigator?.devices) === device.id);
+  // An agent's own account is read as signed out only by Hide AI's probe, on the core's machine.
+  const ai = useShellStore((s) => (isCoreMachine(s.rest?.navigator?.devices, device.id) ? s.rest?.status?.background_ai : undefined));
+  const signedOut = (agent: string) => signedOutOnCore(ai, agent);
   const [open, setOpen] = useState<Open | null>(null);
   const [sent, setSent] = useState<Sent | null>(null);
   const answer = useShellStore((s) => profileAnswer(s.rest, sent?.id ?? null));
@@ -193,7 +197,7 @@ export function useMachineProfiles(device: Device, live: boolean, actions: Actio
       <InlineProfiles
         view={shown}
         machine={machine}
-        signIn={agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={here ? null : name} actions={actions} /> : undefined}
+        signIn={signedOut(agent.id) && agentSignIn(agent.id) ? <SignInCommand agent={agent.id} machine={here ? null : name} actions={actions} /> : undefined}
         onAdd={() => {
           if (!waiting) setSent(null);
           setOpen({ kind: "add", agent: agent.id, draft: profileDraft(null) });

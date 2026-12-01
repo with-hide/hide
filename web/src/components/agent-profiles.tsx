@@ -156,22 +156,21 @@ export function ProfilesMachineNote({ machine, device }: { machine: ProfilesMach
  * An agent's profiles unfolded under its row in the installed
  * list, indented to the agent's name. With nothing but the built-in profile
  * only the add button shows (B1). Add and edit open `ProfileFormDialog`.
- * `signIn` is the agent's own sign-in command, shown while its default
- * account reads signed out: that command signs the default account in, so a
- * named profile keeps its Open to sign in.
+ * `signIn` is the agent's own sign-in command, which the caller gives only
+ * while the agent's default account reads signed out: that command signs the
+ * default account in, so a named profile keeps its Open to sign in.
  */
 export function InlineProfiles({ view, machine = "live", signIn, onAdd, onOpen, onAction }: { view: AgentProfilesView; machine?: ProfilesMachine; signIn?: ReactNode; onAdd?: () => void; onOpen?: (id: string) => void; onAction?: (id: string, action: "reinstall" | "retry" | "open") => void }) {
   const { t } = useInterfaceTranslation();
   const readOnly = machine !== "live";
   const own = view.profiles.filter((profile) => !profile.builtIn);
-  const signedOut = !readOnly && signIn != null && view.profiles.some((profile) => profile.builtIn && profile.login === "signed_out");
   if (machine === "unsupported") return null;
   return (
     <div className={cn("flex flex-col gap-xxs pb-sm pl-[calc(var(--spacing-md)+var(--size-icon-lg))] pr-sm", readOnly && "opacity-(--opacity-dimmed)")} data-inline-profiles={view.agent}>
       {own.length > 0 ? view.profiles.map((profile) => (
         <ProfileRow key={profile.id} profile={profile} agentLabel={view.label} readOnly={readOnly} onOpen={() => onOpen?.(profile.id)} onAction={(action) => onAction?.(profile.id, action)} />
       )) : null}
-      {signedOut ? (
+      {signIn && !readOnly ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xxs px-sm py-xs" data-profile-sign-in={view.agent}>
           {own.length === 0 ? <Status tone="warn">{t("agentProfiles.state.signedOut")}</Status> : null}
           {signIn}

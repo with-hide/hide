@@ -257,6 +257,16 @@ export function unusableItems(ai: BackgroundAi, lists: ProfileLists): AiItem[] {
   );
 }
 
+/**
+ * Whether Hide AI's probe reads agent `agent`'s own account as signed out on
+ * the core's machine: the one read of an agent's default sign-in, which
+ * Settings › Agents shows with the agent's sign-in command. A device's agents
+ * and a profile's account are not this read.
+ */
+export function signedOutOnCore(ai: BackgroundAi | undefined, agent: string): boolean {
+  return ai?.providers.some((provider) => provider.agent === agent && !provider.device_id && providerReason(provider) === "needs_login") ?? false;
+}
+
 /** One of the agent's states as the screen words it. */
 export type ProviderReason = "ready" | "needs_login" | "usage_limited" | "not_installed" | "unavailable" | "read_only" | "unsupported" | "unread";
 
