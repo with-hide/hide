@@ -26,8 +26,7 @@ fn node_child(home: &Path) -> (RemoteHost, u32) {
     let mut command = Command::new(HELPER);
     // Nothing of the pane or the daemon that runs the test reaches the node.
     for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("HIDE_") || key.to_string_lossy().starts_with("HERDR_")
-        {
+        if key.to_string_lossy().starts_with("HIDE_") {
             command.env_remove(key);
         }
     }
