@@ -711,10 +711,8 @@ impl Runtime {
             (None, _) => {
                 let mut not_copied = left_out;
                 for outcome in &answer.outcomes {
-                    if let (
-                        hide_kit::store::StoreChange::Receive { item },
-                        Some(refusal),
-                    ) = (&outcome.change, &outcome.refused)
+                    if let (hide_kit::store::StoreChange::Receive { item }, Some(refusal)) =
+                        (&outcome.change, &outcome.refused)
                     {
                         not_copied.push(NotCopied {
                             kind: item.kind,
@@ -744,7 +742,11 @@ impl Runtime {
         let Some(copy) = self.snapshot.status.settings_copy.get_mut(key) else {
             return;
         };
-        let chosen = copy.applying.take().map(|applying| applying.chosen).unwrap_or_default();
+        let chosen = copy
+            .applying
+            .take()
+            .map(|applying| applying.chosen)
+            .unwrap_or_default();
         copy.state = CopyState::Applied;
         let ended = |outcome: Outcome| {
             copy.rows
@@ -1037,10 +1039,7 @@ impl Runtime {
         }
 
         // A key of an MCP server the copy brought that holds no value here.
-        let store = self
-            .kit_states
-            .get(node)
-            .and_then(|kit| kit.store.as_ref());
+        let store = self.kit_states.get(node).and_then(|kit| kit.store.as_ref());
         let brought = copy
             .rows
             .iter()

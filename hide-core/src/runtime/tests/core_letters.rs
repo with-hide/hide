@@ -73,11 +73,15 @@ impl CoreLink for Wire {
         let answered = there.lock().unwrap().ask_store_export(&self.here)?;
         {
             let mut runtime = there.lock().unwrap();
-            let asked = runtime.take_store_export().expect("an export was asked for");
+            let asked = runtime
+                .take_store_export()
+                .expect("an export was asked for");
             let export = self.exports.lock().unwrap().pop_front().unwrap_or_default();
             runtime.ingest_store_export(&asked, Ok(export));
         }
-        let export = answered.recv_timeout(within).map_err(|_| "store_timeout")??;
+        let export = answered
+            .recv_timeout(within)
+            .map_err(|_| "store_timeout")??;
         Ok(serde_json::to_value(export).unwrap())
     }
 

@@ -2529,7 +2529,8 @@ mod tests {
                 !lock(&core.answers).is_empty()
             })
             .await;
-        let store = json!({"items": [{"name": "large", "data": "x".repeat(3 * frame::MAX_MESSAGE)}]});
+        let store =
+            json!({"items": [{"name": "large", "data": "x".repeat(3 * frame::MAX_MESSAGE)}]});
         lock(&pair.mac_core.stores).extend([
             Ok(serde_json::to_vec(&store).unwrap()),
             Err("machine_not_permitted".to_owned()),

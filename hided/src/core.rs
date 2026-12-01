@@ -583,7 +583,8 @@ impl CoreHandle {
     /// at most `within` on the caller's.
     pub fn core_store(&self, key: &str, within: std::time::Duration) -> Result<Vec<u8>, String> {
         let key = key.to_owned();
-        self.on_owner(move |core| core.core_store(&key))??.run(within)
+        self.on_owner(move |core| core.core_store(&key))??
+            .run(within)
     }
 
     /// A letter a guest's node kept while this core was away, as the

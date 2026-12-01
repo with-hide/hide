@@ -2091,35 +2091,33 @@ pub(crate) fn export(
     // The export's own JSON around its items, which a few bytes bound.
     let mut size = 64u64;
     for item in &store.items {
-        let carried = applier(item.kind)
-            .export(&ctx, item)
-            .and_then(|content| {
-                let carried = CarriedItem {
-                    kind: item.kind,
-                    name: item.name.clone(),
-                    source: item.source.carried(),
-                    on: item.on,
-                    off_for: item.off_for.clone(),
-                    latest: item.latest.clone(),
-                    content,
-                };
-                let bytes = serde_json::to_vec(&carried)
-                    .map_err(|error| failed(error.to_string()))?
-                    .len() as u64
-                    + 1;
-                if size + bytes > COPY_BYTE_LIMIT {
-                    return Err(StoreRefusal::new(
-                        StoreRefusalCause::TooLarge,
-                        format!(
-                            "{} does not fit in the {} MiB one copy carries",
-                            item.name,
-                            COPY_BYTE_LIMIT / 1024 / 1024
-                        ),
-                    ));
-                }
-                size += bytes;
-                Ok(carried)
-            });
+        let carried = applier(item.kind).export(&ctx, item).and_then(|content| {
+            let carried = CarriedItem {
+                kind: item.kind,
+                name: item.name.clone(),
+                source: item.source.carried(),
+                on: item.on,
+                off_for: item.off_for.clone(),
+                latest: item.latest.clone(),
+                content,
+            };
+            let bytes = serde_json::to_vec(&carried)
+                .map_err(|error| failed(error.to_string()))?
+                .len() as u64
+                + 1;
+            if size + bytes > COPY_BYTE_LIMIT {
+                return Err(StoreRefusal::new(
+                    StoreRefusalCause::TooLarge,
+                    format!(
+                        "{} does not fit in the {} MiB one copy carries",
+                        item.name,
+                        COPY_BYTE_LIMIT / 1024 / 1024
+                    ),
+                ));
+            }
+            size += bytes;
+            Ok(carried)
+        });
         match carried {
             Ok(carried) => export.items.push(carried),
             Err(refusal) => {

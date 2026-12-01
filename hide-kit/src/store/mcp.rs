@@ -846,7 +846,10 @@ pub(super) fn empty_keys(ctx: &Ctx<'_>, item: &StoreItem, server: &Server) -> Ve
         .reach
         .key_names()
         .iter()
-        .filter(|name| keys.get(*name).is_none_or(|value| value.expose().is_empty()))
+        .filter(|name| {
+            keys.get(*name)
+                .is_none_or(|value| value.expose().is_empty())
+        })
         .cloned()
         .collect()
 }

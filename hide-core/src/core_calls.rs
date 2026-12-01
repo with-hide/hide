@@ -126,8 +126,7 @@ pub trait CoreLink: Send + Sync {
 /// thread and lock.
 pub struct StoreRead {
     pub(crate) key: String,
-    pub(crate) answered:
-        std::sync::mpsc::Receiver<Result<hide_kit::store::StoreExport, String>>,
+    pub(crate) answered: std::sync::mpsc::Receiver<Result<hide_kit::store::StoreExport, String>>,
 }
 
 impl StoreRead {

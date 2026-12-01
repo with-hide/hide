@@ -1147,11 +1147,7 @@ fn a_repository_skill_is_carried_by_its_source_and_fetched_with_the_other_machin
     let here = every_agent();
     let (repo, url) = repository(&here);
     let commit = git(&here, &repo, &["rev-parse", "HEAD"]).trim().to_owned();
-    install(
-        &here,
-        SourceSpec::Git { url: url.clone() },
-        &["archify"],
-    );
+    install(&here, SourceSpec::Git { url: url.clone() }, &["archify"]);
     let folder = here.root.join("mine/writer");
     write(&folder.join("SKILL.md"), &skill_md("writer", "Write."));
     install(
@@ -1170,7 +1166,11 @@ fn a_repository_skill_is_carried_by_its_source_and_fetched_with_the_other_machin
         .iter()
         .find(|item| item.name == "archify")
         .unwrap();
-    assert_eq!(archify.content, Carried::Repository, "no file of it crosses");
+    assert_eq!(
+        archify.content,
+        Carried::Repository,
+        "no file of it crosses"
+    );
 
     // A repository the other machine's git cannot read fails that skill
     // alone, with the store's own reason, and the folder skill still lands.
@@ -1197,7 +1197,10 @@ fn a_repository_skill_is_carried_by_its_source_and_fetched_with_the_other_machin
         ],
     );
     assert_eq!(
-        report.outcomes[0].refused.as_ref().map(|refusal| refusal.cause),
+        report.outcomes[0]
+            .refused
+            .as_ref()
+            .map(|refusal| refusal.cause),
         Some(StoreRefusalCause::NoAccess)
     );
     assert_eq!(report.outcomes[1].refused, None);
@@ -1271,7 +1274,10 @@ fn a_skill_past_what_one_copy_carries_is_left_out_alone_as_too_large() {
     assert_eq!(names, ["small"]);
     assert_eq!(export.left_out.len(), 1);
     assert_eq!(export.left_out[0].name, "large");
-    assert_eq!(export.left_out[0].refusal.cause, StoreRefusalCause::TooLarge);
+    assert_eq!(
+        export.left_out[0].refusal.cause,
+        StoreRefusalCause::TooLarge
+    );
     assert!(serde_json::to_vec(&export).unwrap().len() as u64 <= crate::store::COPY_BYTE_LIMIT);
 }
 
@@ -1291,7 +1297,10 @@ fn a_copy_carries_no_credential_a_repository_address_held() {
     let bytes = serde_json::to_string(&export).unwrap();
     assert!(!bytes.contains("ghp_t0ken-in-url"), "{bytes}");
     assert!(!bytes.contains("someone"), "{bytes}");
-    assert!(bytes.contains("https://example.com/owner/skills.git"), "{bytes}");
+    assert!(
+        bytes.contains("https://example.com/owner/skills.git"),
+        "{bytes}"
+    );
 }
 
 #[test]

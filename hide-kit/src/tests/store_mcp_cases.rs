@@ -941,7 +941,11 @@ fn a_copy_carries_the_server_without_its_key_and_the_other_machine_types_and_kee
         item: Box::new(export.items[0].clone()),
     };
     let report = store(&there, vec![received.clone()]);
-    let row = report.items.iter().find(|item| item.id == "mcp:github").unwrap();
+    let row = report
+        .items
+        .iter()
+        .find(|item| item.id == "mcp:github")
+        .unwrap();
     assert_eq!(row.empty_keys, ["GITHUB_TOKEN"]);
     assert!(row.on);
     assert_eq!(cells(&report, "mcp:github"), every(CellState::Failed));
@@ -959,8 +963,15 @@ fn a_copy_carries_the_server_without_its_key_and_the_other_machine_types_and_kee
         }],
     );
     let again = store(&there, vec![received]);
-    assert!(again.trash.is_empty(), "the same item again changes nothing");
-    let row = again.items.iter().find(|item| item.id == "mcp:github").unwrap();
+    assert!(
+        again.trash.is_empty(),
+        "the same item again changes nothing"
+    );
+    let row = again
+        .items
+        .iter()
+        .find(|item| item.id == "mcp:github")
+        .unwrap();
     assert!(row.empty_keys.is_empty());
     assert_eq!(cells(&again, "mcp:github"), every(CellState::On));
 

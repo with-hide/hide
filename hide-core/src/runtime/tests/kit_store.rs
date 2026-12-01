@@ -8,8 +8,7 @@ use super::*;
 use crate::agent_profiles::AnswerState;
 use hide_kit::store::{
     Carried, CarriedFile, CarriedItem, Cell, CellState, ChangeOutcome, Column, ItemKind,
-    ItemReport, Source, StoreChange, StoreRefusal, StoreRefusalCause, StoreReport,
-    Version,
+    ItemReport, Source, StoreChange, StoreRefusal, StoreRefusalCause, StoreReport, Version,
 };
 use hide_node_link::protocol::KitAction;
 

@@ -586,7 +586,10 @@ fn stored(
     empty_keys: &[&str],
 ) -> hide_kit::store::ItemReport {
     hide_kit::store::ItemReport {
-        id: format!("{}:{name}", serde_json::to_value(kind).unwrap().as_str().unwrap()),
+        id: format!(
+            "{}:{name}",
+            serde_json::to_value(kind).unwrap().as_str().unwrap()
+        ),
         kind,
         name: name.to_owned(),
         owner: None,
@@ -657,7 +660,13 @@ fn a_store_is_one_row_that_reads_the_same_once_the_server_has_each_item_as_a_cop
     store_holds(&mut pair.mini.runtime.lock().unwrap(), Vec::new());
     let offered = previewed(&pair, &announced);
     assert_eq!(row(&offered, Item::Skills), (false, None));
-    let listed: Vec<&str> = offered.from.as_ref().unwrap().skills.as_ref().unwrap()
+    let listed: Vec<&str> = offered
+        .from
+        .as_ref()
+        .unwrap()
+        .skills
+        .as_ref()
+        .unwrap()
         .iter()
         .map(|item| item.name.as_str())
         .collect();
@@ -710,14 +719,31 @@ fn an_answer_without_a_store_offers_no_row_and_the_store_is_never_asked() {
 #[test]
 fn a_machine_hands_its_store_only_to_a_machine_it_opens() {
     let pair = Pair::start();
-    assert!(pair.mac.runtime.lock().unwrap().ask_store_export(&mini_key()).is_ok());
+    assert!(
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .ask_store_export(&mini_key())
+            .is_ok()
+    );
     assert_eq!(
-        pair.mini.runtime.lock().unwrap().ask_store_export(&mac_key()).err(),
+        pair.mini
+            .runtime
+            .lock()
+            .unwrap()
+            .ask_store_export(&mac_key())
+            .err(),
         Some(crate::access::MACHINE_NOT_PERMITTED.to_owned())
     );
     pair.paired(false, true, true);
     assert_eq!(
-        pair.mac.runtime.lock().unwrap().ask_store_export(&mini_key()).err(),
+        pair.mac
+            .runtime
+            .lock()
+            .unwrap()
+            .ask_store_export(&mini_key())
+            .err(),
         Some(crate::access::MACHINE_NOT_PERMITTED.to_owned())
     );
 }
@@ -729,8 +755,8 @@ fn a_machine_hands_its_store_only_to_a_machine_it_opens() {
 #[test]
 fn a_chosen_store_arrives_in_one_pass_and_what_did_not_arrive_fails_alone_with_its_reason() {
     use hide_kit::store::{
-        Carried, CarriedFile, CarriedItem, ChangeOutcome, ItemKind, LeftOut, Source,
-        StoreChange, StoreExport, StoreRefusal, StoreRefusalCause, StoreReport,
+        Carried, CarriedFile, CarriedItem, ChangeOutcome, ItemKind, LeftOut, Source, StoreChange,
+        StoreExport, StoreRefusal, StoreRefusalCause, StoreReport,
     };
     const BYTES: &str = "U0tJTEwgYnl0ZXM=";
     let pair = Pair::start();
@@ -873,16 +899,30 @@ fn a_store_that_did_not_come_fails_its_row_as_a_connection_that_ended() {
     previewed(&pair, &announced);
     for code in ["machine_unavailable", "delivery_timeout"] {
         let mut mini = pair.mini.runtime.lock().unwrap();
-        let copy = mini.snapshot.status.settings_copy.get_mut(&mac_key()).unwrap();
+        let copy = mini
+            .snapshot
+            .status
+            .settings_copy
+            .get_mut(&mac_key())
+            .unwrap();
         copy.state = CopyState::Applying;
         copy.applying = Some(crate::settings_copy::Applying {
             chosen: vec![Item::Skills],
             ..Default::default()
         });
-        assert!(mini.finish_settings_copy(&mac_key(), &[Item::Skills], Vec::new(), Some(Err(code.to_owned()))));
+        assert!(mini.finish_settings_copy(
+            &mac_key(),
+            &[Item::Skills],
+            Vec::new(),
+            Some(Err(code.to_owned()))
+        ));
         let copy = &mini.snapshot.status.settings_copy[&mac_key()];
         assert_eq!(copy.state, CopyState::Applied);
-        let skills = copy.rows.iter().find(|row| row.item == Item::Skills).unwrap();
+        let skills = copy
+            .rows
+            .iter()
+            .find(|row| row.item == Item::Skills)
+            .unwrap();
         assert_eq!(skills.outcome, Some(Outcome::Failed));
         assert_eq!(
             skills.failure,
