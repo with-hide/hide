@@ -1268,12 +1268,7 @@ async fn handle(
             open.look = None;
             // A bundle that draws the thread with the desktop's rows says so;
             // an older one is sent the words alone.
-            let says = |key: &str| message.get(key).and_then(Value::as_bool) == Some(true);
-            let form = match (says("thread"), says("background_end")) {
-                (true, true) => Form::ThreadEnds,
-                (true, false) => Form::Thread,
-                (false, _) => Form::Messages,
-            };
+            let form = Form::of(message);
             let task = spawn_detail(
                 Arc::clone(mobile),
                 key.clone(),

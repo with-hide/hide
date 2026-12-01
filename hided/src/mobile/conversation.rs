@@ -154,6 +154,19 @@ pub enum Form {
     ThreadEnds,
 }
 
+impl Form {
+    /// What the phone's `open` says its bundle draws: `thread`, and with it
+    /// `background_end`; a field it leaves out is a thing it does not draw.
+    pub fn of(open: &Value) -> Self {
+        let says = |key: &str| open.get(key).and_then(Value::as_bool) == Some(true);
+        match (says("thread"), says("background_end")) {
+            (true, true) => Self::ThreadEnds,
+            (true, false) => Self::Thread,
+            (false, _) => Self::Messages,
+        }
+    }
+}
+
 /// One update of the thread as it was read, by the name the phone keeps it
 /// under: ids grow with what is appended and shrink with each older page,
 /// so they stay in order whatever page brought them.
@@ -2813,5 +2826,22 @@ mod tests {
             [json!({"kind": "command", "result": "failed"})]
         );
         assert!(ends(Form::Thread).is_empty());
+    }
+
+    /// A phone draws background ends only when its `open` says so, beside
+    /// `thread`; an older bundle, which says neither, stays on messages.
+    #[test]
+    fn a_phone_is_sent_background_ends_only_when_its_open_says_it_draws_them() {
+        assert_eq!(Form::of(&json!({"type": "open"})), Form::Messages);
+        assert_eq!(Form::of(&json!({"background_end": true})), Form::Messages);
+        assert_eq!(Form::of(&json!({"thread": true})), Form::Thread);
+        assert_eq!(
+            Form::of(&json!({"thread": true, "background_end": false})),
+            Form::Thread
+        );
+        assert_eq!(
+            Form::of(&json!({"thread": true, "background_end": true})),
+            Form::ThreadEnds
+        );
     }
 }
