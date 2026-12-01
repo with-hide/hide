@@ -18,6 +18,12 @@ export const THREAD_STATE: Record<DeskThreadState, { mark: RowMark; tone: string
   done: { mark: "quiet", tone: "text-muted-foreground", word: "desk.threadState.done" },
 };
 
+/** A state's word: a waiting thread names its place in line only when the core sent one. */
+export function threadStateWord(state: DeskThreadState, wait: number | null, t: (key: MessageKey, values?: Record<string, unknown>) => string): string {
+  if (state === "waiting" && wait === null) return t("desk.threadState.waitingUnplaced");
+  return t(THREAD_STATE[state].word, { place: wait });
+}
+
 /**
  * The thread a press on a head count opens (B9): the oldest of `list` after
  * the one open now, and the oldest again past the newest, so each press walks

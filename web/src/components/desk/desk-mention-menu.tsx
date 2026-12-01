@@ -1,6 +1,6 @@
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HouseIcon, PlusIcon } from "lucide-react";
 import type { MentionFile, MentionProject, MentionRow, MentionSession, MentionThread, MentionTree } from "../../deskComposer";
-import { THREAD_STATE } from "../../deskThreads";
+import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
 import { AgentMark, HideBotFace } from "../../AgentMark";
@@ -136,7 +136,7 @@ export function DeskMentionMenu({ tree, files = [], searching = false, entered =
                     <HideBotFace className="size-(--size-icon-sm)" />
                     <span className="shrink-0 font-mono text-micro text-muted-foreground">{thread.number}</span>
                     <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                    <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{t(THREAD_STATE[thread.state].word, { place: 1 })}</span>
+                    <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{threadStateWord(thread.state, null, t)}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>

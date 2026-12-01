@@ -10,7 +10,7 @@ import { AgentMark, HideBotFace } from "../../AgentMark";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { THREAD_STATE, sameDay } from "../../deskThreads";
+import { THREAD_STATE, sameDay, threadStateWord } from "../../deskThreads";
 import { agentProductName } from "../../agentAdapters";
 import type { DeskJob, DeskThreadRow } from "../../snapshot";
 import { cn } from "../../lib/utils";
@@ -45,7 +45,7 @@ export function ThreadStateWord({ row, className }: { row: Pick<DeskThreadRow, "
   return (
     <span className={cn("inline-flex items-center gap-xs", look.tone, className)} data-desk-thread-state={row.state}>
       <StatusMark mark={look.mark} read={row.state === "done" || row.state === "waiting"} />
-      {t(look.word, { place: row.wait ?? 1 })}
+      {threadStateWord(row.state, row.wait, t)}
     </span>
   );
 }

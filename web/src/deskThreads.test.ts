@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitTabs, listRows, nextThread, threadRow } from "./deskThreads";
+import { fitTabs, listRows, nextThread, threadRow, threadStateWord } from "./deskThreads";
 import type { DeskThreadRow } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
@@ -55,5 +55,13 @@ describe("fitTabs (B13, B52)", () => {
 
   it("brings a tab picked from +n into the strip in place of the last one shown", () => {
     expect(fitTabs([100, 100, 100, 100], 290, 40, 3)).toEqual({ shown: [0, 3], folded: [1, 2] });
+  });
+});
+
+describe("threadStateWord (D-11, design 10)", () => {
+  const t = (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key);
+  it("names a waiting thread's place only when the core sent one", () => {
+    expect(threadStateWord("waiting", 3, t)).toBe('desk.threadState.waiting {"place":3}');
+    expect(threadStateWord("waiting", null, t)).toBe("desk.threadState.waitingUnplaced");
   });
 });
