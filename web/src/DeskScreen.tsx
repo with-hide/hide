@@ -650,6 +650,8 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   }, [read.page, live]);
   const tabs = useMemo(() => sessionTabs(read.page, cards), [read.page, cards]);
   const gone = read.state === "gone";
+  // A thread no longer kept is dimmed wherever this thread names it, its first post too (B20).
+  const goneThreads = useMemo<ReadonlySet<number>>(() => new Set(read.page?.gone_threads ?? []), [read.page?.gone_threads]);
   useEffect(() => {
     if (!gone) return;
     actions.deskCloseSession();
@@ -660,6 +662,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const active = session === null ? null : (tabs.find((tab) => tab.pane === session)?.job ?? `pane:${session}`);
   const onMention = (mention: DeskMention) => threadMention(actions, thread, tabs, mention);
   return (
+    <GoneThreads.Provider value={goneThreads}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
       <DeskThreadTop
         row={row}
@@ -674,6 +677,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} tabs={tabs} actions={actions} room={room} />
       )}
     </div>
+    </GoneThreads.Provider>
   );
 }
 
@@ -713,7 +717,6 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
   // A card past what the page and the snapshot carry is not drawn; its line goes with it.
   const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
-  const gone = useMemo<ReadonlySet<number>>(() => new Set(page?.gone_threads ?? []), [page?.gone_threads]);
   const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, mentions: live.mentions, missions: live.missions } : null), [live]);
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback 1 c3).
   const turnLine = useMemo(() => (asks ? null : live ? { phase: deskPhase(live.step, live.text || null), since: live.started_at_ms } : row.state === "thinking" ? { phase: deskPhase(null, null), since: null } : null), [asks, live, row.state]);
@@ -800,9 +803,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room }: { thre
         ) : null}
         {page === null ? <p className="m-auto px-md text-caption text-muted-foreground">{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p> : (
           <>
-            <GoneThreads.Provider value={gone}>
-              <DeskChat items={shown} jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} {...chatActions} />
-            </GoneThreads.Provider>
+            <DeskChat items={shown} jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} {...chatActions} />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-md px-lg pb-lg" data-desk-thread-queue={queued.length}>
                 {queued.map((one) => <li key={one.id}><DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} /></li>)}

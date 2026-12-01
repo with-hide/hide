@@ -69,7 +69,7 @@ it("drops earlier replies that answer after another thread opened", async () => 
       release = () => receiveDeskThreadResult({ request_id, ok: true, value: page([3, 4], false) });
       return true;
     }
-    const value = call.read.thread === 1 ? page([5, 6], true) : page([20, 21], false);
+    const value = "thread" in call.read && call.read.thread === 1 ? page([5, 6], true) : page([20, 21], false);
     queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value }));
     return true;
   });

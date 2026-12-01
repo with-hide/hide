@@ -18,7 +18,7 @@ import type { DeskItem, DeskJob, DeskThreadPage, DeskThreadRow } from "../../sna
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
-import { RowButton } from "../ui/row-button";
+import { RowOverlayButton } from "../ui/row-button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { Hint } from "../ui/tooltip";
 import { MentionText } from "./desk-chat";
@@ -215,14 +215,16 @@ export function DeskThreadTop({ row, page, tabs, onClose, onMention }: { row: De
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
         </Hint>
       </div>
-      <RowButton className="items-start rounded-none px-lg py-0 hover:bg-transparent" aria-expanded={whole} data-desk-thread-head="true" onClick={() => setWhole((now) => !now)}>
+      {/* The opened post keeps its chips and files pressable, so the fold is a button behind it, not around it. */}
+      <div className="relative flex min-w-0 px-lg">
+        <RowOverlayButton hover={false} className="rounded-none" aria-label={row.title} aria-expanded={whole} data-desk-thread-head="true" onClick={() => setWhole((now) => !now)} />
         {whole && head ? (
-          <span className="flex min-w-0 flex-col gap-xs text-body text-foreground">
+          <span className="pointer-events-none relative flex min-w-0 flex-col gap-xs text-body text-foreground [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
             <span className="whitespace-pre-wrap break-words"><MentionText text={head.text} mentions={head.mentions} onMention={onMention} /></span>
             {files.length ? <SentAttachments files={files} /> : null}
           </span>
-        ) : <span className="line-clamp-2 min-w-0 text-body text-foreground">{row.text || row.title}</span>}
-      </RowButton>
+        ) : <span className="pointer-events-none relative line-clamp-2 min-w-0 text-body text-foreground">{row.text || row.title}</span>}
+      </div>
       <p className="flex items-center gap-xxs px-lg pt-xs pb-sm text-micro text-muted-foreground">
         <span>{t("desk.list.me")}</span>
         <span aria-hidden="true">·</span>

@@ -84,6 +84,8 @@ type Thread = {
   cleared: InputQueueCleared | null;
   state: DeskThreadState;
   blocked: DeskThreadBlocked | null;
+  /** The threads the page names that the core no longer keeps. */
+  gone?: number[];
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -106,7 +108,7 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
       const card = cards.find((one) => one.id === id) ?? null;
       return { job_id: id, pane_id: card?.pane_id ?? null, card };
     }),
-    cards: [], records: [], gone_threads: [],
+    cards: [], records: [], gone_threads: body.gone ?? [],
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -909,6 +911,18 @@ describe("Hide Bot's room", () => {
     } finally {
       delete (window as { hideHost?: unknown }).hideHost;
     }
+  });
+
+  // Review round 1 (second reviewer): the opened first post held its chips
+  // inside the fold's button, and a gone thread's chip there was not dimmed.
+  it("keeps the opened first post's chips pressable without folding it, and dims a thread no longer kept (B12, B20)", async () => {
+    const old = { kind: "thread" as const, id: "7", name: "old" };
+    await render(desk(), undefined, thread([], { head: { text: "@old 처럼 @repo 고쳐 줘", mentions: [old, repo], attachments: [] }, gone: [7] }));
+    await press(`${OPEN} [data-desk-thread-head]`);
+    expect(document.body.querySelector(`${OPEN} button [data-mention-chip], ${OPEN} button button`)).toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-chip-gone]`)).not.toBeNull();
+    await press(`${OPEN} [data-desk-thread-top] [data-mention-chip='project']`);
+    expect(sent("focus_checkout")).toEqual([expect.objectContaining({ workspace_id: "w-repo", checkout_id: "c-home" })]);
   });
 
   it("opens the checkout a project chip names", async () => {
