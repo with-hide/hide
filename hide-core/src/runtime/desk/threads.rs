@@ -918,6 +918,20 @@ mod tests {
         assert_eq!((counts.asking, counts.active), (1, 3));
     }
 
+    /// D-29, B38: a session the thread started that asks makes the thread
+    /// ask, and reaches Needs You on its own row, never on a second one.
+    #[test]
+    fn a_session_s_question_asks_on_the_thread_but_is_no_second_needs_you_line() {
+        let runtime = crate::runtime::tests::runtime();
+        let facts = Facts {
+            spawned_asking: true,
+            ..Facts::default()
+        };
+        let line = line(3);
+        assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
+        assert_eq!(runtime.desk_thread_ask(&line, &facts), None);
+    }
+
     #[test]
     fn a_thread_has_work_while_anything_of_its_own_waits_or_runs() {
         let quiet = Facts::default();
