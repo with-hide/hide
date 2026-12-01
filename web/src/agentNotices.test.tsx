@@ -353,8 +353,8 @@ it("notifies a Hide Bot ask once, takes it back when it goes, and opens its thre
   const savedUi = useUiStore.getState();
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   const asks = [
-    { thread: 2, title: "Old ask", since_unix_ms: 10, ask: { kind: "question", line: "Which one?" } },
-    { thread: 7, title: "Ship the fix", since_unix_ms: 20, ask: { kind: "approval", card: "command" } },
+    { id: "desk:2:5", thread: 2, title: "Old ask", since_unix_ms: 10, ask: { kind: "question", line: "Which one?" } },
+    { id: "desk:7:12", thread: 7, title: "Ship the fix", since_unix_ms: 20, ask: { kind: "approval", card: "command" } },
   ];
   const rest = (ids: number[]) => ({ ui_state: { desktop_notifications: true }, navigator: { devices: [{ id: "node", agent_scope: { raised: [], desk_asks: ids } }] } });
   const desk = { settings: { enabled: true } };
@@ -365,10 +365,10 @@ it("notifies a Hide Bot ask once, takes it back when it goes, and opens its thre
     });
     await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
     await act(async () => useShellStore.setState({ rest: rest([2, 7]) } as never));
-    expect(shown).toEqual([["agent:desk-ask:7|20", "Ship the fix", "Hide Bot · Allow running a command", { unlessFocused: true }]]);
+    expect(shown).toEqual([["agent:desk-ask:7|desk:7:12", "Ship the fix", "Hide Bot · Allow running a command", { unlessFocused: true }]]);
     await act(async () => useShellStore.setState({ rest: rest([2]) } as never));
-    expect(withdrawn).toEqual([["agent:desk-ask:7|20"]]);
-    await act(async () => open?.("agent:desk-ask:7|20"));
+    expect(withdrawn).toEqual([["agent:desk-ask:7|desk:7:12"]]);
+    await act(async () => open?.("agent:desk-ask:7|desk:7:12"));
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, session: null });
   } finally {

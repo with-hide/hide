@@ -71,9 +71,6 @@ function section(list: DeskThreadRow[], asks: DeskThreadAsk[] = []): DeskThreads
 const DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
-  host: { state: "ready", detail: null },
-  conversation: { generation: 1, items: [], dropped: 0, queued: [], queued_max: 8, queued_full: false, queued_held: false, queued_paused: false },
-  approvals_waiting: 0,
   settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 };
@@ -114,8 +111,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, blocked: "signed_out" as const } : one));
   }, [now, state]);
   const asks: DeskThreadAsk[] = useMemo(() => [
-    { thread: 43, title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, ask: { kind: "approval", card: "command" } },
-    { thread: 44, title: "어제 머지된 PR 요약해 줘", since_unix_ms: now - 12 * MINUTE, ask: { kind: "question", line: "주간 노트에도 옮겨 둘까요?" } },
+    { id: "desk:43:22", thread: 43, title: "갤러리 캡처 라이트·다크로 비교해 줘", since_unix_ms: now - 4 * MINUTE, ask: { kind: "approval", card: "command" } },
+    { id: "desk:44:9", thread: 44, title: "어제 머지된 PR 요약해 줘", since_unix_ms: now - 12 * MINUTE, ask: { kind: "question", line: "주간 노트에도 옮겨 둘까요?" } },
   ], [now]);
 
   useLayoutEffect(() => {

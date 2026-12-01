@@ -42,11 +42,11 @@ function lookTag(look: AutomationLook): string {
   return `${AGENT_NOTICE_PREFIX}${LOOK_TAG_PREFIX}${look.automation.id}|${look.automation.look_run ?? ""}`;
 }
 
-/** How this window tags a Hide Bot ask: `desk-ask:<thread>|<since>`, so a new ask on the same thread is a new notice. */
+/** How this window tags a Hide Bot ask: `desk-ask:<thread>|<ask id>`; the core's id (`desk:<thread>:<item>`) is new for each card or question, so each is told once. */
 const DESK_TAG_PREFIX = "desk-ask:";
 
 function deskTag(ask: DeskAsk): string {
-  return `${AGENT_NOTICE_PREFIX}${DESK_TAG_PREFIX}${ask.thread}|${ask.since_unix_ms}`;
+  return `${AGENT_NOTICE_PREFIX}${DESK_TAG_PREFIX}${ask.thread}|${ask.id}`;
 }
 
 /** Every device's Hide Bot asks from one snapshot, as the sidebar's 내 차례 lists them. */
