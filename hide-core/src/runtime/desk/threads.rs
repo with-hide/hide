@@ -267,6 +267,11 @@ impl Threads {
 
 /// A thread's title (D-05, D-14): the first line of its first post with no
 /// control characters, cut at [`TITLE_CHARS`].
+/// The name of thread `thread`'s ask on `item` (`DeskThreadAsk::id`).
+fn ask_id(thread: u64, item: u64) -> String {
+    format!("desk:{thread}:{item}")
+}
+
 pub(super) fn thread_title(line: &ThreadLine) -> String {
     line.text
         .lines()
@@ -616,6 +621,7 @@ impl Runtime {
             let seat = self.desk.seats.of(line.number)?;
             let approval = self.desk.seats.get(seat)?.approvals.first()?;
             return Some(DeskThreadAsk {
+                id: ask_id(line.number, approval.item),
                 thread: line.number,
                 title,
                 since_unix_ms: approval.since_ms,
@@ -629,6 +635,7 @@ impl Runtime {
             return None;
         }
         Some(DeskThreadAsk {
+            id: ask_id(line.number, verdict.reply),
             thread: line.number,
             title,
             since_unix_ms: line.last_at_ms,

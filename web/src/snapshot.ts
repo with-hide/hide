@@ -3894,8 +3894,8 @@ export type DeskThreadRow = {
   rev: number;
 };
 
-/** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. */
-export type DeskThreadAsk = { thread: number; title: string; since_unix_ms: number; ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } };
+/** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
+export type DeskThreadAsk = { id: string; thread: number; title: string; since_unix_ms: number; ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } };
 
 /**
  * The `desk_threads` section: the newest 50 rows, the live rows older than

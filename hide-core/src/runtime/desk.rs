@@ -3319,7 +3319,11 @@ mod tests {
             let section = runtime.snapshot.desk_threads.as_deref().unwrap();
             (
                 section.rows.last().unwrap().state,
-                section.asks.len(),
+                section
+                    .asks
+                    .iter()
+                    .map(|ask| ask.id.clone())
+                    .collect::<Vec<_>>(),
                 runtime.snapshot.navigator.agent_scope.desk_asks.clone(),
             )
         };
@@ -3330,7 +3334,11 @@ mod tests {
         }));
         assert_eq!(
             read(&mut runtime),
-            (crate::model::DeskThreadState::Asking, 1, vec![thread])
+            (
+                crate::model::DeskThreadState::Asking,
+                vec![format!("desk:{thread}:{reply}")],
+                vec![thread]
+            )
         );
         assert!(event(
             &mut runtime,
@@ -3339,14 +3347,14 @@ mod tests {
         ));
         assert_eq!(
             read(&mut runtime),
-            (crate::model::DeskThreadState::Asking, 0, vec![])
+            (crate::model::DeskThreadState::Asking, vec![], vec![])
         );
 
         assert!(event(&mut runtime, "desk_send", json!({"text": "A로"})));
         sent(&received);
         assert_eq!(
             read(&mut runtime),
-            (crate::model::DeskThreadState::Thinking, 0, vec![])
+            (crate::model::DeskThreadState::Thinking, vec![], vec![])
         );
         assert!(!runtime.desk_report(Report::Verdict {
             thread,
@@ -3384,6 +3392,8 @@ mod tests {
                 ..
             }]
         ));
+        // Each card is its own ask, named by its item.
+        assert_eq!(asks[0].id, format!("desk:{thread}:{waiting}"));
         // Read, a card stays until it is answered, as a session's approval does.
         assert!(event(
             &mut runtime,
@@ -3398,8 +3408,12 @@ mod tests {
         ));
         assert_eq!(needs_you(&mut runtime), (vec![], before));
 
-        request(&mut runtime, "touch more.md").expect("a second card");
+        let second = request(&mut runtime, "touch more.md").expect("a second card");
         assert_eq!(needs_you(&mut runtime), (vec![thread], before + 1));
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_deref().unwrap().asks[0].id,
+            format!("desk:{thread}:{second}")
+        );
         assert!(event(
             &mut runtime,
             "desk_settings_set",
