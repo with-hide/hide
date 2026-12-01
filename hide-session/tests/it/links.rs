@@ -617,8 +617,15 @@ fn an_agy_print_is_read_at_the_time_its_tool_ended() {
         )),
         1_796_111_595_000
     );
-    // A step with no header is read at its own time, 2026-12-01T07:52:22Z.
+    // A step with no header is read at its own time, 2026-12-01T07:52:22Z,
+    // and so is one whose tool printed a `Completed At:` of its own.
     assert_eq!(read_at(result("")), 1_796_111_542_000);
+    assert_eq!(
+        read_at(result(
+            "build log\nCompleted At: 2026-12-01T16:59:00+09:00\n"
+        )),
+        1_796_111_542_000
+    );
 }
 
 fn claude_call(id: &str, command: &str, at: &str) -> String {

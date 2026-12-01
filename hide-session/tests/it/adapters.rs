@@ -5588,7 +5588,7 @@ pub(crate) mod antigravity {
         assert_eq!(listed.len(), 1);
         assert_eq!(
             Path::new(&listed[0].path),
-            fs::canonicalize(&transcript).unwrap()
+            hide_platform::fs::identity::canonical(&transcript).unwrap()
         );
 
         let answer = hide_session::links::read(
@@ -5604,6 +5604,40 @@ pub(crate) mod antigravity {
         assert_eq!(answer.facts.session_id.as_deref(), Some(AGY_ID));
         let printed: Vec<_> = answer.facts.prs.iter().map(|pr| pr.number).collect();
         assert_eq!(printed, [12]);
+    }
+
+    /// A link below agy's conversations folder leads out of it, so neither
+    /// listing that walks the folder follows one, as they follow none for
+    /// any other format: not the conversation's own folder, nor one on the
+    /// way to its transcript.
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_follows_no_link_to_a_transcript() {
+        let native = Native::new();
+        let accounts = hide_session::Accounts::new(native.home.path());
+        let listed = || {
+            let links = hide_session::links::candidates(&accounts, 0, None)
+                .unwrap()
+                .into_iter()
+                .filter(|candidate| candidate.agent == Agent::Antigravity)
+                .count();
+            let usage = hide_session::usage::list(&accounts, Agent::Antigravity, 0)
+                .unwrap()
+                .files
+                .len();
+            (links, usage)
+        };
+        assert_eq!(listed(), (1, 1));
+        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        for linked in [transcript.ancestors().nth(3), transcript.parent()] {
+            let linked = linked.unwrap();
+            let outside = native.home.path().join("outside");
+            fs::rename(linked, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, linked).unwrap();
+            assert_eq!(listed(), (0, 0), "{}", linked.display());
+            fs::remove_file(linked).unwrap();
+            fs::rename(&outside, linked).unwrap();
+        }
     }
 
     #[test]

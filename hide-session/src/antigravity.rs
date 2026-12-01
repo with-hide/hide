@@ -88,11 +88,29 @@ fn transcript_in(folder: PathBuf) -> PathBuf {
 /// The session file a listing of agy's conversations folder takes for
 /// `entry`, one of that folder's own entries: a conversation folder, named
 /// by its id, gives its transcript, and never the tool output and artifacts
-/// beside it; any other entry gives none. Every listing that walks agy's
-/// folder (links, usage) takes its files here.
+/// beside it; any other entry gives none, and so does a folder on the way
+/// that is a link, which leads out of agy's folder, since a listing follows
+/// no link for any format. The caller checks the transcript itself, as it
+/// checks every file it lists. Every listing that walks agy's folder
+/// (links, usage) takes its files here.
 pub(crate) fn listed(entry: &Path) -> Option<PathBuf> {
     let id = entry.file_name()?.to_str()?;
-    valid_id(id).then(|| transcript_in(entry.to_path_buf()))
+    if !valid_id(id) {
+        return None;
+    }
+    let real_folder = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    let (file, folders) = TRANSCRIPT.split_last()?;
+    let mut path = entry.to_path_buf();
+    if !real_folder(&path) {
+        return None;
+    }
+    for folder in folders {
+        path.push(folder);
+        if !real_folder(&path) {
+            return None;
+        }
+    }
+    Some(path.join(file))
 }
 
 /// The conversation id a transcript path names.
