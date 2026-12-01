@@ -162,7 +162,7 @@ struct LogOnFailure<'a>(&'a Folder);
 impl Drop for LogOnFailure<'_> {
     fn drop(&mut self) {
         if thread::panicking() {
-            eprintln!(
+            println!(
                 "the row's node log:\n{}",
                 std::fs::read_to_string(node_log(self.0)).unwrap_or_default()
             );

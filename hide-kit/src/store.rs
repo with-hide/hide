@@ -3090,13 +3090,10 @@ fn trim_staging(ctx: &Ctx<'_>, store: &mut StoreRecord) {
 }
 
 pub(crate) fn log(kind: &str, item: Option<&str>, reason: &str) {
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "component": "kit",
-            "kind": kind,
-            "item": item,
-            "reason": reason,
-        })
-    );
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "kit",
+        "kind": kind,
+        "item": item,
+        "reason": reason,
+    }));
 }

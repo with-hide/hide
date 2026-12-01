@@ -1540,7 +1540,7 @@ mod tests {
         assert_eq!(linked.branch.as_deref(), Some("feature"));
         assert_eq!(
             linked.path,
-            path::to_wire_lossy(&fs::canonicalize(&worktree).unwrap())
+            path::to_wire_lossy(&hide_platform::fs::identity::canonical(&worktree).unwrap())
         );
         let plain = catalog
             .iter()
@@ -1550,7 +1550,7 @@ mod tests {
         assert_eq!(plain.session_workspace_ids, vec!["w2".to_owned()]);
         assert_eq!(
             paths.root(nested.to_str().unwrap()),
-            path::to_wire_lossy(&fs::canonicalize(&worktree).unwrap())
+            path::to_wire_lossy(&hide_platform::fs::identity::canonical(&worktree).unwrap())
         );
     }
 
@@ -1777,7 +1777,7 @@ mod tests {
         let catalog = catalog(&[], &[space], &no_worktrees());
 
         assert_eq!(catalog.len(), 1);
-        let canonical = fs::canonicalize(&root).expect("canonical root");
+        let canonical = hide_platform::fs::identity::canonical(&root).expect("canonical root");
         assert_eq!(catalog[0].id, workspace_id_for_path(&canonical));
         assert_eq!(catalog[0].session_workspace_ids, vec!["w8".to_owned()]);
         assert!(!catalog[0].registered);
@@ -1921,7 +1921,8 @@ mod tests {
                 owner_mark: None,
             },
         ];
-        let checkout = fs::canonicalize(&checkout).expect("the checkout's real path");
+        let checkout =
+            hide_platform::fs::identity::canonical(&checkout).expect("the checkout's real path");
         let project = WorkspaceSnapshot {
             agent_presence: Default::default(),
             agent_scope: Default::default(),
@@ -2042,7 +2043,7 @@ mod tests {
         let occupied = &rows[0];
         assert_eq!(
             occupied.path,
-            path::to_wire_lossy(&fs::canonicalize(&root).unwrap()),
+            path::to_wire_lossy(&hide_platform::fs::identity::canonical(&root).unwrap()),
             "the main worktree leads"
         );
         assert!(!occupied.is_worktree);

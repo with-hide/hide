@@ -185,8 +185,8 @@ The row carries only why a route waits (`PeerMachine::ssh.blocked`), never the a
 Over SSH, the confidentiality and integrity of the bytes in transit rest on SSH and its host-key check; the machine keys authenticate the two ends.
 
 **Diagnostics.**
-The daemon records every log line of its own through `hide_core::diagnostic!`, and only the commands and entry points that print to a terminal use `eprintln!` (`hided/clippy.toml` disallows it, `scripts/verify-cargo.sh lint` enforces it): a write that fails (a full disk behind a login item's `Logs/core.log`) loses the line, where `eprintln!` panics, and a panic under a connection lock poisons it for every later caller. The holds in `hided/src/demand.rs` also take their locks through `PoisonError::into_inner`, so a callback that panics under one leaves it usable.
-`hide-peer` writes its diagnostics through `hide_peer::log`, which `hided` points at the core's diagnostic log at start; a program that sets no sink gets them on stderr.
+The daemon records every log line of its own through `hide_core::diagnostic!`, and only the commands and entry points that print to a terminal use `eprintln!` (the root `clippy.toml` disallows it in every crate, `scripts/verify-cargo.sh lint` enforces it); the peer link's own records go through `hide_platform::diagnostic!`, the one sink the role that owns the process installs, so in a node serve or a guest node they follow that role's log: a write that fails (a full disk behind a login item's `Logs/core.log`) loses the line, where `eprintln!` panics, and a panic under a connection lock poisons it for every later caller. The holds in `hided/src/demand.rs` also take their locks through `PoisonError::into_inner`, so a callback that panics under one leaves it usable.
+`hide-peer` writes its diagnostics through `hide_platform::diagnostic!`, the process's one sink (ADR 0005), which the role that owns the process installs once: the daemon the core's diagnostic log, a device's `node serve` the forward over its link, a guest node its own; a program that installs none gets them on stderr.
 
 ### Which connection may send what
 

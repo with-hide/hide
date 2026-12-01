@@ -1369,9 +1369,7 @@ mod tests {
     #[test]
     fn retained_typed_roots_preserve_local_device_and_confirmed_removal_boundaries() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir
-            .path()
-            .canonicalize()
+        let path = hide_platform::fs::identity::canonical(dir.path())
             .unwrap()
             .to_string_lossy()
             .into_owned();

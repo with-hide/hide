@@ -168,7 +168,7 @@ pub(crate) fn checked_path(
     path: &Path,
 ) -> std::result::Result<PathBuf, crate::RootRefusal> {
     let checked = crate::native_file::checked_path_under(home, sessions(), path)?;
-    let root = hide_platform::fs::identity::canonical(&home.join(sessions()))
+    let root = hide_platform::fs::identity::canonical(home.join(sessions()))
         .map_err(|_| crate::RootRefusal::Outside)?;
     let relative = checked
         .strip_prefix(root)

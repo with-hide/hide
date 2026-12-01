@@ -78,7 +78,7 @@ impl Machine {
         let dir = folder.tempdir_in("/tmp").unwrap();
         #[cfg(not(unix))]
         let dir = folder.tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         let bin = root.join("bin");
         let checkout = root.join("repo");

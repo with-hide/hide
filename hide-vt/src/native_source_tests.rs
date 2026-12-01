@@ -101,7 +101,7 @@ fn file_upload_automatically_retains_snapshot_when_platform_supports_clone() {
             true
         }
         Err(error) => {
-            eprintln!("native snapshot unsupported on test filesystem: {error}");
+            println!("native snapshot unsupported on test filesystem: {error}");
             false
         }
     };

@@ -1504,7 +1504,7 @@ fn operator_copy_converts_to_under_half_and_answers_as_before() {
     store.compact().unwrap();
     let compacted = started.elapsed() - moved;
     let after = bytes_on_disk(&path);
-    eprintln!(
+    println!(
         "{} calls: {before} -> {after} bytes ({:.1}%), open {opened:?}, {steps} steps in {moved:?} \
          (slowest {slowest:?}), compaction {compacted:?}",
         v3.stored.len(),

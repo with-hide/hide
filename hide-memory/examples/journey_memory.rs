@@ -8,6 +8,11 @@
 //! session-start index line and body, and prints {"card": "m<N>", "project":
 //! <id>}, or exits 1 with the store's refusal on stderr.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "an example's job is printing to a terminal"
+)]
+
 use std::path::Path;
 
 fn main() {

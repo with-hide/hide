@@ -7,6 +7,11 @@
 //! over on stderr, or exits 1 with the reader's refusal on stderr. Without a
 //! session file, the session is located from its id as Hide locates it.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "an example's job is printing to a terminal"
+)]
+
 use std::path::{Path, PathBuf};
 
 use hide_session::thread::{ThreadCursor, read_thread};

@@ -64,7 +64,7 @@ impl Machine {
     /// A machine whose core answers every prompt's own ask with `cards`.
     fn answering(starts: Vec<Option<Value>>, cards: Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(dir.path()).unwrap();
         let home = root.join("home");
         std::fs::create_dir_all(&home).unwrap();
         let hook = programs::hook().to_path_buf();

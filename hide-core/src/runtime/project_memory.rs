@@ -1724,7 +1724,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let root = std::fs::canonicalize(root)
+        let root = hide_platform::fs::identity::canonical(root)
             .unwrap()
             .to_string_lossy()
             .into_owned();
@@ -1853,7 +1853,7 @@ mod tests {
     fn a_read_that_fails_is_read_again_and_unreadable_only_once_it_keeps_failing() {
         use crate::runtime::tests::wait_for;
         let folder = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(folder.path())
+        let root = hide_platform::fs::identity::canonical(folder.path())
             .unwrap()
             .to_string_lossy()
             .into_owned();
@@ -1963,7 +1963,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let root = std::fs::canonicalize(root)
+        let root = hide_platform::fs::identity::canonical(root)
             .unwrap()
             .to_string_lossy()
             .into_owned();
@@ -2484,7 +2484,7 @@ PRAGMA user_version=16;",
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         std::fs::create_dir_all(&root).unwrap();
-        let root = std::fs::canonicalize(root)
+        let root = hide_platform::fs::identity::canonical(root)
             .unwrap()
             .to_string_lossy()
             .into_owned();

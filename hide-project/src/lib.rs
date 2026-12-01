@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::fmt::{Display, Formatter};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -105,9 +104,11 @@ pub fn facts_and_repository(
     if !path.exists() {
         return Err(ResolveError::MissingPath(path.to_path_buf()));
     }
-    let canonical = fs::canonicalize(path).map_err(|source| ResolveError::Canonicalize {
-        path: path.to_path_buf(),
-        source,
+    let canonical = hide_platform::fs::identity::canonical(path).map_err(|source| {
+        ResolveError::Canonicalize {
+            path: path.to_path_buf(),
+            source,
+        }
     })?;
     if let Some(repository) = git::discover_checked(&canonical)? {
         let root = repository.main_root();
@@ -200,7 +201,7 @@ pub mod git {
     /// config a dotfile manager links in still names its branches. Discovery
     /// still takes only a repository whose `HEAD` is a regular file.
     fn open_file(path: &Path) -> std::io::Result<std::fs::File> {
-        hide_platform::fs::open_regular(&std::fs::canonicalize(path)?)
+        hide_platform::fs::open_regular(&hide_platform::fs::identity::canonical(path)?)
     }
 
     /// The text of the file `open_file` opens at `path`, refused past `limit`
@@ -427,9 +428,11 @@ pub mod git {
     }
 
     pub fn discover_checked(path: &Path) -> Result<Option<Repository>, ResolveError> {
-        let start = fs::canonicalize(path).map_err(|error| ResolveError::InvalidGitLink {
-            path: path.to_path_buf(),
-            reason: format!("discovery_path:{error}"),
+        let start = hide_platform::fs::identity::canonical(path).map_err(|error| {
+            ResolveError::InvalidGitLink {
+                path: path.to_path_buf(),
+                reason: format!("discovery_path:{error}"),
+            }
         })?;
         let mut directory = if start.is_dir() {
             start.as_path()
@@ -523,7 +526,8 @@ pub mod git {
     }
 
     fn canonical(path: &Path, label: &str) -> Result<PathBuf, ResolveError> {
-        fs::canonicalize(path).map_err(|error| invalid(path, format!("{label}:{error}")))
+        hide_platform::fs::identity::canonical(path)
+            .map_err(|error| invalid(path, format!("{label}:{error}")))
     }
 
     fn require_regular_file(path: &Path, label: &str) -> Result<(), ResolveError> {
@@ -1121,6 +1125,7 @@ pub mod git {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::process::Command;
 
     /// A core on another system reads a device's root only as the device
@@ -1213,8 +1218,14 @@ mod tests {
         let linked_id = resolve(&linked, "local").unwrap();
         assert_eq!(main_id.id, linked_id.id);
         assert_eq!(main_id.root, linked_id.root);
-        assert_eq!(main_id.checkout_root, fs::canonicalize(&main).unwrap());
-        assert_eq!(linked_id.checkout_root, fs::canonicalize(&linked).unwrap());
+        assert_eq!(
+            main_id.checkout_root,
+            hide_platform::fs::identity::canonical(&main).unwrap()
+        );
+        assert_eq!(
+            linked_id.checkout_root,
+            hide_platform::fs::identity::canonical(&linked).unwrap()
+        );
         assert_eq!(linked_id.kind, ProjectKind::Git);
     }
 

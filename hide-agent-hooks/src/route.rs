@@ -764,7 +764,7 @@ mod tests {
         // An account that may list it anyway (root) cannot meet the refused
         // listing at all, and is told so rather than counted as proof.
         if listed {
-            eprintln!(
+            println!(
                 "not proved here: this account may list a mode 111 folder, so the search-without-\
                  listing case is unproven in this run"
             );

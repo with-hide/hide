@@ -459,6 +459,10 @@ pub fn record_panic(home: &Path) {
     );
 }
 
+#[allow(
+    clippy::disallowed_macros,
+    reason = "a hook's standard error is what the agent runtime shows the agent, so printing to it is the hook's output"
+)]
 fn note(home: &Path, cause: &str, kind: &str, code: &str, step: bool, stages: Option<Stages>) {
     if delivery::claim_at(home, cause, step.then_some(code), stages) {
         eprintln!(

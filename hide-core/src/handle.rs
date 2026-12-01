@@ -343,8 +343,7 @@ impl Core {
         if let Err(error) =
             crate::diagnostics::install(std::path::Path::new(&options.app_state_path))
         {
-            std::eprintln!(
-                "{}",
+            crate::diagnostic!(
                 serde_json::json!({"kind": "diagnostics.open_failed", "message": error.to_string()})
             );
         }

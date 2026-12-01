@@ -289,8 +289,7 @@ fn remove_partial(parent: &Dir, name: &str, folder: Dir, at: &dyn Fn(Step, &Dir,
     at(Step::Emptied, parent, name);
     let removed = emptied.and_then(|()| parent.remove_dir(name));
     if let Err(error) = removed {
-        eprintln!(
-            "{}",
+        hide_platform::diagnostic!(
             serde_json::json!({"component":"node","kind":"repository.clone.leftover","error":error.to_string()})
         );
     }

@@ -1052,7 +1052,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().join("project");
             std::fs::create_dir_all(root.join("src")).unwrap();
-            let root = std::fs::canonicalize(root)
+            let root = hide_platform::fs::identity::canonical(root)
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();

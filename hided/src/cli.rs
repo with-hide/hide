@@ -3027,8 +3027,8 @@ fn local_folder(raw: &str) -> Result<std::path::PathBuf, String> {
 fn runs_from_helper_kit(env: &Env) -> bool {
     let root = hide_kit::layout::helper_root(&env.home);
     let (Ok(exe), Ok(root)) = (
-        std::env::current_exe().and_then(|exe| exe.canonicalize()),
-        root.canonicalize(),
+        std::env::current_exe().and_then(|exe| hide_platform::fs::identity::canonical(&exe)),
+        hide_platform::fs::identity::canonical(&root),
     ) else {
         return false;
     };
@@ -3356,7 +3356,7 @@ fn status_text(state: &DaemonState, health: &serde_json::Value, idle_secs: u64) 
 /// no runtime to prepare.
 fn runtime_prepare(home: &Path) -> Result<(), String> {
     let package = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| hide_platform::fs::identity::canonical(&path))
         .ok()
         .as_deref()
         .and_then(hide_kit::bundled_kit_dir);
@@ -3562,7 +3562,7 @@ fn dev(mut env: Env) -> Result<(), String> {
 /// starting the next.
 fn daemon_binary() -> Result<std::path::PathBuf, String> {
     let exe = std::env::current_exe()
-        .and_then(|path| path.canonicalize())
+        .and_then(|path| hide_platform::fs::identity::canonical(&path))
         .map_err(|error| error.to_string())?;
     exe.parent()
         .map(|dir| dir.join(format!("hided{}", std::env::consts::EXE_SUFFIX)))

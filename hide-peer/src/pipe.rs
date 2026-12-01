@@ -537,7 +537,7 @@ impl<C: PeerConn> SshSide<C> {
                 return;
             };
             if tokio::time::timeout_at(over, conn.closed()).await.is_err() {
-                crate::diagnostic!(json!({
+                hide_platform::diagnostic!(json!({
                     "component": "peer",
                     "event": "ssh.unchosen_not_drained",
                     "peer": key.short(),

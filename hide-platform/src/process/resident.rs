@@ -14,16 +14,17 @@
 //!   limit the starter started with, before it raised its own
 //!   ([`super::raise_open_file_limit`]); standard streams on `/dev/null`; and
 //!   no descriptor of the starter's but the ones it is lent.
-//! - Windows: out of the starter's own job object
-//!   (`CREATE_BREAKAWAY_FROM_JOB`), which is refused when that job does not
-//!   allow it or the child is found in it still, rather than started into
-//!   the job the starter's owner ends it with. A job that neither lets a
-//!   process leave nor ends its processes when it closes, as a CI runner's
-//!   is, keeps the child instead: closing it ends nothing. With no
-//!   console; and with
+//! - Windows: with no console; and with
 //!   only the handles it is lent, named on a handle list, so no other handle
-//!   of the starter's reaches it whatever other threads start meanwhile. A
-//!   job above the starter's that keeps the child is allowed, since the
+//!   of the starter's reaches it whatever other threads start meanwhile.
+//!   One rule decides where it may be ([`ends_its_members`]): the starter's
+//!   own job ends a child in it exactly when it kills its processes on
+//!   close. Such a job is left (`CREATE_BREAKAWAY_FROM_JOB`), which is
+//!   refused when that job does not allow it or the child is found in it
+//!   still, rather than started into the job the starter's owner ends it
+//!   with. Any other job keeps the child where it is: closing it ends
+//!   nothing, as a CI runner's job does not, or a WMI process's. A job
+//!   above the starter's that keeps the child is allowed, since the
 //!   starter's owner does not end it, and is said in [`Resident::outer_job`]
 //!   for the caller to record; the child reads that job's limits with
 //!   [`own_job`].
@@ -115,9 +116,8 @@ impl ResidentCommand {
 pub struct Resident {
     pub pid: u32,
     /// Windows: a job holds the child still: one above the starter's own
-    /// job, which ends it when that job is closed, or the starter's own
-    /// when that job lets no process leave and ends none on close. Always
-    /// false on Unix.
+    /// job, or the starter's own when that job ends none of its processes
+    /// on close. Always false on Unix.
     pub outer_job: bool,
 }
 
@@ -164,6 +164,17 @@ impl std::fmt::Display for JobLimits {
     }
 }
 
+/// The one rule for a resident child and the starter's own job: the job ends
+/// a child in it exactly when it kills its processes on close, and answers
+/// its limits then; `None` when there is no job or it ends nothing, so the
+/// child may stay in it. The start asks it for the child's flags (leave the
+/// job it ends) and the check after the start asks it again (it is refused
+/// where it stays in that job).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ends_its_members(own: Option<JobLimits>) -> Option<JobLimits> {
+    own.filter(|own| own.kill_on_close())
+}
+
 /// The limits of the job this process runs in, the innermost one when jobs
 /// nest; `None` outside every job, and always on Unix, which has none.
 pub fn own_job() -> io::Result<Option<JobLimits>> {
@@ -176,10 +187,10 @@ pub fn own_job() -> io::Result<Option<JobLimits>> {
 /// command's changes, and its program must be an absolute path. An error
 /// means no child runs.
 ///
-/// On Windows a start the starter's own job keeps is refused with
-/// `PermissionDenied` and that job's limits: the child would end with it.
-/// A job that lets no process leave and ends none when it closes keeps the
-/// child, said in [`Resident::outer_job`].
+/// On Windows a start the starter's own job would end is refused with
+/// `PermissionDenied` and that job's limits ([`ends_its_members`]). A job
+/// that ends nothing when it closes keeps the child, said in
+/// [`Resident::outer_job`].
 pub fn start_resident(command: &ResidentCommand, lent: &[Lent<'_>]) -> io::Result<Resident> {
     if lent.len() > MAX_LENT {
         return Err(io::Error::new(
@@ -513,12 +524,14 @@ mod sys {
         startup.lpAttributeList = attributes.as_ptr();
         // SAFETY: an all-zero process information is a valid value.
         let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        // A job that lets no process leave and ends none when it closes
-        // keeps the child: closing it ends nothing, so its owner ending the
-        // starter does not end the child.
-        let kept = own.is_some_and(|own| !own.breakaway_ok() && !own.kill_on_close());
-        let flags = if kept { 0 } else { CREATE_BREAKAWAY_FROM_JOB }
-            | DETACHED_PROCESS
+        // The job that ends the child is left; any other keeps it where it
+        // is, so the starter's owner ending the starter does not end it.
+        let ends = super::ends_its_members(own);
+        let flags = if ends.is_some() {
+            CREATE_BREAKAWAY_FROM_JOB
+        } else {
+            0
+        } | DETACHED_PROCESS
             | CREATE_NEW_PROCESS_GROUP
             | CREATE_SUSPENDED
             | CREATE_UNICODE_ENVIRONMENT
@@ -545,12 +558,12 @@ mod sys {
         if created == 0 {
             let error = io::Error::last_os_error();
             if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
-                && let Some(own) = own
+                && let Some(ends) = ends
             {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     format!(
-                        "this process's job does not let a process leave it ({own}), \
+                        "this process's job does not let a process leave it ({ends}), \
                          so a resident child would end with that job"
                     ),
                 ));
@@ -560,10 +573,9 @@ mod sys {
         let process = Closing(info.hProcess);
         let thread = Closing(info.hThread);
         // Where the child is decides before it runs: in the starter's own
-        // job it ends with the starter's owner, so it is refused, unless that
-        // job keeps it (`kept`); in a job above that one only, it runs and
-        // the caller is told.
-        let placed = placement(process.0, info.dwProcessId, own.filter(|_| !kept));
+        // job, when that job ends it, it ends with the starter's owner, so it
+        // is refused; in any other job it runs and the caller is told.
+        let placed = placement(process.0, info.dwProcessId, ends);
         let outer_job = match placed {
             Ok(outer_job) => outer_job,
             Err(refusal) => {
@@ -587,9 +599,10 @@ mod sys {
         })
     }
 
-    /// Whether the started child is in a job above the starter's own one;
-    /// an error when it is in the starter's own job, or that cannot be read.
-    fn placement(process: HANDLE, pid: u32, own: Option<JobLimits>) -> io::Result<bool> {
+    /// Whether the started child is in a job that keeps it; an error when it
+    /// is in the starter's own job and `ends` it (`ends_its_members`), or
+    /// that cannot be read.
+    fn placement(process: HANDLE, pid: u32, ends: Option<JobLimits>) -> io::Result<bool> {
         let mut in_job = 0;
         // SAFETY: the process handle is open; `in_job` is valid for the write.
         if unsafe { IsProcessInJob(process, std::ptr::null_mut(), &mut in_job) } == 0 {
@@ -598,13 +611,13 @@ mod sys {
         if in_job == 0 {
             return Ok(false);
         }
-        if let Some(own) = own
+        if let Some(ends) = ends
             && own_job_processes()?.contains(&(pid as usize))
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 format!(
-                    "the resident child stayed in this process's job ({own}), \
+                    "the resident child stayed in this process's job ({ends}), \
                      which would end it"
                 ),
             ));
@@ -851,5 +864,42 @@ mod sys {
         }
         block.push(0);
         Ok(block)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JobLimits, ends_its_members};
+
+    const BREAKAWAY_OK: u32 = 0x0000_0800;
+    const SILENT_BREAKAWAY_OK: u32 = 0x0000_1000;
+    const KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    fn job(flags: u32) -> Option<JobLimits> {
+        Some(JobLimits { flags })
+    }
+
+    /// A job ends a resident child that stays in it only when it kills on
+    /// close, whether or not it lets a process leave: a Windows core started
+    /// through WMI runs in a job that lets processes leave and ends none, and
+    /// its pane holders start there (with-hide/hide#2912).
+    #[test]
+    fn a_job_ends_its_members_only_when_it_kills_on_close() {
+        assert_eq!(ends_its_members(None), None);
+        for flags in [
+            0,
+            BREAKAWAY_OK,
+            SILENT_BREAKAWAY_OK,
+            BREAKAWAY_OK | SILENT_BREAKAWAY_OK,
+        ] {
+            assert_eq!(ends_its_members(job(flags)), None, "{flags:#x}");
+        }
+        for flags in [
+            KILL_ON_JOB_CLOSE,
+            KILL_ON_JOB_CLOSE | BREAKAWAY_OK,
+            KILL_ON_JOB_CLOSE | BREAKAWAY_OK | SILENT_BREAKAWAY_OK,
+        ] {
+            assert_eq!(ends_its_members(job(flags)), job(flags), "{flags:#x}");
+        }
     }
 }

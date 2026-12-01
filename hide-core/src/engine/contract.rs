@@ -737,7 +737,7 @@ impl Drop for RecordedProcesses {
         }
         if !left.is_empty() {
             if std::thread::panicking() {
-                eprintln!("the test's cleanup also failed: {left:?}");
+                println!("the test's cleanup also failed: {left:?}");
             } else {
                 panic!("the test's cleanup failed: {left:?}");
             }

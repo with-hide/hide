@@ -2082,9 +2082,6 @@ fn owner_loop(
         ));
         return;
     };
-    // After the core opened its Logs file: the SSH transport's records land
-    // there too.
-    hide_node::diagnostics::install(hide_core::diagnostics::emit);
     core.on_change(move || {
         let _ = notify.send(());
     });

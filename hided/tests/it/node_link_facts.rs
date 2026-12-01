@@ -64,7 +64,7 @@ fn serve(home: &Path, requests: &[Value]) -> BTreeMap<u64, Value> {
 #[test]
 fn a_device_lists_its_changed_sessions_and_answers_their_link_facts_only() {
     let home = tempfile::tempdir().unwrap();
-    let home_path = home.path().canonicalize().unwrap();
+    let home_path = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let dir = home_path.join(".claude/projects/-work-app");
     fs::create_dir_all(&dir).unwrap();
     let session = dir.join("s1.jsonl");

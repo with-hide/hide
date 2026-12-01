@@ -299,7 +299,7 @@ impl Inbox {
         while let Some(Waiting { event, bytes }) = self.waiting.front() {
             match apply.apply(event) {
                 Applied::Done => {}
-                Applied::Unappliable(why) => crate::diagnostic!(json!({
+                Applied::Unappliable(why) => hide_platform::diagnostic!(json!({
                     "component": "peer_inbox",
                     "event": "event.unappliable",
                     "outbox": event.outbox,

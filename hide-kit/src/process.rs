@@ -78,6 +78,7 @@ mod tests {
     // and the caller receives output, status and only its explicit env.
     #[test]
     #[allow(clippy::disallowed_methods)] // a child process the test kills later: it sleeps to stay alive
+    #[allow(clippy::disallowed_macros)] // what the parent reads on the child's standard error is the subject
     fn child_role() {
         let Ok(role) = std::env::var(ROLE) else {
             return;

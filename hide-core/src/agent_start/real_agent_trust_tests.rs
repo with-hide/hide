@@ -187,8 +187,8 @@ fn claude_reads_the_trust_hide_recorded(engine: &dyn Engine, home: &Path) {
     assert_eq!(projects.len(), 1);
     let (folder, trust) = projects.iter().next().unwrap();
     assert_eq!(
-        std::fs::canonicalize(folder).unwrap(),
-        std::fs::canonicalize(&task).unwrap()
+        hide_platform::fs::identity::canonical(folder).unwrap(),
+        hide_platform::fs::identity::canonical(&task).unwrap()
     );
     assert_eq!(trust["hasTrustDialogAccepted"], true);
     assert!(!home.join(".claude.json").exists());

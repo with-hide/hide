@@ -46,6 +46,11 @@ pub const BACKGROUND_CONCURRENCY: usize = 3;
 /// machine call's worker nor wait behind one; the core admits as many.
 pub const PANE_CONCURRENCY: usize = hide_node_link::holders::PANE_LANE;
 
+/// How long a link's end waits for the attachment writes it found under way
+/// (at most one 20 MiB file each, a write of milliseconds) before the node
+/// goes on to exit with them.
+const STAGING_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Requests waiting for a worker. The core admits at most [`CONCURRENCY`]
 /// at once, so this fills only behind calls the core stopped waiting for; a
 /// request past it is answered busy, and the reader never waits, so a cancel
@@ -208,14 +213,11 @@ impl OpenedRoots {
         }
         drop(roots);
         if !self.full.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "opened_roots.full",
-                    "cap": Self::CAP,
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "opened_roots.full",
+                "cap": Self::CAP,
+            }));
         }
     }
 }
@@ -349,6 +351,15 @@ fn serve_in(
                 env.panes.close();
             }
             panes.stop();
+            // A node whose process is its link exits right after this, so a
+            // write the end found under way is waited for, with its file's
+            // removal, rather than killed with its file on disk.
+            if !staging.settle(STAGING_SETTLE) {
+                hide_platform::diagnostic!(serde_json::json!({
+                    "component": "node",
+                    "kind": "attachments.unsettled",
+                }));
+            }
         });
     };
     // The link's watch runs until every other thread of the link ended, so
@@ -536,14 +547,11 @@ fn watch_link(
             std::process::exit(1);
         }
         LinkEnd::Shut(shut) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "link.gone",
-                    "reason": gone.error("the core").to_string(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "link.gone",
+                "reason": gone.error("the core").to_string(),
+            }));
             shut();
         }
     });
@@ -576,14 +584,11 @@ pub fn windows_drives() -> Option<String> {
             None
         }
         Err(error) => {
-            eprintln!(
-                "{}",
-                serde_json::json!({
-                    "component": "node",
-                    "kind": "windows_drives.unreadable",
-                    "error": error.to_string(),
-                })
-            );
+            hide_platform::diagnostic!(serde_json::json!({
+                "component": "node",
+                "kind": "windows_drives.unreadable",
+                "error": error.to_string(),
+            }));
             None
         }
     }
@@ -1778,14 +1783,11 @@ pub fn handle_with_progress(
                         // trust" included, stays as it is; the start goes on
                         // as it would without Hide.
                         if added == folder_trust::Added::Present {
-                            eprintln!(
-                                "{}",
-                                serde_json::json!({
-                                    "component": "node",
-                                    "kind": "agent_trust.operator_decides",
-                                    "agent": kind,
-                                })
-                            );
+                            hide_platform::diagnostic!(serde_json::json!({
+                                "component": "node",
+                                "kind": "agent_trust.operator_decides",
+                                "agent": kind,
+                            }));
                         }
                     },
                 )
@@ -2293,7 +2295,7 @@ fn agent_start_form(name: &Path) -> Option<crate::protocol::StartForm> {
                     leading: words,
                 },
                 Err(_) => {
-                    eprintln!("agent.start_form_not_text");
+                    hide_platform::diagnostic!(serde_json::json!({"component": "node", "kind": "agent.start_form_not_text"}));
                     StartForm::Batch
                 }
             }
@@ -2565,7 +2567,8 @@ mod tests {
                 ),
             ),
             hide_session::Agent::Omp => {
-                let temporary = std::env::temp_dir().canonicalize().unwrap();
+                let temporary =
+                    hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
                 let relative = cwd.strip_prefix(temporary).unwrap();
                 (
                     ".omp/agent/sessions",

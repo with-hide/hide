@@ -98,7 +98,7 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Omp,
         place: |home, cwd| {
-            let temp = std::env::temp_dir().canonicalize().unwrap();
+            let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
             let bucket = format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"));
             let path = home
@@ -281,7 +281,7 @@ struct Placed {
 impl Placed {
     fn new(sample: &Sample) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().canonicalize().unwrap();
+        let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
         let cwd = root.join("app");
         std::fs::create_dir(&cwd).unwrap();
         let (path, scope) = (sample.place)(&root, &cwd);
@@ -1236,7 +1236,7 @@ fn a_letter_names_its_sender() {
 #[test]
 fn an_opencode_1_session_reads_from_its_parts() {
     let home = tempfile::tempdir().unwrap();
-    let root = home.path().canonicalize().unwrap();
+    let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let cwd = Path::new("/work/app");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/adapters/opencode-1.18.30/opencode.sql");

@@ -10,6 +10,11 @@
 //! `name:<name>`, is the account of the profile the agent was started with,
 //! which the session is read in alone, as the node reads a profile agent's.
 
+#![allow(
+    clippy::disallowed_macros,
+    reason = "an example's job is printing to a terminal"
+)]
+
 use std::path::Path;
 
 /// The pages one read takes before the answer is refused as too long; a

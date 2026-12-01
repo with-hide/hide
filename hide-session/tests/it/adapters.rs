@@ -1301,10 +1301,10 @@ pub(crate) mod omp {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join(name);
             fs::create_dir(&cwd).unwrap();
-            let cwd = cwd.canonicalize().unwrap();
+            let cwd = hide_platform::fs::identity::canonical(&cwd).unwrap();
             // Upstream session-paths checks the system temporary root first,
             // even though this fixture checkout is also inside its home.
-            let temp = std::env::temp_dir().canonicalize().unwrap();
+            let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temp).unwrap().to_string_lossy();
             let bucket = format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"));
             let path = home
@@ -1773,8 +1773,8 @@ pub(crate) mod omp {
             .prefix("..omp-route-")
             .tempdir()
             .unwrap();
-        let cwd = checkout.path().canonicalize().unwrap();
-        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let cwd = hide_platform::fs::identity::canonical(checkout.path()).unwrap();
+        let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
         let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap();
         assert!(relative.starts_with(".."));
         // Upstream isRelativeWithin rejects even this ordinary child name.
@@ -1864,7 +1864,7 @@ pub(crate) mod grok {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout 1");
             fs::create_dir(&cwd).unwrap();
-            let cwd = fs::canonicalize(cwd).unwrap();
+            let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
             let folder = home
                 .path()
                 .join(".grok/sessions")
@@ -2552,7 +2552,7 @@ pub(crate) mod grok {
             .iter()
             .filter(|candidate| candidate.agent == Agent::Grok)
             .collect();
-        let root = fs::canonicalize(&native.path).unwrap();
+        let root = hide_platform::fs::identity::canonical(&native.path).unwrap();
         assert!(grok.iter().any(|candidate| candidate.path == root));
         assert!(
             grok.iter()
@@ -2662,7 +2662,7 @@ pub(crate) mod pi {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout");
             fs::create_dir(&cwd).unwrap();
-            let cwd = fs::canonicalize(cwd).unwrap();
+            let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
             // The default folder routes native --session <id>; the header
             // still proves ownership. The filename never supplies the id.
             let encoded = cwd
@@ -2773,7 +2773,9 @@ pub(crate) mod pi {
         let by_id = native.read().unwrap();
         assert_eq!(
             by_id.confirmed.source_path.as_deref(),
-            native.path.canonicalize().unwrap().to_str()
+            hide_platform::fs::identity::canonical(&native.path)
+                .unwrap()
+                .to_str()
         );
         native.request.reference_kind = "path".to_owned();
         native.request.reference_value = native.path.display().to_string();
@@ -5278,7 +5280,7 @@ fn opencode_catalog_holds_only_its_root_sessions_in_the_project() {
     let home = home(Agent::OpenCode);
     let checkout = home.path().join("checkout");
     std::fs::create_dir(&checkout).unwrap();
-    let checkout = std::fs::canonicalize(checkout).unwrap();
+    let checkout = hide_platform::fs::identity::canonical(checkout).unwrap();
     let writer = opencode_writer(home.path());
     writer
         .execute(
@@ -5457,7 +5459,7 @@ pub(crate) mod antigravity {
             let home = tempfile::tempdir().unwrap();
             let cwd = home.path().join("checkout 1");
             fs::create_dir(&cwd).unwrap();
-            let cwd = fs::canonicalize(cwd).unwrap();
+            let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
             let folder = home.path().join(".gemini/antigravity-cli");
             fs::create_dir_all(&folder).unwrap();
             let database =
@@ -5938,7 +5940,12 @@ pub(crate) mod antigravity {
             let other = native.home.path().join("other");
             fs::create_dir(&other).unwrap();
             let elsewhere = LabelTranscriptRequest {
-                cwd: Some(fs::canonicalize(&other).unwrap().display().to_string()),
+                cwd: Some(
+                    hide_platform::fs::identity::canonical(&other)
+                        .unwrap()
+                        .display()
+                        .to_string(),
+                ),
                 ..native.request.clone()
             };
             assert_eq!(
@@ -6329,7 +6336,7 @@ fn a_pi_turn_stopped_in_its_terminal_reads_as_interrupted() {
     let home = tempfile::tempdir().unwrap();
     let cwd = home.path().join("checkout");
     std::fs::create_dir(&cwd).unwrap();
-    let cwd = std::fs::canonicalize(cwd).unwrap();
+    let cwd = hide_platform::fs::identity::canonical(cwd).unwrap();
     let encoded = cwd
         .to_string_lossy()
         .trim_start_matches(['/', '\\'])

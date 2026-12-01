@@ -36,7 +36,7 @@ fn isolated(program: &Path, home: &Path) -> Command {
 #[test]
 fn shell_exec_keeps_pid_start_time_and_launch_context_with_login_argv0() {
     let folder = tempfile::tempdir().unwrap();
-    let home = std::fs::canonicalize(folder.path()).unwrap();
+    let home = hide_platform::fs::identity::canonical(folder.path()).unwrap();
     // macOS /bin/sh is a selector that execs /private/var/select/sh (normally
     // /bin/bash), so its inode is not the running shell's. Select the actual
     // executable here to keep the image assertion exact and independent of

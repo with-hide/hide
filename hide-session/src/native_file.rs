@@ -98,7 +98,7 @@ struct OmpDirectory {
 fn omp_directory(home: &Path, cwd: &Path) -> Result<OmpDirectory> {
     let canonical_home = hide_platform::fs::identity::canonical(home)
         .map_err(|_| anyhow!("label_session_default_directory_unconfirmed"))?;
-    let temp = hide_platform::fs::identity::canonical(&std::env::temp_dir())
+    let temp = hide_platform::fs::identity::canonical(std::env::temp_dir())
         .map_err(|_| anyhow!("label_session_default_directory_unconfirmed"))?;
     // This is upstream's isRelativeWithin, including its refusal of a child
     // whose first name starts with '..'. A broader containment test routes

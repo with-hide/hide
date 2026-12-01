@@ -103,7 +103,7 @@ const ZSH_AFTER: &str = "print -r -- \"after ${ZDOTDIR-unset} ${(t)ZDOTDIR} ${+H
 fn zsh_reads_the_users_files_in_its_own_order_and_gives_their_environment_back() {
     let zsh = shell("HIDE_TEST_ZSH_BIN");
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let names = [".zshenv", ".zprofile", ".zshrc", ".zlogin"];
     user_files(&home, &names, "${ZDOTDIR-unset}", "typeset -A");
     let env = install(&home.join("hide"), &user(&zsh, None))
@@ -222,7 +222,7 @@ fn bash_reads_the_users_files_in_its_own_order_then_marks() {
 fn fish_marks_after_its_configuration() {
     let fish = shell("HIDE_TEST_FISH_BIN");
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let config = home.join(".config/fish");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
@@ -252,7 +252,7 @@ fn fish_marks_after_its_configuration() {
 #[ignore = "needs zsh, bash and fish: set HIDE_TEST_ZSH_BIN, HIDE_TEST_BASH_BIN and HIDE_TEST_FISH_BIN and run with --ignored"]
 fn each_shell_marks_its_first_prompt_on_its_screen_once() {
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let launches = [
         "HIDE_TEST_ZSH_BIN",
         "HIDE_TEST_BASH_BIN",
@@ -285,7 +285,7 @@ fn each_shell_marks_its_first_prompt_on_its_screen_once() {
 #[ignore = "needs zsh, bash and fish: set HIDE_TEST_ZSH_BIN, HIDE_TEST_BASH_BIN and HIDE_TEST_FISH_BIN and run with --ignored"]
 fn each_shell_says_its_folder_on_its_screen() {
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     std::fs::create_dir(home.join("a b%c")).unwrap();
     let said = |folder: String| format!("\u{1b}]7;file://{folder}\u{7}");
     for variable in [
@@ -319,7 +319,7 @@ fn each_shell_says_its_folder_on_its_screen() {
 #[ignore = "needs bash 5.1 or later: set HIDE_TEST_BASH_BIN and run with --ignored"]
 fn bash_keeps_every_prompt_command_the_user_set() {
     let home = tempfile::tempdir().unwrap();
-    let home = home.path().canonicalize().unwrap();
+    let home = hide_platform::fs::identity::canonical(home.path()).unwrap();
     let rc = "user_one() { echo one >> \"$HOME/log\"; }\nuser_two() { echo two >> \"$HOME/log\"; echo user-two-ran; }\nPROMPT_COMMAND=(user_one user_two)\n";
     for name in [".bashrc", ".bash_profile"] {
         std::fs::write(home.join(name), rc).unwrap();

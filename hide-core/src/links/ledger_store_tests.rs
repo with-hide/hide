@@ -192,7 +192,7 @@ fn native_node_paths_identify_fresh_original_work_but_not_history_or_a_sibling()
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("repository");
     std::fs::create_dir(&root).unwrap();
-    let root = std::fs::canonicalize(root).unwrap();
+    let root = hide_platform::fs::identity::canonical(root).unwrap();
     let wire_root = hide_platform::path::to_wire(&root).unwrap();
     let transcripts = home.path().join(".claude/projects");
     std::fs::create_dir_all(&transcripts).unwrap();
