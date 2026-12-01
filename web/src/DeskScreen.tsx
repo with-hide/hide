@@ -15,7 +15,7 @@ import { answerPlace, type AnswerPlace, type FoundAnswerPath } from "./answerPat
 import { hostBridge } from "./host";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { askingCount, deskOn, deskPhase, holdsFoot, jobWorking, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef, type DeskTurnLine } from "./desk";
-import { deskOpener, deskShown, followFrom, followMoved, newSessionBeside, openSession, outputNamed, rightSide, showDesk, takeAnswer, type NewSessionFollow } from "./deskRoom";
+import { deskOpener, deskShown, endTerminal, followFrom, followMoved, newSessionBeside, openSession, outputNamed, rightSide, showDesk, takeAnswer, type NewSessionFollow } from "./deskRoom";
 import { deskViewOf, DESK_SCREEN } from "./deskDesk";
 import { CardPlaceContext, type CardPlace } from "./deskFront";
 import { DeskViewAreas } from "./ViewAreas";
@@ -24,6 +24,7 @@ import { ThreadPanel } from "./components/desk/thread-panel";
 import { SessionChipProvider } from "./components/desk/session-chip";
 import { useSessionChipSource } from "./sessionChipSource";
 import { SessionHead, SessionRecordFoot } from "./components/desk/desk-session";
+import { SessionTerminal } from "./components/desk/session-terminal";
 import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
@@ -788,6 +789,13 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
   // Most agents sleep in their own pane, which stays (PRD agent-sleep) and wakes there; an agent whose sleep closes
   // its pane (Pi's) is found among the sleeping sessions (`asleep`) and wakes in a new one (B43). `conversationSleep` decides.
   const sleeping = conversationSleep(paneId, { row, job, session: asleep }, actions) !== null;
+  // `터미널 ⌘J`: the pane's terminal in place of the conversation, as the head offers it, while the session is awake; a
+  // session that falls asleep shows its conversation again (a pane that goes takes this panel with it).
+  const terminalAsked = useUiStore((s) => s.deskRoom.terminal);
+  const terminal = terminalAsked && !sleeping;
+  useEffect(() => {
+    if (terminalAsked && !terminal) useUiStore.getState().setDeskRoom(endTerminal);
+  }, [terminalAsked, terminal]);
   const title = row?.identity_label ?? job?.title ?? identity?.title ?? "";
   const [waking, setWaking] = useState<SessionIdentity | null>(null);
   useWakeFollow(waking, paneId, () => setWaking(null));
@@ -796,9 +804,45 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
   useEffect(() => {
     if (unread) actions.deskJobRead(unread);
   }, [actions, unread]);
+  const head = (
+    <>
+    <SessionHead
+      paneId={paneId}
+      title={title}
+      job={job}
+      row={row}
+      pane={pane}
+      machine={machine}
+      disconnected={job?.disconnected ?? false}
+      sleeping={sleeping}
+      explorerOpen={explorer}
+      terminalOpen={terminal}
+      filesChord={filesChord}
+      terminalChord={terminalChord}
+      deskActions={deskActions}
+      onFiles={() => actions.deskToggleExplorer()}
+      onTerminal={() => actions.deskTerminal()}
+      onOwnTab={() => actions.openListedAgent(paneId)}
+    />
+    <OutputShelf
+      outputs={job?.outputs ?? NO_OUTPUTS}
+      more={job?.outputs_more ?? false}
+      pulls={pulls}
+      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null })}
+      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }))}
+      row={row}
+    />
+    </>
+  );
   return (
     <>
     <SessionCrumb title={title} kind={row?.agent_kind ?? job?.agent_kind ?? null} actions={actions} />
+    {terminal ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-session-terminal-panel={paneId}>
+        {head}
+        <SessionTerminal paneId={paneId} actions={actions} />
+      </div>
+    ) : (
     <ThreadPanel
       job={job}
       paneId={paneId}
@@ -806,35 +850,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
       startedByDesk={ownJob}
       answer={answer}
       onAnswered={() => useUiStore.getState().setDeskRoom((now) => takeAnswer(now, paneId))}
-      head={
-        <>
-        <SessionHead
-          paneId={paneId}
-          title={title}
-          job={job}
-          row={row}
-          pane={pane}
-          machine={machine}
-          disconnected={job?.disconnected ?? false}
-          sleeping={sleeping}
-          explorerOpen={explorer}
-          filesChord={filesChord}
-          terminalChord={terminalChord}
-          deskActions={deskActions}
-          onFiles={() => actions.deskToggleExplorer()}
-          onTerminal={() => actions.deskTerminal()}
-          onOwnTab={() => actions.openListedAgent(paneId)}
-        />
-        <OutputShelf
-          outputs={job?.outputs ?? NO_OUTPUTS}
-          more={job?.outputs_more ?? false}
-          pulls={pulls}
-          onOpen={(output) => actions.deskOpen({ kind: "output", output, project: job?.project.workspace_id ?? null })}
-          onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }))}
-          row={row}
-        />
-        </>
-      }
+      head={head}
       asks={row?.open_asks?.items}
       onAsk={(id, status) => {
         const asking = row ? askingSession(row) : null;
@@ -851,6 +867,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
       onFile={(file) => openAnswerFile(actions, file)}
       place={place}
     />
+    )}
     </>
   );
 }

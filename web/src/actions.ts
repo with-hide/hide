@@ -101,7 +101,7 @@ import { agentsByPane, allAgents as allPaneAgents } from "./paneAgents";
 import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
-import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, hideDesk, openSession as openDeskSession, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal } from "./deskRoom";
 import { deskOpenSend, deskTabCount, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen } from "./deskDesk";
 import { focusedPaneOf, useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
@@ -2446,6 +2446,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "automation_run_result_open", payload: { id, run, key } });
     },
     /** The detail shows the run's terminal (`on`), or no longer does: while it does, the core keeps that terminal open (B15). */
+    /** A pane's terminal this window shows outside its tab, the session's beside Desk, or no longer (`terminalViewing.ts`). */
+    paneViewing(paneId: string, on: boolean) {
+      dispatch({ schema_version: 2, kind: "pane_viewing", payload: { pane_id: paneId, on } });
+    },
+
     automationRunViewing(id: string, run: number, on: boolean, restore: string | null = null) {
       dispatch({ schema_version: 2, kind: "automation_run_viewing", payload: { id, run, on, ...(restore ? { restore } : {}) } });
     },
@@ -2912,15 +2917,18 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       else this.focusPane(paneId);
     },
 
-    /** The shared chord opens Desk's adjacent terminal, or toggles the focused pane in place. */
+    /**
+     * The shared chord toggles a session's conversation and its terminal in place: the session panel beside Desk
+     * (its terminal drawn there, `deskRoom.terminal`), or the focused pane.
+     */
     deskTerminal() {
       const state = ui();
       if (state.screen?.kind === "desk") {
         const pane = state.deskRoom.session;
         if (!pane) return;
-        useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
-        state.setDeskReturn(pane);
-        return this.openAgent(pane);
+        if (!state.deskRoom.terminal) useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
+        state.setDeskRoom(toggleDeskTerminal);
+        return;
       }
       const owner = keyboardOwner();
       const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;

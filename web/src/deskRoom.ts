@@ -28,9 +28,15 @@ export type DeskRoomWindow = {
    * session opened or resumed later takes nothing from it.
    */
   answer: string | null;
+  /**
+   * The session panel shows the session's own terminal in place of its conversation (`터미널 ⌘J`): the pane's one
+   * terminal, drawn here while Desk is in front and parked again when it is not. Every open of another session, a
+   * `답하기` press, a close and leaving Desk start from the conversation again (operator decision 2026-12-01).
+   */
+  terminal: boolean;
 };
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { session: null, desk: false, expanded: false, explorer: false, answer: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { session: null, desk: false, expanded: false, explorer: false, answer: null, terminal: false };
 
 /** Where the desk stands: attached to the session panel's left edge, or at the window's right edge with no session open (B16). */
 export type DeskPanelPlace = "beside_session" | "window_edge";
@@ -51,8 +57,23 @@ export function deskShown(room: DeskRoomWindow, tabs: number): boolean {
  */
 export function openSession(room: DeskRoomWindow, pane: string, options: { answer?: boolean } = {}): DeskRoomWindow {
   const answer = options.answer ? pane : null;
-  if (room.session === pane) return room.answer === answer ? room : { ...room, answer };
-  return { ...room, session: pane, explorer: false, answer };
+  // A `답하기` press asks for the box, which only the conversation has.
+  if (room.session === pane) return room.answer === answer && !(answer && room.terminal) ? room : { ...room, answer, terminal: answer ? false : room.terminal };
+  return { ...room, session: pane, explorer: false, answer, terminal: false };
+}
+
+/**
+ * `터미널 ⌘J` in the session panel: its terminal in place of its conversation, or the conversation again, whose box
+ * then takes the keyboard (`answer`). With no session open it does nothing.
+ */
+export function toggleTerminal(room: DeskRoomWindow): DeskRoomWindow {
+  if (room.session === null) return room;
+  return room.terminal ? { ...room, terminal: false, answer: room.session } : { ...room, terminal: true, answer: null };
+}
+
+/** The session's terminal can no longer stand in the panel (it sleeps, or its pane is gone): the conversation does. */
+export function endTerminal(room: DeskRoomWindow): DeskRoomWindow {
+  return room.terminal ? { ...room, terminal: false } : room;
 }
 
 /**
@@ -162,23 +183,25 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
   const session = room.session === null ? null : livePane(moved, room.session);
   // A press names a live pane: one whose pane is gone ends there, and the pane the session resumes in takes nothing from it.
   const answer = room.answer !== null && livePane(moved, room.answer) !== room.answer ? null : room.answer;
-  return session === room.session && answer === room.answer ? room : { ...room, session, answer };
+  return session === room.session && answer === room.answer ? room : { ...room, session, answer, terminal: session === room.session && room.terminal };
 }
 
 /** `‹ 한눈에` or Escape (B6): 한눈에 stands there again; Desk's desk stays as it was (B13). */
 export function closeSession(room: DeskRoomWindow): DeskRoomWindow {
   if (!room.session) return room;
-  return { ...room, session: null, explorer: false, answer: null };
+  return { ...room, session: null, explorer: false, answer: null, terminal: false };
 }
 
 /**
  * The room left for another screen: the session beside Desk stays for the
  * operator's return, as Desk's desk keeps its tabs, and the desk, which
  * floats over the room, is folded (operator decision 2026-11-27); a
- * `답하기` press its box has not taken yet is let go with the room.
+ * `답하기` press its box has not taken yet is let go with the room, and the
+ * session's terminal goes back to its tab, so the return shows the
+ * conversation.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.desk || room.expanded || room.explorer || room.answer !== null ? { ...room, desk: false, expanded: false, explorer: false, answer: null } : room;
+  return room.desk || room.expanded || room.explorer || room.answer !== null || room.terminal ? { ...room, desk: false, expanded: false, explorer: false, answer: null, terminal: false } : room;
 }
 
 /**

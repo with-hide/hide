@@ -628,7 +628,10 @@ export function installKeyboard(actions: Actions): () => void {
         consume();
       }
       // The session beside Desk covers nothing, so it is no layer: with none open, Escape closes it (PRD desk-2-ui B6).
-      if (ui().screen?.kind === "desk" && ui().deskRoom.session !== null && !field?.value) {
+      // Its terminal, shown in place of its conversation, keeps the press: Escape is the agent's there (Claude's stop),
+      // and `‹ 한눈에` closes the panel (operator decision 2026-12-01).
+      const inTerminal = field?.closest(".xterm") != null;
+      if (ui().screen?.kind === "desk" && ui().deskRoom.session !== null && !field?.value && !inTerminal) {
         actions.deskCloseSession();
         consume();
       }

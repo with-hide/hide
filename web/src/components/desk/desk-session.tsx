@@ -30,7 +30,8 @@ import { StatusMark } from "../status-mark";
  * session as the pane head draws it: its status, its agent, its ancestors
  * (each opening that session beside Desk), its work name as the sidebar row
  * names it, the children chip on a parent, then ↗ to its own tab, `파일` and `터미널` as icons
- * (the terminal hidden while it sleeps) and the pane's menu; `‹ 한눈에` above
+ * (the terminal hidden while it sleeps, and drawn pressed while the panel shows it in place of the
+ * conversation) and the pane's menu; `‹ 한눈에` above
  * it closes it (`GlanceCrumb`), so it has no `✕` of its own. A quiet
  * second line stands only when there is something to know: the machine when
  * it is another device (this machine is never named), a device that is not
@@ -43,7 +44,7 @@ import { StatusMark } from "../status-mark";
  * terminal, files or menu; its second line names its machine and its pull
  * requests, which no shelf lists for it.
  */
-export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, explorerOpen, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: {
+export function SessionHead({ paneId, title, job, row, pane, machine, disconnected, sleeping, ended = null, explorerOpen, terminalOpen = false, filesChord, terminalChord, deskActions, onFiles, onTerminal, onOwnTab }: {
   paneId: string;
   /** The session's work name, kept by the panel when its row and card are gone. */
   title: string;
@@ -58,6 +59,8 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
   /** The pull requests of a session opened from its record, its pane gone; null for a session with a pane. */
   ended?: { pulls: readonly DeskPullRequest[] } | null;
   explorerOpen: boolean;
+  /** The panel shows the session's terminal in place of its conversation (`터미널 ⌘J`). */
+  terminalOpen?: boolean;
   filesChord: string | null;
   terminalChord: string | null;
   /** The app's actions with Desk's own opens: a mission, a PR or a session opens beside Desk. */
@@ -106,7 +109,7 @@ export function SessionHead({ paneId, title, job, row, pane, machine, disconnect
         ) : null}
         {sleeping || !live ? null : (
           <Hint label={t("desk.room.terminal")} shortcut={terminalChord ?? undefined}>
-            <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.terminal")} className={tool} data-desk-session-terminal="true" onClick={onTerminal}><SquareTerminalIcon /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t("desk.room.terminal")} aria-pressed={terminalOpen} className={cn(tool, terminalOpen && "bg-secondary text-foreground")} data-desk-session-terminal="true" onClick={onTerminal}><SquareTerminalIcon /></Button>
           </Hint>
         )}
         {pane && !sleeping ? <SessionPaneMenu pane={pane} title={title} actions={deskActions} /> : null}
