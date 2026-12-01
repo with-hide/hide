@@ -34,7 +34,7 @@ The folder and the key go with the app when it is deleted, so nothing of an earl
 `PairingStoreKeystoreTest` runs on a device against the real Keystore.
 
 `HideScanner` uses Google's code scanner (`play-services-code-scanner`): Google Play services draws the camera view, so the app asks for no camera permission, and the call returns only the text of a code that is a Hide pairing link (`PairLink.accept`), scanning again when it is not.
-A pairing link opens the app as an App Link (`https://app.withhide.dev`, path `/`, `autoVerify`; the `assetlinks.json` the hosted site will serve is not part of this app); `ShellActivity` hands it to `PairLinkInbox` and takes it off the intent before Capacitor sees it, on a launch and on a new intent alike.
+A pairing link opens the app as an App Link (`https://app.withhide.dev`, path `/`, `autoVerify`), verified by the `assetlinks.json` the hosted phone site serves, which `scripts/phone-release.mjs` publishes and checks: the package and the certificate Google Play signs every install with, not part of this app; `ShellActivity` hands it to `PairLinkInbox` and takes it off the intent before Capacitor sees it, on a launch and on a new intent alike.
 The inbox is iOS's: the exact link form, at most 1024 bytes, kept one minute and given out once, to the page's `takeLink`.
 
 The notifications are iOS's, through Google's Firebase Cloud Messaging (FCM) in place of Apple's service.
