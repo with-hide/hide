@@ -5559,6 +5559,87 @@ pub(crate) mod antigravity {
         );
     }
 
+    /// The link listing hands the link reader each conversation's
+    /// transcript, as it hands every other agent's session files, and
+    /// nothing else in agy's folder: agy's sessions once had a link reader
+    /// that no listing handed a file, so no pull request agy made reached
+    /// its pane.
+    #[test]
+    fn the_link_listing_takes_each_transcript_and_its_read_finds_the_pull_request() {
+        let native = Native::new();
+        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        let conversation = transcript.ancestors().nth(3).unwrap();
+        // Tool output agy keeps beside the transcript, and a folder named by
+        // no conversation id.
+        fs::write(conversation.join(".system_generated/steps.jsonl"), "{}\n").unwrap();
+        let stray = conversation
+            .parent()
+            .unwrap()
+            .join("not-a-conversation/.system_generated/logs");
+        fs::create_dir_all(&stray).unwrap();
+        fs::copy(&transcript, stray.join("transcript_full.jsonl")).unwrap();
+        let accounts = hide_session::Accounts::new(native.home.path());
+
+        let listed: Vec<_> = hide_session::links::candidates(&accounts, 0, None)
+            .unwrap()
+            .into_iter()
+            .filter(|candidate| candidate.agent == Agent::Antigravity)
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            Path::new(&listed[0].path),
+            hide_platform::fs::identity::canonical(&transcript).unwrap()
+        );
+
+        let answer = hide_session::links::read(
+            &accounts,
+            &[hide_session::links::ReadRequest {
+                agent: Agent::Antigravity,
+                path: listed[0].path.clone(),
+                checkpoint: None,
+            }],
+        )
+        .remove(0);
+        assert_eq!(answer.error, None);
+        assert_eq!(answer.facts.session_id.as_deref(), Some(AGY_ID));
+        let printed: Vec<_> = answer.facts.prs.iter().map(|pr| pr.number).collect();
+        assert_eq!(printed, [12]);
+    }
+
+    /// A link below agy's conversations folder leads out of it, so neither
+    /// listing that walks the folder follows one, as they follow none for
+    /// any other format: not the conversation's own folder, nor one on the
+    /// way to its transcript.
+    #[cfg(unix)]
+    #[test]
+    fn a_listing_follows_no_link_to_a_transcript() {
+        let native = Native::new();
+        let accounts = hide_session::Accounts::new(native.home.path());
+        let listed = || {
+            let links = hide_session::links::candidates(&accounts, 0, None)
+                .unwrap()
+                .into_iter()
+                .filter(|candidate| candidate.agent == Agent::Antigravity)
+                .count();
+            let usage = hide_session::usage::list(&accounts, Agent::Antigravity, 0)
+                .unwrap()
+                .files
+                .len();
+            (links, usage)
+        };
+        assert_eq!(listed(), (1, 1));
+        let transcript = hide_session::antigravity::transcript(native.home.path(), AGY_ID);
+        for linked in [transcript.ancestors().nth(3), transcript.parent()] {
+            let linked = linked.unwrap();
+            let outside = native.home.path().join("outside");
+            fs::rename(linked, &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, linked).unwrap();
+            assert_eq!(listed(), (0, 0), "{}", linked.display());
+            fs::remove_file(linked).unwrap();
+            fs::rename(&outside, linked).unwrap();
+        }
+    }
+
     #[test]
     fn a_subagents_conversation_is_never_an_operators_session() {
         let native = Native::new();
