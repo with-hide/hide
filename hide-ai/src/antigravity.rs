@@ -53,8 +53,8 @@ use crate::program::Program;
 use crate::runner::{self, Environment, Spec};
 use crate::text_cli::{TextCliConfig, classify_failure, json_from_text, system_with_schema};
 use crate::{
-    AiBackend, AiError, AiRequest, AiResponse, AiUsage, Availability, CancelToken, ModelCatalog,
-    ProviderId, UsageError,
+    AiBackend, AiError, AiRequest, AiResponse, AiUsage, Availability, CancelToken, Model,
+    ModelCatalog, ProviderId, UsageError,
 };
 
 const PROGRAM: &str = "agy";
@@ -397,20 +397,24 @@ impl Failed {
 #[derive(Debug, Eq, PartialEq)]
 enum ModelsOutcome {
     NotAuthenticated,
-    Models(Vec<String>),
+    Models(Vec<Model>),
     Unreadable,
 }
 
 /// `agy models` prints a line per model, its id and its name split by a tab,
-/// after a "Fetching available models..." line.
+/// after a "Fetching available models..." line: a start passes the id, and a
+/// menu shows the name ("Gemini 4 Neon (High)").
 fn parse_models(run: &runner::Run) -> ModelsOutcome {
-    let models: Vec<String> = run
+    let models: Vec<Model> = run
         .stdout
         .lines()
         .filter_map(|line| line.split_once('\t'))
-        .map(|(id, _)| id.trim())
-        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
-        .map(str::to_owned)
+        .map(|(id, name)| (id.trim(), name.trim()))
+        .filter(|(id, _)| !id.is_empty() && !id.contains(char::is_whitespace))
+        .map(|(id, name)| Model {
+            id: id.to_owned(),
+            label: (!name.is_empty() && name != id).then(|| name.to_owned()),
+        })
         .collect();
     if run.succeeded() && !models.is_empty() {
         return ModelsOutcome::Models(models);
@@ -471,7 +475,7 @@ impl AiBackend for AntigravityCliBackend {
             };
         }
         match self.list_models(&binary) {
-            Ok(ModelsOutcome::Models(models)) => ModelCatalog::plain(models),
+            Ok(ModelsOutcome::Models(models)) => ModelCatalog::Offered(models),
             Ok(ModelsOutcome::NotAuthenticated) => ModelCatalog::Unknown {
                 reason: "antigravity_not_authenticated".to_owned(),
             },
@@ -668,17 +672,22 @@ mod tests {
     }
 
     #[test]
-    fn the_model_list_is_the_ids_before_each_tab() {
+    fn the_model_list_is_each_id_with_the_name_after_its_tab() {
         let listed = run(
             0,
-            "Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n",
+            "Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\ngemini-plain\t\n",
             "",
         );
+        let named = |id: &str, label: &str| Model {
+            id: id.to_owned(),
+            label: Some(label.to_owned()),
+        };
         assert_eq!(
             parse_models(&listed),
             ModelsOutcome::Models(vec![
-                "gemini-3.8-flash-high".to_owned(),
-                "claude-sonnet-4-6".to_owned()
+                named("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
+                named("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
+                Model::plain("gemini-plain"),
             ])
         );
         assert_eq!(

@@ -3,6 +3,7 @@ import { agentAdapter } from "../../agentAdapters";
 import { catalogFor, type ProviderKind } from "../../agentPicker";
 import type { Actions } from "../../actions";
 import { refusalText, submitThreadInput } from "../../attachments";
+import { signedOutOnCore } from "../../hideAi";
 import type { DeskJob } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
@@ -12,6 +13,7 @@ import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMenti
 import { checkoutOfPane, type DeskAgentId, type SleepingSession } from "../../snapshot";
 import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
+import { SignInCommand } from "../../settings/SignInCommand";
 import { useSessionThread } from "../../sessionThread";
 import { sessionDraft, visitSessionTerminal } from "../../sessionDrafts";
 import { remoteTargetOfPane } from "../../remote";
@@ -55,7 +57,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   paneConversation?: boolean;
   /** The pane whose thread this is; its card's when not given. */
   paneId?: string | null;
-  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal">;
+  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal" | "copyText">;
   startedByDesk?: boolean;
   focused?: boolean;
   /** A press asks for this session's input box and no box has taken it yet (`답하기`, B29, or opening the conversation over its pane): the box takes the keyboard. */
@@ -225,7 +227,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   useEffect(() => (startable ? actions.observeCatalog() : undefined), [actions, startable]);
   const catalog = adapter && startable ? catalogFor(ai, adapter.agent_cli as ProviderKind) : null;
   const choice = thread?.choice ?? NO_CHOICE;
-  const slots = adapter ? sessionBarSlots(adapter.agent_cli, choice, catalog, t) : null;
+  const slots = adapter ? sessionBarSlots(adapter.agent_cli, choice, catalog, signedOutOnCore(ai, adapter.id), t) : null;
   const change = (to: { model: string } | { effort: string }) => {
     if (!thread?.pane_id || !paneId || held !== null || sent || waiting || uncertain || ask !== null) return;
     if (!canSend()) return;
@@ -269,6 +271,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
       model={slots.model}
       effort={slots.effort}
       switchHint={{ model: switchCommand(adapter.switch?.model), effort: switchCommand(adapter.switch?.effort) }}
+      signIn={<SignInCommand agent={adapter.id} machine={null} actions={actions} />}
       // A question card on screen is answered first: the line's Enter would answer it.
       held={held !== null || sent !== null || uncertain || ask !== null}
       onModel={(model) => change({ model })}

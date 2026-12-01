@@ -8,7 +8,7 @@ import { FixCommand } from "./FixCommand";
  * with Copy, as the GitHub row shows `gh auth login`. Nothing for an agent
  * whose definition declares no sign-in, so the caller keeps its own sentence.
  */
-export function SignInCommand({ agent, machine, actions }: { agent: string; machine: string | null; actions: Actions }) {
+export function SignInCommand({ agent, machine, actions }: { agent: string; machine: string | null; actions: Pick<Actions, "copyText"> }) {
   const { t } = useInterfaceTranslation();
   const command = agentSignIn(agent);
   if (!command) return null;
