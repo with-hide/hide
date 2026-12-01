@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { Actions } from "../../actions";
 import { useShellStore } from "../../store";
 import { attachTerminal, focusTerminal, requestView, setTextScale } from "../../terminals";
 import { sayViewing } from "../../terminalViewing";
+import { useOutsidePressSurface } from "../ui/layer";
 
 /**
  * The session's own terminal in the panel beside Desk (`터미널 ⌘J`): the pane's one xterm, moved here from the
@@ -12,7 +13,13 @@ import { sayViewing } from "../../terminalViewing";
  * not in front; the grid follows the panel's size as a tab's does, and the tab's size comes back when its tab shows.
  */
 export function SessionTerminal({ paneId, actions }: { paneId: string; actions: Actions }) {
-  const host = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDivElement | null>(null);
+  // A press on the terminal closes an open popover, though the terminal stops its `mousedown`, as in its tab.
+  const outsideSurface = useOutsidePressSurface();
+  const setHost = useCallback((node: HTMLDivElement | null) => {
+    host.current = node;
+    outsideSurface(node);
+  }, [outsideSurface]);
   const scale = useShellStore((s) => s.rest?.ui_state?.pane_text_scales?.[paneId] ?? 1);
   const viewGeneration = useShellStore((s) => s.viewGeneration);
   // Said before the terminal is shown, so a pane its tab no longer keeps attached is attached again for it.
@@ -35,5 +42,5 @@ export function SessionTerminal({ paneId, actions }: { paneId: string; actions: 
     setTextScale(paneId, scale);
   }, [paneId, scale]);
   // The terminal's element is placed against its host, as in a pane of its tab.
-  return <div ref={host} className="relative min-h-0 min-w-0 flex-1 bg-background" data-desk-session-terminal-view={paneId} />;
+  return <div ref={setHost} className="relative min-h-0 min-w-0 flex-1 bg-background" data-desk-session-terminal-view={paneId} />;
 }
