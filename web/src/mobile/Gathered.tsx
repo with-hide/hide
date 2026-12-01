@@ -1,9 +1,9 @@
 // The agents tab of a phone paired with two computers or more (PRD
 // device-connect-iroh D-56, D-69, B55, B62): the row of computers, 모두 and
-// each one by name, and under 모두 every computer's 내 차례 and 읽을 것 in
-// one list. Another computer is watched only while 모두 is on screen, each
-// on its own connection, so one that is slow or out of reach shows its own
-// line and never holds the others back. `gather.ts` holds the rules.
+// each one by name, and under 모두 every computer's groups in one list.
+// Another computer is watched only while 모두 is on screen, each on its own
+// connection, so one that is slow or out of reach shows its own line and never
+// holds the others back. `gather.ts` holds the rules.
 
 import { useEffect, useState } from "react";
 import { ChevronRightIcon, Loader2Icon, RepeatIcon } from "lucide-react";
@@ -18,7 +18,7 @@ import { automationLink, dropHostPush, hostLink, hostStore, missionLink, type Pa
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { DeviceTag } from "./parts";
 import { watchHost, type Presence } from "./presence";
-import { GROUP_TITLE, type PhoneMission } from "./protocol";
+import { GROUP_TITLE, type GroupId, type PhoneMission } from "./protocol";
 import { setListScope, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
@@ -119,7 +119,7 @@ type OtherLook = { host: GatheredHost; look: GatheredLook };
 type OtherMission = { host: GatheredHost; mission: PhoneMission };
 
 /**
- * 모두: 내 차례 and 읽을 것 of this computer and of every other one whose list arrived, each row with its computer's mark, then one
+ * 모두: every group of this computer and of every other one whose list arrived, each row with its computer's mark, then one
  * line for each computer still connecting, out of reach or speaking another phone protocol (B62), this one included, so a page
  * opened on a computer that is off still gathers the others; and one line for each computer whose list left agents out.
  */
@@ -249,10 +249,10 @@ function OtherLookRow({ host, look }: OtherLook) {
   );
 }
 
-function GatheredHead({ group, count }: { group: "needs_you" | "done"; count: number }) {
+function GatheredHead({ group, count }: { group: GroupId; count: number }) {
   const { t } = useInterfaceTranslation();
   return (
-    <h2 className="flex gap-sm pb-xs text-body text-muted-foreground">
+    <h2 className={`flex gap-sm pb-xs text-subhead ${group === "needs_you" ? "font-semibold text-warning" : "text-muted-foreground"}`}>
       <span>{t(GROUP_TITLE[group])}</span>
       <span className="font-mono" data-phone-group-count={count}>{count}</span>
     </h2>
@@ -262,7 +262,7 @@ function GatheredHead({ group, count }: { group: "needs_you" | "done"; count: nu
 function GatheredSection({ group, asks, askRows, dim }: { group: GatheredGroup; asks: number; askRows: React.ReactNode; dim: boolean }) {
   const { t } = useInterfaceTranslation();
   const [opened, setOpened] = useState(false);
-  const id = group.group === "needs_you" ? "needs_you" : "done";
+  const id = group.group;
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
       <GatheredHead group={id} count={group.count + asks} />
@@ -270,7 +270,14 @@ function GatheredSection({ group, asks, askRows, dim }: { group: GatheredGroup; 
       <ul className="divide-y divide-border border-b border-border">
         {[...group.rows, ...(opened ? group.more : [])].map((item) => <GatheredRowItem key={`${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`} item={item} dim={dim} />)}
         {group.more.length > 0 && !opened ? (
-          <li><FoldButton label={t("mobile.more", { count: group.more.length })} note={null} data-phone-fold={`gather:${id}`} onOpen={() => setOpened(true)} /></li>
+          <li>
+            <FoldButton
+              label={t("mobile.more", { count: group.more.length })}
+              note={group.moreAsleep > 0 ? t("mobile.moreAsleep", { count: group.moreAsleep }) : null}
+              data-phone-fold={`gather:${id}`}
+              onOpen={() => setOpened(true)}
+            />
+          </li>
         ) : null}
       </ul>
     </section>
