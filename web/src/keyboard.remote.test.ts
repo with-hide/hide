@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Actions } from "./actions";
 import { installKeyboard } from "./keyboard";
-import { screenShortcuts } from "./shortcutLabels";
+import { agentPeekKey, screenShortcuts } from "./shortcutLabels";
 import { useShellStore } from "./store";
 
 const bridge = vi.hoisted(() => {
@@ -71,6 +71,8 @@ it("runs the window's set once the window sends it: the chord the window bound w
   press({ code: "KeyD", altKey: true, shiftKey: true });
   expect(ran).toEqual(["split:right"]);
   expect(screenShortcuts(useShellStore.getState().rest?.ui_state, "mac")).toMatchObject({ host: "electron", follows: true, diagnostic: null });
+  // Holding the Agents modifier peeks at the logos there too, the desktop column's ⌥.
+  expect(agentPeekKey()).toBe("⌥");
   // A set this build cannot read is no set: the screen goes back to its own.
   bridge.tell!({ language: "en", name: "Mac mini", bindings: ["command+shift+y"] });
   press({ code: "KeyD", altKey: true, shiftKey: true });
@@ -87,4 +89,5 @@ it("matches the window's set by the keys of the window's system, Alt+Shift for �
   expect(ran).toEqual(["split:right"]);
   press({ code: "KeyY", metaKey: true, shiftKey: true });
   expect(ran).toEqual(["split:right"]);
+  expect(agentPeekKey()).toBe("Alt");
 });
