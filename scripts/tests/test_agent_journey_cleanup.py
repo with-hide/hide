@@ -194,6 +194,21 @@ class LocalStarts(unittest.TestCase):
         self.assertEqual(agy_login_refusal(0, signed_out), refusal)
         self.assertEqual(agy_login_refusal(1, listed), refusal)
 
+    def test_the_agy_login_check_reads_a_signed_out_agy_without_its_print_mode(self):
+        # agy 1.5.20 signed out answers print mode (`-p`) by opening the browser on its Google sign-in;
+        # the check asks `agy models` alone, which says so and starts nothing.
+        asked = []
+
+        def status(args):
+            asked.append(args)
+            if "-p" in args:
+                return 0, "sign-in started"
+            return 1, ("Fetching available models...\nError: Please sign in to view available models. "
+                       "Launch the CLI without arguments to sign in.\n")
+        refusal = ROUTES["agy"]["login"](None, status, None)
+        self.assertEqual(refusal, "not logged in: start agy yourself and sign in; the journey never logs in")
+        self.assertEqual(asked, [["models"]])
+
     def test_opencode_receives_only_the_variables_its_chosen_provider_names(self):
         config = {"model": "bai/flash", "small_model": "bai/flash", "provider": {
             "bai": {"options": {"apiKey": "{env:BAI_API_KEY}", "headers": {"X-Org": "{env:BAI_ORG}"}}},
