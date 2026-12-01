@@ -6,7 +6,8 @@
 // update, and then the app updates and restarts by itself. On the computer
 // that waits it says the other one must update, with Ask to update. Only the
 // desktop app updates itself, on its own window; a browser tab, the phone
-// and another computer's view of this one show nothing.
+// and another computer's view of this one show nothing. The press is
+// `PeerUpdateAction`, which that computer's screen place offers too.
 
 import { useState } from "react";
 import type { Actions } from "./actions";
@@ -18,7 +19,6 @@ import { useShellStore } from "./store";
 import { offersUpdate, updateNow, useAskedUpdate, useUpdateStatus } from "./updates";
 
 export function PeerUpdateNotice({ actions }: { actions: Actions }) {
-  const { t } = useInterfaceTranslation();
   const status = useUpdateStatus();
   const own = useShellStore((s) => ownWindow(s.pairing));
   const peers = useShellStore((s) => pairedMachines(s.rest));
@@ -29,46 +29,53 @@ export function PeerUpdateNotice({ actions }: { actions: Actions }) {
   // An ask already sent leaves the row's line to say so, and the notice goes.
   const there = own ? peers.filter((peer) => peer.update === "there") : [];
   const here = waiting[0];
-  if (here && `here:${here.key}` !== closed) return <UpdateHere peer={here} status={status} onClose={() => setClosed(`here:${here.key}`)} />;
+  if (here && `here:${here.key}` !== closed) return <Notice peer={here} side="here" actions={actions} onClose={() => setClosed(`here:${here.key}`)} />;
   const peer: Peer | undefined = there[0];
   if (!peer || `there:${peer.key}` === closed) return null;
+  return <Notice peer={peer} side="there" actions={actions} onClose={() => setClosed(`there:${peer.key}`)} />;
+}
+
+function Notice({ peer, side, actions, onClose }: { peer: Peer; side: "here" | "there"; actions: Actions; onClose: () => void }) {
+  const { t } = useInterfaceTranslation();
   return (
     <Toast
       level="important"
       data-peer-update-notice={peer.device_id}
-      data-peer-update-side="there"
-      onDismiss={() => setClosed(`there:${peer.key}`)}
+      data-peer-update-side={side}
+      onDismiss={onClose}
       dismissLabel={t("workspace.dismiss")}
-      actions={
-        <Button variant="secondary" size="sm" data-peer-update-ask={peer.device_id} onClick={() => actions.pairing("update", { device: peer.key })}>
-          {t("pairing.action.askUpdate")}
-        </Button>
-      }
+      actions={<PeerUpdateAction peer={peer} actions={actions} />}
     >
-      {t("pairing.notice.updateThere", { name: peer.name })}
+      {side === "here" ? t("pairing.notice.updateHere", { name: peer.name }) : t("pairing.notice.updateThere", { name: peer.name })}
     </Toast>
   );
 }
 
-function UpdateHere({ peer, status, onClose }: { peer: Peer; status: ReturnType<typeof useUpdateStatus>; onClose: () => void }) {
+/**
+ * The press that answers which computer must update, the same in the corner
+ * notice and on that computer's screen place (B22): `지금 업데이트` where this
+ * computer must and its app can update itself, `업데이트를 받는 중` while it
+ * does, `업데이트 요청` where the other must and was not asked yet. Nothing
+ * in a window that is not this computer's own app, where the app does not
+ * update itself (a build that is not a release, an app it cannot replace
+ * where it stands), or once the ask was sent.
+ */
+export function PeerUpdateAction({ peer, actions }: { peer: Peer; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const phase = status?.phase.kind;
-  return (
-    <Toast
-      level="important"
-      data-peer-update-notice={peer.device_id}
-      data-peer-update-side="here"
-      onDismiss={onClose}
-      dismissLabel={t("workspace.dismiss")}
-      actions={
-        offersUpdate(status) ? (
-          <Button variant="tint" size="sm" data-peer-update-now="true" onClick={() => updateNow(status)}>{t("pairing.action.updateHere")}</Button>
-        ) : phase === "off" ? null : (
-          <span className="text-muted-foreground">{t("pairing.notice.updating")}</span>
-        )
-      }
-    >
-      {t("pairing.notice.updateHere", { name: peer.name })}
-    </Toast>
+  const status = useUpdateStatus();
+  const own = useShellStore((s) => ownWindow(s.pairing));
+  if (!own) return null;
+  if (peer.update === "there") {
+    return (
+      <Button variant="secondary" size="sm" data-peer-update-ask={peer.device_id} onClick={() => actions.pairing("update", { device: peer.key })}>
+        {t("pairing.action.askUpdate")}
+      </Button>
+    );
+  }
+  if ((peer.update !== "here" && peer.update !== "here_asked") || status === null || status.phase.kind === "off") return null;
+  return offersUpdate(status) ? (
+    <Button variant="tint" size="sm" data-peer-update-now="true" onClick={() => updateNow(status)}>{t("pairing.action.updateHere")}</Button>
+  ) : (
+    <span className="text-muted-foreground">{t("pairing.notice.updating")}</span>
   );
 }

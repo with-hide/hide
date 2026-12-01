@@ -3,7 +3,8 @@
 // computer's screen, which the desktop host draws in a sandboxed view of its
 // own over the place this stage holds. While it cannot show (not connected,
 // paused, update needed, not allowed) the stage says why in that state's own
-// words, and the screen opens on its own once it can. A layer of this
+// words, with the corner notice's press where one side must update, and the
+// screen opens on its own once it can. A layer of this
 // window (a menu, Settings) is drawn over the stage only while the screen
 // stands aside, since a native view covers every page under it.
 
@@ -18,6 +19,7 @@ import { ownDisplayPreferences, sameDisplayPreferences, type DisplayPreferences 
 import { railShown } from "./devices";
 import { hostBridge, type BrowserRect } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
+import { PeerUpdateAction } from "./PeerUpdateNotice";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -164,7 +166,8 @@ export function RemoteStage({ actions }: { actions: Actions }) {
             <span className="text-headline font-semibold text-foreground">{name ?? ""}</span>
             <span className="text-body text-muted-foreground">{t(screenStateKey(why))}</span>
             {why === "not_connected" ? <span className="text-caption text-muted-foreground">{t("remoteScreen.reconnects")}</span> : null}
-            {/* Which side must update is acted on in the window's notice (PeerUpdateNotice), and an update under way asks nothing of the operator, so the stage only says them. */}
+            {/* Which side must update offers the corner notice's press here too; an update under way asks nothing of the operator. */}
+            {peer && (why === "update_here" || why === "update_there") ? <PeerUpdateAction peer={peer} actions={actions} /> : null}
             {why !== "not_connected" && why !== "confirming" && why !== "update_here" && why !== "update_there" && why !== "updating" ? (
               <Button variant="secondary" size="sm" onClick={() => actions.openSettings("devices")} data-remote-settings="true">
                 {t("remoteScreen.openSettings")}

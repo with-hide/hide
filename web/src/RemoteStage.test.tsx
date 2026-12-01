@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
+import type { UpdatePhase, UpdateStatus } from "./host";
 import type { Peer } from "./pairing";
 import { RemoteStage, SLOW_OPENING_MS } from "./RemoteStage";
 import { useShellStore } from "./store";
@@ -16,33 +17,49 @@ afterEach(() => { document.body.innerHTML = ""; });
 const peer = (over: Partial<Peer> = {}): Peer => ({ key: "ab".repeat(32), device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: false, path: null, reason: null, update: null, ...over });
 const settings = () => document.querySelector<HTMLButtonElement>("[data-remote-settings]");
 
-it("says which computer must update on a paired machine's screen and leaves the press to the window's notice (B22)", async () => {
+it("says which computer must update on a paired machine's screen and offers the corner notice's press there (B22)", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const shell = useShellStore.getState();
   const ui = useUiStore.getState();
-  const show = (row: Peer) => act(async () => useShellStore.setState({ rest: { navigator: { devices: [], peers: [row] } } } as never));
+  // This computer's own app window: the pairing view is its own.
+  const show = (row: Peer) => act(async () => useShellStore.setState({ pairing: { offer: null, asks: [], join: null, requests: [] }, rest: { navigator: { devices: [], peers: [row] } } } as never));
   const said = () => document.querySelector("[data-remote-stage]")?.textContent ?? "";
+  const pressable = () => document.querySelector("[data-remote-stage] button");
+  const sent: { kind: string; payload: unknown }[] = [];
+  let deliver: (next: UpdateStatus) => void = () => undefined;
+  const status = (phase: UpdatePhase): UpdateStatus => ({ phase, prerelease: false, installOnQuit: true, dismissed: null, required: false });
+  const updates = { onStatus: vi.fn((listener: (next: UpdateStatus) => void) => { deliver = listener; listener(status({ kind: "idle", checkedAt: null })); return () => undefined; }), check: vi.fn(), restart: vi.fn(), setPrerelease: vi.fn(), dismiss: vi.fn() };
   try {
-    window.hideHost = { kind: "electron", platform: "darwin", onWindowChrome: () => () => undefined } as never;
+    window.hideHost = { kind: "electron", platform: "darwin", onWindowChrome: () => () => undefined, updates } as never;
     await show(peer({ update: "here_asked" }));
     await act(async () => useUiStore.setState({ remoteScreen: "mini" }));
     const root = createRoot(document.body.appendChild(document.createElement("div")));
-    await act(async () => root.render(<TooltipProvider><RemoteStage actions={createActions(() => true)} /></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><RemoteStage actions={createActions((event) => { sent.push(event as never); return true; })} /></TooltipProvider>));
 
-    // Asked to update, this computer is still the one that must: the screen says so, with nothing to press on it.
+    // Asked to update, this computer is still the one that must: the screen says so, and a press looks for the release.
     expect(document.querySelector("[data-remote-stage]")?.getAttribute("data-remote-state")).toBe("update_here");
     expect(said()).toContain("Update needed on this computer");
-    expect(document.querySelector("[data-remote-stage] button")).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-remote-stage] [data-peer-update-now]")!.click());
+    expect(updates.check).toHaveBeenCalled();
+    // A build that takes no update says the line with nothing to press.
+    await act(async () => deliver(status({ kind: "off", reason: "development" })));
+    expect(said()).toContain("Update needed on this computer");
+    expect(pressable()).toBeNull();
 
-    // The other computer must update: the screen says that, again with nothing to press.
+    // The other computer must update: the screen says that, and a press asks it to.
     await show(peer({ update: "there" }));
     expect(said()).toContain("Update needed on that computer");
-    expect(document.querySelector("[data-remote-stage] button")).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-remote-stage] [data-peer-update-ask]")!.click());
+    expect(sent).toEqual([expect.objectContaining({ kind: "pairing_update", payload: { device: "ab".repeat(32) } })]);
+    // Once asked, nothing is left to press.
+    await show(peer({ update: "there_asked" }));
+    expect(said()).toContain("Update needed on that computer");
+    expect(pressable()).toBeNull();
 
     // This computer updates the Hide there as a step of the connection: nothing is asked of the operator (with-hide/hide issue 3181).
     await show(peer({ update: "updating" }));
     expect(document.querySelector("[data-remote-stage]")?.getAttribute("data-remote-state")).toBe("updating");
-    expect(document.querySelector("[data-remote-stage] button")).toBeNull();
+    expect(pressable()).toBeNull();
 
     // Any other state that cannot show still offers the device settings.
     await show(peer({ opens: "paused" }));
