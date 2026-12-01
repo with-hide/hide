@@ -156,8 +156,8 @@ test("a pane goes beside its desk and back: one owner on both sides, three marks
     // ⌘. leaves for the terminals alone, the Explorer closed too, each pane at its place and grid, one resize for the left one.
     const beforeLeave = new Map(resizes);
     await page.keyboard.press(chord("pair_view"));
-    // B26: the keyboard goes back to the pane that held it before entering.
-    await expect(paneView(page, shell)).toHaveAttribute("data-focused", "true");
+    // The keyboard stays on the pane the mode showed last, not the shell that held it before entering.
+    await expect(paneView(page, left!)).toHaveAttribute("data-focused", "true");
     for (const pane of [left!, other!, shell]) await expect(paneView(page, pane)).toBeVisible();
     await expect(screen(page)).toHaveAttribute("data-lane-mode", "closed");
     await expect.poll(() => (resizes.get(left!) ?? 0) - (beforeLeave.get(left!) ?? 0)).toBe(1);
