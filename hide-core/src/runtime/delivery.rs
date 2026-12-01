@@ -2080,6 +2080,7 @@ impl Runtime {
                     profile,
                     intent,
                     brief,
+                    beside,
                     plan_node,
                     plan,
                     pick,
@@ -2138,6 +2139,13 @@ impl Runtime {
             *mission = self
                 .mission_spawn_admission(&actor, machine.as_deref(), intent, brief.is_some())?
                 .map(Box::new);
+            // A mission's worker or checker is its Conductor's child, so it
+            // folds under the Conductor; one with no parent would stand in
+            // the operator's list as work they started. Only a start beside
+            // the caller is the operator's own (`hide agent spawn --beside`).
+            if mission.is_some() && parent.is_none() && !*beside {
+                return Err("mission_spawn_parent_required".into());
+            }
             if mission
                 .as_ref()
                 .is_some_and(|admission| admission.node_worker)

@@ -782,7 +782,7 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
     let worker = |repo: String| Command::Agents {
         command: crate::coordination::Command::Spawn {
             pick: None,
-            parent: None,
+            parent: Some("here".into()),
             machine: None,
             name: "worker".into(),
             intent: intent.clone(),

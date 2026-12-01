@@ -6863,6 +6863,7 @@
                 "brief_not_submitted",
                 "spawn_incomplete",
                 "mission_brief_missing",
+                "mission_spawn_parent_required",
                 "mission_node_held",
                 "mission_gate_before_start",
                 "mission_device_node_refused",
@@ -12564,7 +12565,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:7bf985c9f88bc43c3e46c7980f7d6f274a34d738b6aadbd038b85dbcceb02aa1",
+    "digest": "sha256:44c334e1bab121ba1c01b977e560afd9006d4e395e746787ce1ab6a9036bae43",
     "envelopes": {
         "access": {
             "answer": "value",
