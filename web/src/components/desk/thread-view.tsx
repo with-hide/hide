@@ -597,10 +597,10 @@ export function ThreadView({ job, running = false, lines, reading = false, failu
   const shownId = found?.id ?? null;
   const keep = useMemo<RowSpan[]>(() => [...(selected ? [selected] : []), ...(litId ? [[litId, litId] as const] : []), ...(shownId ? [[shownId, shownId] as const] : [])], [selected, litId, shownId]);
   const scroller = useThreadList(box, rows, scrollKey, onReachTop, keep, onReachBottom);
-  // A fold of a run or a letter the conversation no longer holds (its page let go) is forgotten with it.
+  // A fold of a run, a letter or a background end the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : []))]));
+    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = (ask: AskLine) => {
