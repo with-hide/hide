@@ -12,8 +12,9 @@ import hashlib
 import os.path
 
 PASS, FAIL, NOT_MEASURED, NA, EXCLUDED, PENDING = "pass", "fail", "not measured", "N/A", "excluded", "pending"
-# A failed turn the agent never answered at all, after its prompt: the one
-# failure a provider's refusal of that turn can explain (provider_limit.py).
+# A failed turn the agent never answered at all since it was asked
+# (`unanswered`): the one failure a provider's refusal of that turn can
+# explain (provider_limit.py).
 NO_ANSWER = "no_answer"
 
 
