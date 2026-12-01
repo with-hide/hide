@@ -23,19 +23,20 @@ export function LeftoverStrip({ leftover, disabled = false, dimmed = false, touc
 }) {
   const { t } = useInterfaceTranslation();
   const head = t(leftover.refused ? "desk.leftover.refused" : "desk.leftover.held");
-  // The terminal draws a wrapped line as two; the strip keeps them on its one line.
+  // The terminal draws a wrapped line as two; the strip joins them, and wraps to two lines of its own before it cuts the words.
   const words = leftover.text.replace(/\s*\n\s*/g, " ");
   const press = cn("shrink-0 text-caption", touch && "min-h-(--size-touch-target)");
   return (
     <section
       aria-label={head}
-      className={cn("flex min-w-0 items-center gap-sm rounded-xl bg-secondary px-md py-xs text-caption", dimmed && "opacity-(--opacity-dimmed)")}
+      className={cn("flex min-w-0 items-center gap-x-sm rounded-xl bg-secondary px-md py-xs text-caption", touch && "flex-wrap", dimmed && "opacity-(--opacity-dimmed)")}
       data-leftover-strip={leftover.refused ? "refused" : "held"}
     >
-      <span className="min-w-0 flex-1 truncate text-subtle-foreground" title={leftover.text}>
+      {/* The phone's narrow strip gives the words their own row, the presses under them. */}
+      <span className={cn("line-clamp-2 min-w-0 flex-1 break-words text-subtle-foreground", touch && "basis-full pt-xs")} title={leftover.text}>
         {head} · <span className="font-semibold text-foreground" data-leftover-words="true">{words}</span>
       </span>
-      <Button variant="text" size="inline" className={press} disabled={disabled} onClick={onSend} data-leftover-send="true">
+      <Button variant="text" size="inline" className={cn(press, touch && "ml-auto")} disabled={disabled} onClick={onSend} data-leftover-send="true">
         {t("desk.leftover.send")}
       </Button>
       {onTerminal ? (

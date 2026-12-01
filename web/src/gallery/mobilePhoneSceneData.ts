@@ -5,7 +5,7 @@
 import { ADD_HINTS_KEY } from "../mobile/addHint";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
-import type { AgentGroup, AgentKey, GroupRow, LookFile, LookRow, PhoneAgent, PhoneDevice, PhoneSleepingSession } from "../mobile/protocol";
+import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession } from "../mobile/protocol";
 import type { Presence } from "../mobile/presence";
 import type { Detail } from "../mobile/store";
 
@@ -233,6 +233,17 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
   "phone-look-device": { id: "v1", content: { state: "device_unreachable" } },
   "phone-look-loading": { id: "v2", content: { state: "loading" } },
 };
+
+/** The detail of a stopped turn whose words went back to the terminal's input, after a send refused for them: the strip over the box (words-back option D). */
+export function phoneLeftoverDetail(): Detail {
+  const at = Date.now() - 2 * MINUTE;
+  const messages: ConversationMessage[] = [
+    { id: 1, who: "you", text: "로그인 버그 고쳐줘", truncated: false, at_ms: at },
+    { id: 2, who: "stopped", text: "", truncated: false, at_ms: at + 20_000 },
+  ];
+  const base = phoneLookDetail("phone-looks");
+  return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages, updates: messageUpdates(messages), parts: {}, sessions: {}, before: null }, leftover: { text: "로그인 버그 고쳐줘", refused: true } };
+}
 
 /** The detail the scene seeds: the 볼 것 list, or one of its Views opened with the content the state names. */
 export function phoneLookDetail(scene: PhoneLookScene): Detail {
