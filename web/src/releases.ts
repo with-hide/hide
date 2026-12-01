@@ -25,10 +25,23 @@ export const RELEASE_DRAWINGS = ["conversation", "automation", "pair", "skills",
 export type ReleaseDrawing = (typeof RELEASE_DRAWINGS)[number];
 
 export type Words<T> = { en: T } & Partial<Record<Exclude<InterfaceLanguage, "en">, T>>;
-/** `settings`: the Settings page that holds a feature no chapter teaches, which its 설정에서 보기 opens (a tab id, `skills`). */
-export type Highlight = { drawing: string; chapter: string | null; settings: string | null; text: Words<{ title: string; line: string }> };
+/** An address a feature points to outside the app (`App Store`), with the words its button says. */
+export type ReleaseLink = { label: Words<string>; url: string };
+/** The most links one feature carries. */
+export const LINK_LIMIT = 2;
+/**
+ * `settings`: the Settings page that holds a feature no chapter teaches, which its 설정에서 보기 opens (a tab id,
+ * `skills`). `links`: the https addresses a feature points to instead of a chapter (the phone apps' stores), each a
+ * button the system browser opens; none for most features.
+ */
+export type Highlight = { drawing: string; chapter: string | null; settings: string | null; links: ReleaseLink[]; text: Words<{ title: string; line: string }> };
 export type Change = { kind: "change" | "fix"; text: Words<string> };
-export type ReleaseEntry = { version: string; date: string; highlights: Highlight[]; changes: Change[] };
+/**
+ * `summary`: one line that sums up a version's changes and fixes (`안정성이 크게
+ * 좋아졌어요 · ...`), drawn above their count; it is no main feature, and a
+ * version without it draws as before.
+ */
+export type ReleaseEntry = { version: string; date: string; summary: Words<string> | null; highlights: Highlight[]; changes: Change[] };
 export type ReleaseFeed = { versions: ReleaseEntry[] };
 
 /** The versions a release is published under (`releaseKind` in scripts/check-release-assets.mjs). */
@@ -71,14 +84,33 @@ function words<T>(raw: unknown, read: (value: unknown) => T | null): Words<T> | 
   return out;
 }
 
+/** An https address, whole, of at most 200 characters; any other address is not read. */
+function httpsUrl(value: unknown): string | null {
+  if (!isText(value, 200)) return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function link(raw: unknown): ReleaseLink | null {
+  if (!isObject(raw)) return null;
+  const url = httpsUrl(raw.url);
+  const label = words(raw.label, (value) => (isText(value, 32) ? value : null));
+  return url !== null && label !== null ? { label, url } : null;
+}
+
 function highlight(raw: unknown): Highlight | null {
   if (!isObject(raw) || !isText(raw.drawing, 32)) return null;
   const chapter = raw.chapter === undefined || raw.chapter === null ? null : isText(raw.chapter, 32) ? raw.chapter : undefined;
   if (chapter === undefined) return null;
   const settings = raw.settings === undefined || raw.settings === null ? null : isText(raw.settings, 32) ? raw.settings : undefined;
   if (settings === undefined) return null;
+  const links = raw.links === undefined || raw.links === null ? [] : Array.isArray(raw.links) && raw.links.length <= LINK_LIMIT ? raw.links.map(link) : null;
+  if (links === null || links.some((row) => row === null)) return null;
   const text = words(raw.text, (value) => (isObject(value) && isText(value.title, 80) && isText(value.line, 200) ? { title: value.title, line: value.line } : null));
-  return text ? { drawing: raw.drawing, chapter, settings, text } : null;
+  return text ? { drawing: raw.drawing, chapter, settings, links: links as ReleaseLink[], text } : null;
 }
 
 function change(raw: unknown): Change | null {
@@ -87,6 +119,9 @@ function change(raw: unknown): Change | null {
   return text ? { kind: raw.kind, text } : null;
 }
 
+/** The longest a version's summary line may be, in any language. */
+const SUMMARY_LIMIT = 160;
+
 /** One version, or why it is not read. */
 function entry(raw: unknown): ReleaseEntry | string {
   if (!isObject(raw)) return "not an object";
@@ -94,11 +129,13 @@ function entry(raw: unknown): ReleaseEntry | string {
   if (typeof raw.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) return "date";
   if (!Array.isArray(raw.highlights) || raw.highlights.length > HIGHLIGHT_LIMIT) return "highlights";
   if (!Array.isArray(raw.changes) || raw.changes.length > CHANGE_LIMIT) return "changes";
+  const summary = raw.summary === undefined || raw.summary === null ? null : words(raw.summary, (value) => (isText(value, SUMMARY_LIMIT) ? value : null));
+  if (raw.summary !== undefined && raw.summary !== null && summary === null) return "summary";
   const highlights = raw.highlights.map(highlight);
   if (highlights.some((row) => row === null)) return "highlights";
   const changes = raw.changes.map(change);
   if (changes.some((row) => row === null)) return "changes";
-  return { version: raw.version, date: raw.date, highlights: highlights as Highlight[], changes: changes as Change[] };
+  return { version: raw.version, date: raw.date, summary, highlights: highlights as Highlight[], changes: changes as Change[] };
 }
 
 export type ParsedFeed = { feed: ReleaseFeed; dropped: { version: string | null; reason: string }[] };
@@ -161,7 +198,9 @@ export type WhatsNewRecord = { shown: string | null; seen: string | null; opened
 export type RecordUpdate = { shown?: string; seen?: string; opened?: string };
 
 export type OfferHighlight = Highlight & { version: string };
-export type Offer = { from: string | null; to: string; highlights: OfferHighlight[]; changes: Change[] };
+/** A version's summary line in the window, with the version it sums up. */
+export type OfferSummary = { version: string; text: Words<string> };
+export type Offer = { from: string | null; to: string; highlights: OfferHighlight[]; summaries: OfferSummary[]; changes: Change[] };
 
 /**
  * What the window after an update shows, or why it shows nothing yet:
@@ -192,7 +231,9 @@ export function whatsNewOffer(
   const save: RecordUpdate = before === undefined ? { shown: appVersion } : { shown: appVersion, seen: before };
   const highlights = rows.flatMap((row) => row.highlights.map((item) => ({ ...item, version: row.version }))).slice(0, HIGHLIGHT_LIMIT);
   if (highlights.length === 0) return { kind: "quiet", save };
-  return { kind: "show", offer: { from: rows.length > 1 ? since : null, to: appVersion, highlights, changes: rows.flatMap((row) => row.changes) }, save };
+  // Each version's summary line, newest first, at most as many as the features.
+  const summaries = rows.flatMap((row) => (row.summary ? [{ version: row.version, text: row.summary }] : [])).slice(0, HIGHLIGHT_LIMIT);
+  return { kind: "show", offer: { from: rows.length > 1 ? since : null, to: appVersion, highlights, summaries, changes: rows.flatMap((row) => row.changes) }, save };
 }
 
 /**
